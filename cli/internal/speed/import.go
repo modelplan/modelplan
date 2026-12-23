@@ -66,6 +66,9 @@ type Span struct {
 	// Archived: the Codex span also covers archived threads (archived_sessions). An older span
 	// without it is imported again from both folders, replacing its rows (glm-967-2).
 	Archived bool `json:"archived,omitempty"`
+	// Background: the Codex span also covers the usage of the threads Codex runs by itself. An older
+	// span without it reads those threads alone once more, within the range already granted (#2660).
+	Background bool `json:"background,omitempty"`
 	// Complete: an import of the source finished under Epoch, also when the eligible interval was
 	// empty (the live ledger or a clear already reaches back past it), so there is no From.
 	Complete bool `json:"complete,omitempty"`
@@ -286,7 +289,7 @@ func owedAt(cache string, a consent.Admission, source string) (time.Time, bool) 
 		return time.Time{}, false // the user cancelled an import under this grant
 	}
 	c, has := l.Coverage[source]
-	if has && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && c.ProjectsVersion == projectsVersion && sameEpoch(c.Epoch, epoch) && (source != "codex" || c.Archived) {
+	if has && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && c.ProjectsVersion == projectsVersion && sameEpoch(c.Epoch, epoch) && (source != "codex" || c.Archived && c.Background) {
 		return time.Time{}, false // imported
 	}
 	if at, tried := l.Attempts[source]; tried && sameEpoch(at.Epoch, epoch) {
@@ -355,7 +358,8 @@ func NeedsAutoImport(cache string) bool {
 
 // ImportRoot is one harness's home (Claude Code: ~/.claude or CLAUDE_CONFIG_DIR; Codex: its home).
 // A nil root means the caller has no consent for that tool. Background names the Codex threads the
-// harness runs by itself (skipped, as the live reader skips them); nil skips none.
+// harness runs by itself: only their usage is imported, never a turn, title or folder name, as the
+// live readers do; nil names none.
 type ImportRoot struct {
 	Dir        string
 	Background func(path string) bool
@@ -410,6 +414,7 @@ type ImportResult struct {
 type span struct{ lo, hi time.Time }
 
 func (s span) has(t time.Time) bool { return !t.Before(s.lo) && t.Before(s.hi) }
+func (s span) empty() bool          { return !s.lo.Before(s.hi) }
 
 type importJob struct {
 	cache       string
@@ -454,6 +459,10 @@ type importJob struct {
 	namerReady        bool
 	names             map[string]string // cwd -> label, so a folder is resolved once per run
 	namesUnread       bool              // a log could not be read while names were owed: the migration is not done
+	// backgroundRescan: covered time read again solely for the usage of background threads.
+	backgroundRescan span
+	backgroundUnread bool // a log could not be read during that rescan: it is not done
+	backgroundUsage  bool // a background thread's usage was read
 }
 
 var errGrantWithdrawn = errors.New("history grant withdrawn during the import")
@@ -546,6 +555,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			// vanished or rotated logs cannot erase or duplicate established usage.
 			j.projectRescan = span{c.From, c.Through}
 		}
+		j.planBackgroundRescan(c, cutoff)
 		if j.projectRescan.lo.Before(j.cleared) {
 			j.projectRescan.lo = j.cleared
 		}
@@ -563,9 +573,10 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	for _, j := range active {
 		if len(j.ranges) > 0 && j.db {
 			prog.total++
-		} else if len(j.ranges) > 0 || j.projectRescan.lo.Before(j.projectRescan.hi) {
+		} else if len(j.ranges) > 0 || !j.projectRescan.empty() || !j.backgroundRescan.empty() {
 			var complete bool
 			j.list, complete = j.walk(ctx, j.earliest())
+			j.backgroundUnread = !complete && !j.backgroundRescan.empty()
 			if !complete && j.projectRescan.lo.Before(j.projectRescan.hi) {
 				j.namesUnread = true // part of the logs were not listed: the names are not all read
 			}
@@ -592,7 +603,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	}
 	prog.report()
 	for _, j := range active {
-		if len(j.ranges) == 0 && len(j.pend) == 0 && !j.projectRescan.lo.Before(j.projectRescan.hi) {
+		if len(j.ranges) == 0 && len(j.pend) == 0 && j.projectRescan.empty() && j.backgroundRescan.empty() {
 			j.status = StatusImported
 			continue
 		}
@@ -607,7 +618,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	for _, j := range jobs {
 		if j.status == "" {
 			j.status = StatusImported
-			if j.turns == 0 && len(j.ranges) > 0 {
+			if j.turns == 0 && !j.backgroundUsage && len(j.ranges) > 0 {
 				j.status = StatusNothing
 			}
 		}
@@ -722,12 +733,9 @@ func (p *importProgress) report() {
 }
 
 func (j *importJob) earliest() time.Time {
-	e := j.projectRescan.lo
-	if !j.projectRescan.lo.Before(j.projectRescan.hi) {
-		e = j.ranges[0].lo
-	}
-	for _, r := range j.ranges {
-		if r.lo.Before(e) {
+	var e time.Time
+	for _, r := range append([]span{j.projectRescan, j.backgroundRescan}, j.ranges...) {
+		if !r.empty() && (e.IsZero() || r.lo.Before(e)) {
 			e = r.lo
 		}
 	}
@@ -805,9 +813,29 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-time.After(j.pause):
+				// Consent may have been withdrawn during the pause, and classifying a log reads it.
+				if err := admitted(); errors.Is(err, errGrantWithdrawn) {
+					return withdraw(i)
+				} else if err != nil {
+					return err
+				}
 			}
 		}
 		if j.root.Background != nil && j.source == "codex" && j.root.Background(p) {
+			if err := j.readBackground(admitted, p, it.ranges); errors.Is(err, errGrantWithdrawn) {
+				return withdraw(i)
+			} else if err != nil {
+				return err
+			}
+			continue
+		}
+		if len(it.ranges) == 0 && j.projectRescan.empty() {
+			// Listed only for the background rescan, and the user's own thread: already imported.
+			if err := j.checkReadable(admitted, p); errors.Is(err, errGrantWithdrawn) {
+				return withdraw(i)
+			} else if err != nil {
+				return err
+			}
 			continue
 		}
 		parser := j.newP()
@@ -830,29 +858,11 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			if j.projectRescan.lo.Before(j.projectRescan.hi) {
 				j.namesUnread = true // a names-only read has no retry record: leave the migration owed
 			}
-			rf := RetryFile{Key: RetryKey(p), Path: p}
-			for _, r := range it.ranges {
-				rf.Spans = append(rf.Spans, Span{From: r.lo, Through: r.hi})
-			}
-			if len(rf.Spans) > 0 {
-				j.failed = append(j.failed, rf)
-			}
+			j.owe(p, it.ranges)
 			continue
 		}
-		if j.usage == nil {
-			j.usage = map[string]usageFile{}
-			j.usageRanges = map[string][]span{}
-		}
-		if fi := infoBefore; statErr == nil && len(it.ranges) > 0 {
-			records := []usageRecord{}
-			for _, r := range usage.records {
-				if inRange(it.ranges, r.At) && day(r.At) >= windowFrom(j.now, 35) && !r.At.Before(j.cleared) && !r.At.After(j.now) {
-					r.Imported = true
-					records = append(records, r)
-				}
-			}
-			j.usage[fileKey(p)] = usageFile{Tiered: true, Source: j.source, Epoch: j.epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(usage.session), Parent: usage.parent, Started: usage.started}
-			j.usageRanges[fileKey(p)] = append([]span(nil), it.ranges...)
+		if statErr == nil && len(it.ranges) > 0 {
+			j.keepUsage(p, infoBefore, usage, it.ranges)
 		}
 		if cp != nil {
 			for id := range cp.mine {
@@ -879,11 +889,50 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 	return nil
 }
 
+// owe records an unreadable log and the turn spans it still owes for the next import.
+func (j *importJob) owe(path string, ranges []span) {
+	if !j.backgroundRescan.empty() {
+		j.backgroundUnread = true // it may be a background thread: leave the rescan owed
+	}
+	rf := RetryFile{Key: RetryKey(path), Path: path}
+	for _, r := range ranges {
+		rf.Spans = append(rf.Spans, Span{From: r.lo, Through: r.hi})
+	}
+	if len(rf.Spans) > 0 {
+		j.failed = append(j.failed, rf)
+	}
+}
+
+// keepUsage keeps one log's responses inside ranges for the commit and reports how many.
+func (j *importJob) keepUsage(path string, fi os.FileInfo, usage *accountingParser, ranges []span) int {
+	if j.usage == nil {
+		j.usage = map[string]usageFile{}
+		j.usageRanges = map[string][]span{}
+	}
+	records := []usageRecord{}
+	for _, r := range usage.records {
+		if inRange(ranges, r.At) && day(r.At) >= windowFrom(j.now, 35) && !r.At.Before(j.cleared) && !r.At.After(j.now) {
+			r.Imported = true
+			records = append(records, r)
+		}
+	}
+	j.usage[fileKey(path)] = usageFile{Tiered: true, Source: j.source, Epoch: j.epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(usage.session), Parent: usage.parent, Started: usage.started}
+	j.usageRanges[fileKey(path)] = append([]span(nil), ranges...)
+	return len(records)
+}
+
 // readDB imports one database's finished requests that started in the job's ranges. Only token
 // counts, model and times are read (zcodeUsage: no session field, not even its id); a request
 // still running is left to the live reader.
 func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 	defer func() { prog.done++; prog.report() }()
+	// The other sources' logs were read, with their pauses, since this grant was last checked.
+	if err := admitted(); errors.Is(err, errGrantWithdrawn) {
+		j.withdrawn, j.status = true, StatusNoConsent
+		return nil
+	} else if err != nil {
+		return err
+	}
 	db, err := openRO(j.root.Dir)
 	if errors.Is(err, os.ErrNotExist) {
 		j.unreadable = true
@@ -1169,6 +1218,7 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		c.ProjectsVersion = projectsVersion
 	}
 	c.Archived = j.source == "codex"
+	c.Background = j.source == toolid.Codex && !j.backgroundUnread
 	c.Complete = true
 	// Every pending log was tried this run: the ones that read are done, the ones that failed
 	// again (and new failures) are in j.failed.
@@ -1197,7 +1247,9 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	c.Retry = retry
 	led.Coverage[j.source] = c
 	delete(led.Removed, j.source) // imported again on purpose
-	delete(led.Attempts, j.source)
+	if !j.backgroundUnread {      // still owed: the retries keep their backoff and cap
+		delete(led.Attempts, j.source)
+	}
 	delete(led.Cancelled, j.source)
 	if auto && led.AutoRan == nil {
 		t := now.UTC().Truncate(time.Second)

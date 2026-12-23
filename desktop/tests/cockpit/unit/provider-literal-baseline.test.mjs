@@ -188,3 +188,76 @@ test('only --update lowers counts; growth prevents all baseline changes', t => {
   assert.deepEqual(readJSON(f.additional), {[go]: 1});
   f.check();
 });
+
+// The base ref repo-checks.yml hands this script on a pull_request event; undefined leaves the script's default.
+function pullRequestBaseRef() {
+  const step = readFileSync(join(repo, '.github/workflows/repo-checks.yml'), 'utf8')
+    .split(/^ {6}- /m).find(part => part.includes('provider-literal-baseline.test.mjs'));
+  assert.ok(step, 'repo-checks.yml no longer runs the provider literal baseline');
+  const value = step.match(/^\s*PROVIDER_LITERAL_BASE:\s*(.+?)\s*$/m)?.[1];
+  const expression = value?.match(/^\$\{\{(.*)\}\}$/)?.[1];
+  return expression ? new Function('github', `return (${expression})`)({event_name: 'pull_request', event: {}}) : value;
+}
+
+// A checkout of a PR merge commit built when main allowed two literals; origin/main has moved on since.
+function staleMergeCommit(t, {mainAllowance, prAllowance = 2}) {
+  const root = mkdtempSync(join(tmpdir(), 'provider-literal-merge-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], {cwd: root, encoding: 'utf8'}).trim();
+  const file = 'cli/internal/history/history.go';
+  const original = join(root, relative(repo, baselinePath));
+  const additional = join(root, relative(repo, expandedPath));
+  const commit = (message, changes) => {
+    for (const [path, content] of Object.entries(changes)) {
+      mkdirSync(dirname(join(root, path)), {recursive: true});
+      writeFileSync(join(root, path), content);
+    }
+    git('add', '-A');
+    git('commit', '-q', '-m', message);
+  };
+  const allowing = count => ({
+    [file]: '"zai"\n'.repeat(count),
+    [relative(repo, baselinePath)]: JSON.stringify({[file]: count}),
+    [relative(repo, expandedPath)]: '{}',
+  });
+
+  git('init', '-q');
+  git('symbolic-ref', 'HEAD', 'refs/heads/main');
+  commit('base', allowing(2));
+  git('checkout', '-q', '-b', 'pr');
+  commit('pr', {'unrelated.txt': 'pr\n', ...(prAllowance !== 2 && allowing(prAllowance))});
+  git('checkout', '-q', '-b', 'merge', 'main');
+  git('merge', '-q', '--no-ff', '-m', 'merge pr', 'pr');
+  git('checkout', '-q', 'main');
+  if (mainAllowance !== 2) commit('main advances', allowing(mainAllowance));
+  git('update-ref', 'refs/remotes/origin/main', 'main');
+  git('checkout', '-q', 'merge');
+
+  const previous = process.env.PROVIDER_LITERAL_BASE;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PROVIDER_LITERAL_BASE;
+    else process.env.PROVIDER_LITERAL_BASE = previous;
+  });
+  const ref = pullRequestBaseRef();
+  if (ref === undefined) delete process.env.PROVIDER_LITERAL_BASE;
+  else process.env.PROVIDER_LITERAL_BASE = ref;
+  const base = baseAllowances(root);
+  return {file, base, check: () => check(root, ['zai'], original, additional, false, base)};
+}
+
+// A higher allowance on main cannot change this PR's verdict, so the fixtures also pin which base was read.
+for (const [direction, mainAllowance] of [['higher', 3], ['lower', 1]]) {
+  test(`a stale PR merge commit passes against its first parent when main has a ${direction} allowance`, t => {
+    const f = staleMergeCommit(t, {mainAllowance});
+    f.check();
+    assert.deepEqual(f.base, {original: {[f.file]: 2}, additional: {}});
+  });
+}
+
+for (const [main, mainAllowance] of [['is unchanged', 2], ['has since allowed the same', 3]]) {
+  test(`a PR merge commit that raises an allowance fails when main ${main}`, t => {
+    const f = staleMergeCommit(t, {mainAllowance, prAllowance: 3});
+    assert.throws(f.check, error => error.actual.includes(`${f.file}: allowance 3, base 2`));
+  });
+}

@@ -147,7 +147,7 @@ export async function runTrainRequeue({ gh, env, dryRun = false, say = () => {} 
   }
   if (!dryRun && (env.GITHUB_REPOSITORY !== "modelplan/modelplan" || env.GITHUB_REF !== "refs/heads/main"
       || env.GITHUB_WORKFLOW_REF !== "modelplan/modelplan/.github/workflows/train-ok.yml@refs/heads/main")) throw new Error("main train publisher only");
-  return retryTrainAcquisition({ gh, dryRun, say });
+  return retryTrainAcquisition({ gh, dryRun, switchOn: env.INVENTORY_SWITCH?.toLowerCase() === "on", say });
 }
 
 async function main() {

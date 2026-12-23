@@ -114,6 +114,35 @@ test('TE Where shows sessions above projects and never gives the selected subscr
 
 test.use({ timezoneId: 'UTC' });
 
+test('CKP-01: a history-only running session stops at its deadline with no new display', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.deadlines = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => {
+      const message = JSON.parse(raw);
+      if (message.type === 'nextDeadline') window.deadlines.push(message.deadlineUnixMs);
+    } } } };
+  });
+  const data = usageData();
+  data.details.sessions = [];
+  for (const row of data.projection.rows) {
+    row.expiresAt = null;
+    for (const account of row.accounts) Object.assign(account, { freshUntil: null, windows: [], activity: [] });
+  }
+  const { receive, sessions, projects } = await openWhere(page, data);
+  const session = sessions.getByRole('row').filter({ hasText: 'Claude work' });
+  const deadline = String(Date.parse(last) + 10 * 60_000);
+  await expect(session.locator('.te-where-status i')).toHaveCount(1);
+  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions · 1 running first');
+  await expect.poll(() => page.evaluate(() => window.deadlines.at(-1))).toBe(deadline);
+
+  await page.clock.setFixedTime(new Date(Number(deadline)));
+  expect(await receive('tick', { nowUnixMs: deadline, reason: 'deadline' })).toBe(true);
+  await expect(session.locator('.te-where-status i')).toHaveCount(0);
+  await expect(session.locator('.te-where-status')).toHaveText('10m ago');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions');
+  await expect.poll(() => page.evaluate(() => window.deadlines.at(-1))).not.toBe(deadline);
+});
+
 test('Where clears the running marker when verified activity expires without a new display', async ({ page }) => {
   const data = usageData();
   const active = data.history.usage.today.sessions[0];

@@ -94,17 +94,18 @@ type historyCursor struct {
 	Align         bool `json:"align,omitempty"`
 }
 type historyState struct {
-	AmpDecoder      int                      `json:"ampDecoder,omitempty"` // 0 before event-ledger and total support
-	Admission       *consent.CaptureStamp    `json:"admission,omitempty"`
-	ValidationBytes int64                    `json:"validationBytes"`
-	SchemaVersion   int                      `json:"schemaVersion"`
-	Availability    string                   `json:"availability"`
-	Files           map[string]historyCursor `json:"files"`
-	Entries         map[string]historyStored `json:"entries"`
-	BytesRead       int64                    `json:"bytesRead"`
-	Projection      *ProjectionState         `json:"projection,omitempty"`
-	ProjectionOrder int                      `json:"projectionOrder,omitempty"`
-	Complete        bool                     `json:"complete,omitempty"`
+	AmpDecoder              int                      `json:"ampDecoder,omitempty"` // 0 before event-ledger and total support
+	Admission               *consent.CaptureStamp    `json:"admission,omitempty"`
+	ValidationBytes         int64                    `json:"validationBytes"`
+	SchemaVersion           int                      `json:"schemaVersion"`
+	Availability            string                   `json:"availability"`
+	Files                   map[string]historyCursor `json:"files"`
+	Entries                 map[string]historyStored `json:"entries"`
+	BytesRead               int64                    `json:"bytesRead"`
+	Projection              *ProjectionState         `json:"projection,omitempty"`
+	ModelValidationRevision string                   `json:"modelValidationRevision,omitempty"`
+	ProjectionOrder         int                      `json:"projectionOrder,omitempty"`
+	Complete                bool                     `json:"complete,omitempty"`
 	// GrokDecoder: the Grok usage.json rules the stored rows were decoded with (0 before
 	// grokDecoderVersion). Older rows are replaced by one re-read of every Grok file.
 	GrokDecoder int `json:"grokDecoder,omitempty"`
@@ -794,12 +795,13 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		s = historyReadState(cache, tool, a)
 	}
 	if projection != nil {
-		if s.ProjectionOrder != projectionOrder {
-			// Earlier caches were read in name order under node caps that could
-			// never converge on large histories. Rebuild once, newest first.
+		if s.ProjectionOrder != projectionOrder || s.ModelValidationRevision != projection.modelRevision {
+			// Rebuild the bounded projection when its cursor order or model
+			// acceptance rules change.
 			s = historyState{SchemaVersion: 1, Files: map[string]historyCursor{}, Entries: map[string]historyStored{}}
 		}
 		s.ProjectionOrder = projectionOrder
+		s.ModelValidationRevision = projection.modelRevision
 		projection.start(s.Projection)
 	}
 	if tool == "kimi" {
