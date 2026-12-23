@@ -5,10 +5,11 @@ import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
+import { historyRunningUntil } from '../../session-activity.js';
 import { teDuration, teRangeNames } from '../../strings/te/common.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { effortMark } from './dot.js';
-import { PAGE_SIZE, publishedModelLookup, STALE_MS, type QuotaRow } from './quota.js';
+import { PAGE_SIZE, publishedModelLookup, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 import { sameLocalDay } from './usage.js';
 import { usageModelRows, usageSourceBindings } from './usage-data.js';
@@ -99,7 +100,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const isRunning = (session: WireCockpitUsageSession) => {
     const local = recent.get(session.sessionRef);
     return local?.subscriptionRef === session.subscriptionRef ? local.state === 'running' :
-      session.running && now - STALE_MS <= Date.parse(session.lastObservedAt) && Date.parse(session.lastObservedAt) <= now;
+      historyRunningUntil(session, now) !== null;
   };
   // Running sessions first, then by most recent activity; token count does not order sessions (#2050).
   const sessionList = (usage?.sessions ?? []).filter(session => belongs(session.subscriptionRef) && session.tokens.total > 0)

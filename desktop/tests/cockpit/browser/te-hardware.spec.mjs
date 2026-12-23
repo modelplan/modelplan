@@ -537,6 +537,31 @@ test('without a recommendation the native frame still accepts published tiers fo
   expect(await lastFrame(page)).toHaveProperty('previewTier', 'H');
 });
 
+test('the native frame carries a published fallback separately from current and recommended tiers', async ({ page }) => {
+  const { data } = fixture('normal');
+  for (const model of [...data.details.publication.models, ...data.details.publishedModels ?? []]) {
+    model.recommended = '';
+    model.efforts = [
+      { effort: 'high', label: 'High', ability: 40, cost: 2, time: 30, star: false },
+      { effort: 'xhigh', label: 'Extra high', ability: 46, cost: 3, time: 45, star: false },
+      { effort: 'max', label: 'Max', ability: 46, cost: 4, time: 90, star: false },
+    ];
+  }
+  const deck = await open(page, { native: true, data: withoutCurrentEfforts(data) });
+  async function expectFallback() {
+    const frame = await lastFrame(page);
+    expect(frame.fallbackTier).toBe('XH');
+    expect(frame).not.toHaveProperty('currentTier');
+    expect(frame).not.toHaveProperty('recommendedTier');
+    return frame;
+  }
+  expect(await expectFallback()).not.toHaveProperty('previewTier');
+  await deck.do.tier(4);
+  expect(await expectFallback()).toHaveProperty('previewTier', 'MAX');
+  await deck.do.tier(3);
+  expect(await expectFallback()).not.toHaveProperty('previewTier');
+});
+
 /** Publish distinct synthetic models so an empty or small original ranking cannot collapse the requested count. */
 const withModelCount = (data, count) => {
   const { publication } = data.details;
@@ -1126,4 +1151,22 @@ test('Q-21 native locked-key hint reaches the Deck conclusion', async ({ page })
   expect(await input({ kind: 'lockedKeyHint', partId: 'key-next' })).toBe(true);
   await expect(page.locator('.te-lower [role=status]')).toHaveText(next.reason);
   expect((await lastFrame(page)).lamps).toEqual(before.lamps);
+});
+
+
+test('a page turn from the LCD returns focus to the page key', async ({ page }) => {
+  const { input, keyEvent } = await open(page, { native: true });
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
+  await input(keyEvent('2', ['meta']));
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-page-usage' });
+});
+
+
+test('retrying a dropped page turn returns LCD focus to the page key', async ({ page }) => {
+  const { input, keyEvent } = await open(page, { native: true });
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
+  const turn = keyEvent('2', ['meta']);
+  expect(await input(turn, { viewRevision: 2 })).toBe(false);
+  expect(await input(turn)).toBe(true);
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-page-usage' });
 });

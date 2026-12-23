@@ -43,6 +43,11 @@ export const MERGE_GATES_PATH = ".github/workflows/merge-gates.yml";
 export const MERGE_GATES_EXPR = "${{ github.ref == 'refs/heads/main' && (inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted') && fromJSON('[\"self-hosted\",\"Linux\",\"ARM64\",\"modelplan-gates\"]') || 'ubuntu-latest' }}";
 export const MERGE_GATES_ROUTE = "runs-on: " + MERGE_GATES_EXPR;
 export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch", "schedule"]);
+// #2696: the one other job decides whether a run takes the publisher slot: hosted, read-only token, inline steps only.
+const DECIDE_KEYS = new Set(["if", "runs-on", "timeout-minutes", "continue-on-error", "permissions", "outputs", "steps"]);
+const slotDecision = (job) => job?.["runs-on"] === "ubuntu-latest" && Object.keys(job).every((k) => DECIDE_KEYS.has(k))
+  && Object.entries(job.permissions ?? {}).sort().join() === "contents,read,pull-requests,read"
+  && Array.isArray(job.steps) && job.steps.every((s) => typeof s?.run === "string" && !Object.hasOwn(s, "uses"));
 
 // The one place merge-gates.yml may read secrets: the pinned App-token action's two inputs (environment merge-gates, main only).
 export const GATES_APP_ACTION = /^actions\/create-github-app-token@[0-9a-f]{40}$/;
@@ -58,7 +63,8 @@ export function mergeGatesProblems(text) {
     const keys = onKeys(text);
     if (!keys.length || keys.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
     if (text.split("\n").filter((l) => l.trim() === MERGE_GATES_ROUTE).length !== 1) problems.push("merge-gates.yml has exactly one gates-runner job");
-    if (text.split("\n").filter((l) => /^\s*runs-on:/.test(l)).length !== 1) problems.push("merge-gates.yml has no other runs-on");
+    const others = text.split("\n").filter((l) => /^\s*runs-on:/.test(l) && l.trim() !== MERGE_GATES_ROUTE).map((l) => l.trim());
+    if (others.length > 1 || others.some((l) => l !== "runs-on: ubuntu-latest")) problems.push("merge-gates.yml has no other runs-on");
     const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
     if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every merge-gates.yml checkout must set persist-credentials: false");
     if (text.split("\n").some((l) => !/^\s*#/.test(l) && !GATES_APP_SECRET_LINES.test(l) && /\bsecrets(?:\.|\s*\[)|^\s*secrets:\s*inherit\b/.test(l))) problems.push("merge-gates.yml may not use secrets");
@@ -74,8 +80,8 @@ export function mergeGatesProblems(text) {
   const events = typeof on === "string" ? [on] : Array.isArray(on) ? on : on && typeof on === "object" ? Object.keys(on) : [];
   if (!events.length || events.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
   const jobs = doc?.jobs && typeof doc.jobs === "object" && !Array.isArray(doc.jobs) ? Object.values(doc.jobs) : [];
-  const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on"));
-  if (routes.length !== 1 || routes[0]["runs-on"] !== MERGE_GATES_EXPR) problems.push("merge-gates.yml has exactly one gates-runner job and no other runs-on");
+  const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on") && !(job === doc.jobs.decide && slotDecision(job)));
+  if (routes.length !== 1 || routes[0]["runs-on"] !== MERGE_GATES_EXPR) problems.push("merge-gates.yml has exactly one gates-runner job and no other runs-on but the read-only decide job's");
   for (const job of jobs) for (const step of Array.isArray(job?.steps) ? job.steps : []) {
     if (typeof step?.uses === "string" && /^actions\/checkout@/i.test(step.uses) && step.with?.["persist-credentials"] !== false)
       problems.push("every merge-gates.yml checkout must set persist-credentials: false on that checkout");
@@ -150,12 +156,10 @@ export const AUTO_MERGE_TRIGGERS = Object.freeze(["status", "workflow_run", "sch
 export const AUTO_MERGE_RUN = "run: node scripts/auto-merge/arm.mjs";
 const AUTO_MERGE_STATUS_GUARD = "(github.event_name != 'status' || github.event.context == 'modelplan-gates')";
 const AUTO_MERGE_CI_GUARD = "(github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch != 'main' && ((github.event.workflow_run.name != 'merge-gates probe' && github.event.workflow_run.event == 'pull_request') || (github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'success' && contains(fromJSON('[\"pull_request\",\"pull_request_review\"]'), github.event.workflow_run.event)))))";
-// PR fields reach a step only as these environment values, never inside a script or an action input.
-const AUTO_MERGE_EVENT_ENV = Object.freeze([
-  "WAKE_HEAD: ${{ github.event_name == 'status' && github.event.sha || github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}",
-  "WAKE_RUN_EVENT: ${{ github.event.workflow_run.event }}",
-  "WAKE_BRANCH: ${{ github.event.workflow_run.head_branch }}",
-]);
+// #2553: at most one automatic run and one waiting, manual runs apart, and one writer. The workflow-level group repeats the job
+// condition, or an event that starts no job could replace the waiting run.
+const AUTO_MERGE_COALESCE = (conjuncts) => `\${{ ${[...conjuncts, "github.event_name != 'workflow_dispatch'", "'auto-merge-on-approval-wake'"].join(" && ")} || format('auto-merge-on-approval-run-{0}', github.run_id) }}`;
+const AUTO_MERGE_WRITER_LOCK = "    concurrency:\n      group: auto-merge-on-approval\n      queue: max\n      cancel-in-progress: false\n";
 export function autoMergeProblems(text) {
   const problems = [];
   if (onKeys(text).join(",") !== AUTO_MERGE_TRIGGERS.join(",")) problems.push("auto-merge-on-approval.yml may start only from status, workflow_run, schedule and workflow_dispatch");
@@ -163,8 +167,8 @@ export function autoMergeProblems(text) {
   if (trigger("workflow_run") !== "  workflow_run:\n    workflows: [ci, repo checks, merge-gates probe]\n    types: [completed]")
     problems.push("auto-merge-on-approval.yml's workflow_run follows only ci, repo checks and merge-gates probe completions");
   const steps = text.slice(text.search(/^ {4}steps:/m));
-  if (steps.split("\n").some((l) => /\bgithub\s*(?:\.\s*(?:event\b|head_ref\b)|\[)|toJSON\(\s*github\b/i.test(l) && !AUTO_MERGE_EVENT_ENV.includes(l.trim())))
-    problems.push("auto-merge-on-approval.yml's steps read event fields only as the canonical WAKE_ environment values");
+  if (steps.split("\n").some((l) => /\bgithub\s*(?:\.\s*(?:event\b|head_ref\b)|\[)|toJSON\(\s*github\b/i.test(l)))
+    problems.push("auto-merge-on-approval.yml's steps read no event field: every automatic run reconciles live state");
   if (!/^permissions: \{\}$/m.test(text)) problems.push("auto-merge-on-approval.yml needs top-level permissions: {}");
   if (/self-hosted|^\s+[a-z-]+:\s*write\b/m.test(text)) problems.push("auto-merge-on-approval.yml runs on a hosted runner and asks for no write permission (the author token arms)");
   // The job condition is the main-ref guard: only main's definition, in this repository, with the switch set, and a manual run only by the owner account.
@@ -194,6 +198,10 @@ export function autoMergeProblems(text) {
   const conjuncts = topConjuncts(cond);
   for (const guard of [AUTO_MERGE_STATUS_GUARD, AUTO_MERGE_CI_GUARD])
     if (!conjuncts?.includes(guard)) problems.push(`auto-merge-on-approval.yml's job condition must keep ${guard}`);
+  const coalesce = significant(topLevelBlock(text, "concurrency") ?? "").replace(/\s+/g, " ").trim();
+  if (!conjuncts || coalesce !== `concurrency: group: >- ${AUTO_MERGE_COALESCE(conjuncts)} cancel-in-progress: false`)
+    problems.push("auto-merge-on-approval.yml's workflow concurrency coalesces exactly the automatic events that its job condition admits");
+  if (text.split(AUTO_MERGE_WRITER_LOCK).length !== 2) problems.push("auto-merge-on-approval.yml's job keeps the shared writer lock (queue: max, no cancellation)");
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (!checkouts || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length || checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text))
     problems.push("auto-merge-on-approval.yml checks out main only, without credentials");
@@ -620,16 +628,18 @@ const MAC_COMPILE_MAIN = "github.repository == 'modelplan/modelplan' && github.r
 const MAC_COMPILE_PR_EVENTS = "(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005')";
 export const MAC_COMPILE_GATE = `${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS})`;
 const MAC_COMPILE_NIGHTLY = "(github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')";
-export const MAC_COMPILE_IF = `if: \${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS} || ${MAC_COMPILE_NIGHTLY}) }}`;
+// The status function is required: plan follows the inventory job, which is skipped on most runs, and GitHub skips every
+// later job without one behind a skipped ancestor (#2430).
+export const MAC_COMPILE_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS} || ${MAC_COMPILE_NIGHTLY}) }}`;
 // Per-runner seed renewal: one more job on the compile runners, pinned to a literal matrix of slot labels, started only
 // by the nightly schedule or an owner dispatch (never by a PR event).
 export const MAC_COMPILE_SEED_ROUTE = 'runs-on: [self-hosted, macOS, ARM64, modelplan-compile, "${{ matrix.slot }}"]';
 export const MAC_COMPILE_SEED_MATRIX = "slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]";
-export const MAC_COMPILE_SEED_IF = `if: \${{ needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && ${MAC_COMPILE_MAIN} && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || ${MAC_COMPILE_NIGHTLY}) }}`;
+export const MAC_COMPILE_SEED_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && ${MAC_COMPILE_MAIN} && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || ${MAC_COMPILE_NIGHTLY}) }}`;
 // D486 (owner 2026-11-28): the hosted overflow pool. One job, compile-hosted, on exactly this GitHub-hosted route, under
 // the same gate with pool hosted, read-only like the owner job. The plan job sets pool (owner for every workflow_run).
 export const MAC_COMPILE_HOSTED_ROUTE = "runs-on: macos-15";
-export const MAC_COMPILE_HOSTED_IF = `if: \${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'hosted' && ${MAC_COMPILE_GATE} }}`;
+export const MAC_COMPILE_HOSTED_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'hosted' && ${MAC_COMPILE_GATE} }}`;
 
 // Runner acceptance smoke (owner D353, 2026-11-20). Only runner-smoke.yml may take a runner by its temporary smoke
 // label, with exactly this line, in one job gated to the owner on main's definition. It starts only from
@@ -1263,6 +1273,29 @@ function runsOnBlocks(text) {
   return out;
 }
 
+// #2430: the runner inventory token. Only runner-inventory.yml names it or its environment: once, in the one step that runs
+// main's inventory.mjs, in a job that only main reaches. Everything else gets the sanitized counts.
+export const RUNNER_INVENTORY_PATH = ".github/workflows/runner-inventory.yml";
+export function runnerInventoryProblems(text, path) {
+  const live = [text, decodedVariant(text)].map((t) => t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"));
+  if (path !== RUNNER_INVENTORY_PATH) {
+    return live.some((t) => /RUNNER_INVENTORY_TOKEN|environment\s*:[^\n]*runner-inventory|^\s*name\s*:\s*["']?runner-inventory\b/im.test(t))
+      ? ["the runner inventory token and environment belong to runner-inventory.yml only"] : [];
+  }
+  const problems = [];
+  const jobs = jobBlocks(text), holders = jobs.filter((j) => j.lines.some((l) => l.includes("secrets.") || /^    environment:/.test(l)));
+  if (live.some((t) => (t.match(/\bsecrets\b/g) ?? []).length !== 1) || !text.includes("RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}")) problems.push("runner-inventory.yml names one secret, RUNNER_INVENTORY_TOKEN, once");
+  if (live.some((t) => /\b(?:pull_request|merge_group)\b|\bwrite\b/.test(t))) problems.push("runner-inventory.yml has no pull request or merge group path and no write permission");
+  const body = holders[0]?.lines ?? [], gate = body.find((l) => /^    if:/.test(l)) ?? "";
+  if (holders.length !== 1 || !body.includes("    environment: runner-inventory")
+    || !gate.startsWith("    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && (")) problems.push("one main-only job reads the runner inventory in its environment");
+  const steps = stepBlocks(body), commands = steps.flat().filter((l) => /^\s*(?:-\s+)?(?:run|uses):/.test(l)).map((l) => l.trim().replace(/^-\s+/, ""));
+  if (commands.length !== 2 || !/^uses: actions\/checkout@[0-9a-f]{40}\b/.test(commands[0]) || commands[1] !== "run: node scripts/ci-pool/inventory.mjs") problems.push("the token's job only checks out and runs scripts/ci-pool/inventory.mjs");
+  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
+  if (checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("runner-inventory.yml checks out main only, without credentials");
+  return problems;
+}
+
 export function workflowProblems(text, path = "") {
   const problems = new Set();
   const check = (raw) => {
@@ -1278,6 +1311,7 @@ export function workflowProblems(text, path = "") {
   if (path === MERGE_GATES_PATH) for (const p of mergeGatesProblems(text)) problems.add(p);
   if (path === PR_REVIEW_SOL_PATH) for (const p of prReviewSolProblems(text)) problems.add(p);
   for (const p of reviewerCredentialProblems(text, path)) problems.add(p);
+  for (const p of runnerInventoryProblems(text, path)) problems.add(p);
   if (path === MAC_COMPILE_PATH) for (const p of macCompileProblems(text)) problems.add(p);
   if (path === RUNNER_SMOKE_PATH) for (const p of runnerSmokeProblems(text)) problems.add(p);
   if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);
@@ -1413,7 +1447,8 @@ function runsMacos(text) {
 // Only main's own (protected) ref joins the group: a dispatch from any other ref, or a case variant of main,
 // gets a group of its own and its plan job refuses it (macrevb-1543-5).
 export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}\n  queue: max\n  cancel-in-progress: false";
-export const TRAIN_ON = "on:\n  push:\n    branches: [main]\n  workflow_dispatch:";
+export const TRAIN_ON = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        description: Exact main SHA requested by cadence or candidate reservation\n        type: string\n        required: false";
+const TRAIN_ROLLBACK_ON = TRAIN_ON.replace("on:\n", "on:\n  push:\n    branches: [main]\n");
 const REPO_CHECKS_PATH = ".github/workflows/repo-checks.yml";
 const REPO_CHECKS_CONCURRENCY = "concurrency:\n  group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}\n  queue: max\n  cancel-in-progress: false";
 
@@ -1425,11 +1460,11 @@ export function macConcurrencyProblems(text, path = "") {
     return conc?.trimEnd() === REPO_CHECKS_CONCURRENCY ? [] : ["repo checks must queue PR runs without cancellation and give each non-PR run its own group"];
   }
   const on = topLevelBlock(text, "on");
-  if (!on || !/\b(pull_request|push)\b/.test(on) || !runsMacos(text)) return problems;
   if (conc?.trimEnd() === TRAIN_CONCURRENCY || /main-train/.test(conc ?? "")) {
-    if (conc.trimEnd() !== TRAIN_CONCURRENCY || on.trimEnd() !== TRAIN_ON) problems.push("the main-train concurrency group is only for a workflow started by a push to main or a dispatch, in exactly that form");
+    if (conc.trimEnd() !== TRAIN_CONCURRENCY || ![TRAIN_ON, TRAIN_ROLLBACK_ON].includes(on?.trimEnd())) problems.push("the main-train concurrency group is only for a workflow started by a push to main or a dispatch, in exactly that form");
     return problems;
   }
+  if (!on || !/\b(pull_request|push)\b/.test(on) || !runsMacos(text)) return problems;
   if (!conc || !/^\s+group:/m.test(conc)) {
     problems.push('macOS workflow has no concurrency group (group: <workflow>-${{ github.event.pull_request.number && format(\'pr-{0}\', github.event.pull_request.number) || github.run_id }})');
     return problems;

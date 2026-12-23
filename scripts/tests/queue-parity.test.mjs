@@ -23,19 +23,20 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TRAIN_WHY = "D587 WP2: the main train runs the Mac and GUI suites after the merge by design (merge-pipeline-v3.md); it is not a merge check, train-ok only moves the green ref and a red train is attributed and reverted (WP3)";
 export const ALLOW = Object.freeze({
   "train.yml:plan": TRAIN_WHY,
-  "train.yml:shadow-scope": "Observational scope logging for the post-merge train; no test or queue gate depends on this job",
+  "train.yml:fallback-inventory": "Reads the live runner list before a post-merge owner fallback; no merge-queue gate depends on it",
   "train.yml:select-fallback": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
   "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
+  "train.yml:gui-inventory": "Reads the live runner list for gui-pool in the post-merge train; no merge-queue gate depends on it",
+  "train.yml:gui-pool": "Selects the GUI runner for the post-merge train; no merge-queue gate depends on it",
   "train.yml:perf": TRAIN_WHY,
-  "train.yml:hosted-mac-checks": TRAIN_WHY,
-  "train.yml:hosted-mac-evidence": TRAIN_WHY,
+  "train.yml:perf-hosted": TRAIN_WHY,
+  "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
+  "train.yml:hosted-mac-evidence-v3": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
   "train.yml:hosted-desktop": TRAIN_WHY,
-  "train.yml:hosted-macos-distribution": TRAIN_WHY,
-  "train.yml:hosted-official-dock": TRAIN_WHY,
   "train.yml:hosted-repo-checks": TRAIN_WHY,
   "train.yml:hosted-u10-candidate": TRAIN_WHY,
   "train.yml:hosted-u11-native": TRAIN_WHY,
@@ -381,6 +382,36 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
+test("#2540: the full main train graph requests four hosted Macs with no headless owner slot", () => {
+  const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
+  const count = (inventory) => {
+  const starts = [];
+  const visit = (graph, prefix = "") => {
+    for (const [key, job] of graph) {
+      const name = prefix + key;
+      if (key === "fallback") continue; // only after a confirmed acquisition miss
+      const condition = (job.ifExpr ?? "true").replaceAll("vars.MAIN_TRAIN", "'on'").replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`).replaceAll("github.workflow_ref", `'${TRAIN_REF}'`);
+      if (evalIf(condition, "push") === false) continue;
+      if (/^    runs-on: macos-/m.test(job.text)) starts.push(name);
+      const called = /^    uses: \.\/(\.github\/workflows\/[^\n]+)$/m.exec(job.text);
+      if (called) visit(jobs(readFileSync(join(root, called[1]), "utf8")), name + " / ");
+      // The pinned trusted Mac selector uses hosted macos-15 for U11 and hosted
+      // macos-latest for native-headless when its owner reservation is absent.
+      if (/^    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/m.test(job.text) &&
+          /^      task: (?:native-headless|u11-native)$/m.test(job.text)) starts.push(name);
+      // #2507: both GUI legs use the owner GUI Mac unless the switch is on and that pool is unavailable.
+      if (/ 'native' \|\| 'native-hosted-gui' \}\}$/m.test(job.text) && evalIf(/^      os: (.+) && 'macos-latest' \|\| 'macos-15' \}\}$/m.exec(job.text)[1].replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`), "push") !== true) starts.push(name);
+    }
+  };
+  visit(train);
+  return starts.sort();
+  };
+  const four = ["hosted-mac-checks-v2", "hosted-mac-evidence-v3",
+    "hosted-u11-native / native", "native-headless"].sort();
+  assert.deepEqual(count("off"), four, "the switch is off: the owner GUI Mac runs native and perf");
+  assert.deepEqual(count("on"), [...four, "native", "perf-hosted"].sort(), "at most two more, while the switch is on and the GUI pool is unavailable");
+});
+
 test("#1477: the legs that keep their push are named, and only the helper producer does", () => {
   assert.deepEqual(HOSTED_MAC_LEGS.filter((l) => l.keepsPush).map((l) => l.key), ["universal-helper"]);
   const leg = HOSTED_MAC_LEGS.find((l) => l.key === "universal-helper");

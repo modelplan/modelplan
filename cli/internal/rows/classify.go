@@ -22,6 +22,9 @@ type classification struct {
 // classify is the first matching row of the approved table. Missing/retired
 // precedes no_reader per the coordinator's adjudication on #570 (6492199667).
 func classify(f classification) Outcome {
+	if !f.Declared && f.Cleanup && permitted(f.Consent) {
+		return Describe(CodeNotReadYet)
+	}
 	if f.Veto != "" && (!f.Declared || f.Veto == CodePrivacyBlocked) {
 		return Describe(f.Veto)
 	} // 1

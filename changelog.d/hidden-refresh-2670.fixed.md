@@ -1,0 +1,1 @@
+Refreshing in the macOS app no longer reads a subscription you have hidden in Settings, whether you refresh everything or that one subscription, or hide it just before the request is sent. Visible subscriptions refresh as before.
