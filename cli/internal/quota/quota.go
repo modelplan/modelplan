@@ -19,6 +19,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -457,7 +458,8 @@ func Read(p Paths, now time.Time) Report {
 // during which a reading is fresh. A window can expire earlier at its own reset.
 const QuotaWindowKeep = 24 * time.Hour
 
-// viaKeepsQuota: the producers whose cached windows live under QuotaWindowKeep.
+// viaKeepsQuota: the producers whose cached windows live under QuotaWindowKeep. Claude Code's
+// status-line windows (Window.fromSession) live under it too.
 func viaKeepsQuota(via string) bool {
 	switch via {
 	case "native", "codex-account", "codexbar":
@@ -538,6 +540,16 @@ type displayReading struct {
 	lastGoodAt time.Time
 	stale      bool
 	reason     string
+
+	// Of a reading that Claude Code sessions repeat to each other (sessionEvidence): its endpoint,
+	// what backs each window kind, whether an open session shows other numbers, and whether the
+	// report just decided on could not be ordered against it. Its windows also hold those past
+	// retention, which later reports are compared with; a reader shows visibleQuotaWindows of them.
+	endpoint            string
+	backing             map[string]ccEvidence
+	disputed, unordered bool
+	// carried: a window shared before stays instead of the render's.
+	carried bool
 }
 
 type displayAttempt struct {
@@ -545,6 +557,31 @@ type displayAttempt struct {
 	code       string
 	windows    []Window // A balance-only answer supplies no windows.
 	observedAt time.Time
+	endpoint   string
+	// sessions is the evidence behind a Claude Code status-line render. Nil for a provider's
+	// answer, which is current as of observedAt.
+	sessions *sessionEvidence
+}
+
+// windowSaid is what one status-line render says about one window.
+type windowSaid uint8
+
+const (
+	saidNothing    windowSaid = iota // no news of the window
+	saidResponse                     // the session's numbers changed: a new response, current
+	saidRepeat                       // what the session reported before: no news of its age
+	saidFirstSight                   // the session is not known: its numbers cannot be ordered by time
+	saidOmitted                      // a new response left the window out: it is not running
+)
+
+type sessionEvidence struct {
+	said map[string]windowSaid // by window kind
+	// report is what the rendering session holds, since when and under which subscription; others
+	// is what the other sessions last reported.
+	report ccSessionReading
+	others []ccSessionReading
+	// subscription pays for the endpoint; "" when not known.
+	subscription string
 }
 
 type displayBoundary struct {
@@ -553,14 +590,18 @@ type displayBoundary struct {
 	signedOut      bool
 }
 
-// decideDisplay reconciles windows for a single admitted subscription. Window
-// values and clocks travel together so a failed read cannot renew the old data.
+// decideDisplay reconciles windows for a single admitted subscription on one endpoint. Window
+// values and clocks travel together so a failed read cannot renew the old data. It is the one
+// place that decides which reading of a window stays, for providers and for Claude Code sessions.
 func decideDisplay(previous displayReading, attempt displayAttempt, now time.Time, boundary displayBoundary) displayReading {
 	if boundary.consentRevoked || boundary.signedOut {
 		return displayReading{}
 	}
-	if boundary.accountChanged {
+	if boundary.accountChanged || previous.endpoint != attempt.endpoint {
 		previous = displayReading{}
+	}
+	if attempt.sessions != nil {
+		return decideSessionReport(previous, attempt, now)
 	}
 	current := displayReading{lastGoodAt: previous.lastGoodAt, reason: attempt.code}
 	for _, window := range previous.windows {
@@ -595,6 +636,122 @@ func decideDisplay(previous displayReading, attempt displayAttempt, now time.Tim
 		current.lastGoodAt = time.Time{}
 	}
 	return current
+}
+
+// decideSessionReport is decideDisplay for a status-line render. The time of a render says nothing
+// about the age of its numbers, so each window is decided by what the render is evidence of.
+func decideSessionReport(previous displayReading, attempt displayAttempt, now time.Time) displayReading {
+	evidence := attempt.sessions
+	report, seen := evidence.report, attempt.observedAt
+	// Another account's numbers, or ones reported before any account was known, are not this one's.
+	current := evidence.subscription == "" || report.Ref == evidence.subscription
+	result := displayReading{endpoint: attempt.endpoint, windows: []Window{}, backing: map[string]ccEvidence{}}
+	for _, kind := range ccKinds {
+		cur, w := windowOf(previous.windows, kind), windowOf(attempt.windows, kind)
+		said, ev := evidence.said[kind], previous.backing[kind]
+		fresh := said == saidResponse || said == saidOmitted
+		take, agree := false, false
+		switch {
+		case w == nil:
+			// A session without this window (no response yet) says nothing about
+			// it; a new response that omits it says the window is not running.
+			if said == saidOmitted {
+				if cur != nil {
+					ev = ccEvidence{Dropped: true, DroppedReset: cur.ResetsAt}
+				}
+				if ev.Dropped {
+					ev.Since = seen
+				}
+			}
+			if ev.Dropped {
+				result.backing[kind] = ev
+			}
+			// A window only past retention stays: without it a repeat of its numbers would pass for new.
+			if cur == nil || ev.Dropped || expired(cur.ResetsAt, now) {
+				continue
+			}
+		case cur == nil:
+			// current is false for numbers of another or an unknown account, repeated under this one.
+			take = current
+			if ev.Dropped && !fresh {
+				later := w.ResetsAt != nil && (ev.DroppedReset == nil || w.ResetsAt.After(*ev.DroppedReset)) && !sameCycle(w.ResetsAt, ev.DroppedReset)
+				take = take && (said == saidRepeat && report.Since.After(ev.Since) || said == saidFirstSight && later && !expired(w.ResetsAt, now))
+			}
+			if !take {
+				if ev.Dropped {
+					result.backing[kind] = ev
+				}
+				continue
+			}
+			ev = ccEvidence{Since: ev.Since}
+		case reportedUsage(*w).same(reportedUsage(*cur)):
+			take, agree = fresh, !fresh // a repeat is no response: the reading keeps its age
+		case said == saidResponse:
+			take = !expired(w.ResetsAt, now) || expired(cur.ResetsAt, now)
+		case said == saidRepeat:
+			take = current && !report.Unproven && report.Since.After(ev.Since)
+		default:
+			take = canOnlyBeNewer(*w, *cur, ev, now)
+			result.unordered = result.unordered || !take
+		}
+		out, older := Window{}, Window{}
+		if cur != nil {
+			older = *cur
+		}
+		if take {
+			out = *w
+			if said == saidRepeat {
+				out.ObservedAt = report.Since // its numbers are as old as when they were first reported
+			}
+			u := reportedUsage(out)
+			if cur != nil && rise(reportedUsage(*cur), u) > PaceMargin {
+				// Repeats since the last response said nothing about use, so a large step to this one
+				// is a rise over the whole time between the two, not a burst since the last repeat.
+				older.recent = slices.DeleteFunc(slices.Clone(older.recent), func(x Sample) bool { return x.At.After(cur.ObservedAt) })
+			}
+			if cur == nil || !u.same(reportedUsage(*cur)) {
+				fell := cur != nil && u.below(reportedUsage(*cur))
+				if fell && rise(u, reportedUsage(*cur)) >= recentMinRise {
+					ev.Lowered, ev.LoweredReset = true, out.ResetsAt
+					older = Window{} // the readings before an early reset are another cycle's
+				} else if ev.Lowered && !sameOrUnknownCycle(ev.LoweredReset, out.ResetsAt) {
+					ev.Lowered, ev.LoweredReset = false, nil
+				}
+				if ev.FirstSeen && cur != nil && rise(reportedUsage(*cur), u) >= recentMinRise {
+					older = withoutValue(older, *cur)
+				}
+				ev.Since, ev.FirstSeen = report.Since, said == saidFirstSight && report.Key != ""
+			}
+		} else {
+			out, result.carried = *cur, true
+			if w != nil && said == saidFirstSight && !agree {
+				// First seen repeating an old value, as after an update from a version that
+				// recorded it: what it left in the history goes too.
+				older.recent = withoutValue(older, *w).recent
+			}
+		}
+		if fresh {
+			ev.Since, ev.FirstSeen = seen, false // a new response vouches for the numbers it leaves unchanged too
+		}
+		out.recent = nil
+		kept := out
+		kept.ObservedAt = seen // repeats stay in the history, for the day rate, after the reading's own time
+		out.recent = withHistory(kept, older).recent
+		if n := len(out.recent); agree && seen.Sub(out.ObservedAt) >= sampleEvery && (n == 0 || seen.Sub(out.recent[n-1].At) >= sampleEvery) && out.UsedPercent != nil {
+			out.recent = append(out.recent, Sample{At: seen, Used: *out.UsedPercent, ResetsAt: out.ResetsAt})
+		}
+		out.recent = trueSamples(out)
+		result.backing[kind] = ev
+		result.windows = append(result.windows, out)
+	}
+	// Only a window still shown can be disputed.
+	report.Unproven = report.Unproven || result.unordered
+	shown := visibleQuotaWindows(result.windows, seen, now)
+	differs := func(r ccSessionReading) bool {
+		return r.Endpoint == report.Endpoint && disputes(r, shown, evidence.subscription, now)
+	}
+	result.disputed = differs(report) || slices.ContainsFunc(evidence.others, differs)
+	return result
 }
 
 func displayWindowCurrent(window Window, observedAt, now time.Time) bool {
@@ -643,7 +800,7 @@ func Boundaries(a *Account) []time.Time {
 	}
 	for i := range a.Windows {
 		w := &a.Windows[i]
-		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() && viaKeepsQuota(a.Via) {
+		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() && (viaKeepsQuota(a.Via) || w.fromSession) {
 			out = append(out, w.ObservedAt.Add(QuotaWindowKeep))
 		}
 		if w.UsedPercent == nil {
