@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1039,5 +1040,34 @@ func writeUsagePublication(t *testing.T, cache string, client []byte, dependency
 	}
 	if err := st.SaveState(store.State{PublicationID: id, ManifestHash: hash(manifest), Component: "client", ComponentHash: hash(client)}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// #2112, reference note of 2026-12-21: three logged Claude effort ids are use of their base
+// model. No other suffix is admitted, and a published exact spelling still wins.
+func TestAntigravityClaudeEffortIDsCountAsTheBaseModel(t *testing.T) {
+	agAccess(t)
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	gens := map[int64][]byte{}
+	for i, model := range []string{"claude-sonnet-5-5-medium", "claude-sonnet-5-5-high", "claude-opus-5-5-high", "claude-sonnet-5-5", "claude-sonnet-5-5-private"} {
+		gens[int64(i+1)] = agGenBlob(model, &agFix{input: 1 << i, message: model}, agBase()+uint64(i), nil, nil)
+	}
+	agWriteDB(t, filepath.Join(home, ".gemini", "antigravity", "conversations", "m.db"), agDB{gens: gens})
+	agGrant(t, true)
+	want := map[string]int64{"claude-sonnet-5-5": 1 + 2 + 8, "claude-opus-5-5": 4, agDefaultModel: 16}
+	for _, readOnly := range []bool{false, true} {
+		r := ProductionHistory(home, cache, antigravityTool, readOnly, testNow)
+		got := map[string]int64{}
+		for _, row := range r.Rows {
+			got[row.Model] += n64(row.Input)
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("readOnly=%v: input by model %v, want %v", readOnly, got, want)
+		}
+	}
+	published := agPublishedLabels([]digest.Model{{ID: "claude-sonnet-5-5-high", Name: "Claude Sonnet 5.5 High"}})
+	if got := agNormalizePublishedModel("claude-sonnet-5-5-high", published); got != "claude-sonnet-5-5-high" {
+		t.Fatalf("published exact id lost to the fallback: %q", got)
 	}
 }

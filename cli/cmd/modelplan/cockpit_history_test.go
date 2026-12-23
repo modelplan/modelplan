@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
@@ -236,6 +238,44 @@ func TestReadCockpitOmitsHistoryWithoutNegotiation(t *testing.T) {
 	}
 }
 
+// #2271: the notice belongs to the tool row. An account without a bound subscription, and a row with
+// no account yet, explain their empty history too, and neither gains subscription history (#2375).
+func TestReadCockpitExplainsEmptyHistoryWithoutBoundSubscription(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "0123456789abcdef"
+	view := appserver.View{Stamp: appserver.Stamp{Epoch: state.StoreEpoch, Generation: state.Generation}, Scopes: []string{consent.ScopeCodexLocalHistory},
+		Projection: rows.Projection{RowsVersion: rows.Version, Rows: []rows.Row{
+			{ID: "copilot", Accounts: []rows.Account{{}}},
+			{ID: "grok", Accounts: []rows.Account{{SubscriptionRef: &ref}, {}}},
+			{ID: "kimi"},
+			{ID: "codex", Accounts: []rows.Account{{}}}, // no local-history reader, so no notice
+		}}}
+	source := sharedCockpit{backend: cockpitViewBackend{view: view}, cache: t.TempDir()}
+	ctx := appserver.WithCockpitHistoryForTest(context.Background())
+	admission, err := source.AdmitCockpit(ctx, view.Stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := source.ReadCockpit(ctx, admission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []wire.CockpitProviderHistory{{Tool: "copilot", Availability: "consent_required"},
+		{Tool: "grok", Availability: "consent_required"}, {Tool: "kimi", Availability: "consent_required"}}
+	if data.History == nil || !slices.Equal(data.History.ProviderHistory, want) {
+		t.Fatalf("history notices: %+v", data.History)
+	}
+	if len(data.History.Subscriptions) != 0 {
+		t.Fatalf("unbound history gained a subscription: %+v", data.History.Subscriptions)
+	}
+}
+
 func TestCockpitProviderHistoryRequiresIndependentConsent(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("MODELPLAN_READERS", "automatic")
@@ -243,8 +283,8 @@ func TestCockpitProviderHistoryRequiresIndependentConsent(t *testing.T) {
 	if _, err := consent.EnsureStore(consent.Path()); err != nil {
 		t.Fatal(err)
 	}
-	groups := map[string][]wire.CockpitAccount{"synthetic": {{Tool: "antigravity"}}}
-	statuses := cockpitProviderHistory(t.TempDir(), groups, []string{consent.ScopeAntigravityRuntimeUsage}, consent.Capture(), time.Now())
+	toolRows := []rows.Row{{ID: "antigravity"}}
+	statuses := cockpitProviderHistory(t.TempDir(), toolRows, []string{consent.ScopeAntigravityRuntimeUsage}, consent.Capture(), time.Now())
 	if len(statuses) != 1 || statuses[0].Tool != "antigravity" || statuses[0].Availability != "consent_required" {
 		t.Fatalf("history status: %+v", statuses)
 	}

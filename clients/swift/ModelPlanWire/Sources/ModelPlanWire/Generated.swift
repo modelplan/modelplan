@@ -2236,19 +2236,24 @@ public enum RowsValueState: Codable, Sendable, Equatable {
 public struct RowsWidgetRefill: Codable, Sendable {
     public let `windowId`: String
     public let `at`: WireTimestamp
+    public let `fromEmpty`: Bool?
     private enum CodingKeys: String, CodingKey {
         case `windowId`
         case `at`
+        case `fromEmpty`
     }
-    public init(`windowId`: String, `at`: WireTimestamp) throws {
+    public init(`windowId`: String, `at`: WireTimestamp, `fromEmpty`: Bool? = nil) throws {
         self.`windowId` = `windowId`
         self.`at` = `at`
+        self.`fromEmpty` = `fromEmpty`
         try validate()
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.`windowId` = try c.decode(String.self, forKey: .`windowId`)
         self.`at` = try c.decode(WireTimestamp.self, forKey: .`at`)
+        if c.contains(.`fromEmpty`), try c.decodeNil(forKey: .`fromEmpty`) { throw WireDecodeError.invalidIdentity }
+        self.`fromEmpty` = try? c.decodeIfPresent(Bool.self, forKey: .`fromEmpty`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -2256,6 +2261,7 @@ public struct RowsWidgetRefill: Codable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`windowId`, forKey: .`windowId`)
         try c.encode(`at`, forKey: .`at`)
+        try c.encodeIfPresent(`fromEmpty`, forKey: .`fromEmpty`)
     }
     private func validate() throws {
     }
