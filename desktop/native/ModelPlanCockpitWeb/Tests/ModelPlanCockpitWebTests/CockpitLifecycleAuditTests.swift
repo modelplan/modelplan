@@ -669,7 +669,7 @@ import ModelPlanWire
         "disabled": [[String: Any]](), "legends": [["partId": "key-all", "text": label]], "currentTier": "H", "sliderPosition": 1, "a11ySummary": label]])
     }
   }
-  private func deckRig(reduceMotion: Bool = true) throws -> DeckRig {
+  private func deckRig(reduceMotion: Bool = true, session: CockpitShellSession = CockpitShellSession()) throws -> DeckRig {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-deck-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -683,7 +683,8 @@ import ModelPlanWire
     let icon = try menuBarIcon()
     _ = NSApplication.shared
     let page = CockpitWindowController(bundle: bundle, context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
-      appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: reduceMotion, skin: .teBlack), anchor: { icon })
+      appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: reduceMotion, skin: .teBlack), shellSession: session,
+      anchor: { icon })
     page.onFailure = { [weak self] in self?.failures.append($0) }
     return DeckRig(page, try Deck())
   }
@@ -810,6 +811,30 @@ import ModelPlanWire
 
   func testCloseAfterTheReceiptBeforeTheClearTaskResumesCancelsTheQueuedReopen() async throws {
     try await checkRequestsDuringClear([.open], endsOpen: false, closeAfterReceipt: true)
+  }
+
+  /// P2-50 rule 3: Glance's expand during the clear of a closed, kept page still grows from Glance once the clear ends.
+  func testAnExpandFromGlanceDuringTheClearReopensFromGlance() async throws {
+    let session = CockpitShellSession()
+    let rig = try deckRig(session: session), page = rig.page
+    defer { page.discard() }
+    page.keepClearedPageAfterClose = true
+    try await openVisible(rig)
+    page.requestClose()
+    for _ in 0..<1_000 where rig.last("clear") == nil { await Task.yield() }
+    let clear = try XCTUnwrap(rig.last("clear"))
+    rig.drain()
+    let usable = try XCTUnwrap(NSScreen.main).visibleFrame
+    let glance = CGRect(x: usable.midX - 176, y: usable.maxY - 406, width: 352, height: 396)
+    session.nextGlance = glance // the console sets it around the open only
+    page.open()
+    session.nextGlance = nil
+    XCTAssertNil(session.glanceGrown, "the open waits for the clear")
+    try rig.post("cleared", answers: clear)
+    for _ in 0..<1_000 where page.isClearingAfterClose { await Task.yield() }
+    XCTAssertEqual(session.glanceGrown, glance)
+    XCTAssertNil(session.nextGlance)
+    XCTAssertEqual(failures, [])
   }
 
   /// The same after a close that keeps the cleared page: its new view posts its frame before the deck is taken off.

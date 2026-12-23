@@ -27,6 +27,13 @@ enum TEEntry: Equatable {
     /// Glance dragged down past the tear-off distance and let go (spec 3: 往下拖速览过 24 撕成完整面板).
     case glanceTearOff
 
+    /// With Glance under the mark open, this entry opens the Deck by growing it from Glance.
+    var growsGlance: Bool {
+        switch self {
+        case .menuOpenDeck, .glanceToDeck, .glanceOpenMember, .glanceTearOff: return true
+        default: return false
+        }
+    }
     var requiresKeyWindow: Bool {
         switch self {
         case .widgetTile, .widgetTopKey: return true
@@ -197,6 +204,9 @@ enum TEEntryRouter {
         // A closing Deck is not "still opening there": the entry brings it back (reveal) instead of only flashing it.
         if !facts.showing || facts.visibleToUser || facts.closing { pendingDeck = nil }
         if let pending = pendingDeck, at >= pending.at, at - pending.at >= Self.settleMs { pendingDeck = nil }
+        // P2-50 rule 3: Glance under the mark grows into the Deck also while the Deck's close still runs, so for the
+        // entries that grow it the closing Deck counts as closed (the console takes that close back).
+        if facts.closing, entry.growsGlance, case .open(.mark, _) = glance { return .closed }
         // A partly visible Deck can still be behind the active app. The widget press must raise it.
         if entry.requiresKeyWindow, facts.showing, !facts.inFront { return .elsewhere }
         let pendingHere = pendingDeck.map { $0.display == nil || display == nil || $0.display == display } ?? false

@@ -594,6 +594,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public var onFrozenClose: (() -> Void)?
   private var freezeInProgress = false
   private var reopenAfterFreeze = false
+  /// P2-50: Glance's frame of the open waiting for that clear (`shellSession.nextGlance` then).
+  private var reopenGlance: CGRect?
   /// Once per open, when the page is first confirmed visible. It replaces the hidden-display refresh then.
   public var onShown: (() -> Void)?
   private var shown = false, awaitingShown = false
@@ -781,7 +783,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     build()
   }
   public func open() {
-    if freezeInProgress { reopenAfterFreeze = true; return }
+    // P2-50 rule 3: an open that waits for the kept page's clear keeps Glance's frame for then.
+    if freezeInProgress { reopenAfterFreeze = true; reopenGlance = shellSession.nextGlance; return }
     // G3-123: an open during a running entrance (rack-first or fade) continues that transition's clock.
     if closeTask != nil || !(entering || fadeEntranceTiming != nil) {
       transitionTiming.beginOpen(requestedAt: CockpitTimingLog.clickAt)
@@ -793,8 +796,12 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if openedAt == nil { openedAt = ProcessInfo.processInfo.systemUptime }
     if web == nil, !bridge.disposed, !ending { build() }
     guard let panel = window else { return }
-    // P2-50: a closed panel's place is decided once, here (records per display, Glance's growth); an open one only comes forward.
-    if shown { shellSession.nextGlance = nil } else { prepareOpenPlacement() }
+    // P2-50: a closed panel's place is decided once, here (records per display, Glance's growth); an open one only comes
+    // forward. One taken back from its close by Glance's expand still grows from Glance (rule 3); the place it was leaving
+    // stays its record.
+    let regrown = shown && wasClosing && shellSession.nextGlance != nil
+    if regrown, shellSession.detached { rememberPlace(panel.frame) }
+    if !shown || regrown { prepareOpenPlacement() } else { shellSession.nextGlance = nil }
     // G3-102: a page built or warmed while the shared session had another attachment opens at the session's level.
     panel.level = Self.level(detached: shellSession.detached)
     panel.collectionBehavior = Self.collectionBehavior(detached: shellSession.detached)
@@ -912,6 +919,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       }
       rackExtension = rackIcon() != nil && !shellSession.detached ? 1 : 0; rackTarget = rackExtension
       applyLayout()
+      shellSession.openingDisplay = nil
+      if regrown { onShellChanged?() }
     }
     // D204: an open brings the cockpit in front (a detached one where it is); an unseen attached one is laid out again.
     if !wasVisible, !wasClosing, !shellSession.detached { applyLayout() }
@@ -924,7 +933,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     fadeEntranceTiming = nil
     timing(transitionTiming.openStage("animation-complete"))
     applyPresentationTraits()
-    if shellSession.detached { onPresenceChanged?(true) }
+    // A panel grown from Glance may have left a detached place: the Dock presence follows it back.
+    if shellSession.detached || regrown { onPresenceChanged?(shellSession.detached) }
     lastVisibility = nil; visibilityChanged()
   }
   /// CKP-SHELL-33: true while the rack-first entrance of this open runs (the page is shown once the rack is out).
@@ -2802,7 +2812,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       self.freezeInProgress = false
       if self.reopenAfterFreeze {
         self.reopenAfterFreeze = false
+        self.shellSession.nextGlance = self.reopenGlance; self.reopenGlance = nil
         self.open()
+        self.shellSession.nextGlance = nil
       } else {
         self.onFrozenClose?()
       }

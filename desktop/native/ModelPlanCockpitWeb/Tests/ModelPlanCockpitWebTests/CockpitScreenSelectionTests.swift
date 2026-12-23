@@ -650,4 +650,52 @@ import XCTest
       XCTAssertNil(session.glanceGrown, name)
     }
   }
+
+  /// Rule 3: Glance's expand while the panel's close still runs takes that close back and grows from Glance. The place the
+  /// panel was leaving stays the record.
+  func testAnExpandFromGlanceDuringACloseGrowsFromGlance() throws {
+    let session = CockpitShellSession()
+    session.remember(CGPoint(x: 2000, y: 300), arrangement: key(b))
+    let page = try page(session: session, click: nil, target: b.frame)
+    defer { page.discard() }
+    var presence: [Bool] = []
+    page.onPresenceChanged = { presence.append($0) }
+    page.open()
+    XCTAssertTrue(session.detached, "at B's last place")
+    let left = try XCTUnwrap(page.window).frame.origin
+    page.requestClose()
+    XCTAssertTrue(page.isClosing)
+    let glance = CGRect(x: 2600, y: 1009, width: 352, height: 396)
+    session.nextGlance = glance // the console sets it around the open only
+    page.open()
+    session.nextGlance = nil
+    XCTAssertFalse(page.isClosing)
+    XCTAssertEqual(session.glanceGrown, glance)
+    XCTAssertFalse(session.detached, "the grown panel is not a dragged one")
+    XCTAssertEqual(try XCTUnwrap(page.placement()).frame.maxY, glance.maxY, "the top edge is Glance's")
+    XCTAssertEqual(session.origin(for: key(b)), left, "the place it left is still the record")
+    XCTAssertEqual(presence.last, false, "the presence is re-read for the attached panel")
+  }
+
+  #if MODELPLAN_TEST_ONLY_SPI
+  /// Rules 3 and 5: dragging a panel grown from Glance makes where it is dropped the user's own place. Window server: GUI leg.
+  func testADragOfAGrownPanelMakesTheDropItsPlace() throws {
+    let session = CockpitShellSession()
+    session.nextGlance = CGRect(x: 600, y: a.visibleFrame.maxY - 406, width: 352, height: 396)
+    let page = try page(session: session, click: nil, target: a.frame, reduceMotion: true)
+    defer { page.discard() }
+    page.open()
+    page.verificationWebView?.navigationDelegate = nil // the headless synthetic load must not discard the window
+    XCTAssertNotNil(session.glanceGrown)
+    let window = try XCTUnwrap(page.window)
+    let grab = CGPoint(x: window.frame.minX + 60, y: window.frame.maxY - 30)
+    let drop = CGPoint(x: grab.x - 300, y: grab.y - 40)
+    page.titleDrag(.began, point: grab)
+    page.titleDrag(.moved, point: drop)
+    page.titleDrag(.ended, point: drop)
+    XCTAssertNil(session.glanceGrown)
+    XCTAssertTrue(session.detached)
+    XCTAssertEqual(session.origin(for: key(a)), window.frame.origin)
+  }
+  #endif
 }

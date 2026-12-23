@@ -232,6 +232,18 @@ import XCTest
         XCTAssertEqual(entry.handle(.glanceToDeck, display: left), [.closeGlance, .revealDeck(scope: .all)])
         XCTAssertEqual(world.deckDisplay, right)
     }
+    /// P2-50 rule 3: while the Deck's close still runs, Glance's keys and the menu grow the Deck from Glance.
+    func testP250GlanceGrowsTheDeckWhileItsCloseStillRuns() {
+        for entry in [TEEntry.glanceToDeck, .glanceOpenMember("a"), .glanceTearOff, .menuOpenDeck] {
+            let world = World(); world.deckShowing = true; world.deckDisplay = left; world.deckClosing = true
+            let router = coordinator(world)
+            XCTAssertEqual(router.handle(.markClick, display: left), [.showGlance(.mark, offersDeck: true)])
+            guard case .expandGlance? = router.handle(entry, display: left).first else {
+                XCTFail("\(entry): \(world.log)"); continue
+            }
+            XCTAssertEqual(world.log.count, 2, "\(entry): only grown, not also brought back where it was")
+        }
+    }
     func testD695DeckBehindAFullScreenAppOnThisDisplayGetsGlance() {
         let world = World(); world.deckShowing = true; world.deckVisible = false; world.deckDisplay = left
         let entry = coordinator(world)
