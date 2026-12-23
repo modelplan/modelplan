@@ -30,6 +30,17 @@ struct CredentialWorker {
 }
 
 extension ProcessEngineClient {
+    /// P2-54: the pasted keys ModelPlan keeps in its own Keychain items, one fixed scope each.
+    static let ownKeyScopes = ["zai": "zai.account_usage.api_key", "opencodego": "opencodego.account_usage.api_key"]
+    /// Whether the request names one of those keys under its own scope. The app's vault asks the same question.
+    public static func isOwnKey(_ request: WireCredentialRequest) -> Bool { ownKeyScopes[request.provider] == request.scope }
+
+    /// Whether the accepted consent lets the app answer the request. ModelPlan's own item needs the consent of its
+    /// own scope alone: that scope carries no Keychain choice. Any other tool's login needs its Keychain choice too.
+    static func permits(_ request: WireCredentialRequest, by fact: WireConsentScope) -> Bool {
+        fact.scope == request.scope && fact.state.rawValue == "allowed" && (isOwnKey(request) || fact.keychain?.rawValue == "allow")
+    }
+
     func registerIntent(_ grant: WireConsentGrantParams, action: EngineUserAction) throws {
         let scopes = (grant.keychain ?? [:]).filter { $0.value.rawValue == "allow" }.map(\.key)
         guard scopes.isEmpty || (scopes.count == 1 && scopes[0] == "claude.account_usage.saved_login" && grant.allow.contains(scopes[0])) else { throw EngineClientError.invalidConfiguration }
@@ -110,7 +121,9 @@ extension ProcessEngineClient {
             return
         }
         seenCredentialOperations.insert(request.operationId)
-        guard request.provider == "claude", request.scope == "claude.account_usage.saved_login" else {
+        // An own key is never read interactively: no grant of it carries a Keychain choice.
+        guard request.provider == "claude" && request.scope == "claude.account_usage.saved_login"
+                || Self.isOwnKey(request) && !request.interactive else {
             sendCredentialOutcome(request.operationId, outcome: "error"); return
         }
         guard credentialRequests[request.provider] == nil else {
@@ -151,13 +164,14 @@ extension ProcessEngineClient {
             guard waiting.session == sessionID, waiting.stamp == floor, runtime.now() < waiting.expires else {
                 credentialRequests.removeValue(forKey: provider); waiting.timer?.cancel(); continue
             }
-            guard let credentialAgent else {
+            let ownKey = Self.isOwnKey(waiting.request)
+            guard let agent = ownKey ? readerKeyAgent : credentialAgent else {
                 waiting.timer?.cancel(); credentialRequests.removeValue(forKey: provider)
                 sendCredentialOutcome(waiting.request.operationId, outcome: "interaction_required"); continue
             }
             guard let facts, facts.storeEpoch == floor.storeEpoch, facts.consentGeneration == floor.generation else { continue }
             guard let fact = facts.data.scopes.first(where: { $0.scope == waiting.request.scope }),
-                  fact.state.rawValue == "allowed", fact.keychain?.rawValue == "allow" else {
+                  Self.permits(waiting.request, by: fact) else {
                 waiting.timer?.cancel(); credentialRequests.removeValue(forKey: provider)
                 sendCredentialOutcome(waiting.request.operationId, outcome: "denied"); continue
             }
@@ -187,7 +201,7 @@ extension ProcessEngineClient {
                     return await self.credentialConsentFailure(request, delivery: context, deadline: deadline) == nil
                 })
             let task = Task { [weak self] in
-                let result = await credentialAgent.handle(operation)
+                let result = await agent.handle(operation)
                 await self?.credentialCompleted(provider, operation: operation, result: result)
             }
             credentialWorkers[provider] = CredentialWorker(operation: waiting.request.operationId,
@@ -206,8 +220,7 @@ extension ProcessEngineClient {
         guard checked else { return .error }
         guard facts?.storeEpoch == delivery.floor.storeEpoch, facts?.consentGeneration == delivery.floor.generation,
               facts?.data.scopes.contains(where: {
-                  $0.scope == credential.scope && $0.tool == credential.provider && $0.state.rawValue == "allowed" &&
-                      $0.keychain?.rawValue == "allow" && !$0.cleanupPending && $0.disabledReason == nil
+                  Self.permits(credential, by: $0) && $0.tool == credential.provider && !$0.cleanupPending && $0.disabledReason == nil
               }) == true else { return .denied }
         return nil
     }

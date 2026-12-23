@@ -16,6 +16,7 @@ import { appendFileSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { client } from "../merge-gates/github.mjs";
+import { recordSubmissions } from "./mac-retry.mjs";
 import { RELEASE_FIELDS } from "../merge-gates/release.mjs";
 import { REMOVAL_FIELDS } from "./queue-removals.mjs";
 import { evidenceFile, submissionRecord } from "./evidence.mjs";
@@ -76,6 +77,12 @@ export function errorCode(e) {
   if (http) return `http_${http[1]}`;
   return /^graphql:/.test(m) ? "graphql_error" : "error";
 }
+// The refusal that only says a required check has not reported yet, as the whole message. The async merge puts a second
+// "Pull request " after the colon (#2705). The run logs mask the quote characters, so every usual matching pair counts; a
+// name never contains one, so no second reason can hide in it.
+const CHECK_NAME = "[^\"'`\u201c\u201d\u2018\u2019\\r\\n]+";
+const EXPECTED_CHECK = new RegExp("^(?:Pull request could not be added to the merge queue: (?:Pull request )?)?Required status check "
+  + `(?:${["\"\"", "''", "``", "\u201c\u201d", "\u2018\u2019"].map(([open, close]) => open + CHECK_NAME + close).join("|")}) is expected\\.$`);
 const safe = (v) => String(v ?? "").replace(/[^\w .,:/@#=()-]/g, "?").slice(0, 120);
 const httpStatus = error => Number.isInteger(error?.status) ? error.status :
   /\bHTTP (\d{3})\b/.exec(String(error?.message ?? error))?.[1] ?? "unavailable";
@@ -100,8 +107,7 @@ function sweepFailures(out, token) {
       const raw = String(error?.message ?? error);
       // Match the entire refusal before redaction or truncation can hide a second reason.
       const diagnostic = action === "submit" ? raw.replace(/^HTTP (?:200|202|405|409|422) /, "") : raw;
-      if ((action === "submit" || action === "async merge") &&
-          /^(?:Pull request could not be added to the merge queue: )?Required status check "[^"\r\n]+" is expected\.$/.test(diagnostic)) {
+      if ((action === "submit" || action === "async merge") && EXPECTED_CHECK.test(diagnostic)) {
         out(`::warning::#${number}: awaiting a required status check; will reconsider on a later run`);
         return;
       }
@@ -150,6 +156,8 @@ async function reconcile(env, { gh, now, out, failures, requestCounts, store, su
   gh ??= client({ token: env.GH_TOKEN, repo, onRetry: failures.retry, requestCounts, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
   const only = rawPr ? Number(rawPr) : null;
   const force = only !== null && env.FORCE === "true";
+  // #2724: a retry after a missing hosted Mac waits for the Mac PRs that this run submitted. runAsync submits through gh.put.
+  gh.put = recordSubmissions(gh, gh.put ?? (await import("./async.mjs")).submitMerge(env, requestCounts));
   const releaseFreeze = typeof env.RELEASE_FREEZE !== "string" || releaseFrozen(env.RELEASE_FREEZE);
   const loadRequired = async () => releaseFreeze ? [] : requiredChecks(await gh.get("/rules/branches/main"));
   // "on" and "canary" share one submission path; "on" only widens the scope to every open PR.

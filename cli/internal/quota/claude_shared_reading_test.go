@@ -1244,3 +1244,181 @@ func TestAccountSwitchSeenFromAnotherEndpointVoidsTheOldWindows(t *testing.T) {
 	s.render("claude", 4, 2)
 	s.want("the second account", 4, 2)
 }
+
+// Issue 2560: a reading is bound to its endpoint and to the account it was recorded under.
+
+// bindings is the subscription reference each reader returns a session's windows with, "" for none.
+func (s *sharedReading) bindings(session string) map[string]string {
+	s.t.Helper()
+	as, _ := readClaudeCode(s.cache, session, s.at)
+	out := map[string]string{"Go": ""}
+	if b := as[0].Subscription; b != nil {
+		out["Go"] = b.Ref
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		return out
+	}
+	root, _ := filepath.Abs("../../..")
+	for _, path := range []string{"skills/model-plan/scripts/quota.py", "claude-code/skills/model-plan/scripts/quota.py", "codex/skills/model-plan/scripts/quota.py"} {
+		raw, err := exec.Command(python, "-B", "-c", `import importlib.util, sys
+spec = importlib.util.spec_from_file_location("quota", sys.argv[1])
+q = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(q)
+a = q.read_claude_code(sys.argv[2], sys.argv[3], q.parse_time(sys.argv[4]))[0][0]
+print((a.get("subscription") or {}).get("subscriptionRef", ""))`, filepath.Join(root, path), s.cache, session, s.at.Format(time.RFC3339)).CombinedOutput()
+		if err != nil {
+			s.t.Fatalf("%s: %v %s", path, err, raw)
+		}
+		out[path] = strings.TrimSpace(string(raw))
+	}
+	return out
+}
+
+func (s *sharedReading) wantBinding(step, session, want string) {
+	s.t.Helper()
+	for reader, got := range s.bindings(session) {
+		if got != want {
+			s.t.Fatalf("%s: %s binds %q to %q, want %q", step, reader, session, got, want)
+		}
+	}
+}
+
+// login signs Claude Code in to a synthetic account; "" leaves a file that names none. Each id needs
+// its own length, since the file is read again only when its size or time changes.
+func (s *sharedReading) login(id string) {
+	s.t.Helper()
+	home, _ := os.UserHomeDir()
+	body := `{}`
+	if id != "" {
+		body = `{"oauthAccount":{"accountUuid":"` + id + `"}}`
+	}
+	if err := os.WriteFile(ClaudeConfigFile(home), []byte(body), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// signedIn is the reference of the account the snapshot saw last.
+func (s *sharedReading) signedIn() string {
+	s.t.Helper()
+	ref := ClaudeSubscription(s.cache)
+	if ref == "" {
+		s.t.Fatal("fixture has no signed-in account")
+	}
+	return ref
+}
+
+func TestGatewayWindowsNeverInheritTheSignedInAccount(t *testing.T) {
+	const gateway = "https://gateway.example/v1"
+	s := newSharedReading(t)
+	s.login("synthetic-one")
+	s.render("claude", 92, 75)
+	one := s.signedIn()
+	s.endpoint, s.spend = gateway, 5
+	s.render("gateway", -1, -1)
+	s.wantEverywhere("gateway last", "gateway", "spend=5/0")
+	s.wantBinding("gateway last", "gateway", "")
+	s.wantBinding("gateway last, no session named", "", "")
+	s.wantBinding("gateway last", "claude", one)
+
+	// The account changes while the gateway is the active endpoint.
+	s.login("synthetic-number-two")
+	s.render("gateway", -1, -1)
+	two := s.signedIn()
+	if two == one {
+		t.Fatal("fixture did not switch accounts")
+	}
+	s.wantEverywhere("switched on the gateway", "claude", "")
+	s.wantEverywhere("switched on the gateway", "gateway", "spend=5/0")
+	s.wantBinding("switched on the gateway", "gateway", "")
+
+	// Claude's own endpoint renders again: its windows are the new account's, the gateway's still nobody's.
+	s.endpoint, s.spend = "", 0
+	s.render("claude", 4, 2)
+	s.wantEverywhere("Claude last", "claude", "five_hour=2/0 weekly=4/0")
+	s.wantBinding("Claude last", "claude", two)
+	s.wantEverywhere("Claude last", "gateway", "spend=5/0")
+	s.wantBinding("Claude last", "gateway", "")
+}
+
+// The sign-in file can be unreadable for a moment. What a session reports then is not the next
+// account's after a switch that a gateway session is the first to see.
+func TestNumbersReportedWhileTheAccountIsUnreadableStayWithIt(t *testing.T) {
+	s := newSharedReading(t)
+	s.login("synthetic-one")
+	s.render("claude", 90, 70)
+	s.login("")
+	s.render("claude", 92, 75)
+	s.wantEverywhere("unreadable", "claude", "five_hour=75/0 weekly=92/0")
+	s.wantBinding("unreadable", "claude", "")
+	s.login("synthetic-number-two")
+	s.endpoint = "https://gateway.example/v1"
+	s.render("gateway", 7, -1)
+	s.endpoint = ""
+	s.render("claude", 92, 75)
+	s.wantEverywhere("the first account's numbers repeated", "claude", "")
+	s.render("claude", 4, 2)
+	s.wantEverywhere("the second account", "claude", "five_hour=2/0 weekly=4/0")
+	s.wantBinding("the second account", "claude", s.signedIn())
+}
+
+// Windows recorded before any account was known are bound by a response, not by the sign-in alone.
+func TestWindowsWithoutAnAccountAreBoundOnlyByAResponse(t *testing.T) {
+	s := newSharedReading(t)
+	s.render("claude", 40, 20)
+	s.login("synthetic-one")
+	s.endpoint = "https://gateway.example/v1"
+	s.render("gateway", 7, -1)
+	s.signedIn()
+	s.wantBinding("seen from the gateway", "claude", "")
+	s.endpoint = ""
+	s.render("claude", 40, 20)
+	s.wantEverywhere("repeated", "claude", "five_hour=20/0 weekly=40/0")
+	s.wantBinding("repeated", "claude", "")
+	s.render("claude", 41, 21)
+	s.wantBinding("a response", "claude", s.signedIn())
+}
+
+// A snapshot saved before windows named their account holds Claude's windows under the identity beside them.
+func TestSnapshotWithoutAWindowsReferenceKeepsItsBinding(t *testing.T) {
+	older := []string{"windowsRef", "evidence", "readings", "pools"}
+	for _, tc := range []struct {
+		endpoint string
+		without  []string
+		bound    bool
+	}{{"", older, true}, {"", older[:1], true}, {"https://gateway.example/v1", older, false}} {
+		s := newSharedReading(t)
+		s.login("synthetic-one")
+		s.endpoint = tc.endpoint
+		s.render("a", 40, 20)
+		raw, _ := os.ReadFile(snapshotPath(s.cache))
+		var old map[string]any
+		if err := json.Unmarshal(raw, &old); err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range tc.without {
+			delete(old, k)
+		}
+		if err := os.WriteFile(snapshotPath(s.cache), marshal(old), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if tc.bound {
+			want = s.signedIn()
+		}
+		s.wantBinding("saved by an older version on "+tc.endpoint, "a", want)
+	}
+}
+
+// Claude's own address set explicitly is still Claude's: the same shared reading and the same account.
+func TestExplicitClaudeAddressIsNoCustomEndpoint(t *testing.T) {
+	s := newSharedReading(t)
+	s.login("synthetic-one")
+	s.render("default", 92, 75)
+	s.endpoint = "https://api.anthropic.com"
+	s.render("explicit", 93, 76)
+	for _, session := range []string{"default", "explicit"} {
+		s.wantEverywhere("explicit last", session, "five_hour=76/0 weekly=93/0")
+		s.wantBinding("explicit last", session, s.signedIn())
+	}
+}

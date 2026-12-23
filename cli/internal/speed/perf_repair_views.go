@@ -8,13 +8,13 @@ import (
 
 // Existing pricing slots already contain split input. Preserve them only when
 // the same source requests reproduce them, including the recorded provider.
-func repairSlotsMatch(row *PerfRow, requests []dbRow) bool {
+func repairSlotsMatch(row *PerfRow, requests []repairRequest) bool {
 	if len(row.Slots) == 0 {
 		return true
 	}
 	var current PerfRow
 	for _, r := range requests {
-		q := dbRequest(r, config{}, time.UnixMilli(r.end))
+		q := dbRequest(r.dbRow, config{}, time.UnixMilli(r.end))
 		q.slot = slotted(row.Source) || q.priceProvider != ""
 		current.addSlot(q)
 	}
@@ -23,9 +23,9 @@ func repairSlotsMatch(row *PerfRow, requests []dbRow) bool {
 
 // A row can be retotaled only if its entire request set is covered. Stage the
 // related writes as a unit, including a compacted hour that spans models.
-func (l *PerfLedger) planRepairViews(long *LongLedger, source string, epoch *GrantEpoch, changes map[repairCohort][]dbRow) ([]func(), bool) {
+func (l *PerfLedger) planRepairViews(long *LongLedger, source string, epoch *GrantEpoch, changes map[repairCohort][]repairRequest) ([]func(), bool) {
 	var patches []func()
-	stage := func(group []dbRow, count int, output *int64, kinds *TokenKinds) bool {
+	stage := func(group []repairRequest, count int, output *int64, kinds *TokenKinds) bool {
 		usage := sumRepairUsage(group)
 		if len(group) != count || !usage.matches(source, *output, kinds) {
 			return false
@@ -33,7 +33,7 @@ func (l *PerfLedger) planRepairViews(long *LongLedger, source string, epoch *Gra
 		patches = append(patches, func() { usage.apply(source, output, kinds) })
 		return true
 	}
-	hours := map[string][]dbRow{}
+	hours := map[string][]repairRequest{}
 	for key, group := range changes {
 		for _, r := range group {
 			r.model = key.model
@@ -48,12 +48,16 @@ func (l *PerfLedger) planRepairViews(long *LongLedger, source string, epoch *Gra
 		}
 		group := hours[h.Hour]
 		if h.Model != "" {
-			group = slices.DeleteFunc(slices.Clone(group), func(r dbRow) bool { return r.model != h.Model })
+			group = slices.DeleteFunc(slices.Clone(group), func(r repairRequest) bool { return r.model != h.Model })
 		}
-		if source == "zcode" && h.Model == "" && h.InputTokens == nil {
-			continue // compaction discarded the input total
+		kinds := &h.TokenKinds
+		if h.Model == "" {
+			kinds = nil // compaction discarded the token buckets
+			if source == "zcode" && h.ObservedRequests > len(group) {
+				continue // the hour also holds other models, and has no input to correct
+			}
 		}
-		if len(group) != 0 && !stage(group, h.ObservedRequests, &h.ObservedOutputTokens, &h.TokenKinds) {
+		if len(group) != 0 && !stage(group, h.ObservedRequests, &h.ObservedOutputTokens, kinds) {
 			return nil, false
 		}
 	}
@@ -65,8 +69,12 @@ func (l *PerfLedger) planRepairViews(long *LongLedger, source string, epoch *Gra
 		for j := range s.Days {
 			d := &s.Days[j]
 			group := changes[repairCohort{d.Day, d.Model}]
-			group = slices.DeleteFunc(slices.Clone(group), func(r dbRow) bool { return r.session != s.Key })
-			if len(group) != 0 && !stage(group, d.ObservedRequests, &d.ObservedOutputTokens, d.Kinds) {
+			group = slices.DeleteFunc(slices.Clone(group), func(r repairRequest) bool { return r.session != s.Key })
+			kinds := d.Kinds
+			if kinds != nil && *kinds == (TokenKinds{}) {
+				kinds = nil // begun before session days kept buckets, so every one stayed unknown
+			}
+			if len(group) != 0 && !stage(group, d.ObservedRequests, &d.ObservedOutputTokens, kinds) {
 				return nil, false
 			}
 		}

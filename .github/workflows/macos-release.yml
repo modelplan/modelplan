@@ -492,7 +492,8 @@ jobs:
           name: modelplan-macos-update-signed
           path: ${{ runner.temp }}/update-artifact/
           if-no-files-found: error
-          retention-days: 30
+          # #2755: macos-publication-check.yml compares the live files with this artifact for as long as it exists.
+          retention-days: 90
       - name: Leave a draft release (archive of every build, mirror for the previous version)
         env:
           GH_TOKEN: ${{ github.token }}

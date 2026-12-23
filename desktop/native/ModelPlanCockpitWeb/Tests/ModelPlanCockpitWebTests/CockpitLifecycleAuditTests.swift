@@ -701,6 +701,48 @@ import ModelPlanWire
     XCTAssertTrue(rig.deck.installedWeb === rig.page.verificationWebView)
   }
 
+  /// #2624 on the real window: a press elsewhere, another app and another key window leave the TE Deck open; it is an
+  /// ordinary window under the mark too; its own close asks the app's entry decision first.
+  func testTheTEDeckStaysOpenOnAPressElsewhereAndClosesThroughTheEntryDecision() async throws {
+    let rig = try deckRig(), page = rig.page
+    defer { page.discard() }
+    // The page may act only while it is key, which the test process never is.
+    page.verificationNoWindowVisibility = .init(visible: true, occluded: false, key: true)
+    try await openVisible(rig)
+    let window = try XCTUnwrap(page.window)
+    XCTAssertTrue(page.isAttached)
+    XCTAssertEqual(window.level, .normal)
+    page.outsidePress(CGPoint(x: window.frame.minX - 40, y: window.frame.minY - 40), eventType: .leftMouseDown)
+    for reason in [DismissReason.outsidePress, .appResigned, .keyResigned] { XCTAssertEqual(page.dismissal.request(reason), .ignored) }
+    XCTAssertFalse(page.isClosing)
+    XCTAssertTrue(window.isVisible)
+    var asked = 0
+    page.closesThroughEntry = { asked += 1; return true }
+    try rig.post("action", ["action": "close"])
+    XCTAssertEqual(asked, 1)
+    XCTAssertTrue(window.isVisible, "the decision owns the close")
+    page.closesThroughEntry = { asked += 1; return false }
+    try rig.post("action", ["action": "close"])
+    XCTAssertEqual(asked, 2)
+    XCTAssertFalse(page.isVisibleToUser, "with nothing decided the window closes itself")
+    XCTAssertEqual(failures, [])
+  }
+
+  /// #2624: the Deck pressed for on another display goes to its attached place there at once and stays open.
+  func testGoHomePutsADraggedDeckAtItsAttachedPlaceWithoutClosingIt() async throws {
+    let rig = try deckRig(reduceMotion: false), page = rig.page
+    defer { page.discard() }
+    try await openVisible(rig)
+    let window = try XCTUnwrap(page.window), home = window.frame
+    page.setAttached(false)
+    page.goHome()
+    XCTAssertTrue(page.isAttached)
+    XCTAssertEqual(window.frame, home, "no flight")
+    XCTAssertTrue(window.isVisible)
+    XCTAssertFalse(page.isClosing)
+    XCTAssertEqual(failures, [])
+  }
+
   /// The page paints once while hidden and posts its frame then. The open must show it: the page has nothing new to say.
   func testADeckBlankedAfterTheWarmPaintShowsItsFrameAgainOnOpen() async throws {
     let rig = try deckRig(), page = rig.page, deck = rig.deck
