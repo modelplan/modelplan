@@ -604,6 +604,30 @@ test("default single GUI slot routes busy to hosted and idle to owner, compile i
   assert.equal(decide({ label: compile, now, inventory: online, jobs: [owner, owner, hosted, hosted] }).pool, "hosted");
 });
 
+// #2264: the run list is read one status at a time, so a run can change status between two of those reads.
+for (const [from, to] of [["queued", "in_progress"], ["in_progress", "queued"]]) {
+  test(`#2264: a compile run that moves from ${from} to ${to} between the status reads still occupies the pool`, async (t) => {
+    let status = from, jobReads = 0;
+    t.mock.method(console, "log", () => {});
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith("/jobs")) {
+        jobReads++;
+        const busy = { status, labels: ["self-hosted", "modelplan-compile"], created_at: new Date().toISOString(), run_id: 1 };
+        return { ok: true, json: async () => ({ jobs: [busy, busy] }) };
+      }
+      const asked = u.searchParams.get("status");
+      const workflow_runs = asked === status ? [{ id: 1 }] : [];
+      if (asked === from || asked === to) status = to; // the run moves right after the first read of either status
+      return { ok: true, json: async () => ({ workflow_runs }) };
+    });
+    const result = await main({ LABEL: "modelplan-compile", RUNNER_INVENTORY: live(), OWN_RUN_ID: "99", GITHUB_REPOSITORY: "o/r" });
+    assert.equal(result.pool, "hosted", result.reason);
+    assert.match(result.reason, /modelplan-compile is occupied/);
+    assert.equal(jobReads, 1, "a run listed under two statuses is read once");
+  });
+}
+
 test("an Actions rate limit selects hosted and logs the failed read", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 403 }));
   const log = t.mock.method(console, "log", () => {});
