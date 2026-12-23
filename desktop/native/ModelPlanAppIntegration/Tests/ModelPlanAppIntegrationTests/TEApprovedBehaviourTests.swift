@@ -94,12 +94,19 @@ import XCTest
         let layout = TEWidgetLayout(side: 56, count: 1)
         let key = layout.topKey
         let lamp = CGPoint(x: key.maxX - 7.5, y: key.minY + 9)
+        // Just outside the lamp, where only its bloom can reach, and bare cap far from it.
+        let bloom = CGPoint(x: lamp.x - 2.5, y: lamp.y)
+        let cap = CGPoint(x: key.minX + 8, y: lamp.y)
         for dark in [false, true] {
             try view.applyTEWidget([reading], layout: layout, dark: dark, locale: "en", marks: [:], topMark: nil,
                 peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
             XCTAssertLessThan(try pixel(view, lamp).redComponent, 0.28, "off is darker than the cap, dark=\(dark)")
+            XCTAssertEqual(try pixel(view, bloom).greenComponent, try pixel(view, cap).greenComponent,
+                           accuracy: 0.005, "off has no glow, dark=\(dark)")
             view.setTEWidgetUnread(true)
             XCTAssertGreaterThan(try pixel(view, lamp).greenComponent, 0.85, "unread is white, dark=\(dark)")
+            XCTAssertGreaterThan(try pixel(view, bloom).greenComponent, try pixel(view, cap).greenComponent + 0.02,
+                                 "unread glows on the cap, dark=\(dark)")
             view.setTEWidgetDeckOpen(true)
             XCTAssertLessThan(try pixel(view, lamp).greenComponent, 0.6, "the open Deck stays orange, dark=\(dark)")
         }

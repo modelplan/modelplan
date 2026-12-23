@@ -54,10 +54,11 @@ import AppKit
         // Off is darker than the key cap on both bodies; a light grey reads as lit (#2608).
         (deckOpen ? accent : unread ? light : NSColor(white: 0.22, alpha: 1)).setFill()
         NSGraphicsContext.saveGraphicsState()
-        if deckOpen {
+        if deckOpen || unread {
+            // Unread blooms like the web --te-white-glow; the open Deck keeps its orange bloom.
             let glow = NSShadow()
-            glow.shadowColor = accent.withAlphaComponent(dark ? 0.50 : 0.38)
-            glow.shadowBlurRadius = dark ? 6 : 5
+            glow.shadowColor = deckOpen ? accent.withAlphaComponent(dark ? 0.50 : 0.38) : light.withAlphaComponent(0.66)
+            glow.shadowBlurRadius = deckOpen ? (dark ? 6 : 5) : (dark ? 5 : 4)
             glow.set()
         }
         let key = layout.topKey
