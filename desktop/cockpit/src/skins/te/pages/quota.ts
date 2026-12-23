@@ -15,7 +15,7 @@ import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML, tapeNoteText, tapePlateTime } from '../tape.js';
-import { eventNeighbours, plateOffset, readingOffset, tapeView } from '../tape-input.js';
+import { countdownOffset, eventNeighbours, plateOffset, readingOffset, tapeView } from '../tape-input.js';
 import { canPush } from '../tape-push.js';
 import { countedDay, sameLocalDay, subscriptionUsageTotals } from '../usage.js';
 
@@ -38,7 +38,9 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   // window the engine calls full may run over (AUD-07), so it is never written as used up.
   const number = !window.full && !c.showUsed && amount === 0 ? c.text('used') : String(Math.round(amount));
   const until = window.reset - now - readingOffset(c, now);
-  const reset = !keptWindow && until > 0 ? c.since(until / 60_000) : '';
+  // A window that has reset by the preview's instant has no countdown, whatever time the plate shows.
+  const left = window.reset - now - countdownOffset(c, now);
+  const reset = !keptWindow && until > 0 && left > 0 ? c.since(left / 60_000) : '';
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
@@ -62,7 +64,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
       ${keptWindow ? `<small>${html([label, teTapeWords[c.appearance.locale].tapeNoReading].filter(Boolean).join(' · '))}</small>` :
-        expiry < Infinity ? `<small>${label ? html(label) + ' · ' : ''}<span>${html(teExpiryText(c.appearance.locale, c.since(expiry / 60_000)))}</span></small>` :
+        expiry < Infinity ? `<small>${label ? html(label) + ' · ' : ''}<span>${html(teExpiryText(c.appearance.locale, c.since((lapsesAt(window) - now - countdownOffset(c, now)) / 60_000)))}</span></small>` :
         unknownReset ? `<small>${label ? html(label) + ' · ' : ''}<span>${teQuotaWords[c.appearance.locale].unknownReset}</span></small>` :
         label && description && !overage ? labelReset(c, label, description, reset, remaining === 0) :
         label || description ? `<small${overage ? ` class="te-overage-reset"${narrow ? ` title="${html(teOverageReset(c.appearance.locale, reset))}"` : ''}` : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;

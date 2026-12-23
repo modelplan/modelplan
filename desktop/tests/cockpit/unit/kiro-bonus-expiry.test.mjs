@@ -60,3 +60,16 @@ test('the same date as a reset still draws one, so the check above can fail', ()
   assert.match(tapeHTML({}, [selected], selected, now, '7d', 'en', name => name.en), /te-tape-reset/);
   assert.match(value(deck('en'), window, selected, now, false, true), /In 2d/);
 });
+
+test('a preview on a forecast counts to the expiry from the time it shows, as it does for a reset', () => {
+  // The plan runs out in 2 h 52 min (14:52); the preview reads that as 14:45, and the grant lapses at 17:07.
+  const runOut = now + 172 * 60_000, lapse = now + 307 * 60_000;
+  const plan = { ...grant(50), reset: now + 6 * HOUR, runOut,
+    wire: { ...grant(50).wire, id: 'plan', role: 'session', durationSeconds: 18_000, poolKey: 'main', expiresAt: undefined } };
+  const bonus = grant(80, lapse), kiro = row([plan, bonus]);
+  const c = deck('en', { model: { now, data: { details: { resetEvents: [] } } }, rows: [{ ...kiro, account: { valueState: 'current' } }], scope: 'kiro', range: '7d',
+    tapeOffset: runOut - now, tapeReadingAt: runOut, since: minutes => Math.round(minutes) + 'min' });
+  assert.match(visible(value(c, bonus, kiro, now, false, true)), /Expires in 142min/);
+  // Past the expiry itself there is no quota to show.
+  assert.match(value({ ...c, tapeOffset: lapse - now, tapeReadingAt: lapse }, bonus, kiro, now, false, true), /te-missing/);
+});

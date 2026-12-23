@@ -33,7 +33,21 @@ import ModelPlanSettings
         XCTAssertNil(TEWidgetTime.expires(until: now, now: now, chinese: false))
     }
 
+    /// The block has nothing timed to list for a grant, even one that lapses within 24 hours, so it is exactly the approved
+    /// "nothing ahead" sentence. That sentence contains the word "reset", so the rows are compared whole, not searched.
     func testNextBlockListsNoResetForTheGrant() {
-        XCTAssertFalse(row().cardNextRows(at: now, english: true).contains { $0.value.localizedCaseInsensitiveContains("reset") })
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+        for hours in [5 * 24 + 18, 3] {
+            var row = row()
+            row.expiryTimes = ["bonus": now.addingTimeInterval(Double(hours) * 3_600)]
+            XCTAssertEqual(row.cardNextRows(at: now, english: true, calendar: utc).map(\.value), ["No resets or peaks in the next 24 h"])
+            XCTAssertEqual(row.cardNextRows(at: now, english: false, calendar: utc).map(\.value), ["接下来 24 小时没有重置，也没有高峰"])
+        }
+        // The same date as a plan window's reset is listed, so the check above can fail.
+        var input = DockInstrumentInput(id: "member", name: "Kiro", windows: [
+            .init(id: "plan", period: .month, label: "Credits", remainingPercent: 80, resetsAt: now.addingTimeInterval(3 * 3_600), durationSeconds: 2_592_000)])
+        input.dataState = .fresh
+        XCTAssertEqual(DockContentRow(input: input, reason: "", nextStep: "").cardNextRows(at: now, english: true, calendar: utc).map(\.value),
+                       ["Next", "11:00 monthly reset"])
     }
 }

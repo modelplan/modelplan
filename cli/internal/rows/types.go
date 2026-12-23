@@ -139,6 +139,9 @@ type Account struct {
 type WidgetRefill struct {
 	WindowID string    `json:"windowId" schema:"maxLength=160"`
 	At       time.Time `json:"at"`
+	// FromEmpty: the window that reset is the one shown before; the display has moved to WindowID, so the fill starts
+	// from an empty bar, whatever the bar last drew.
+	FromEmpty bool `json:"fromEmpty,omitempty" null:"forbidden"`
 }
 
 // AccountToday contains only observed values; omission means unknown.

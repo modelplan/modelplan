@@ -540,6 +540,9 @@ struct StatusNoticePresentation {
         composition.dock.cockpitEntryEnabled = self.cockpitEntryEnabled
         composition.dock.menuNoticeDidChange = { [weak self] notice, first in self?.applyMenuNotice(notice, first: first) }
         composition.dock.showSettings = settingsHost.action
+        composition.dock.suspensionReason = { [weak self] in
+            self?.lifecycleState.map { EngineRowsText.suspended($0.reason) }
+        }
         composition.dock.resetPosition = { [weak self] in self?.resetPositions() }
         composition.dock.showConsole = { [weak self] in
             let point = NSEvent.mouseLocation
@@ -567,6 +570,8 @@ struct StatusNoticePresentation {
     }
     /// D90: the manual key area shows only while the connected engine negotiated `reader_key`.
     private var readerKeyBackend: AppServerReaderKeyBackend?
+    /// P2-54: set by the factory for the installed app; nil keeps pasted keys in the engine's file.
+    var readerKeyVault: ReaderKeyVault?
     private func updateReaderKeyCapability() {
         guard let delivery = composition.store.snapshot.delivery, composition.client.isCurrent(delivery) else {
             if readerKeyBackend != nil { readerKeyBackend = nil; scopeBinding.entry.readerKeys = nil }
@@ -576,11 +581,14 @@ struct StatusNoticePresentation {
         Task { @MainActor [weak self] in
             guard let self else { return }
             let supported = await self.composition.client.supportsCapability("reader_key")
+            let keepsInVault = await self.composition.client.supportsCapability("readerKeyVaultV1")
             guard supported, !self.terminating, self.composition.client.isCurrent(delivery), self.readerKeyBackend == nil else { return }
             let binding = self.scopeBinding
-            let backend = AppServerReaderKeyBackend(client: self.composition.client, store: self.composition.store, allow: { scope in await binding.allow(scope: scope) })
+            let backend = AppServerReaderKeyBackend(client: self.composition.client, store: self.composition.store,
+                                                    vault: keepsInVault ? self.readerKeyVault : nil, allow: { scope in await binding.allow(scope: scope) })
             self.readerKeyBackend = backend
             binding.entry.readerKeys = backend
+            await backend.settleAtLaunch()
         }
     }
     /// SET-9-29: capabilities are fixed per engine session, so each session asks once. The

@@ -10,6 +10,7 @@
 package quota
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
@@ -437,6 +438,9 @@ type Paths struct {
 	// ZCodeLoginSkipped: the fixed error code an established ZCode subscription reports when the
 	// sign-in route was skipped for this projection (file_missing, file_unreadable, other); "" otherwise.
 	ZCodeLoginSkipped string
+	// ManualKeychain (P2-54) asks the app for a pasted key it keeps in the Keychain, for one background
+	// read: the key with "ok", or a credential outcome word. nil outside the app's engine.
+	ManualKeychain func(ctx context.Context, provider string) (key, status string)
 	// UnlockedAt: when the user last unlocked this Mac, as the app reported it to this process; zero
 	// otherwise. It lets one Keychain read that failed temporarily before it go again early.
 	UnlockedAt time.Time
