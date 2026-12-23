@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Design rulings 12-16 (accept-1216/design-rulings-zh.md) for the Full Panel web pages. The number in each test name is the question.
+import { teGlanceConclusion } from '../../../cockpit/.tmp/compiled/src/strings/te/quota.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { withQuotaDisplay } from '../quota-display-fixture.mjs';
 
-globalThis.document ??= { documentElement: {} };
+globalThis.document ??= { documentElement: {}, timeline: { currentTime: 0 } };
 linkCompiledStudy();
 const compiled = '../../../cockpit/.tmp/compiled/src/';
 const { conclusions, quotaPace, value } = await import(compiled + 'skins/te/pages/quota.js');
 const { quotaRows } = await import(compiled + 'skins/te/quota.js');
 const { teCopy, teCountdown } = await import(compiled + 'strings/te/common.js');
-const { teGapSpan } = await import(compiled + 'strings/te/quota.js');
+const { teGapSpan, teWindowPeriod } = await import(compiled + 'strings/te/quota.js');
 const { usageNumber } = await import(compiled + 'skins/te/usage-data.js');
 const { shareText, usageSlots } = await import(compiled + 'skins/te/usage.js');
 const { observe, readAt } = await import(compiled + 'skins/te/page.js');
@@ -23,8 +25,8 @@ const utc = at => new Date(at).toISOString().slice(11, 16);
 
 function stub(locale, rows, extra = {}) {
   const c = {
-    appearance: { locale }, rows, gap: null, tapeOffset: 0, glance: false, models: [], modelID: '', preview: null, holdingDial: false,
-    scope: 'all', note: '', range: 'today', model: { data: { projection: { rows: [] } } }, engineBusy: false, showUsed: false, active: true,
+    appearance: { locale }, rows, gap: null, tapeOffset: 0, tapeReadingAt: null, page: 0, glance: false, models: [], modelID: '', preview: null, holdingDial: false,
+    scope: 'all', note: '', range: 'today', root: { dataset: {} }, model: { now, data: { projection: { rows: [] } } }, engineBusy: false, showUsed: false, active: true,
     local: text => text[locale === 'zh-CN' ? 'zh' : 'en'],
     text: key => teCopy[locale][key],
     since: minutes => teCountdown(locale, minutes),
@@ -35,10 +37,19 @@ function stub(locale, rows, extra = {}) {
 }
 const wire = (id, role, durationSeconds, label) => ({ id, role, durationSeconds, label, poolKey: 'main', modelScope: null });
 const win = (wireWindow, fields) => ({ wire: wireWindow, remaining: 50, reset: now + 3 * HOUR, runOut: null, full: false, pace: null, ...fields });
-const row = (id, name, windows, fields = {}) => ({
-  id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription' }, ...fields,
-});
-const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5时' });
+// The page draws Go's display object, so a stub row carries the one Go would send for it: usable while read and not waiting
+// (kept for an hour once old), available when every plan window has room or may run over, billed per use at a full 0 %.
+const display = ({ windows, failed, consent, stale, observed }) => {
+  const plan = windows.filter(window => window.remaining !== null);
+  const readingUsable = !failed && !consent && (!stale || (now - observed >= 0 && now - observed <= HOUR));
+  return { state: 'normal', readingUsable, available: readingUsable && plan.length > 0 && plan.every(window => window.full || window.remaining > 0),
+    payAsYouGo: plan.some(window => window.full && window.remaining <= 0), order: '', cells: [{}, {}], windows: [] };
+};
+const row = (id, name, windows, fields = {}) => {
+  const stub = { id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription', valueState: 'current' }, ...fields };
+  return { display: display(stub), ...stub };
+};
+const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5 小时' });
 const week = wire('wk', 'weekly', 604_800, { en: 'Week', zh: '周' });
 const gapText = html => /<p class="te-tape-note te-muted">([^<]*)<\/p>/.exec(html)?.[1];
 const exhausted = () => row('codex', 'Codex', [win(five, { remaining: 0, reset: now + 3 * HOUR })]);
@@ -54,8 +65,9 @@ test('#1932: the All view keeps the run-out headline and the expired reading det
   const current = row('claude', 'Claude Code', [win(five, { runOut: now + HOUR, pace: 'tight' })]);
   const rows = [expired, current];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\)"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
-  assert.match(markup, /<\/h2><p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
+  assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\) · Readings[^"]*"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
+  assert.match(markup, /title="[^"]* · Readings are out of date · Updates after the next successful read\."/);
+  assert.doesNotMatch(markup, /te-tape-note/);
 });
 
 test('section 5: a subscription the engine says lasts to its reset (on_track, surplus, full) covers the gap', () => {
@@ -90,7 +102,7 @@ test('Q23: gap coverage uses the engine forecast when the reset is unknown', () 
   const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-window-deadlines.json', import.meta.url), 'utf8')).result.data.projection;
   const kimi = structuredClone(capture.rows.find(item => item.id === 'kimi')), account = kimi.accounts[0];
   const weekly = { ...account.windows.find(item => item.role === 'weekly'), remainingPercent: 10,
-    current: true, validUntil: '2099-01-01T00:00:00Z' };
+    current: true, validUntil: '2099-01-01T00:00:00Z', observedAt: null /* the capture's own window time would stay behind the moved clock */ };
   for (const key of ['resetsAt', 'displayUntil', 'displayEnds', 'nextChangeAt']) delete weekly[key];
   Object.assign(kimi, { state: 'fresh', expiresAt: '2099-01-01T00:00:00Z' });
   Object.assign(account, { valueState: 'current', subscriptionRef: 'kimi-ref', freshUntil: '2099-01-01T00:00:00Z', observedAt: new Date(now).toISOString(), windows: [weekly] });
@@ -98,7 +110,7 @@ test('Q23: gap coverage uses the engine forecast when the reset is unknown', () 
   const gapText20 = minutes => {
     const forecast = { source: 'kimi', subscriptionRef: 'kimi-ref', windowId: weekly.id, pace: 'tight', observedAt: account.observedAt,
       basis: minutes === null ? 'none' : 'recent-rate', runsOutAt: minutes === null ? null : new Date(now + minutes * 60_000).toISOString() };
-    const [read] = quotaRows({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [forecast] } }, now);
+    const [read] = quotaRows(withQuotaDisplay({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [forecast] } }), now);
     assert.equal(read.windows[0].pace, 'tight');
     assert.equal(read.windows[0].forecastAt, minutes === null ? null : now + minutes * 60_000);
     assert.equal(read.windows[0].runOut, null, 'the Full Panel writes no warning without a reset');
@@ -113,12 +125,12 @@ test('#2005: a full window with no reset and no forecast is not evidence for the
   const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-window-deadlines.json', import.meta.url), 'utf8')).result.data.projection;
   const kimi = structuredClone(capture.rows.find(item => item.id === 'kimi')), account = kimi.accounts[0];
   const weekly = { ...account.windows.find(item => item.role === 'weekly'), remainingPercent: 0, full: true,
-    current: true, validUntil: '2099-01-01T00:00:00Z' };
+    current: true, observedAt: new Date(now).toISOString(), validUntil: '2099-01-01T00:00:00Z' };
   for (const key of ['resetsAt', 'displayUntil', 'displayEnds', 'nextChangeAt']) delete weekly[key];
   Object.assign(kimi, { state: 'fresh', expiresAt: '2099-01-01T00:00:00Z' });
   Object.assign(account, { valueState: 'current', freshUntil: '2099-01-01T00:00:00Z', observedAt: new Date(now).toISOString(), windows: [weekly] });
   delete account.lastFailure;
-  const [read] = quotaRows({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [] } }, now);
+  const [read] = quotaRows(withQuotaDisplay({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [] } }), now);
   assert.equal(read.windows[0].full, true);
   assert.ok(Number.isNaN(read.windows[0].reset));
   assert.equal(read.windows[0].forecastAt, null);
@@ -189,7 +201,7 @@ test('#2017: a window that resets before the gap starts cannot rule a subscripti
 
 test('Q23: the used-up first line keeps the fact and the gap length; no recommendation words', () => {
   const html = gapPage('zh-CN', [exhausted(), other('claude', 'Claude Code', { pace: 'on_track' })]);
-  assert.match(html, /Codex 5时额度已用完 · 15:00 恢复/);
+  assert.match(html, /Codex 5 小时额度已用完 · 15:00 恢复/);
   assert.match(html, /<small>空档 3时<\/small>/);
   assert.doesNotMatch(html, /先用|first|then /);
 });
@@ -312,7 +324,8 @@ test('Q18: the page key keeps a time being previewed and returns to All', () => 
     tapeOffset: 3 * HOUR, tapeHover: 0.3, page: 0, scope: 'r2', screenPage: 0, hardware: undefined, alerts: false, more: false, detected: [],
     actions: { action: (...args) => actions.push(args) }, get: () => ({ disabled: false }), refresh() {}, widgetTapeMinute: 777,
     root: { dispatchEvent() {}, hasAttribute: () => false, dataset: { reduceMotion: 'true' } },
-    screen: { dataset: {}, getBoundingClientRect: () => ({ height: 528 }) },
+    abort: new AbortController(),
+    screen: { dataset: {}, getBoundingClientRect: () => ({ height: 528 }), animate: () => ({ addEventListener() {}, cancel() {} }) },
     top: { ...glass, cloneNode: () => ({ ...glass }) }, lower: { ...glass, cloneNode: () => ({ ...glass }) },
     pages: { models: { wireframe: false, onLeave() {}, onReselect() {} } },
     reminderMemory: { acknowledge() {} },
@@ -326,4 +339,85 @@ test('Q18: the page key keeps a time being previewed and returns to All', () => 
   act(c, 'next');
   assert.equal(c.page, 0, 'the last page cycles back to the first');
   assert.equal(c.tapeOffset, 3 * HOUR);
+});
+
+test('five-hour labels carry their own cadence; named limits still show the period', () => {
+  for (const [locale, label, period] of [['en', '5 hours', 'Every 5 hours'], ['zh-CN', '5 小时', '每 5 小时']]) {
+    assert.equal(teWindowPeriod(locale, 18_000, label), '');
+    assert.equal(teWindowPeriod(locale, 18_000, 'Opus'), period);
+  }
+});
+
+test('#2233: the quota conclusion orders a factual return within quota and a forecast run-out', () => {
+  const metered = row('cursor', 'Cursor', [win(five, { remaining: 0, full: true, reset: now + HOUR })], { account: { kind: 'subscription', valueState: 'current', plan: {} } });
+  const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
+  const rows = [forecast, metered];
+  const all = conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(all, /title="Cursor back within quota 13:00 \(pay-as-you-go now\)"/);
+  forecast.windows[0].runOut = now + HOUR / 2;
+  assert.match(conclusions(stub('en', rows), undefined, rows, now, false), /Claude 5-hour runs out ~12:30/);
+  const selected = conclusions(stub('zh-CN', rows, { scope: 'cursor' }), metered, rows, now, false);
+  assert.match(selected, /13:00 回到额度内（现在按量）/);
+});
+
+test('#2233: a retained overage window on a fresh row does not replace a current forecast', () => {
+  const metered = row('cursor', 'Cursor', [
+    win(five, { stale: true, remaining: 0, full: true, reset: now + HOUR }),
+    win(week, { stale: false }),
+  ], { account: { kind: 'subscription', valueState: 'current', plan: {} } });
+  const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
+  const rows = [metered, forecast];
+  const all = conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(all, /Claude 5-hour runs out ~14:00/);
+  assert.doesNotMatch(all, /back within quota/);
+  const selected = conclusions(stub('en', rows, { scope: 'cursor' }), metered, rows, now, false);
+  assert.doesNotMatch(selected, /back within quota/);
+});
+
+test('#2233: the next return within quota stays visible alongside an expired-reading notice', () => {
+  const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display-rebuilt.json', import.meta.url), 'utf8')).result.data;
+  const [expired] = quotaRows({ ...capture, subscriptions: [] }, now);
+  const metered = row('cursor', 'Cursor', [win(five, { remaining: 0, full: true, reset: now + HOUR })]);
+  const forecast = row('claude', 'Claude Code', [win(five, { runOut: now + 2 * HOUR, pace: 'tight' })]);
+  const rows = [expired, metered, forecast];
+  const markup = conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(markup, /title="Cursor back within quota 13:00 \(pay-as-you-go now\) · /);
+  assert.match(markup, /title="[^"]* · Readings are out of date · Updates after the next successful read\."/);
+  assert.doesNotMatch(markup, /te-tape-note/);
+});
+
+test('#2013: returning within quota requires every exhausted plan window to reset', () => {
+  const metered = row('cursor', 'Cursor', [
+    win(five, { remaining: 0, full: true, reset: now + HOUR }),
+    win(week, { remaining: 0, full: true, reset: now + 3 * HOUR }),
+  ]);
+  const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
+  const rows = [metered, forecast];
+  const render = () => conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(render(), /Claude 5-hour runs out ~14:00/);
+  forecast.windows[0].runOut = now + 4 * HOUR;
+  assert.match(render(), /Cursor back within quota 15:00/);
+  for (const reset of [NaN, now]) {
+    metered.windows[1].reset = reset;
+    assert.doesNotMatch(render(), /back within quota/);
+  }
+  metered.windows[1].reset = now + 3 * HOUR;
+  metered.windows[1].stale = true;
+  assert.doesNotMatch(render(), /back within quota/);
+});
+
+test('spec section 5: without a time every event kind reads as the preview text after the plate', () => {
+  const texts = locale => {
+    const words = teGlanceConclusion[locale], window = locale === 'en' ? 'weekly' : '周';
+    return [words.restore(''), words.overage(''), words.forecast(window, ''), words.forecast('', ''),
+      words.reset(window, ''), words.reset('', ''), words.announced(''), words.confirmed('')];
+  };
+  assert.deepEqual(texts('en'), ['back', 'back within quota (pay-as-you-go now)', 'weekly runs out (at current pace)',
+    'runs out (at current pace)', 'weekly resets', 'resets', 'announced reset (unconfirmed)', 'extra reset (confirmed)']);
+  assert.deepEqual(texts('zh-CN'), ['恢复', '回到额度内（现在按量）', '周额用完（按当前速度）', '用完（按当前速度）',
+    '周额重置', '重置', '官宣重置（待确认）', '额外重置（已确认）']);
+  // The live line keeps its time.
+  assert.equal(teGlanceConclusion.en.reset('weekly', '13:00'), 'weekly resets 13:00');
+  assert.equal(teGlanceConclusion['zh-CN'].reset('周', '13:00'), '周额 13:00 重置');
+  assert.equal(teGlanceConclusion['zh-CN'].reset('', '13:00'), '13:00 重置');
 });

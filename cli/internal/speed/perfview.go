@@ -683,6 +683,10 @@ type ProjectWindow struct {
 	TotalObservedOutputTokens int64           `json:"totalObservedOutputTokens"`
 	UnattributedOutputTokens  int64           `json:"unattributedOutputTokens"`
 	Top                       []RankedProject `json:"top"`
+
+	// Keep the remaining live projects for a later merge with imported history.
+	// Only Top is published.
+	remaining []RankedProject
 }
 
 // ProjectRanking: the projects whose sessions produced the most observed output tokens, over the
@@ -762,21 +766,26 @@ func (v PerfView) projects(from string) ProjectWindow {
 		sort.Strings(a.p.SubscriptionRefs)
 		all = append(all, a.p)
 	}
+	w.Projects = len(all)
+	w.rank(all)
+	return w
+}
+
+// rank sorts the complete window, computes the displayed shares and retains the
+// remaining projects for any later merge.
+func (w *ProjectWindow) rank(all []RankedProject) {
 	sort.SliceStable(all, func(i, j int) bool {
 		if all[i].ObservedOutputTokens != all[j].ObservedOutputTokens {
 			return all[i].ObservedOutputTokens > all[j].ObservedOutputTokens
 		}
 		return all[i].LastAt.After(all[j].LastAt)
 	})
-	w.Projects = len(all)
-	for i := range all {
-		if i == rankedProjects {
-			break
-		}
+	n := min(len(all), rankedProjects)
+	for i := range all[:n] {
 		all[i].Share = math.Round(float64(all[i].ObservedOutputTokens)/float64(w.TotalObservedOutputTokens)*1000) / 1000
-		w.Top = append(w.Top, all[i])
 	}
-	return w
+	w.Top = all[:n:n]
+	w.remaining = all[n:]
 }
 
 // LatestProject: the project of the harness's most recently active session, "" when unknown.

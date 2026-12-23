@@ -28,6 +28,29 @@ test('a late lamp mutation fails the timing contract',()=>{
  expect(timingVerdict({...step,late:[...step.late,{kind:'mutation',type:'childList'}]})).toEqual({failure:'last mutation or frame exceeded 150 ms'});
 });
 
+for(const changeLive of [false,true]){
+ test(`D612 outgoing bell cleanup ${changeLive?'still records a late live update':'satisfies the interaction budget'}`,async({page})=>{
+  await page.addInitScript(watch,{waitForBellFade:true});
+  await page.goto('data:text/html,<div class="ck-base-out" aria-hidden="true"><i class="bz"></i></div><div id="live"></div>');
+  await page.addStyleTag({content:'@keyframes bz-swap-out { to { opacity: 0 } } .bz { animation: bz-swap-out 60s }'});
+  await page.evaluate(changeLive=>{
+   const bell=document.querySelector('.bz');
+   bell.addEventListener('animationend',()=>{
+    bell.remove();
+    if(changeLive)document.querySelector('#live').dataset.changed='yes';
+   });
+  },changeLive);
+  await page.waitForFunction(()=>document.querySelector('.bz').getAnimations().length>0,null,{polling:25});
+  await page.keyboard.press('Escape');
+  await expect.poll(()=>page.evaluate(()=>window.__walk.results.length)).toBe(1);
+  await page.evaluate(()=>document.querySelector('.bz').dispatchEvent(new AnimationEvent('animationend',{animationName:'bz-swap-out',bubbles:true})));
+  await expect(page.locator('.bz')).toHaveCount(0);
+  const result=await page.evaluate(()=>window.__walk.results[0]);
+  expect(result.late.map(event=>event.attribute)).toEqual(changeLive?['data-changed']:[]);
+  expect(timingVerdict(result)).toEqual(changeLive?{failure:'last mutation or frame exceeded 150 ms'}:{});
+ });
+}
+
 test('an animation-end mutation is attributed to the interaction during the animation',async({page})=>{
  test.skip(process.env.COCKPIT_HEADED_MOTION!=='1','Natural WebKit animation events require headed rendering.');
  await page.addInitScript(watch);

@@ -4,7 +4,7 @@ package consent
 
 import "errors"
 
-func lockFileOS(string) (func(), error) {
+func lockFileOS(string, bool) (func(), error) {
 	return nil, errors.New("reader admission is unsupported on this platform")
 }
 

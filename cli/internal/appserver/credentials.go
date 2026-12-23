@@ -29,6 +29,17 @@ type credentialOperation struct {
 	timer   *time.Timer
 }
 
+// A committed explicit action waiting for cleanup in the same consent generation.
+type deferredCredentialGrant struct {
+	need    CredentialNeed
+	stamp   Stamp
+	expires time.Time
+}
+
+func (g deferredCredentialGrant) current(stamp Stamp) bool {
+	return g.stamp == stamp && time.Now().Before(g.expires)
+}
+
 func validCredential(p wire.CredentialResult) bool {
 	if p.OperationID == "" {
 		return false
@@ -36,7 +47,7 @@ func validCredential(p wire.CredentialResult) bool {
 	switch p.Outcome {
 	case wire.OutcomeOK:
 		return p.AccessToken != nil && len(*p.AccessToken) > 0 && len(*p.AccessToken) <= 64<<10 && (p.ExpiresAt == nil || p.ExpiresAt.After(time.Now()))
-	case wire.OutcomeCanceled, wire.OutcomeDenied, wire.OutcomeNotFound, wire.OutcomeInteractionRequired, wire.OutcomeTimeout, wire.OutcomeError:
+	case wire.OutcomeCanceled, wire.OutcomeDenied, wire.OutcomeNotFound, wire.OutcomeInteractionRequired, wire.OutcomeTimeout, wire.OutcomeError, wire.OutcomeLoginExpired:
 		return p.AccessToken == nil && p.ExpiresAt == nil
 	default:
 		return false
@@ -74,7 +85,12 @@ func (s *Server) RequestCredential(need CredentialNeed) (string, error) {
 	return s.requestCredential(need, false)
 }
 func (s *Server) requestCredential(need CredentialNeed, explicit bool) (string, error) {
-	return s.openCredential(s.ctx, need, explicit, nil)
+	return s.openCredential(s.ctx, need, explicit, nil, nil)
+}
+
+func (s *Server) requestGrantedCredential(need CredentialNeed, stamp Stamp, deadline time.Time) {
+	grant := deferredCredentialGrant{need: need, stamp: stamp, expires: deadline}
+	_, _ = s.openCredential(s.ctx, need, true, nil, &grant)
 }
 
 // ReadCredential is the waitable background capability used by a budgeted
@@ -87,7 +103,7 @@ func (s *Server) ReadCredential(ctx context.Context, need CredentialNeed) (wire.
 		return wire.CredentialResult{}, ProtocolError{wire.CodeCredentialRejected}
 	}
 	reply := make(chan credentialReply, 1)
-	id, err := s.openCredential(ctx, need, false, reply)
+	id, err := s.openCredential(ctx, need, false, reply, nil)
 	if err != nil {
 		return wire.CredentialResult{}, err
 	}
@@ -108,7 +124,7 @@ func (s *Server) ReadCredential(ctx context.Context, need CredentialNeed) (wire.
 		return wire.CredentialResult{}, context.Canceled
 	}
 }
-func (s *Server) openCredential(parent context.Context, need CredentialNeed, explicit bool, reply chan credentialReply) (string, error) {
+func (s *Server) openCredential(parent context.Context, need CredentialNeed, explicit bool, reply chan credentialReply, grant *deferredCredentialGrant) (string, error) {
 	if need.Provider != "claude" && need.Provider != "zai" || need.Interactive && !explicit {
 		return "", ProtocolError{wire.CodeCredentialRejected}
 	}
@@ -124,23 +140,33 @@ func (s *Server) openCredential(parent context.Context, need CredentialNeed, exp
 		return "", err
 	}
 	s.mu.Lock()
-	if !s.initialized || s.stopping {
-		s.mu.Unlock()
+	defer s.mu.Unlock()
+	return s.openCredentialLocked(need, explicit, reply, grant)
+}
+
+func (s *Server) openCredentialLocked(need CredentialNeed, explicit bool, reply chan credentialReply, grant *deferredCredentialGrant) (string, error) {
+	if !s.initialized || s.stopping || s.ctx.Err() != nil {
 		return "", ProtocolError{wire.CodeNotInitialized}
 	}
-	if !s.clientCapabilities["credentials"] {
-		s.mu.Unlock()
+	if !s.clientCapabilities["credentials"] || grant != nil && !grant.current(s.view.Stamp) {
 		return "", ProtocolError{wire.CodeCredentialRejected}
 	}
 	allowed := false
 	for _, scope := range s.view.Consent.Scopes {
-		if scope.Scope == need.Scope && scope.Tool == need.Provider && scope.State == wire.ConsentAllowed && scope.Keychain != nil && *scope.Keychain == wire.KeychainAllow && !scope.CleanupPending && scope.Disabled == nil {
-			allowed = true
-			break
+		if scope.Scope != need.Scope || scope.Tool != need.Provider || scope.State != wire.ConsentAllowed || scope.Keychain == nil || *scope.Keychain != wire.KeychainAllow || scope.Disabled != nil {
+			continue
 		}
+		if scope.CleanupPending && grant != nil && need.Interactive {
+			if s.deferredCredentialGrants == nil {
+				s.deferredCredentialGrants = make(map[string]deferredCredentialGrant)
+			}
+			s.deferredCredentialGrants[need.Provider] = *grant
+			return "", nil
+		}
+		allowed = !scope.CleanupPending
+		break
 	}
 	if !allowed {
-		s.mu.Unlock()
 		return "", ProtocolError{wire.CodeCredentialRejected}
 	}
 	// The grant's own operation goes ahead of its hold and of an earlier read, which the reader
@@ -150,13 +176,14 @@ func (s *Server) openCredential(parent context.Context, need CredentialNeed, exp
 		busy = s.credentialOpenLocked(need.Provider)
 	}
 	if busy {
-		s.mu.Unlock()
 		return "", ProtocolError{wire.CodeBusy}
 	}
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
-		s.mu.Unlock()
 		return "", ProtocolError{wire.CodeInternal}
+	}
+	if grant != nil {
+		delete(s.deferredCredentialGrants, need.Provider)
 	}
 	id := "op-" + hex.EncodeToString(random[:])
 	stamp, session := s.view.Stamp, s.session
@@ -168,15 +195,24 @@ func (s *Server) openCredential(parent context.Context, need CredentialNeed, exp
 		op.reject()
 	})
 	s.credentials[id] = op
-	s.mu.Unlock()
 	if !s.out.controlMessage(notification(session, "credentials/request", stamp, nil, wire.CredentialRequest{OperationID: id, Provider: need.Provider, Scope: need.Scope, Interactive: need.Interactive})) {
 		op.timer.Stop()
-		s.mu.Lock()
 		delete(s.credentials, id)
-		s.mu.Unlock()
 		return "", ProtocolError{wire.CodeInternal}
 	}
 	return id, nil
+}
+
+// Called after the refreshed consent facts are queued. Retrying against that
+// view keeps the original generation and expiry, and drops superseded grants.
+func (s *Server) resumeDeferredCredentials() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for provider, grant := range s.deferredCredentialGrants {
+		if _, err := s.openCredentialLocked(grant.need, true, nil, &grant); err != nil {
+			delete(s.deferredCredentialGrants, provider)
+		}
+	}
 }
 
 // holdCredentialForGrant keeps the provider for a Keychain Allow from before the consent commit:
@@ -215,7 +251,8 @@ func (s *Server) CredentialHold(provider string) (bool, time.Time) {
 	return s.credentialActiveLocked(provider), s.credentialReadEnded[provider].Add(credentialQuiet)
 }
 func (s *Server) credentialActiveLocked(provider string) bool {
-	return s.credentialGrants[provider] > 0 || s.credentialReads[provider] > 0 || s.credentialOpenLocked(provider)
+	return s.credentialGrants[provider] > 0 || s.deferredCredentialGrants[provider].current(s.view.Stamp) ||
+		s.credentialReads[provider] > 0 || s.credentialOpenLocked(provider)
 }
 func (s *Server) credentialOpenLocked(provider string) bool {
 	for _, op := range s.credentials {
@@ -257,6 +294,10 @@ func (s *Server) acceptCredential(ctx context.Context, p wire.CredentialResult) 
 	valid := ok && op.session == s.session && op.stamp == s.view.Stamp && time.Now().Before(op.expires)
 	s.mu.Unlock()
 	if !valid {
+		return ProtocolError{wire.CodeCredentialRejected}
+	}
+	if p.Outcome == wire.OutcomeLoginExpired && op.need.Provider != "claude" {
+		op.reject()
 		return ProtocolError{wire.CodeCredentialRejected}
 	}
 	if op.reply != nil {

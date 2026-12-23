@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // D587 WP3 (merge-pipeline-v3.md "Red train to attributed revert"). train-ok.yml runs this from main after publish:
 //   1. The oldest train commit newer than green whose train failed is the first red. Its failed legs are rerun ONCE on
-//      the same commit (rerun-failed-jobs, attempt 2). Nothing is attributed before that rerun has finished. The rerun is
-//      requested only after a fresh read shows no train waiting in the one concurrency group (it would replace it).
+//      the same commit after any acquisition-only reruns. Nothing is attributed before that rerun has finished. The rerun is
+//      requested after a fresh exact-run read; the serialized queue retains waiting trains.
 //   2. A leg green on the rerun is a flake: the train passes, nothing is reverted.
 //   3. A failure counts as reproduced only when both attempts failed the same legs, every one a product failure, each in
 //      the same step, and that step is not runner or toolchain setup (macrevb-1544-1). It is then attributed over the
@@ -17,8 +17,6 @@
 //      attribution is recomputed from GitHub on every pass. With TRAIN_REVERT=on a proved culprit without a recorded
 //      revert PR is emitted as a revert plan on every pass (macrevb-1544-5); scripts/train/revert.mjs re-verifies it and is
 //      idempotent: it finds and records an existing revert PR (by its branch) instead of opening another.
-//   5. A rerun can replace the pending train of a newer commit (one concurrency group). If the train at the tip of
-//      main was cancelled and the group is idle, rerun its original push to preserve the event and actor for Mac admission.
 //   Switches (CR-1796709538): TRAIN_RED_INCIDENT=on runs this pass at all (unset: nothing, today's behaviour);
 //   TRAIN_REVERT=on additionally emits revert plans. The three pre-activation follow-ups have landed: macrevb-1544-1 (named
 //   checkout and runner preparation steps are infrastructure), -7 (a failed-jobs-only retry that succeeds carries the earlier
@@ -30,7 +28,10 @@ import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { readJobAnnotations, testIds } from "./test-evidence.mjs";
 import { client } from "../merge-gates/github.mjs";
-import { POLICY, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
+import { capacityNotes, isCapacityMiss, trainUnstarted } from "../merge-gates/hosted-retry.mjs";
+import { SHARED_MAC_GROUP_NAMES } from "./shared-mac.mjs";
+import { replacementFor } from "./fallback.mjs";
+import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
 
 export const LABEL = "train-red";
 export const INERT = Object.freeze([/^docs\//, /^[^/]+\.md$/]);
@@ -40,6 +41,8 @@ export const REVERT_BRANCH = (pr, sha) => "train-revert/pr-" + pr + "-" + sha.sl
 // Owner legs and the shared Mac checks. Independently routed hosted jobs have their own report.
 export const RED_POLICY = Object.freeze({ ...POLICY, hostedMain: false, sharedMain: true });
 export const WORKFLOW_API = "/actions/workflows/" + POLICY.workflow.split("/").pop();
+const trainLegs = allLegs(POLICY, true);
+const sharedJobs = new Set(SHARED_MAC_GROUP_NAMES);
 
 export const inert = (path) => INERT.some((re) => re.test(path));
 export const isTrainRevert = (c) => String(c.branch ?? "").startsWith("train-revert/");
@@ -114,7 +117,7 @@ export function attribute({ failed, previous = null, attempt, range }) {
   if (!suspects.length) return { ...out, kind: "ambiguous", why: "every merge in the range is inert: the cause is outside the code (runner, toolchain, time)" };
   if (suspects.length > 1) return { ...out, kind: "ambiguous", why: "more than one merge can reach a Mac build (" + suspects.map((c) => "#" + c.pr).join(", ") + "): an interaction is not excluded" };
   if (isTrainRevert(suspects[0])) return { ...out, kind: "ambiguous", why: "the only candidate is itself a train revert" };
-  return { ...out, kind: "culprit", culprit: { sha: suspects[0].sha, pr: suspects[0].pr }, why: "only #" + suspects[0].pr + " changes a non-inert path between green and the first red, which failed the same way (" + failed.map((f) => f.key + ": " + f.step).join(", ") + ") on attempts " + (attempt - 1) + " and " + attempt };
+  return { ...out, kind: "culprit", culprit: { sha: suspects[0].sha, pr: suspects[0].pr }, why: "only #" + suspects[0].pr + " changes a non-inert path between green and the first red, whose attempt " + attempt + " reproduced the earlier failure (" + failed.map((f) => f.key + ": " + f.step).join(", ") + ")" };
 }
 
 export function parseState(body) {
@@ -174,16 +177,11 @@ export function renderIncident(input, repo) {
 // One evaluation pass, from the train commits newer than green (evaluated, newest first) and the open incidents.
 // -> {rerun: run id | null, incident: {fingerprint, green, red, latest, run, attempt, failed} | null,
 //     close: [{number, why}]}
-// records may hold unfinished runs as {sha, train: {state: "pending", status}}: an unfinished run older than the first red
-// (a rerun under way) defers everything; a waiting run (queued behind the running train) defers the rerun, which would
-// replace it in the one concurrency group.
-export const WAITING = new Set(["queued", "pending", "waiting", "requested"]);
-const isRed = ({ train }) => train.state === "fail"
-  || (train.state === "scoped-fail" && train.scope === "affected" && train.failed.some(({ cls }) => cls === "product"));
+// Reduced historical coverage withholds full proof but is not a red-train incident.
+const isRed = ({ train }) => train.state === "fail";
 export function plan({ green, records, open, isAncestor }) {
   const reds = records.filter(isRed);
   const first = reds.at(-1) ?? null; // the oldest red after green
-  if (first && records.slice(records.indexOf(first) + 1).some((e) => e.train.state === "pending")) return { rerun: null, incident: null, close: [], wait: "an older train is still running" };
   const fingerprint = first ? green + ".." + first.sha : null;
   const close = open.filter((s) => s.fingerprint !== fingerprint).map((s) => ({
     number: s.number,
@@ -191,9 +189,8 @@ export function plan({ green, records, open, isAncestor }) {
   }));
   if (!first) return { rerun: null, incident: null, close };
   const failed = first.train.failed;
-  if (first.train.attempt < 2 && failed.length) {
-    const waiting = records.some((e) => e.train.state === "pending" && WAITING.has(e.train.status));
-    return { rerun: waiting ? null : first.train.run, rerunSha: first.sha, rerunAttempt: first.train.attempt, incident: null, close, wait: waiting ? "a newer train is waiting; rerun after it starts" : null };
+  if ((first.train.attempt < 2 || first.train.ordinaryRetryAvailable) && failed.length) {
+    return { rerun: first.train.run, rerunSha: first.sha, rerunAttempt: first.train.attempt, incident: null, close };
   }
   return { rerun: null, incident: { fingerprint, green, red: first.sha, latest: reds[0].sha, run: first.train.run, attempt: first.train.attempt, failed }, close };
 }
@@ -239,8 +236,39 @@ export async function verifyRange(gh, range) {
 export async function judgeAttempt(gh, run, sha, n) {
   const jobs = await gh.all("/actions/runs/" + run.id + "/attempts/" + n + "/jobs", "jobs", 1000);
   const attempt = { ...run, run_attempt: n };
-  const verdict = await judgeTrain(gh, { run: attempt, jobs, sha, policy: RED_POLICY, carried: await earlierAttemptJobs(gh, attempt) });
-  return { verdict, jobs };
+  const carried = await earlierAttemptJobs(gh, attempt);
+  const verdict = await judgeTrain(gh, { run: attempt, jobs, sha, policy: RED_POLICY, carried });
+  return { verdict, jobs: [...jobs, ...carried] };
+}
+
+// Restore the ordinary retry for an executed failure only when every intervening
+// attempt proves a physical acquisition rerun. Dependent result jobs may also run.
+async function ordinaryRetryAfterAcquisition(gh, run, cache, train) {
+  const previous = new Map();
+  const seen = new Set();
+  for (let n = 1; n <= run.run_attempt; n++) {
+    const jobs = cache.get(run.id + "#" + n) ?? [];
+    const current = jobs.filter((j) => !seen.has(j.id));
+    if (!current.length || current.some((j) => j.run_id !== run.id || j.head_sha !== run.head_sha || j.run_attempt !== n
+        || j.status !== "completed" || !Number.isSafeInteger(j.id) || !j.name)
+        || new Set(current.map((j) => j.name)).size !== current.length) return false;
+    if (n > 1) {
+      const rerun = current.map((j) => previous.get(j.name)).filter(Boolean);
+      if (rerun.some((j) => j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)
+          && (sharedJobs.has(j.name) || trainLegs.some((leg) => leg.match(j))))) return false;
+      const notes = await capacityNotes(gh, rerun, trainUnstarted);
+      if (!rerun.some((j) => isCapacityMiss(j, notes, trainUnstarted))) return false;
+    }
+    for (const j of current) {
+      seen.add(j.id);
+      previous.set(j.name, j);
+    }
+  }
+  const failedKeys = new Set(train.failed.map((leg) => leg.key));
+  const failedIds = new Set(train.legs.filter((leg) => failedKeys.has(leg.key)).map((leg) => leg.id));
+  return [...previous.values()].some((j) => failedIds.has(j.id) && j.runner_name
+    && ["failure", "cancelled", "timed_out"].includes(j.conclusion)
+    && j.steps?.some((step) => step.conclusion && step.conclusion !== "skipped"));
 }
 // Everything an attribution of the train run at red rests on, read fresh from GitHub and git.
 export async function assess({ gh, green, red, run, readRange = rangeOf, recordTests = false }) {
@@ -258,12 +286,13 @@ export async function assess({ gh, green, red, run, readRange = rangeOf, recordT
   }
   const previous = before ? evidence(before.verdict, before.jobs) : null;
   const range = await verifyRange(gh, readRange(green, red));
-  const attribution = attribute({ failed, previous, attempt: n, range });
-  if (cur.verdict.state === "scoped-fail" && attribution.kind === "culprit") {
-    return { run: run.id, attempt: n, failed, previous, range, attribution: {
-      ...attribution, kind: "ambiguous", culprit: null, why: "the failure reproduced in scoped coverage; automatic revert requires full coverage",
-    } };
-  }
+  const separateExecutions = failed.every(({ key }) => {
+    const current = cur.verdict.legs.find((leg) => leg.key === key);
+    const earlier = before?.verdict.legs.find((leg) => leg.key === key);
+    return current?.id != null && earlier?.id != null && current.attempt === n && current.id !== earlier.id;
+  });
+  const attribution = attribute({ failed, previous: separateExecutions ? previous : null, attempt: n, range });
+
   return { run: run.id, attempt: n, failed, previous, range, attribution };
 }
 
@@ -273,7 +302,7 @@ export async function latestRunAt(gh, sha) {
 }
 
 // One pass. Returns the revert plan to hand to the revert job (or null).
-export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun = false, readRange = rangeOf, now = () => new Date().toISOString(), repo = "modelplan/modelplan", say = () => {} }) {
+export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun = false, switchOn = true, readRange = rangeOf, now = () => new Date().toISOString(), repo = "modelplan/modelplan", say = () => {} }) {
   // CR-1796709538: TRAIN_RED_INCIDENT (default off) gates every write of this pass: reruns, incidents and closes.
   if (!incidentOn) { say({ off: "TRAIN_RED_INCIDENT is not on: no rerun, no incident" }); return null; }
   const green = await readGreen(gh);
@@ -285,32 +314,49 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
   for (const sha of commits) {
     if (sha === green) break;
     const run = runs.get(sha);
-    if (!run || (run.status === "completed" && run.conclusion === "cancelled")) continue;
-    records.push(run.status === "completed" ? await evaluateSha({ gh, git: tools, sha, run, policy: RED_POLICY, cache })
-      : { sha, train: { state: "pending", run: run.id, status: run.status } });
+    if (!run) continue;
+    const record = run.status === "completed" ? await evaluateSha({ gh, git: tools, sha, run, policy: RED_POLICY, cache })
+      : { sha, train: { state: "pending", run: run.id, status: run.status } };
+    // A cancelled run alone is not a product incident, but cancellation must
+    // not hide a product failure that already ran on this exact commit.
+    if (run.conclusion === "cancelled" && !record.train.failed?.some((failure) => failure.cls === "product")) continue;
+    records.push(record);
+  }
+  const firstRed = records.findLast(isRed);
+  if (firstRed?.train.attempt > 1) {
+    firstRed.train.ordinaryRetryAvailable = await ordinaryRetryAfterAcquisition(gh, runs.get(firstRed.sha), cache, firstRed.train);
   }
   const issues = (await gh.all("/issues?state=open&labels=" + LABEL, null, 300)).filter((i) => !i.pull_request);
   const open = issues.map((i) => ({ ...(parseState(i.body) ?? {}), number: i.number })).filter((s) => s.fingerprint);
   const p = plan({ green, records, open, isAncestor: tools.isAncestor });
   say({ green, reds: records.filter(isRed).map((e) => e.sha), rerun: p.rerun, wait: p.wait ?? null, incident: p.incident?.fingerprint ?? null, close: p.close });
-  let reran = false;
   if (p.rerun) {
     // Check the exact SHA first, then read the branch-wide waiting slot immediately before the write.
     const exact = await latestRunAt(gh, p.rerunSha);
     const fresh = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
     const newest = latestPerSha(fresh).get(p.rerunSha) ?? exact;
     const sameAttempt = (r) => r?.id === p.rerun && r.status === "completed" && r.run_attempt === p.rerunAttempt;
-    const waiting = fresh.filter((r) => WAITING.has(r.status));
-    if (waiting.length) say({ deferred: p.rerun, why: "train " + waiting.map((r) => r.id).join(", ") + " is waiting in the concurrency group" });
-    else if (!sameAttempt(exact) || !sameAttempt(newest)) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
+    if (!sameAttempt(exact) || !sameAttempt(newest)) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
     else {
-      if (dryRun) {
+      // Rerunning every failed job would also start hosted misses that a replacement already covered. Then rerun one failed leg
+      // only; the others are not reproduced, so the attribution goes to the fixer. Not with MAC_POOL_INVENTORY off.
+      const all = Array.from({ length: p.rerunAttempt }, (_, i) => cache.get(p.rerun + "#" + (i + 1)) ?? []).flat();
+      const covered = switchOn && all.some((j) => replacementFor(all, j));
+      const train = records.find((e) => e.sha === p.rerunSha).train;
+      // A failure outside every named check has the physical job's name as its key, not a leg's (#2555).
+      const physical = (key) => all.filter((j) => j.name === key && j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)).at(-1)?.id;
+      const target = covered ? train.failed.map((f) => train.legs.find((l) => l.key === f.key && l.id != null)?.id ?? physical(f.key)).find(Boolean) : null;
+      if (covered && !target) {
+        // Nothing can be started again on its own: open the incident now, or this red would be deferred on every pass.
+        say({ norerun: p.rerun, why: "no failed job can be rerun without a hosted miss that its replacement covers" });
+        p.incident = { fingerprint: green + ".." + p.rerunSha, green, red: p.rerunSha, latest: records.find(isRed).sha, run: p.rerun, attempt: p.rerunAttempt, failed: train.failed };
+      }
+      else if (dryRun) {
         const jobs = cache.get(p.rerun + "#" + p.rerunAttempt);
         say({ wouldRerun: p.rerun, jobs: jobs.filter((j) => ["failure", "cancelled", "timed_out"].includes(j.conclusion)).map((j) => j.name),
           kept: jobs.filter((j) => j.conclusion === "success").map((j) => j.name) });
-      } else await gh.post("/actions/runs/" + p.rerun + "/rerun-failed-jobs", {});
-      reran = true;
-      if (!dryRun) say({ reran: p.rerun });
+      } else await gh.post(target ? "/actions/jobs/" + target + "/rerun" : "/actions/runs/" + p.rerun + "/rerun-failed-jobs", {});
+      if (!dryRun && !(covered && !target)) say({ reran: p.rerun, ...(target ? { job: target } : {}) });
     }
   }
   let out = null;
@@ -340,22 +386,6 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     await gh.post("/issues/" + c.number + "/comments", { body: c.why + ". Closing." });
     await gh.patch("/issues/" + c.number, { state: "closed", state_reason: "completed" });
   }
-  // Cancellation recovery reruns the whole push, including when no job started. A rerun already queued by this pass
-  // owns the pending slot. Check the live main ref last because the checkout can lag even when no newer run is listed.
-  const head = commits[0];
-  const headRun = runs.get(head);
-  if (!reran && headRun?.event === "push" && headRun.status === "completed" && headRun.conclusion === "cancelled") {
-    const fresh = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
-    const newest = latestPerSha(fresh).get(head);
-    if (newest?.id === headRun.id && newest.run_attempt === headRun.run_attempt && newest.conclusion === "cancelled" &&
-        fresh.every((r) => r.status === "completed") && (await gh.get("/git/ref/heads/main"))?.object?.sha === head) {
-      if (dryRun) say({ wouldRerunAll: headRun.id, head });
-      else {
-        await gh.post("/actions/runs/" + headRun.id + "/rerun", {});
-        say({ reran: headRun.id, head });
-      }
-    }
-  }
   return out;
 }
 
@@ -363,7 +393,8 @@ async function main() {
   const env = process.env;
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
   const gh = client({ token: env.GITHUB_TOKEN, repo });
-  const out = await runRed({ gh, tools: gitTools(), incidentOn: env.TRAIN_RED_INCIDENT === "on", revertOn: env.TRAIN_RED_INCIDENT === "on" && env.TRAIN_REVERT === "on", dryRun: process.argv.includes("--dry-run"), repo, say: (o) => console.log(JSON.stringify(o)) });
+  const out = await runRed({ gh, tools: gitTools(), incidentOn: env.TRAIN_RED_INCIDENT === "on", revertOn: env.TRAIN_RED_INCIDENT === "on" && env.TRAIN_REVERT === "on",
+    dryRun: process.argv.includes("--dry-run"), switchOn: env.INVENTORY_SWITCH?.toLowerCase() === "on", repo, say: (o) => console.log(JSON.stringify(o)) });
   if (out && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "revert=" + JSON.stringify(out) + "\n");
 }
 

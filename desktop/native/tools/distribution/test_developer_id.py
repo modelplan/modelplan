@@ -967,20 +967,21 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn('inputs.updater', re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1))
         self.assertIn('--draft', jobs['feed'])
         # CR-1796701374: nothing is uploaded to the update host by CI; the owner uploads the reviewed draft by hand.
-        self.assertEqual(set(jobs), {'build', 'sign', 'feed'})
+        self.assertEqual(set(jobs), {'candidate', 'build', 'sign', 'feed'})
         self.assertNotIn('R2_', self.workflow)
         self.assertNotIn('secrets: inherit', self.workflow)
         self.assertNotIn('toJSON(secrets', self.workflow)
         self.assertNotIn('set -x', self.workflow)
 
-    def test_every_job_is_gated_to_main_or_a_release_tag_on_hosted_macos(self):
+    def test_every_job_is_gated_to_main_and_uses_its_hosted_runner(self):
         for name, text in self.jobs().items():
             with self.subTest(job=name):
                 condition = re.search(r'^    if: (.*)$', text, re.M).group(1)
                 for needle in ("github.repository == 'modelplan/modelplan'", "github.event_name == 'workflow_dispatch'",
                                "github.ref == 'refs/heads/main'"):
                     self.assertIn(needle, condition)
-                self.assertRegex(text, r'\n    runs-on: macos-\d+|\n    runs-on: macos-latest')
+                runner = 'ubuntu-latest' if name == 'candidate' else r'macos-(?:\d+|latest)'
+                self.assertRegex(text, rf'(?m)^    runs-on: {runner}$')
                 self.assertNotIn('self-hosted', text)
 
     def test_keychain_is_always_deleted_and_checkouts_hold_no_credentials(self):
@@ -1007,7 +1008,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn('        default: false\n', on[on.index('owner_test:'):])
         jobs = self.jobs()
         # #1393 adds the feed job (D531); it never runs for an owner test package (R1393-6, D625).
-        self.assertEqual(set(jobs), {'build', 'sign', 'feed'})
+        self.assertEqual(set(jobs), {'candidate', 'build', 'sign', 'feed'})
         self.assertIn('--owner-test-parts', jobs['build'])
         self.assertIn('--owner-test', jobs['sign'])
         self.assertNotIn('owner-test', jobs['feed'])

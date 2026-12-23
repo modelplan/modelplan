@@ -6,6 +6,8 @@ struct ClientRuntime: Sendable {
     var consumerTimeout: Duration = .seconds(30)
     var requestTimeout: Duration = .seconds(30)
     var writeTimeout: Double = 10
+    /// Request deadlines are independent of the supervisor and retry sleeps.
+    var requestDeadlineSleep: @Sendable (String, Duration) async throws -> Void = { _, delay in try await Task.sleep(for: delay) }
     var now: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }
     var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// Ends a child and reports whether it was reaped. Tests inject a failing first cleanup (recovery step 5).
@@ -65,6 +67,7 @@ public actor ProcessEngineClient: EngineClient {
     var sequence: UInt64?
     var deliveredSequence: UInt64?
     var deliveredRowRevision: UInt64?
+    var deliveredConsentRevision: UInt64?
     var capabilities: Set<String> = []
     var serverVersion: String?
     var handshaken = false
@@ -233,7 +236,7 @@ public actor ProcessEngineClient: EngineClient {
     /// feature the app renders must be listed here. scripts/tests/capability-handshake.test.mjs checks this list
     /// against the server's advertised capabilities.
     static func declaredCapabilities(withCredentials: Bool) -> [String] {
-        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1", "windowDeadlinesV1", "unreadRecordsV1", "quotaDisplayV1"] + (withCredentials ? ["credentials"] : [])
+        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "cockpitPublicationStateV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1", "windowDeadlinesV1", "unreadRecordsV1", "quotaDisplayV1", "surfacesV1", "widgetRefillV1"] + (withCredentials ? ["credentials"] : [])
     }
 
     func launch() {
@@ -243,7 +246,7 @@ public actor ProcessEngineClient: EngineClient {
             try validateConfiguration()
             sessionID = "s-" + UUID().uuidString.lowercased()
             let token = UUID()
-            handshaken = false; sequence = nil; deliveredSequence = nil; deliveredRowRevision = nil; gateClosed = true
+            handshaken = false; sequence = nil; deliveredSequence = nil; deliveredRowRevision = nil; deliveredConsentRevision = nil; gateClosed = true
             retiredEpochs.removeAll(); capabilities.removeAll(); serverVersion = nil; facts = nil
             seenCredentialOperations.removeAll()
             emit(.connection(.starting))
@@ -393,12 +396,12 @@ public actor ProcessEngineClient: EngineClient {
         guard child != nil else { throw EngineClientError.notReady }
         let control = isControl(method)
         let normal = pending.values.filter { !isControl($0.method) || $0.method == "consent/get" }.count
-        let queries = pending.values.filter { ["history/query", "cockpit/query"].contains($0.method) }.count
+        let queries = pending.values.filter { ["history/query", "cockpit/query", "surfaces/query"].contains($0.method) }.count
         let privileged = control && method != "consent/get" || purpose == .epochProbe || purpose == .credentialProbe
         guard privileged ? pending.count < 256 : normal < 16,
-              !["history/query", "cockpit/query"].contains(method) || queries < 2 else { throw EngineClientError.localBusy }
-        if ["rows/subscribe", "history/query", "cockpit/query", "publication/get", "plugin/install"].contains(method) {
-            let reserved = pending.values.filter { ["rows/subscribe", "history/query", "cockpit/query", "publication/get", "plugin/install"].contains($0.method) }.count * WireProtocol.maxFrameBytes
+              !["history/query", "cockpit/query", "surfaces/query"].contains(method) || queries < 2 else { throw EngineClientError.localBusy }
+        if ["rows/subscribe", "history/query", "cockpit/query", "surfaces/query", "publication/get", "plugin/install"].contains(method) {
+            let reserved = pending.values.filter { ["rows/subscribe", "history/query", "cockpit/query", "surfaces/query", "publication/get", "plugin/install"].contains($0.method) }.count * WireProtocol.maxFrameBytes
             guard reserved + deliveries.reduce(0, { $0 + $1.bytes }) + WireProtocol.maxFrameBytes <= 32 << 20 else { throw EngineClientError.localBusy }
         }
         let id = try reservedID ?? nextID(); let key = requestKey(id)
@@ -408,9 +411,9 @@ public actor ProcessEngineClient: EngineClient {
         var entry = ClientPending(id: id, method: method, purpose: purpose, grant: grant, continuation: continuation)
         entry.pluginTool = pluginTool
         if method == "refresh/request", case .object(let fields) = params { entry.memberRefresh = fields["member"] != nil }
-        let token = child!.id
+        let token = child!.id, sleep = runtime.requestDeadlineSleep
         entry.timeout = Task { [weak self] in
-            do { try await Task.sleep(for: timeout); await self?.timedOut(key, child: token) } catch {}
+            do { try await sleep(method, timeout); try Task.checkCancellation(); await self?.timedOut(key, child: token) } catch {}
         }
         pending[key] = entry
         let message = ClientWrite(data: data, key: key, credentialOperation: nil)
@@ -485,6 +488,16 @@ public actor ProcessEngineClient: EngineClient {
     func finishRequest(_ key: String, error: EngineClientError? = nil) {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timeout?.cancel()
+        if let error, entry.method == "rows/subscribe" || entry.method == "consent/get",
+           entry.purpose == .bootstrap || entry.purpose == .request {
+            switch error {
+            case .rpc(let code, _) where code == WireErrorCode.busy || code == WireErrorCode.consentChanged:
+                if let id = child?.id { retryBusyRowsBootstrap(id, error: error) }
+            case .deadlineExceeded, .staleValue, .localBusy, .interrupted:
+                if let id = child?.id { retryBusyRowsBootstrap(id, error: error) }
+            default: break
+            }
+        }
         if let grant = entry.grant { retireIntent(requestID: grant.requestId, unlessCommitted: error == nil) }
         guard let continuation = entry.continuation else { return }
         if let error {
@@ -504,9 +517,9 @@ public actor ProcessEngineClient: EngineClient {
         }
     }
 
-    func request<T: Encodable & Sendable>(_ method: String, _ params: T, timeout: Duration?, grant: WireConsentGrantParams? = nil, userAction: EngineUserAction? = nil, pluginTool: WirePluginTool? = nil, prepared: (@Sendable (WireRequestID) async -> Void)? = nil) async throws -> EngineRequestCompletion {
+    func request<T: Encodable & Sendable>(_ method: String, _ params: T, timeout: Duration?, grant: WireConsentGrantParams? = nil, userAction: EngineUserAction? = nil, pluginTool: WirePluginTool? = nil, prepared: (@Sendable (WireRequestID) async -> Void)? = nil, purpose: ClientPending.Purpose = .request) async throws -> EngineRequestCompletion {
         guard handshaken, child != nil, epochProbe == nil, !epochUncertain else { throw EngineClientError.notReady }
-        if let capability = ["rows/subscribe": "rows", "consent/get": "consent", "consent/grant": "consent", "history/query": "history", "cockpit/query": "cockpit", "unread/acknowledge": "unreadRecordsV1", "publication/get": "publication", "plugin/install": "plugin_install", "readerkey/set": "reader_key", "readerkey/test": "reader_key", "readerkey/remove": "reader_key", "readerkey/status": "reader_key", "history/import_start": "history_import_v1", "history/import_status": "history_import_v1", "history/import_cancel": "history_import_v1", "history/import_remove": "history_import_v1", "refresh/request": "refresh", "diagnostics/get": "diagnostics"][method], !capabilities.contains(capability) { throw EngineClientError.unsupportedCapability }
+        if let capability = ["rows/subscribe": "rows", "consent/get": "consent", "consent/grant": "consent", "history/query": "history", "cockpit/query": "cockpit", "surfaces/query": "surfacesV1", "unread/acknowledge": "unreadRecordsV1", "publication/get": "publication", "plugin/install": "plugin_install", "readerkey/set": "reader_key", "readerkey/test": "reader_key", "readerkey/remove": "reader_key", "readerkey/status": "reader_key", "history/import_start": "history_import_v1", "history/import_status": "history_import_v1", "history/import_cancel": "history_import_v1", "history/import_remove": "history_import_v1", "refresh/request": "refresh", "diagnostics/get": "diagnostics"][method], !capabilities.contains(capability) { throw EngineClientError.unsupportedCapability }
         if Task.isCancelled { throw EngineClientError.interrupted(.notSent) }
         let maximum: Duration = method == "plugin/install" ? .seconds(120) : runtime.requestTimeout
         let bound = min(timeout ?? maximum, maximum)
@@ -552,7 +565,7 @@ public actor ProcessEngineClient: EngineClient {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 do {
-                    let key = try enqueue(method, params: parameters, purpose: .request, grant: grant, pluginTool: pluginTool, timeout: bound, reservedID: reservedID, continuation: continuation)
+                    let key = try enqueue(method, params: parameters, purpose: purpose, grant: grant, pluginTool: pluginTool, timeout: bound, reservedID: reservedID, continuation: continuation)
                     cancellation.install { [weak self] in Task { await self?.cancelRequest(key) } }
                 } catch {
                     if let grant { retireIntent(requestID: grant.requestId, unlessCommitted: false) }
@@ -590,6 +603,7 @@ public actor ProcessEngineClient: EngineClient {
         return try await request("unread/acknowledge", value, timeout: timeout)
     }
     public func cockpit(timeout: Duration? = nil) async throws -> EngineRequestCompletion { try await request("cockpit/query", WireEmpty(), timeout: timeout) }
+    public func surfaces(_ value: WireSurfacesQueryParams, timeout: Duration? = nil) async throws -> EngineRequestCompletion { try await request("surfaces/query", value, timeout: timeout) }
     public func pluginInstall(_ value: WirePluginInstallParams, timeout: Duration? = nil) async throws -> EngineRequestCompletion {
         try await request("plugin/install", value, timeout: timeout, pluginTool: value.tool)
     }

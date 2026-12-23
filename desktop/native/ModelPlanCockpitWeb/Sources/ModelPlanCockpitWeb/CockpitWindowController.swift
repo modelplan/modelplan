@@ -745,11 +745,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var usesTE: Bool { bundle.edition == "official" && appearance.skin.usesTE }
   private func displayTheme(_ value: CockpitAppearance) -> CockpitAppearance.Theme {
     guard bundle.edition == "official", value.skin.usesTE else { return CockpitDayPolicy.resolve(value.theme) }
-    switch value.skin {
-    case .teSilver: return .day
-    case .teBlack: return .night
-    default: return NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .night : .day
-    }
+    return value.skin.teTheme(systemIsDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
   }
   var pageURL: URL {
     let skin = usesTE ? "&skin=te" + (deck == nil ? "" : "&hardware=native") : ""
@@ -901,7 +897,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       return
     }
     // A second open during the rack-first entrance lets it finish.
-    if entering, !wasClosing { panel.makeKeyAndOrderFront(nil); return }
+    if entering, !wasClosing { bringToFront(panel); return }
     if wasClosing {
       // Re-opened during the close: stop the running close motion or fade (a zero-length group replaces it) and
       // present at the layout frame with the rack out, instead of leaving the window where the close had taken it.
@@ -1039,6 +1035,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       deck = mount
       mount.install(view, in: root)
       mount.nextPointer = { [weak self] in self?.delivery.hardware.nextPointerGen() ?? 0 }
+      panel.routeHardwareScroll = { [weak mount] in mount?.routeScroll($0) }
       panel.routeHardwareKey = { [weak mount] in mount?.routeKey($0) ?? false }
       panel.deckInputOwned = { [weak self] in self?.deckInputOwned == true }
       panel.onOwnedClose = { [weak self] in self?.closeThroughInputOwner() }
@@ -1654,8 +1651,15 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     }
     cancelDrag()
   }
+  #if DEBUG && !MODELPLAN_E2E_JOURNEY
+  public static let debugFeelTuningIdentifier = NSUserInterfaceItemIdentifier("modelplan.te-feel-tuning")
+  #endif
+
   static func isOwnedChild(_ window: NSWindow?) -> Bool {
     guard let id = window?.identifier else { return false }
+    #if DEBUG && !MODELPLAN_E2E_JOURNEY
+    if id == debugFeelTuningIdentifier, window?.parent is CockpitPanel { return true }
+    #endif
     return id == helpOverlayIdentifier || id == fieldWindowIdentifier
   }
   /// macrev2-845-1: a detached cockpit that lands on another display without a drag (the system moved it) is fitted
@@ -2586,7 +2590,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// or on the enlarged field it opened, does not close it.
   func localPress(in target: NSWindow?, at point: CGPoint, eventType: NSEvent.EventType, contextClick: Bool = false) {
     deck?.pointerPressed()
-    if let id = target?.identifier, id == Self.helpOverlayIdentifier || id == Self.fieldWindowIdentifier { return }
+    if Self.isOwnedChild(target) { return }
     outsidePress(point, eventType: eventType, contextClick: contextClick)
   }
   /// macrevd-1114-1: `external` is a press delivered to another app (the global monitor). The widget is this app's own

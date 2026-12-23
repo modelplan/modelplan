@@ -29,9 +29,13 @@ import AppKit
     static let bandUnitInk = NSColor(srgbRed: 58 / 255, green: 58 / 255, blue: 56 / 255, alpha: 1)
     private var plate: NSColor { NSColor(white: dark ? 0.025 : 0.045, alpha: 1) }
 
-    func draw(order: [String], readings: [String: DockInstrumentReading], activityTime: TimeInterval) {
-        NSColor(white: dark ? 0.16 : 0.84, alpha: 1).setFill()
-        NSBezierPath(roundedRect: layout.body, xRadius: 9, yRadius: 9).fill()
+    func draw(order: [String], readings: [String: DockInstrumentReading], activityTime: TimeInterval, aluminium: NSImage?) {
+        if let aluminium {
+            aluminium.draw(in: layout.body, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        } else {
+            NSColor(white: dark ? 0.16 : 0.84, alpha: 1).setFill()
+            NSBezierPath(roundedRect: layout.body, xRadius: 9, yRadius: 9).fill()
+        }
         // Give the antialiased rocket at least 3:1 on the silver cap at 1×.
         (dark ? NSColor(srgbRed: 74 / 255, green: 76 / 255, blue: 80 / 255, alpha: 1)
               : NSColor(srgbRed: 96 / 255, green: 97 / 255, blue: 99 / 255, alpha: 1)).setFill()
@@ -63,8 +67,10 @@ import AppKit
             let reading = !overflow && order.indices.contains(index) ? readings[order[index]] : nil
             let runsOut = reading.map { state($0) == .ready && $0.widgetRunOutAt != nil } ?? false
             // The tile stays black even when the quota will not last until the reset: only the number band inverts.
-            plate.setFill()
-            NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
+            if aluminium == nil {
+                plate.setFill()
+                NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
+            }
             if overflow {
                 label("+\(layout.hidden)", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: light, weight: .bold)
             } else if let reading {

@@ -13,6 +13,8 @@ const NOW=new Date(2026,10,27,9,40).getTime(),H=36e5,iso=t=>new Date(t).toISOStr
 const ref=i=>(i+1).toString(16).padStart(16,'0');
 function many(n,{sharedSource=false}={}){
  const data=visualFixture().data,seed=data.projection.rows[0],detail=data.details.subscriptions[0];
+ // The synthetic account identities below replace the capture's session owners.
+ delete data.history.usage;
  data.projection.rows=[];data.subscriptions=[];data.details.subscriptions=[];data.details.forecasts=[];data.details.resetEvents=[];data.details.sessions=[];data.details.peaks=[];
  for(let i=0;i<n;i++){
   const row=structuredClone(seed),a=row.accounts[0];
@@ -169,6 +171,28 @@ test('G-a the range row is total tokens from cost.daily; a source shared by two 
  await cols(page).nth(0).locator('.qrow-t').hover();
  await expect(page.locator('.hc-card')).toContainText('cannot be split',{timeout:1500});
  await expect(page.locator('.hc-card')).toContainText('5.0M');
+});
+
+test('the range band uses explicit session ownership instead of source-wide usage and cost',async({page})=>{
+ const data=many(2);
+ const d=new Date(NOW),key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+ const usage=visualFixture().data.history.usage;
+ const tokens={total:1_200_000,output:400_000,input:800_000,cacheRead:0,cacheWrite:0,complete:true};
+ const source='synthetic-1';
+ data.calculatedOn=key;
+ data.history={...data.history,coverage:'local-history',
+  cost:{...data.history.cost,basis:'api-list-price',pricesAsOf:key,
+   daily:[{at:key,source,estimatedUsd:23,pricedTokens:5_000_000,unpricedTokens:0}]},
+  usage:{...usage,today:{...usage.today,bindings:[
+   {source,subscriptionRef:ref(0),state:'bound',sessions:1,tokens,costUsd:2,pricedTokens:tokens.total},
+   {source,subscriptionRef:null,state:'unbound',reason:'signed_out_at_read',sessions:1,tokens,costUsd:21,pricedTokens:tokens.total},
+  ]}}};
+ await open(page,{data,locale:'en'});
+ await expect(cols(page).first().locator('.qrow-t .qtokens')).toHaveText('1.2M');
+ await expect(cols(page).nth(1).locator('.qrow-t .qtokens')).toHaveCount(0);
+ await cols(page).first().locator('.qrow-t').hover();
+ await expect(page.locator('.hc-card')).toContainText('≈$2');
+ await expect(page.locator('.hc-card')).not.toContainText('≈$23');
 });
 
 test('§7.2 a band cell scopes to its subscription and opens 订阅',async({page})=>{
