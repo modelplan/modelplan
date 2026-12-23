@@ -55,6 +55,16 @@ extension ProcessEngineClient {
     func credentialReadHasReturned() -> Bool {
         pending.values.contains { $0.purpose == .credentialProbe || $0.purpose == .credentialResult }
     }
+    /// Offers a frame for a delivery that was withdrawn after the writer had already admitted the frame.
+    func writeAfterWithdrawal() async throws -> Bool {
+        guard let process = child, let delivery = context else { throw TestFailure.childFailed }
+        let authority = deliveryAuthority
+        guard authority.isCurrent(delivery) else { throw TestFailure.childFailed }
+        let frame = Data(#"{"jsonrpc":"2.0","id":"withdrawn","method":"credentials/result","params":{}}"#.utf8) + Data("\n".utf8)
+        authority.replace(with: nil)
+        defer { authority.replace(with: delivery) }
+        return try await process.send(frame, admit: { authority.isCurrent(delivery) })
+    }
     func resumeCredentialWriter() {
         writerRunning = false
         pumpWriter()
@@ -277,6 +287,50 @@ extension RealBinaryTests {
         XCTAssertFalse(trace.contains("\"tokenInCredentialResult\":true"), "a keychain value crossed the wire after revocation")
         XCTAssertTrue(traceContains(home, method: "credential-denied"))
         try await assertNoCanary(home, probe: probe)
+    }
+
+    /// #2891: the probe has passed and the login is encoded and queued. A revoke that is durable, but not announced,
+    /// before the writer takes the frame must keep the login off the pipe.
+    func testRealRevokeBetweenConsentProbeAndWriteDiscardsToken() async throws {
+        let binary = try binary(); let home = try credentialHome(); let probe = EventProbe(); let agent = SyntheticAgent(.blocked)
+        try cli(binary, home: home, arguments: ["consent", "init", "--json"])
+        let client = ProcessEngineClient(configuration: configuration(try proxy(home, binary: binary, mode: "credential-revoke-race"), home: home), credentialAgent: agent, consumer: probe)
+        addTeardownBlock { await agent.release(); await client.stop() }
+        let initial = try await client.start()
+        let params = try grantParams(initial.floor, allow: [credentialScope], keychain: [credentialScope: WireKeychainChoice(rawValue: "allow")])
+        _ = try await client.grant(params, userAction: EngineUserAction(id: UUID()))
+        try await eventually { await agent.count() == 1 }
+        try await eventually { await client.holdIdleCredentialWriter() }
+        await agent.release()
+        try await eventually { await client.credentialReadHasReturned() }
+        try await client.forwardHeldCredentialProbe()
+        try await eventually { await client.credentialResultIsQueued() }
+        try Data().write(to: home.appendingPathComponent("hold-revoke-notifications"))
+        let granted = try state(home)
+        try externalGrant(binary, home: home, deny: [credentialScope])
+        XCTAssertGreaterThan(try state(home).generation, granted.generation)
+        let observed = await client.floor
+        XCTAssertEqual(observed, granted, "the client must still have the grant generation when the writer resumes")
+        await client.resumeCredentialWriter()
+        try await eventually { self.resultCount(home) == 1 }
+        await client.stop()
+        let trace = try String(contentsOf: home.appendingPathComponent("proxy.trace"), encoding: .utf8)
+        XCTAssertFalse(trace.contains("\"tokenInCredentialResult\":true"), "a login crossed the wire after its permission was withdrawn")
+        XCTAssertTrue(traceContains(home, method: "credential-denied"))
+        try await assertNoCanary(home, probe: probe)
+    }
+
+    func testRealWithdrawnDeliveryWritesNoByteOfAnAdmittedFrame() async throws {
+        let binary = try binary(); let home = try credentialHome(); let probe = EventProbe()
+        try cli(binary, home: home, arguments: ["consent", "init", "--json"])
+        let client = ProcessEngineClient(configuration: configuration(try proxy(home, binary: binary, mode: "observe"), home: home), consumer: probe)
+        addTeardownBlock { await client.stop() }
+        _ = try await client.start()
+        let wrote = try await client.writeAfterWithdrawal()
+        XCTAssertFalse(wrote)
+        _ = try await client.diagnostics() // The pipe still carries whole frames.
+        await client.stop()
+        XCTAssertEqual(resultCount(home), 0)
     }
 
     func resultCount(_ home: URL) -> Int {
