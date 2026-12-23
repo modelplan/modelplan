@@ -35,7 +35,7 @@ import XCTest
         performers.expandGlance = { scope in
             world.deckDisplay = world.glanceDisplay; world.glanceDisplay = nil
             world.deckShowing = true; world.deckVisible = world.settles; world.log.append("expand(\(name(scope)))") }
-        performers.openDeck = { origin, scope, _ in
+        performers.openDeck = { origin, scope, _, _ in
             world.deckShowing = true; world.deckVisible = world.settles
             world.log.append("open(\(origin),\(name(scope)))") }
         performers.revealDeck = { scope in world.deckVisible = true; world.log.append("reveal(\(name(scope)))") }
@@ -107,6 +107,42 @@ import XCTest
         XCTAssertEqual(TEEntryRouter.route(.glanceTearOff, deck: .elsewhere, glance: .open(origin: .mark, offersDeck: true)),
                        [.closeGlance, .revealDeck(scope: nil)])
         XCTAssertEqual(TEEntryRouter.route(.glanceTearOff, deck: .closed, glance: .closed), [])
+    }
+    /// P2-50: which placement rule each entry reaches. A closed Deck is opened by the widget's tile and top key, the menu and the
+    /// shortcut with one effect (the remembered place, else under the mark); only Glance's own keys grow it from Glance
+    /// (`expandGlance`); a Deck that is already open is only flashed or brought forward, never opened again (so never moved).
+    func testP250EveryEntryReachesOneOfThePlacementRules() {
+        let glanceOpen = TEGlanceState.open(origin: .mark, offersDeck: false)
+        let opening: [(TEEntry, TEEntryEffect)] = [
+            (.widgetTile("codex#1"), .openDeck(.widget, scope: .subscription("codex#1"))),
+            (.widgetTopKey, .openDeck(.widget, scope: .all)),
+            (.menuOpenDeck, .openDeck(.mark, scope: nil)),
+        ]
+        for (entry, effect) in opening {
+            XCTAssertEqual(TEEntryRouter.route(entry, deck: .closed, glance: .closed), [effect], "\(entry): a closed Deck opens at its place")
+        }
+        // The widget's entries with Glance open close it and open the Deck at its own place (a widget entry is not a growth).
+        for (entry, effect) in opening.prefix(2) {
+            XCTAssertEqual(TEEntryRouter.route(entry, deck: .closed, glance: glanceOpen), [.closeGlance, effect], "\(entry)")
+        }
+        XCTAssertEqual(TEEntryRouter.route(.menuOpenDeck, deck: .closed, glance: glanceOpen), [.expandGlance(scope: nil)], "the menu with Glance open grows it")
+        // The mark click only opens Glance; Glance's keys grow the Deck from it.
+        XCTAssertEqual(TEEntryRouter.route(.markClick, deck: .closed, glance: .closed), [.showGlance(.mark, offersDeck: false)])
+        let growing: [(TEEntry, TEDeckScope?)] = [(.glanceToDeck, .all), (.glanceOpenMember("codex#1"), .subscription("codex#1")), (.glanceTearOff, nil)]
+        for (entry, scope) in growing {
+            XCTAssertEqual(TEEntryRouter.route(entry, deck: .closed, glance: glanceOpen), [.expandGlance(scope: scope)], "\(entry): grows from Glance")
+        }
+        // An open Deck: flashed where it is, or brought forward where it is.
+        for entry in [TEEntry.widgetTile("codex#1"), .widgetTopKey, .menuOpenDeck] {
+            for (sight, name) in [(TEDeckSight.visibleHere, "flash"), (.elsewhere, "reveal")] {
+                let effects = TEEntryRouter.route(entry, deck: sight, glance: .closed)
+                XCTAssertEqual(effects.count, 1, "\(entry) \(name)")
+                switch effects.first {
+                case .flashDeck?, .revealDeck?: break
+                default: XCTFail("\(entry) on a Deck that is \(sight) must not open or move it: \(effects)")
+                }
+            }
+        }
     }
     func testSignedGlanceMemberHandsOffTheSelectionWithoutMovingAnExistingDeck() {
         let member = TEEntry.glanceOpenMember("0123456789abcdef")
@@ -225,7 +261,7 @@ import XCTest
         var order: [String] = []
         // Closing Glance makes its host report the dismissal synchronously (a re-entrant entry).
         entry.performers.closeGlance = { order.append("closeGlance"); entry.handle(.glanceDismiss) ; order.append("closeGlance.end") }
-        entry.performers.openDeck = { _, _, _ in order.append("openDeck") }
+        entry.performers.openDeck = { _, _, _, _ in order.append("openDeck") }
         entry.handle(.markClick, display: left)
         entry.handle(.widgetTopKey, display: left)
         XCTAssertEqual(order, ["closeGlance", "closeGlance.end", "openDeck"])
@@ -233,9 +269,12 @@ import XCTest
     }
     func testD695WithoutAGlanceSurfaceTheMarkClickIsConsumedAndDeckEntriesStillWork() {
         let world = World(), entry = coordinator(world, glance: false)
+        var opened: [CGRect?] = []
+        entry.performers.openDeck = { _, _, _, display in opened.append(display) }
         XCTAssertEqual(entry.handle(.markClick, display: left), [])
         XCTAssertFalse(entry.canHandle(.menuOpenGlance))
         XCTAssertEqual(entry.handle(.menuOpenDeck, display: left), [.openDeck(.mark, scope: nil)])
+        XCTAssertEqual(opened, [left], "the menu's display reaches the open")
         XCTAssertEqual(entry.handle(.deckToGlance, display: left), [])
     }
     func testD695GlanceClosedByItselfIsForgotten() {

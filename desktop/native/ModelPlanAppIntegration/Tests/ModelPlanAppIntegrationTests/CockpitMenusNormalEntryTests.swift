@@ -57,10 +57,10 @@ extension CommunityCockpitEntryTests {
 
         var scopes: [TEDeckScope] = []
         let open = entry.teEntry.performers.openDeck
-        entry.teEntry.performers.openDeck = { origin, scope, point in
+        entry.teEntry.performers.openDeck = { origin, scope, point, display in
             XCTAssertEqual(origin, .widget)
             if let scope { scopes.append(scope) }
-            open(origin, scope, point)
+            open(origin, scope, point, display)
         }
         let reveal = entry.teEntry.performers.revealDeck
         entry.teEntry.performers.revealDeck = { scope in

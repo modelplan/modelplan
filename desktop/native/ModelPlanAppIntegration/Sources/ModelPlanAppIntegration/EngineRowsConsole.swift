@@ -19,6 +19,8 @@ import ModelPlanSettings
     func show(fromStatusItem: Bool)
     /// D88: the open cockpit was detached from the menu bar icon (its pressed highlight is then off).
     var isDetached: Bool { get }
+    /// P2-50: Put back applies (detached, or grown from Glance).
+    var isAwayFromMark: Bool { get }
     /// b9-owner-81: the open cockpit is in front of the user (key window of the active app). Default true keeps close-on-click.
     var isInFront: Bool { get }
     /// D88: the detach / put-back key on screen for the one-time hints; nil while not settled.
@@ -44,10 +46,14 @@ import ModelPlanSettings
     var deckFrame: CGRect? { get }
     /// D695: a TE entry found the Deck already visible here; its edge flashes (300 ms) and nothing moves.
     func flashEdge()
+    /// P2-50: the next open grows from Glance's frame (screen coordinates): the Deck takes Glance's place, top edge fixed, and
+    /// that place is not remembered. Nil forgets it. Consumed by the open that follows.
+    func growFromGlance(_ frame: CGRect?)
 }
 public extension EngineRowsConsoleSurface {
     func show(fromStatusItem: Bool) { show() }
     var isDetached: Bool { false }
+    var isAwayFromMark: Bool { isDetached }
     var isInFront: Bool { true }
     func setAttached(_ attached: Bool) {}
     func centerCockpit(onDisplay displayFrame: CGRect?) {}
@@ -57,6 +63,7 @@ public extension EngineRowsConsoleSurface {
     var isClosing: Bool { false }
     var deckFrame: CGRect? { nil }
     func flashEdge() {}
+    func growFromGlance(_ frame: CGRect?) {}
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }
     var tourAnchorFrames: [String: CGRect] { [:] }
     func refreshTourAnchors() {}

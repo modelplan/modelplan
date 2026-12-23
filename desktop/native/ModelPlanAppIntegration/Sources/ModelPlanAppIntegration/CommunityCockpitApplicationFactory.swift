@@ -774,6 +774,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var wantsVisible=false
     private var pageOpened = false
     private var entrance: CockpitEntrance = .fade
+    /// P2-50: Glance's frame for the next open (see `growFromGlance`); handed to the session at the open, like `entrance`.
+    private var glanceFrame: CGRect?
     var fallback: EngineRowsConsole?
     private var appliedSettings: SettingsApplication?
     private let isForeground: @MainActor () -> Bool
@@ -951,11 +953,13 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         owner.coordinator?.updateAppearance(owner.appearance)
     }
     var isDetached: Bool { owner.shell.detached }
+    var isAwayFromMark: Bool { owner.shell.detached || owner.shell.glanceGrown != nil }
     var isInFront: Bool { owner.coordinator?.isInFront ?? true }
     var isVisibleToUser: Bool { wantsVisible && owner.coordinator?.isVisibleToUser == true }
     var isClosing: Bool { wantsVisible && owner.coordinator?.isClosing == true }
     var deckFrame: CGRect? { wantsVisible ? owner.coordinator?.cockpitFrame : nil }
     func flashEdge() { if wantsVisible { owner.coordinator?.flashEdge() } }
+    func growFromGlance(_ frame: CGRect?) { glanceFrame = frame }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
     func centerCockpit(onDisplay displayFrame: CGRect?) { owner.coordinator?.centerCockpit(onDisplay: displayFrame) }
     func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }
@@ -977,7 +981,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             CockpitTimingLog.markClick()
             composition.dock.prepareForCockpit()
             activate()
+            owner.shell.nextGlance = glanceFrame; glanceFrame = nil
             owner.coordinator?.open()
+            owner.shell.nextGlance = nil
             return
         }
         guard showTask == nil else { return }
@@ -999,8 +1005,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             owner.coordinator?.onIntent = { [weak self] intent in self?.handle(intent) }
             activate()
             owner.shell.nextEntrance = entrance
+            owner.shell.nextGlance = glanceFrame; glanceFrame = nil
             owner.coordinator?.open()
             owner.shell.nextEntrance = .fade
+            owner.shell.nextGlance = nil
             showTask = nil
         }
     }
@@ -1010,13 +1018,13 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func requestClose() {
         DiagnosticsLog.shared.info("cockpit", "close requested pageOpened=\(pageOpened)")
         recovery.cancelPresentation()
-        showTask?.cancel(); showTask = nil
+        showTask?.cancel(); showTask = nil; glanceFrame = nil
         if pageOpened { owner.coordinator?.requestClose() } else { hide() }
     }
     func render() { fallback?.render() } // typed event delivery itself owns WK display.
     func hide() {
         if wantsVisible || pageOpened { DiagnosticsLog.shared.info("cockpit", "closed pageOpened=\(pageOpened) rebuilding=\(recovery.rebuilding)") }
-        wantsVisible = false
+        wantsVisible = false; glanceFrame = nil
         owner.deckTape?(nil)
         recovery.cancelPresentation()
         onShowingChanged?()
