@@ -32,7 +32,9 @@ type Handler struct {
 	// Control requests are admitted beside the ordinary ones, so a busy engine never refuses
 	// them. The reply is small and carries no data.
 	Control bool
-	Handle  func(context.Context, json.RawMessage, Stamp) (Reply, error)
+	// ClientCapability: only a client that declared it in initialize may call the method.
+	ClientCapability string
+	Handle           func(context.Context, json.RawMessage, Stamp) (Reply, error)
 }
 
 type Reply struct {
@@ -479,6 +481,11 @@ func (s *Server) dispatch(r wire.Request) {
 		return
 	}
 	handler, ok := s.config.Handlers[r.Method]
+	if ok && handler.ClientCapability != "" {
+		s.mu.Lock()
+		ok = s.clientCapabilities[handler.ClientCapability]
+		s.mu.Unlock()
+	}
 	if !ok || handler.Handle == nil {
 		s.sendError(r.ID, wire.CodeMethodNotFound)
 		return

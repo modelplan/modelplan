@@ -383,3 +383,78 @@ extension RealBinaryTests {
         }
     }
 }
+
+/// P2-54: the keys ModelPlan keeps in its own Keychain items.
+extension RealBinaryTests {
+    private func readerKeyOutcomes(_ probe: EventProbe) async -> [WireReaderKeyResult] {
+        await probe.events.compactMap { if case .response(_, .readerKey(let reply)) = $0 { return reply.envelope.data }; return nil }
+    }
+    private func ownKeyResults(_ home: URL, withKey: Bool) -> Int {
+        let trace = (try? String(contentsOf: home.appendingPathComponent("proxy.trace"), encoding: .utf8)) ?? ""
+        return trace.split(separator: "\n").filter { $0.contains("\"method\":\"credentials/result\"") && $0.contains("\"tokenInCredentialResult\":\(withKey)") }.count
+    }
+    /// After the move the file has no key, so both a test of the saved key and a background refresh need the app's item.
+    /// The consent of the key's own scope is enough for them: that scope carries no Keychain choice.
+    func testRealMigratedKeyIsGivenForATestAndARefreshUnderItsOwnScope() async throws {
+        for (provider, region) in [(WireReaderKeyProvider.zai, WireReaderKeyRegion.global), (.zai, .china), (.opencodego, .none)] {
+            let name = "\(provider.rawValue) \(region.rawValue)", scope = provider.rawValue + ".account_usage.api_key"
+            let binary = try binary(); let home = try credentialHome(); let probe = EventProbe(); let agent = SyntheticAgent(.success)
+            try cli(binary, home: home, arguments: ["consent", "init", "--json"])
+            // Consent can be given only for a tool that is found on this Mac.
+            for folder in [".zcode", ".config/opencode"] {
+                try FileManager.default.createDirectory(at: home.appendingPathComponent(folder), withIntermediateDirectories: true)
+            }
+            // No request may leave this Mac. Until the key was moved no quota reader runs at all, so the first read is due then.
+            let engine = try proxy(home, binary: binary, mode: "own-key")
+            func launch(_ agent: SyntheticAgent?, readers: Bool, _ probe: EventProbe) -> ProcessEngineClient {
+                var environment = environment(home); environment["HTTPS_PROXY"] = "http://127.0.0.1:1"
+                if !readers { environment["MODELPLAN_NATIVE"] = "off" }
+                let client = ProcessEngineClient(configuration: .init(executableURL: engine, applicationVersion: "synthetic-u4b", allowedEnvironment: environment),
+                                                 readerKeyAgent: agent, consumer: probe)
+                addTeardownBlock { await client.stop() }
+                return client
+            }
+            @Sendable func call(_ client: ProcessEngineClient, _ method: EngineReaderKeyMethod, key: String = "", region: WireReaderKeyRegion = .none) async throws {
+                _ = try await client.readerKey(method, WireReaderKeyParams(provider: provider, region: region, key: key), timeout: nil)
+            }
+            // An earlier version saved the key in the file and turned its scope on.
+            let earlier = launch(nil, readers: false, EventProbe())
+            let initial = try await earlier.start()
+            try await call(earlier, .set, key: "fake-migrated-key-0001", region: region)
+            _ = try await earlier.grant(grantParams(initial.floor, allow: [scope]))
+            await earlier.stop()
+            // The next launch moves it.
+            let moving = launch(agent, readers: false, probe)
+            _ = try await moving.start()
+            try await call(moving, .handoff)
+            try await call(moving, .moved)
+            let moved = await readerKeyOutcomes(probe).last
+            XCTAssertEqual(moved?.outcome, .saved, name); XCTAssertEqual(moved?.inKeychain, true, name); XCTAssertEqual(moved?.region, region, name)
+            await moving.stop()
+
+            // The proxy takes the key out of each answer, so the engine sends no request; its trace says that a key was given.
+            let client = launch(agent, readers: true, probe)
+            _ = try await client.start()
+            _ = try? await client.refresh(WireRefreshRequestParams(scopes: [scope]))
+            try await eventually({ self.ownKeyResults(home, withKey: true) == 1 }, timeout: 20)
+            try await eventually({
+                try? await call(client, .test)
+                return self.ownKeyResults(home, withKey: true) > 1
+            }, timeout: 20)
+            XCTAssertEqual(ownKeyResults(home, withKey: false), 0, name + ": an allowed read was refused")
+            let operations = await agent.calls
+            XCTAssertTrue(operations.allSatisfy { $0.request.scope == scope && !$0.request.interactive }, name)
+
+            // A withdrawn consent still stops it.
+            let given = ownKeyResults(home, withKey: true)
+            _ = try await client.grant(grantParams(state(home), deny: [scope]))
+            try await eventually {
+                try? await call(client, .test)
+                return await self.readerKeyOutcomes(probe).last?.outcome == .notAllowed
+            }
+            XCTAssertEqual(ownKeyResults(home, withKey: true), given, name)
+            await client.stop()
+            try await assertNoCanary(home, probe: probe)
+        }
+    }
+}
