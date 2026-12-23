@@ -55,6 +55,8 @@ var antigravityRoots = []string{
 
 // Orca and T3 Code run Antigravity with one folder per profile, so a conversation folder is
 // <home>/<parent>/<profile>/<below> (ccusage 9dc125a5 rust/adapters/antigravity/src/paths.rs).
+// Orca's antigravity-chat parent follows Token Monitor 6c2626c1
+// src/shared/providers/antigravity/acpPaths.js (ORCA_ANTIGRAVITY_SESSION_CONTAINERS).
 // These are fixed folders below home: ccusage's ORCA_USER_DATA_PATH, T3CODE_HOME and
 // ANTIGRAVITY_DATA_DIR overrides are not read.
 var antigravityProfileRoots = []struct{ parent, below string }{
@@ -62,6 +64,9 @@ var antigravityProfileRoots = []struct{ parent, below string }{
 	{".config/orca/agy-sessions", "conversations"},
 	{"Library/Application Support/orca/agy-sessions", "conversations"},
 	{"AppData/Roaming/orca/agy-sessions", "conversations"},
+	{".config/orca/antigravity-chat", "conversations"},
+	{"Library/Application Support/orca/antigravity-chat", "conversations"},
+	{"AppData/Roaming/orca/antigravity-chat", "conversations"},
 	{".t3/userdata/providers/antigravity", "antigravity-acp/conversations"},
 	{".t3/dev/providers/antigravity", "antigravity-acp/conversations"},
 }

@@ -385,6 +385,74 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertNotNil(app.composition.store.snapshot.rows)
     }
 
+    /// #2587 done-when 3: the widget that is on screen while the lifecycle holds it states why, in its menu and on its
+    /// empty card. Before, the menu said only "Readings paused" and the card named a reader.
+    func testAVisibleSuspendedWidgetStatesWhy() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-stated-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
+        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        await engine.deferInitialRows()
+        await engine.failNextConsent(.rpc(code: WireErrorCode.consentChanged, context: try .init(sessionId: "synthetic-1")))
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        let dock = app.composition.dock
+        func assertStated(_ reason: String, file: StaticString = #filePath, line: UInt = #line) throws {
+            XCTAssertTrue(dock.presentationSuspendedForChecks, "on screen and held", file: file, line: line)
+            let titles = dock.menu().items.map(\.title)
+            XCTAssertTrue(titles.contains(reason), "menu: \(titles)", file: file, line: line)
+            XCTAssertFalse(titles.contains("Readings paused"), file: file, line: line)
+            let card = try XCTUnwrap(try dock.emptyCardContent(), file: file, line: line)
+            XCTAssertEqual(card.rows.map(\.value), [reason], file: file, line: line)
+        }
+
+        await until({ app.lifecycleState?.consentReadiness == .unavailable(.consent) }, "bootstrap reports a consent failure")
+        try assertStated("Could not check reading permissions")
+
+        try await engine.releaseConsent()
+        await until({ app.lifecycleState?.reason == .awaitingRows }, "consent is in and the rows are not")
+        try assertStated("Waiting for current readings")
+
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "the rows open presentation")
+        XCTAssertTrue(dock.presentationPermittedForChecks)
+        XCTAssertFalse(dock.menu().items.map(\.title).contains("Waiting for current readings"))
+    }
+
+    /// #2587 done-when 4: the diagnostics log records each presentation state with its reason, in fixed words only.
+    func testTheLogRecordsEachPresentationStateWithItsReason() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-log-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let log = RotatingLogFile(url: root.appendingPathComponent("ModelPlan.log"))
+        let previous = (app: DiagnosticsLog.shared.app, engine: DiagnosticsLog.shared.engine)
+        DiagnosticsLog.shared.configure(app: log, engine: nil)
+        addTeardownBlock { DiagnosticsLog.shared.configure(app: previous.app, engine: previous.engine) }
+        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
+        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        await engine.failNextConsent(.rpc(code: WireErrorCode.consentChanged, context: try .init(sessionId: "synthetic-1")))
+        let workspace = NotificationCenter()
+        app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: NotificationCenter(),
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        await until({ app.lifecycleState?.consentReadiness == .unavailable(.consent) }, "bootstrap reports a consent failure")
+        try await engine.releaseConsent()
+        await until({ !app.lifecyclePaused }, "accepted consent opens presentation")
+        workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+
+        log.flush()
+        let lines = try String(contentsOf: log.url, encoding: .utf8).split(separator: "\n").compactMap { line -> String? in
+            line.range(of: "[lifecycle] ").map { String(line[$0.upperBound...]) }
+        }
+        let shape = #"^presentation=(withdrawn|recovering|ready|unavailable) reason=[a-z-]+ consent=(awaiting|accepted|unavailable) rows=(none|current|earlier)( pause=[A-Za-z,]+)?$"#
+        for line in lines { XCTAssertNotNil(line.range(of: shape, options: .regularExpression), line) }
+        for expected in ["presentation=withdrawn reason=preparing consent=awaiting rows=none",
+                         "presentation=unavailable reason=consent-unavailable consent=unavailable rows=current",
+                         "presentation=ready reason=ready consent=accepted rows=current"] {
+            XCTAssertTrue(lines.contains(expected), "\(expected) in \(lines)")
+        }
+        XCTAssertTrue(lines.contains { $0.hasPrefix("presentation=withdrawn reason=paused ") && $0.hasSuffix(" pause=systemSleep") },
+                      "\(lines)")
+    }
+
     /// Recovery step 6: the resume's own start failed (a child that crashed during its handshake), so the readings are
     /// withdrawn. The supervisor then brings a fresh session up by itself: the lifecycle adopts it and the readings come
     /// back without Refresh, without another start, and without showing the failed session's data.

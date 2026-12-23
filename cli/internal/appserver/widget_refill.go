@@ -20,6 +20,9 @@ type widgetRefillReading struct {
 	reset    *time.Time
 	left     float64
 	refill   *rows.WidgetRefill
+	// awaiting is the window the bar showed when its reset passed: the display moves on at once, the reading that
+	// confirms the reset comes later.
+	awaiting *widgetRefillReading
 }
 
 // widgetRefills is scoped to one backend and consent stamp. Repeated snapshots
@@ -80,6 +83,25 @@ func (r *widgetRefills) apply(projection *rows.Projection, stamp Stamp, now time
 					reading.refill = &rows.WidgetRefill{WindowID: reading.window, At: reading.observed}
 				}
 			}
+			// The window shown before: the one still awaited, else the previous one if the display has moved.
+			shown := previous.awaiting
+			if shown == nil && previous.window != "" && previous.window != reading.window {
+				shown = &previous
+			}
+			if shown != nil {
+				confirm := widgetRefillReadingOf(account, shown.window, now)
+				switch {
+				case confirm.window != "" && confirm.observed.After(shown.observed) && confirm.left > shown.left &&
+					quota.ObservedCycleReset(shown.reset, confirm.reset, confirm.observed):
+					reading.refill = &rows.WidgetRefill{WindowID: reading.window, At: confirm.observed, FromEmpty: true}
+				case !now.Before(*shown.reset) && now.Before(shown.reset.Add(rows.StaleHintAfter)) &&
+					(confirm.window == "" || confirm.observed.Before(*shown.reset)):
+					// A switch before the reset is not this case: a window no longer shown may reset unseen.
+					base := *shown
+					base.refill, base.awaiting = nil, nil
+					reading.awaiting = &base
+				}
+			}
 			account.WidgetRefill = reading.refill
 			next[key] = reading
 		}
@@ -91,9 +113,16 @@ func widgetRefillObservation(account *rows.Account, now time.Time) widgetRefillR
 	if account.ValueState != rows.ValueStateCurrent || len(account.QuotaDisplay) == 0 {
 		return widgetRefillReading{}
 	}
-	selected := account.QuotaDisplay[0].LimitingWindowID
+	return widgetRefillReadingOf(account, account.QuotaDisplay[0].LimitingWindowID, now)
+}
+
+// widgetRefillReadingOf is the current reading of one window of the account; empty when there is none.
+func widgetRefillReadingOf(account *rows.Account, id string, now time.Time) widgetRefillReading {
+	if account.ValueState != rows.ValueStateCurrent {
+		return widgetRefillReading{}
+	}
 	for _, window := range account.Windows {
-		if window.ID != selected || !window.Current || window.RemainingPercent == nil || window.ObservedAt == nil ||
+		if window.ID != id || !window.Current || window.RemainingPercent == nil || window.ObservedAt == nil ||
 			window.ObservedAt.After(now) || !now.Before(window.ObservedAt.Add(rows.StaleHintAfter)) ||
 			window.ValidUntil == nil || !now.Before(*window.ValidUntil) || window.ResetsAt == nil || !now.Before(*window.ResetsAt) {
 			continue

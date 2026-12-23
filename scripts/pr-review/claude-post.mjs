@@ -3,7 +3,7 @@
 // result the model job left, reads the pull request again and writes the head's one comment: the findings, or the fixed code
 // of a failure. For findings it also leaves the job file app-review.mjs submits as the reviewer App, the only thing that
 // counts at the merge gate. "claude-post.mjs failed" runs when a later step failed, so the comment never claims a verdict
-// that was not submitted. The log and the run summary hold one fixed code.
+// that was not submitted. The log holds one fixed code, with the HTTP status of a failed request, and the run summary the code.
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
@@ -13,12 +13,13 @@ import { claudeComment, claudeFailure, claudePrProblem, claudeReviewed, renderCl
 import { CLAUDE_MODEL, checkClaudeAnswer } from "./providers.mjs";
 
 const env = process.env;
-const end = (code, status = 0) => {
-  console.log(`pr-review-claude: ${code}`);
+const end = (code, status = 0, http = "") => {
+  console.log(`pr-review-claude: ${code}${http && ` (HTTP ${http})`}`);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `Claude review: ${code}\n`);
   process.exit(status);
 };
-process.on("uncaughtException", () => end("POST_FAILED", 1));
+// Of an error only the HTTP status is shown: a refused write is then visible (#2812).
+process.on("uncaughtException", (error) => end("POST_FAILED", 1, /: HTTP (\d{3})\b/.exec(String(error?.message))?.[1]));
 
 const head = String(env.HEAD_SHA ?? ""), n = Number(env.PR), repo = env.GITHUB_REPOSITORY;
 if (!/^[0-9a-f]{40}$/.test(head) || !Number.isInteger(n) || n <= 0) end("PACKET_INVALID");

@@ -157,3 +157,17 @@ test('TE Quota and Glance show the same local count, labelled as observed and ou
   assert.equal(share, home(true).detailRow(other));
   assert.match(home(true).column(row), /No record/);
 });
+
+test('TE All names a waiting tool and the local counts together, neither hiding the other', () => {
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  const window = { measure: 'reader-total', tokens: 42, models: [] };
+  const data = { subscriptions: [], history: { coverage: 'local-history', subscriptions: [],
+    providerHistory: [{ tool: 'antigravity', availability: 'consent_required' }],
+    localCounts: [{ source: 'kimi', subscriptionRef: null, availability: 'ok', today: window }] } };
+  const where = whereHTML(data, [], [], undefined, 'today', { locale: 'en', showProjectNames: false }, now, now, () => '').top;
+  assert.match(where, /Allow history: antigravity<\/span> · Local counts cannot be linked/);
+  const blank = () => '';
+  const usage = usageHTML(data, [], [], undefined, [], now, now, 'today', 'en', blank, blank, blank);
+  assert.match(usage.lower, /Allow history: antigravity<\/span> · Observed locally/);
+  assert.match(usage.top, /data-reading-value="42"/);
+});

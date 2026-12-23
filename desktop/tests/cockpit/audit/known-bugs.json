@@ -1,3 +1,1 @@
-[
-  {"id": "antigravity-30d-destination", "invariant": "provider-field-regression", "scenario": "provider-antigravity-ten-days", "views": ["deck:2"], "contains": "Historic Destination session", "ref": "modelplan/modelplan#2112"}
-]
+[]

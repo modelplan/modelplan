@@ -514,6 +514,9 @@ var agRootFixtures = []struct{ name, profile, dir string }{
 	{name: "orca-windows", profile: "AppData/Roaming/orca/agy-sessions/p4", dir: "AppData/Roaming/orca/agy-sessions/p4/conversations"},
 	{name: "t3-userdata", profile: ".t3/userdata/providers/antigravity/p5", dir: ".t3/userdata/providers/antigravity/p5/antigravity-acp/conversations"},
 	{name: "t3-dev", profile: ".t3/dev/providers/antigravity/p6", dir: ".t3/dev/providers/antigravity/p6/antigravity-acp/conversations"},
+	{name: "orca-chat-linux", profile: ".config/orca/antigravity-chat/p7", dir: ".config/orca/antigravity-chat/p7/conversations"},
+	{name: "orca-chat-macos", profile: "Library/Application Support/orca/antigravity-chat/p8", dir: "Library/Application Support/orca/antigravity-chat/p8/conversations"},
+	{name: "orca-chat-windows", profile: "AppData/Roaming/orca/antigravity-chat/p9", dir: "AppData/Roaming/orca/antigravity-chat/p9/conversations"},
 }
 
 // agRootDB writes the root's own conversation: ten input tokens under its own name and id.
@@ -663,7 +666,11 @@ func TestAntigravitySameConversationInTwoRootsCountsOnce(t *testing.T) {
 				t.Fatalf("availability %q input %d, want %d", r.Availability, agInput(r), shape.want)
 			}
 			_, a := ProductionHistoryAccess(home, antigravityTool, false)
-			if sessions := ReadAntigravityCache(cache, a, testNow).Sessions; len(sessions) != 1 || n64(sessions[0].Input) != shape.want {
+			cached := ReadAntigravityCache(cache, a, testNow)
+			if cached.FilesRead != len(agRootFixtures) {
+				t.Fatalf("read %d copies, want one from each of %d roots", cached.FilesRead, len(agRootFixtures))
+			}
+			if sessions := cached.Sessions; len(sessions) != 1 || n64(sessions[0].Input) != shape.want {
 				t.Fatalf("sessions: %+v", sessions)
 			}
 		})
@@ -709,7 +716,7 @@ func TestAntigravityProfileRootsNeedConsentThroughoutDiscovery(t *testing.T) {
 		t.Fatalf("read before grant: %+v listed=%d", r, listed)
 	}
 	checks := 0
-	if got := antigravityDatabases(home, func() bool { checks++; return true }); len(got) != 6 {
+	if got := antigravityDatabases(home, func() bool { checks++; return true }); len(got) != 9 {
 		t.Fatalf("%v", got)
 	}
 	// Withdrawal at any check during discovery returns no path at all.
