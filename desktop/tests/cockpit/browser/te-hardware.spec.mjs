@@ -7,7 +7,7 @@ import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
-import { teEdgeFixture } from '../te-edge-fixture.mjs';
+import { countTools, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
 const layout = JSON.parse(readFileSync(new URL('../../../shared/te/layout/deck.layout.json', import.meta.url)));
@@ -1210,4 +1210,50 @@ test('the design captures read the same lamps from the page as the native frame 
   await press('key-sub-1');
   await press('key-page-usage');
   await settled({ 'key-all-lamp': 'off', 'key-sub-1-lamp': 'orange', 'key-page-usage-lamp': 'orange' });
+});
+
+test('the count-only design captures wait for each page to show its local counts, on the Deck and on Glance (#2400)', async ({ page }) => {
+  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
+  const script = harness.match(/edgeCountsShown = """\n([\s\S]*?)\n"""/)[1];
+  const states = ['glance', 'quota-all', 'quota-single', 'usage', 'where', 'models'];
+  // Exactly the state on screen is shown, so a capture cannot be taken one page too early.
+  const shown = expected => expect.poll(() => page.evaluate(([source, states, names]) =>
+    states.filter(state => new Function('state', 'names', source)(state, names)), [script, states, countTools])).toEqual(expected);
+  const data = teEdgeFixture('local-counts');
+  const { receive, input, nextGen } = await open(page, { native: true, data });
+  const press = partId => input({ kind: 'commit', partId, pointerGen: nextGen() });
+  await shown(['quota-all']);
+  const uncounted = structuredClone(data);
+  uncounted.history.localCounts = [];
+  expect(await receive('display', { data: uncounted })).toBe(true);
+  await shown([]);
+  expect(await receive('display', { data })).toBe(true);
+  await press('key-sub-1');
+  await shown(['quota-single']);
+  await press('key-all');
+  await press('key-page-usage');
+  await shown(['usage']);
+  await press('key-sub-3');
+  await press('key-page-where');
+  await shown(['where']);
+  await press('key-all');
+  await press('key-page-models');
+  await shown([]);
+  expect(await receive('display', { data: teEdgeFixture('local-counts-unsubscribed') })).toBe(true);
+  await shown(['models']);
+
+  // Glance draws the same data on its own page.
+  await page.setViewportSize({ width: 352, height: 396 });
+  await page.addInitScript(() => { window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } }; });
+  await page.goto('/?skin=te&form=glance&pageId=' + pageId);
+  const send = commands();
+  const glance = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await glance('load', { appearance: { ...appearance, theme: 'day' }, shell })).toBe(true);
+  expect(await glance('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await glance('display', { data: uncounted })).toBe(true);
+  await expect(page.locator('[data-role=glance-usage]')).toHaveCount(4);
+  await shown([]);
+  expect(await glance('display', { data })).toBe(true);
+  await shown(['glance']);
+  await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', 'silver');
 });
