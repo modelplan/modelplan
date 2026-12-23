@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -690,5 +692,99 @@ func TestQ1_D726_DisplayDeadlinesReplayForNewAndOldReaders(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Issue 2582: Claude Code's status-line reading has the retention of every other source. A window goes
+// at its own reset or 24 hours after the response that reported it, whichever is first, however often
+// an open session repeats it, and repeating it afterwards does not bring it back.
+func TestD726ClaudeRepeatedWindowsGoAtTheirResetOrTheCeiling(t *testing.T) {
+	s := newSharedReading(t)
+	s.weekly, s.five = now.Add(6*24*time.Hour), now.Add(3*time.Hour)
+	s.render("open", 40, 30)
+	answered := s.at
+	repeat := func(at time.Time) {
+		t.Helper()
+		s.at = at.Add(-time.Minute)
+		s.render("open", 40, 30)
+	}
+	everywhere := func(step, want string) {
+		t.Helper()
+		s.wantEverywhere(step, "open", want)
+		line := Account{Source: "claude-code", Harness: &Harness{}, ObservedAt: s.at, Windows: []Window{}}
+		AttachRecent(s.cache, &line)
+		if n := len(strings.Fields(want)); len(line.Windows) != n {
+			t.Fatalf("%s: status line shows %+v, want %d windows", step, line.Windows, n)
+		}
+	}
+	repeat(s.five.Add(-time.Minute))
+	everywhere("before the five-hour reset", "five_hour=30/0 weekly=40/0")
+	repeat(s.five)
+	everywhere("at the five-hour reset", "weekly=40/0")
+	repeat(answered.Add(QuotaWindowKeep - time.Minute))
+	everywhere("a minute before the ceiling", "weekly=40/0")
+
+	as, _ := readClaudeCode(s.cache, "open", s.at)
+	Evaluate(&as[0], s.at)
+	ceiling := answered.Add(QuotaWindowKeep)
+	if !slices.ContainsFunc(Boundaries(&as[0]), ceiling.Equal) {
+		t.Fatalf("the report does not say it changes at %s", ceiling)
+	}
+	in := rows.Input{Now: s.at, Catalogue: []rows.CatalogueEntry{{ToolID: "claude", Detected: true, ReaderExists: true}}}
+	AppendReportRows(&in, Report{EvaluatedAt: s.at, Accounts: as}, false)
+	if len(in.Accounts) != 1 || len(in.Accounts[0].Windows) != 1 || in.Accounts[0].Windows[0].KeepUntil == nil || !in.Accounts[0].Windows[0].KeepUntil.Equal(ceiling) {
+		t.Fatalf("row deadline: %+v, want %s", in.Accounts, ceiling)
+	}
+
+	repeat(ceiling)
+	everywhere("at the ceiling", "")
+	if python, err := exec.LookPath("python3"); err == nil {
+		root, _ := filepath.Abs("../../../skills/model-plan/scripts/quota.py")
+		raw, err := exec.Command(python, "-B", "-c", `import importlib.util, sys
+spec = importlib.util.spec_from_file_location("quota", sys.argv[1])
+q = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(q)
+accounts, status = q.read_claude_code(sys.argv[2], "open", q.parse_time(sys.argv[3]))
+print(accounts[0]["observedAt"] == q.parse_time(sys.argv[4]), status["reason"])`, root, s.cache, s.at.Format(time.RFC3339), answered.Format(time.RFC3339)).CombinedOutput()
+		if err != nil || !strings.HasPrefix(string(raw), "True ") || !strings.Contains(string(raw), "24 hours") {
+			t.Fatalf("skill reader at the ceiling: %s %v", raw, err)
+		}
+	}
+	as, st := readClaudeCode(s.cache, "open", s.at)
+	if !as[0].expiredQuotaReading || len(as[0].RevisionWindows) != 2 || !strings.Contains(st.Reason, "24 hours") || !as[0].ObservedAt.Equal(answered) {
+		t.Fatalf("a withdrawn reading must not read as never reported: %+v, %q", as[0], st.Reason)
+	}
+	// Neither the same session, one that copied it, nor one never seen renews the numbers' age.
+	for _, session := range []string{"open", "cleared", "unseen"} {
+		s.render(session, 40, 30)
+		everywhere("repeated by "+session+" after the ceiling", "")
+	}
+	s.render("open", 41, 30)
+	if w := s.windowFor("open", "weekly"); w == nil || *w.UsedPercent != 41 || !w.ObservedAt.Equal(s.at) {
+		t.Fatalf("the next response: %+v", w)
+	}
+}
+
+// A window that returns through a repeat carries the age of the numbers, not of the render.
+func TestD726ClaudeForgottenEndpointDoesNotRenewItsNumbers(t *testing.T) {
+	s := newSharedReading(t)
+	s.weekly = now.Add(6 * 24 * time.Hour)
+	s.endpoint = "https://gateway.example/v1"
+	s.render("gateway", 7, -1)
+	// Its pool is lost, as after more endpoints than are kept; the session's reading stays.
+	raw, err := os.ReadFile(snapshotPath(s.cache))
+	var snap ccSnapshot
+	if err != nil || json.Unmarshal(raw, &snap) != nil {
+		t.Fatal(err)
+	}
+	snap.Harness.Endpoint, snap.Windows, snap.Evidence, snap.Recent = "", nil, nil, nil
+	if err := os.WriteFile(snapshotPath(s.cache), marshal(snap), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first := s.at
+	s.at = first.Add(QuotaWindowKeep - 2*time.Minute)
+	s.render("gateway", 7, -1)
+	if w := s.windowFor("gateway", "weekly"); w == nil || !w.ObservedAt.Equal(first) {
+		t.Fatalf("the repeat renewed the reading: %+v", w)
 	}
 }
