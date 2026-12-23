@@ -321,7 +321,7 @@ test("historical attempts do not prevent an exempt hosted leg from passing curre
 test("hosted repo checks run the hosted retry test file", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/repo-checks.yml", import.meta.url), "utf8");
   assert.match(workflow, /runs-on: ubuntu-latest/);
-  assert.match(workflow, /name: "source-policy: hosted retry tests"\n\s+if: \$\{\{ !cancelled\(\) \}\}\n\s+run: node --test scripts\/tests\/hosted-retry\.test\.mjs/);
+  assert.match(workflow, /name: "source-policy: hosted retry tests"\n\s+if: \$\{\{ !cancelled\(\) && steps\.proof\.outputs\.reuse != 'true' \}\}\n\s+run: node --test scripts\/tests\/hosted-retry\.test\.mjs/);
 });
 
 test("main train recognizes a real hosted acquisition miss even when no Mac leg started", async () => {
