@@ -367,6 +367,65 @@ test('Home tape keeps a long accessible name in its own column in both finishes 
   }
 });
 
+// #2710: the line under the lanes has one place, whatever the number of lanes, and its longest wording fits.
+for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) test(`#2710 the peak line keeps its place under two and three lanes and is not cut off, ${theme} ${locale}`, async ({ browser }) => {
+  const on = (day, from, to, status = 'confirmed') => [`2026-11-${day}T${from}:00Z`, `2026-11-${day}T${to}:00Z`, status];
+  const two = status => [on('04', '20:00', '23:00', status), on('09', '08:00', '22:00', status)];
+  // Five peaks with two sets of hours, as in the week before a clock change.
+  const five = (first, others) => [on('05', '01:00', '05:00', first), on('06', '01:00', '05:00', others),
+    ...['09', '10', '11'].map(day => on(day, '02:00', '06:00', others))];
+  const differ = (en, zh) => ({ en: 'Hatching = peak, hours differ' + en, 'zh-CN': '斜线 = 高峰 各段时间不同' + zh });
+  const zcode = (count, rules) => data => {
+    const rows = data.projection.rows = data.projection.rows.slice(0, count), row = rows.at(-1), [account] = row.accounts;
+    Object.assign(row, { id: 'zai', vendorKey: 'glm', name: { en: 'ZCode / GLM', zh: 'ZCode / GLM' } });
+    account.windows = account.windows.slice(0, 2);
+    for (const group of data.subscriptions) for (const entry of group.accounts) if (group.subscriptionRef === account.subscriptionRef) entry.tool = 'zai';
+    data.details.peaks = rules.map(([startsAt, endsAt, status]) => ({ rowId: 'zai', startsAt, endsAt, status }));
+  };
+  for (const [name, count, rules, one, lanes, text] of [
+    ['all, no rules', 3, [], false, 3, { en: 'ZCode / GLM · Peak rules unavailable', 'zh-CN': 'ZCode / GLM · 读不到高峰规则' }],
+    ['one, no rules', 3, [], true, 2, { en: 'ZCode / GLM · Peak rules unavailable', 'zh-CN': 'ZCode / GLM · 读不到高峰规则' }],
+    ['one, two entries', 3, two('confirmed'), true, 2, { en: 'Hatching = peak, Wed 20:00–23:00, Mon 08:00–22:00', 'zh-CN': '斜线 = 高峰 周三 20:00–23:00、周一 08:00–22:00' }],
+    ['one, two tentative entries', 3, two('tentative'), true, 2, { ...differ(' (tentative)'), 'zh-CN': '斜线 = 高峰 周三 20:00–23:00、周一 08:00–22:00（暂定）' }],
+    ['one, five confirmed', 3, five('confirmed', 'confirmed'), true, 2, differ('', '')],
+    ['one, five tentative', 3, five('tentative', 'tentative'), true, 2, differ(' (tentative)', '（暂定）')],
+    ['one, five mixed', 3, five('tentative', 'confirmed'), true, 2, differ(' (some tentative)', '（部分暂定）')],
+  ]) {
+    const page = await browser.newPage({ timezoneId: 'UTC' }), label = name;
+    try {
+      await open(page, { theme, locale }, zcode(count, rules));
+      await page.locator('[data-role=te-range-key]').nth(1).click();
+      if (one) await page.keyboard.press(String(count));
+      const line = page.locator('[data-role=te-peak-note]');
+      await expect(line, label).toHaveText(text[locale]);
+      await expect(page.locator('[data-role=tape-lane]'), label).toHaveCount(lanes);
+      const at = await line.evaluate(node => {
+        const deck = document.querySelector('[data-role=te-deck]').getBoundingClientRect(), mark = document.createElement('i');
+        const cut = node.scrollWidth - node.clientWidth;
+        mark.style.cssText = 'display:inline-block;width:0;height:0';
+        node.prepend(mark);
+        const { left, bottom } = mark.getBoundingClientRect();
+        mark.remove();
+        return { left: left - deck.left, baseline: bottom - deck.top, cut };
+      });
+      expect(Math.abs(at.left - 220), label + ' left ' + at.left).toBeLessThanOrEqual(1);
+      expect(Math.abs(at.baseline - 400), label + ' baseline ' + at.baseline).toBeLessThanOrEqual(1);
+      expect(at.cut, label).toBeLessThanOrEqual(0);
+      if (rules.length < 5) continue;
+      // The short sentence leaves the hours to pointing: the line above the strip names the block's day, hours and status.
+      for (const [index, hours] of [[0, { en: 'Thu 01:00–05:00', 'zh-CN': '周四 01:00–05:00' }], [3, { en: 'Tue 02:00–06:00', 'zh-CN': '周二 02:00–06:00' }]]) {
+        await page.locator('[data-role=tape-lane]').first().locator('.te-tape-peak').nth(index).hover();
+        const legend = page.locator('[data-role=te-tape-legend]'), tentative = rules[index][2] === 'tentative';
+        await expect(legend, label).toHaveText(new RegExp((locale === 'en' ? tentative ? 'Peak \\(tentative\\), counts faster' : 'Official peak, counts faster' :
+          tentative ? '高峰（暂定），扣得快' : '官方高峰，扣得快') + ' · ' + hours[locale] + '$'));
+        expect(await legend.evaluate(node => node.scrollWidth - node.clientWidth), label).toBeLessThanOrEqual(0);
+      }
+    } finally {
+      await page.close();
+    }
+  }
+});
+
 test('TS-02 the ruler uses local midnights and Mondays', async ({ browser }) => {
   const page = await browser.newPage({ timezoneId: 'UTC' });
   await open(page);

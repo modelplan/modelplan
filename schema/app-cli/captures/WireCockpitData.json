@@ -1416,7 +1416,8 @@
             ],
             "widgetRefill": {
               "windowId": "weekly:604800:main:main",
-              "at": "2026-10-29T12:00:00Z"
+              "at": "2026-10-29T12:00:00Z",
+              "fromEmpty": true
             }
           }
         ],
@@ -1638,7 +1639,8 @@
             ],
             "widgetRefill": {
               "windowId": "weekly:604800:main:main",
-              "at": "2026-10-29T12:00:00Z"
+              "at": "2026-10-29T12:00:00Z",
+              "fromEmpty": true
             }
           }
         }

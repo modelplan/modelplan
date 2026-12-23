@@ -713,3 +713,125 @@ test('P2-51 pasted-key ZCode peak calendar survives the bridge and hatches today
     }
   }
 });
+
+// #2710: the strip says in text that peak hours are unknown, and one subscription's hatching is explained with its hours.
+test('#2710 the Deck strip writes missing peak rules and the hatched hours on screen, in English and Chinese', () => {
+  // The strip writes local hours: move the replay's UTC times to the same wall clock, so the reading and its reset
+  // stay where they were against the clocks and peak hours below in every time zone.
+  const at = hour => new Date(2026, 10, 4, hour).toISOString(), now = Date.parse(at(12));
+  const shift = now - Date.parse('2026-11-04T12:00:00Z');
+  const data = JSON.parse(JSON.stringify(engineProviders()['zcode-quota-only'].display), (_, value) =>
+    /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) ? new Date(Date.parse(value) + shift).toISOString() : value);
+  data.details = { version: 1, sources: [], subscriptions: [], sessions: [], sessionCoverage: 'unavailable', resetEvents: [], alerts: [], peaks: [] };
+  const row = data.projection.rows[0];
+  const note = (locale, { one = true, range = 'today', strip = true, compact } = {}) => {
+    const rows = quotaRows(data, now);
+    const html = tapeHTML(data, rows, one ? rows[0] : undefined, Date.parse(at(8)), range, locale, value => value[locale === 'en' ? 'en' : 'zh'],
+      undefined, compact, { span: { today: 1, '7d': 7, '30d': 30 }[range] * 86_400_000, strip });
+    return /data-role="te-peak-note"[^>]*>([^<]*)</.exec(html)?.[1] ?? null;
+  };
+  for (const one of [true, false]) {
+    assert.equal(note('en', { one }), row.name.en + ' · Peak rules unavailable');
+    assert.equal(note('zh-CN', { one }), row.name.zh + ' · 读不到高峰规则');
+  }
+  assert.equal(note('en', { strip: false }), null);
+  // The line above the strip shows a mark's data-tip on pointing: every band of the lane says it, in every range.
+  for (const [locale, missing] of [['en', 'Peak rules unavailable'], ['zh-CN', '读不到高峰规则']]) {
+    for (const range of ['today', '30d']) {
+      const html = tapeHTML(data, quotaRows(data, now), undefined, now, range, locale, value => value[locale === 'en' ? 'en' : 'zh']);
+      const tips = [...html.matchAll(/(?:class="te-tape-(?:available|metered|unavailable)"|<rect class="te-tape-[a-z-]+")[^>]*? data-tip="([^"]*)"/g)];
+      assert.ok(tips.length, range);
+      for (const [, tip] of tips) assert.ok(tip.endsWith(' · ' + missing), tip);
+    }
+  }
+  assert.equal(note('en', { compact: () => 'GLM' }), null);
+  data.details.peaks = [{ rowId: row.id, startsAt: at(14), endsAt: at(18), status: 'confirmed' }];
+  assert.equal(note('en'), 'Hatching = peak, 14:00–18:00');
+  assert.equal(note('zh-CN'), '斜线 = 高峰 14:00–18:00');
+  assert.equal(note('en', { one: false }), null);
+  assert.equal(note('en', { range: '30d' }), null, 'thirty days draws no hatching to explain');
+  data.details.peaks = [{ rowId: row.id, startsAt: at(14), endsAt: at(18), status: 'tentative' }];
+  assert.equal(note('en'), 'Hatching = peak, 14:00–18:00 (tentative)');
+  assert.equal(note('zh-CN'), '斜线 = 高峰 14:00–18:00（暂定）');
+
+  // Hours without a day are said only when they hold for every hatched peak; otherwise each entry names its day. 4 November is a Wednesday.
+  const day = (date, hour) => new Date(2026, 10, date, hour).toISOString();
+  const said = (peaks, range = '7d') => {
+    data.details.peaks = peaks.map(([startsAt, endsAt]) => ({ rowId: row.id, startsAt, ...(endsAt ? { endsAt } : {}), status: 'confirmed' }));
+    return ['en', 'zh-CN'].map(locale => note(locale, { range }));
+  };
+  assert.deepEqual(said([[day(5, 14), day(5, 18)], [day(6, 14), day(6, 18)]]), ['Hatching = peak, 14:00–18:00', '斜线 = 高峰 14:00–18:00'], 'the same hours every day');
+  assert.deepEqual(said([[day(4, 12), day(4, 14)], [day(9, 12), day(9, 16)]]),
+    ['Hatching = peak, Wed 12:00–14:00, Mon 12:00–16:00', '斜线 = 高峰 周三 12:00–14:00、周一 12:00–16:00'], 'different hours on two days');
+  assert.deepEqual(said([[day(2, 14)]]), ['Hatching = peak, from Mon 14:00', '斜线 = 高峰 周一 14:00 起'], 'an open peak that began two days ago');
+  assert.deepEqual(said([[day(6, 14)]]), ['Hatching = peak, from Fri 14:00', '斜线 = 高峰 周五 14:00 起'], 'an open peak that starts in two days');
+  assert.deepEqual(said([[day(4, 14)]], 'today'), ['Hatching = peak, from 14:00', '斜线 = 高峰 14:00 起'], 'an open peak that starts today');
+  assert.deepEqual(said([[day(5, 22), day(6, 2)]]), ['Hatching = peak, Thu 22:00–Fri 02:00', '斜线 = 高峰 周四 22:00–周五 02:00'], 'an end on another day');
+  assert.deepEqual(said([[day(5, 22), day(6, 2)], [day(6, 22), day(7, 2)]]), ['Hatching = peak, 22:00–02:00', '斜线 = 高峰 22:00–02:00'], 'the same hours every night');
+  // Each peak has its own status: the line says "tentative" of all peaks only when all are, and never of a confirmed one without "some".
+  const [wed, thu, fri] = [[day(4, 14), day(4, 18)], [day(5, 14), day(5, 18)], [day(6, 12), day(6, 16)]];
+  const status = (...peaks) => {
+    data.details.peaks = peaks.map(([[startsAt, endsAt], status]) => ({ rowId: row.id, startsAt, endsAt, status }));
+    return ['en', 'zh-CN'].map(locale => note(locale, { range: '7d' }));
+  };
+  const [c, t] = ['confirmed', 'tentative'];
+  for (const [first, second, en, zh] of [[c, c, '', ''], [t, t, ' (tentative)', '（暂定）'], [c, t, ' (some tentative)', '（部分暂定）'], [t, c, ' (some tentative)', '（部分暂定）']]) {
+    const label = first + ', ' + second;
+    assert.deepEqual(status([wed, first], [thu, second]), ['Hatching = peak, 14:00–18:00' + en, '斜线 = 高峰 14:00–18:00' + zh], label);
+    // In English a list with the word behind it does not surely fit, so the short sentence stands in for it.
+    assert.deepEqual(status([wed, first], [fri, second]), ['Hatching = peak, ' + (en ? 'hours differ' : 'Wed 14:00–18:00, Fri 12:00–16:00') + en,
+      '斜线 = 高峰 周三 14:00–18:00、周五 12:00–16:00' + zh], label + ', different hours');
+    // The same hours on Thursday and Friday, other hours from Saturday on: five entries, never a list that ends in "…".
+    const five = [[day(5, 1), day(5, 5)], [day(6, 1), day(6, 5)], [day(7, 2), day(7, 6)], [day(8, 2), day(8, 6)], [day(9, 2), day(9, 6)]];
+    assert.deepEqual(status(...five.map((peak, index) => [peak, index ? second : first])), ['Hatching = peak, hours differ' + en, '斜线 = 高峰 各段时间不同' + zh], label + ', five peaks');
+  }
+  // Pointing at a peak gives its own day, hours and status, also with fewer than four lanes. The Glance stays as it is.
+  const [only] = quotaRows(data, now);
+  const tips = compact => [...tapeHTML(data, [only], only, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, compact, { span: 7 * 86_400_000, strip: true })
+    .matchAll(/class="te-tape-peak" data-tip="[^"]*? · ([^"]*)"/g)].map(([, tip]) => tip);
+  status([[day(5, 1), day(5, 5)], c], [[day(9, 2), day(9, 6)], t]);
+  assert.deepEqual([...new Set(tips())], ['Official peak, counts faster · Thu 01:00–05:00', 'Peak (tentative), counts faster · Mon 02:00–06:00']);
+  assert.deepEqual([...new Set(tips(() => 'GLM'))], ['Official peak, counts faster', 'Peak (tentative), counts faster']);
+  // With four lanes the line above the strip says the same about the peak pointed at.
+  const lanes = quotaRows(data, now)[0];
+  const four = { ...lanes, windows: Array.from({ length: 4 }, () => lanes.windows[0]) };
+  data.details.peaks = [[day(4, 12), day(4, 14)], [day(9, 12), day(9, 16)]].map(([startsAt, endsAt]) => ({ rowId: row.id, startsAt, endsAt, status: 'confirmed' }));
+  const pointed = tapeHTML(data, [four], four, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, undefined, { span: 7 * 86_400_000, strip: true });
+  assert.match(pointed, /data-tip="[^"]*Official peak, counts faster · Mon 12:00–16:00"/);
+  assert.doesNotMatch(pointed, /te-peak-note/);
+  // The grey band of an old reading keeps its hatching (#2589), so the line explains it. A window that is used up until after the peak draws none.
+  const [window] = lanes.windows, spent = { ...window, remaining: 0, reset: Date.parse(day(10, 9)) };
+  data.details.peaks = [{ rowId: row.id, startsAt: day(5, 14), endsAt: day(5, 18), status: 'confirmed' }];
+  for (const [windows, kept, hatched] of [[[{ ...window, stale: true }], true, true], [[{ ...window, stale: true }, spent], true, true], [[spent], false, false]]) {
+    const one = { ...lanes, windows }, html = tapeHTML(data, [one], one, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, undefined, { span: 7 * 86_400_000, strip: true });
+    assert.equal(html.includes('class="te-tape-retained"'), kept);
+    assert.equal(html.includes('class="te-tape-peak"'), hatched);
+    assert.equal(html.includes('Hatching = peak'), hatched, 'the line explains the hatching that is drawn, and only that');
+  }
+});
+
+// The pasted-key ZCode lane, by the classes drawn on it, with one tentative peak four hours after the reading.
+function zcodeLane(valueState, hoursLater, compact, range = 'today') {
+  const data = engineProviders()['zcode-quota-only'].display;
+  data.projection.rows[0].accounts[0].valueState = valueState;
+  data.details = { version: 1, sources: [], subscriptions: [], sessions: [], sessionCoverage: 'unavailable', resetEvents: [], alerts: [], peaks: [
+    { rowId: 'zai', startsAt: '2026-11-04T16:00:00Z', endsAt: '2026-11-04T20:00:00Z', status: 'tentative' },
+  ] };
+  const now = Date.parse('2026-11-04T12:00:00Z') + hoursLater * 3_600_000;
+  const html = tapeHTML(data, quotaRows(data, now), undefined, now, range, 'en', value => value.en, undefined, compact);
+  return new Set([...html.matchAll(/class="te-tape-(available|peak|reset|retained|retained-reset)"/g)].map(match => match[1]));
+}
+
+// #2589: a reading past its freshness but under ten minutes old still draws availability, and its row still says so. Without
+// the hatching that lane reads as off-peak; the published window does not depend on the reading.
+test('P2-51 a kept reading under ten minutes old keeps its bar, its reset and the published peak on the Deck and the Glance', () => {
+  for (const compact of [undefined, () => 'GLM']) assert.deepEqual(zcodeLane('retained', 0, compact), new Set(['available', 'reset', 'peak']));
+});
+
+// #2589, #2518: an old reading takes the kept state on both surfaces, never a blank lane, and the published peak stays on it.
+test('P2-51 an old reading shows the kept state with the published peak on the Glance as on the Deck, not a blank lane', () => {
+  for (const compact of [undefined, () => 'GLM']) {
+    for (const range of ['today', '7d']) assert.deepEqual(zcodeLane('retained', 2, compact, range), new Set(['retained', 'retained-reset', 'peak']), range);
+    assert.ok(!zcodeLane('retained', 2, compact, '30d').has('peak'), 'thirty days draws no hatching');
+  }
+});
