@@ -3975,7 +3975,7 @@ test("a routine runner-smoke edit is tier 0 before merge and mandatory after mer
 
 test("D520 gate: an owner-reported UI-only PR lands on the GLM verdict; reader and CI owner PRs still need a Codex lane", () => {
   const led = pr({ body: "Summary\n\nLedger: G3-130\nScenarios: none" });
-  const ui = [file("desktop/cockpit/study/rocket-r1/strings/calendar.js"), file("desktop/cockpit/web/cockpit.css")];
+  const ui = [file("desktop/cockpit/shared/runtime/strings/calendar.js"), file("desktop/cockpit/study/rocket-r1/strings/engine.js"), file("desktop/cockpit/web/cockpit.css")];
   const u = evalPr({ p: led, files: ui, comments: [comment(v("merge", H, "ghglm"))] });
   assert.equal(u.state, R.SUCCESS); assert.equal(u.review, R.NORMAL); assert.equal(u.tier >= 1, true, "still tier 1 or more: a verdict is needed");
   assert.equal(evalPr({ p: led, files: ui, comments: [] }).state, R.PENDING, "no verdict, no merge");
@@ -3994,7 +3994,29 @@ test("D520 macrevb-1367-1: owner PRs on bridge, validation, admission, clock and
     const r = evalPr({ p: led, files, comments: [comment(v("merge", H, "ghglm"))] });
     assert.equal(r.state, R.PENDING, f); assert.equal(r.review, R.IMPORTANT, f);
   }
-  assert.equal(evalPr({ p: led, files: [file("desktop/cockpit/study/rocket-r1/strings/calendar.js")], comments: [comment(v("merge", H, "ghglm"))] }).state, R.SUCCESS, "strings positive control");
+  assert.equal(evalPr({ p: led, files: [file("desktop/cockpit/shared/runtime/strings/calendar.js")], comments: [comment(v("merge", H, "ghglm"))] }).state, R.SUCCESS, "strings positive control");
+});
+
+test("D520 #2279: the relocated shared string tables keep the UI-only exemption; a non-string change beside them does not", () => {
+  const strings = "desktop/cockpit/shared/runtime/strings/calendar.js";
+  const route = (paths, ledger = true) => R.prReview({ paths, files: paths.map((p) => file(p)), ledger, codexDecides: true, localScope: "sensitive" });
+  assert.deepEqual(route([strings]), { tier: 1, cls: R.NORMAL, why: "ledger UI only (D520)" }, "an owner-reported wording fix needs no second review");
+  const led = pr({ body: "Ledger: G3-130\nScenarios: none" });
+  assert.equal(evalPr({ p: led, files: [file(strings)], comments: [comment(v("merge", H, "ghglm"))] }).state, R.SUCCESS);
+  // Every table in the shared folder, as it exists in the tree.
+  const tables = readdirSync(join(root, "desktop/cockpit/shared/runtime/strings")).map((n) => `desktop/cockpit/shared/runtime/strings/${n}`);
+  assert.ok(tables.includes(strings));
+  for (const p of tables) assert.equal(R.ledgerUiOnlyWith(R.REVIEW_ROUTING, [p]), true, p);
+  // Neighbours of the tables are not tables: alone or beside one, the owner-reported PR stays IMPORTANT.
+  for (const other of ["desktop/cockpit/shared/runtime/i18n.js", "desktop/cockpit/shared/runtime/model-display.js", "desktop/cockpit/shared/runtime/mfd-pages/page.js",
+    "desktop/cockpit/shared/runtime/strings/nested/calendar.js", "desktop/cockpit/shared/runtime/strings/calendar.ts", "desktop/cockpit/src/strings/te/common.ts",
+    "desktop/cockpit/src/calendar-page.ts", "cli/internal/quota/kimi.go"]) {
+    for (const paths of [[other], [strings, other]]) {
+      assert.deepEqual([route(paths).cls, route(paths).why], [R.IMPORTANT, "D566: Codex decides (ledger PR (R13))"], paths.join(" "));
+    }
+  }
+  // Without a Ledger line the exemption plays no part.
+  assert.equal(route([strings], false).cls, R.NORMAL);
 });
 
 test("D520 macrevb-1367-2: a table missing or emptying either pattern keeps ledger PRs IMPORTANT", () => {
