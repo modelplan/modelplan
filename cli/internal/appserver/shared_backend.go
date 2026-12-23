@@ -227,11 +227,15 @@ func (b *SharedBackend) Get(ctx context.Context) (View, error) {
 	if result.Stamp.Epoch == "" {
 		return View{}, ProtocolError{wire.CodeInternal}
 	}
-	// The held display object is settled first: the refill reads the window it names.
-	b.quotaHolds.Apply(&result.Projection, result.Stamp.Epoch, result.Stamp.Generation, result.quotaProjectedAt)
-	b.widgetRefills.apply(&result.Projection, result.Stamp, result.quotaProjectedAt)
-	result.quotaProjectedAt = time.Time{}
+	b.settleDisplay(&result)
 	return result, nil
+}
+
+// settleDisplay applies the window hold first: the refill reads the window the held display object names.
+func (b *SharedBackend) settleDisplay(view *View) {
+	b.quotaHolds.Apply(&view.Projection, view.Stamp.Epoch, view.Stamp.Generation, view.quotaProjectedAt)
+	b.widgetRefills.apply(&view.Projection, view.Stamp, view.quotaProjectedAt)
+	view.quotaProjectedAt = time.Time{}
 }
 
 // allowLaterLocalLogs applies D240 (owner 2026-11-13): a tool installed after the first run

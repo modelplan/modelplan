@@ -55,6 +55,8 @@ jobs:
           PR_INPUT: ${{ github.event.workflow_run.pull_requests[0].number }}
           TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # "claude" (#2802): ordinary heads are Claude's, and this sweep starts a missing Claude review again.
+          AUTO_REVIEW_PROVIDER: ${{ vars.AUTO_REVIEW_PROVIDER }}
           CODEX_AUTO_REVIEW: ${{ vars.CODEX_AUTO_REVIEW }}
           CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}

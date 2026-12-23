@@ -138,7 +138,7 @@ export const teTapeWords = {
   en: {
     today: 'Today',
     sevenDays: '7 days',
-    thirtyDays: '30 days',
+    thirtyDays: '30d',
     tapeAvailable: 'Available (estimated)',
     tapeUnavailable: 'Unavailable (estimated)',
     tapeNoReading: 'No current reading',
@@ -248,6 +248,6 @@ export const teTapeLegend = {
     forecast: '按当前速度会用完（估算）',
     peak: '官方高峰，扣得快',
     peakTentative: '高峰（暂定），扣得快',
-    peakMissing: '暂无高峰规则',
+    peakMissing: '还没有高峰规则',
   },
 } as const;

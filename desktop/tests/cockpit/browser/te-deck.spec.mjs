@@ -1593,6 +1593,25 @@ test('TE an exhausted window opens its gap without switching the subscription', 
   await expect(gap).toHaveCount(0);
 });
 
+// #2624: Esc first leaves an inner level; with none left it asks the app to close the Deck.
+test('Esc leaves the inner level first, then closes the Deck, and a held Esc stops at the level', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  await page.locator('[data-role=te-deck]').evaluate(deck => Promise.all(deck.getAnimations().map(animation => animation.finished)));
+  const closes = () => page.evaluate(() => window.sent.filter(message => message.action === 'close').length);
+  const list = page.locator('[data-role=te-reminder-list]');
+  await page.keyboard.press('l');
+  await expect(list).toBeVisible();
+  await page.keyboard.down('Escape');
+  await expect(list).toHaveCount(0);
+  await page.keyboard.down('Escape'); // The same key, still held: an auto-repeat.
+  await page.keyboard.up('Escape');
+  await page.waitForTimeout(400); // Longer than the page's own closing motion.
+  expect(await closes()).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect.poll(closes).toBe(1);
+});
+
 test('SOL-1715-3: an app-owned scope change closes a different subscription gap', async ({ page }) => {
   const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
   const data = readings();
