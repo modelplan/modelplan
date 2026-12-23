@@ -94,6 +94,26 @@ test("the widget scenarios name tests of their trusted harness, and every pictur
   assert.deepEqual([timeout, lamp, float].map((s) => s.swiftFlags), [[], ["-DMODELPLAN_WIDGET_UNREAD"], []]);
 });
 
+test("the strip and face scenarios name tests of their trusted harness, and every picture those tests write", () => {
+  const p = plan("Design-captures: 2848-te-widget-strip, 2088-te-widget-face", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift";
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  for (const s of p.scenarios) {
+    assert.deepEqual(s.harnessFiles, [file]);
+    // Neither captured pull request needs a call main lacks.
+    assert.deepEqual(s.swiftFlags, []);
+    const [type, method] = s.filter.split("/");
+    assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+  }
+  const [strip, face] = p.scenarios;
+  const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
+  const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
+  same(strip.outputs, of("strip", ["rest", "hover", "open"], ["silver", "black"], ["display", "2x"]));
+  same(face.outputs, of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]));
+});
+
 // Runs the workflow's capture step with stubbed tools for a non-2417 PR that lists both scenarios.
 import { spawnSync } from "node:child_process";
 import os from "node:os";
