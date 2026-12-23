@@ -10,7 +10,7 @@ check and stays in the merge gate's ignored-workflow list.
 non-draft, owner-authored, same-repository PR into `main` whose current head has no stored capture of its scenario set.
 
 - **Which PRs.** A ready PR with a `Design-captures:` line, or one that changes `desktop/native` and has a
-  `Visual-change:` line other than `none` (default scenario). A draft is never captured automatically (dispatch it by
+  `Visual-change:` line other than `none` (default scenario; none when a declaration is [missing](#missing-declaration)). A draft is never captured automatically (dispatch it by
   hand); the hold label does not stop a capture.
 - **When.** The build proof at that head is `mac-compile` success for Swift or `desktop/native` changes. Other PRs get no
   `mac-compile`, so their `U11 cockpit web` success at the head stands in (`ci` for paths U11 does not watch). A ready
@@ -24,6 +24,10 @@ non-draft, owner-authored, same-repository PR into `main` whose current head has
   `design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>` after capturing it.
 - **One request.** The head is read again right before the dispatch, and the request is never retried. When it fails,
   the run is looked for; if none shows, the sweep sends nothing else and the next one looks again.
+- **Retry.** A scenario that failed at a head (the capture step failed, its time limit and its cockpit build included) is not run
+  again there: push a fix, or dispatch by hand. A run that failed outside that step (no runner, a lost runner, a failed
+  checkout, API read or upload) gets one retry. A scenario failure
+  from before a shared-harness issue was closed counts as such a run, so closing the issue allows the retry.
 - **Bounds.** Two failed runs that would count as a capture (see below) end a key until a new head or set. A run that could not read the PR head counts; only a
   run that read it and found another head does not. Failed runs are asked for by conclusion, so newer runs do not renew
   the allowance. At most two captures are queued or running when it
@@ -45,7 +49,8 @@ Design-captures: <id>[, <id>...]
 
 Ids are case-insensitive and are registered in
 [`desktop/native/tools/ci/design-capture-registry.json`](../desktop/native/tools/ci/design-capture-registry.json).
-Without the line the default scenario (`settings-general`) runs. An unknown id fails the job and the message lists the
+Without the line the default scenario (`settings-general`) runs, unless the PR changes a registered surface (next
+section). An unknown id fails the job and the message lists the
 registered ids. An empty line fails too.
 
 | id | runs | verifier |
@@ -64,6 +69,15 @@ before you declare one.
 The `2404-*` scenarios run capture tests that live in the PR. The workflow sets only `MODELPLAN_DESIGN_CAPTURE_OUT`, so
 `design-capture-pilot/DesignCapture2404.swift` starts each test in its own process with the variable that test reads,
 and builds the TE shell package for the second one.
+
+### Missing declaration
+
+`surfaces` in the registry lists the source directories whose windows the scenarios show, each with the scenarios to
+choose from. A PR that changes a file there needs a `Design-captures:` line, or a `Visual-change: none` line when nothing
+visible changes. With neither, `node scripts/preflight.mjs` fails on the body draft, the `design-captures` run fails
+before it builds, and the automatic dispatch sends nothing. The message names the directories and the ids. The run is
+report-only, so this does not block a merge. Cockpit web sources, the Dock, and the menu-bar and other
+`ModelPlanAppIntegration` sources are not listed.
 
 ## When a run fails
 
@@ -90,9 +104,15 @@ it did, the app lost or did not present its last hull drawing: that is a fault t
 - The subject is the verified full head SHA of the PR (the job fails if it is no longer the head). Each scenario writes
   to `design-captures/<id>/` in the artifact.
 
+## Calibration against a physical Mac
+
+Not done. No hosted capture has been compared with the same window on the physical verification Mac (V1), so material,
+compositing, font and Retina judgments still need V1 (#2460).
+
 ## Adding a scenario
 
 Add an entry to the registry in its own PR: `filter` (`Class/testName`), `harnessFiles` (`.swift` files under the
 integration tests or `desktop/native/tools/ci/`, copied from `main` into the subject's test target), `swiftFlags`
 (`-DNAME`), `npmBuild`, `outputs` (files that must be non-empty) and `verifier` (`null` or a `.py` under
 `desktop/native/tools/ci/`). `node --test scripts/tests/design-captures-plan.test.mjs` checks the shape.
+Add the id to the `surfaces` entry of each directory it shows, once any PR into `main` can run it.

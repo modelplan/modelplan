@@ -123,10 +123,19 @@ test("nothing is dispatched before mac-compile succeeds at this head, for an und
 
 test("an undeclared ready native PR with a visual change gets the default scenario; a draft is never captured, declared or not", async () => {
   const body = "Visual-change: te-deck";
-  const w = world({ prs: [visual({ body }), visual({ number: 8, sha: B, body, draft: true }), visual({ number: 9, sha: C, draft: true })] });
+  const files = ["desktop/native/ModelPlanDock/Sources/View.swift"]; // no registered surface
+  const w = world({ prs: [visual({ body, files }), visual({ number: 8, sha: B, body, files, draft: true }), visual({ number: 9, sha: C, draft: true })] });
   await w.tick();
   await w.tick({ only: { pr: 9 } });
   assert.deepEqual(w.dispatched.map((d) => d.pr), ["7"]);
+});
+
+test("a ready PR that changes a captured surface without declaring scenarios is reported, not captured", async () => {
+  const w = world({ prs: [visual({ body: "Visual-change: te-deck" })] });
+  const lines = [];
+  await w.tick({ log: (l) => lines.push(l) });
+  assert.deepEqual(w.dispatched, []);
+  assert.match(lines.join("\n"), /::warning::#7: .*no Design-captures line.*settings-general/);
 });
 
 test("a Visual-change line that says none, in any spelling, asks for nothing", async () => {
@@ -235,15 +244,39 @@ test("a failed head read uses up the retry allowance; only a head that was read 
   }
 });
 
-test("the retry cap: a failing head is retried up to the cap and no further", async () => {
+test("the retry cap: a head whose runs fail outside the capture step is retried up to the cap and no further", async () => {
   const w = world({ prs: [visual()] });
   for (let i = 0; i < 5; i++) {
     await w.tick();
     const r = w.runs.at(-1);
-    if (r && r.status !== "completed") Object.assign(r, run({ id: r.id, pr: 7, sha: A, conclusion: "failure", ids: ["2487-te-deck"], failedAt: "capture" }));
+    if (r && r.status !== "completed") Object.assign(r, run({ id: r.id, pr: 7, sha: A, conclusion: "failure", ids: ["2487-te-deck"] }));
   }
   assert.equal(w.dispatched.length, MAX_ATTEMPTS);
   assert.equal(w.issues.length, 0, "one PR failing is not a shared fault");
+});
+
+test("a scenario that failed is not retried at that head; the next head and other sets are captured", async () => {
+  const failed = run({ id: 1, pr: 7, sha: A, conclusion: "failure", ids: ["2487-te-deck"], failedAt: "capture" });
+  const same = world({ prs: [visual()], runs: [failed] });
+  await same.tick();
+  assert.deepEqual(same.dispatched, []);
+  assert.equal(same.issues.length, 0, "one PR failing is not a shared fault");
+  for (const over of [{ sha: B }, { body: "Design-captures: 2487-te-usage" }]) {
+    const w = world({ prs: [visual(over)], runs: [failed] });
+    await w.tick();
+    assert.equal(w.dispatched.length, 1, JSON.stringify(over));
+  }
+});
+
+test("a scenario that failed before a shared harness fault was closed gets its retry", async () => {
+  const closed = { state: "closed", user: BOT, body: "<!-- design-capture-suspended -->", closed_at: new Date(NOW).toISOString() };
+  const failed = run({ id: 1, pr: 7, sha: A, conclusion: "failure", ids: ["2487-te-deck"], failedAt: "capture" });
+  const w = world({ prs: [visual()], runs: [failed], issues: [closed] });
+  await w.tick();
+  assert.equal(w.dispatched.length, 1);
+  Object.assign(w.runs.at(-1), { ...failed, id: w.runs.at(-1).id, created_at: new Date(NOW + 1000).toISOString() });
+  await w.tick();
+  assert.equal(w.dispatched.length, 1);
 });
 
 test("only trusted capture runs use up retries: a fork or another branch cannot exhaust a PR's allowance", async () => {
