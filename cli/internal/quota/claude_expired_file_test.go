@@ -490,3 +490,22 @@ func TestProductionExpiredClaudeFileFollowsLiveKeychainPermission(t *testing.T) 
 		}
 	}
 }
+
+// #2891: the login file is opened again after the requests, to see whether the sign-in changed.
+// A permission withdrawn while the usage request was open ends the read before that.
+func TestClaudeFileIsNotReopenedAfterWithdrawalDuringTheRequests(t *testing.T) {
+	for name, expiry := range map[string]time.Duration{"valid file": 48 * time.Hour, "expired file": -time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			f := newExpiredFileFixture(t, claudeTestNow.Add(expiry))
+			claudeClock = func() time.Time { return claudeTestNow }
+			live := true
+			f.onUsage = func() { live = false }
+			f.grant(func(g *ReaderGrant) { g.StillValid = func() bool { return live } })
+			g := f.paths.ReaderAccess.Grants["claude"]
+			out := collectClaudeAccount(context.Background(), nativeClient, readerContext{Paths: f.paths, Grant: g, Profile: g.Profiles[0], Now: claudeTestNow})
+			if out.Entry.Account != nil || !out.Invalidate || out.Entry.Notice != "Claude Code access changed during the read" {
+				t.Fatalf("the file was opened again after the withdrawal: %+v", out.Entry)
+			}
+		})
+	}
+}

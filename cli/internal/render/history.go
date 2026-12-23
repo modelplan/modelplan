@@ -17,14 +17,14 @@ type historyText struct {
 
 var historyZH = historyText{
 	Title: "本机额度记录（只存在这台电脑上，不上传；MODELPLAN_HISTORY=off 停止记录，删除 %s 清空）",
-	Off:   "已关闭记录（MODELPLAN_HISTORY=off）。", None: "还没有记录：Claude Code 状态栏、插件钩子或 advise 运行时才会记。",
+	Off:   "已关闭记录（MODELPLAN_HISTORY=off）。", None: "没有可显示的额度记录。允许读取时，Claude Code 状态栏、插件钩子或 advise 运行时会记录。",
 	Running: "进行中，%s重置", Ended: "%s 重置", Used: "用到 %.0f%%", Full: "（用满）", Before: "开始记录前 %.0f 点",
 	Summary: "最近 %d 天 %d 个周期 · 平均用到 %.0f%% · 用满 %d 次",
 }
 
 var historyEN = historyText{
 	Title: "Quota history on this machine (kept here, never uploaded; MODELPLAN_HISTORY=off stops it, deleting %s clears it)",
-	Off:   "Recording is off (MODELPLAN_HISTORY=off).", None: "Nothing recorded yet: the Claude Code status line, the plugin hooks or advise record as they run.",
+	Off:   "Recording is off (MODELPLAN_HISTORY=off).", None: "No quota history to show. While reading is allowed, the Claude Code status line, the plugin hooks or advise record it as they run.",
 	Running: "running, resets in %s", Ended: "reset %s", Used: "used %.0f%%", Full: " (used up)", Before: "%.0f pts before recording",
 	Summary: "last %d days, %d cycles · used %.0f%% on average · used up %d times",
 }

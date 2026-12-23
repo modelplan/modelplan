@@ -153,6 +153,20 @@ test('an unused published ring is not evidence that local or historic usage reac
   }
 });
 
+test('older Antigravity history is expected unassigned in Destination', () => {
+  const provider = { name: 'Antigravity', id: 'antigravity', model: 'gemini', modelName: 'Gemini' };
+  const state = ctx({ view: { kind: 'deck', page: 2, range: '30d', scope: 0 }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
+    expect: { provider, variant: 'older-session' } });
+  const facts = { sessions: [], whereNotice: ['History can’t be linked to an account'] };
+  assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+  assert.deepEqual(judge({ ...clean(), provider: { ...facts, sessions: ['member'] } }, state), [{
+    invariant: 'provider-data-visible', detail: 'Destination privacy (older-session history attributed to account): Antigravity has no matching rendered data',
+  }]);
+  assert.deepEqual(judge({ ...clean(), provider: { ...facts, whereNotice: ['No sessions recorded'] } }, state), [{
+    invariant: 'provider-field-regression', detail: 'Older-session Destination attribution notice',
+  }]);
+});
+
 // Render the engine-ranked list rather than a hand-built list of display models.
 test('provider comparison keeps cache-inclusive ranking and the ninth selected model', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
@@ -245,11 +259,8 @@ for (const [scenario, fixture, variant, model] of [
       assert.ok(allKeys.some(key => key.model.id === model));
     } else if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
-    if (variant === 'older-session' && !where.includes('data-reading-owner="' + selected.id + '"')) finding(2, 'Historic Destination session');
-    if (variant === 'imported') {
-      assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'import has no verified session');
-      if (!/unattributed|can.t be linked to an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
-    }
+    assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'history is not attributed to the verified account');
+    if (!/unattributed|can.t be linked to an account/i.test(where)) finding(2, (variant === 'imported' ? 'Imported' : 'Older-session') + ' Destination attribution notice');
     if (keys.some(key => key.model.id === model) === explicitImport) finding(3, 'Historic Model keys');
     const originalDocument = globalThis.document;
     globalThis.document = { createElement: () => ({ getContext: () => null }) };
@@ -440,6 +451,35 @@ test('mixed ZCode reader sessions retain usage without attributing the unbound s
     assert.ok(!destination.includes('1234567890abcdee'));
     assert.equal((destination.match(/data-reading-owner=/g) ?? []).length, 1);
   }
+});
+
+// A published model nobody used may be offered to the selected account. A model the account is shown as having used may not.
+test('unbound Codex usage is not on the account’s Models page, while its unused catalogue model may be', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const provider = SCENARIOS['provider-codex-unbound'].provider;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const judged = fixture => {
+    const data = engineProviders()[fixture].display;
+    const keys = modelKeys(data, quotaRows(data, now), 'today', now, false, true, true);
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    let chart;
+    try { chart = modelMap(keys, keys[0], null, false, 'en').html; } finally { globalThis.document = originalDocument; }
+    const facts = {
+      keys: keys.map(key => key.model.name),
+      chart: [...chart.matchAll(/<title>([^<]* · [^<]*)<\/title>/g)].map(match => match[1]),
+      chartSummary: chart.match(/aria-label="([^"]*)"/)[1],
+      usedMarks: (chart.match(/<circle[^>]*class="(?:current|used-model)"/g) ?? []).length,
+    };
+    assert.ok(facts.keys.includes(provider.modelName) && facts.chart.length, fixture + ' draws the model');
+    return judge({ ...clean(), provider: facts }, ctx({ view: { kind: 'deck', page: 3, range: 'today', scope: 0 },
+      who: who({ withData: { ref: 'member', quota: true, usage: 0, unbound: 9300, explicitBinding: true } }), expect: { provider, variant: 'unbound' } }));
+  };
+  assert.deepEqual(judged('codex-unbound'), []);
+  // The same check on the bound reading, where the account has used the model, still reports it.
+  assert.deepEqual(judged('codex-bound').map(violation => violation.detail), ['Models privacy: Codex has no matching rendered data']);
 });
 
 // Missing and provisional recommendations come from the publication producer.
