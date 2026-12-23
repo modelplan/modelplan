@@ -496,7 +496,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   top:-3px; width:3px; height:13px; margin-left:-1.5px; border:0; border-inline:1px solid var(--te-glass);
   background-clip:padding-box; background-color:var(--te-ink);
 }
-.te-deck .te-time[data-strip] .te-tape-track > .te-tape-retained-reset { background-color:var(--te-muted) }
+/* An old reading's peaks lie over its grey band and under its reset marks. */
+.te-deck .te-time[data-strip] .te-tape-track > .te-tape-retained-reset { z-index:1; background-color:var(--te-muted) }
 .te-deck .te-time[data-strip] .te-tape-cursor[data-hover=false]::before {
   content:''; position:absolute; inset:8px -1px 0;
   background:repeating-linear-gradient(to bottom,var(--te-glass) 0 7px,transparent 7px 12px);
@@ -1033,7 +1034,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-tape-available { background:var(--te-month-band-fill,#e9e9e5) }
 /* The strip's dark peak pattern: the grey one is nearly invisible on this light band. Reset marks stay on top. */
 .te-deck[data-form=glance] .te-tape-track .te-tape-peak { background:repeating-linear-gradient(135deg,transparent 0 1.9px,var(--te-glass) 1.9px 3px); opacity:1 }
-.te-deck[data-form=glance] .te-tape-retained { background:var(--te-rule) }
 .te-deck .te-tape-empty-rail { top:3px; height:1px; background:var(--te-rule) }
 .te-deck .te-tape-forecast { top:3px; height:1px;
   background:repeating-linear-gradient(90deg,var(--te-muted) 0 1px,transparent 1px 3px) }

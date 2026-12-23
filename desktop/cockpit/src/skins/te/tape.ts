@@ -8,7 +8,7 @@ import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
-import { planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -197,7 +197,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const label = short ?? local(name);
     const windows = laneWindows.filter(window => !window.stale);
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
-    const compactCurrent = !compactName || readingCurrent(row);
+    // The Glance blanks or greys a lane by the limit of its own row: an old, failed or waiting one, not a reading merely past its freshness.
+    const compactCurrent = !compactName || (!row.stale && !row.failed && !row.consent);
     const metered = compactCurrent && !row.failed && !row.consent && row.account?.kind === 'api' && row.display.payAsYouGo;
     const changes = month ? [] : [now, end, ...windows.flatMap(window => [window.reset, window.runOut ?? NaN])
       .filter(at => at > now && at < end)].sort((a, b) => a - b);
@@ -216,7 +217,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       return item(kind, label + ' · ' + teTapeLegend[locale][kind], start, stop);
     }).join('');
     // D926: with several subscriptions the Glance marks a 5-hour reset only when that window is used up, on a kept lane too.
-    const marked = (window: QuotaWindow) => !compactName || !!selected || window.remaining === 0 ||
+    const marked = (window: QuotaWindow) => !compactName || !!selected || rows.length === 1 || window.remaining === 0 ||
       (window.wire.durationSeconds ?? Infinity) >= DAY / 1000;
     const resetTimes = windows.filter(window => window.remaining !== null && marked(window))
       .map(window => window.reset).filter(at => at > now && at < end);
@@ -233,8 +234,11 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     }
     if (from < end) usablePeaks.push({ from, to: end });
     const rules = (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id);
+    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
-    const peaks = range === '30d' || !row.account || !readingCurrent(row) || !row.display.readingUsable || !row.windows.some(window => window.remaining !== null) ? '' :
+    // A peak is published, not read: the lane keeps it while it draws availability and on the grey band of an old reading.
+    const hatched = range !== '30d' && row.account && (retained || compactCurrent && row.display.readingUsable && row.windows.some(window => window.remaining !== null));
+    const peaks = !hatched ? '' :
       rules.flatMap(peak => {
         const start = Date.parse(peak.startsAt), finish = peak.endsAt ? Date.parse(peak.endsAt) : end;
         const hint = peak.status === 'tentative' ? teTapeLegend[locale].peakTentative : teTapeLegend[locale].peak;
@@ -245,7 +249,6 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const missingRules = row.row.id === zcodeRowID && row.account && !row.consent && !rules.length;
     // A lane with data carries no text: missing rules are said by its accessible name and tooltip.
     const spoken = escapeHTML(missingRules ? label + ' · ' + teTapeLegend[locale].peakMissing : label);
-    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     const notices = !row.account || row.consent || (!compactCurrent && !retained) || row.account.kind === 'api' ? [] :
       announcements.filter(event => event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
         (!compactName || event.kind !== 'reset_credit') &&
@@ -282,7 +285,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}"` : ''}>${nameHTML(label)}
-      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) + retainedResets + (compactName ? marks : '') : monthBands + bands + peaks + gapBand + resets + marks + backText}</div></div>`;
+      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) + peaks + retainedResets + (compactName ? marks : '') : monthBands + bands + peaks + gapBand + resets + marks + backText}</div></div>`;
   }).join('');
   if (!html) return '';
   return `<div class="te-time" data-role="quota-tape" data-range="${range}"${view.strip ? ' data-strip' : ''} data-lanes="${lanes.length}" ${compactName ? 'data-read-only' : 'tabindex="0"'} role="group" aria-label="${review("tapeLabel")}">
