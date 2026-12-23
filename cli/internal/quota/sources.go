@@ -82,11 +82,13 @@ type ccSnapshot struct {
 	Readings []ccSessionReading    `json:"readings,omitempty"`
 	Evidence map[string]ccEvidence `json:"evidence,omitempty"`
 	Conflict bool                  `json:"conflict,omitempty"`
-	// WindowsRef is the subscription the windows belong to, "" on a custom endpoint and while no
-	// account was known. Pools holds the shared readings of the
+	// WindowsRef is the subscription the windows belong to, "" on a custom endpoint. Pools holds the shared readings of the
 	// other endpoints in use; Windows, Recent, Evidence and Conflict are the latest writer's.
 	WindowsRef string   `json:"windowsRef,omitempty"`
 	Pools      []ccPool `json:"pools,omitempty"`
+	// Unbound: the windows are Claude's own, but were recorded before the account in Identity was
+	// known. Without it, Claude's windows that name no subscription belong to Identity.
+	Unbound bool `json:"windowsUnbound,omitempty"`
 }
 
 type ccSession struct {

@@ -1381,10 +1381,12 @@ func TestWindowsWithoutAnAccountAreBoundOnlyByAResponse(t *testing.T) {
 
 // A snapshot saved before windows named their account holds Claude's windows under the identity beside them.
 func TestSnapshotWithoutAWindowsReferenceKeepsItsBinding(t *testing.T) {
+	older := []string{"windowsRef", "evidence", "readings", "pools"}
 	for _, tc := range []struct {
 		endpoint string
+		without  []string
 		bound    bool
-	}{{"", true}, {"https://gateway.example/v1", false}} {
+	}{{"", older, true}, {"", older[:1], true}, {"https://gateway.example/v1", older, false}} {
 		s := newSharedReading(t)
 		s.login("synthetic-one")
 		s.endpoint = tc.endpoint
@@ -1394,7 +1396,7 @@ func TestSnapshotWithoutAWindowsReferenceKeepsItsBinding(t *testing.T) {
 		if err := json.Unmarshal(raw, &old); err != nil {
 			t.Fatal(err)
 		}
-		for _, k := range []string{"windowsRef", "evidence", "readings", "pools"} {
+		for _, k := range tc.without {
 			delete(old, k)
 		}
 		if err := os.WriteFile(snapshotPath(s.cache), marshal(old), 0o600); err != nil {

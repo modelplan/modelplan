@@ -229,7 +229,7 @@ def read_claude_code(cache, session="", now=None):
         mine = [f for f in rows if session and f[0] == session_key(session) and f[4] == session_key(endpoint)]
         ident = s.get("identity") if isinstance(s.get("identity"), dict) else {}
         kept_ref = s.get("windowsRef") if src is s else src.get("subscriptionRef")
-        if src is s and s.get("evidence") is None and endpoint == "":
+        if src is s and not kept_ref and s.get("windowsUnbound") is not True and endpoint == "":
             kept_ref = ident.get("subscriptionRef")  # saved before windows carried their own
         other_account = bool(endpoint == "" and kept_ref and ident.get("subscriptionRef") and kept_ref != ident["subscriptionRef"])
         if mine and not mine[0][6]:

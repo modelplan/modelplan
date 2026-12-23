@@ -154,7 +154,7 @@ const ccPoolsKept = 3
 // pools lists the saved shared readings, the latest writer's first.
 func (s ccSnapshot) pools() []ccPool {
 	top := ccPool{Endpoint: s.Harness.Endpoint, ObservedAt: s.ObservedAt, Ref: s.WindowsRef, Windows: s.Windows, Evidence: s.Evidence, Conflict: s.Conflict, recent: s.Recent}
-	if s.Evidence == nil && s.Identity != nil && top.Endpoint == "" {
+	if top.Ref == "" && !s.Unbound && s.Identity != nil && top.Endpoint == "" {
 		top.Ref = s.Identity.Ref // saved before windows carried their own
 	}
 	out := []ccPool{top}
@@ -571,7 +571,8 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 		shared = append(shared, out)
 	}
 	if base.Ref == "" && kept && !fresh {
-		snap.WindowsRef = "" // recorded before any account was known; only a response under this one binds them
+		// Recorded before any account was known; only a response under this one binds them.
+		snap.WindowsRef, snap.Unbound = "", ref != ""
 	}
 	if fresh {
 		// A new response settles what was open: numbers first seen before it are older.
