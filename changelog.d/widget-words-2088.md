@@ -1,0 +1,1 @@
+The widget captions and the hover card use shorter, plainer words in Chinese and English: how long until a used-up quota is back, how many days early a quota will run out, "Lasts to the reset" only when the estimate says so, and the age of an old reading where the plan name stands.

@@ -754,13 +754,17 @@ import CryptoKit
             let body = field(rowID + ".value", row.value, x: valueX, y: valueY, width: width - valueX,
                              colour: style.ink, parent: group)
             let bodyWidth = max(singleLineWidth(row.value), ceil(body.intrinsicContentSize.width) + 4)
+            // Issue #2088: "reserve 1 · exp. 16d 23h" reads as one line, so the expiry follows a dot.
+            let dotWidth = singleLineWidth("·")
             let inlineExpiry = row.kind == .reserve && !row.detail.isEmpty &&
-                bodyWidth + 8 + singleLineWidth(row.detail) <= body.frame.width
+                bodyWidth + dotWidth + 4 + singleLineWidth(row.detail) <= body.frame.width
             if inlineExpiry {
                 body.frame.size.width = bodyWidth
-                let expiryX = body.frame.maxX + 8
+                _ = field(rowID + ".separator", "·", x: body.frame.maxX, y: valueY, width: dotWidth,
+                          colour: style.muted, parent: group)
+                let expiryX = body.frame.maxX + dotWidth + 4
                 _ = field(rowID + ".detail", row.detail, x: expiryX, y: valueY, width: width - expiryX,
-                          colour: style.muted, align: .right, parent: group)
+                          colour: style.muted, parent: group)
             }
             wrap(body)
             var height = max(title.frame.maxY, body.frame.maxY)
@@ -836,7 +840,7 @@ import CryptoKit
                     text.addAttribute(.foregroundColor, value: accent, range: star)
                     model.attributedStringValue = text
                 }
-                model.setAccessibilityLabel(primaryModel.label + " · " + primaryModel.value)
+                model.setAccessibilityLabel([primaryModel.label, primaryModel.value].filter { !$0.isEmpty }.joined(separator: " · "))
             }
             y += 15
         }

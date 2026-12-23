@@ -565,11 +565,11 @@ import ModelPlanWire
             let texts = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { ($0 as? NSTextField)?.stringValue }
             switch member {
             case .tight:
-                XCTAssertTrue(texts.contains("预计40 分钟后用完"))
-                XCTAssertTrue(texts.contains("按近期速度估算"))
+                XCTAssertTrue(texts.contains("! 5时额预计早用完约 1 小时"))
+                XCTAssertTrue(texts.contains("按当前速度估算 · 依据见下"))
                 XCTAssertTrue(texts.contains("2时后"))
             case .keptOld:
-                XCTAssertTrue(texts.contains("3 小时前更新")); XCTAssertTrue(texts.contains("63%"))
+                XCTAssertTrue(texts.contains { $0.hasPrefix("上次 ") }); XCTAssertTrue(texts.contains("63%"))
             default:
                 XCTFail("Unexpected visible subscription: \(member)")
             }

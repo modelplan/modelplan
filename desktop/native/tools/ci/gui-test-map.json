@@ -39,6 +39,7 @@
           "ProductionDockFactoryTests",
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEWidgetCaptionTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
         ]
@@ -353,6 +354,7 @@
           "RingCardTimingTests",
           "StatusItemLaunchTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEWidgetCaptionTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests"
         ]
@@ -421,6 +423,7 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEWidgetCaptionTests",
           "WP15WidgetRingCardGUITests"
         ]
       }

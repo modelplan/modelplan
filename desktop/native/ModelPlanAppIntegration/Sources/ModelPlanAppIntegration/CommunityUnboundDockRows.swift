@@ -32,6 +32,10 @@ public struct DockContentRow: Sendable {
     public let runOutTimes: [String: Date]
     /// D507 step 3: windows whose limit may run over (producer pace "full"). At 100% such a window is full, never used up.
     public let fullWindowIDs: Set<String>
+    /// D507: windows the reading itself marks "may run over", kept readings included.
+    var mayRunOverWindowIDs: Set<String> = []
+    /// Windows the engine's current forecast says reach their reset (a safe pace and no run-out moment).
+    var lastingWindowIDs: Set<String> = []
     /// D466: this subscription's published peak windows (empty when the producer sends none); `hasPeakRules` is whether it
     /// has peak rules at all, so "now off-peak" can be said.
     public var peaks: [DockPeakWindow] = []
@@ -175,8 +179,9 @@ public struct DockContentRow: Sendable {
             let seconds = expiry.timeIntervalSince(now)
             if seconds.isFinite, seconds < Double(Int.max) {
                 if seconds <= 0 { expiryText = english ? "expired" : "已到期" }
-                else if usesTETime && !english {
-                    expiryText = TEWidgetTime.after(until: expiry, now: now, chinese: true).map { $0 + "到期" } ?? ""
+                else if usesTETime {
+                    expiryText = TEWidgetTime.duration(until: expiry, now: now, chinese: !english)
+                        .map { english ? "exp. " + $0 : $0 + "到期" } ?? ""
                 }
                 else {
                     let duration = Self.expiryDuration(Int(ceil(seconds / 60)))
@@ -192,8 +197,15 @@ public struct DockContentRow: Sendable {
         // Master spec §5.1 / C7 (D474): within 48 h the expiry clause is amber (the row tone colours only the clause, which
         // leads the detail); never a dot, never the ring.
         let soon = count != nil && ReserveExpiry.soon(resetCountExpiry, now: now)
-        let reserve = DockCardRow(id: "reserve", kind: .reserve, label: english ? "Reserve" : "储备",
-            value: Self.reserveText(resets: count?.value, credits: credits?.value, creditsClass: credits?.hint ?? "", creditsLabel: credits?.label ?? "", english: english),
+        var label = english ? "Reserve" : "储备"
+        var value = Self.reserveText(resets: count?.value, credits: credits?.value, creditsClass: credits?.hint ?? "", creditsLabel: credits?.label ?? "", english: english)
+        // Issue #2088: banked resets alone read "reserve 1 · exp. 16d 23h" on the TE card.
+        if usesTETime, credits == nil, let resets = count?.value {
+            let number = String(resets.drop { $0 == "↺" })
+            label = english ? "reserve" : "储备"
+            value = number.isEmpty ? "--" : english ? number : number + " 次"
+        }
+        let reserve = DockCardRow(id: "reserve", kind: .reserve, label: label, value: value,
             detail: notes.joined(separator: " · "), tone: soon ? .warning : .unknown)
         var placed = false
         return additionalRows.flatMap { row -> [DockCardRow] in

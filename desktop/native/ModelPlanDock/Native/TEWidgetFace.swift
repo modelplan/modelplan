@@ -215,7 +215,7 @@ import AppKit
             label("?", at: CGRect(x: badgeX, y: readout.minY, width: badgeWidth, height: readout.height),
                   size: type, ink: plate, weight: .semibold)
             return
-        case .waiting:
+        case .waiting, .consent:
             label("—", at: readout, size: type, ink: muted, weight: .semibold)
         case .ready where runsOut:
             if showsPercentages {
@@ -228,7 +228,7 @@ import AppKit
                 let compactReadout = CGRect(x: readout.minX, y: markBox.maxY - 1, width: readout.width, height: numeralSize + 4)
                 drawValue("0%", at: compactReadout, size: numeralSize, unitSize: side > 56 ? 12 : 11, ink: ink)
             }
-        case .ready, .consent, .stale, .retainedFailure:
+        case .ready, .stale, .retainedFailure:
             if showsPercentages {
                 let unitSize: CGFloat = side > 56 ? 12 : side > 48 ? 11 : 9
                 if let restore, let unit = restore.firstIndex(where: { !$0.isNumber }) {
@@ -247,19 +247,33 @@ import AppKit
             if let reset = TEWidgetOverage.resetText(until: row.selectedResetAt, now: now, chinese: chinese, compact: true) {
                 label(reset, at: caption.offsetBy(dx: 0, dy: 9), size: 8, ink: muted, weight: .medium)
             }
-        } else if side > 48 {
-            let caption: String
+        } else {
+            let words: String?
             switch state {
-            case .consent: caption = chinese ? "待同意" : "Consent"
-            case .waiting, .failed: caption = ""
-            case .stale: caption = chinese ? "旧" : "Stale"
-            case .retainedFailure:
-                caption = retainedFailureReadAt[row.subscriptionID].map { TEWidgetTime.lastRead($0, now: now, chinese: chinese) } ?? ""
-            case .ready: caption = windowCaption(row, used: used, large: side > 56)
+            case .consent: words = TEWidgetCaption.text(.consent, period: nil, chinese: chinese)
+            case .stale: words = TEWidgetCaption.text(.stale, period: nil, chinese: chinese)
+            case .ready: words = TEWidgetCaption.text(used ? .usedUp : .ready, period: row.selectedWindowPeriod, chinese: chinese)
+            case .waiting, .failed, .retainedFailure: words = nil
             }
-            let x = markBox.maxX + 2
-            label(caption, at: CGRect(x: x, y: markBox.minY + 4, width: tile.maxX - x - 3, height: 12),
-                  size: 9, ink: captionInk, weight: .medium, alignment: .left)
+            if let words {
+                let rect = Self.captionRect(in: tile)
+                // On the small tile a working lamp sits in the caption's corner; the words stop before it.
+                let room = side <= 48 && showsActivity(row) ? lampRect(in: tile).minX - rect.minX + 0.5 : rect.width
+                label(words, at: rect, size: Self.captionSize, ink: captionInk, weight: .medium, alignment: .left,
+                      kern: Self.captionKern(words, font: typeface(Self.captionSize, .medium), width: room))
+            } else if side > 48 {
+                // A kept reading names when it was read; another window keeps its own label.
+                let caption: String
+                switch state {
+                case .retainedFailure:
+                    caption = retainedFailureReadAt[row.subscriptionID].map { TEWidgetTime.lastRead($0, now: now, chinese: chinese) } ?? ""
+                case .ready: caption = otherWindowCaption(row)
+                case .consent, .stale, .waiting, .failed: caption = ""
+                }
+                let x = markBox.maxX + 2
+                label(caption, at: CGRect(x: x, y: markBox.minY + 4, width: tile.maxX - x - 3, height: 12),
+                      size: 9, ink: captionInk, weight: .medium, alignment: .left)
+            }
         }
         let slots = 12, step = (side - 8) / 12
         let fraction = row.remainingPercent.map { max(0, min(1, $0 / 100)) } ?? 0
@@ -300,23 +314,26 @@ import AppKit
         return CGRect(x: tile.minX + 4, y: tile.minY + markSide + 4, width: side - 7, height: type + 6)
     }
 
-    private func windowCaption(_ row: DockInstrumentReading, used: Bool, large: Bool) -> String {
-        let period: String
-        switch row.selectedWindowPeriod {
-        case .week: period = chinese ? "周" : "Wk"
-        case .fiveHour: period = chinese ? "5时" : "5h"
-        case .month: period = chinese ? "月" : "Mo"
-        case .day: period = chinese ? "日" : "Day"
-        default: period = row.windowTag ?? row.selectedWindowLabel ?? ""
-        }
-        if used {
-            let reset = chinese ? "恢复" : "Reset"
-            return large && !period.isEmpty ? period + " " + reset : reset
-        }
+    static let captionSize: CGFloat = 11
+
+    /// Beside the mark. The small tile has no gap to spare, so its caption starts at the mark's edge.
+    static func captionRect(in tile: CGRect) -> CGRect {
+        let side = tile.width
+        let markSide: CGFloat = side <= 48 ? 11 : side <= 56 ? 13 : 15
+        let x = tile.minX + 4 + markSide + (side <= 48 ? 0 : 2)
+        return CGRect(x: x, y: tile.minY + 3, width: tile.maxX - x - 1, height: 14)
+    }
+
+    /// A caption stays at 11 pt and is never cut: one wider than its space is set tighter.
+    static func captionKern(_ text: String, font: NSFont, width: CGFloat) -> CGFloat {
+        let natural = (text as NSString).size(withAttributes: [.font: font]).width
+        guard !text.isEmpty, natural > width - 0.5 else { return 0 }
+        return (width - 0.5 - natural) / CGFloat(text.count)
+    }
+
+    private func otherWindowCaption(_ row: DockInstrumentReading) -> String {
+        let period = row.windowTag ?? row.selectedWindowLabel ?? ""
         guard !period.isEmpty else { return "" }
-        if large, let time = TEWidgetTime.duration(until: row.selectedResetAt, now: now, chinese: chinese, compact: true) {
-            return period + " " + time
-        }
         return chinese ? "\(period)余" : "\(period) left"
     }
 
@@ -341,11 +358,11 @@ import AppKit
     }
 
     private func label(_ text: String, at rect: CGRect, size: CGFloat, ink: NSColor, weight: NSFont.Weight,
-                       alignment: NSTextAlignment = .center) {
+                       alignment: NSTextAlignment = .center, kern: CGFloat = 0) {
         let style = NSMutableParagraphStyle()
         style.alignment = alignment
         style.lineBreakMode = .byTruncatingTail
-        (text as NSString).draw(in: rect, withAttributes: [.font: typeface(size, weight),
+        (text as NSString).draw(in: rect, withAttributes: [.font: typeface(size, weight), .kern: kern,
                                                            .foregroundColor: ink, .paragraphStyle: style])
     }
 }

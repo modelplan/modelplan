@@ -157,7 +157,7 @@ import ModelPlanWire
                 XCTAssertEqual(node.accessibilityValue() as? String, percent)
                 XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).contains("\(percent) · \(conclusion)"))
                 let card = try XCTUnwrap(dock.cardContent(for: id))
-                XCTAssertEqual(card.rows.first?.value, conclusion)
+                XCTAssertEqual(card.rows.first?.value, "Out ~2 days early")
                 XCTAssertEqual(card.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, percent)
             }
             try checkForecast(percent: "42%", minutes: 40)
@@ -168,7 +168,7 @@ import ModelPlanWire
             let tile = try XCTUnwrap(view.interactionAnchor(id))
             let expired = try XCTUnwrap(bitmap(of: view).colorAt(x: Int(tile.maxX) - 2, y: Int(tile.midY))?.usingColorSpace(.sRGB))
             XCTAssertLessThan(expired.redComponent, 0.2, "preview at exhaustion keeps the restoration state")
-            XCTAssertEqual(try dock.cardContent(for: id)?.rows.first?.value, "Used up")
+            XCTAssertEqual(try dock.cardContent(for: id)?.rows.first?.value, "Used up, back in 2d 9h")
             dock.setTETapePreview(nil)
             try checkForecast(percent: "42%", minutes: 40)
         }
