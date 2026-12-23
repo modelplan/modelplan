@@ -724,7 +724,7 @@ test('P2-51 a kept reading that still draws availability on the Deck keeps the p
   assert.deepEqual(zcodeLane('retained', 0), new Set(['available', 'peak']));
 });
 
-// #2589: the Glance lane of an old reading was left blank; it shows the Deck's kept state, which its stylesheet draws.
+// #2589, #2518: the pasted-key lane of an old reading takes the Deck's kept state on the Glance, never a blank lane.
 test('P2-51 an old reading shows the kept state on the Glance as on the Deck, not a blank lane', () => {
   for (const compact of [undefined, () => 'GLM']) assert.deepEqual(zcodeLane('retained', 2, compact), new Set(['retained', 'retained-reset']));
 });

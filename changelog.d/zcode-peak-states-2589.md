@@ -1,1 +1,1 @@
-On the TE Glance, a subscription whose reading is old now shows the grey "no current reading" band and its kept reset times in the time strip instead of a blank lane. On the TE Deck, published peak hours stay hatched on a reading that is a few minutes past its freshness and still shows availability.
+On the TE Deck, published peak hours stay hatched on a reading that is a few minutes past its freshness and still shows availability.
