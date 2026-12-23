@@ -311,6 +311,8 @@ struct DockHelpInteraction: Equatable {
     public var catalogueChanged: (([SettingsSubscription]) -> Void)? { didSet { catalogueReportedEmpty = false } }
     public var displayChoicesChanged: (([SettingsDisplayChoice]) -> Void)?
     public var commitDisplayPlacement: ((String, SettingsDockEdge, Double) -> Void)?
+    /// A drop away from every edge (the TE widget only): the same save, with the floating spot.
+    public var commitFloatingPlacement: ((String, SettingsDockEdge, Double, SettingsDockFloating) -> Void)?
     public var commitPlacement: ((SettingsDockEdge, Double) -> Void)?
     /// Current resolver facts, separate from saved intent. Replacing an observer replays once.
     /// The consumer may update context, but must not persist this recovery as a preference.
@@ -1407,13 +1409,14 @@ struct DockHelpInteraction: Equatable {
         edge.onDiagnostic = { DiagnosticsLog.shared.info("dock", $0) }
         edge.onCommittedPlacement = { [weak self] value in
             guard let self, let next = SettingsDockEdge(rawValue: String(describing: value.edge)) else { return }
+            let floating = value.floating.map { SettingsDockFloating(x: $0.x, ratio: $0.ratio) }
             // Pulse persists the dock it showed at mouse-up. The Settings write is asynchronous, so the dropped
             // placement becomes the host's own preference now: no rebuild, and no Settings snapshot from before the
             // save lands (another writer saved in between), can put the widget back on the old edge.
             if self.commitDisplayPlacement != nil || self.commitPlacement != nil {
                 let before = HeldDockDrop.Fields(self.preferences)
                 let dropped = HeldDockDrop.Fields(displayID: value.displayID ?? before.displayID, edge: next,
-                                                  alongFraction: value.alongFraction)
+                                                  alongFraction: value.alongFraction, floating: floating)
                 // T3: drops A -> B -> C before any save lands keep every earlier placement held, not only the last.
                 self.heldDrop = HeldDockDrop.after(drop: dropped, showing: before, previous: self.heldDrop,
                                                    revision: self.application?.snapshot.revision ?? 0, now: .now)
@@ -1421,7 +1424,11 @@ struct DockHelpInteraction: Equatable {
             }
             if let id = value.displayID, let commit = self.commitDisplayPlacement {
                 if self.preferences.followActiveDisplay { self.followedDisplayID = id }
-                commit(id, next, value.alongFraction)
+                if let floating, let commitFloating = self.commitFloatingPlacement {
+                    commitFloating(id, next, value.alongFraction, floating)
+                } else {
+                    commit(id, next, value.alongFraction)
+                }
             } else {
                 self.commitPlacement?(next, value.alongFraction)
             }
@@ -1952,7 +1959,8 @@ struct DockHelpInteraction: Equatable {
             _ = try? prepareSliver(size: size, backingScale: display?.backingScale)
         }
         let selectedID = passPreferences.followActiveDisplay ? display?.id : (passPreferences.dockDisplayID ?? topology.main?.id)
-        let preference = DockEdgePreference(displayID: selectedID, edge: selected, alongFraction: passPreferences.dockAlongFraction)
+        let preference = DockEdgePreference(displayID: selectedID, edge: selected, alongFraction: passPreferences.dockAlongFraction,
+                                            floating: passPreferences.dockFloating.map { DockFloatingRest(x: $0.x, ratio: $0.ratio) })
         if edge.preference != preference { edge.setPreference(preference) }
         guard passIsCurrent(generation) else { return }
         if let cardID, cardID == Self.emptyCardID { showEmptyCard() }
@@ -1988,6 +1996,7 @@ struct DockHelpInteraction: Equatable {
         } else {
             controller = DockEdgeController(preference: preference, policy: policy, read: read, position: PulseDockPositioning.resolve)
         }
+        controller.carriesWidget = usesTEWidget
         controller.onScheduledSample = { [weak self] in
             guard let self, self.permitted, !self.retired else { return }
             self.pointerSurface.sampleNow()
@@ -2246,6 +2255,7 @@ struct DockHelpInteraction: Equatable {
             dockPanel.orderInAtPlacement { granted in
                 guard let placement = value.placement,
                       let display = topology(of: sampleEnvironment()).display(placement.displayID) else { return nil }
+                if placement.floating != nil { return frame } // Re-attaching would move a floating widget to an edge.
                 return PulseRestingPlacement.replaceGranted(granted, requested: frame, edge: placement.edge,
                                                              visible: display.usableFrame)
             }
@@ -3367,7 +3377,7 @@ struct DockHelpInteraction: Equatable {
         overflowTray.dispose(); overflowPanel?.orderOut(nil); overflowPanel = nil
         collapseGhost.stop(); panel?.orderOut(nil); cardPanel?.orderOut(nil); panel = nil; cardPanel = nil
         reportVisibility(false); visibilityChanged = nil
-        showConsole = nil; showSettings = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; displayChoicesChanged = nil
+        showConsole = nil; showSettings = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
     }
 }
 
@@ -3415,12 +3425,16 @@ extension StaticDockPreviewHost: PulsePanelMouseHandling {
 /// dropped (a choice in Settings) or the time limit ends the hold.
 struct HeldDockDrop {
     struct Fields: Equatable {
-        var displayID: String?, edge: SettingsDockEdge, alongFraction: Double
-        init(displayID: String?, edge: SettingsDockEdge, alongFraction: Double) {
-            self.displayID = displayID; self.edge = edge; self.alongFraction = alongFraction
+        var displayID: String?, edge: SettingsDockEdge, alongFraction: Double, floating: SettingsDockFloating?
+        init(displayID: String?, edge: SettingsDockEdge, alongFraction: Double, floating: SettingsDockFloating? = nil) {
+            self.displayID = displayID; self.edge = edge; self.alongFraction = alongFraction; self.floating = floating
         }
-        init(_ p: SettingsPreferences) { self.init(displayID: p.dockDisplayID, edge: p.dockEdge, alongFraction: p.dockAlongFraction) }
-        func write(to p: inout SettingsPreferences) { p.dockDisplayID = displayID; p.dockEdge = edge; p.dockAlongFraction = alongFraction }
+        init(_ p: SettingsPreferences) {
+            self.init(displayID: p.dockDisplayID, edge: p.dockEdge, alongFraction: p.dockAlongFraction, floating: p.dockFloating)
+        }
+        func write(to p: inout SettingsPreferences) {
+            p.dockDisplayID = displayID; p.dockEdge = edge; p.dockAlongFraction = alongFraction; p.dockFloating = floating
+        }
     }
     static let limit: Duration = .seconds(10)
     let dropped: Fields, superseded: [Fields], until: ContinuousClock.Instant

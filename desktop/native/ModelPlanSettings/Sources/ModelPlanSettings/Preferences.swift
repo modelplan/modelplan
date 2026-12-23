@@ -105,6 +105,14 @@ public struct TESurfacePreferences: Codable, Equatable, Sendable {
     public var dismissedSubscriptions: [String]?
 }
 
+/// A widget left away from every edge (D26 section 14): `x` in points from the display's usable left edge, `ratio`
+/// the share of the vertical travel.
+public struct SettingsDockFloating: Codable, Equatable, Sendable {
+    public var x: Double, ratio: Double
+    public init(x: Double, ratio: Double) { self.x = x; self.ratio = ratio }
+    var isValid: Bool { x.isFinite && x >= 0 && x <= 1_000_000 && ratio.isFinite && ratio >= 0 && ratio <= 1 }
+}
+
 /// App-owned choices only: no CLI snapshots, credentials, raw errors or inferred login/authorization state.
 /// The file is separate from Core's CommunityPreferences (locale/favourites); neither store overwrites the other.
 public struct SettingsPreferences: Codable, Sendable {
@@ -139,6 +147,8 @@ public struct SettingsPreferences: Codable, Sendable {
     public var dockDisplayID: String?
     /// Global bottom-to-top on sides, left-to-right on bottom, independent of display dimensions.
     public var dockAlongFraction: Double = 0.5
+    /// Set while the widget floats away from every edge; `dockEdge` then only picks its orientation.
+    public var dockFloating: SettingsDockFloating?
     public var readerConsent = ReaderConsent()
     public var helpHints = FirstUseHintPreferences()
     /// App-owned choice, never the observed SMAppService state. Missing v1 fields default on.
@@ -171,7 +181,7 @@ public struct SettingsPreferences: Codable, Sendable {
         case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin, te
         case showDock, autoHide, revealMilliseconds, magnification, showOverFullscreen, followActiveDisplay
         case openAtLogin, automaticUpdates, updateChannel, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
-        case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, readerConsent, helpHints
+        case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, dockFloating, readerConsent, helpHints
     }
     /// Missing v1 choices adopt defaults; malformed preferences fail closed. Progress recovery is flow-owned.
     public init(from decoder: Decoder) throws {
@@ -205,6 +215,7 @@ public struct SettingsPreferences: Codable, Sendable {
         helpHints = try value(.helpHints, helpHints)
         dockDisplayID = try c.decodeIfPresent(String.self, forKey: .dockDisplayID)
         dockAlongFraction = try value(.dockAlongFraction, dockAlongFraction)
+        dockFloating = try c.decodeIfPresent(SettingsDockFloating.self, forKey: .dockFloating)
         try validate()
     }
     public func validate() throws {
@@ -213,6 +224,7 @@ public struct SettingsPreferences: Codable, Sendable {
         guard dismissed.count <= 64, Set(dismissed).count == dismissed.count,
               dismissed.allSatisfy({ $0.range(of: "^[a-z0-9][a-z0-9#_.:-]{0,127}$", options: .regularExpression) != nil }),
               dockAlongFraction.isFinite, (0...1).contains(dockAlongFraction), dockDisplayID.map(validID) ?? true,
+              dockFloating?.isValid ?? true,
               (Self.redBelowChoices + [16]).contains(redBelow), yellowBelowChoices.contains(yellowBelow), [100, 150, 300].contains(revealMilliseconds),
               [150, 200, 250].contains(beatMilliseconds),
               openShortcut.isValid || openShortcut.isUnassigned, dockShortcut.isValid || dockShortcut.isUnassigned,

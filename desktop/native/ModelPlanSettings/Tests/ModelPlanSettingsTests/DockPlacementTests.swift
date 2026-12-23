@@ -18,6 +18,32 @@ import XCTest
             saved.dockAlongFraction = bad; XCTAssertThrowsError(try saved.validate())
         }
     }
+    func testAFloatingSpotIsSavedAndClearedByAnEdgeChoice() async throws {
+        XCTAssertNil(try JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8)).dockFloating)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("settings.json")
+        let editor = SettingsEditor(store: try SettingsStore(url: url))
+        await editor.reload()
+        let spot = SettingsDockFloating(x: 640, ratio: 0.25)
+        let float = SettingsB21Edit.dockPlacement(displayID: "external", edge: .bottom, alongFraction: 0.37, floating: spot)
+        _ = try await editor.commit(float)
+        let store = try SettingsStore(url: url)
+        let reopened = await store.snapshot()
+        XCTAssertEqual(reopened.preferences.dockFloating, spot)
+        _ = try await editor.commit(.dockDisplay("other"))
+        XCTAssertEqual(editor.snapshot?.preferences.dockFloating, spot, "another display keeps the spot")
+        for docked: SettingsB21Edit in [.dockEdge(.left), .dockPosition(0.5),
+                                        .dockPlacement(displayID: nil, edge: .right, alongFraction: 0.5)] {
+            _ = try await editor.commit(float)
+            _ = try await editor.commit(docked)
+            XCTAssertNil(try XCTUnwrap(editor.snapshot).preferences.dockFloating)
+        }
+        for bad in [SettingsDockFloating(x: -1, ratio: 0), .init(x: .nan, ratio: 0), .init(x: 0, ratio: 1.01)] {
+            var preferences = SettingsPreferences(); preferences.dockFloating = bad
+            XCTAssertThrowsError(try preferences.validate())
+        }
+    }
     func testPlacementCommitsAtomicallyAndSurvivesDisconnectedDisplay() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

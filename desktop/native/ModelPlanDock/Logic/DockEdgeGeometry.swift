@@ -25,27 +25,51 @@ public struct DockEdgeLayout: Equatable, Sendable {
         self.sliverThickness=sliverThickness;self.alongAnchor=alongAnchor ?? (edge.isHorizontal ? expandedSize.width:expandedSize.height)/2;self.hoverRects=hoverRects;self.flipped=flipped
     }
 }
+/// Where the TE widget rests when it is released away from every edge (D26 section 14, saved place): `x` in points
+/// from the display's usable left edge, `ratio` the share of the vertical travel (0 at the bottom, 1 at the top).
+public struct DockFloatingRest: Equatable, Sendable {
+    public var x: Double, ratio: Double
+    public init(x: Double, ratio: Double) { self.x = x; self.ratio = ratio }
+    init(frame: CGRect, on display: DockDisplayArea) {
+        x = Double(frame.minX - display.usableFrame.minX)
+        ratio = DockWidgetGeometry.ratio(ofY: frame.minY, size: frame.size, on: display)
+    }
+    /// Kept inside the usable area, so a smaller display never loses the widget.
+    func frame(size: CGSize, on display: DockDisplayArea) -> CGRect {
+        DockWidgetGeometry.frame(of: .init(display: display.id, edge: .floating, ratio: ratio, x: x), size: size, on: display)
+    }
+}
 public struct DockEdgePreference: Equatable, Sendable {
     public var displayID:String?,edge:DockEdge,alongFraction:Double
+    /// Set while the widget floats; `edge` then only picks its orientation and the side its card opens on.
+    public var floating: DockFloatingRest?
     /// Vertical alongFraction uses global bottom-to-top; horizontal uses left-to-right.
-    public init(displayID:String?=nil,edge:DockEdge = .right,alongFraction:Double=0.5){self.displayID=displayID;self.edge=edge;self.alongFraction=alongFraction}
+    public init(displayID:String?=nil,edge:DockEdge = .right,alongFraction:Double=0.5,floating:DockFloatingRest?=nil){self.displayID=displayID;self.edge=edge;self.alongFraction=alongFraction;self.floating=floating}
 }
 public struct DockEdgePlacement: Equatable, Sendable {
     public let displayID:String,edge:DockEdge,alongFraction:Double,frame:CGRect,sliverFrame:CGRect,wakeFrame:CGRect
     public let layout:DockEdgeLayout
+    public let floating:DockFloatingRest?
     public init(displayID:String,edge:DockEdge,alongFraction:Double,frame:CGRect,
-                sliverFrame:CGRect,wakeFrame:CGRect,layout:DockEdgeLayout) {
+                sliverFrame:CGRect,wakeFrame:CGRect,layout:DockEdgeLayout,floating:DockFloatingRest?=nil) {
         self.displayID=displayID;self.edge=edge;self.alongFraction=alongFraction
-        self.frame=frame;self.sliverFrame=sliverFrame;self.wakeFrame=wakeFrame;self.layout=layout
+        self.frame=frame;self.sliverFrame=sliverFrame;self.wakeFrame=wakeFrame;self.layout=layout;self.floating=floating
     }
-    public var preference:DockEdgePreference{.init(displayID:displayID,edge:edge,alongFraction:alongFraction)}
+    public var preference:DockEdgePreference{.init(displayID:displayID,edge:edge,alongFraction:alongFraction,floating:floating)}
+    /// This placement moved to a floating rest; the strip and wake rectangles follow the frame.
+    func resting(_ rest:DockFloatingRest,on display:DockDisplayArea)->DockEdgePlacement{
+        let moved=rest.frame(size:frame.size,on:display),dx=moved.minX-frame.minX,dy=moved.minY-frame.minY
+        return .init(displayID:displayID,edge:edge,alongFraction:alongFraction,frame:moved,
+                     sliverFrame:sliverFrame.offsetBy(dx:dx,dy:dy),wakeFrame:wakeFrame.offsetBy(dx:dx,dy:dy),
+                     layout:layout,floating:rest)
+    }
     public var globalHoverRects:[CGRect]{layout.hoverRects.map{Self.globalRect($0,in:frame,flipped:layout.flipped)}}
     public static func globalRect(_ local:CGRect,in frame:CGRect,flipped:Bool)->CGRect{
         CGRect(x:frame.minX+local.minX,y:flipped ? frame.maxY-local.maxY:frame.minY+local.minY,width:local.width,height:local.height)
     }
 }
-/// One geometry path for normal placement, migration and drag/drop. Never returns a floating state;
-/// all four edges rest inside the visible frame (the top edge sits below the menu bar, A-1106-4).
+/// One geometry path for normal placement, migration and drag/drop. Never returns a floating state (the edge
+/// controller moves the TE widget to its `DockFloatingRest` afterwards); all four edges rest inside the visible frame (the top edge sits below the menu bar, A-1106-4).
 public enum DockEdgeGeometry {
     public static let allowedEdges:[DockEdge]=[.right,.left,.bottom,.top]
     private static func finite(_ r:CGRect)->Bool{

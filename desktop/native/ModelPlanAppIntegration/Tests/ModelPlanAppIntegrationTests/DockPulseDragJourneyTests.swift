@@ -199,11 +199,12 @@ import ModelPlanShell
 
     private func carryController(_ topology: DragTopology, clock: @escaping () -> TimeInterval,
                                  enabled: @escaping () -> Bool = { true },
+                                 autoHide: Bool = false, floating: DockFloatingRest? = nil,
                                  position: @escaping (DockPlacementRequest) throws -> DockEdgePlacement? = PulseDockPositioning.resolve)
         -> DockEdgeController {
-        DockEdgeController(preference: .init(displayID: topology.a.id), clock: clock, scheduler: DragSchedule(), read: {
+        DockEdgeController(preference: .init(displayID: topology.a.id, floating: floating), clock: clock, scheduler: DragSchedule(), read: {
             var sample = topology.read()
-            sample.presence.autoHide = false
+            sample.presence.autoHide = autoHide
             sample.presence.enabled = enabled()
             sample.layouts = sample.displays.flatMap { display in
                 DockEdgeGeometry.allowedEdges.map { edge in
@@ -221,6 +222,83 @@ import ModelPlanShell
         let down = CGPoint(x: frame.midX, y: frame.midY)
         XCTAssertTrue(controller.beginBackgroundMove(local: CGPoint(x: frame.width / 2, y: frame.height / 2), global: down))
         return down
+    }
+
+    /// #2617: the TE widget released away from every edge stays there, and still snaps in and breaks away.
+    /// Fails before: the release saved the nearest edge and the widget jumped to it.
+    func testAWidgetReleasedMidScreenStaysThereAndStillSnaps() throws {
+        let topology = DragTopology()
+        var clock = 0.0
+        let controller = carryController(topology, clock: { clock })
+        controller.carriesWidget = true
+        var commits: [DockEdgePreference] = []
+        controller.onCommittedPlacement = { commits.append($0) }
+        controller.start()
+        defer { controller.stop() }
+        func drag(to target: CGPoint) throws {
+            clock += 1
+            _ = try pressBody(controller)
+            controller.updateBackgroundMove(global: target)
+        }
+        // Broken away from the right edge and released in the middle of the screen.
+        let middle = CGPoint(x: 700, y: 500)
+        try drag(to: middle)
+        let carried = try XCTUnwrap(controller.presentation?.paintedFrame)
+        XCTAssertEqual(carried, CGRect(x: 660, y: 420, width: 80, height: 160))
+        controller.endBackgroundMove(global: middle)
+        XCTAssertEqual(controller.presentation?.paintedFrame, carried, "the widget stays where it was released")
+        XCTAssertEqual(commits.last?.floating, DockFloatingRest(x: 660, ratio: 0.546875))
+        clock += 1
+        controller.refresh()
+        XCTAssertEqual(controller.presentation?.paintedFrame, carried, "a later sample keeps it there")
+
+        // Floating 20 pt above the bottom edge with the pointer 100 pt from it: the next drag holds no edge.
+        let low = CGPoint(x: 700, y: 170)
+        try drag(to: low)
+        controller.endBackgroundMove(global: low)
+        XCTAssertEqual(controller.presentation?.paintedFrame?.minY, 90)
+        try drag(to: CGPoint(x: 706, y: 170))
+        XCTAssertEqual(controller.presentation?.paintedFrame?.minY, 90, "a floating widget is held by no edge")
+        controller.cancelBackgroundMove()
+        XCTAssertEqual(controller.presentation?.paintedFrame?.minX, 660, "Escape returns to the floating spot")
+
+        // Within the snap distance it still snaps in, and the floating spot is forgotten.
+        let left = CGPoint(x: 20, y: 170)
+        try drag(to: left)
+        controller.endBackgroundMove(global: left)
+        XCTAssertEqual(controller.presentation?.paintedFrame?.minX, 0)
+        XCTAssertEqual(commits.last?.edge, .left)
+        XCTAssertNil(commits.last?.floating)
+        XCTAssertEqual(commits.count, 3)
+    }
+
+    /// The ring dock keeps its edges, and a saved floating spot never auto-hides.
+    func testOnlyTheWidgetFloatsAndAFloatingWidgetNeverAutoHides() throws {
+        let topology = DragTopology()
+        var clock = 0.0
+        let ring = carryController(topology, clock: { clock })
+        var commits: [DockEdgePreference] = []
+        ring.onCommittedPlacement = { commits.append($0) }
+        ring.start()
+        defer { ring.stop() }
+        clock = 1
+        _ = try pressBody(ring)
+        let middle = CGPoint(x: 700, y: 500)
+        ring.updateBackgroundMove(global: middle)
+        ring.endBackgroundMove(global: middle)
+        XCTAssertEqual(commits.last?.edge, .top)
+        XCTAssertNil(commits.last?.floating)
+        XCTAssertEqual(ring.presentation?.paintedFrame?.maxY, topology.a.usableFrame.maxY)
+
+        let widget = carryController(topology, clock: { clock }, autoHide: true,
+                                     floating: .init(x: 660, ratio: 0.5))
+        widget.carriesWidget = true
+        widget.start()
+        defer { widget.stop() }
+        clock = 20
+        widget.refresh()
+        XCTAssertEqual(widget.presentation?.state, .expanded)
+        XCTAssertEqual(widget.presentation?.paintedFrame, CGRect(x: 660, y: 390, width: 80, height: 160))
     }
 
     /// Pulse records the dock it showed. A destination display that disappears mid-carry keeps the last verified

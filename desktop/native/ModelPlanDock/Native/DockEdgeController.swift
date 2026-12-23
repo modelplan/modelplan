@@ -72,6 +72,9 @@ public struct DockEdgePresentation:Equatable,Sendable {
     private var geometry:[DockDisplayArea]=[],layouts:[DockEdgeLayout]=[]
     private var primaryID:String?
     private var drag: PulsePanelDrag?
+    /// The panel is the TE widget: released away from every edge it stays there (D26 section 14). The ring dock
+    /// rests on its edges only and ignores a floating spot.
+    public var carriesWidget = false
     private var dragStart: DockEdgePresentation?
     /// Called once per press, when it is taken (Pulse rebuilds nothing during a carry): the host prepares every
     /// edge's view for the press display here, never per move.
@@ -153,6 +156,7 @@ public struct DockEdgePresentation:Equatable,Sendable {
             if changed { geometry=env.displays;primaryID=env.primaryDisplayID }
             let place=try resolve(preference:preference,environment:env,pointer:env.pointer)
             input.outerEdge=place != nil
+            if place?.floating != nil { input.autoHide=false } // D835: auto-hide never applies while floating.
             if let p=place,let d=env.displays.first(where:{$0.id==p.displayID}),let pointer=env.pointer{
                 input.pointer=DockPresenceArea(painted:p.globalHoverRects,wake:p.wakeFrame,card:env.cardFrame,display:d.usableFrame,edge:p.edge,outerEdge:DockEdgeGeometry.canWake(at:pointer,placement:p,displays:env.displays)).region(at:pointer,policy:visibility.policy)
             }else{input.pointer = .unknown}
@@ -252,7 +256,10 @@ public struct DockEdgePresentation:Equatable,Sendable {
                          pointer: CGPoint?) throws -> DockEdgePlacement? {
         var input = environment
         input.pointer = pointer
-        return try position(.init(preference: preference, environment: input, wakeDepth: visibility.policy.wakeDepth))
+        let placed = try position(.init(preference: preference, environment: input, wakeDepth: visibility.policy.wakeDepth))
+        guard carriesWidget, let rest = preference.floating, let placed,
+              let display = environment.displays.first(where: { $0.id == placed.displayID }) else { return placed }
+        return placed.resting(rest, on: display)
     }
 
     /// Pulse persists the dock it showed, at mouse-up, with nothing able to veto it (`record(... persist:)`). The

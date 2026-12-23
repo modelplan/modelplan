@@ -298,6 +298,51 @@ import ModelPlanDock
         XCTAssertEqual(port.grants, 0); XCTAssertNil(view.window)
     }
 
+    /// #2617 at the production widget: a drop away from every edge stays there, is saved, and Settings says so.
+    /// Fails before: the widget jumped to the nearest edge on release.
+    func testTheProductionWidgetDroppedMidScreenStaysFloatingAndIsSaved() async throws {
+        let store = try store()
+        try await store.update { $0.dockEdge = .right; $0.dockDisplayID = "fixture"; $0.autoHide = false }
+        let screen = DockDisplayArea(id: "fixture", frame: .init(x: 0, y: 0, width: 1200, height: 900), visibleFrame: .init(x: 0, y: 0, width: 1200, height: 900))
+        var now: TimeInterval = 0
+        var presence = DockPresence()
+        var pointer = CGPoint(x: 1180, y: 450)
+        let host = ProductionDockFactory.community(createsNativePanels: false,
+            nativeEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "fixture", pointer: pointer, presence: presence) },
+            elapsedClock: { now }, edgeScheduling: Scheduler())
+        defer { host.close() }
+        let app = SettingsApplicationCoordinator(store: store) { host.apply($0) }
+        let base = CommunitySettingsSession(application: app, canPresent: { false })
+        let entry = try CommunityApplicationFactory.connectSettings(base: base, application: app, backend: backend(Port()),
+            placementSource: host, canPresent: { false })
+        defer { entry.flow.dispose() }
+        await entry.restorePreferences(); host.setPresentationAllowed(true)
+        now = 1; host.refreshPresence()
+        let placement = try XCTUnwrap(host.edgePresentation?.placement)
+        let handler = try XCTUnwrap(host.dockView.backgroundDragDelegate)
+        let bounds = host.dockView.bounds
+        let candidates = (0..<Int(bounds.height)).lazy.flatMap { y in
+            (0..<Int(bounds.width)).lazy.map { x in CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5) }
+        }
+        let local = try XCTUnwrap(candidates.first { handler.backgroundCanDrag(local: $0) && host.dockView.isPainted(atLocal: $0) })
+        let start = CGPoint(x: placement.frame.minX + local.x, y: placement.frame.maxY - local.y)
+        pointer = start; presence.mouseButtonDown = true
+        XCTAssertTrue(handler.beginBackgroundMove(local: local, global: start))
+        let drop = CGPoint(x: 600, y: 450)
+        pointer = drop; handler.updateBackgroundMove(global: drop)
+        let carried = try XCTUnwrap(host.edgePresentation?.paintedFrame)
+        presence.mouseButtonDown = false; handler.endBackgroundMove(global: drop)
+        for _ in 0..<1000 where app.editor.snapshot?.preferences.dockFloating == nil { await Task.yield() }
+        host.refreshPresence()
+        let rested = try XCTUnwrap(host.edgePresentation?.placement)
+        XCTAssertEqual(rested.frame.minX, carried.minX, accuracy: 0.5)
+        XCTAssertEqual(rested.frame.minY, carried.minY, accuracy: 0.5)
+        let saved = await store.snapshot()
+        XCTAssertEqual(try XCTUnwrap(saved.preferences.dockFloating).x, Double(carried.minX), accuracy: 0.5)
+        let row = try XCTUnwrap(try SettingsCatalogue.rows(preferences: saved.preferences, context: app.editor.context).first { $0.key == .dockEdge })
+        XCTAssertTrue(row.subtitle.english.contains("Currently floating"))
+    }
+
     func testRealCommunityFactoryRegistersTheGestureHandlerAndPersistsItsDropWithOfficialSkinWithoutAWindow() async throws {
         let store = try store()
         try await store.update { $0.dockEdge = .right; $0.dockDisplayID = "fixture"; $0.autoHide = false }

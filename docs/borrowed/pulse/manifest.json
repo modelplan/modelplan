@@ -141,7 +141,7 @@
     },
     {
       "path": "desktop/native/ModelPlanDock/Logic/PulsePanelDrag.swift",
-      "sha256": "b4e766f6442598f2bb8e6d70efd43a44ea40e0b6a2e33550706b8bfb4ed9504f",
+      "sha256": "c5bcde5ba5c490ded26083476c65549e3ea6dc688569d23c19e3b889f6df3289",
       "upstreamCommit": "7668384cbcf357bba7dee4af85b4052a59c6e35d",
       "upstreamPath": "Sources/Pulse/Panel/FloatingPanelController.swift",
       "upstreamBlob": "4fbb40df47ad604618df355cbc59ccdb00c4a719",
@@ -150,7 +150,8 @@
         "Two internal carry modes, including Pulse pull-off hold with separate snap and break distances",
         "Use destination display visible frame and four allowed edges (top added, G3-27)",
         "Preserve grab offset in follow mode; commit only at successful release",
-        "Omit liquid neck, spring, short handle and floating rest"
+        "Omit liquid neck, spring and short handle",
+        "A detached release carries the shown spot as a floating rest, which only the TE widget keeps (D26 section 14)"
       ]
     }
   ]
