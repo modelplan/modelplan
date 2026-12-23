@@ -32,6 +32,16 @@ func ModelIDs(models []digest.Model, tool string) map[string]bool {
 // CachedModelIDs reads only the existing verified cache. The caller's legacy
 // validation remains available when the publication has not been downloaded.
 func CachedModelIDs(cache, tool string) map[string]bool {
+	ids, err := LoadModelIDs(cache, tool)
+	if err != nil {
+		return nil
+	}
+	return ids
+}
+
+// LoadModelIDs is CachedModelIDs for a caller that must tell "the publication does not list
+// this ID" from "no publication could be read", which is an error.
+func LoadModelIDs(cache, tool string) (map[string]bool, error) {
 	var s *store.Store
 	if cache != "" {
 		s = &store.Store{Dir: cache}
@@ -39,12 +49,12 @@ func CachedModelIDs(cache, tool string) map[string]bool {
 		var err error
 		s, err = store.Locate()
 		if err != nil {
-			return nil
+			return nil, err
 		}
 	}
 	d, _, err := LoadShared(s)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return ModelIDs(d.Models, tool)
+	return ModelIDs(d.Models, tool), nil
 }

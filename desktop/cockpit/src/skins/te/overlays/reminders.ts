@@ -5,6 +5,7 @@ import { teCommonWords, teDuration } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
+import { readAt } from '../page.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
@@ -91,7 +92,7 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const failure = item.readFailure;
     const retry = failure?.cause === 'causeNetwork' || failure?.cause === 'causeSignIn';
     const last = failure && Number.isFinite(failure.lastSuccessfulAt) ?
-      `<small>${html(teQuotaWords[locale].lastSuccessful + c.shortTime(failure.lastSuccessfulAt))}</small>` : '';
+      `<small>${html(teQuotaWords[locale].lastSuccessful + readAt(c, failure.lastSuccessfulAt, now))}</small>` : '';
     const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') :
       item.detail ? `<small>${html(c.local(item.detail))}</small>` : '';
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';
