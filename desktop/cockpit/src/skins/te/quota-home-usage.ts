@@ -10,7 +10,7 @@ import { effortMark } from './dot.js';
 import type { QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
-import { quotaUsageView, usageNumber } from './usage-data.js';
+import { addLocalCounts, localCountUnit, quotaUsageView, usageNumber } from './usage-data.js';
 
 export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
   const locale = c.appearance.locale;
@@ -23,6 +23,7 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
   // D895 B2: this narrow column leaves out the year ("As of Nov 4"); the hover text keeps it.
   const stamped = !currentDay && committedRange !== 'today' && Number.isFinite(countedAt);
   const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, committedRange, stamped);
+  if (currentDay) addLocalCounts(values, c.model?.data, c.rows, committedRange);
   const asOf = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
   const asOfTitle = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })) : '';
 
@@ -44,13 +45,15 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
     const output = usage.unit === 'output';
     const unit = output ? usageWords.outputShort : usageWords.tokens;
     // The column is narrow: an output figure shows "12.3 M output" and keeps the whole text in the title.
-    const title = output ? ' title="' + html([amount, suffix, usageWords.output].filter(Boolean).join(' ')) + '"' : '';
+    // A local count names its measure there too, and says on the second line that it was observed.
+    const title = usage.localObserved ? ' title="' + html([amount, suffix, localCountUnit(usage.unit === 'total' ? 'reader-total' : usage.unit, locale)].filter(Boolean).join(' ') + ' · ' + usageWords.localObserved) + '"' : output ? ' title="' + html([amount, suffix, usageWords.output].filter(Boolean).join(' ')) + '"' : '';
     const estimate = usage.usd === null ? '' : estCostText(usage.usd);
+    const observed = usage.localObserved ? '<small class="te-home-line-two">' + html(usageWords.localObserved) + '</small>' : '';
     return '<b class="te-home-line-one' + (usage.tokens === 0 ? ' te-muted' : '') + '"' + title + '>' + amount +
       ' <sup>' + [suffix, unit].filter(Boolean).join(' ') + '</sup></b>' +
-      (asOf ? '<small class="te-home-line-two" data-role="quota-home-as-of" title="' + html(asOfTitle) + '">' + html(asOf) + '</small>' :
+      (observed || (asOf ? '<small class="te-home-line-two" data-role="quota-home-as-of" title="' + html(asOfTitle) + '">' + html(asOf) + '</small>' :
         estimate ? '<small class="te-home-line-two">' + html(estimate) + ' ' + usageWords.estimate + '</small>' :
-        usage.tokens === 0 ? '<small class="te-home-line-two" title="' + html(words.unusedRangeTitle) + '">' + html(words.unusedRange) + '</small>' : '');
+        usage.tokens === 0 ? '<small class="te-home-line-two" title="' + html(words.unusedRangeTitle) + '">' + html(words.unusedRange) + '</small>' : ''));
   }
 
   function detail(row: QuotaRow) {
@@ -59,9 +62,11 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
     const model = c.models[0];
     const effort = model?.current ? effortMark(model.current) : '';
     const star = effort && model?.current === model?.model.recommended ? '<i>★</i>' : '';
-    const compatible = [...values.values()].filter(value => value.unit === usage.unit);
+    // A local count is a narrower observation than the ledger's figures, so it takes no part in shares.
+    const measured = [...values.values()].filter(value => !value.localObserved);
+    const compatible = measured.filter(value => value.unit === usage.unit);
     const total = compatible.reduce((sum, value) => sum + value.tokens, 0);
-    const share = compatible.length === values.size ?
+    const share = !usage.localObserved && compatible.length === measured.length ?
       words.shareOf(Math.round(100 * usage.tokens / total), compatible.length) : '';
     // #2118: the marker sits beside the name, which alone truncates. The second line has no room for it beside the share and link.
     const marker = model?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';

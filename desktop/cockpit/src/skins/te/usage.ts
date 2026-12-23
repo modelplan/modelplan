@@ -11,7 +11,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
-import { localCountWindows, localCountUnit, providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
+import { addLocalCounts, localCountWindows, localCountUnit, providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 type UsageCount = { tokens: number; priced: number; usd: number };
@@ -151,13 +151,7 @@ export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows:
   const { history, cost } = bindings;
   // Without a counted day the fallback buckets are not known to belong to the day shown.
   if (!currentDay) return values;
-  const localWindows = localCountWindows(data, rows, undefined, range);
-  for (const {source, window} of localWindows) {
-    const ref = source.subscriptionRef;
-    if (!ref || values.has(ref) || window.tokens === null || localWindows.filter(entry => entry.source.subscriptionRef === ref).length !== 1) continue;
-    const unit = window.measure === 'reader-total' ? 'total' : window.measure === 'input-output' ? 'input-output' : 'output';
-    values.set(ref, {tokens: window.tokens, unit, usd: null, localObserved: true});
-  }
+  addLocalCounts(values, data, rows, range);
   // Older packaged engines send source buckets without per-subscription totals. Keep the verified fallback for
   // those replies. A newer engine's explicit missing state is authoritative, even if it also sends buckets.
   const reported = new Set(history?.subscriptions.filter(binding => binding.usage).map(binding => binding.subscriptionRef));

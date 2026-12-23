@@ -85,6 +85,17 @@ export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly
   return { values, todaySpend };
 }
 
+/** Adds each subscription's one local count observation where the ledger measured nothing. Quota and Glance share it. */
+export function addLocalCounts(values: Map<string, QuotaUsage>, data: WireCockpitData | undefined, rows: readonly QuotaRow[], range: CockpitRange) {
+  const windows = localCountWindows(data, rows, undefined, range);
+  for (const { source, window } of windows) {
+    const ref = source.subscriptionRef;
+    if (!ref || values.has(ref) || window.tokens === null || windows.filter(entry => entry.source.subscriptionRef === ref).length !== 1) continue;
+    const unit = window.measure === 'reader-total' ? 'total' : window.measure === 'input-output' ? 'input-output' : 'output';
+    values.set(ref, { tokens: window.tokens, unit, usd: null, localObserved: true });
+  }
+}
+
 /** The reader's local-history status is independent of quota consent. */
 export function providerHistoryNotice(data: WireCockpitData | undefined, selected: QuotaRow | undefined, locale: keyof typeof teUsageWords): string | undefined {
   if (!selected) return undefined;
