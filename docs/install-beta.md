@@ -55,7 +55,7 @@ The cache and configuration are shared with standalone CLI and plugin copies. Re
 1. If you enabled opening at login, turn it off in the app first. Remove any remaining ModelPlan entry under **System Settings > General > Login Items & Extensions**.
 2. Choose **Quit** from the ModelPlan menu bar menu. Stop other ModelPlan CLI/plugin sessions before removing shared data, so they cannot recreate it while you clean up.
 3. Move the ModelPlan app from Applications to the Trash. Delete the downloaded ZIP and any extra extracted copies you kept.
-4. For a complete data reset, use Finder's **Go to Folder** to move these ModelPlan folders to the Trash, if present: `~/Library/Application Support/ModelPlan/`, `~/Library/Caches/modelplan/` (or your configured `MODELPLAN_CACHE` directory), and `~/.config/modelplan/`. This removes both app preference files, consent, configuration and the cached data listed above.
+4. For a complete data reset, quit the app and, before you move it to the Trash, run `/Applications/ModelPlan.app/Contents/Helpers/modelplan reset` in Terminal: it lists what it removes and asks first. On a version without that command, use Finder's **Go to Folder** to move these ModelPlan folders to the Trash, if present: `~/Library/Application Support/ModelPlan/`, `~/Library/Caches/modelplan/` (or your configured `MODELPLAN_CACHE` directory), and `~/.config/modelplan/`. This removes both app preference files, consent, configuration and the cached data listed above.
 5. If you granted ModelPlan Accessibility permission, remove its entry under **System Settings > Privacy & Security > Accessibility**. Remove any other ModelPlan-specific permission entry you granted.
 6. Empty the Trash when you no longer need the deleted files.
 

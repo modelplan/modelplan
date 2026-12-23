@@ -61,6 +61,16 @@ echo '{"model":{"id":"claude-opus-5-5"},"rate_limits":{"five_hour":{"used_percen
   | ./dist/modelplan statusline --preview   # a sample line, nothing recorded
 ```
 
+### Clean reset
+
+`modelplan reset` lists every folder and file that holds ModelPlan's own state in the profile in force: settings, permissions, usage history, saved API keys, caches, the plugins' notices and, on macOS, the app's settings, logs, cache and preferences. It removes them only after you type `reset`, or with `--confirm`; without a terminal, or with `--json`, it only lists them. The next start is a first run. There is no undo.
+
+It never removes other tools' files or sign-ins, the ModelPlan programs or the plugins. A link inside ModelPlan's folders is removed without following it; if one of the listed folders is itself a link, or if the folder in `MODELPLAN_CACHE` holds files ModelPlan does not write, it stops before removing anything. Quit the Mac app first. The login item and the notification permission stay with macOS. `MODELPLAN_PROFILE_ROOT` limits the reset to that profile.
+
+`modelplan reset` 会先列出当前配置中 ModelPlan 自己的全部状态：设置、授权、用量记录、保存的 API 密钥、缓存、插件的提示记录，以及 macOS 应用的设置、日志、缓存和偏好。输入 `reset` 或加上 `--confirm` 后才删除；没有终端或使用 `--json` 时只列出。之后会像首次运行一样启动，无法撤销。
+
+它不会删除其他工具的文件或登录、ModelPlan 程序或插件。ModelPlan 文件夹里的链接只删除链接本身；如果列出的文件夹本身是链接，或 `MODELPLAN_CACHE` 指向的文件夹里有不属于 ModelPlan 的文件，则不删除任何内容并停止。请先退出 Mac 应用。登录项和通知权限由 macOS 保留。设置 `MODELPLAN_PROFILE_ROOT` 时只重置该配置。
+
 ### Shareable diagnostics
 
 `modelplan diagnostics --share` prints a copy-safe JSON report for a bug report. It includes the CLI and app versions, OS version, consent-enabled reader scopes, and up to eight distinct fixed error codes observed in the last seven days. Enabled scopes reflect consent and compiled admission, not tool installation or whether a reader has run. The command reads bounded local ModelPlan state, does not start readers or access the network, and does not write files. It excludes account identifiers, emails, home paths, credentials and vendor messages. Review the report before pasting it into an issue.

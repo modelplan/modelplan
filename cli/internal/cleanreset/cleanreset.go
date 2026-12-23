@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: MIT
+
+// Package cleanreset returns the profile in force to its first-run state (#2846). New lists every
+// place that holds ModelPlan's own state, with what is in it, and changes nothing; Apply removes
+// exactly those places.
+//
+// Rules:
+//   - Only places ModelPlan itself writes are listed. Tool data (~/.claude, ~/.codex …), the
+//     ModelPlan programs and the plugins are never listed.
+//   - A place that is itself a symbolic link refuses the whole reset before anything is removed.
+//     A link found inside a place is unlinked; what it points to is never opened or removed.
+//   - $MODELPLAN_CACHE can name any folder, so there only entries ModelPlan is known to write are
+//     removed, and a folder that holds anything else refuses the reset.
+//   - The consent store goes first, under the reader lock, so no reader can save a reading into a
+//     half-reset profile, and an interrupted reset leaves no permission behind.
+package cleanreset
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/profile"
+)
+
+// Kind is the stable name of a place.
+type Kind string
+
+const (
+	Settings     Kind = "settings"
+	LocalData    Kind = "local_data"
+	NodeSetting  Kind = "node_setting"
+	ClaudePlugin Kind = "claude_plugin_state"
+	CodexPlugin  Kind = "codex_plugin_state"
+	AppSettings  Kind = "app_settings"
+	AppLogs      Kind = "app_logs"
+	AppCache     Kind = "app_cache"
+	AppDefaults  Kind = "app_preferences"
+)
+
+// Item is one existing place a reset removes. Contents are its top-level names.
+type Item struct {
+	Kind     Kind     `json:"kind"`
+	Path     string   `json:"path"`
+	Contents []string `json:"contents,omitempty"`
+	Files    int      `json:"files"`
+	Bytes    int64    `json:"bytes"`
+
+	// shared: the folder was chosen by the user, so only known entries go.
+	shared bool
+}
+
+// Plan is what a reset would remove, in order.
+type Plan struct {
+	Items []Item
+	// OtherCache is the default data folder when $MODELPLAN_CACHE selects another one. It is not
+	// part of the profile in force, so it is reported and left alone.
+	OtherCache string
+}
+
+var (
+	ErrLink    = errors.New("is a symbolic link; nothing was removed. Remove the link, or point ModelPlan at the real folder")
+	ErrForeign = errors.New("holds files ModelPlan does not write; nothing was removed")
+)
+
+// BundleIDs are the Mac app's identifiers: the current one and the one from before the rename
+// (LegacyAppNotice.swift). Both apps share the settings folder.
+var BundleIDs = []string{"ai.modelplan.app", "org.modelplan.community.swift.scaffold"}
+
+// cacheEntries are the names ModelPlan's clients write at the top of the store folder; a trailing
+// or leading * matches the temporary files of an interrupted write.
+var cacheEntries = []string{"state.json", "objects", "releases", "sync.lock", "detected-tools.json", "observed",
+	"codexbar", "read-schedule", "diagnostics", "reader-keys-v1.json", ".tmp-*", ".keys-*", "state.json.tmp-*"}
+
+func knownCacheEntry(name string) bool {
+	return slices.ContainsFunc(cacheEntries, func(p string) bool { ok, _ := filepath.Match(p, name); return ok })
+}
+
+// goos is a test seam for the Mac app's places.
+var goos = runtime.GOOS
+
+func places(home string) (items []Item, otherCache string, err error) {
+	cache, err := profile.CacheDir()
+	if err != nil {
+		return nil, "", err
+	}
+	if cache, err = filepath.Abs(cache); err != nil {
+		return nil, "", err
+	}
+	config := profile.ConfigDir(home)
+	items = []Item{{Kind: Settings, Path: config}}
+	if root := profile.Root(); root != "" {
+		app := filepath.Join(root, "app")
+		return append(items,
+			Item{Kind: LocalData, Path: cache},
+			Item{Kind: AppSettings, Path: filepath.Join(app, "Application Support", "ModelPlan")},
+			Item{Kind: AppLogs, Path: filepath.Join(app, "Logs", "ModelPlan")},
+			Item{Kind: AppCache, Path: filepath.Join(app, "Caches")}), "", nil
+	}
+	data := Item{Kind: LocalData, Path: cache}
+	if os.Getenv("MODELPLAN_CACHE") != "" {
+		base, baseErr := os.UserCacheDir()
+		if standard := filepath.Join(base, "modelplan"); baseErr != nil || standard != cache {
+			data.shared = true
+			if baseErr == nil {
+				if _, err := os.Lstat(standard); err == nil {
+					otherCache = standard
+				}
+			}
+		}
+	}
+	items = append(items, data)
+	// The Codex plugin's launcher looks for its Node setting under $XDG_CONFIG_HOME (codex/launch.cjs).
+	if x := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) && filepath.Join(x, "modelplan") != config {
+		items = append(items, Item{Kind: NodeSetting, Path: filepath.Join(x, "modelplan", "runtime.json")})
+	}
+	items = append(items,
+		Item{Kind: ClaudePlugin, Path: filepath.Join(home, ".cache", "modelplan-claude-code")},
+		Item{Kind: CodexPlugin, Path: filepath.Join(home, ".cache", "modelplan-codex")})
+	if goos == "darwin" {
+		library := filepath.Join(home, "Library")
+		items = append(items,
+			Item{Kind: AppSettings, Path: filepath.Join(library, "Application Support", "ModelPlan")},
+			Item{Kind: AppLogs, Path: filepath.Join(library, "Logs", "ModelPlan")})
+		for _, id := range BundleIDs {
+			items = append(items,
+				Item{Kind: AppCache, Path: filepath.Join(library, "Caches", id)},
+				Item{Kind: AppDefaults, Path: filepath.Join(library, "Preferences", id+".plist")})
+		}
+	}
+	return items, otherCache, nil
+}
+
+// New lists what a reset of the profile in force would remove. It writes nothing. An unusable place
+// (a link, or a chosen folder with foreign files) is an error: a reset is all or nothing.
+func New() (Plan, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Plan{}, err
+	}
+	if !filepath.IsAbs(home) {
+		return Plan{}, errors.New("the home folder is not an absolute path")
+	}
+	all, other, err := places(home)
+	if err != nil {
+		return Plan{}, err
+	}
+	plan := Plan{Items: []Item{}, OtherCache: other}
+	for _, item := range all {
+		exists, err := item.inspect()
+		if err != nil {
+			return Plan{}, err
+		}
+		if exists {
+			plan.Items = append(plan.Items, item)
+		}
+	}
+	return plan, nil
+}
+
+// inspect fills in the contents. It reports whether there is anything to remove.
+func (i *Item) inspect() (bool, error) {
+	// The Node setting's folder is ModelPlan's too, so a link there also leads out of its state.
+	if i.Kind == NodeSetting {
+		if info, err := os.Lstat(filepath.Dir(i.Path)); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return false, fmt.Errorf("%s %w", filepath.Dir(i.Path), ErrLink)
+		}
+	}
+	info, err := os.Lstat(i.Path)
+	// A missing place, or one below a file, has nothing to remove.
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return false, fmt.Errorf("%s %w", i.Path, ErrLink)
+	}
+	if !info.IsDir() {
+		if i.shared {
+			return false, fmt.Errorf("%s %w", i.Path, ErrForeign)
+		}
+		i.Files, i.Bytes = 1, info.Size()
+		return true, nil
+	}
+	entries, err := os.ReadDir(i.Path)
+	if err != nil {
+		return false, err
+	}
+	var foreign []string
+	for _, e := range entries {
+		switch {
+		case !i.shared || knownCacheEntry(e.Name()):
+			i.Contents = append(i.Contents, e.Name())
+		case e.Name() != ".DS_Store": // Finder's own file: neither ours nor a sign of someone's data
+			foreign = append(foreign, e.Name())
+		}
+	}
+	if len(foreign) > 0 {
+		return false, fmt.Errorf("%s %w: %s", i.Path, ErrForeign, strings.Join(foreign, ", "))
+	}
+	for _, name := range i.Contents {
+		// WalkDir never follows a link.
+		_ = filepath.WalkDir(filepath.Join(i.Path, name), func(_ string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			i.Files++
+			if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
+				i.Bytes += info.Size()
+			}
+			return nil
+		})
+	}
+	return !i.shared || len(i.Contents) > 0, nil
+}
+
+// HasSavedKeys: the plan removes API keys the user pasted into ModelPlan.
+func (p Plan) HasSavedKeys() bool {
+	return slices.ContainsFunc(p.Items, func(i Item) bool {
+		return i.Kind == LocalData && slices.Contains(i.Contents, "reader-keys-v1.json")
+	})
+}
+
+// clearDefaults empties a preferences file through macOS's preferences service, which would
+// otherwise keep serving (and may write back) the values of a file that was only deleted.
+type clearDefaults func(plist string) error
+
+// Apply removes the plan's items and nothing else. It returns the paths that are gone; on an error
+// the rest is still there and the reset can be run again.
+func (p Plan) Apply(clear clearDefaults) (removed []string, err error) {
+	items := slices.Clone(p.Items)
+	// Check every place again before the first removal: the user may have taken a while to answer.
+	for _, item := range items {
+		if _, err := item.inspect(); err != nil {
+			return nil, err
+		}
+	}
+	var failed []error
+	done := func(item Item, err error) {
+		if err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", item.Path, err))
+			return
+		}
+		removed = append(removed, item.Path)
+	}
+	settings := slices.IndexFunc(items, func(i Item) bool { return i.Kind == Settings })
+	unlock := func() {}
+	if settings >= 0 {
+		// Every capture holds this lock while it commits a reading.
+		if unlock, err = consent.ReaderLockWait(); err != nil {
+			return nil, err
+		}
+		// consent.json first; the lock files stay until the lock is released.
+		dir := items[settings].Path
+		err := removeEntries(dir, func(name string) bool { return name == "consent.json" })
+		if err == nil {
+			err = removeEntries(dir, func(name string) bool { return !strings.HasSuffix(name, ".lock") })
+		}
+		if err != nil {
+			unlock()
+			return nil, fmt.Errorf("%s: %w", dir, err)
+		}
+	}
+	for n, item := range items {
+		if n == settings {
+			continue
+		}
+		switch {
+		case item.shared:
+			err := removeEntries(item.Path, knownCacheEntry)
+			if err == nil {
+				_ = os.Remove(item.Path) // only when empty
+			}
+			done(item, err)
+		case item.Kind == AppDefaults && clear != nil:
+			if err := clear(item.Path); err != nil {
+				done(item, err)
+				continue
+			}
+			done(item, remove(item.Path))
+		default:
+			done(item, remove(item.Path))
+		}
+	}
+	unlock()
+	if settings >= 0 {
+		done(items[settings], remove(items[settings].Path))
+	}
+	return removed, errors.Join(failed...)
+}
+
+// remove deletes path itself, anchored to its parent's descriptor.
+func remove(path string) error {
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return removeIn(parent, filepath.Base(path))
+}
+
+// removeEntries deletes the entries of dir that match, and keeps dir.
+func removeEntries(dir string, match func(string) bool) error {
+	parent, err := os.OpenRoot(filepath.Dir(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	root, err := openDir(parent, filepath.Base(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return emptyDir(root, match)
+}
+
+// openDir opens name only if the folder that was opened is the one that stands at name, not
+// something a link there leads to.
+func openDir(parent *os.Root, name string) (*os.Root, error) {
+	before, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !before.IsDir() {
+		return nil, ErrLink
+	}
+	root, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(before, opened) {
+		root.Close()
+		return nil, errors.Join(ErrLink, err)
+	}
+	return root, nil
+}
+
+func emptyDir(root *os.Root, match func(string) bool) error {
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	names, err := dir.Readdirnames(-1)
+	dir.Close()
+	if err != nil {
+		return err
+	}
+	var failed []error
+	for _, name := range names {
+		if match == nil || match(name) {
+			failed = append(failed, removeIn(root, name))
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// removeIn deletes one entry of parent. A link is unlinked, never followed. A status line or hook
+// can write a file while its folder is being emptied, so a folder gets a few passes.
+func removeIn(parent *os.Root, name string) error {
+	info, err := parent.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for pass := 0; info.IsDir() && pass < 3; pass++ {
+		root, err := openDir(parent, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		err = emptyDir(root, nil)
+		root.Close()
+		if err != nil {
+			return err
+		}
+		if err = parent.Remove(name); err == nil || errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+	}
+	if err := parent.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}

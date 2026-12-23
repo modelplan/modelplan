@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "seen": {},
+  "armed": [
+    {
+      "key": "reset_soon_with_surplus|claude-code||five_hour||2026-12-23T14:14:02Z",
+      "type": "reset_soon_with_surplus",
+      "source": "claude-code",
+      "window": "five_hour",
+      "resetAt": "2026-12-23T14:14:02Z",
+      "from": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      }
+    },
+    {
+      "key": "window_tight|claude-code||weekly||2026-12-28T05:20:42Z",
+      "type": "window_tight",
+      "source": "claude-code",
+      "window": "weekly",
+      "resetAt": "2026-12-28T05:20:42Z",
+      "from": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      }
+    }
+  ]
+}

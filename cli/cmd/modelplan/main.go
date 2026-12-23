@@ -136,6 +136,8 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
   modelplan doctor models              model ids recorded locally that the catalog does not list yet
   modelplan doctor --share             sanitised cache source/status report; no readers or network
   modelplan diagnostics --share        copy-safe versions, enabled scopes and recent error codes
+  modelplan reset [--confirm]          name every setting, permission, history and cache file ModelPlan keeps here, then
+                                       remove them after you confirm (back to the first run); other tools' files stay
   modelplan update                     explicitly update a standalone/Skill copy from the verified publication pin
   modelplan plugin install claude-code|codex
                                        install through the host CLI; otherwise print its commands
@@ -252,6 +254,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cmd, rest := args[0], args[1:]
 	if cmd == "diagnostics" {
 		return diagnosticsCmd(rest, stdout, stderr)
+	}
+	if cmd == "reset" { // before any store is opened: opening one would create it again
+		return resetCmd(rest, stdin, stdout, stderr)
 	}
 	var c common
 	fs := flags(cmd, &c)
