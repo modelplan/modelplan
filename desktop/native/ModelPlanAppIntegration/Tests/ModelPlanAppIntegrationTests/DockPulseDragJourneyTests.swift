@@ -272,6 +272,38 @@ import ModelPlanShell
         XCTAssertEqual(commits.count, 3)
     }
 
+    /// The TE widget snaps in at 12 pt and breaks away at 18 pt, measured from its own side (D26 section 14).
+    /// Fails before: a pointer within 96 pt snapped it, and a docked widget held until 120 pt.
+    func testTheWidgetSnapsAtTwelveAndBreaksAwayAtEighteenPointsFromItsSide() throws {
+        let topology = DragTopology()
+        var clock = 0.0
+        let right = topology.a.usableFrame.maxX
+        /// Presses the centre, releases with the right side `gap` points inside the edge; returns the gap it rests at.
+        func rest(releasedAt gap: CGFloat, from floating: DockFloatingRest?, widget: Bool = true) throws -> CGFloat {
+            let controller = carryController(topology, clock: { clock }, floating: floating)
+            controller.carriesWidget = widget
+            controller.start()
+            defer { controller.stop() }
+            clock += 1
+            let down = try pressBody(controller)
+            let width = try XCTUnwrap(controller.presentation?.paintedFrame).width
+            let target = CGPoint(x: right - gap - width / 2, y: down.y)
+            controller.updateBackgroundMove(global: target)
+            controller.endBackgroundMove(global: target)
+            let rested = try XCTUnwrap(controller.presentation?.paintedFrame)
+            return right - rested.maxX
+        }
+        let afloat = DockFloatingRest(x: 660, ratio: 0.5)
+        XCTAssertEqual(try rest(releasedAt: 10, from: afloat), 0, accuracy: 0.001)
+        for gap: CGFloat in [20, 40, 100] {
+            XCTAssertEqual(try rest(releasedAt: gap, from: afloat), gap, accuracy: 0.001)
+        }
+        XCTAssertEqual(try rest(releasedAt: 15, from: nil), 0, accuracy: 0.001, "a docked widget is still held")
+        XCTAssertEqual(try rest(releasedAt: 20, from: nil), 20, accuracy: 0.001, "pulled 20 pt away, it floats")
+        XCTAssertEqual(try rest(releasedAt: 100, from: nil, widget: false), 0, accuracy: 0.001,
+                       "the ring dock keeps its own distances")
+    }
+
     /// The ring dock keeps its edges, and a saved floating spot never auto-hides.
     func testOnlyTheWidgetFloatsAndAFloatingWidgetNeverAutoHides() throws {
         let topology = DragTopology()
@@ -556,6 +588,73 @@ import ModelPlanShell
         XCTAssertNotEqual(panel.frame.origin, first.origin, "the panel follows the pointer")
         XCTAssertEqual(panel.frame.size, first.size)
         XCTAssertTrue(panel.contentView?.menu === menu, "a translated panel keeps its existing live menu")
+    }
+
+    /// D907: a detached widget, carried or resting, has the small shadow pair in a panel that takes no clicks;
+    /// a docked one has none. Fails before: the floating widget had no shadow.
+    func testOnlyADetachedWidgetCastsAShadowAndTheShadowTakesNoClicks() async throws {
+        _ = NSApplication.shared
+        let topology = DragTopology()
+        topology.active = [topology.a]
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "detached-shadow", allowedEnvironment: [:]), settingsStore: store,
+            createsNativePanels: true, dockEnvironment: topology.read,
+            isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json"),
+            activateSettings: {})
+        defer {
+            app.composition.dock.close()
+            try? FileManager.default.removeItem(at: root)
+        }
+        await app.prepare()
+        app.allowDockPresentation()
+        let dock = app.composition.dock
+        let panel = try XCTUnwrap(dock.nativePanel)
+        XCTAssertNil(dock.detachedShadow?.parent, "docked: no shadow")
+
+        /// Carries the widget to `point`, checks the carried state, releases and returns.
+        func carry(to point: CGPoint, detached: Bool) async throws {
+            let view = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? DockInstrumentView }.first)
+            let drag = try XCTUnwrap(view.backgroundDragDelegate)
+            let local = try XCTUnwrap(stride(from: 4.0, to: view.bounds.height, by: 4).lazy.flatMap { y in
+                stride(from: 4.0, to: view.bounds.width, by: 4).map { CGPoint(x: $0, y: y) }
+            }.first { drag.backgroundCanDrag(local: $0) })
+            let press = panel.convertPoint(toScreen: view.convert(local, to: nil))
+            topology.pointer = press
+            let arrival = ContinuousClock.now + .seconds(2)
+            while !drag.beginBackgroundMove(local: local, global: press) {
+                guard ContinuousClock.now < arrival else { return XCTFail("Could not press the widget") }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            topology.pointer = point
+            drag.updateBackgroundMove(global: point)
+            XCTAssertEqual(dock.detachedShadow?.parent === panel, detached, "carried to \(point)")
+            drag.endBackgroundMove(global: point)
+            XCTAssertEqual(dock.detachedShadow?.parent === panel, detached, "resting at \(point)")
+        }
+
+        try await carry(to: CGPoint(x: 1100, y: 450), detached: true)
+        let shadow = try XCTUnwrap(dock.detachedShadow)
+        XCTAssertTrue(shadow.ignoresMouseEvents, "nothing outside the body takes a click")
+        XCTAssertTrue(shadow.isVisible)
+        let painted = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
+        XCTAssertEqual(panel.frame.width, painted.width, accuracy: 1, "the widget's own panel stays the body")
+        XCTAssertEqual(panel.frame.height, painted.height, accuracy: 1)
+        XCTAssertEqual(shadow.frame, panel.frame.insetBy(dx: -16, dy: -16))
+        let layer = try XCTUnwrap(shadow.contentView?.layer)
+        let casts = try XCTUnwrap(layer.sublayers)
+        XCTAssertEqual(casts.map(\.shadowOpacity), [0.14, 0.13])
+        XCTAssertEqual(casts.map(\.shadowRadius), [0.75, 4])
+        XCTAssertEqual(casts.map(\.shadowOffset), [CGSize(width: 0.5, height: -0.75), CGSize(width: 2, height: -3)])
+        let body = CGRect(x: 16, y: 16, width: panel.frame.width, height: panel.frame.height)
+        XCTAssertEqual(casts.last?.shadowPath?.boundingBoxOfPath, body.insetBy(dx: 2, dy: 2))
+        let outside = try XCTUnwrap((layer.mask as? CAShapeLayer)?.path)
+        XCTAssertFalse(outside.contains(CGPoint(x: body.midX, y: body.midY), using: .evenOdd), "nothing under the body")
+        XCTAssertTrue(outside.contains(CGPoint(x: body.midX, y: body.minY - 4), using: .evenOdd))
+
+        try await carry(to: CGPoint(x: 1399, y: 450), detached: false)
+        XCTAssertFalse(shadow.isVisible, "docked again: no shadow")
     }
 
     func testD19NormalEntryMigratesLegacyFloatingWithoutCoordinates() async throws {

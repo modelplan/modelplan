@@ -317,6 +317,7 @@ import ModelPlanDock
             placementSource: host, canPresent: { false })
         defer { entry.flow.dispose() }
         await entry.restorePreferences(); host.setPresentationAllowed(true)
+        host.requestAutoCollapse = { _ in }
         now = 1; host.refreshPresence()
         let placement = try XCTUnwrap(host.edgePresentation?.placement)
         let handler = try XCTUnwrap(host.dockView.backgroundDragDelegate)
@@ -341,6 +342,23 @@ import ModelPlanDock
         XCTAssertEqual(try XCTUnwrap(saved.preferences.dockFloating).x, Double(carried.minX), accuracy: 0.5)
         let row = try XCTUnwrap(try SettingsCatalogue.rows(preferences: saved.preferences, context: app.editor.context).first { $0.key == .dockEdge })
         XCTAssertTrue(row.subtitle.english.contains("Currently floating"))
+
+        // Auto-collapse cannot apply while floating: the menu item and the row are off and say why, until it docks.
+        // Fails before: both stayed enabled.
+        func menuItem(_ id: String) -> NSMenuItem? { host.menu().items.first { $0.accessibilityIdentifier() == id } }
+        func autoCollapseRow() throws -> SettingsRow {
+            let preferences = try XCTUnwrap(app.editor.snapshot).preferences
+            return try XCTUnwrap(try SettingsCatalogue.rows(preferences: preferences, context: app.editor.context).first { $0.key == .autoHide })
+        }
+        XCTAssertEqual(try XCTUnwrap(menuItem("dock.menu.autoCollapse")).isEnabled, false)
+        XCTAssertEqual(menuItem("dock.menu.autoCollapse.reason")?.title,
+                       SettingsDockPlacementText.unavailableWhileFloating.value(saved.preferences.language))
+        XCTAssertEqual(try autoCollapseRow().availability, .unavailableWhileFloating)
+        _ = try await app.editor.commit(SettingsB21Edit.dockEdge(.left)) // not the pre-drop edge
+        for _ in 0..<1000 where app.editor.context.dockPlacementObservation?.floating != false { host.refreshPresence(); await Task.yield() }
+        XCTAssertEqual(try XCTUnwrap(menuItem("dock.menu.autoCollapse")).isEnabled, true)
+        XCTAssertNil(menuItem("dock.menu.autoCollapse.reason"))
+        XCTAssertEqual(try autoCollapseRow().availability, .available)
     }
 
     func testRealCommunityFactoryRegistersTheGestureHandlerAndPersistsItsDropWithOfficialSkinWithoutAWindow() async throws {

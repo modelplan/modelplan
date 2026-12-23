@@ -44,6 +44,27 @@ import XCTest
             XCTAssertThrowsError(try preferences.validate())
         }
     }
+    /// A floating widget never auto-collapses, so the row is off and says why; it returns once docked.
+    /// Fails before: the row stayed enabled while floating.
+    func testTheAutoCollapseRowIsOffWhileTheWidgetFloats() throws {
+        var context = SettingsPageContext()
+        func row(floating: Bool, _ structure: SettingsStructure) throws -> SettingsRow {
+            context.dockPlacementObservation = try .init(displayID: "screen", edge: .right, alongFraction: 0.5,
+                                                         recovering: false, floating: floating)
+            let rows = try SettingsCatalogue.rows(preferences: SettingsPreferences(), context: context, structure: structure)
+            return try XCTUnwrap(rows.first { $0.key == .autoHide })
+        }
+        for structure in [SettingsStructure.task65, .te] {
+            let off = try row(floating: true, structure)
+            XCTAssertEqual(off.availability, .unavailableWhileFloating)
+            XCTAssertEqual(off.subtitle.english, "Unavailable while floating")
+            XCTAssertEqual(off.subtitle.chinese, "自由浮动时不可用")
+            XCTAssertEqual(off.value, .toggle(SettingsPreferences().autoHide), "the saved choice is kept")
+            let docked = try row(floating: false, structure)
+            XCTAssertEqual(docked.availability, .available)
+            XCTAssertNotEqual(docked.subtitle, off.subtitle)
+        }
+    }
     func testPlacementCommitsAtomicallyAndSurvivesDisconnectedDisplay() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

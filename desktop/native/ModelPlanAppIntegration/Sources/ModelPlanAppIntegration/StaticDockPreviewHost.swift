@@ -362,7 +362,7 @@ struct DockHelpInteraction: Equatable {
     var spotlightHold = false {
         didSet {
             guard spotlightHold != oldValue, !retired else { return }
-            for window in [panel, cardPanel, overflowPanel] { window?.collectionBehavior = panelCollectionBehavior }
+            for window in [panel, cardPanel, overflowPanel, detachedShadow] { window?.collectionBehavior = panelCollectionBehavior }
             if spotlightHold { closeHeldCardEverywhere() }
             Task { @MainActor [weak self] in
                 guard let self, !self.retired else { return }
@@ -1269,6 +1269,7 @@ struct DockHelpInteraction: Equatable {
     private var presentedSurfaceState: DockSurfaceState?
     private var presentedCarryLayout: DockEdgeLayout?
     private let collapseGhost = DockCollapseGhost()
+    private(set) var detachedShadow: DockDetachedShadowPanel?
     var collapseAnimatingForChecks: Bool { collapseGhost.animatingForChecks }
     var collapseCompletedForChecks: (() -> Void)? {
         get { collapseGhost.didStopForChecks }
@@ -1458,7 +1459,7 @@ struct DockHelpInteraction: Equatable {
             admitted.show.write(to: &preferences); heldDrop = admitted.hold
         }
         // A panel keeps its Spaces behaviour until told otherwise, and the edge may not re-present.
-        for window in [panel, cardPanel, overflowPanel] { window?.collectionBehavior = panelCollectionBehavior }
+        for window in [panel, cardPanel, overflowPanel, detachedShadow] { window?.collectionBehavior = panelCollectionBehavior }
         if value.effective.reduceMotion { locateLayer?.removeAnimation(forKey: "locate-pulse") }
         empty.stringValue = preferences.language == .english ? "No local subscriptions" : "还没有本地订阅"
         applyIgnitionLabel()
@@ -1611,7 +1612,7 @@ struct DockHelpInteraction: Equatable {
         inputGeneration &+= 1
         permitted = allowed
         if allowed { rebuild(); edge.start() }
-        else { retireTrackedDockMenu(); clearLocateHighlight(); workingDriver?.stop(); pointerSurface.stop(); displayFollower.stop(); followedDisplayID = nil; edge.stop(); dismissCard(); panel?.orderOut(nil) }
+        else { retireTrackedDockMenu(); clearLocateHighlight(); workingDriver?.stop(); pointerSurface.stop(); displayFollower.stop(); followedDisplayID = nil; edge.stop(); dismissCard(); orderOutDockPanel() }
         bindInteractionInput(); interactionController?.refresh()
         syncDisplayFollower()
     }
@@ -2093,6 +2094,18 @@ struct DockHelpInteraction: Equatable {
         value.isReleasedWhenClosed = false; value.collectionBehavior = panelCollectionBehavior
         return value
     }
+    /// The widget's shadow while it is off every edge; the dock panel must already be on screen.
+    private func syncDetachedShadow(_ value: DockEdgePresentation) {
+        guard usesTEWidget, value.state == .expanded, value.placement?.floating != nil,
+              let panel, panel.isVisible else { detachedShadow?.detach(); return }
+        let shadow = detachedShadow ?? DockDetachedShadowPanel(radius: 9)
+        detachedShadow = shadow
+        shadow.attach(under: panel)
+    }
+    private func orderOutDockPanel() {
+        detachedShadow?.detach()
+        panel?.orderOut(nil)
+    }
     private func publishPlacementObservation(_ value: DockEdgePresentation?) {
         guard let callback = onPlacementObserved else { return }
         let placement: DockEdgePlacement?
@@ -2172,6 +2185,7 @@ struct DockHelpInteraction: Equatable {
            permitted, !retired, let panel, panel.isVisible, panel.contentView === container,
            let frame = value.paintedFrame, frame.size == panel.frame.size {
             if panel.frame.origin != frame.origin { panel.setFrameOrigin(frame.origin) }
+            syncDetachedShadow(value)
             publishPlacementObservation(value)
             return
         }
@@ -2199,7 +2213,7 @@ struct DockHelpInteraction: Equatable {
         }
         guard permitted, !retired, let frame = value.paintedFrame else {
             attentionWasExpanded = false; pointerSurface.stop(); presentedSurfaceState = nil; collapseGhost.stop()
-            panel?.orderOut(nil); publishPlacementObservation(nil); reportVisibility(false); return
+            orderOutDockPanel(); publishPlacementObservation(nil); reportVisibility(false); return
         }
         if panel == nil {
             let newPanel = makePanel(forDock: true)
@@ -2236,8 +2250,8 @@ struct DockHelpInteraction: Equatable {
             content = container
         case .sliver:
             do { content = try prepareSliver(size: panel.frame.size) }
-            catch { pointerSurface.stop(); panel.orderOut(nil); publishPlacementObservation(nil); reportVisibility(false); return }
-        case .suppressed: attentionWasExpanded = false; pointerSurface.stop(); presentedSurfaceState = nil; collapseGhost.stop(); panel.orderOut(nil); publishPlacementObservation(nil); reportVisibility(false); return
+            catch { pointerSurface.stop(); orderOutDockPanel(); publishPlacementObservation(nil); reportVisibility(false); return }
+        case .suppressed: attentionWasExpanded = false; pointerSurface.stop(); presentedSurfaceState = nil; collapseGhost.stop(); orderOutDockPanel(); publishPlacementObservation(nil); reportVisibility(false); return
         }
         if panel.contentView !== content { panel.contentView = content }
         // G3-114: an open card is closed when a carry starts (Pulse FUC:204-206), through the interaction
@@ -2267,6 +2281,7 @@ struct DockHelpInteraction: Equatable {
         if panel.isVisible, value.state == .expanded, previousState == .sliver, !value.moving {
             DockRevealMotion.reveal(container, edge: motionEdge, reduceMotion: reduceMotion); revealAnimationsForChecks += 1
         }
+        syncDetachedShadow(value)
         presentedSurfaceState = panel.isVisible ? value.state : nil
         presentedCarryLayout = panel.isVisible ? carryLayout : nil
         if panel.isVisible, value.state == .expanded, !attentionWasExpanded { acknowledgeDockReveal() }
@@ -2611,9 +2626,15 @@ struct DockHelpInteraction: Equatable {
             items.append(.init(title: nil))
         }
         let autoCollapse = preferences.autoHide
+        // A floating widget never auto-collapses: the saved tick stays, the item is off and says why.
+        let floating = edge.presentation?.placement?.floating != nil
         items.append(.init(title: EngineRowsText.autoCollapse.value(preferences.language), accessibilityID: "dock.menu.autoCollapse",
                            checked: autoCollapse,
-                           action: available && requestAutoCollapse != nil ? { [weak self] in self?.toggleAutoCollapseFromMenu(!autoCollapse) } : nil))
+                           action: !floating && available && requestAutoCollapse != nil ? { [weak self] in self?.toggleAutoCollapseFromMenu(!autoCollapse) } : nil))
+        if floating {
+            items.append(.init(title: SettingsDockPlacementText.unavailableWhileFloating.value(preferences.language),
+                               accessibilityID: "dock.menu.autoCollapse.reason"))
+        }
         items.append(.init(title: EngineRowsText.settings.value(preferences.language), accessibilityID: "dock.menu.settings",
                            action: available ? { [weak self] in self?.openSettings() } : nil))
         if resetPosition != nil {
@@ -3375,7 +3396,7 @@ struct DockHelpInteraction: Equatable {
         dockView.dispose(); alternateViews.forEach { $0.dispose() }; sliver.dispose(); card.dispose()
         edgeViews = [:]; edgeGeometries = [:]; appearanceDisplay = nil
         overflowTray.dispose(); overflowPanel?.orderOut(nil); overflowPanel = nil
-        collapseGhost.stop(); panel?.orderOut(nil); cardPanel?.orderOut(nil); panel = nil; cardPanel = nil
+        collapseGhost.stop(); orderOutDockPanel(); cardPanel?.orderOut(nil); panel = nil; cardPanel = nil; detachedShadow = nil
         reportVisibility(false); visibilityChanged = nil
         showConsole = nil; showSettings = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
     }

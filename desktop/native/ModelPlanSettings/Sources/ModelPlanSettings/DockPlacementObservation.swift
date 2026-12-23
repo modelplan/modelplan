@@ -16,6 +16,8 @@ public struct SettingsDockPlacementObservation: Equatable, Sendable {
     }
 }
 public enum SettingsDockPlacementText {
+    /// Said where auto-collapse is offered while the widget floats: the row and the widget menu.
+    public static let unavailableWhileFloating = SettingsText("Unavailable while floating", "自由浮动时不可用")
     public static func current(_ observation: SettingsDockPlacementObservation?, displays: [SettingsDisplayChoice]) -> SettingsText {
         guard let observation else {
             return .init("The Quota Bar's current position is not known yet.", "还不知道额度条的实际位置。")
