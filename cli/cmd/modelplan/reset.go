@@ -25,15 +25,21 @@ const resetWord = "reset"
 
 type resetText struct {
 	title, nothing, keys, kept, tools, programs, loginItem, otherCache string
-	appOpen, prompt, unchanged, howTo, done, failed                    string
-	kinds                                                              map[cleanreset.Kind]string
+	// macOS only: the reset cannot see or remove the Mac app's Keychain items.
+	keychain, macNothing, macDone                   string
+	appOpen, prompt, unchanged, howTo, done, failed string
+	kinds                                           map[cleanreset.Kind]string
 }
 
 var resetTexts = map[string]resetText{
 	"en": {
 		title:   "A reset removes ModelPlan's own settings, permissions and history on this computer. It cannot be undone.\nIt removes:",
 		nothing: "Nothing to remove: this profile is already in its first-run state.",
-		keys:    "This includes the API keys you pasted into ModelPlan.", kept: "It keeps:",
+		keys:    "This includes ModelPlan's own file of the API keys you pasted (reader-keys-v1.json).", kept: "It keeps:",
+		keychain: "API keys that the signed Mac app keeps in the macOS Keychain are not removed, and this command cannot tell whether there are any. " +
+			"To remove them after the reset, open the signed ModelPlan app, go to Subscriptions, open the API key entry of GLM Coding Plan (z.ai) and of OpenCode Go, and choose Remove where it says that the Keychain holds a ModelPlan key.",
+		macNothing: "No ModelPlan files to remove in this profile.",
+		macDone:    "ModelPlan's files listed above are removed. This may not be a complete reset:",
 		tools:      "your other tools' files and sign-ins, including a ModelPlan status line or hook set in them",
 		programs:   "the ModelPlan programs and plugins themselves",
 		loginItem:  "the login item and the notification permission (change them in System Settings)",
@@ -43,7 +49,7 @@ var resetTexts = map[string]resetText{
 		howTo: "Nothing was removed. To remove all of this, run: modelplan reset --confirm",
 		done:  "Reset done. ModelPlan starts as on its first run.", failed: "Reset incomplete; run it again. Not removed:",
 		kinds: map[cleanreset.Kind]string{
-			cleanreset.Settings: "Settings: permissions, connections, declared plans, plugin choices", cleanreset.LocalData: "Local data: usage history, readings, saved keys, downloaded publication",
+			cleanreset.Settings: "Settings: permissions, connections, declared plans, plugin choices", cleanreset.LocalData: "Local data: usage history, readings, file of pasted keys, downloaded publication",
 			cleanreset.NodeSetting: "Codex plugin's Node setting", cleanreset.ClaudePlugin: "Claude Code plugin's notices", cleanreset.CodexPlugin: "Codex plugin's notices",
 			cleanreset.AppSettings: "Mac app: settings and notification records", cleanreset.AppLogs: "Mac app: logs", cleanreset.AppCache: "Mac app: cache", cleanreset.AppDefaults: "Mac app: window and menu-bar positions",
 		},
@@ -51,7 +57,11 @@ var resetTexts = map[string]resetText{
 	"zh": {
 		title:   "重置会删除 ModelPlan 自己在这台电脑上的设置、授权和记录，无法撤销。\n将删除：",
 		nothing: "没有可删除的内容：当前已是首次运行的状态。",
-		keys:    "其中包括你粘贴到 ModelPlan 的 API 密钥。", kept: "将保留：",
+		keys:    "其中包括 ModelPlan 保存你所粘贴 API 密钥的文件（reader-keys-v1.json）。", kept: "将保留：",
+		keychain: "已签名的 Mac 应用保存在 macOS 钥匙串中的 API 密钥不会被删除，此命令也无法判断是否存在这样的密钥。" +
+			"要移除它们：重置后打开已签名的 ModelPlan 应用，进入“订阅”，分别打开 GLM 编程套餐（z.ai）和 OpenCode Go 的 API 密钥输入；如果提示钥匙串里有 ModelPlan 保存的密钥，选择“移除”。",
+		macNothing: "当前配置中没有可删除的 ModelPlan 文件。",
+		macDone:    "以上列出的 ModelPlan 文件已删除。这可能不是完整的重置：",
 		tools:      "其他工具的文件和登录，包括在其中设置的 ModelPlan 状态栏或钩子",
 		programs:   "ModelPlan 程序和插件本身",
 		loginItem:  "登录项和通知权限（请在“系统设置”中更改）",
@@ -61,7 +71,7 @@ var resetTexts = map[string]resetText{
 		howTo: "没有删除任何内容。要删除以上全部内容，请运行：modelplan reset --confirm",
 		done:  "重置完成。ModelPlan 将像首次运行一样启动。", failed: "重置未完成，请再运行一次。未能删除：",
 		kinds: map[cleanreset.Kind]string{
-			cleanreset.Settings: "设置：授权、连接、声明的套餐、插件选择", cleanreset.LocalData: "本机数据：用量记录、读数、保存的密钥、已下载的发布数据",
+			cleanreset.Settings: "设置：授权、连接、声明的套餐、插件选择", cleanreset.LocalData: "本机数据：用量记录、读数、粘贴密钥的文件、已下载的发布数据",
 			cleanreset.NodeSetting: "Codex 插件的 Node 设置", cleanreset.ClaudePlugin: "Claude Code 插件的提示记录", cleanreset.CodexPlugin: "Codex 插件的提示记录",
 			cleanreset.AppSettings: "Mac 应用：设置和通知记录", cleanreset.AppLogs: "Mac 应用：日志", cleanreset.AppCache: "Mac 应用：缓存", cleanreset.AppDefaults: "Mac 应用：窗口和菜单栏位置",
 		},
@@ -73,6 +83,9 @@ var (
 	resetAppRunning    = macAppRunning
 	resetClearDefaults = clearMacDefaults
 	resetInteractive   = func(stdin io.Reader) bool { return isTTY(stdin) }
+	// Only macOS has the app, and so its Keychain items (service ai.modelplan.reader-keys). The command
+	// does not look for them, so on macOS they may always be there and no reset is called complete.
+	resetKeychain = runtime.GOOS == "darwin"
 )
 
 // resetCmd names everything a reset removes, and removes it only after --confirm or the typed word.
@@ -103,7 +116,11 @@ func resetCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if len(plan.Items) == 0 {
 		if c.json {
-			return printJSON(stdout, resetReport(plan, "first_run", nil))
+			status := "first_run"
+			if resetKeychain {
+				status = "no_files"
+			}
+			return printJSON(stdout, resetReport(plan, status, nil))
 		}
 		return 0
 	}
@@ -145,12 +162,19 @@ func resetCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stderr, t.failed)
 		fmt.Fprintln(stderr, err)
+		if resetKeychain {
+			fmt.Fprintln(stderr, t.keychain)
+		}
 		return exitErr
 	}
-	if c.json {
-		return printJSON(stdout, resetReport(plan, "done", removed))
+	status, done := "done", t.done
+	if resetKeychain {
+		status, done = "files_removed", t.macDone+"\n"+t.keychain
 	}
-	fmt.Fprintln(stdout, t.done)
+	if c.json {
+		return printJSON(stdout, resetReport(plan, status, removed))
+	}
+	fmt.Fprintln(stdout, done)
 	return 0
 }
 
@@ -158,11 +182,16 @@ func resetReport(plan cleanreset.Plan, status string, removed []string) map[stri
 	if removed == nil {
 		removed = []string{}
 	}
-	return map[string]any{"schemaVersion": 1, "status": status, "items": plan.Items, "removed": removed}
+	return map[string]any{"schemaVersion": 1, "status": status, "items": plan.Items, "removed": removed, "keychainKeysMayRemain": resetKeychain}
 }
 
 func printResetPlan(w io.Writer, t resetText, plan cleanreset.Plan) {
 	if len(plan.Items) == 0 {
+		if resetKeychain {
+			fmt.Fprintln(w, t.macNothing)
+			fmt.Fprintln(w, t.keychain)
+			return
+		}
 		fmt.Fprintln(w, t.nothing)
 		return
 	}
@@ -184,6 +213,9 @@ func printResetPlan(w io.Writer, t resetText, plan cleanreset.Plan) {
 	}
 	if plan.OtherCache != "" {
 		fmt.Fprintln(w, "  - "+t.otherCache+plan.OtherCache)
+	}
+	if resetKeychain {
+		fmt.Fprintln(w, t.keychain)
 	}
 }
 

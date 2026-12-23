@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/profile"
@@ -96,9 +97,13 @@ func keptLock(dir, name string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// lockReaders keeps readers out while a reset removes. Without a settings folder there is no
-// permission to read under and no lock to share, and the reset does not create one.
-func lockReaders() (func(), error) {
+// lockClients keeps readers and every change of a permission out while a reset removes: a consent
+// transaction loads consent.json, then writes it whole, so one that overlapped a reset would bring the
+// erased permissions back. The order is the one a capture uses (consent.LocalWriteUnder): the reader
+// lock, then the consent lock. Both waits are bounded, and nothing is held after a failed one.
+// Without a settings folder there is no permission to erase and no lock to share, and the reset does
+// not create one.
+func lockClients() (func(), error) {
 	dir := filepath.Dir(consent.Path())
 	info, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
@@ -110,7 +115,22 @@ func lockReaders() (func(), error) {
 	if info.Mode()&fs.ModeSymlink != 0 {
 		return nil, fmt.Errorf("%s %w", dir, ErrLink)
 	}
-	return consent.ReaderLockWait()
+	unlockReaders, err := consent.ReaderLockWait()
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(2 * time.Second) // as long as a consent transaction waits
+	for {
+		unlockConsent, err := lockFile(consent.Path() + ".lock")
+		if err == nil {
+			return func() { unlockConsent(); unlockReaders() }, nil
+		}
+		if !errors.Is(err, consent.ErrBusy) || time.Now().After(deadline) {
+			unlockReaders()
+			return nil, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // goos is a test seam for the Mac app's places.
@@ -254,7 +274,8 @@ func (i *Item) inspect() (bool, error) {
 	return !i.shared && i.Kind != Settings || len(i.Contents) > 0, nil
 }
 
-// HasSavedKeys: the plan removes API keys the user pasted into ModelPlan.
+// HasSavedKeys: the plan removes the file of API keys the user pasted into ModelPlan. On macOS the
+// signed app may have moved the keys themselves to its Keychain items, which a reset leaves.
 func (p Plan) HasSavedKeys() bool {
 	return slices.ContainsFunc(p.Items, func(i Item) bool {
 		return i.Kind == LocalData && slices.Contains(i.Contents, "reader-keys-v1.json")
@@ -284,9 +305,9 @@ func (p Plan) Apply(clear clearDefaults) (removed []string, err error) {
 		}
 		removed = append(removed, item.Path)
 	}
-	// Every capture holds this lock while it commits a reading. It is held until the last removal, so
-	// a waiting reader is admitted only to the finished first-run profile.
-	unlock, err := lockReaders()
+	// Held until the last removal, so a waiting reader or permission change finds the finished
+	// first-run profile.
+	unlock, err := lockClients()
 	if err != nil {
 		return nil, err
 	}

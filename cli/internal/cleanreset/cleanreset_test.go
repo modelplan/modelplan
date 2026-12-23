@@ -263,6 +263,136 @@ func TestLockFilesKeepTheirIdentity(t *testing.T) {
 	}
 }
 
+// grantedState writes a real store that allows reading Claude's local logs.
+func grantedState(t *testing.T) string {
+	t.Helper()
+	if err := consent.Transaction(consent.Path(), func(s *consent.State) error {
+		return consent.Set(s, "claude", true, "claude", "native", time.Now())
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return consent.Path()
+}
+
+// A permission change that loaded the old state before the reset cannot write it back afterwards.
+func TestConsentChangeCannotOutliveTheReset(t *testing.T) {
+	home(t)
+	file := grantedState(t)
+	plan, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, release, changed, reset := make(chan struct{}), make(chan struct{}), make(chan error, 1), make(chan error, 1)
+	go func() {
+		changed <- consent.Transaction(file, func(s *consent.State) error {
+			if len(s.Tools) == 0 {
+				return errors.New("the transaction did not load the old permissions")
+			}
+			close(loaded)
+			<-release
+			return nil
+		}, nil)
+	}()
+	select {
+	case <-loaded:
+	case err := <-changed:
+		t.Fatal(err)
+	}
+	go func() { _, err := plan.Apply(nil); reset <- err }()
+	select {
+	case err := <-reset:
+		t.Errorf("the reset finished beside an open permission change: %v", err)
+		close(release)
+	case <-time.After(300 * time.Millisecond):
+		close(release)
+		if err := <-reset; err != nil {
+			t.Error(err)
+		}
+	}
+	if err := <-changed; err != nil {
+		t.Error(err)
+	}
+	if exists(file) {
+		t.Error("the old permissions came back after the reset")
+	}
+}
+
+// A permission change that never ends stops the reset before the first removal, and one asked for
+// during the reset starts from the first-run state.
+func TestConsentChangeAroundTheReset(t *testing.T) {
+	h := home(t)
+	old := goos
+	goos = "darwin"
+	defer func() { goos = old }()
+	file := grantedState(t)
+	put(t, h, "Library", "Preferences", "ai.modelplan.app.plist")
+	plan, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockFile(file + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, err := plan.Apply(nil)
+	if !errors.Is(err, consent.ErrBusy) || len(removed) != 0 || !exists(file) {
+		t.Errorf("beside a permission change: removed %v, %v", removed, err)
+	}
+	unlock()
+	if unlock, err := consent.ReaderLock(); err != nil {
+		t.Errorf("the refused reset kept the reader lock: %v", err)
+	} else {
+		unlock()
+	}
+
+	inherited := make(chan int, 1)
+	if _, err := plan.Apply(func(string) error { // called in the middle of the removal
+		if err := consent.Change(file, func(*consent.State) error { return nil }); err == nil {
+			t.Error("a permission changed during the reset")
+		}
+		go func() {
+			count := -1
+			_ = consent.Transaction(file, func(s *consent.State) error { count = len(s.Tools); return consent.ErrUnchanged }, nil)
+			inherited <- count
+		}()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := <-inherited; n != 0 {
+		t.Errorf("a permission change after the reset found %d old tools", n)
+	}
+}
+
+// A capture takes the reader lock, then the consent lock. The reset uses the same order, so it does
+// not hold what the capture needs next while it waits for the capture to end.
+func TestLockOrderIsTheCapturesOrder(t *testing.T) {
+	home(t)
+	file := grantedState(t)
+	plan, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := consent.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := consent.ReaderLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := make(chan error, 1)
+	go func() { _, err := plan.Apply(nil); reset <- err }()
+	time.Sleep(200 * time.Millisecond)
+	if err := consent.Publish(state.Fence(), func() error { return nil }); err != nil {
+		t.Errorf("the waiting reset blocks a capture that is saving: %v", err)
+	}
+	unlock()
+	if err := <-reset; err != nil || exists(file) {
+		t.Errorf("the reset after the capture: %v", err)
+	}
+}
+
 // What an earlier reset left (the lock files) is nothing to remove, but still keeps readers out
 // while data is removed. A link with a lock's name is not one.
 func TestOnlyLockFilesLeft(t *testing.T) {
