@@ -154,7 +154,7 @@ func claudeSessionHash(key []byte, profile, id string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func decodeClaudeSessionLine(a localusage.HistoryAccess, file *claudeSessionFile, session string, data []byte, now time.Time) {
+func decodeClaudeSessionLine(a localusage.HistoryAccess, file *claudeSessionFile, session string, data []byte, now time.Time, published map[string]bool) {
 	keyed := func(domain, id string) string {
 		if id == "" {
 			return ""
@@ -247,7 +247,7 @@ func decodeClaudeSessionLine(a localusage.HistoryAccess, file *claudeSessionFile
 			file.Invalid = true
 			return
 		}
-		node.Fields = parseClaudeSessionFields(data)
+		node.Fields = parseClaudeSessionFieldsPublished(data, func(model string) bool { return published[model] })
 		switch claudeFieldString(row.Message.Stop) {
 		case "end_turn", "tool_use", "max_tokens", "stop_sequence", "pause_turn", "refusal", "model_context_window_exceeded":
 			node.Complete = true
@@ -507,6 +507,10 @@ type claudeSessionSnapshotEntry struct {
 // keyed graph references, enum classification, timestamps and approved fields are
 // retained. A lost prefix or frontier bound cannot establish complete ancestry.
 func ClaudeSessionReducer(a localusage.HistoryAccess, now time.Time) localusage.ProjectionReducer {
+	return claudeSessionReducer(a, now, publication.CachedModelIDs("", toolid.Claude))
+}
+
+func claudeSessionReducer(a localusage.HistoryAccess, now time.Time, published map[string]bool) localusage.ProjectionReducer {
 	// Do not retain a caller-owned mutable key buffer across reducer calls.
 	a.Key = append([]byte(nil), a.Key...)
 	return func(ctx context.Context, state localusage.ProjectionState, batch localusage.ProjectionBatch) (localusage.ProjectionState, error) {
@@ -624,7 +628,7 @@ func ClaudeSessionReducer(a localusage.HistoryAccess, now time.Time) localusage.
 					continue
 				}
 				count := len(file.Nodes)
-				decodeClaudeSessionLine(a, &file, batch.SessionID, line, now)
+				decodeClaudeSessionLine(a, &file, batch.SessionID, line, now, published)
 				total += len(file.Nodes) - count
 				if len(file.Nodes) >= 2*claudeSessionFileNodes {
 					total -= trimClaudeSessionFile(&file)
@@ -710,7 +714,8 @@ func selectClaudeSessions(snapshot []byte, a localusage.HistoryAccess, caller st
 // supplies the consent-scoped root/access and suspends scheduling while asleep
 // or hidden. No network quota schedule or provider account reader is involved.
 func RefreshClaudeSessions(ctx context.Context, root, cache string, a localusage.HistoryAccess, now time.Time) localusage.ProjectionResult {
-	return localusage.RefreshProjection(ctx, "claude", root, cache, a, now, ClaudeSessionReducer(a, now))
+	published := publication.CachedModelIDs(cache, toolid.Claude)
+	return localusage.RefreshProjection(ctx, "claude", root, cache, a, now, claudeSessionReducer(a, now, published), published)
 }
 
 // ReadClaudeSessions reads only ModelPlan's cache, then selects the caller from

@@ -115,6 +115,7 @@ the second open (G3-42). `setDisplay` records the display it set and `fits` the 
 
 The card name must match the hovered tile. The hover observation supplies the card's saved tree, capture frame and checks.
 The collapse step requires a visible sliver and no expanded tile.
+Auto-Collapse is turned off again after every passed collapse, also when the reveal step failed.
 The reveal step compares the widget window with its earlier frame. The Deck must fit between the menu
 bar and the Dock in the display-size steps. The synthetic seed includes a subscription at 0% for the exhausted tile
 and its hover card. Each step may name its owner ledger requirement.

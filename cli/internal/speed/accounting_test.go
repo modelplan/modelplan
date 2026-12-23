@@ -159,7 +159,7 @@ func TestAccountingReferenceLocalLogs(t *testing.T) {
 			}
 		}
 		if len(records) > 0 {
-			l.Files[fileKey(path)] = usageFile{Source: source, Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started}
+			l.Files[fileKey(path)] = usageFile{Source: source, Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Ownership: ownershipRead}
 		}
 		return nil
 	})

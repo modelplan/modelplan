@@ -321,7 +321,7 @@ test("historical attempts do not prevent an exempt hosted leg from passing curre
 test("hosted repo checks run the hosted retry test file", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/repo-checks.yml", import.meta.url), "utf8");
   assert.match(workflow, /runs-on: ubuntu-latest/);
-  assert.match(workflow, /name: "source-policy: hosted retry tests"\n\s+if: \$\{\{ !cancelled\(\) \}\}\n\s+run: node --test scripts\/tests\/hosted-retry\.test\.mjs/);
+  assert.match(workflow, /name: "source-policy: hosted retry tests"\n\s+if: \$\{\{ !cancelled\(\) && steps\.proof\.outputs\.reuse != 'true' \}\}\n\s+run: node --test scripts\/tests\/hosted-retry\.test\.mjs/);
 });
 
 test("main train recognizes a real hosted acquisition miss even when no Mac leg started", async () => {
@@ -420,7 +420,7 @@ test("a second train acquisition miss is final, and a successful retry is publis
 
 test("#2454: shared Mac receives a third acquisition attempt, then stops", async () => {
   const { retryTrainAcquisition } = await import("../merge-gates/hosted-retry.mjs");
-  for (const name of ["hosted-mac-checks", "hosted-mac-evidence", "hosted-mac-checks-v2", "hosted-mac-evidence-v2"]) {
+  for (const name of ["hosted-mac-checks", "hosted-mac-evidence", "hosted-mac-checks-v2", "hosted-mac-evidence-v2", "hosted-mac-evidence-v3"]) {
     const first = trainMiss({ name });
     const second = { ...first, id: 8102, run_attempt: 2, conclusion: "failure" };
     const w = trainRetryFixture([second], { attempt: 2, prior: [first] });

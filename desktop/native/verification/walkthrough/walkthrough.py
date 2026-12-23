@@ -23,7 +23,7 @@ import time
 import zlib
 
 import dogfood_seed
-from silhouette_gaps import check_window
+from silhouette_gaps import check_window, plate_luma
 
 APP_EXECUTABLE = "ModelPlan"
 # D57: a ref from before the rename packages "ModelPlan Community.app" with this executable; the walkthrough
@@ -516,10 +516,13 @@ class Walkthrough:
     def hover_tile(self, tile):
         self.op_park(None)
         self.op_awaitAbsent({"target": CARD_NAME, "timeout": 5})
-        self.host.helper("move", *centre(tile["frame"]), 0.5)
+        # Parking can change the layout while the previous card closes. Keep the identity
+        # chosen by the step, but hover its current frame and fail if that tile went away.
+        frame = self.need("ax:" + tile["id"])["frame"]
+        self.host.helper("move", *centre(frame), 0.5)
         tree, card = self.await_observation(CARD_NAME, 5, complete=True)
         self.expected_card = tile["label"]
-        return tree, card
+        return tree, card, frame
 
     def op_hoverTile(self, action):
         """Use the reported tile frame, the same pointer route as a real hover."""
@@ -531,7 +534,7 @@ class Walkthrough:
             tile = tiles[action["index"]]
         else:
             raise WalkthroughError("tile not on screen: %s" % action["index"])
-        self.hover_tree, _ = self.hover_tile(tile)
+        self.hover_tree, _, _ = self.hover_tile(tile)
 
     def op_dragStrip(self, action):
         """Use the center of the TE title drag region in CockpitShellLayout (580 × 528)."""
@@ -658,6 +661,14 @@ class Walkthrough:
         verb = "rightclick" if action.get("button") == "right" else "click"
         self.host.helper(verb, frame[0] + frame[2] * action["at"][0], frame[1] + frame[3] * action["at"][1])
 
+    def op_chooseDeckRange(self, action):
+        slider = {"within": DECK_WINDOW, "match": "ax:range-lever"}
+        if resolve(self.full_tree(), slider) is None:
+            self.op_click({"target": action["target"]})
+            return
+        # The native lever maps a click in each third of its track to that detent.
+        self.op_clickIn({"target": slider, "at": [(action["index"] + 0.5) / 3, 0.5]})
+
     def op_chooseWidgetSize(self, action):
         """Select the exposed submenu item without crossing another item on the way there."""
         menu, item = action["menu"], action["item"]
@@ -708,9 +719,9 @@ class Walkthrough:
         cards = []
         self.measures["tileCards"] = cards
         for tile in tiles:
-            _, name = self.hover_tile(tile)
+            _, name, frame = self.hover_tile(tile)
             card = name.get("value")
-            cards.append({"tile": tile["label"], "frame": tile["frame"], "card": card})
+            cards.append({"tile": tile["label"], "frame": frame, "card": card})
             if card != tile["label"]:
                 raise WalkthroughError("card at tile %r shows %r" % (tile["label"], card))
         self.op_park(None)
@@ -805,7 +816,10 @@ class Walkthrough:
             shot = (record.get("window") or {}).get("file")
             if not shot:
                 raise WalkthroughError("no window capture for finish check")
-            luma = self.host.helper("stats", shot_dir / shot)["plateLuma"]
+            try:
+                luma = plate_luma(shot_dir / shot)
+            except ValueError as error:
+                raise WalkthroughError(str(error)) from error
             record.setdefault("measures", {})["plateLuma"] = luma
             if (self.finish == "silver" and luma < 150) or (self.finish == "black" and luma > 100):
                 raise WalkthroughError("captured plate does not look %s (luma %.1f)" % (self.finish, luma))

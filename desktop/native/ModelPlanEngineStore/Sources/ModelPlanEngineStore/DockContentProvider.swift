@@ -31,7 +31,9 @@ public struct DockContentSnapshot: Sendable {
     /// b8-owner-63 (Pulse UsageStore: a refusal or a slow pass falls back to the last good reading, marked stale; a ring
     /// is never blanked): the engine connection dropped or its child is being restarted (a busy Mac can stall it), but
     /// consent did not change. The widget keeps the readings it shows until the engine is back under the same consent
-    /// floor, or the host's hold limit ends the hold. A consent, epoch or stop clear is never held.
+    /// floor, or the host's hold limit ends the hold. A consent, epoch or stop clear is never held. The replacement
+    /// child's first floor arrives as `generationAdvanced` even when unchanged (its launch closed the delivery gate), so
+    /// that one clear keeps the hold; an advanced floor (a revoke or Forget while the engine was away) ends it at once.
     public private(set) var holdsLastReading = false
     private var heldFloor: EngineConsentFloor?
     static func holdsAcross(_ reason: EngineInvalidationReason) -> Bool { reason == .connectionLost || reason == .protocolFault }
@@ -45,7 +47,9 @@ public struct DockContentSnapshot: Sendable {
         #if MODELPLAN_U6_DRIVE
         verificationWillClear?(invalidation)
         #endif
-        if Self.holdsAcross(invalidation.reason), dockContent.status == .ready || holdsLastReading,
+        let sameFloorRelaunch = holdsLastReading && invalidation.reason == .generationAdvanced
+            && invalidation.nextFloor == heldFloor
+        if sameFloorRelaunch || Self.holdsAcross(invalidation.reason), dockContent.status == .ready || holdsLastReading,
            let floor = heldFloor ?? invalidation.previous?.floor {
             holdsLastReading = true; heldFloor = floor
             dockContent = .init(status: .loading, dockRows: [], menuRows: [], settingsRows: [], summary: nil)

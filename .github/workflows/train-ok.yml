@@ -16,6 +16,8 @@
 # and open a pull request, so the revert gets the normal review and checks). Rollback: unset TRAIN_REVERT; the incident
 # and the build hold stay, and the fixer acts on the attribution.
 name: train-ok
+# scripts/train/owner-evidence.mjs reads the reserved release candidate from this title.
+run-name: ${{ inputs.candidate_sha && format('train-ok candidate {0}', inputs.candidate_sha) || 'train-ok' }}
 on:
   workflow_run:
     workflows:
@@ -58,6 +60,7 @@ jobs:
         id: retry
         env:
           TRAIN_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/train/requeue.mjs
   # A retry API failure still permits a fresh evaluation; success and green require a final exact-attempt read.
@@ -98,6 +101,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GREEN_TOKEN: ${{ steps.gates_app.outputs.token }}
           TRAIN_EVIDENCE: ${{ runner.temp }}/train-evidence.json
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
         run: node scripts/train/train.mjs publish
       - name: Keep the evidence
         if: ${{ always() }}
@@ -136,6 +140,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TRAIN_RED_INCIDENT: ${{ vars.TRAIN_RED_INCIDENT }}
           TRAIN_REVERT: ${{ vars.TRAIN_REVERT }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
         run: node scripts/train/red.mjs
   revert:
     needs: red

@@ -304,17 +304,69 @@ class DogfoodSeed(unittest.TestCase):
                           {"opened": {"within": "window:ModelPlan", "match": "title^:项目"}}])
         self.assertEqual(chosen["j-page-subscription"]["checks"][-1],
                          {"opened": {"within": "window:ModelPlan", "match": "title^:7天 · 每天"}})
-        self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"], "label^:提醒")
+        self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"],
+                         {"within": w.DECK_WINDOW, "match": ["ax:key-alert", "label:提醒", "label^:提醒 · "]})
         self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "settings-window"})
-        self.assertEqual(chosen["settings-window"]["actions"][2]["target"],
+        self.assertEqual(chosen["settings-window"]["actions"][3]["target"],
                          {"within": "settings-window", "match": ["ax:settings.search", "ax:settings.subscriptions.manage"]})
-        self.assertEqual(chosen["deck-range-30d"]["checks"][0], {"on": {"within": w.DECK_WINDOW, "match": "label:30天"}})
+        self.assertEqual(chosen["deck-range-30d"]["checks"][0], {"anyOf": [
+            {"valueIs": {"target": {"within": w.DECK_WINDOW, "match": "ax:range-lever"}, "value": "30天"}},
+            {"on": {"within": w.DECK_WINDOW, "match": "label:30天"}},
+        ]})
         self.assertIn({"opened": {"within": "ax:te.glance", "match": "label^:提醒"}}, chosen["glance-open"]["checks"])
         self.assertEqual(chosen["subscriptions-window"]["actions"][-2]["target"],
                          {"within": "subscriptions-window", "match": "label:接入…"})
-        self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:Enter 开始")
+        self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:第 1 步，共 5 步")
         self.assertEqual(chosen["tour-done"]["actions"][0]["target"], "label:Enter 完成")
         self.assertIn("重放引导", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
+
+    def test_2578_walk_enters_and_finishes_the_current_five_step_tour(self):
+        # The product starts directly at Step 1 (#1912, #1975). Model the live AX
+        # progress image and buttons, including a single Finish on step 5.
+        frame = [250, 100, 580, 528]
+        for language, progress, next_label, skip_label, finish_label, quota in (
+            ("en", "Step {} of 5", "→ Next", "Esc Skip", "Enter Finish", "Quota"),
+            ("zh-Hans", "第 {} 步，共 5 步", "→ 下一步", "Esc 跳过", "Enter 完成", "额度"),
+        ):
+            with self.subTest(language=language), tempfile.TemporaryDirectory() as out:
+                class TourHost(FakeHost):
+                    def __init__(self):
+                        super().__init__()
+                        self.page = 1
+                        self.visited = [1]
+                        self.windows = [{"id": 7, "onScreen": True, "bounds": frame}]
+                        self.render()
+
+                    def render(self):
+                        if self.page <= 5:
+                            children = [
+                                {"role": "AXImage", "label": progress.format(self.page), "frame": [300, 300, 100, 20]},
+                                {"role": "AXButton", "label": finish_label if self.page == 5 else next_label,
+                                 "frame": [300, 340, 100, 30]},
+                            ]
+                            if self.page < 5:
+                                children.append({"role": "AXButton", "label": skip_label,
+                                                 "frame": [420, 340, 100, 30]})
+                        else:
+                            children = [{"role": "AXButton", "label": quota, "frame": [300, 540, 100, 30]}]
+                        self.tree = {"windows": [{"role": "AXWindow", "title": "ModelPlan",
+                                                  "frame": frame, "children": children}]}
+
+                    def helper(self, *args):
+                        if args[0] == "click" and args[1:] == (350, 355):
+                            self.page += 1
+                            self.visited.append(self.page)
+                            self.render()
+                        return super().helper(*args)
+
+                host = TourHost()
+                journey = [step for step in d.select_steps(self.STEPS, self.SEED, language)
+                           if step["id"] == "cockpit-open" or step["id"].startswith("tour-")
+                           and step["id"] != "tour-invite-skipped"]
+                records = walker(host, Path(out), journey).walk_steps()
+                self.assertEqual([(r["step"], r["status"]) for r in records],
+                                 [(step["id"], "pass") for step in journey], records)
+                self.assertEqual(host.visited, [1, 2, 3, 4, 5, 6])
 
     def test_zh_quit_title_is_the_apps_menu_item(self):
         """ghglm-1298-1: the zh-Hans status menu says 退出 ModelPlan (EngineRowsText.quit)."""
@@ -370,6 +422,34 @@ class DogfoodSeed(unittest.TestCase):
         self.assertEqual(collapsed["shot"]["window"], "window-of:ax:dock.sliver",
                          "the collapsed sliver is found by its identifier, not by wording that can be renamed")
         self.assertIn({"sameFrame": w.WIDGET_WINDOW}, steps["widget-reveal"]["checks"])
+
+    def test_auto_collapse_is_turned_off_after_a_failed_reveal_left_the_sliver(self):
+        """Walk 51156662030: widget-reveal failed on an empty widget, the turn-off step was not run, and the widget
+        stayed a sliver for the rest of the leg."""
+        frame = [0, 516, 56, 90]
+        sliver = {"windows": [{"role": "AXWindow", "frame": [0, 516, 4, 90], "children": [
+            {"id": "dock.sliver", "frame": [0, 516, 4, 90]}]}]}
+        shown = {"windows": [{"role": "AXWindow", "frame": frame, "children": [
+            {"id": "dock.ignition", "frame": [3, 519, 50, 20]}, {"id": "dock.empty", "frame": [0, 542, 56, 56]},
+            {"id": "dock.menu.autoCollapse", "frame": [60, 530, 120, 20]}]}]}
+
+        class Host(FakeHost):
+            def helper(self, *arguments):
+                result = super().helper(*arguments)
+                if arguments[0] == "move" and self.tree == sliver and arguments[1] < 4:
+                    self.tree = shown
+                return result
+
+        steps = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "en")}
+        earlier = [{"id": "widget-collapse", "title": "t", "expected": "e"},
+                   {"id": "widget-reveal", "title": "t", "expected": "e",
+                    "actions": [{"op": "assertAbsent", "target": "ax:dock.sliver"}]}]
+        with tempfile.TemporaryDirectory() as out:
+            host = Host(sliver, windows=[{"id": 7, "onScreen": True, "bounds": frame}])
+            records = walker(host, Path(out), earlier + [steps["widget-collapse-off"]]).walk_steps()
+        self.assertEqual([r["status"] for r in records[:2]], ["pass", "fail"], records)
+        self.assertEqual([c[2:4] for c in host.calls if c[0] == "press"], [("id", "dock.menu.autoCollapse")], records[2])
+        self.assertEqual(records[2]["reason"], "not on screen: ax^:dock.subscription.")  # still judged, not excused
 
     def test_refreshed_live_sessions_end_by_the_refresh_once_each(self):
         """macrevc-1298-3, with a controlled clock: seed, let the original samples expire, refresh, and read the rollouts
@@ -949,14 +1029,14 @@ class Steps(unittest.TestCase):
         web["hasSelection"] = False
         walk.check({"noSelection": "window:ModelPlan"}, self.out, {})
 
-    def window_png(self, hairline_row=None, height=60, width=100):
+    def window_png(self, hairline_row=None, height=60, width=100, colour=b"\x20\x22\x24\xff"):
         """A window capture: opaque with a clear 6 px margin, optionally one fully clear row (the owner's hairline)."""
         import struct
         import zlib
         rows = b""
         for y in range(height):
             clear = hairline_row == y
-            rows += b"\x00" + b"".join(b"\x00\x00\x00\x00" if clear or x < 6 or x >= width - 6 else b"\x20\x22\x24\xff" for x in range(width))
+            rows += b"\x00" + b"".join(b"\x00\x00\x00\x00" if clear or x < 6 or x >= width - 6 else colour for x in range(width))
         def chunk(kind, body):
             return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
         return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
@@ -984,6 +1064,21 @@ class Steps(unittest.TestCase):
         host = FakeHost({"windows": [{"frame": [0, 0, 9, 9], "children": []}]})
         step = {"id": "s", "title": "t", "expected": "e", "checks": [{"noGaps": "window"}]}
         self.assertEqual(walker(host, self.out, [step]).walk_steps()[0]["status"], "fail")
+
+    def test_finish_samples_the_plate_inside_the_transparent_window_margin(self):
+        host = FakeHost(stats={"plateLuma": 0})
+        walk = walker(host, self.out, [])
+        shot = self.out / "deck.window.png"
+        for finish, shade, wrong_finish in (("silver", 190, "black"), ("black", 40, "silver")):
+            with self.subTest(finish=finish):
+                shot.write_bytes(self.window_png(colour=bytes((shade, shade, shade, 255))))
+                record = {"window": {"file": shot.name}}
+                walk.finish = finish
+                walk.check({"finish": True}, self.out, record)
+                self.assertEqual(record["measures"]["plateLuma"], shade)
+                walk.finish = wrong_finish
+                with self.assertRaisesRegex(w.WalkthroughError, "captured plate does not look"):
+                    walk.check({"finish": True}, self.out, record)
 
     def test_press_passes_the_scope_to_the_helper(self):
         host = FakeHost()
@@ -1168,6 +1263,106 @@ class NewChecks(unittest.TestCase):
         self.assertNotIn("click", [call[0] for call in host.calls])
         step["actions"][0]["index"] = 1
         self.assertEqual(self.one(HoverHost({"windows": [widget()]}), step)["status"], "fail")
+
+    def test_tile_hover_tracks_the_same_id_after_parking(self):
+        class MovingTile(FakeHost):
+            def helper(self, *args):
+                if args[0] == "move" and args[1:3] == (420, 496):
+                    moved = widget(y=220)
+                    if removed:
+                        del moved["children"][1]
+                    self.tree = {"windows": [moved]}
+                elif args[0] == "move" and args[1:3] == (28, 274):
+                    self.tree["windows"][0]["children"].append(
+                        {"id": "dock.card.text.name", "value": "A", "frame": [100, 10, 80, 20]})
+                return super().helper(*args)
+
+        step = {"actions": [{"op": "hoverTile", "index": 0}], "checks": [{"cardNamed": True}]}
+        for removed in (False, True):
+            with self.subTest(removed=removed):
+                host = MovingTile({"windows": [widget()]})
+                result = self.one(host, step)
+                if removed:
+                    self.assertEqual(result["status"], "fail")
+                    self.assertIn("target not on screen: ax:dock.subscription.a", result["reason"])
+                    self.assertFalse([call for call in host.calls if call[0] == "move" and len(call) == 4])
+                else:
+                    self.assertEqual(result["status"], "pass", result["reason"])
+                    self.assertIn(("move", 28, 274, 0.5), host.calls)
+                self.assertNotIn(("move", 28, 154, 0.5), host.calls)
+
+    def test_native_range_uses_the_requested_third_and_checks_the_slider_value(self):
+        class SliderHost(FakeHost):
+            def helper(self, *args):
+                if args[0] == "click":
+                    self.tree["windows"][0]["children"][0]["value"] = values[int((args[1] - 60) // 80)]
+                return super().helper(*args)
+
+        for language, values in (("en", ("Today", "7d", "30d")), ("zh-Hans", ("今天", "7天", "30天"))):
+            steps = {s["id"]: s for s in d.select_steps(DogfoodSeed.STEPS, DogfoodSeed.SEED, language)}
+            for index, suffix in enumerate(("today", "7d", "30d")):
+                with self.subTest(language=language, suffix=suffix):
+                    step = steps["deck-range-" + suffix]
+                    slider = {"id": "range-lever", "role": "AXSlider", "label": "Time range", "value": values[1],
+                              "frame": [60, 20, 240, 24]}
+                    window = {"role": "AXWindow", "title": "ModelPlan", "frame": [0, 0, 580, 528], "children": [slider]}
+                    host = SliderHost({"windows": [window]})
+                    walk = walker(host, self.out, [])
+                    action = step["actions"][0]
+                    getattr(walk, "op_" + action["op"])(action)
+                    self.assertIn(("click", 100 + 80 * index, 32), host.calls)
+                    walk.check(step["checks"][0], self.out, {})
+                    slider["value"] = values[(index + 1) % len(values)]
+                    with self.assertRaises(w.WalkthroughError):
+                        walk.check(step["checks"][0], self.out, {})
+                    if suffix == "7d":
+                        self.assertEqual(steps["j-page-subscription"]["actions"][0], action)
+
+    def test_native_subscription_knob_and_alerts_use_the_recorded_controls(self):
+        steps = {s["id"]: s for s in DogfoodSeed.STEPS}
+        window = {"role": "AXWindow", "title": "ModelPlan", "frame": [0, 0, 580, 528], "children": [
+            {"role": "AXHeading", "title": "Alerts 1 unread Press Alerts again to close", "value": "2", "frame": [90, 280, 200, 20]},
+            {"id": "key-sub-1", "label": "1 openai", "value": "1", "frame": [10, 80, 60, 40]},
+            {"id": "key-alert", "label": "Alerts", "value": "1", "frame": [10, 340, 60, 40]},
+            {"id": "knob", "label": "Tier knob", "value": "Current M", "frame": [460, 420, 100, 100]},
+            {"role": "AXStaticText", "value": "1 unread", "frame": [90, 300, 80, 20]},
+        ]}
+        host = FakeHost({"windows": [window]})
+        walk = walker(host, self.out, [])
+        for step_id, index, expected in (
+            ("j-tab-second", 0, ("click", 40, 100)),
+            ("deck-knob", 2, ("move", 510, 470, 0.5)),
+            ("j-alert-open", 0, ("click", 40, 360)),
+        ):
+            with self.subTest(step=step_id):
+                action = steps[step_id]["actions"][index]
+                getattr(walk, "op_" + action["op"])(action)
+                self.assertIn(expected, host.calls)
+        for step_id, count in (("j-tab-second", 1), ("j-alert-open", 2)):
+            for check in steps[step_id]["checks"][:count]:
+                walk.check(check, self.out, {})
+        # The heading's title alone is not the panel's unread text.
+        window["children"].pop()
+        with self.assertRaises(w.WalkthroughError):
+            walk.check(steps["j-alert-open"]["checks"][1], self.out, {})
+
+    def test_settings_dismisses_alerts_before_sending_the_shortcut(self):
+        class AlertHost(FakeHost):
+            def helper(self, *args):
+                if args == ("click", 40, 360):
+                    alert["value"] = "0"
+                if args == ("key", "cmd-comma") and alert["value"] == "1":
+                    raise w.WalkthroughError("Alerts still owns the Deck input")
+                return super().helper(*args)
+
+        alert = {"id": "key-alert", "label": "Alerts", "value": "1", "frame": [10, 340, 60, 40]}
+        window = {"role": "AXWindow", "title": "ModelPlan", "frame": [0, 0, 580, 528], "children": [alert]}
+        host = AlertHost({"windows": [window]})
+        walk = walker(host, self.out, [])
+        step = next(s for s in DogfoodSeed.STEPS if s["id"] == "settings-window")
+        for action in step["actions"][:2]:
+            getattr(walk, "op_" + action["op"])(action)
+        self.assertLess(host.calls.index(("click", 40, 360)), host.calls.index(("key", "cmd-comma")))
 
     def test_tile_card_map_uses_the_card_from_the_hover_observation(self):
         class HoverHost(FakeHost):
