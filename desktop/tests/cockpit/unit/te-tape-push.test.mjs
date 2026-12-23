@@ -2,9 +2,13 @@
 // D875: the state table of "rest at the end, push once more" (te-round-1215/proposal-zh.md section 1), with an injected clock.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { HOUR } from '../../../cockpit/.tmp/compiled/src/skins/te/tape.js';
-import { backToNow, canPush, choose, drag, follow, grab, leverPosition, release, rest, shownSpan, step }
-  from '../../../cockpit/.tmp/compiled/src/skins/te/tape-push.js';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+
+// The compiled page code imports the plain-JS modules that tsc does not emit; link them before loading it.
+linkCompiledStudy();
+const { HOUR } = await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
+const { backToNow, canPush, choose, drag, follow, grab, leverPosition, release, rest, shownSpan, step } =
+  await import('../../../cockpit/.tmp/compiled/src/skins/te/tape-push.js');
 
 const W = 338, start = (range = 'today') => ({ range, tapeOffset: 0, tapeHome: null, tapeDrag: null });
 /** A hand: move(points, ms later), in events of at most `grain` points. */

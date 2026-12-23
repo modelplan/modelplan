@@ -26,9 +26,9 @@ export function recordConflicts(cwd, parentRef) {
     inherited = conflicts.filter(path => stackPaths.has(path) && !ownPaths.has(path));
   }
   const wirePaths = conflicts.filter(path => generated.test(path) && !path.endsWith("/rows-subscribe-busy.json"));
-  const category = inherited.length === conflicts.length ? "inherited stack overlap"
-    : wirePaths.length === conflicts.length ? "generated-only"
-    : wirePaths.length ? "source-plus-generated" : null;
+  const category = !wirePaths.length ? null
+    : inherited.length === conflicts.length ? "inherited stack overlap"
+    : wirePaths.length === conflicts.length ? "generated-only" : "source-plus-generated";
   const record = { at: new Date().toISOString(), head, main, mergeHead, stack, category, conflicts, inherited };
   const common = git(cwd, ["rev-parse", "--git-common-dir"]).trim();
   appendFileSync(resolve(cwd, common, "wire-conflicts.jsonl"), JSON.stringify(record) + "\n");

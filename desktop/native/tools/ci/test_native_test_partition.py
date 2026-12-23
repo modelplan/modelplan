@@ -234,6 +234,78 @@ class CheckTests(unittest.TestCase):
         self.assertIn("Tests/Helpers.swift:2: cannot place", errors[0])
         self.assertIn('allowedSkips["Class/testMethod"]', errors[0])
 
+    def test_skip_called_through_a_fixture_instance_needs_an_entry(self):
+        """#2277: a registered test reaching the same skip directly must not hide the instance caller."""
+        registered = {"Fast/testDirect": {"leg": "headless", "reason": "synthetic"}}
+        for call in ("let fixture = Fixture(); try fixture.load()", "try self.fixture.load()", "try Fixture().load()",
+                     "try fixture?.load()", "try fixtures[0].load()", "try Fixture.shared.load()",
+                     "try fixture.prepare()"):
+            with self.subTest(call=call):
+                errors = self.run_check(f"""
+                final class Fast: XCTestCase {{
+                    func testDirect() throws {{ try Fixture.load() }}
+                    func testInstance() throws {{ {call} }}
+                }}
+                """, allowed=registered, helper="""
+                struct Fixture {
+                    func prepare() throws { try self.load() }
+                    func load() throws { throw XCTSkip("fixture unavailable") }
+                }
+                """)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("cannot resolve the skip helper for Mod.Fast/testInstance (Tests/Helpers.swift:4)", errors[0])
+                self.assertIn('allowedSkips["Fast/testInstance"] with leg "headless"', errors[0])
+
+    def test_a_guessed_instance_receiver_does_not_place_a_skip(self):
+        source = """
+        final class Fast: XCTestCase {
+            func testInstance() throws { try fixture.load() }
+        }
+        struct Fixture { func load() throws { throw XCTSkip("fixture unavailable") } }
+        """
+        errors = self.run_check(source)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("cannot resolve the skip helper for Mod.Fast/testInstance", errors[0])
+        self.assertIn("cannot place this XCTest skip", errors[1])
+        # The entry answers the test's diagnosis; the skip itself stays unplaced, as it did before #2277.
+        errors = self.run_check(source, allowed={"Fast/testInstance": {"leg": "headless", "reason": "synthetic"}})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("cannot place this XCTest skip", errors[0])
+
+    def test_an_instance_call_to_a_non_skipping_member_needs_no_entry(self):
+        self.assertEqual(self.run_check("""
+        final class Fast: XCTestCase {
+            func testDirect() throws { try Fixture.load() }
+            func testInstance() { fixture.describe(); self.fixture.describe() }
+        }
+        struct Fixture {
+            func describe() {}
+            func load() throws { throw XCTSkip("fixture unavailable") }
+        }
+        """, allowed={"Fast/testDirect": {"leg": "headless", "reason": "synthetic"}}), [])
+
+    def test_a_guessed_receiver_only_reaches_members_that_swift_could_call(self):
+        """A type name is not a fixture instance, and a private member is not callable from another file."""
+        registered = {"Window/testDirect": {"leg": "gui", "reason": "synthetic"}}
+        source = """
+        final class Fast: XCTestCase {
+            func testProductionCalls() { Entry.make(); Workspace.shared.open(url); window.open(url) }
+        }
+        """
+        helper = """
+        final class Window: XCTestCase {
+            func testDirect() throws { try make(); try open() }
+            private func make() throws { throw XCTSkip("needs a display") }
+            fileprivate func open() throws { throw XCTSkip("needs a display") }
+        }
+        """
+        self.assertEqual(self.run_check(source, helper=helper, allowed=registered), [])
+        errors = self.run_check(helper + """
+        final class Fast: XCTestCase { func testInstance() throws { try window.make() } }
+        """, allowed=registered)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("cannot resolve the skip helper for Mod.Fast/testInstance", errors[0])
+
     def test_overloaded_skip_helper_diagnoses_ambiguity(self):
         errors = self.run_check("""
         final class Fast: XCTestCase {
