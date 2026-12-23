@@ -63,13 +63,15 @@ test('a model its subscription no longer offers is neither drawn nor an answer',
   assert.equal(comparison.answers.cheapestStronger, null);
 });
 
-test('the verdict and its answers read in both languages, and a missing answer says so', () => {
-  for (const [locale, verdict, none] of [['en', 'Stronger ones all cost more', 'None faster'], ['zh-CN', '更强的都更贵', '没有更快的']]) {
+test('the verdict, its base and the table read in both languages; a row with nobody to name takes the nearest', () => {
+  for (const [locale, verdict, plate, nearest] of [['en', 'Stronger ones all cost more', 'vs Alpha', 'nearest'], ['zh-CN', '更强的都更贵', '比 Alpha', '最接近']]) {
     const models = keys();
-    const lower = entryLower(models, models[0], false, {}, locale, '');
+    const lower = entryLower(models, models[0], false, {}, locale);
     assert.match(lower, new RegExp('data-verdict="stronger-cost-more">' + verdict));
-    assert.ok(lower.includes(none));
+    assert.match(lower, new RegExp('data-role="te-base">' + plate));
     assert.equal((lower.match(/data-role="te-answer"/g) ?? []).length, 3);
+    assert.match(lower, new RegExp('<em data-role="te-answer-why">' + nearest));
+    assert.doesNotMatch(lower, /价钱/);
   }
 });
 
@@ -77,7 +79,7 @@ test('a provisional ability gets no verdict about other models and no answer', (
   for (const [locale, words] of [['en', 'Provisional ability · not compared'], ['zh-CN', '能力分暂定 · 不做比较']]) {
     const models = keys();
     models[0].model.efforts[0].provisional = true;
-    const lower = entryLower(models, models[0], false, {}, locale, '');
+    const lower = entryLower(models, models[0], false, {}, locale);
     assert.ok(lower.includes(words));
     assert.doesNotMatch(lower, /data-verdict|te-answer/);
   }
@@ -85,7 +87,7 @@ test('a provisional ability gets no verdict about other models and no answer', (
 
 test('without a published time there is no fastest column', () => {
   const models = keys().map(entry => ({ ...entry, model: { ...entry.model, efforts: entry.model.efforts.map(e => ({ ...e, time: null })) } }));
-  const lower = entryLower(models, models[0], false, {}, 'en', '');
+  const lower = entryLower(models, models[0], false, {}, 'en');
   assert.match(lower, /data-columns="2"/);
   assert.doesNotMatch(lower, /Fastest/);
 });
@@ -93,7 +95,7 @@ test('without a published time there is no fastest column', () => {
 test('a lit model with no published score leaves the lower area to the page', () => {
   const models = keys();
   models[0].model.efforts[0].ability = null;
-  assert.equal(entryLower(models, models[0], false, {}, 'en', ''), undefined);
+  assert.equal(entryLower(models, models[0], false, {}, 'en'), undefined);
 });
 
 test('#2887: a knob action asked without a pressed control means the button, not the level on the chart', () => {

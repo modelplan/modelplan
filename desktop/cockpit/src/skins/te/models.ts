@@ -77,10 +77,10 @@ function modelPoints(key: ModelKey): Point[] {
 export function comparisonPoints(models: ModelKey[], chosen?: ModelKey, showAll = false, facts?: ModelFacts) {
   const { mode, base, points } = comparisonOf(models, chosen?.model.id, showAll, facts);
   const keys = new Map(models.filter(key => !key.chartExcluded).map(key => [key.model.id, key]));
-  const entries = points.map(({ modelId, effort, label, ability, cost, time, provisional, used, named }) => {
+  const entries = points.map(({ modelId, effort, label, ability, cost, time, provisional, used, named, answer }) => {
     const key = keys.get(modelId)!;
     const point: Point = { effort, label, ability, cost, speed: time === null ? null : 1 / time, provisional };
-    return { key, point, used, named, lit: key === chosen && effort === base?.effort };
+    return { key, point, used, named, answer, lit: key === chosen && effort === base?.effort };
   });
   return { mode, used: entries.filter(entry => entry.used), rings: entries.filter(entry => !entry.used),
     named: new Set(entries.filter(entry => entry.named).map(entry => entry.key)),
@@ -183,7 +183,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   // A model with only provisional points is not one of them.
   const others = comparison.used.filter(({ key }) => entry || key !== chosen).map(({ point }) => point).filter(comparableAcrossModels);
   const own = entry ? [] : (focused?.points ?? []).filter(comparableAcrossModels);
-  if (!wireframe && others.length + Number(own.length > 0) > 1) {
+  // On entry there is no best-value line: the lit model's cross and the corner words say which way is better.
+  if (!wireframe && !entry && others.length + Number(own.length > 0) > 1) {
     let best = -Infinity;
     const boundary = [...others, ...own]
       .sort((a, b) => a.cost - b.cost || b.ability - a.ability).filter(point => {
@@ -222,6 +223,19 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const crossLines: Segment[] = crossPoint ? [[[30, at(crossPoint)[1]], [400, at(crossPoint)[1]]],
     [[at(crossPoint)[0], 18], [at(crossPoint)[0], 160]]] : [];
   if (entry) segments.push(...crossLines);
+  // Ruling 1216c 3: a forced name may cross a line but never text. The boxes of text (axis words, ticks, placed labels) are kept apart from point circles and rockets.
+  const textBoxes = new Set<Bounds>(axisWords);
+  // The corner words stand beside the ability axis when they end before the cross.
+  let corner = '';
+  if (entry && crossPoint) {
+    const from = 36 + labelMetrics(words.ability, false).width + 14, end = from + labelMetrics(words.uphill, false).width;
+    if (end < at(crossPoint)[0] - 4) {
+      corner = label(from, 14, words.uphill, 'data-role="te-uphill"');
+      occupied.push({ left: from, right: end, top: 3, bottom: 18 });
+      axisWords.push({ left: from, right: end, top: 3, bottom: 18 });
+      textBoxes.add(axisWords[axisWords.length - 1]!);
+    }
+  }
   const drawn = wireframe ? points : [...flatPoints.map(({ point }) => point), ...entry ? [] : focused?.points ?? []];
   for (const point of drawn) {
     const [x, y] = at(point);
@@ -238,9 +252,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     occupied.push({ left: floorX - 6, right: floorX + 6, top: floorY - 3, bottom: floorY + 3 });
   }
   const joins: Segment[] = [];
-  // Ruling 1216c 3: a forced name may cross a line but never text. The boxes of text (axis words, ticks, placed labels) are kept apart from point circles and rockets.
-  const textBoxes = new Set<Bounds>(axisWords);
-  function place(text: string, point: Point, key: ModelKey, name: boolean, tight = false, reach = 0): Annotation | undefined {
+  function place(text: string, point: Point, key: ModelKey, name: boolean, tight = false, reach = 0,
+    accept?: (box: Bounds) => boolean): Annotation | undefined {
     const origin = at(point);
     const [x, y] = origin;
     const metrics = labelMetrics(text, name);
@@ -274,7 +287,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const reservation = { ...box, top: labelY - 11, bottom: labelY + 4 };
       const attachment = nearest(box, origin);
       const gap = distance(origin, attachment);
-      if (gap > 12 + reach * 1.5 || box.left < (wireframe ? 4 : 32) || box.right > 409 ||
+      if (accept && !accept(box) || gap > 12 + reach * 1.5 || box.left < (wireframe ? 4 : 32) || box.right > 409 ||
           box.top < 3 || box.bottom > (wireframe ? 189 : 158) ||
           occupied.some(other => reservation.left < other.right && reservation.right > other.left &&
             reservation.top < other.bottom && reservation.bottom > other.top) ||
@@ -299,12 +312,13 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   }
   type Candidate = readonly [number, number, 'start' | 'middle' | 'end'];
   /** D26 LB.best: take the first free candidate. The flat selected name may cross lines while respecting text and chart bounds. */
-  function placeBox(text: string, candidates: readonly Candidate[], name: boolean, fallback: 'omit' | 'spare' | 'clear' | 'first' = 'omit'): Annotation | undefined {
+  function placeBox(text: string, candidates: readonly Candidate[], name: boolean, fallback: 'omit' | 'spare' | 'clear' | 'first' = 'omit',
+    accept?: (box: Bounds) => boolean): Annotation | undefined {
     const { width } = labelMetrics(text, name);
     const rects = candidates.map(([x, y, anchor]) => {
       const left = anchor === 'end' ? x - width : anchor === 'middle' ? x - width / 2 : x;
       return { x, y, anchor, box: { left: left - .5, right: left + width + .5, top: y - 11, bottom: y + 4 } };
-    });
+    }).filter(({ box }) => !accept || accept(box));
     const free = ({ box }: typeof rects[number]) => box.left >= (wireframe ? 4 : 32) && box.right <= 409 && box.top >= 3 && box.bottom <= (wireframe ? 189 : 158) &&
       !occupied.some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top) &&
       !segments.some(segment => crossesLabel(box, segment)) && !joins.some(segment => crossesLabel(box, segment));
@@ -439,6 +453,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   // Names go out by rank, so a ring never takes the place of the lit model's name or a used one's.
   const rankOfName = (entry: typeof flatPoints[number]) => entry.lit ? 0 : entry.used ? 1 : 2;
   const markerNames = new Map<typeof flatPoints[number], { caption: string; layout: Annotation }>();
+  const drawnAt = [...flatPoints.map(({ point }) => at(point)), ...entry ? [] : (focused?.points ?? []).map(point => at(point))];
   for (const marker of wireframe ? [] : [...flatPoints].sort((a, b) => rankOfName(a) - rankOfName(b))) {
     const { key, point } = marker;
     if (!marker.named) continue;
@@ -452,26 +467,35 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       [x - 8, y - 7, 'end'], [x + 8, y + 14, 'start'], [x, y + 20, 'middle'],
       ...[-10, -5, 0, 5, 10].flatMap((offset): Candidate[] =>
         [[x + 10, y + offset, 'start'], [x - 10, y + offset, 'end'], [x + offset, y - 9, 'middle'], [x + offset, y + 17, 'middle']])];
-    let layout = place(caption, point, key, true) ?? placeBox(caption, candidates, true, 'spare');
-    // A shorter name beside the point is better than a whole one across another point.
-    for (const width of [120, 90]) {
-      if (layout) break;
-      const shorter = captionAt(width);
-      layout = place(shorter, point, key, true) ?? placeBox(shorter, candidates, true, 'spare');
-      if (layout) caption = shorter;
-    }
+    // A name stands nearer its own point than any other, and is written whole or not at all: a stump could be any
+    // model. Only the lit model must be named, so only its name may be shortened or give up its nearness.
+    const own = at(point);
+    const away = (box: Bounds, [px, py]: Position) => Math.hypot(Math.max(box.left - px, 0, px - box.right), Math.max(box.top - py, 0, py - box.bottom));
+    // With 2 to spare: the box here is an estimate of the drawn text.
+    const mine = (box: Bounds) => drawnAt.every(other => distance(other, own) < .5 || away(box, own) + 2 < away(box, other));
+    const whole = !caption.includes('…');
+    let layout = whole ? place(caption, point, key, true, false, 0, mine) ?? placeBox(caption, candidates, true, 'spare', mine) : undefined;
     // Crowded rings reach further out, on a leader line.
-    for (const reach of [10, 22]) layout ??= place(caption, point, key, true, false, reach);
-    // The lit model is always named, at the foot of the chart when its own neighbourhood is full.
-    if (marker.lit) candidates.push([48, 148, 'middle'], [220, 148, 'middle'], [393, 148, 'middle']);
-    // Only the lit name may sit on a point when nothing else is left; no name ever covers another.
-    const last = marker.lit ? 'clear' : 'spare';
-    layout ??= placeBox(caption, candidates, true, last);
-    const graphemes = Array.from(new Intl.Segmenter(locale).segment(caption), part => part.segment);
-    while (!layout && graphemes.length > 1) {
-      graphemes.pop();
-      caption = graphemes.join('').trimEnd() + '…';
-      layout = placeBox(caption, candidates, true, last);
+    for (const reach of [10, 22]) if (whole) layout ??= place(caption, point, key, true, false, reach, mine);
+    if (marker.lit) {
+      // A shorter name beside the point is better than a whole one across another point.
+      for (const width of [labelWidth, 120, 90]) {
+        if (layout) break;
+        const shorter = captionAt(width);
+        layout = place(shorter, point, key, true) ?? placeBox(shorter, candidates, true, 'spare');
+        if (layout) caption = shorter;
+      }
+      for (const reach of [10, 22]) layout ??= place(caption, point, key, true, false, reach);
+      // The lit model is always named, at the foot of the chart when its own neighbourhood is full.
+      candidates.push([48, 148, 'middle'], [220, 148, 'middle'], [393, 148, 'middle']);
+      // Only the lit name may sit on a point when nothing else is left; no name ever covers another.
+      layout ??= placeBox(caption, candidates, true, 'clear');
+      const graphemes = Array.from(new Intl.Segmenter(locale).segment(caption), part => part.segment);
+      while (!layout && graphemes.length > 1) {
+        graphemes.pop();
+        caption = graphemes.join('').trimEnd() + '…';
+        layout = placeBox(caption, candidates, true, 'clear');
+      }
     }
     if (layout) markerNames.set(marker, { caption, layout });
   }
@@ -491,7 +515,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const press = levels && key === chosen ? levelPress(point.effort, detail) : '';
     const interaction = press ? `data-role="${role}" ${press}` : keyed(key) || levels ? `data-role="${role}" role="img" aria-label="${html(detail)}"` :
       `data-role="te-model-point" data-model-id="${html(key.model.id)}" data-act="chart-model:${models.indexOf(key)}" data-cost="${point.cost}" tabindex="${marker === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail)}"`;
-    return `<g class="${isLit ? 'lit' : 'secondary'}" ${interaction}><g><title>${html(detail)}</title><circle class="${used ? 'used-model' : 'unused-model'}${isLit ? ' lit-model' : ''}" cx="${number(x)}" cy="${number(y)}" r="${isLit ? '4.5' : '2.5'}"${isLit && used ? ' data-role="te-selected-used-point"' : ''}/></g>${name}</g>`;
+    return `<g class="${isLit ? 'lit' : 'secondary'}${marker.answer ? ' answer' : ''}" ${interaction}><g><title>${html(detail)}</title><circle class="${used ? 'used-model' : 'unused-model'}${isLit ? ' lit-model' : ''}" cx="${number(x)}" cy="${number(y)}" r="${isLit ? used ? '4.5' : '4.6' : '2.5'}"${isLit && used ? ' data-role="te-selected-used-point"' : ''}/></g>${name}</g>`;
   }).join('');
   const cross = crossPoint ? `<g data-role="te-selected-cross">${crossLines.map(line => path([...line], 'class="axis"')).join('')}</g>` : '';
   if (frontierPositions.length) {
@@ -506,5 +530,5 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     role="${wireframe || !firstTarget && !entry && !facts?.pressable?.length ? 'img' : 'group'}" aria-label="${html(words.chartName(
       wireframe ? words.wireframe : !entry ? words.ladder : levels ? words.levelComparison : words.modelComparison,
       chosen?.model.name ?? '', entry ? '' : preview ?? chosen?.current ?? unusedEffort(chosen) ?? '', chosen?.model.recommended ?? '') +
-      (wireframe ? '' : ' · ' + words.pointSummary(levels ? comparison.used.length : comparison.count, comparison.rings.length)))}">${grid}${axes}${cross}${frontier}${markers}${series}</svg>` };
+      (wireframe ? '' : ' · ' + words.pointSummary(levels ? comparison.used.length : comparison.count, comparison.rings.length)))}">${grid}${axes}${corner}${cross}${frontier}${markers}${series}</svg>` };
 }

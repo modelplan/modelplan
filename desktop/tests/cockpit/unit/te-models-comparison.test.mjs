@@ -28,7 +28,8 @@ for (const scenario of [
     points: ['base', 'costly', 'upgrade', 'saving', 'weak'], used: ['base', 'costly'], count: 2, anchor: 'base' },
   { name: 'nine used, including an explicitly selected ninth model', models: nine, selected: '8',
     points: nine.map(entry => entry.model.id), used: nine.map(entry => entry.model.id), count: 9, anchor: '8',
-    unnamed: ['7'] },
+    // '7' is the strongest cheaper of the selected ninth: an answer is named before a more used model.
+    unnamed: ['6'] },
   { name: 'one used, with named hollow alternatives and a beaten filler', models: [base, upgrade, saving, beaten],
     points: ['base', 'upgrade', 'saving', 'beaten'], used: ['base'], count: 1, anchor: 'base' },
   { name: 'beaten fillers stop at four points', models: [base, upgrade, saving, beaten, model('other beaten', 11, 9)],
@@ -133,13 +134,29 @@ test('selecting an unused model takes no ring place and never moves the rings', 
   assert.deepEqual(drawn(models), rings);
   const lit = buildModelsComparison(models, { selectedModelId: 'lit' });
   assert.deepEqual(ids(lit), [...rings, 'lit']);
-  assert.deepEqual(lit.points.filter(point => !point.named).map(point => point.modelId), ['ring']);
+  // The ring is an answer about the lit model, so it takes a name and the least used one gives it up.
+  assert.deepEqual(lit.points.filter(point => !point.named).map(point => point.modelId), ['used6']);
 });
 
 test('names go to used models before unused ones, whatever order they arrive in', () => {
   const used = Array.from({ length: 8 }, (_, index) => model('used' + index, 20, 5, { used: true }));
-  const { points } = buildModelsComparison([model('unused', 30, 9), ...used], { showAll: true });
+  const { points } = buildModelsComparison([model('unused', 20, 9), ...used], { showAll: true });
   assert.deepEqual(points.filter(point => !point.named).map(point => point.modelId), ['unused']);
+});
+
+test('a model an answer names is named before a used one, and is marked', () => {
+  const used = Array.from({ length: 8 }, (_, index) => model('used' + index, 20, 5, { used: true }));
+  const { points } = buildModelsComparison([model('stronger', 30, 9), ...used], { showAll: true });
+  const stronger = points.find(point => point.modelId === 'stronger');
+  assert.deepEqual([stronger.named, stronger.answer], [true, true]);
+  assert.equal(points.filter(point => point.named).length, 8);
+});
+
+test('where no point qualifies the table takes the nearest one and says so', () => {
+  const lit = timed('lit', 20, 5, 100, { used: true });
+  const { rows, answers } = buildModelsComparison([lit, timed('weaker', 15, 9, 200)]);
+  assert.deepEqual(Object.values(answers), [null, null, null]);
+  assert.deepEqual(Object.values(rows).map(row => [row.point.modelId, row.nearest]), [['weaker', true], ['weaker', true], ['weaker', true]]);
 });
 
 test('show all models removes the filter and the cap', () => {
@@ -168,17 +185,11 @@ test('a tentative ability is drawn but never compared with another model', () =>
   assert.equal(buildModelsComparison([tentative('tentative', 30, 3), upgrade]).base.modelId, 'upgrade');
 });
 
-test('pruning a point from the chart does not remove it from the answers', () => {
+test('the answers name points on the chart only', () => {
   const used = [timed('lit', 20, 5, 100, { used: true }),
     ...['a', 'b', 'c'].map(id => timed(id, 20, 5, 200, { used: true }))];
   const quick = buildModelsComparison([...used, timed('quick', 19, 9, 10)]);
   assert.deepEqual(ids(quick), ['lit', 'a', 'b', 'c'], 'beaten on price and ability, so not drawn');
-  assert.equal(quick.answers.fastest.point.modelId, 'quick');
-  assert.equal(quick.answers.fastest.speedRatio, 10);
-
-  // Within the tie gap of a used model, yet past it from the lit one.
-  const near = buildModelsComparison([...used.slice(0, 3), model('near', 20.8, 5, { used: true }), model('above', 21, 6)]);
-  assert.deepEqual(ids(near), ['lit', 'a', 'b', 'near']);
-  assert.equal(near.verdict, 'stronger-cost-more');
-  assert.equal(near.answers.cheapestStronger.point.modelId, 'above');
+  assert.equal(quick.answers.fastest, null);
+  for (const row of Object.values(quick.rows)) assert.ok(ids(quick).includes(row.point.modelId));
 });

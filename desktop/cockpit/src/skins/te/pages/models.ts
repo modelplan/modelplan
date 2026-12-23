@@ -42,9 +42,12 @@ export function createModelsPage(): ModelsPage {
       const comparison = key && other && !unscored ? compareModels(c, key, other) : undefined;
       const marker = key?.unlisted ? teWhereWords[v.appearance.locale].unlistedModel : '';
       const entry = key && !map.wireframe && !facts.unfolded ?
-        // With no key the knob cannot turn: the hint keeps only what the Models key does.
-        entryLower(keys, key, c.showAllModels, facts, v.appearance.locale,
-          v.modelKey ? map.hint : map.hint.split(' · ').slice(1).join(' · ')) : undefined;
+        entryLower(keys, key, c.showAllModels, { ...facts, chartOnly: !v.modelKey }, v.appearance.locale) : undefined;
+      // What hollow and solid say, beside the title. With no local history, whether a model was used is not known.
+      const usage = entry === undefined ? undefined : comparisonOf(keys, key!.model.id, c.showAllModels, facts);
+      const note = !usage || usage.mode === 'models' && !usage.usedCount ?
+        usage && (v.modelKey ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.noHistory) :
+        usage.points.some(point => !point.used) ? words.ringNote : undefined;
       const lower = comparison ?? (!key ? '' : !unscored ? entry ?? compare(c, key, true, map.hint) :
         `<h2>${marker ? unlistedNameHTML(key.model.name, marker) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2>${marker ? `<p>${unlistedHTML(marker)}</p>` : ''}<p>${html(words.noScores)}</p>`);
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
@@ -52,7 +55,7 @@ export function createModelsPage(): ModelsPage {
         top: map.html, lower, labels: '', showsFailed: true,
         overridesEffortPreview: comparison !== undefined,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
-        header: marker => `<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${map.legend && count > 8 ? `<small data-role="te-model-count">${words.modelCount(count)}</small>` : ''}</span>${marker}`,
+        header: marker => `${note ? `<small class="te-entry-note" data-role="te-entry-note">${html(note)}</small>` : ''}<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${map.legend && count > 8 ? `<small data-role="te-model-count">${words.modelCount(count)}</small>` : ''}</span>${marker}`,
       };
     },
     onReselect() { wireframe = !wireframe; },

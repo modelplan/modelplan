@@ -8,6 +8,7 @@ import { teTourWords } from '../../strings/te/tour.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { fitGlanceConclusion, paintExpand } from './glance.js';
+import { fitEntry } from './models-entry.js';
 import { comparisonOf, modelUsage } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
@@ -102,7 +103,7 @@ export function refresh(c: TE, deliveredAt: number) {
     const hint = `class="te-lock-hint" role="status">${html(teHardwareWords[c.appearance.locale][c.lockHint])}`;
     const heading = /<h2\b[^>]*>[\s\S]*?<\/h2>/;
     if (lowerHTML.startsWith('<h2 class="te-compare-head">')) {
-      lowerHTML = lowerHTML.replace(heading, title => title.replace(/(?:<small>[^<]*<\/small>)?<\/h2>$/, () => `<small ${hint}</small></h2>`));
+      lowerHTML = lowerHTML.replace(heading, title => title.replace(/(?:<small[^>]*>[^<]*<\/small>)?<\/h2>$/, () => `<small ${hint}</small></h2>`));
     } else {
       const line = `<h2 ${hint}</h2>`;
       lowerHTML = heading.test(lowerHTML) ? lowerHTML.replace(heading, () => line) : line + lowerHTML;
@@ -212,6 +213,7 @@ export function refresh(c: TE, deliveredAt: number) {
 
 export function fitQuotaConclusion(c: TE) {
   if (c.glance) { fitGlanceConclusion(c.lower); return; }
+  fitEntry(c.lower);
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
   const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');

@@ -35,7 +35,10 @@ test('ninth selected: every used position stays, and the selected name is one of
   const result = comparisonPoints(models, models[8]);
   assert.deepEqual(result.used.map(({ key }) => key), models.slice(0, 9));
   assert.equal(result.named.size, 8);
-  assert.ok([models[8], ...models.slice(0, 7)].every(model => result.named.has(model)));
+  // The selected one, the models the answers name, then the most used.
+  const answered = result.used.filter(({ answer }) => answer).map(({ key }) => key);
+  assert.ok(answered.length > 0);
+  assert.ok([models[8], ...answered, ...models.slice(0, 8 - 1 - answered.length)].every(model => result.named.has(model)));
   assert.equal(result.count, 9);
 });
 
@@ -146,9 +149,11 @@ test('a provisional model does not count towards the two a best-value line needs
   globalThis.document = { createElement: () => ({ getContext: () => null }) };
   const models = fixture(2, 0);
   models[0].model.efforts.push({ effort: 'low', label: 'Low', ability: 5, cost: 0.5, time: 30 });
-  assert.match(modelMap(models, models[0], null, false, 'en').html, /data-role="te-frontier"/);
+  // The entry view draws no best-value line at all; the unfolded levels do.
+  assert.doesNotMatch(modelMap(models, models[0], null, false, 'en').html, /te-frontier/);
+  assert.match(modelMap(models, models[0], 'low', false, 'en').html, /data-role="te-frontier"/);
   tentative(models[1]);
-  const chart = modelMap(models, models[0], null, false, 'en').html;
+  const chart = modelMap(models, models[0], 'low', false, 'en').html;
   assert.doesNotMatch(chart, /te-frontier/);
   assert.match(chart, /<circle class="used-model" cx="[^"]+" cy="[^"]+" r="2\.5"\/>/);
 });

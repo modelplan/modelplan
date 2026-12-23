@@ -103,8 +103,8 @@ export function buildModelsComparison(models: readonly ComparisonModel[], option
     : candidates.find(({ point }) => point.modelId === selectedModelId) ??
       candidates.find(({ point }) => point.used) ?? recent ?? strongest;
   const base = chosen?.point;
-  if (!base) return { mode, points: [], base, usedCount, verdict: null,
-    answers: { cheapestStronger: null, strongestCheaper: null, fastest: null } };
+  const none = { cheapestStronger: null, strongestCheaper: null, fastest: null };
+  if (!base) return { mode, points: [], base, usedCount, verdict: null, answers: none, rows: none };
 
   let points = candidates.map(({ point }) => point);
   if (!single && !showAll) {
@@ -112,9 +112,8 @@ export function buildModelsComparison(models: readonly ComparisonModel[], option
     points = points.filter(point => point.used || point === base || places.has(point));
   }
 
-  // The answers read the whole scope, so one may name a point the chart does not draw: pruning on price and
-  // ability says nothing about speed, and a model within the tie gap of a used one can still be past it from here.
-  const others = candidates.flatMap(({ point }) => point === base ? [] : [point]);
+  // The answers name points on the chart only, so that each can be found there.
+  const others = points.filter(point => point !== base);
   // A tentative ability holds within its own model's levels only.
   const comparable = single ? others : base.provisional ? [] : others.filter(point => !point.provisional);
   const cheapestStronger = comparable.filter(point => strongerThan(point, base))
@@ -129,17 +128,32 @@ export function buildModelsComparison(models: readonly ComparisonModel[], option
     !cheapestStronger ? 'no-stronger' :
     cheapestStronger.cost < base.cost ? 'stronger-cost-less' :
     cheapestStronger.cost === base.cost ? 'stronger-at-same-cost' : 'stronger-cost-more';
-  // Eight names: the lit point, then the used models in usage order, then the unused ones.
+  // Where nothing qualifies, the table names the nearest one instead and says so.
+  const first = (order: (a: Point, b: Point) => number, list = comparable) => [...list].sort(order)[0];
+  const row = (point: Point | undefined, qualified: Point | undefined) => {
+    const made = answer(point, base);
+    return made && { ...made, nearest: !qualified };
+  };
+  const timed = comparable.filter(point => point.time !== null);
+  const rows = verdict === null ? none : {
+    cheapestStronger: row(cheapestStronger ?? first((a, b) => b.ability - a.ability || a.cost - b.cost), cheapestStronger),
+    strongestCheaper: row(strongestCheaper ?? first((a, b) => a.cost - b.cost || b.ability - a.ability), strongestCheaper),
+    fastest: baseTime === null ? null : row(fastest ?? first((a, b) => a.time! - b.time! || a.cost - b.cost, timed), fastest),
+  };
+  const named = new Set(Object.values(rows).flatMap(entry => entry ? [entry.point] : []));
+
+  // Eight names: the lit point, the points the answers name, then the used models in usage order, then the unused ones.
   const peers = points.filter(point => point !== base);
-  const names = new Set([base, ...[...peers.filter(point => point.used), ...peers.filter(point => !point.used)]
-    .slice(0, maxNames - 1)]);
+  const names = new Set([base, ...new Set([...named, ...peers.filter(point => point.used), ...peers.filter(point => !point.used)])]
+    .filter(Boolean).slice(0, maxNames));
   return {
     mode,
-    points: points.map(point => ({ ...point, named: names.has(point) })),
+    points: points.map(point => ({ ...point, named: names.has(point), answer: named.has(point) })),
     base,
     usedCount,
     verdict,
     answers: { cheapestStronger: answer(cheapestStronger, base), strongestCheaper: answer(strongestCheaper, base),
       fastest: answer(fastest, base) },
+    rows,
   };
 }

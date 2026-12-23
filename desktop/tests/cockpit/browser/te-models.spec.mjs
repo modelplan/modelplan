@@ -22,10 +22,19 @@ async function expectEntryLabelsClear(chart) {
     // A name's ink: its box without the line's spare leading.
     const box = node => { const { x, y, width, height } = node.getBBox(); return { x, y: y + 1.5, width, height: height - 3 }; };
     const points = [...svg.querySelectorAll('circle')].map(node => node.getBBox());
-    return names.flatMap((name, i) => [
+    // How far a box is from the centre of a point.
+    const away = (b, p) => Math.hypot(Math.max(b.x - p.x - p.width / 2, 0, p.x + p.width / 2 - b.x - b.width),
+      Math.max(b.y - p.y - p.height / 2, 0, p.y + p.height / 2 - b.y - b.height));
+    const owned = names.flatMap(name => {
+      const own = name.parentElement.querySelector('circle').getBBox(), mine = away(name.getBBox(), own);
+      const nearer = points.filter(point => Math.hypot(point.x - own.x, point.y - own.y) > 1 && away(name.getBBox(), point) <= mine);
+      return [...name.textContent.includes('…') ? [`${name.textContent} is cut`] : [],
+        ...nearer.length ? [`${name.textContent} stands at another point`] : []];
+    });
+    return owned.concat(names.flatMap((name, i) => [
       ...names.slice(i + 1).filter(other => touch(box(name), box(other))).map(other => `${name.textContent} over ${other.textContent}`),
       ...points.filter(point => touch(box(name), point)).map(point => `${name.textContent} over the point at ${point.x},${point.y}`),
-    ]);
+    ]));
   });
   expect(findings).toEqual([]);
 }
@@ -552,14 +561,15 @@ test('D712 Models keeps the English heading, legend and hint aligned on one row'
   const header = page.locator('.te-screen > .te-top > .te-screen-title');
   for (const [view, legend] of [['ladder', 'Ability × relative cost'], ['wireframe', /[Cc]ost × speed/]]) {
     await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', view);
-    await expect(header.locator('small').first()).toContainText(legend);
-    await expect(header.locator('small').first()).toHaveCSS('font-size', '11px');
+    await expect(header.locator('.te-map-header small').first()).toContainText(legend);
+    await expect(header.locator('.te-map-header small').first()).toHaveCSS('font-size', '11px');
     expect(await header.evaluate(node => {
       // The hint moved to the compare row (D26 compare19); the header carries the title and the legend only.
-      const [title, legend] = [...node.querySelectorAll('b, small')].map(el => el.getBoundingClientRect());
+      const [title, legend] = [...node.querySelectorAll('b, .te-map-header small')].map(el => el.getBoundingClientRect());
       return Math.abs(title.y - legend.y) <= 1 && title.right <= legend.left && legend.right <= node.getBoundingClientRect().right;
     })).toBe(true);
-    await expect(page.locator('.te-compare-head small')).toContainText(/Turn to compare/);
+    // The entry view's own hint on the flat chart; the knob's in 3D.
+    await expect(page.locator('.te-compare-head small')).toContainText(view === 'ladder' ? /^turn = its levels/ : /Turn to compare/);
     if (view === 'ladder') await key.click();
   }
 });
@@ -1810,8 +1820,10 @@ test('ruling-1216-A7-A8: English says Best value and Now, a single model has no 
   const receive = await openOwnerModels(page, withEffortComparisons(data));
   await expect(page.locator('[data-role=te-page-key][data-act=page2]')).toHaveText('Where');
   await page.getByRole('button', { name: 'Models', exact: true }).click();
-  await expect(page.locator('[data-role=te-frontier-label]')).toHaveText('Best value');
+  // #2855: the entry view draws no best-value line; the unfolded levels do.
+  await expect(page.locator('[data-role=te-frontier-label]')).toHaveCount(0);
   const release = await holdCurrentLevel(page);
+  await expect(page.locator('[data-role=te-frontier-label]')).toHaveText('Best value');
   await expect(page.locator('.te-compare-head .te-badge')).toHaveText('Now H');
   await expect(page.locator('[data-role=comparison-now]')).toHaveText(['Now H', 'Now H', 'Now H']);
   await expect(page.locator('.te-comparison')).not.toContainText(/now H/);
@@ -1819,7 +1831,9 @@ test('ruling-1216-A7-A8: English says Best value and Now, a single model has no 
   // One model on the chart: its frontier would be its own line, so neither the line nor its name is drawn.
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
   await expect(page.locator('[data-role=te-page-key][data-act=page2]')).toHaveText('去向');
+  const releaseAgain = await holdCurrentLevel(page);
   await expect(page.locator('[data-role=te-frontier-label]')).toHaveText('最划算的边界');
+  await releaseAgain();
   const single = ownerModels();
   single.data.details.publishedModels = [single.models[0]];
   single.data.details.recentSessions = single.data.details.recentSessions.filter(session => session.model === single.models[0].id);
@@ -1968,7 +1982,8 @@ test('ruling-1216c-4: the hint reads "Turn to compare · Models again = 3D" on t
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   const hint = page.locator('.te-compare-head small');
   await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'ladder');
-  await expect(hint).toHaveText('Turn to compare · Models again = 3D');
+  // #2855: the entry view says what the knob does, in the longest form that fits beside its verdict.
+  await expect(hint).toHaveText(/^turn = (its )?levels/);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
   await expect(hint).toHaveText('Turn to compare · Models again = flat');
@@ -2270,7 +2285,8 @@ test('model comparison: nine used and six unused cap the reference points and ke
   await expect(chart.locator('[data-role=te-selected-cross] polyline')).toHaveCount(2);
   await expect(chart.locator('.used-model')).toHaveCount(9);
   await expect(chart.locator('.model-name')).toHaveCount(8);
-  await expect(chart.locator('[data-role=te-model-point]').filter({ hasText: 'Model 8' }).locator('.model-name')).toHaveCount(0);
+  // Model 8 is the strongest cheaper beside the ninth: an answer keeps its name, and a less used one gives it up.
+  await expect(chart.locator('g.answer .model-name').filter({ hasText: 'Model 8' })).toHaveCount(1);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true })).toBe(true);
   await expect(page.locator('[data-role=te-model-count]')).toHaveText('9 个型号');
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true, showAllModels: true })).toBe(true);
@@ -2875,42 +2891,40 @@ function entryCases() {
     return withEffortComparisons(data);
   };
   return [
-    { name: 'all-subscriptions', data: () => comparisonFixture(5), lit: 'Model 1', used: 5, hollow: 3, names: 8,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', null, null] },
+    { name: 'all-subscriptions', data: () => comparisonFixture(5), lit: 'Model 1', used: 5, hollow: 3, names: 7,
+      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'] },
     { name: 'nine-used', data: () => comparisonFixture(9), lit: 'Model 1', used: 9, hollow: 0, names: 8,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', null, null], count: 9 },
+      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'], count: 9 },
     { name: 'one-used', data: () => comparisonFixture(1), lit: 'Model 1', used: 1, hollow: 6, names: 7,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', null, null] },
+      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'] },
     { name: 'subscription-own', data: () => offering([0, 2, 4, 6]), pick: '1 · Codex', lit: 'Model 1', used: 2, hollow: 2, names: 4,
-      verdict: 'stronger-cost-more', answers: ['comparison-2', null, null] },
+      verdict: 'stronger-cost-more', answers: ['comparison-2', 'comparison-2', 'comparison-2'] },
     { name: 'subscription-two', data: () => offering([0, 2]), pick: '1 · Codex', lit: 'Model 1', used: 2, hollow: 0, names: 2,
-      verdict: 'stronger-cost-more', answers: ['comparison-2', null, null] },
+      verdict: 'stronger-cost-more', answers: ['comparison-2'] },
     // One model: its levels, the recommended one lit.
     { name: 'subscription-one', data: () => offering([0]), pick: '1 · Codex', lit: '★M', used: 1, hollow: 2, names: 3,
       verdict: 'stronger-cost-more', answers: ['comparison-0', 'comparison-0', 'comparison-0'] },
     { name: 'nothing-used-recent', data: older, range: 'today', lit: 'Model 2', key: /Model 2/, used: 0, hollow: 8, names: 8,
-      verdict: 'stronger-cost-more', answers: ['comparison-2', 'comparison-0', null] },
-    { name: 'nothing-used-ever', data: never, lit: 'Model 9', key: /Model 9/, used: 0, hollow: 8, names: 8,
-      verdict: 'no-stronger', answers: [null, 'comparison-7', null] },
+      verdict: 'stronger-cost-more', answers: ['comparison-2', 'comparison-2', 'comparison-2'] },
+    { name: 'nothing-used-ever', data: never, lit: 'Model 9', key: /Model 9/, used: 0, hollow: 8, names: 7,
+      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-7', 'comparison-1'] },
     // With no local history, "nothing used" is not known: the chart marks the strongest and no model key lights.
-    { name: 'quota-only', data: noHistory, lit: 'Model 9', key: null, used: 0, hollow: 8, names: 8,
-      verdict: 'no-stronger', answers: [null, 'comparison-7', null] },
+    { name: 'quota-only', data: noHistory, lit: 'Model 9', key: null, used: 0, hollow: 8, names: 7,
+      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-7', 'comparison-1'] },
     { name: 'nothing-stronger', data: topLit, lit: 'Model 1', used: 5, names: 5, verdict: 'no-stronger',
-      answers: [null, null, null], hollow: 0 },
-    { name: 'answer-not-drawn', data: undrawn, lit: 'Model 1', used: 5, hollow: 3, names: 8,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', null, 'comparison-10'], absent: 'comparison-10' },
-    { name: 'show-all', data: () => comparisonFixture(5), showAll: true, lit: 'Model 1', used: 5, hollow: 6, names: 8,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', null, null] },
+      answers: ['comparison-4', 'comparison-1', 'comparison-1'], hollow: 0 },
+    { name: 'answer-not-drawn', data: undrawn, lit: 'Model 1', used: 5, hollow: 3, names: 7,
+      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'] },
+    { name: 'show-all', data: () => comparisonFixture(5), showAll: true, lit: 'Model 1', used: 5, hollow: 6, names: 7,
+      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'] },
   ];
 }
 
 const entryWords = {
   en: { verdict: { 'no-stronger': 'Nothing stronger', 'stronger-cost-more': 'Stronger ones all cost more' },
-    levels: 'Stronger levels all cost more', answers: ['Cheapest stronger', 'Strongest cheaper', 'Fastest'],
-    none: ['None stronger', 'None cheaper', 'None faster'], group: /^Model comparison · / },
+    levels: 'Stronger levels all cost more', columns: ['Ability', 'Cost', 'Speed'] },
   'zh-CN': { verdict: { 'no-stronger': '没有更强的', 'stronger-cost-more': '更强的都更贵' },
-    levels: '更强的档位都更贵', answers: ['更强里最便宜', '更省里最强', '最快'],
-    none: ['没有更强的', '没有更便宜的', '没有更快的'], group: /^型号比较 · / },
+    levels: '更强的档位都更贵', columns: ['能力', '成本', '速度'] },
 };
 
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
@@ -2941,27 +2955,29 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
           if (entry.key === null) {
             await expect(page.locator('[data-role=te-model-key]:enabled').filter({ hasText: /\S/ })).toHaveCount(0);
             await expect(page.locator('[data-role=te-dial]')).toBeDisabled();
-            await expect(page.locator('.te-lower')).not.toContainText(locale === 'en' ? 'Turn to compare' : '转旋钮比较');
+            await expect(page.locator('[data-role=te-entry-hint]')).toHaveText(locale === 'en' ? 'Models again = 3D' : '再按「模型」看立体');
           }
           if (entry.absent) await expect(chart.locator(`[data-model-id="${entry.absent}"]`)).toHaveCount(0);
           const verdict = page.locator('[data-role=te-verdict]');
           await expect(verdict).toHaveAttribute('data-verdict', entry.verdict);
-          await expect(verdict).toHaveText(entry.name === 'subscription-one' ? words.levels : words.verdict[entry.verdict]);
-          // #2600: the conclusion and the named answer are 14/700, the rest 11/500, on one 19 px number.
+          // With two models the pair's own name stands where the verdict would.
+          await expect(verdict).toHaveText(entry.name === 'subscription-two' ? /^Model 3 ★M$/ :
+            entry.name === 'subscription-one' ? words.levels : words.verdict[entry.verdict]);
+          // #2600: the conclusion and the named model are 14/700, the figures 14 as the table of the reference.
           const font = node => [getComputedStyle(node).fontSize, getComputedStyle(node).fontWeight];
           expect(await verdict.evaluate(font), entry.name).toEqual(['14px', '700']);
-          for (const name of await page.locator('[data-role=te-answer] b:not([data-role])').all()) {
+          for (const name of await page.locator('[data-role=te-answer] .te-entry-name').all()) {
             expect(await name.evaluate(font)).toEqual(['14px', '700']);
           }
           for (const gain of await page.locator('[data-role=te-answer-gain]').all()) {
-            expect(await gain.evaluate(font)).toEqual(['19px', '600']);
+            expect(await gain.evaluate(font)).toEqual(['14px', '600']);
           }
           const answers = page.locator('[data-role=te-answer]');
-          await expect(answers.locator(':scope > span')).toHaveText(words.answers);
-          expect(await answers.evaluateAll(nodes => nodes.map(node => node.dataset.modelId ?? null)), entry.name).toEqual(entry.answers);
-          for (const [index, id] of entry.answers.entries()) {
-            if (id === null) await expect(answers.nth(index).locator('[data-role=te-answer-none]')).toHaveText(words.none[index]);
-          }
+          await expect(page.locator('.te-entry-columns > span')).toHaveText(words.columns);
+          expect(await answers.evaluateAll(nodes => nodes.map(node => node.dataset.modelId)), entry.name).toEqual(entry.answers);
+          // Every model the lower half names is on the chart, its point and name white.
+          const named = await chart.locator('g.answer circle, g.lit circle').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).color));
+          expect(named.length, entry.name).toBeGreaterThan(1);
           if (entry.count) {
             await expect(page.locator('[data-role=te-model-count]')).toHaveText(locale === 'en' ? '9 models' : '9 个型号');
           }
@@ -2969,7 +2985,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
           // Nothing of the block is cut off or runs into the next column.
           expect(await page.locator('.te-lower').evaluate(lower => {
             const glass = document.querySelector('[data-role=te-screen]').getBoundingClientRect();
-            return [...lower.querySelectorAll('[data-role=te-verdict], .te-compare-head small, [data-role=te-answer] > *')]
+            return [...lower.querySelectorAll('[data-role=te-base], [data-role=te-verdict], [data-role=te-entry-hint]:not([hidden]), .te-entry-name, .te-entry-figure, [data-role=te-pair-figure] > *')]
               .filter(node => {
                 const own = node.getBoundingClientRect(), cell = node.parentElement.getBoundingClientRect();
                 return node.scrollWidth > node.clientWidth + 1 || own.right > cell.right + 1 || own.bottom > glass.bottom;
@@ -3188,3 +3204,115 @@ test('#2887: in the native shell a press on a chart level moves the knob to it',
   await press(page, 'medium');
   await expect.poll(tier).toBeNull();
 });
+
+// #2855, design review of 83490105: the six required changes of the entry view.
+const entryNamed = name => entryCases().find(entry => entry.name === name);
+async function openEntry(page, entry, locale = 'en', data = entry.data()) {
+  const receive = await openOwnerModels(page, data, 'day', entry.range ?? '30d');
+  expect(await receive('appearance', { ...appearance, locale, theme: 'day', reduceMotion: true, showAllModels: !!entry.showAll })).toBe(true);
+  await page.locator('[data-act=page3]').press('Enter');
+  if (entry.pick) await page.getByRole('button', { name: entry.pick }).click();
+  await still(page);
+  return receive;
+}
+// A node's left edge and baseline on the glass.
+const onGlass = locator => locator.evaluateAll(nodes => nodes.map(node => {
+  const glass = document.querySelector('.te-top').getBoundingClientRect(), box = node.getBoundingClientRect();
+  const probe = document.createElement('i');
+  probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+  node.append(probe);
+  const baseline = probe.getBoundingClientRect().top;
+  probe.remove();
+  return { x: Math.round(box.left - glass.left), y: Math.round(baseline - glass.top), right: box.right - glass.left, left: box.left - glass.left };
+}));
+
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN';
+  test(`#2855 1: the answers are a table on the Deck's grid, every row with a model and all its figures (${locale})`, async ({ page }) => {
+    // Twenty times the cost and 120 % more ability: the longest figures of the table.
+    const long = comparisonFixture(5);
+    for (const model of long.details.publishedModels) if (model.id !== 'comparison-0') Object.assign(model.efforts[1], { ability: 22, cost: 20 });
+    for (const [entry, data] of [...['all-subscriptions', 'nothing-stronger', 'subscription-one'].map(name => [entryNamed(name)]), [entryNamed('all-subscriptions'), long]]) {
+      await openEntry(page, entry, locale, data ? withEffortComparisons(data) : entry.data());
+      const rows = page.locator('.te-entry-row');
+      await expect(rows).toHaveCount(3);
+      expect((await onGlass(page.locator('.te-entry-columns > span'))).map(at => at.x)).toEqual([150, 246, 342]);
+      expect((await onGlass(rows.first().locator('.te-entry-figure'))).map(at => at.x)).toEqual([150, 246, 342]);
+      const baselines = (await onGlass(page.locator('.te-entry-figure:nth-of-type(1) strong'))).map(at => at.y);
+      for (const [index, y] of [300, 322, 344].entries()) expect(Math.abs(baselines[index] - y), `row ${index}`).toBeLessThanOrEqual(1);
+      expect(await page.locator('.te-entry-figure, .te-entry-name').evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent))).toEqual([]);
+      for (const row of await rows.all()) await expect(row.locator('.te-entry-figure strong')).toHaveCount(3);
+      await expect(page.locator('[data-role=te-screen]')).not.toContainText('价钱');
+    }
+    await expect(page.locator('[data-role=te-screen]')).toContainText('×20.0');
+    await expect(page.locator('[data-role=te-screen]')).toContainText('+120%');
+    // Two models and no more: the pair, three figures with two bars each.
+    await openEntry(page, entryNamed('subscription-two'), locale);
+    expect((await onGlass(page.locator('[data-role=te-pair-figure]'))).map(at => at.x)).toEqual([150, 246, 342]);
+    const bars = await page.locator('[data-role=te-pair-figure] > i').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().width));
+    expect(bars).toHaveLength(6);
+    expect(Math.min(...bars)).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...bars)).toBeCloseTo(80, 0);
+  });
+
+  test(`#2855 2: the compared model stands on a plate, and the hint never crowds the verdict (${locale})`, async ({ page }) => {
+    for (const name of ['all-subscriptions', 'quota-only', 'subscription-two']) {
+      const data = entryNamed(name).data();
+      // The longest name a catalogue carries.
+      for (const model of data.details.publishedModels) model.name = model.name.replace('Model', 'Aurora Frontier Model');
+      for (const given of [entryNamed(name).data(), data]) {
+        await openEntry(page, entryNamed(name), locale, given);
+        const plate = page.locator('[data-role=te-base]'), verdict = page.locator('[data-role=te-verdict]'), hint = page.locator('[data-role=te-entry-hint]');
+        await expect(plate).toBeVisible();
+        await expect(plate).toContainText(zh ? /^比 / : /^vs /);
+        await expect(verdict).toBeVisible();
+        const [p, v] = [(await onGlass(plate))[0], (await onGlass(verdict))[0]];
+        expect(p.x).toBe(30);
+        expect(v.left - p.right).toBeCloseTo(9, 0);
+        if (await hint.isVisible()) expect((await onGlass(hint))[0].left - v.right).toBeGreaterThanOrEqual(14);
+        expect(v.right).toBeLessThanOrEqual(442);
+      }
+    }
+    await openEntry(page, entryNamed('quota-only'), locale);
+    await expect(page.locator('[data-role=te-entry-hint]')).toHaveText(zh ? '再按「模型」看立体' : 'Models again = 3D');
+    await openEntry(page, entryNamed('all-subscriptions'), locale);
+    await expect(page.locator('[data-role=te-entry-hint]')).toHaveText(zh ? /^转旋钮看/ : /^turn = /);
+  });
+
+  test(`#2855 3: a lit model that was not used is a ring, and the page says so (${locale})`, async ({ page }) => {
+    const lit = page.locator('[data-role=te-effort-map] circle.lit-model');
+    const centre = async () => lit.evaluate(node => getComputedStyle(node).fill);
+    const glass = await (await openEntry(page, entryNamed('one-used'), locale), page.locator('.te-effort-map circle.unused-model').first().evaluate(node => getComputedStyle(node).fill));
+    expect(await centre()).not.toBe(glass);
+    for (const [name, note] of [['nothing-used-recent', zh ? '今天都没用过' : 'not used: today'], ['nothing-used-ever', zh ? '30天都没用过' : 'not used: 30d'],
+      ['quota-only', zh ? '没有本机历史' : 'no local history']]) {
+      await openEntry(page, entryNamed(name), locale);
+      expect(await centre(), name).toBe(glass);
+      await expect(page.locator('[data-role=te-entry-note]')).toHaveText(note);
+    }
+    await openEntry(page, entryNamed('all-subscriptions'), locale);
+    await expect(page.locator('[data-role=te-entry-note]')).toHaveText(zh ? '○ 没用过' : '○ not used');
+  });
+
+  test(`#2855 4 to 6: no best-value label on entry, names whole and at their own points, answers on the chart (${locale})`, async ({ page }) => {
+    let corners = 0;
+    for (const entry of entryCases()) {
+      await openEntry(page, entry, locale);
+      const chart = page.locator('[data-role=te-effort-map]');
+      await expect(chart.locator('[data-role=te-frontier], [data-role=te-frontier-label]')).toHaveCount(0);
+      await expectEntryLabelsClear(chart);
+      corners += await chart.locator('[data-role=te-uphill]').count();
+      const missing = await page.evaluate(() => [...document.querySelectorAll('.te-lower [data-role=te-answer]')].map(row => row.dataset.modelId).filter(id => {
+        const marks = [...document.querySelectorAll('.te-effort-map g.answer, .te-effort-map g.lit')];
+        const name = document.querySelector('.te-lower [data-role=te-answer]').closest('.te-lower') && id;
+        return !marks.some(mark => mark.dataset.modelId === name || mark.querySelector('title')?.textContent.startsWith(
+          'Model ' + (Number(name.split('-')[1]) + 1) + ' '));
+      }));
+      expect(missing, entry.name).toEqual([]);
+      for (const color of await chart.locator('g.answer circle, g.answer text.model-name').evaluateAll(nodes => nodes.map(node =>
+        node.tagName === 'text' ? getComputedStyle(node).fill : getComputedStyle(node).color))) expect(color, entry.name).toBe('rgb(240, 240, 236)');
+    }
+    // They stand only when they end before the cross: the Chinese words do in these scenes, the longer English do not.
+    expect(corners > 0).toBe(zh);
+  });
+}
