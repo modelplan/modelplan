@@ -719,6 +719,9 @@ test("the compile runner is confined to main's mac-compile.yml trigger, dispatch
     ["          path: pr\n          persist-credentials: false\n", "          path: pr\n"],                                         // persisted credentials
     ["          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          T: ${{ secrets.X }}\n"], // a secret
     ["slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]", "slot: [modelplan-mac-gui]"],                                    // another runner
+    ["'modelplan-compile-slot-2') && 'modelplan-compile-slot-2'", "'modelplan-compile-slot-2') && 'none'"],                       // #2260: a current slot queues a job
+    ["        exclude:\n", "        include:\n"],                                                                                    // more legs
+    ["slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]", "slot: ${{ fromJSON(needs.plan.outputs.seed_slots) }}"],
     ['modelplan-compile, "${{ matrix.slot }}"]', '"${{ matrix.slot }}"]'],                                                        // outside the compile pool
     ["needs.plan.outputs.plan != '' && github.repository", "true && github.repository"],                                          // seed gate changed
     ["  compile:\n", "  compile2:\n    needs: plan\n    " + MAC_COMPILE_IF + "\n    " + MAC_COMPILE_ROUTE + "\n    steps: []\n  compile:\n"], // a second Mac job
