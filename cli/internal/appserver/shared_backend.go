@@ -1000,7 +1000,7 @@ type watchState struct {
 	fallbackAt       time.Time // the fallback deadline last signalled
 	fallbackNext     time.Time
 	cleanupPending   bool
-	regrantedPending map[string]bool
+	regrantedPending map[string]string // scope -> store epoch
 	files            nativeFileWatch
 	consentWatched   bool
 }
@@ -1040,24 +1040,40 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 	w.cleanupPending = admission.AnyCleanupPending()
 	state := admission.State()
 	if b.config.Granted != nil && (w.cleanupPending || len(w.regrantedPending) != 0) {
-		// A grant-triggered owed history import may have checked while reads
-		// were suspended. Wake it again when its tool's cleanup releases it.
-		pending := map[string]bool{}
-		resumed := false
-		for id, record := range state.Tools {
-			if !record.Allowed {
+		// An owed history import may have checked while its scope was blocked.
+		// Keep it pending until both its own cleanup and its tool's cleanup finish.
+		pending := map[string]string{}
+		resumed := map[string]string{}
+		for id, record := range state.Scopes {
+			definition, known := consent.Definition(id)
+			if !record.Allowed || !known || definition.Class != consent.Local {
 				continue
 			}
-			if admission.CleanupPending(id) {
-				pending[id] = true
-			} else if w.regrantedPending[id] {
-				resumed = true
+			if admission.CleanupPending(id) || admission.CleanupPending(definition.Tool) {
+				pending[id] = state.StoreEpoch
+			} else if epoch, waiting := w.regrantedPending[id]; waiting && epoch == state.StoreEpoch {
+				resumed[id] = definition.Tool
+			}
+		}
+		if len(resumed) > 0 {
+			live := consent.Capture()
+			if live.Fence() != admission.Fence() {
+				// Keep the wake owed until a fresh poll can reconcile the newer grant.
+				for id := range resumed {
+					pending[id] = state.StoreEpoch
+				}
+				signalWatch(b.watchWake)
+			} else {
+				for id, tool := range resumed {
+					allowed, _, _, _ := live.ScopeGrant(id)
+					if allowed && !live.CleanupPending(tool) {
+						b.config.Granted()
+						break
+					}
+				}
 			}
 		}
 		w.regrantedPending = pending
-		if resumed {
-			b.config.Granted()
-		}
 	}
 	tool, decided := state.Tools["codex"]
 	localAllowed := admission.Allows("codex", consent.Local) && !admission.CleanupPending("codex") && (!decided || tool.Allowed && tool.ConsentTextVersion == consent.TextVersion)

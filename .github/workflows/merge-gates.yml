@@ -8,6 +8,8 @@
 # The evaluator checks out the default branch's rules.
 name: merge-gates
 # The wake workflow uses the run name to recover interrupted work, including a manual check's queue head.
+# "merge-gates batch comment" names exactly the admitted comment batches (the predicate of the gates job's if), so that the
+# decide job can tell them from the targeted wakes and the ignored comments that are also called "merge-gates batch" (#2719).
 run-name: >-
   ${{ inputs.runner_probe && format('merge-gates runner probe {0}', inputs.probe_id)
   || inputs.queue_recovery && format('merge-gates recovery {0}{1}', inputs.queue_reset, inputs.recover_pr && ' with PR batch' || '')
@@ -26,6 +28,17 @@ run-name: >-
     && github.event.workflow_run.head_branch != '' && github.event.workflow_run.head_branch != github.event.repository.default_branch
     && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/')
     && format('merge-gates batch queue head {0}', github.event.workflow_run.head_sha))
+  || ((github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
+  && (contains(github.event.comment.body, 'codex-review-state') || contains(github.event.changes.body.from, 'codex-review-state')))
+  || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
+  && (contains(github.event.comment.body, 'VERDICT') || contains(github.event.comment.body, 'REVIEWER:') || contains(github.event.comment.body, 'GLMREV')
+  || contains(github.event.comment.body, 'DESIGN:') || contains(github.event.comment.body, 'DESIGN (sonnet):') || contains(github.event.comment.body, 'DESIGN-ACCEPTED') || contains(github.event.comment.body, 'REVIEW-TIER:')
+  || contains(github.event.comment.body, 'VERIFIED:') || contains(github.event.comment.body, 'EVIDENCE-DEFERRED:') || contains(github.event.comment.body, 'VISUAL-ACCEPT')
+  || contains(github.event.comment.body, 'MAC-PIN-ALLOWED:') || contains(github.event.changes.body.from, 'MAC-PIN-ALLOWED:')
+  || contains(github.event.changes.body.from, 'VERDICT') || contains(github.event.changes.body.from, 'REVIEWER:') || contains(github.event.changes.body.from, 'GLMREV')
+  || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'DESIGN (sonnet):') || contains(github.event.changes.body.from, 'DESIGN-ACCEPTED') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
+  || contains(github.event.changes.body.from, 'VERIFIED:') || contains(github.event.changes.body.from, 'EVIDENCE-DEFERRED:') || contains(github.event.changes.body.from, 'VISUAL-ACCEPT'))))
+  && 'merge-gates batch comment'
   || 'merge-gates batch', inputs.wake && format(' (wake {0})', inputs.wake) || '') }}
 on:
   issue_comment:
@@ -110,7 +123,7 @@ on:
         default: ""
 # Coalesce pending wakes that read the same live state before they compete for
 # the publisher job. The running workflow is never cancelled. Only admitted
-# comments can replace a batch (keep the predicate equal to the job's if).
+# comments can replace a batch (keep the predicate equal to the job's if, the run name's and decide's).
 # Dispatches, schedules, lifecycle probes and recovery keep unique keys: a
 # comment batch skips recently validated heads, so it must not replace them.
 # They still queue ahead of a group wake, so each of them also evaluates the
@@ -171,10 +184,13 @@ jobs:
     #   the result, and every later event re-reads all comments anyway.
     # - workflow_run: completions of listed PR, queue and same-repository branch workflows. Manual branch
     #   runs can count as PR CI even when their event has no PR list. Skipped probes have no gate evidence.
+    # - decide (#2696, #2719): a run that can change no gate takes no slot. Only its explicit answer filters: without
+    #   one (not asked, failed, lost runner) the job runs. !cancelled() lets it run when decide is skipped or failed.
     # A skipped run posts nothing: the required `modelplan-gates` status is a commit status this job writes, so
     # skipping leaves the head's last evaluated state (or no status, which blocks), never a pass.
+    needs: decide
     if: >-
-      ${{ (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
+      ${{ ((github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
       && (contains(github.event.comment.body, 'codex-review-state') || contains(github.event.changes.body.from, 'codex-review-state')))
       || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
       && (contains(github.event.comment.body, 'VERDICT') || contains(github.event.comment.body, 'REVIEWER:') || contains(github.event.comment.body, 'GLMREV')
@@ -199,7 +215,8 @@ jobs:
       || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
       && (contains(github.event.comment.body, 'Design-conformance review') || contains(github.event.changes.body.from, 'Design-conformance review'))
       && vars.DESIGN_VERDICT_MODE == 'enforce')
-      || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
+      || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+      && needs.decide.outputs.idle != 'true' && !cancelled() }}
     # Split scheduled queue and PR catch-up so each retains its own budget and timeout.
     strategy:
       fail-fast: false
@@ -310,3 +327,135 @@ jobs:
         with:
           path: .merge-gates-pr-evaluations.json
           key: ${{ steps.evaluation_times.outputs.cache-primary-key }}
+
+  # #2696, #2719: decided before the publisher slot. gates is skipped (the run then concludes success, which merge-gates-wake
+  # ignores) for a run that can change no gate:
+  # - check: a completed PR check of a head that belongs only to draft or closed PRs, or that its PR has already replaced.
+  # - group: a completed check of a merge group that left the queue: no queue ref and no queue entry has its commit, the two
+  #   signs with which evaluate.mjs ends such a run. The creation probe can beat both listings, so it is never asked.
+  # - batch: a comment batch with a newer comment batch pending. Both evaluate every open PR from live state, and the newer one
+  #   has yet to read it. Only a higher run number counts, so of two batches at most the older one skips. Other runs called
+  #   "merge-gates batch" evaluate one head only (completions of the PR workflows, reviews): they neither skip nor stand in.
+  # - lifecycle: a probe of a head that belongs only to draft, closed or replaced PRs, none of them in the queue or with
+  #   auto-merge, and whose own modelplan-gates status is not success. closed, converted_to_draft and a hold label withdraw an
+  #   earlier success, so a success always keeps the slot. The answer must be at least as new as the event: an older one would
+  #   still call a PR a draft that has just become ready. A PR that becomes ready later has its own event. The status is read
+  #   last; an evaluation that posts a success after that reads the PR again and withdraws it itself (evaluate.mjs post).
+  # Never asked: reviews, queue heads, dispatches (recovery, wakes, inputs) and schedules.
+  # Fail open: idle is "true" only for complete, well-formed answers; a refused, partial or unknown one runs the evaluation.
+  # One or two requests per run from the workflow token's budget (1000 an hour for the repository), none from the gates App's.
+  decide:
+    if: >-
+      ${{ (github.event_name == 'workflow_run' && github.event.action == 'completed'
+      && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_sha
+      && !(github.event.workflow_run.conclusion == 'skipped' && (startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml')
+      || github.event.workflow_run.display_title == 'Ready-only CI deferred: draft PR (no ready proof)')))
+      || (github.event_name == 'workflow_run' && github.event.action == 'completed'
+      && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.head_sha
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/main/')
+      && !startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml'))
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
+      && (contains(github.event.comment.body, 'codex-review-state') || contains(github.event.changes.body.from, 'codex-review-state')))
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
+      && (contains(github.event.comment.body, 'VERDICT') || contains(github.event.comment.body, 'REVIEWER:') || contains(github.event.comment.body, 'GLMREV')
+      || contains(github.event.comment.body, 'DESIGN:') || contains(github.event.comment.body, 'DESIGN (sonnet):') || contains(github.event.comment.body, 'DESIGN-ACCEPTED') || contains(github.event.comment.body, 'REVIEW-TIER:')
+      || contains(github.event.comment.body, 'VERIFIED:') || contains(github.event.comment.body, 'EVIDENCE-DEFERRED:') || contains(github.event.comment.body, 'VISUAL-ACCEPT')
+      || contains(github.event.comment.body, 'MAC-PIN-ALLOWED:') || contains(github.event.changes.body.from, 'MAC-PIN-ALLOWED:')
+      || contains(github.event.changes.body.from, 'VERDICT') || contains(github.event.changes.body.from, 'REVIEWER:') || contains(github.event.changes.body.from, 'GLMREV')
+      || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'DESIGN (sonnet):') || contains(github.event.changes.body.from, 'DESIGN-ACCEPTED') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
+      || contains(github.event.changes.body.from, 'VERIFIED:') || contains(github.event.changes.body.from, 'EVIDENCE-DEFERRED:') || contains(github.event.changes.body.from, 'VISUAL-ACCEPT'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      idle: ${{ steps.head.outputs.idle }}
+    steps:
+      - id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIND: ${{ github.event_name == 'issue_comment' && 'batch' || github.event.workflow_run.event == 'merge_group' && 'group' || startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml') && 'lifecycle' || 'check' }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT_AT: ${{ github.event.workflow_run.created_at }}
+          LINKED: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY" owner="${GITHUB_REPOSITORY%%/*}" name="${GITHUB_REPOSITORY#*/}" idle=
+          # Every list is read as one page: 100 entries, or a total that differs, may hide more, and then nothing is decided.
+          case "$KIND" in
+          check)
+            # The read the evaluator starts from. An empty list proves nothing, and 100 entries may have another page.
+            pulls=$(gh api "$api/commits/$HEAD_SHA/pulls?per_page=100") || exit 0
+            idle=$(jq -r --arg head "$HEAD_SHA" '
+              type == "array" and length > 0 and length < 100
+              and all(.[]; (.head.sha | test("^[0-9a-f]{40}$"))
+                and (.state == "closed" or (.state == "open" and (.draft | type) == "boolean")))
+              and all(.[]; .state == "closed" or .draft or .head.sha != $head)' <<< "$pulls") || exit 0
+            ;;
+          group)
+            refs=$(gh api "$api/git/matching-refs/heads/gh-readonly-queue/main/?per_page=100") || exit 0
+            idle=$(jq -r --arg head "$HEAD_SHA" '
+              type == "array" and length < 100 and all(.[]; .object.sha | test("^[0-9a-f]{40}$"))
+              and all(.[]; .object.sha != $head)' <<< "$refs") || exit 0
+            if [ "$idle" = true ]; then
+              idle=
+              queue=$(gh api graphql -f owner="$owner" -f name="$name" -f query='query($owner: String!, $name: String!) {
+                repository(owner: $owner, name: $name) { mergeQueue(branch: "main") { entries(first: 100) {
+                  totalCount nodes { state headCommit { oid } pullRequest { number } } } } } }') || exit 0
+              # An entry without a commit is a queued one that waits for its group. If it is this group's own PR, the commit
+              # may be the one that is missing.
+              idle=$(jq -r --arg head "$HEAD_SHA" --arg branch "$HEAD_BRANCH" '
+                ($branch | capture("^gh-readonly-queue/main/pr-(?<pr>[0-9]+)-").pr | tonumber) as $own
+                | (has("errors") | not) and (.data.repository.mergeQueue.entries
+                | (.nodes | type) == "array" and .totalCount == (.nodes | length)
+                and all(.nodes[]; if .headCommit == null then .state == "QUEUED" and (.pullRequest.number | type) == "number" and .pullRequest.number != $own
+                  else (.headCommit.oid | test("^[0-9a-f]{40}$")) and .headCommit.oid != $head end))' <<< "$queue") || exit 0
+            fi
+            ;;
+          batch)
+            runs=$(gh api "$api/actions/workflows/merge-gates.yml/runs?event=issue_comment&status=pending&per_page=100") || exit 0
+            idle=$(jq -r --argjson run "$RUN_NUMBER" '
+              (.workflow_runs | type) == "array" and .total_count == (.workflow_runs | length)
+              and all(.workflow_runs[]; (.run_number | type) == "number")
+              and any(.workflow_runs[]; .run_number > $run and .event == "issue_comment" and .status == "pending"
+                and .head_branch == "main" and .display_title == "merge-gates batch comment")' <<< "$runs") || exit 0
+            ;;
+          lifecycle)
+            # The PR list of a commit leaves out closed PRs, so the PRs of the head branch are read with it.
+            pulls=$(gh api graphql -f owner="$owner" -f name="$name" -f sha="$HEAD_SHA" -f branch="$HEAD_BRANCH" -f query='
+              query($owner: String!, $name: String!, $sha: GitObjectID!, $branch: String!) { repository(owner: $owner, name: $name) {
+                object(oid: $sha) { ... on Commit { associatedPullRequests(first: 100) { totalCount nodes { ...pr } } } }
+                pullRequests(headRefName: $branch, first: 100) { totalCount nodes { ...pr } } } }
+              fragment pr on PullRequest { number state isDraft headRefOid updatedAt isInMergeQueue autoMergeRequest { enabledAt } mergeCommit { oid } }') || exit 0
+            idle=$(jq -r --arg head "$HEAD_SHA" --arg at "$EVENT_AT" --argjson linked "$LINKED" '
+              # An event updates its PR a few seconds before its run is created.
+              ($at | fromdateiso8601 - 30) as $since
+              | (has("errors") | not) and (.data.repository | [.object.associatedPullRequests, .pullRequests]
+              | all(.[]; (.nodes | type) == "array" and .totalCount == (.nodes | length))
+              and (map(.nodes[]) | length > 0
+                and all(.[]; (.headRefOid | test("^[0-9a-f]{40}$")) and (.isDraft | type) == "boolean"
+                  and (.state == "OPEN" or .state == "CLOSED" or .state == "MERGED")
+                  and .isInMergeQueue == false and has("autoMergeRequest") and has("mergeCommit"))
+                and all(.[]; .state != "OPEN" or .isDraft or .headRefOid != $head)
+                # The evaluator also disables auto-merge, and a merged PR can be named by its merge commit.
+                and all(.[]; (.headRefOid != $head or .autoMergeRequest == null) and .mergeCommit.oid != $head)
+                and ([$linked[].number] - map(.number) == [])
+                and (map(select(.headRefOid == $head)) as $own
+                  | if $own == [] then any(.[]; .updatedAt | fromdateiso8601 >= $since)
+                    else all($own[]; .updatedAt | fromdateiso8601 >= $since) end)))' <<< "$pulls") || exit 0
+            if [ "$idle" = true ]; then
+              idle=
+              status=$(gh api "$api/commits/$HEAD_SHA/status?per_page=100") || exit 0
+              idle=$(jq -r --arg head "$HEAD_SHA" '
+                .sha == $head and (.statuses | type) == "array" and .total_count == (.statuses | length)
+                and all(.statuses[]; (.context | type) == "string" and (.state | type) == "string")
+                and all(.statuses[]; .context != "modelplan-gates" or .state == "pending" or .state == "failure" or .state == "error")' <<< "$status") || exit 0
+            fi
+            ;;
+          esac
+          echo "idle=$idle" >> "$GITHUB_OUTPUT"
+          echo "$KIND ${HEAD_SHA:-$RUN_NUMBER}: no gate to change = ${idle:-unknown}"

@@ -527,3 +527,42 @@ func TestUnnamedImportedUsageRecomputesLiveShares(t *testing.T) {
 		t.Fatal("the live ranking passed in was changed")
 	}
 }
+
+// A live project below the top ten can enter the ranking after its imported totals are added.
+func TestImportedProjectsMergeBeforeRankingCut(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local)
+	v := PerfView{Now: now, OK: true}
+	for i := 0; i < 11; i++ {
+		v.Ledger.Sessions = append(v.Ledger.Sessions, PerfSession{
+			ProjectRef: fmt.Sprintf("ref-%d", i), ProjectLabel: fmt.Sprintf("project-%d", i),
+			LastAt: now, Days: []SessionDay{{Day: "2026-11-20", ObservedOutputTokens: int64(190 - 10*i)}},
+		})
+	}
+	live := v.Projects()
+	ps := []ImportProject{{Day: "2026-11-18", Name: "project-10", ObservedOutputTokens: 20}}
+	rows := []PerfRow{{Day: "2026-11-18", ObservedOutputTokens: 20}}
+	merged := live.WithImportedProjects(t.TempDir(), now, ps, rows)
+	for _, w := range []ProjectWindow{merged.Recent7d, merged.Recent30d} {
+		if w.Projects != 11 {
+			t.Errorf("Projects = %d, want 11", w.Projects)
+		}
+		if len(w.Top) != 10 {
+			t.Fatalf("Top length = %d, want 10", len(w.Top))
+		}
+		matches := 0
+		for _, p := range w.Top {
+			if p.Label != nil && *p.Label == "project-10" {
+				matches++
+				if p.Ref != "ref-10" || p.ObservedOutputTokens != 110 || p.Sessions != 1 {
+					t.Errorf("merged project = %+v, want live ref, 110 tokens and one session", p)
+				}
+			}
+		}
+		if matches != 1 {
+			t.Errorf("project-10 appears %d times in merged top ten, want once", matches)
+		}
+	}
+	if live.Recent7d.Projects != 11 || len(live.Recent7d.Top) != 10 || live.Recent7d.Top[9].Ref != "ref-9" {
+		t.Fatalf("live ranking = %+v", live.Recent7d)
+	}
+}

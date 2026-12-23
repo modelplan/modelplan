@@ -95,8 +95,16 @@ test('D696 exempts one opt-in TE key click', () => {
   assert.match(source, KEY_CLICK);
   assert.doesNotMatch(source.replace(KEY_CLICK, '').replace(KEY_CLICK_TYPE, ''), WEB);
 });
+const webFiles = () => ['desktop/cockpit/src', 'desktop/cockpit/prototype', 'desktop/cockpit/web', 'desktop/cockpit/study', 'desktop/cockpit/shared'].flatMap(dir => files(join(root, dir), ['.ts', '.js', '.mjs', '.html']));
+
+test('MOT-2.3-12 the web scan includes the shared runtime the cockpit build packages', () => {
+  const scanned = new Set(webFiles().map(path => relative(root, path)));
+  // One module from each level of build.mjs sharedModules, so a shallow or partial walk fails too.
+  for (const name of ['i18n.js', 'mfd-pages/fmt.js', 'strings/common.js'])
+    assert.ok(scanned.has(join('desktop', 'cockpit', 'shared', 'runtime', name)), `not scanned: shared/runtime/${name}`);
+});
 test('MOT-2.3-12 the cockpit web page creates no unapproved audio and does not vibrate', () => {
-  const web = ['desktop/cockpit/src', 'desktop/cockpit/prototype', 'desktop/cockpit/web', 'desktop/cockpit/study'].flatMap(dir => files(join(root, dir), ['.ts', '.js', '.mjs', '.html']));
+  const web = webFiles();
   assert.ok(web.length > 20, `scanned ${web.length} web files`);
   assert.deepEqual(offenders(web, WEB, path => relative(root, path) === KEY_CLICK_PATH ? strippedSource(path).replace(KEY_CLICK, key => key.replace(/[^\n]/g, ' ')).replace(KEY_CLICK_TYPE, '') : strippedSource(path)), []);
 });
