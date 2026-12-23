@@ -63,6 +63,31 @@ test("a burst of failed runs shares one pending slot and dispatches at reset wit
   assert.equal(gh.posts.length, 1);
 });
 
+test("#2425: a later queue-only wake does not replace the pending wake that hands on the PR batch", async () => {
+  const { group, "cancel-in-progress": cancel } = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc.jobs.wake.concurrency;
+  assert.equal(cancel, false);
+  const key = new Function("inputs", "startsWith", "format", `return (${group.replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
+  const slot = (wake) => key({ conclusion: "failure", ...wake }, (value, prefix) => value.startsWith(prefix), (pattern, value) => pattern.replace("{0}", value));
+  const at = (hour) => `2026-12-05T0${hour}:54:22.000Z`;
+  const wakes = [
+    { run_id: "20", title: `merge-gates recovery ${at(1)}`, targets: [{ group_sha: SHA }] },
+    { run_id: "21", title: `merge-gates recovery ${at(1)} with PR batch`, targets: [{ group_sha: SHA }, { batch: true }] },
+    { run_id: "22", title: `merge-gates recovery ${at(2)}`, targets: [{ group_sha: SHA }] },
+  ];
+  // GitHub: one run of a concurrency group runs, one waits, and a newer one replaces the waiting one.
+  const running = new Map(), pending = new Map();
+  for (const wake of wakes) (running.has(slot(wake)) ? pending : running).set(slot(wake), wake);
+  const posts = [];
+  for (const wake of [...running.values(), ...pending.values()]) {
+    const gh = fakeGh([{ message: noteMsg(wake.targets) }]);
+    await main({ ...env, RUN_ID: wake.run_id }, { gh, now: () => Date.parse(at(1)) + WAKE_SLACK_MS, wait: async () => {},
+      event: { ...WR, id: Number(wake.run_id), event: "workflow_dispatch", display_title: wake.title } });
+    posts.push(...gh.posts.map(([, body]) => ({ from: wake.run_id, recover_pr: body.inputs.recover_pr === true })));
+  }
+  assert.ok(posts.some(({ from, recover_pr }) => from === "21" && recover_pr), "the PR batch recovery is still dispatched");
+  assert.equal(posts.length, 3, JSON.stringify(posts));
+});
+
 test("main: after reset, dispatches one queue recovery with optional PR work one hop deeper", async () => {
   const gh = fakeGh([{ message: "unrelated" }, { message: noteMsg([{ group_sha: SHA }, { pr: "1446" }, { sha: SHA }, { queue_head: SHA }], 1) }]);
   const done = await main(env, { gh, event: WR, now: () => Date.parse("2026-12-05T01:54:22Z") + WAKE_SLACK_MS });

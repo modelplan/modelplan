@@ -58,8 +58,10 @@ jobs:
     if: ${{ inputs.title && github.event_name == 'workflow_dispatch' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' }}
     # Skipped jobs do not compete for a slot. An unrelated failure cannot
     # replace an interrupted sweep's continuation. PR-head retries retain their own slots.
+    # Each recovery has a slot of its own too: a group keeps one pending run, so a later wake for the queue alone would replace
+    # one that still has to hand on the PR batch.
     concurrency:
-      group: ${{ startsWith(inputs.title, 'merge-gates PR head ') && format('merge-gates-wake-pr-{0}', inputs.run_id) || inputs.conclusion == 'success' && format('merge-gates-wake-handoff-{0}', inputs.run_id) || startsWith(inputs.title, 'merge-gates recovery ') && 'merge-gates-wake-recovery' || 'merge-gates-wake' }}
+      group: ${{ startsWith(inputs.title, 'merge-gates PR head ') && format('merge-gates-wake-pr-{0}', inputs.run_id) || inputs.conclusion == 'success' && format('merge-gates-wake-handoff-{0}', inputs.run_id) || startsWith(inputs.title, 'merge-gates recovery ') && format('merge-gates-wake-recovery-{0}', inputs.run_id) || 'merge-gates-wake' }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
