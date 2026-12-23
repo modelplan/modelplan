@@ -16,7 +16,7 @@ import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, 
 
 export function paintExpand(c: TE) {
   const expand = c.get('te-expand');
-  // D935: the key is named for the panel it opens; only its mark and spoken action say that the Deck already exists.
+  // D908: the same word in both states; only the mark and the spoken action say that the Deck already exists.
   writeKey(expand, icon(c.offersDeck ? 7 : 8) + c.text('expand'));
   expand.setAttribute('aria-label', c.text(c.offersDeck ? 'toDeckLabel' : 'expandLabel'));
 }
@@ -130,7 +130,7 @@ export function glanceSingleHTML(c: TE, row: QuotaRow, now: number) {
       <small class="te-glance-pace">${html(quotaPace(c, window, row, now))}</small></button></div></div>`).join('');
 }
 
-/** #2607: the last line names the subscriptions it stands for, used up first, then running out, and opens the Full Panel. */
+/** #2607: the last line names the subscriptions it stands for, used up first, then running out, and opens the Deck. */
 export function glanceRestHTML(c: TE) {
   const rest = c.rows.slice(glanceVisible(c.rows).length);
   if (!rest.length) return '';
