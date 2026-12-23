@@ -163,7 +163,10 @@ import ModelPlanWire
             allowedEnvironment: profile.childEnvironment(ProcessInfo.processInfo.environment.filter { WireChildEnvironment.allows(key: $0.key, value: $0.value) }),
             minimumServerVersion: EngineRowsEntry.minimumAppServerVersion), settingsStore: preferences,
             // D324: the installed app is the one that samples this Mac (resource plugin, default on).
-            installsResourcePlugin: true, credentialReader: SecurityItemReader())
+            installsResourcePlugin: true,
+            // P2-54: only the installed app on the real profile has the Keychain; there is one item set per Mac user.
+            readerKeyVault: profile.isFresh ? nil : ReaderKeyVault.installed(),
+            credentialReader: SecurityItemReader())
         NSApplication.shared.delegate = app
         // D57: once the run loop is up, ask the person to remove a pre-rename app that is still running.
         Task { @MainActor in LegacyAppNotice.presentIfNeeded() }
