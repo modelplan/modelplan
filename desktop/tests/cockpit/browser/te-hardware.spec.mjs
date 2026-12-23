@@ -537,6 +537,31 @@ test('without a recommendation the native frame still accepts published tiers fo
   expect(await lastFrame(page)).toHaveProperty('previewTier', 'H');
 });
 
+test('the native frame carries a published fallback separately from current and recommended tiers', async ({ page }) => {
+  const { data } = fixture('normal');
+  for (const model of [...data.details.publication.models, ...data.details.publishedModels ?? []]) {
+    model.recommended = '';
+    model.efforts = [
+      { effort: 'high', label: 'High', ability: 40, cost: 2, time: 30, star: false },
+      { effort: 'xhigh', label: 'Extra high', ability: 46, cost: 3, time: 45, star: false },
+      { effort: 'max', label: 'Max', ability: 46, cost: 4, time: 90, star: false },
+    ];
+  }
+  const deck = await open(page, { native: true, data: withoutCurrentEfforts(data) });
+  async function expectFallback() {
+    const frame = await lastFrame(page);
+    expect(frame.fallbackTier).toBe('XH');
+    expect(frame).not.toHaveProperty('currentTier');
+    expect(frame).not.toHaveProperty('recommendedTier');
+    return frame;
+  }
+  expect(await expectFallback()).not.toHaveProperty('previewTier');
+  await deck.do.tier(4);
+  expect(await expectFallback()).toHaveProperty('previewTier', 'MAX');
+  await deck.do.tier(3);
+  expect(await expectFallback()).not.toHaveProperty('previewTier');
+});
+
 /** Publish distinct synthetic models so an empty or small original ranking cannot collapse the requested count. */
 const withModelCount = (data, count) => {
   const { publication } = data.details;
@@ -866,9 +891,11 @@ test('TS-08 native range replay receives the same faint line through a scale han
   await expect(page.locator('.te-tape-more')).toBeVisible();
   const frame = () => page.evaluate(() => window.frames.at(-1).frame);
   expect(await frame()).toMatchObject({ sliderPosition: 0, sliderPreview: 1000 });
+  // B1: the push widens the scale and the native slider goes with it; back to now restores the user's range.
   await page.mouse.move(band.x + band.width + 25, band.y + 12);
-  expect(await frame()).toMatchObject({ sliderPosition: 0, sliderPreview: 1000 });
+  expect(await frame()).toMatchObject({ sliderPosition: 1, sliderPreview: 1000 });
   await page.mouse.up();
+  expect(await frame()).toMatchObject({ sliderPosition: 1, sliderPreview: 1000 });
   await tape.press('Escape');
   expect(await frame()).toMatchObject({ sliderPosition: 0 });
   expect((await frame()).sliderPreview).toBeUndefined();
@@ -891,6 +918,35 @@ test('P2-47 TS-10 only live horizontal contact can push past the edge', async ({
   await scroll('changed', 20);
   await expect(range).toHaveAttribute('data-range', '7d');
   await scroll('ended');
+});
+
+test('a late trackpad end releases the tape and starts its 60 s return', async ({ page }) => {
+  const { input } = await open(page, { native: true });
+  const band = await page.locator('.te-tape-overlay').boundingBox();
+  const scroll = (phase, dx = 0) => input({ kind: 'tapeScroll', phase,
+    x: Math.round(band.x + band.width / 2), y: Math.round(band.y + 12), delta: dx * 1000 });
+  const screen = page.locator('[data-role=te-screen]');
+  const returns = () => screen.evaluate(element => element.getAnimations()
+    .filter(animation => animation.effect?.getTiming().duration === 60_000).length);
+  const back = page.getByRole('button', { name: 'Back to now' });
+  await scroll('began');
+  await scroll('changed', 150);
+  await expect(back).toBeVisible();
+  // What the shell's link queues behind a full delivery queue: other inputs first, then the one end.
+  await input({ kind: 'lockedKeyHint', partId: 'key-next' });
+  expect(await returns()).toBe(0);
+  expect(await scroll('ended')).toBe(true);
+  await expect.poll(returns).toBe(1);
+  // A second end changes nothing, and the next gesture still moves the tape.
+  await scroll('ended');
+  expect(await returns()).toBe(1);
+  await scroll('began');
+  expect(await returns()).toBe(0);
+  await scroll('ended');
+  await expect.poll(returns).toBe(1);
+  await screen.evaluate(element => element.getAnimations()
+    .find(animation => animation.effect?.getTiming().duration === 60_000).finish());
+  await expect(back).toHaveCount(0);
 });
 
 for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) {
@@ -1090,4 +1146,22 @@ test('Q-21 native locked-key hint reaches the Deck conclusion', async ({ page })
   expect(await input({ kind: 'lockedKeyHint', partId: 'key-next' })).toBe(true);
   await expect(page.locator('.te-lower [role=status]')).toHaveText(next.reason);
   expect((await lastFrame(page)).lamps).toEqual(before.lamps);
+});
+
+
+test('a page turn from the LCD returns focus to the page key', async ({ page }) => {
+  const { input, keyEvent } = await open(page, { native: true });
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
+  await input(keyEvent('2', ['meta']));
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-page-usage' });
+});
+
+
+test('retrying a dropped page turn returns LCD focus to the page key', async ({ page }) => {
+  const { input, keyEvent } = await open(page, { native: true });
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
+  const turn = keyEvent('2', ['meta']);
+  expect(await input(turn, { viewRevision: 2 })).toBe(false);
+  expect(await input(turn)).toBe(true);
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-page-usage' });
 });

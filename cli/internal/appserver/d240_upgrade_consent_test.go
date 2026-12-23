@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,28 +85,26 @@ func (f *upgradeFixture) view(b *SharedBackend) {
 	}
 }
 
-// v060Store installs Copilot after the first run and lets D240 grant its local history, then
-// removes what v0.5.61 adds (#924): the deny records for the runtime/account scopes. What is
-// left is the store CLI v0.5.60 wrote: local history allowed, a Copilot tool record, and
-// copilot.runtime_usage undecided, which that tool record admits.
+// v060Store records a later Copilot install and applies only the local-history grant
+// that v0.5.60 wrote. The runtime scope is undecided and has no cleanup receipt.
 func (f *upgradeFixture) v060Store() {
 	f.t.Helper()
-	f.view(f.engine()) // baseline: Copilot is not installed yet
+	config := f.config()
+	config.LaterInstalled(config.Detect()) // baseline: Copilot is not installed yet
 	f.installed = true
-	f.view(f.engine())
-	err := consent.Transaction(consent.Path(), func(s *consent.State) error {
-		for _, d := range consent.Definitions() {
-			if d.Tool == "copilot" && d.Class != consent.Local {
-				delete(s.Scopes, d.ID)
-				delete(s.Revoked, d.ID)
-			}
-		}
-		return nil
-	}, nil)
-	if err != nil {
-		f.t.Fatal(err)
+	if !config.LaterInstalled(config.Detect())["copilot"] {
+		f.t.Fatal("fixture did not record Copilot as a later install")
 	}
-	state := consent.Capture().State()
+	state, _ := consent.Current()
+	grant := consent.Grant{RequestID: "v060-local-history", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+		ConsentTextVersion: consent.TextVersion, Allow: []string{"copilot.local_history"}}
+	receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{ReaderID: "native:copilot", Backend: "native"}, nil
+	}})
+	if err != nil || !receipt.Committed {
+		f.t.Fatalf("fixture grant failed: %+v, %v", receipt, err)
+	}
+	state = consent.Capture().State()
 	if !state.AllowsScope(consent.ScopeCopilotRuntimeUsage, consent.Automatic) {
 		f.t.Fatalf("fixture is not the v0.5.60 store: %+v", state.Scopes)
 	}
@@ -203,26 +202,47 @@ func TestD240UpgradeRepairRunsOnce(t *testing.T) {
 	f.assertCopilotRuntimeClosed()
 }
 
+// fillConsentStore pads the store to just under the 256 KiB a save refuses to exceed, so the next write that adds a
+// record fails for root too, which a permission fault would not. The returned func removes the padding.
+func fillConsentStore(t *testing.T) (empty func()) {
+	t.Helper()
+	const filler = "test-filler:"
+	pad := func(n int) {
+		t.Helper()
+		if err := consent.Transaction(consent.Path(), func(s *consent.State) error {
+			for key := range s.Hinted {
+				if strings.HasPrefix(key, filler) {
+					delete(s.Hinted, key)
+				}
+			}
+			if n > 0 {
+				s.Hinted[filler+strings.Repeat("x", n)] = true
+			}
+			return nil
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pad(1)
+	info, err := os.Stat(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pad(256<<10 - int(info.Size()) - 64) // 64 bytes of room: less than any new record needs
+	return func() { t.Helper(); pad(0) }
+}
+
 // #971 review (glm-971-1): the repair grant can fail or go stale (a concurrent consent change,
 // an unwritable store). Until it commits, the automatic scheduler must not admit the scopes the
 // v0.5.60 grant left open, and once it can commit the scheduler's own attempt records them off.
 func TestD240AutomaticRefreshWaitsForTheRepair(t *testing.T) {
 	f := newUpgradeFixture(t)
 	f.v060Store()
-	dir := filepath.Dir(consent.Path())
-	for _, lock := range []string{".lock", ".readers.lock"} { // the locks still work
-		if err := os.WriteFile(consent.Path()+lock, nil, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Chmod(dir, 0500); err != nil { // every consent write now fails
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+	emptyStore := fillConsentStore(t) // every consent write that adds a record now fails; reads and locks still work
 	b := f.running()
 	f.view(b) // the view's repair attempt fails
 	if !consent.Capture().State().AllowsScope(consent.ScopeCopilotRuntimeUsage, consent.Automatic) {
-		t.Fatal("fixture: the repair committed although the store is read-only")
+		t.Fatal("fixture: the repair committed although the store is full")
 	}
 	scheduler := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: b, Paths: f.paths, Run: quota.ExecuteScopeRefresh, Changed: b.Notify})
 	defer scheduler.Close()
@@ -235,9 +255,7 @@ func TestD240AutomaticRefreshWaitsForTheRepair(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	emptyStore()
 	signalAutomatic(scheduler)
 	deadline = time.Now().Add(30 * time.Second)
 	for {

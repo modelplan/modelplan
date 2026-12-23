@@ -297,6 +297,9 @@ struct StatusNoticePresentation {
     /// It starts at the real launch (`beginSetupAtLaunch`), so compositions that never launch the guide are unchanged.
     var setupActive: Bool { setupLaunched && settings.editor.snapshot?.preferences.onboarding.completed == false }
     private(set) var setupLaunched = false
+    /// The launch opens the OS gate before the saved setup mark is read. Until it is, `setupActive` cannot tell a first
+    /// run from a set-up profile, so the Quota Gauges wait.
+    private var onboardingUnresolved = false
     /// The launch's setup: if the saved mark says setup is not finished, the guide window, the "setting up" menu bar
     /// state and the held Quota Gauges and prewarm all start here, before the reader is asked for anything.
     func beginSetupAtLaunch() async {
@@ -655,9 +658,17 @@ struct StatusNoticePresentation {
         let ids = key == "all" ? composition.accountMembers.members.filter(\.isStable).map(\.id) : [key]
         for id in ids { activateMember(id) }
     }
+    private func isVisibleForRefresh(_ id: String) -> Bool {
+        // The admitted engine snapshot retains hidden members. Visibility belongs to Settings.
+        let snapshot = composition.presentedContent.snapshot
+        guard let preferences = settings.editor.snapshot?.preferences else { return false }
+        let visible = try? preferences.withoutUnstableMemberChoices(snapshot.subscriptions)
+            .presentedSubscriptionIDs(snapshot.inputs.map(\.id))
+        return visible?.contains(id) == true
+    }
     private func activateMember(_ id: String) {
         guard !terminating, !lifecyclePaused,
-              composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }) else { return }
+              isVisibleForRefresh(id) else { return }
         guard !memberRefreshInFlight.contains(id) else { return }
         _ = composition.dock.sweepRefresh(id)
         var handedOff = false
@@ -685,7 +696,7 @@ struct StatusNoticePresentation {
             }
             guard let adapter, !self.terminating, !self.lifecyclePaused,
                   self.composition.client.isCurrent(delivery),
-                  self.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }),
+                  self.isVisibleForRefresh(id),
                   self.composition.accountMembers.members.contains(where: {
                       $0.id == id && $0.isStable && $0.rowID == member.rowID && $0.source == member.source &&
                       $0.account.subscriptionRef == member.account.subscriptionRef && $0.account.accountLocator == member.account.accountLocator
@@ -695,7 +706,7 @@ struct StatusNoticePresentation {
             catch {
                 landed = false
                 guard !self.terminating, self.composition.client.isCurrent(delivery),
-                      self.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }) else { return }
+                      self.isVisibleForRefresh(id) else { return }
                 self.unavailableMemberRefreshes.insert(id); self.renderMenu()
             }
         }
@@ -1175,9 +1186,16 @@ struct StatusNoticePresentation {
 
     func allowDockPresentation() {
         // Owner 11-12: no Quota Gauges until Done; Done reveals it (`.revealDock`).
-        guard settingsAvailable, !setupActive, !lifecycleEverReady || !lifecyclePaused else { return }
+        guard settingsAvailable, !onboardingUnresolved, !setupActive,
+              !lifecycleEverReady || !lifecyclePaused || composition.holdsReading else { return }
         composition.dock.setPresentationAllowed(true)
         interactionBinding?.start()
+    }
+    /// The saved mark is known: a set-up profile gets its widget, a first run keeps it away through `setupActive`.
+    private func resolveOnboarding() {
+        guard onboardingUnresolved else { return }
+        onboardingUnresolved = false
+        allowDockPresentation()
     }
     func startLifecycle(workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
                         local: NotificationCenter = .default,
@@ -1189,11 +1207,13 @@ struct StatusNoticePresentation {
                         preparing: Bool = false) {
         guard !terminating else { return }
         if let lifecycleCoordinator {
-            if !preparing { lifecycleCoordinator.finishPreparation() }
+            // `beginSetupAtLaunch` has run: `setupActive` now speaks for an unfinished setup.
+            if !preparing { resolveOnboarding(); lifecycleCoordinator.finishPreparation() }
             return
         }
         let coordinator = AppLifecycleCoordinator(store: composition.store, client: composition.client)
         lifecycleCoordinator = coordinator
+        onboardingUnresolved = preparing
         coordinator.onStateChange = { [weak self] previous, current in
             self?.applyLifecycle(previous: previous, current: current)
         }
@@ -1201,6 +1221,7 @@ struct StatusNoticePresentation {
             guard let self, !self.lifecyclePaused else { return }
             self.composition.resumeDeadlines()
         }
+        composition.heldReadingDidChange = { [weak self] in self?.heldReadingChanged() }
         coordinator.setActivityPaused(activityPaused)
         coordinator.observeSystem(workspace: workspace, local: local, lockEvents: lockEvents, displayIDs: displayIDs,
                                   onConsole: onConsole, displaysAsleep: displaysAsleep, screenLocked: screenLocked) {
@@ -1218,6 +1239,7 @@ struct StatusNoticePresentation {
             composition.dock.resumeFromLifecycle()
             composition.resumeDeadlines()
             allowDockPresentation()
+            cockpitRecovery?()
             dockHelp?.resume()
             revealPendingWidgetIfReadable()
             renderMenu()
@@ -1230,7 +1252,8 @@ struct StatusNoticePresentation {
                 refreshStatusTooltip()
             }
             Task { [weak self] in await self?.restoreFirstRunIfNeeded() }
-        } else if previous.presentation == .ready || (previous.osGateOpen && !current.osGateOpen) {
+        } else if (previous.presentation == .ready && current.presentation != .ready)
+                    || (previous.osGateOpen && !current.osGateOpen) {
             withdrawForLifecycle()
         } else if !previous.osGateOpen && current.osGateOpen {
             allowDockPresentation()
@@ -1263,8 +1286,11 @@ struct StatusNoticePresentation {
         statusHelpRequestID = nil
         spotlight.finish(.withdrawn)
         dockHelp?.suspend()
+        // #2157 L4: a closed OS gate withdraws everything at once, a held reading too (a revoke can happen meanwhile).
+        // With the gate open, the widget keeps its place for a reading held across the engine restart.
+        if !dockPresentationGateOpen { composition.endHeldReading(privacy: true) }
         composition.suspendDeadlines()
-        composition.dock.pauseForLifecycle()
+        if !composition.holdsReading { composition.dock.pauseForLifecycle() }
         // Store sinks clear cockpit data at the delivery barrier. Keep the window through engine recovery.
         if !dockPresentationGateOpen {
             console?.hide()
@@ -1277,6 +1303,18 @@ struct StatusNoticePresentation {
         }
         renderMenu()
     }
+    /// A held reading started, or ended, while presentation is recovering.
+    private func heldReadingChanged() {
+        guard !terminating, lifecyclePaused, dockPresentationGateOpen else { return }
+        if composition.holdsReading {
+            composition.dock.resumeFromLifecycle()
+            allowDockPresentation()
+        } else {
+            composition.dock.pauseForLifecycle()
+        }
+    }
+    /// Presentation is ready again: the factory asks the cockpit to query once more.
+    var cockpitRecovery: (@MainActor () -> Void)?
     /// D37: an unassigned chord registers nothing. Each outcome is recorded for that exact chord.
     private func registerShortcuts(openCockpit: ShortcutChord, toggleDock: ShortcutChord) {
         guard let shortcutRegistrar else { return }
@@ -1409,6 +1447,7 @@ struct StatusNoticePresentation {
     func startEngineAlongsidePreparation() async {
         guard let coordinator = lifecycleCoordinator,
               await foundationStore.snapshot().preferences.onboarding.completed, !terminating else { return }
+        resolveOnboarding()
         LaunchTimingLog.shared.mark("engine-early-start")
         coordinator.enableEarlyExecution()
     }

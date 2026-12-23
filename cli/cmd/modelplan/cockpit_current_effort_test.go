@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -352,13 +353,69 @@ func TestKnobNothingKnownFallsBackToTheRecommendedEffort(t *testing.T) {
 	}
 	for _, ladder := range got.FallbackLadders {
 		if ladder.Model == "charlie" {
-			if ladder.Current != "" || ladder.Baseline != nil || len(ladder.Efforts) == 0 || len(ladder.Targets) != 0 {
-				t.Fatalf("Charlie should publish only detents: %+v", ladder)
+			// No ★: the baseline is the effort the page shows for it (highest ability), never a current one.
+			if ladder.Current != "" || ladder.Baseline == nil || ladder.Baseline.Effort != "xhigh" || ladder.Baseline.Basis != "fallback" ||
+				len(ladder.Efforts) == 0 || len(ladder.Targets) != len(ladder.Efforts) {
+				t.Fatalf("Charlie should compare against its fallback effort: %+v", ladder)
+			}
+			for _, target := range ladder.Targets {
+				if target.Effort == "xhigh" && (target.AbilityRatio == nil || *target.AbilityRatio != 1 || target.CostRatio == nil || *target.CostRatio != 1 ||
+					target.SpeedRatio == nil || *target.SpeedRatio != 1) {
+					t.Fatalf("the fallback effort must compare as one: %+v", target)
+				}
 			}
 			return
 		}
 	}
 	t.Fatal("Charlie lost its published detents")
+}
+
+// An unused model (no scope lists it) still gets a fallback ladder whose numbers are Go's own K1 comparison, within the
+// budget, so a client can select its hollow ring without computing a step itself.
+func TestKnobUnusedModelsPublishFallbackLadders(t *testing.T) {
+	r := newKnobRig(t, 10*24*time.Hour)
+	r.codex("alpha-alias", "high", r.now.Add(-2*time.Hour))
+	f := func(v float64) *float64 { return &v }
+	r.published.Models = append(r.published.Models,
+		digest.Model{ID: "delta", Name: "Delta", DeveloperID: "openai", Recommended: "medium", Efforts: k2Digest().Models[0].Efforts},
+		digest.Model{ID: "echo", Name: "Echo", DeveloperID: "openai", Efforts: []digest.Effort{
+			{Effort: "low", Label: "low", Ability: f(30), Cost: f(1), Time: f(1)},
+			{Effort: "high", Label: "high", Ability: f(30), Cost: f(2), Time: f(3)}}})
+	r.observeCodex()
+	r.observeLive()
+	got := r.read()
+	for _, id := range []string{"delta", "echo"} {
+		if got.model(t, "all", "alpha").Current == nil {
+			t.Fatal("alpha is used")
+		}
+		var ladder *knobLadder
+		for i := range got.FallbackLadders {
+			if got.FallbackLadders[i].Model == id {
+				ladder = &got.FallbackLadders[i]
+			}
+		}
+		if ladder == nil || ladder.Current != "" || ladder.Baseline == nil || len(ladder.Targets) != len(ladder.Efforts) {
+			t.Fatalf("%s: unused model without a comparison: %+v", id, ladder)
+		}
+	}
+	for _, ladder := range got.FallbackLadders {
+		switch ladder.Model {
+		case "delta":
+			if ladder.Baseline.Effort != "medium" || ladder.Baseline.Basis != "recommended" {
+				t.Fatalf("delta baseline: %+v", ladder.Baseline)
+			}
+			for _, target := range ladder.Targets {
+				if target.Effort == "max" && (target.AbilityRatio == nil || *target.AbilityRatio != 47.58/40) {
+					t.Fatalf("delta MAX must use the within-model chain: %+v", target)
+				}
+			}
+		case "echo":
+			// Equal ability: the cheaper effort is the baseline.
+			if ladder.Baseline.Effort != "low" || ladder.Baseline.Basis != "fallback" {
+				t.Fatalf("echo baseline: %+v", ladder.Baseline)
+			}
+		}
+	}
 }
 
 func TestKnobTwoThreadsInTheNewestMinute(t *testing.T) {
@@ -519,7 +576,20 @@ func TestKnobForgetsARemovedSource(t *testing.T) {
 			if m := got.model(t, "all", "alpha"); m.Current.Source != "claude-code" {
 				t.Fatalf("%+v", *m.Current)
 			}
-			b, err := json.Marshal(got)
+			// Fallback ladders are the publication's own and list every listed model whatever was used, so they say
+			// nothing about a source; everything the history decides must hold no trace of it.
+			shown := got
+			shown.FallbackLadders = nil
+			b, err := json.Marshal(shown)
+			ids := func(r knobResult) (out []string) {
+				for _, l := range r.FallbackLadders {
+					out = append(out, l.Model)
+				}
+				return out
+			}
+			if !slices.Equal(ids(before), ids(got)) {
+				t.Fatalf("which fallback ladders are published follows what was used: %v, then %v", ids(before), ids(got))
+			}
 			if err != nil || strings.Contains(string(b), "bravo") || strings.Contains(string(b), "codex") {
 				t.Fatalf("the removed source is still shown: %s, %v", b, err)
 			}

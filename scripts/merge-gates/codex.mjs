@@ -11,7 +11,8 @@
 // - Findings: Codex's inline review comments, severity "[P0]".."[P3]" (AGENTS.md "Review guidelines") or its "![P1 Badge]"
 //   form. An unresolved P0/P1 thread blocks (whatever head it was raised on: known blockers are preserved until resolved). An
 //   unresolved finding whose severity cannot be read, unreadable thread state, or a summary that reports unresolved findings
-//   none of which can be found, is pending. P2/P3 findings never block.
+//   none of which can be found, is pending. P2/P3 findings never block; a resolved one raised at the head can be found while every
+//   P0/P1 of the head has a qualified clearance (#2575).
 import { GLM_LANE, SOL_LANES, TERRA_LANES, dataSyncRunId, eligibleLanes, isReviewerApp, isShadowLane, isTrusted } from "./rules.mjs";
 
 export const CODEX_BOT = Object.freeze({ login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot", appId: 1144995 });
@@ -96,12 +97,24 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   let open = findings;
   const unqualified = new Set();
   // macrevb-1540-1: findings the reviewer App cleared (its authenticated CODEX-CLEARED reply, or its pinned resolver). Codex's summary flag
-  // is edited by Codex alone and can stay "unresolved" for exactly those, so they account for it; nothing else does.
+  // is edited by Codex alone and can stay "unresolved" for exactly those, so they account for it.
+  // #2575: so does a resolved P2/P3 raised at the reviewed head, whoever resolved it. An older head's finding cannot explain this head's
+  // flag, and a resolved P0/P1 or unreadable severity never does. Nor does the P2/P3 while a P0/P1 (or unreadable-severity) finding of
+  // the head lacks a qualified clearance, in either loop mode: the flag may be that finding's, and pending is its last safeguard.
   let accounted = 0;
+  const isAdvisory = (c) => ["P2", "P3"].includes(findingSeverity(c.body));
+  const qualifiedlyCleared = (c) => appCleared(c.id, reviewComments) ||
+    (Array.isArray(threads) && threads.some((t) => t?.resolved === true && t.firstCommentId === c.id && isQualifiedResolver(t.resolvedBy)));
+  const headBlockerUncleared = findings.some((c) => c.original_commit_id === head && !isAdvisory(c) && !qualifiedlyCleared(c));
+  const resolvedAdvisory = (c) => !headBlockerUncleared && c.original_commit_id === head && isAdvisory(c);
   if (findings.length && rule === "any") {
     if (!Array.isArray(threads)) return pending("Codex finding threads unreadable");
     const resolved = new Set(threads.filter((t) => t?.resolved === true).map((t) => t.firstCommentId));
-    open = findings.filter((c) => !resolved.has(c.id));
+    open = findings.filter((c) => {
+      if (!resolved.has(c.id)) return true;
+      if (resolvedAdvisory(c)) accounted++;
+      return false;
+    });
   } else if (findings.length) {
     // Fail closed (WP4 round 3): unreadable thread state resolves nothing, so P0/P1 and unreadable-severity findings block (never pending,
     // which the GLM fallback could admit).
@@ -116,7 +129,7 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
       if (appCleared(c.id, reviewComments)) { accounted++; return false; }
       if (!resolvedBy.has(c.id)) { if ((!threadsRead || openThread.has(c.id)) && findingSeverity(c.body) === null) unqualified.add(c.id); return true; }
       const sev = findingSeverity(c.body);
-      if (sev === "P2" || sev === "P3") return false;
+      if (sev === "P2" || sev === "P3") { if (resolvedAdvisory(c)) accounted++; return false; }
       if (isQualifiedResolver(resolvedBy.get(c.id))) { if (bareLogin(resolvedBy.get(c.id).login) === bareLogin(REVIEWER_APP_BOT.login)) accounted++; return false; }
       if (sev === null) unqualified.add(c.id); // unreadable severity + unqualified resolver: as blocking as a P1 (cannot be waved through)
       return true;
@@ -201,6 +214,7 @@ export async function readCodex({ gh, repo, number, comments, head, rule = "qual
   } catch (e) {
     if (requireReadable) throw e;
     log({ pr: number, codexComments: `unreadable: ${String(e?.message || e).slice(0, 120)}` });
+    if (e?.partialRead) return { state: "incomplete", why: "Codex comment read incomplete. Rerun the gate after the read failure clears." };
     return { state: "pending", why: "Codex findings unreadable" };
   }
   let threads = null;

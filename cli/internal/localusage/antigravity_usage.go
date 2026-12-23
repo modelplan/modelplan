@@ -50,6 +50,55 @@ var antigravityRoots = []string{
 	".gemini/antigravity-backup", ".gemini/antigravity-acp", ".config/antigravity",
 }
 
+// Orca and T3 Code run Antigravity with one folder per profile, so a conversation folder is
+// <home>/<parent>/<profile>/<below> (ccusage 9dc125a5 rust/adapters/antigravity/src/paths.rs).
+// These are fixed folders below home: ccusage's ORCA_USER_DATA_PATH, T3CODE_HOME and
+// ANTIGRAVITY_DATA_DIR overrides are not read.
+var antigravityProfileRoots = []struct{ parent, below string }{
+	{".gemini/sessions", "conversations"},
+	{".config/orca/agy-sessions", "conversations"},
+	{"Library/Application Support/orca/agy-sessions", "conversations"},
+	{"AppData/Roaming/orca/agy-sessions", "conversations"},
+	{".t3/userdata/providers/antigravity", "antigravity-acp/conversations"},
+	{".t3/dev/providers/antigravity", "antigravity-acp/conversations"},
+}
+
+// agRootLive checks metadata only; profile folders are listed during admitted discovery.
+func agRootLive(home string) bool {
+	for _, root := range antigravityRoots {
+		if safePath(filepath.Join(home, filepath.FromSlash(root), "conversations"), true) == nil {
+			return true
+		}
+	}
+	for _, r := range antigravityProfileRoots {
+		if safePath(filepath.Join(home, filepath.FromSlash(r.parent)), true) == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// agProfiles names the folders among the first agMaxScan entries of parent. A missing,
+// unreadable or symlinked parent has none, and a symlinked or hidden entry is not a profile.
+func agProfiles(parent string) []string {
+	if safePath(parent, true) != nil {
+		return nil
+	}
+	f, err := os.Open(parent)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	entries, _ := f.ReadDir(agMaxScan) // entries read before an error still count
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
 // agListHook observes every enumeration of an Antigravity conversation store; tests use it to
 // prove nothing is listed before consent. It is nil in production.
 var agListHook func(home string)
@@ -77,23 +126,19 @@ func antigravityDatabases(home string, stillValid func() bool) []string {
 		mod  time.Time
 	}
 	var found []candidate
-	scanned := 0
-	for _, root := range antigravityRoots {
-		if !historyDiscoveryAllowed(stillValid) {
-			return nil
-		}
-		dir := filepath.Join(home, filepath.FromSlash(root), "conversations")
+	// Each root has its own scan budget, so a crowded one never hides the others.
+	walk := func(dir string, scanned *int) (revoked bool) {
 		if safePath(dir, true) != nil {
-			continue
+			return false
 		}
 		walkErr := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if !historyDiscoveryAllowed(stillValid) {
 				return errHistoryDiscoveryRevoked
 			}
-			if err != nil || scanned >= agMaxScan {
+			if err != nil || *scanned >= agMaxScan {
 				return filepath.SkipDir
 			}
-			scanned++
+			*scanned++
 			if d.Type()&os.ModeSymlink != 0 {
 				if d.IsDir() {
 					return filepath.SkipDir
@@ -107,8 +152,24 @@ func antigravityDatabases(home string, stillValid func() bool) []string {
 			}
 			return nil
 		})
-		if errors.Is(walkErr, errHistoryDiscoveryRevoked) {
+		return errors.Is(walkErr, errHistoryDiscoveryRevoked)
+	}
+	for _, root := range antigravityRoots {
+		scanned := 0
+		if !historyDiscoveryAllowed(stillValid) || walk(filepath.Join(home, filepath.FromSlash(root), "conversations"), &scanned) {
 			return nil
+		}
+	}
+	for _, r := range antigravityProfileRoots {
+		if !historyDiscoveryAllowed(stillValid) {
+			return nil
+		}
+		parent := filepath.Join(home, filepath.FromSlash(r.parent))
+		scanned := 0
+		for _, profile := range agProfiles(parent) {
+			if !historyDiscoveryAllowed(stillValid) || walk(filepath.Join(parent, profile, filepath.FromSlash(r.below)), &scanned) {
+				return nil
+			}
 		}
 	}
 	sort.Slice(found, func(i, j int) bool {
@@ -932,6 +993,12 @@ func agGenerationIdentities(session string, idx int64, steps []int64) []string {
 	return out
 }
 
+// agRetryIdentity keys a retry that logged no id of its own by its place in the conversation,
+// so that a copy of the conversation in another root counts it once.
+func agRetryIdentity(table, session string, idx int64, n int) []string {
+	return []string{"retry:" + table + ":" + session + ":" + strconv.FormatInt(idx, 10) + ":" + strconv.Itoa(n)}
+}
+
 // ---- one database ----
 
 type agRow struct {
@@ -1104,8 +1171,8 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 				dropped++
 			}
 		}
-		c.fallback = nil
-		for _, r := range s.retries {
+		for n, r := range s.retries {
+			c.fallback = agRetryIdentity("step", session, stepRows[i].idx, n)
 			if agAppend(&events, idTS, r, c) {
 				dropped++
 			}
@@ -1130,8 +1197,8 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 				dropped++
 			}
 		}
-		c.fallback = nil
-		for _, r := range g.retries {
+		for n, r := range g.retries {
+			c.fallback = agRetryIdentity("gen", session, genRows[i].idx, n)
 			if agAppend(&events, idTS, r, c) {
 				dropped++
 			}

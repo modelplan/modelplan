@@ -37,6 +37,11 @@ const green = { ci: true, compile: true };
 const decide = ({ files = t1, comments = [], lane = S.SOL_LANE, checks = green, ...rest } = {}) =>
   S.decideSol({ pr: pr(rest.pr), files, items: R.feed(comments), lane, triggerSha: rest.triggerSha ?? H, checks, force: rest.force, glmTiers: rest.glmTiers });
 
+// AbortSignal.timeout does not keep the process alive, and a test's fake fetch opens no socket that would. Without this timer
+// the process can end before a request times out, which cancels every test that follows.
+const alive = setInterval(() => {}, 1000);
+test.after(() => clearInterval(alive));
+
 test("decide: open, ready, trusted same-repository tier 1 and 2 heads only; the trigger must be for the current head", () => {
   const d = decide();
   assert.equal(d.review, true);

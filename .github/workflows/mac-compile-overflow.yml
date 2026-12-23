@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# D486/D736: move a ready PR's owner compile to hosted macOS after five minutes in the queue.
+# D486/D736: move a ready PR's owner compile to hosted macOS after two minutes of runnable queue age.
 # Confirm the owner cancellation before dispatching the replacement.
 #
 # Trust boundary: workflow_run runs main's definition; main's scripts only (checkout of main, no PR code); the PR is read
