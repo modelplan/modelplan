@@ -33,7 +33,7 @@ test("workflow: workflow names match retry producers and the worker uses main on
 test("2311: a burst of batch completions is queued without parallel publishers and cancelled gates never rerun", async () => {
   const gate = readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8");
   const retry = readFileSync(new URL("../../.github/workflows/rerun-once.yml", import.meta.url), "utf8");
-  assert.match(gate, /^    concurrency:\n      group: merge-gates-.*\|\| 'publish' \}\}\n      queue: max\n      cancel-in-progress: false$/m);
+  assert.match(gate, /^    concurrency:\n      group: merge-gates-publish\n      queue: max\n      cancel-in-progress: false$/m);
   assert.match(retry, /workflow_run.name != 'merge-gates'/);
   assert.doesNotMatch(/workflows: \[([^\]]+)\]/.exec(retry)[1], /merge-gates/);
   // GitHub's queue: max retains the running job and up to 100 pending jobs.

@@ -636,6 +636,14 @@ enum DockGripInk {
         refreshNodes(); needsDisplay = true
         return true
     }
+    /// #2777: a reading whose number ended is replaced even during a readout hold or refresh sweep, which would keep or
+    /// paint the old number. A face that cannot take it in place is retired.
+    public func replaceExpiredReading(_ reading: DockInstrumentReading) {
+        guard !failed, readings[reading.subscriptionID] != nil else { return }
+        readoutHolds = [:]; refreshSweepRing = nil; cancelRefreshSweep()
+        if (try? replaceReading(reading)) != true { retireOfficialPresentation() }
+    }
+    @_spi(DockResourceChecks) public func readoutForChecks(_ id: String) -> String? { readings[id]?.readout }
     /// A failed refresh keeps only the last supplied material. Old data and all instrument actions retire.
     /// `keepingRefreshHolds`: a content replacement (clear, then reinstall with the landed value) keeps the G3-98
     /// ring-click holds, so the reinstalled render fades the new number in instead of popping it. A privacy
