@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# A PR event, submitted review or merge-queue group wakes merge-gates (workflow_run),
+# A PR event or submitted review wakes merge-gates (workflow_run),
 # which evaluates gates with the default branch's rules. Signal jobs have no permissions.
 # The event-only invalidator never checks out PR code.
 # Wake on PR lifecycle and metadata changes independently of CI completion. The privileged evaluator
@@ -14,8 +14,8 @@ on:
     types: [created, edited, deleted]
   pull_request_review_comment:
     types: [created, edited, deleted]
-  merge_group:
-    types: [checks_requested]
+  # #2425: no merge_group. The start of a group brings no evidence: its CI has not run, and a PR enters the queue only with a green
+  # gate. The group's own CI always runs, and the end of its last required workflow, or of a failed one, starts the evaluation.
 permissions: {}
 jobs:
   probe:
