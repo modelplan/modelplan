@@ -600,11 +600,10 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 		signalDone = make(chan struct{})
 		s.systemSignalDone = signalDone
 	}
-	// A list replaces the one before it, and a refresh sent after it must not run ahead of it.
-	var previousExclusions, exclusionsDone chan struct{}
-	if r.Method == "reads/exclude" || r.Method == "refresh/request" {
-		previousExclusions = s.exclusionsDone
-	}
+	// A list replaces the one before it, and nothing sent after it runs ahead of it. More than a refresh starts a read, a
+	// credential result after a Keychain grant among them, and a read that began without the list cannot take it later.
+	previousExclusions := s.exclusionsDone
+	var exclusionsDone chan struct{}
 	if r.Method == "reads/exclude" {
 		exclusionsDone = make(chan struct{})
 		s.exclusionsDone = exclusionsDone

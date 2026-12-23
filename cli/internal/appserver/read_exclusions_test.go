@@ -455,3 +455,55 @@ func TestShowingAProfileReadsThatProfile(t *testing.T) {
 		t.Fatalf("a profile hidden again was read: %v", got)
 	}
 }
+
+// orderedCredentials reports whether the list was applied when the result of a Keychain grant reached the backend,
+// which is where its read starts.
+type orderedCredentials struct {
+	*memoryBackend
+	applied chan struct{}
+	read    chan bool
+}
+
+func (b *orderedCredentials) AcceptCredential(context.Context, Stamp, CredentialNeed, wire.CredentialResult) error {
+	select {
+	case <-b.applied:
+		b.read <- true
+	default:
+		b.read <- false
+	}
+	return nil
+}
+
+func TestACredentialResultDoesNotOvertakeAnEarlierList(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	backend := &orderedCredentials{memoryBackend: newMemoryBackend(), applied: make(chan struct{}), read: make(chan bool, 1)}
+	c := startClient(t, Config{Backend: backend, Handlers: map[string]Handler{
+		"reads/exclude": {Control: true, Handle: func(context.Context, json.RawMessage, Stamp) (Reply, error) {
+			close(entered)
+			<-release
+			close(backend.applied)
+			return Reply{Data: wire.Empty{}}, nil
+		}},
+	}})
+	c.initialize(t)
+	go c.server.requestGrantedCredential(CredentialNeed{Provider: "claude", Scope: testScope, Interactive: true}, c.server.currentStamp(), time.Now().Add(time.Minute))
+	request := credentialRequestOf(t, c)
+	c.send(t, 2, "reads/exclude", excludeList(hiddenRef))
+	<-entered
+	token := "synthetic-grant"
+	c.send(t, 3, "credentials/result", wire.CredentialResult{OperationID: request.Data.OperationID, Outcome: wire.OutcomeOK, AccessToken: &token})
+	select {
+	case <-backend.read:
+		t.Fatal("the credential result overtook the list")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case applied := <-backend.read:
+		if !applied {
+			t.Fatal("the read started before the list was applied")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the credential result was not accepted")
+	}
+}
