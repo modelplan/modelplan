@@ -306,7 +306,8 @@ const ledgerUiOnly = (paths) => ledgerUiOnlyWith(reviewRouting, paths);
 // D870 (owner 12-15): vars.LOCAL_REVIEW_SCOPE decides which PRs also need a local Sol verdict at the exact head, besides the connector:
 // "product" (the default, also for unknown values) asks for Sol on every PR needing a review.
 // "sensitive" asks for Sol only for sensitive changes. "off" selects the connector for every head.
-// The 2026-12-17 scope ruling limits "minimal" to product source in the existing consent, privacy and credential areas.
+// The 2026-12-17 scope ruling limits "minimal" to product source in the existing consent, privacy and credential areas,
+// plus any head whose file list is at the API cap: its unread remainder is not cleared, so no path exemption applies either (#2251).
 // A function default of null (no scope) is the pre-D870 behaviour; the workflows pass the parsed variable.
 // reviewNeeds: the one table behind LOCAL_REVIEW_SCOPE. scope x (needs a review, sensitivity, exemption). "both": a clean
 // connector result and a local Sol merge at the exact head. "connector": the connector alone. "legacy": the pre-D870 routes.
@@ -399,13 +400,13 @@ export function prReview({ paths = [], labels = [], override = null, ledger = fa
   if (localScope) {
     const s = sensitiveReview({ files: files ?? [] });
     const minimal = localScope === "minimal" && minimalReview(files);
-    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, minimal, needsReview: minimal || route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: !files?.length || paths.every((p) => LOCAL_EXEMPT.test(p)) });
+    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, minimal, needsReview: minimal || route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: !listCapped(files) && (!files?.length || paths.every((p) => LOCAL_EXEMPT.test(p))) });
     const floor = Math.max(reviewRouting.importantMinTier, base);
     if (need === "connector") return fallback
       ? { ...d663(route.why), connectorFallback: true }
       : { tier: floor, cls: IMPORTANT, why: `D901: connector decides (${route.why})`, codexDecided: true, connectorOnly: true };
     if (need === "both") {
-      const why = minimal ? "credential or privacy policy source" : s.sensitive ? s.why : route.why;
+      const why = minimal && !listCapped(files) ? "credential or privacy policy source" : s.sensitive ? s.why : route.why;
       return { tier: floor, cls: IMPORTANT, why: `D870: local Sol decides (${why})`, codexDecided: true, localOnly: true, connectorWaived: !!fallback };
     }
   }
@@ -454,8 +455,10 @@ const MINIMAL_AREAS = [
   ...ROUTING_AREAS.filter(({ area }) => SENSITIVE_AREAS.has(area)),
   ...SENSITIVE_PATH.filter(({ area }) => SENSITIVE_AREAS.has(area) || area === "privacy/consent"),
 ];
+// A list at the API cap may hide such a file, so it counts as policy source whatever the visible part holds (#2251).
+const listCapped = (files) => (files?.length ?? 0) >= FILE_LIST_LIMIT;
 function minimalReview(files) {
-  return !!files?.length && files.length < FILE_LIST_LIMIT && prPaths(files).some((path) =>
+  return listCapped(files) || !!files?.length && prPaths(files).some((path) =>
     MINIMAL_SOURCE.test(path) && !TEST_RE.test(path) && !LOCAL_EXEMPT.test(path) && !MINIMAL_EXCLUDES.some((re) => re.test(path)) &&
     MINIMAL_AREAS.some(({ re, not }) => re.test(path) && !not?.test(path)));
 }
@@ -1932,7 +1935,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   // Every actual group has a SHA. Legacy callers without one retain their whole-run
   // contract; an exact group requires readable family scope and job evidence in both modes.
   if (ci.state === SUCCESS && !train && (sharedScope || groupSha)) {
-    const evidence = queueRequiredEvidence(selected, sharedScope, { hasMacCover: (jobs) => !trainMode && macCovered(jobs) });
+    const evidence = queueRequiredEvidence(selected, sharedScope, { train: trainMode, hasMacCover: macCovered });
     if (evidence.unexpected.length) ci = { state: FAILURE, why: evidence.unexpected.join(", ") };
     else if (evidence.missing.length) ci = { state: PENDING, why: evidence.missing.join(", ") };
   }

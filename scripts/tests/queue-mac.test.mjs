@@ -651,6 +651,52 @@ test("#2331 legacy shared distribution scope requires a real build or verified c
   assert.equal(group(c, { mode: "legacy" }).state, R.SUCCESS, "verified later build covers the group");
 });
 
+// The job list GitHub recorded for merge group 7291445f (#2844, ci.yml run 51335768374): the first group in the shared layout,
+// built in train mode and changing workflows. Every job was green, neutral-build skipped, and the gate failed it.
+const TRAIN_GROUP = readFileSync(join(root, "scripts/tests/fixtures/queue-shared-train-group.json"), "utf8");
+function trainGroup({ mode = "train", exempt = false, damage = () => {} } = {}) {
+  const { run, jobs, paths } = JSON.parse(TRAIN_GROUP);
+  const named = (name) => jobs.find((j) => j.name === name) ?? assert.fail(`${name} is not in the recorded group`);
+  damage({ jobs, named });
+  const red = jobs.some((j) => !["success", "skipped"].includes(j.conclusion));
+  const ci = { ...run, jobs, conclusion: red ? "failure" : run.conclusion };
+  const now = Date.parse(run.updated_at) + 60_000, sha = run.head_sha;
+  const queueCheckRuns = jobs.map((j) => ({ id: j.id, name: j.name, status: j.status, conclusion: j.conclusion, started_at: j.started_at, check_suite: { id: run.check_suite_id } }));
+  // As evaluate.mjs does: this group changes the scope producer, so its result jobs are checked as well.
+  const producer = Q.producerJobsState([ci], sha, { allowSmokeRetry: mode === "train" && exempt, candidatePaths: paths });
+  const mac = mode === "train" && exempt ? R.queueNativeSmoke({ queueRuns: [ci], groupSha: sha, repo: REPO, now }) : null;
+  return R.evaluateGroup({ steps: [{ pr: 2844, sha, prResult: { ...okPr, hostedExempt: exempt }, mergeProof: { ok: true } }],
+    queueRuns: [ci], queueCheckRuns, groupSha: sha, repo: REPO, now, queueMac: mode, producer, mac });
+}
+
+test("#2312 a shared train-mode group that changes a workflow passes without neutral-build (recorded group 7291445f)", () => {
+  for (const exempt of [false, true]) {
+    const r = trainGroup({ exempt });
+    assert.equal(r.state, R.SUCCESS, `exempt=${exempt}: ${r.why}`);
+  }
+});
+
+test("#2312 the recorded train-mode group still fails when a due job is missing or any job ran red", () => {
+  const SMOKE = "desktop / native-smoke", BUILD = "macos-distribution / neutral-build";
+  const drop = (name) => ({ jobs, named }) => { jobs.splice(jobs.indexOf(named(name)), 1); };
+  const end = (name, conclusion) => ({ named }) => { named(name).conclusion = conclusion; };
+  for (const [label, damage, why] of [
+    ["native smoke failed", end(SMOKE, "failure"), /desktop/],
+    ["native smoke skipped", end(SMOKE, "skipped"), /native-smoke/],
+    ["native smoke missing", drop(SMOKE), /native-smoke/],
+    ["neutral-build ran and failed", end(BUILD, "failure"), /macos-distribution/],
+    ["neutral-build was cancelled", end(BUILD, "cancelled"), /macos-distribution/],
+    ["the cli job was skipped", end("cli", "skipped"), /cli must succeed/],
+  ]) {
+    const r = trainGroup({ damage });
+    assert.notEqual(r.state, R.SUCCESS, label);
+    assert.match(r.why, why, label);
+  }
+  const legacy = trainGroup({ mode: "legacy" });
+  assert.equal(legacy.state, R.FAILURE);
+  assert.match(legacy.why, /neutral-build must succeed/);
+});
+
 test("#2296 accepts complete local and shared scope evidence, including old and new commits in one group", () => {
   assert.deepEqual(Object.keys(Q.SHARED_SCOPE_OUTPUTS).sort(), [...R.QUEUE_WORKFLOWS].sort());
   for (const mode of ["legacy", "train"]) {

@@ -96,7 +96,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
   return !owner || owner === 'alerts' &&
     (action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings' ||
       !c.glance && action !== undefined &&
-        (/^(?:[0-3]|all|next|page[0-3]|model3)$/.test(action) || action.startsWith('consent-review:')));
+        (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-model:\d+)$/.test(action) || action.startsWith('consent-review:')));
 }
 
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
@@ -232,7 +232,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action.startsWith('chart-model:')) {
     const entry = c.chartModels[Number(action.slice('chart-model:'.length))];
-    if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
+    if (entry) { c.modelID = entry.model.id; c.alerts = false; c.more = false; c.preview = null; }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
@@ -342,7 +342,13 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     else if (c.tapeOffset || c.tapeHover !== null) resetTape(c, true);
     else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
     else if (c.more) c.more = false;
-    else { if (c.glance) { c.actions.action('glanceEscape'); event.preventDefault(); } return; }
+    else {
+      // #2624: nothing left to leave inside. A held Esc that left a level must not go on to close the Deck.
+      if (c.glance) c.actions.action('glanceEscape');
+      else if (!event.repeat) c.act('close');
+      event.preventDefault();
+      return;
+    }
     c.refresh();
   } else if (key === 'enter' && !(target instanceof HTMLButtonElement)) {
     if (c.preview) c.act('dial');
@@ -502,7 +508,8 @@ export function wireInput(c: TE) {
   signal.addEventListener('abort', c.clearModelComparison, { once: true });
   const updateComparison = () => {
     const point = focused?.isConnected ? focused : settledHover?.isConnected ? settledHover : null;
-    const key = point && allowsAction(c, point.dataset.act) ?
+    // Under Alerts a click selects the point; hover and focus start no comparison behind the list.
+    const key = point && !c.alerts && allowsAction(c, point.dataset.act) ?
       c.chartModels[Number(point.dataset.act?.slice('chart-model:'.length))] : undefined;
     if (key && key.model.id !== c.modelID) {
       restore?.cancel();
