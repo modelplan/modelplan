@@ -291,9 +291,6 @@ jobs:
       - name: "source-policy: GUI test map (D481)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/gui-test-map.test.mjs
-      - name: "source-policy: dependency wake tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
-        run: node --test scripts/tests/dependency-wake.test.mjs
       - name: "source-policy: workflow reviewer tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/pr-review.test.mjs
