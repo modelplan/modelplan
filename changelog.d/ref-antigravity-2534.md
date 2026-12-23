@@ -1,0 +1,1 @@
+Antigravity: a quota that has no reset scheduled yet is shown with its percentage and no countdown, instead of disappearing. The shared Claude/GPT pool is now named Claude or GPT when Antigravity's model list for it holds only one of them.

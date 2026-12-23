@@ -724,11 +724,11 @@ test('#2710 the Deck strip writes missing peak rules and the hatched hours on sc
   };
   for (const one of [true, false]) {
     assert.equal(note('en', { one }), row.name.en + ' · Peak rules unavailable');
-    assert.equal(note('zh-CN', { one }), row.name.zh + ' · 暂无高峰规则');
+    assert.equal(note('zh-CN', { one }), row.name.zh + ' · 还没有高峰规则');
   }
   assert.equal(note('en', { strip: false }), null);
   // The line above the strip shows a mark's data-tip on pointing: every band of the lane says it, in every range.
-  for (const [locale, missing] of [['en', 'Peak rules unavailable'], ['zh-CN', '暂无高峰规则']]) {
+  for (const [locale, missing] of [['en', 'Peak rules unavailable'], ['zh-CN', '还没有高峰规则']]) {
     for (const range of ['today', '30d']) {
       const html = tapeHTML(data, quotaRows(data, now), undefined, now, range, locale, value => value[locale === 'en' ? 'en' : 'zh']);
       const tips = [...html.matchAll(/(?:class="te-tape-(?:available|metered|unavailable)"|<rect class="te-tape-[a-z-]+")[^>]*? data-tip="([^"]*)"/g)];
