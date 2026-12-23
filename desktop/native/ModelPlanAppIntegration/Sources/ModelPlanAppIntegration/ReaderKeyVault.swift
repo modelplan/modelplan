@@ -64,6 +64,7 @@ protocol ReaderKeyItems: Sendable {
     /// The second item name of a provider. A replacement is written under the free name, so the old item
     /// stays until the new one was read back.
     private nonisolated static func spare(_ provider: String) -> String { provider + ".replacement" }
+    private nonisolated static func other(_ account: String, of provider: String) -> String { account == provider ? spare(provider) : provider }
     /// The item in use and its name: the readable one, else the one that is there. A provider's own name
     /// goes first: with two readable items, the other one is a replacement that was never finished.
     private nonisolated static func current(_ provider: String, in items: any ReaderKeyItems) -> (account: String, item: ReaderKeyItem) {
@@ -74,20 +75,29 @@ protocol ReaderKeyItems: Sendable {
         return first == .absent && second != .absent ? (spare(provider), second) : (provider, first)
     }
 
+    /// What `keep` did: the item's earlier value, and the name the key was written under (nil: it was there already).
+    struct Kept: Sendable { let before: ReaderKeyItem, written: String? }
+
     /// Writes the item, reads it back and compares. nil: the key is not kept and the item is as it was.
-    /// Otherwise the item's earlier value, for `restore`. `replacesUnreadable` is for a newly pasted key only.
-    nonisolated func keep(_ key: String, for provider: String, replacesUnreadable: Bool) async -> ReaderKeyItem? {
-        await run { items in
+    /// `replacesUnreadable` is for a newly pasted key only. `stopped` is asked in the queue around each read and
+    /// before each write; a paste is the user's own act and needs none.
+    nonisolated func keep(_ key: String, for provider: String, replacesUnreadable: Bool,
+                          stopped: @escaping @Sendable () -> WireCredentialOutcome? = { nil }) async -> Kept? {
+        await run { stored in
+            let items = AuthorizedReaderKeyItems(items: stored, stopped: stopped)
             let (account, before) = Self.current(provider, in: items)
-            if before == .key(key) { return before }
+            if before == .key(key) { return Kept(before: before, written: nil) }
             switch before {
             case .key:
-                return Self.replace(account, with: key, for: provider, in: items) ? before : nil
+                guard Self.replace(account, with: key, for: provider, in: items) else { return nil }
+                return Kept(before: before, written: Self.other(account, of: provider))
             case .unreadable:
                 guard replacesUnreadable, Self.replace(account, with: key, for: provider, in: items) else { return nil }
-                return .absent // the old item cannot be put back
+                return Kept(before: .absent, written: Self.other(account, of: provider)) // the old item cannot be put back
             case .absent:
-                if items.write(key, for: account) == errSecSuccess, items.read(account) == .key(key) { return before }
+                if items.write(key, for: account) == errSecSuccess, items.read(account) == .key(key) {
+                    return Kept(before: before, written: account)
+                }
                 _ = items.delete(account)
                 return nil
             }
@@ -96,7 +106,7 @@ protocol ReaderKeyItems: Sendable {
     /// The new item is written and read back under the free name; only then is the old one deleted. An item in
     /// use is never written over: on any failure it is still there, and the new one is taken back.
     private nonisolated static func replace(_ old: String, with key: String, for provider: String, in items: any ReaderKeyItems) -> Bool {
-        let free = old == provider ? spare(provider) : provider
+        let free = other(old, of: provider)
         switch items.read(free) {
         case .absent: break
         case .key, .unreadable:
@@ -115,6 +125,13 @@ protocol ReaderKeyItems: Sendable {
             case .absent: _ = items.delete(account)
             case .unreadable: break
             }
+        }
+    }
+    /// Undoes a move the engine refused. Consent may be gone, so nothing is read; the key itself is still in the file.
+    nonisolated func undoMove(_ kept: Kept) async {
+        guard let written = kept.written else { return }
+        await run { items in
+            if case .key(let old) = kept.before { _ = items.write(old, for: written) } else { _ = items.delete(written) }
         }
     }
     /// True when no item is left.
@@ -168,7 +185,8 @@ private final class ReaderKeyCancellation: @unchecked Sendable {
     var isCanceled: Bool { lock.withLock { canceled } }
     func cancel() { lock.withLock { canceled = true } }
 }
-/// Items for one authorized read: nothing is touched, and nothing read is passed on, once it was stopped.
+/// Items for work that needs live consent: once it was stopped, nothing is read or written and nothing read is
+/// passed on. A delete stays possible, so that a new item can still be taken back.
 private struct AuthorizedReaderKeyItems: ReaderKeyItems {
     let items: any ReaderKeyItems
     let stopped: @Sendable () -> WireCredentialOutcome?
@@ -178,8 +196,8 @@ private struct AuthorizedReaderKeyItems: ReaderKeyItems {
         if let outcome = stopped() { return .unreadable(outcome) }
         return item
     }
-    func write(_ key: String, for provider: String) -> OSStatus { errSecNoAccessForItem }
-    func delete(_ provider: String) -> OSStatus { errSecNoAccessForItem }
+    func write(_ key: String, for provider: String) -> OSStatus { stopped() == nil ? items.write(key, for: provider) : errSecUserCanceled }
+    func delete(_ provider: String) -> OSStatus { items.delete(provider) }
 }
 
 /// The real items: generic passwords, this device only, no access group.

@@ -61,14 +61,14 @@ import ModelPlanWire
         guard !key.isEmpty, key.utf8.count <= 4096, key.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else {
             return .init(outcome: .notAccepted, status: await status(provider))
         }
-        guard let before = await vault.keep(key, for: wire(provider).rawValue, replacesUnreadable: true) else {
+        guard let kept = await vault.keep(key, for: wire(provider).rawValue, replacesUnreadable: true) else {
             return .init(outcome: .keychainUnavailable, status: await status(provider))
         }
         // No answer is not a refusal: the engine may have recorded the key, so the checked item stays.
         guard let result = await call(.kept, provider, key: "", region: region) else {
             return .init(outcome: .failed, status: await status(provider))
         }
-        if outcome(result.outcome) != .saved { await vault.restore(before, for: wire(provider).rawValue) }
+        if outcome(result.outcome) != .saved { await vault.restore(kept.before, for: wire(provider).rawValue) }
         return reply(result)
     }
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply {
@@ -98,21 +98,24 @@ import ModelPlanWire
         }
     }
     private func moveFileKey(_ provider: ReaderKeyProvider, to vault: ReaderKeyVault) async {
-        guard let held = await takeFileKey(provider),
-              let before = await vault.keep(held, for: wire(provider).rawValue, replacesUnreadable: false),
+        guard let (held, delivery) = await takeFileKey(provider) else { return }
+        // The move may wait in the vault's queue: it goes on only while the handoff's own delivery is current.
+        let client = self.client
+        guard let kept = await vault.keep(held, for: wire(provider).rawValue, replacesUnreadable: false,
+                                          stopped: { client.isCurrent(delivery) ? nil : .canceled }),
               let result = await call(.moved, provider, key: "", region: nil) else { return }
         // Refused, for example because reading was denied after the handoff: the file still has the key, so the
         // item goes back to what it was. When the engine records a key held here, the item may be its only copy.
-        if outcome(result.outcome) != .saved, !result.inKeychain { await vault.restore(before, for: wire(provider).rawValue) }
+        if outcome(result.outcome) != .saved, !result.inKeychain { await vault.undoMove(kept) }
     }
-    private func takeFileKey(_ provider: ReaderKeyProvider) async -> String? {
+    private func takeFileKey(_ provider: ReaderKeyProvider) async -> (key: String, delivery: EngineDeliveryContext)? {
         guard let params = try? WireReaderKeyParams(provider: wire(provider), region: .none, key: "") else { return nil }
         handoffs = [:]
         defer { handoffs = nil }
         guard let completion = try? await client.readerKey(.handoff, params, timeout: nil),
               let (reply, delivery) = handoffs?[key(completion.requestID)], client.isCurrent(delivery),
               reply.provider == wire(provider), !reply.key.isEmpty else { return nil }
-        return reply.key
+        return (reply.key, delivery)
     }
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool {
         await allow(provider == .zai ? "zai.account_usage.api_key" : "opencodego.account_usage.api_key")
