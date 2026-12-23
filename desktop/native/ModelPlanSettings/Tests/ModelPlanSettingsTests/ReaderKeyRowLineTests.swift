@@ -18,6 +18,9 @@ import ModelPlanWire
         func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: .init(present: present, region: nil)) }
         func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: .init(present: present, region: nil)) }
         func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply { .init(outcome: .failed, status: .init(present: present, region: nil)) }
+        func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: .init(present: present, region: nil)) }
+        func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { false }
+        func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { false }
         func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
     }
     private func controller() -> ScopeConsentController {

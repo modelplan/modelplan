@@ -26,10 +26,11 @@ const missingMac = (id) => ({ id, name: "native-smoke", status: "completed", con
 const ran = (id, name, conclusion = "success") => ({ id, name, status: "completed", conclusion, runner_id: 7, runner_name: "GitHub Actions 7", runner_group_name: "GitHub Actions",
   labels: ["ubuntu-latest"], steps: [{ name: "Run tests", conclusion }] });
 
-// One removal of a PR and the merge group behind it. jobs: those of the desktop run.
-function removal(n, { at = REMOVED, reason = "failed_checks", head = HEAD, group = sha(9000 + n), number = 7, jobs, notes = [{ message: NOT_ACQUIRED }], description = VERDICT, statuses = [], runs = [], desktop = {} } = {}) {
+// One removal of a PR and the merge group behind it. jobs: those of the desktop run, in every attempt that `attempts` (by
+// attempt number) does not list.
+function removal(n, { at = REMOVED, reason = "failed_checks", head = HEAD, group = sha(9000 + n), number = 7, jobs, attempts = {}, notes = [{ message: NOT_ACQUIRED }], description = VERDICT, statuses = [], runs = [], desktop = {} } = {}) {
   const id = 100 * n;
-  return { event: { createdAt: iso(at), reason, beforeCommit: { oid: group } }, group, head, id, notes, number,
+  return { event: { createdAt: iso(at), reason, beforeCommit: { oid: group } }, group, head, id, notes, number, attempts,
     jobs: jobs ?? [missingMac(id + 1), ran(id + 2, "queue-scope")],
     statuses: [{ context: "modelplan-gates", state: "failure", creator: BOT, description }, ...statuses],
     runs: [{ id, path: ".github/workflows/desktop.yml", status: "completed", conclusion: "failure", run_attempt: 2, ...desktop }, { id: id + 50, path: ".github/workflows/ci.yml", status: "completed", conclusion: "success", run_attempt: 1 }, ...runs]
@@ -57,7 +58,7 @@ function github(prs, removals, { queue = [], files = {}, earlier = [], unreadabl
       const commit = removals.find((r) => path === `/commits/${r.group}`);
       if (commit) return { parents: [{ sha: BASE }, { sha: commit.head }] };
       const job = /^\/check-runs\/(\d+)\/annotations$/.exec(path);
-      if (job) return removals.find((r) => r.jobs.some((j) => j.id === Number(job[1]))).notes;
+      if (job) return removals.find((r) => [r.jobs, ...Object.values(r.attempts)].flat().some((j) => j.id === Number(job[1]))).notes;
       throw new Error(`unexpected GET ${path}`);
     },
     async pages(path) {
@@ -70,7 +71,11 @@ function github(prs, removals, { queue = [], files = {}, earlier = [], unreadabl
       if (changed) return page((files[changed[1]] ?? ["docs/a.txt"]).map((filename) => ({ filename, status: "modified" })));
       throw new Error(`unexpected pages ${path}`);
     },
-    async runJobs(r) { read(`/actions/runs/${r.id}/jobs`); return removals.find((x) => x.id === r.id)?.jobs ?? [ran(r.id + 1, "Linux", r.conclusion)]; },
+    async runJobs(r) {
+      read(`/actions/runs/${r.id}/attempts/${r.run_attempt}/jobs`);
+      const lost = removals.find((x) => x.id === r.id);
+      return lost?.attempts[r.run_attempt] ?? lost?.jobs ?? [ran(r.id + 1, "Linux", r.conclusion)];
+    },
     async graphql(query, { number } = {}) {
       if (query.includes("mergeQueue(")) { read("queue"); return { repository: { mergeQueue: { entries: { nodes: queue.map((n) => ({ pullRequest: { number: n } })) } } } }; }
       if (query.includes("disablePullRequestAutoMerge")) { writes.push("disarm"); return {}; }
@@ -128,6 +133,36 @@ test("a missing Mac plus one real failure is held", async (t) => {
   // One missing Mac does not excuse another removal of the same head.
   const both = [removal(1, { at: REMOVED - HOUR, jobs: [ran(101, "cockpit-pins", "failure")] }), removal(2)];
   const { submitted, lines } = await sweep(t, REMOVED + HOUR, github([pr(both)], both));
+  assert.deepEqual(submitted, []);
+  assert.match(lines, HELD);
+});
+
+test("#2790: a partial rerun: every job counts with its latest result across all attempts", async (t) => {
+  const at = REMOVED + HOUR;
+  const judge = async (attempts, options = {}) => {
+    const lost = removal(1, { attempts, desktop: { run_attempt: Object.keys(attempts).length } });
+    return sweep(t, at, github([pr([lost])], [lost], options));
+  };
+  // Only the Mac job was rerun; the real failure stays in the earlier attempt.
+  for (const attempts of [
+    { 1: [missingMac(101), ran(102, "cockpit-pins", "failure")], 2: [missingMac(103)] },
+    { 1: [missingMac(101), ran(102, "cockpit-pins", "failure")], 2: [missingMac(103)], 3: [missingMac(104)] },
+    // The later result of a job counts, also when it is the worse one.
+    { 1: [missingMac(101), ran(102, "cockpit-pins")], 2: [missingMac(103), ran(104, "cockpit-pins", "failure")] },
+    // One of two jobs with the same name was rerun: nobody can tell which.
+    { 1: [missingMac(101), ran(102, "shard", "failure"), ran(103, "shard")], 2: [missingMac(104), ran(105, "shard")] },
+  ]) {
+    const { submitted, lines } = await judge(attempts);
+    assert.deepEqual(submitted, [], JSON.stringify(attempts));
+    assert.match(lines, HELD);
+  }
+  for (const attempts of [
+    // The failure passed in its rerun, and the missing Mac is the latest result of its job, in whichever attempt that is.
+    { 1: [missingMac(101), ran(102, "cockpit-pins", "failure")], 2: [missingMac(103), ran(104, "cockpit-pins")] },
+    { 1: [missingMac(101), ran(102, "cockpit-pins", "failure")], 2: [ran(104, "cockpit-pins")] },
+  ]) assert.deepEqual((await judge(attempts)).submitted, SUBMIT, JSON.stringify(attempts));
+  // An earlier attempt that cannot be read is no evidence.
+  const { submitted, lines } = await judge({ 1: [missingMac(101)], 2: [missingMac(103)] }, { unreadable: (path) => path.endsWith("/attempts/1/jobs") });
   assert.deepEqual(submitted, []);
   assert.match(lines, HELD);
 });

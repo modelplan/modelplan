@@ -11,7 +11,7 @@ export function createUsagePage(): TEPage {
       const offer = historyConsentOffer(c, v.selected?.row.id);
       if (offer) return { top: "", lower: offer, labels: "", heading: pageHeading(c, v), showsFailed: true };
       const view = usageHTML(v.model?.data, v.selected ? [v.selected] : [...v.rows], [...v.visible],
-        v.selected, [...v.models], v.now, countedDay(v.model?.data.calculatedOn), v.range, v.appearance.locale, row => rowBrand(c, row), row => observe(c, row, v.now), bar);
+        v.selected, [...v.models], v.now, countedDay(v.model?.data.calculatedOn), v.range, v.appearance.locale, row => rowBrand(c, row), row => observe(c, row, v.now, true), bar);
       return { ...view, heading: pageHeading(c, v, view.scopeLabel), showsFailed: true };
     },
     nextDeadline(c) {

@@ -699,6 +699,17 @@ test('a tier the model does not publish is named and refused', async ({ page }) 
   expect(await lastFrame(page)).toEqual(frame);
 });
 
+test('a press or hover on a printed tier the model lacks says so on the lower screen', async ({ page }) => {
+  const { data } = fixture('normal');
+  const model = data.details.publication.models[0];
+  model.efforts = model.efforts.filter(level => !['xhigh', 'max'].includes(level.effort));
+  const { input } = await open(page, { native: true, data: withEffortComparisons(data) });
+  const hint = page.locator('.te-lower .te-lock-hint');
+  await expect(hint).toHaveCount(0);
+  expect(await input({ kind: 'lockedKeyHint', partId: 'knob-tier-max' })).toBe(true);
+  await expect(hint).toHaveText('This model has no such tier');
+});
+
 test('the native page draws its two glasses exactly as the web body does, and nothing else', async ({ page }) => {
   const glass = [{ x: 108, y: 56, width: 448, height: 352 }, { x: 360, y: 424, width: 68, height: 80 }];
   test.setTimeout(120_000);
