@@ -5,12 +5,14 @@ import (
 	"context"
 	"math"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/providerdesc"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/store"
@@ -78,12 +80,24 @@ func publishedCockpitModel(m digest.Model) (wire.CockpitPublicationModel, bool) 
 	return out, true
 }
 
+// toolDevelopers maps a tool row to the developer of the models it runs, from the provider
+// descriptor. A tool without a default maker (a multi-vendor aggregator) has no entry.
+var toolDevelopers = sync.OnceValue(func() map[string]string {
+	out := map[string]string{}
+	for _, provider := range providerdesc.All().Providers {
+		for _, maker := range provider.DefaultMakers {
+			out[provider.ID] = maker
+		}
+	}
+	return out
+})
+
 // eligibleCockpitVendors uses consent-fenced readings or an established subscription.
 // A verified binding still admits its published models while the reading is retained. Multi-
 // vendor aggregators are intentionally absent: their own account is not proof
 // of a particular model vendor's entitlement or current reading.
 func eligibleCockpitVendors(projection rows.Projection) map[string]bool {
-	vendors := map[string]string{"codex": "openai", "claude": "anthropic", "gemini": "google", "grok": "xai", "kimi": "kimi", "zai": "zhipuai", "minimax": "minimax", "qwen": "alibaba"}
+	vendors := toolDevelopers()
 	out := map[string]bool{}
 	for _, row := range projection.Rows {
 		vendor := vendors[row.ID]
