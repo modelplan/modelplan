@@ -111,10 +111,17 @@ func TestImportForkOfCompressedParentCountsReplayOnce(t *testing.T) {
 	f := newFixture(t)
 	dir := filepath.Join(f.home, "sessions", "2026", "10")
 	parent := f.metaLog(dir, "rollout-p-0199aaaa-0000-7000-8000-000000000001.jsonl", -4, -3)
-	child := f.metaLog(dir, "rollout-c-0199bbbb-0000-7000-8000-000000000002.jsonl", -4, -3, -2)
-	b, _ := os.ReadFile(child)
-	b = []byte(strings.Replace(string(b), `{"id":"0199aaaa-0000-7000-8000-000000000001","source":"cli"}`, `{"id":"0199bbbb-0000-7000-8000-000000000002","forked_from_id":"0199aaaa-0000-7000-8000-000000000001","source":"cli"}`, 1))
-	os.WriteFile(child, b, 0o600)
+	// Forked after the parent's last turn: the header and the replayed history are stamped with the
+	// fork instant, and only the last turn is later. Without the parent the burst rule would drop
+	// the replay and leave 1, so 3 also proves that the compressed parent was read.
+	const fork, cfg = -2.5 * dayS, `{"model":"codex-fixture","effort":"high"}`
+	lines := []string{cx(fork, "session_meta", `{"id":"0199bbbb-0000-7000-8000-000000000002","forked_from_id":"0199aaaa-0000-7000-8000-000000000001","source":"cli"}`)}
+	for range 2 {
+		lines = append(lines, cxTurnLines(fork, cfg, 0.3, req{out: 300, gen: 0.1, ttft: 0.1})...)
+	}
+	lines = append(lines, cxTurnLines(-2*dayS, cfg, 30, req{out: 300, gen: 10, ttft: 1})...)
+	child := filepath.Join(dir, "rollout-c-0199bbbb-0000-7000-8000-000000000002.jsonl")
+	writeLines(t, child, lines...)
 	os.Chtimes(child, f.now, f.now)
 	zstOf(t, f, parent, parent[:len(parent)-len(".jsonl")])
 	os.Remove(parent)
