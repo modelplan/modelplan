@@ -28,14 +28,16 @@ export function tapePlateTime(locale: 'en' | 'zh-CN', at: number, now: number, c
 }
 
 /** D759: round forecasts down. */
-export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, estimated = false) {
+export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, estimated = false, dateOnly = false) {
   if (estimated) at = Math.floor(at / (HOUR / 4)) * (HOUR / 4);
   const date = new Date(at);
   const clock = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const days = daysAhead(date, now);
-  if (days === 0) return { text: clock, dated: false };
+  if (days === 0 && !dateOnly) return { text: clock, dated: false };
   const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday: 'short' }) :
     teEventMonthDay[locale](date);
+  // #2702: a date-only announcement has a day and no clock (its midnight is only a place on the band).
+  if (dateOnly) return { text: day, dated: true };
   return { text: day + ' ' + clock, dated: true };
 }
 
@@ -254,7 +256,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const marks = showNotices ? notices.map(({ event, at }) => {
       const official = event.source.links?.find(link => link.type === 'official')?.url;
       const source = event.confirmedAtBasis === 'observed' ? review('tapeObserved') : official ? review('tapeOfficial') : review('tapePublication');
-      const detail = label + ' · ' + eventStamp(at) + ' · ' + review('tapeReset') + ' · ' + source + (official ? ' · ' + official : '');
+      const stamp = tapeEventTime(locale, at, now, false, event.schedule?.precision === 'date').text;
+      const detail = label + ' · ' + stamp + ' · ' + review('tapeReset') + ' · ' + source + (official ? ' · ' + official : '');
       if (compactMark) return item(event.status === 'confirmed' ? 'glance-confirmed' : 'glance-announced', detail, at);
       const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z"/></svg>' : '';
       const note = [label, review('tapeReset'), source, official].filter(Boolean).join(' · ');
