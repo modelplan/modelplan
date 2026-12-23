@@ -13,7 +13,7 @@ import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 import { sameLocalDay } from './usage.js';
-import { providerHistoryNotice, usageModelRows, usageSourceBindings } from './usage-data.js';
+import { historyWaiting, providerHistoryNotice, usageModelRows, usageSourceBindings } from './usage-data.js';
 
 const zcodeHistorySource = providerCatalogue.providers.find(provider =>
   provider.consentScopes.some(scope => scope === 'zai.local_history'))?.historySources[0];
@@ -73,7 +73,7 @@ export function updateWhereIndicator(top: HTMLElement) {
 
 export function whereHTML(data: WireCockpitData | undefined, rows: readonly QuotaRow[], visible: readonly QuotaRow[],
   selected: QuotaRow | undefined, range: CockpitRange, appearance: Appearance, now: number,
-  deliveredAt: number, brand: (row: QuotaRow) => string) {
+  deliveredAt: number, brand: (row: QuotaRow) => string, detected: Parameters<typeof historyWaiting>[3] = []) {
   const words = teWhereWords[appearance.locale];
   const pagedAll = !selected && rows.length > PAGE_SIZE;
   const visibleRefs = new Set(visible.map(row => row.id));
@@ -223,14 +223,18 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       sessionNotice = words.noLinkedSessions;
     }
   }
+  // All names the tools still waiting for history permission: their sessions are unknown, not zero.
+  const waiting = selected ? '' : historyWaiting(data, rows, appearance.locale, detected).notice;
+  if (waiting) sessionNotice = [waiting, sessionNotice].filter(Boolean).join(' · ');
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
   const listedSubtotal = partial && projects.length > 0;
   // The dated heading stays on one line: the count says "listed" itself instead of the longer words after it.
   const showsDate = retained && !!usage;
   const summaryCount = pagedAll && otherSessions || showsDate && listedSubtotal ?
     words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
-  // A zero is a record too: none is claimed beside a history notice, or when the day of the records is unknown.
-  const uncounted = !!historyNotice && !listedRows.length && !projects.length || !usage && range !== 'today' && !counted;
+  // A zero is a record too: none is claimed beside a history notice or a waiting tool, or when the day of the records is unknown.
+  const uncounted = !!historyNotice && !listedRows.length && !projects.length || !usage && range !== 'today' && !counted ||
+    !!waiting && !sessionCount;
   const summary = teRangeNames[appearance.locale][range] + (uncounted ? '' : words.countSeparator + summaryCount +
     (active ? ' · ' + (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) : ''));
   const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
@@ -255,7 +259,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     lower: `<section class="te-where-projects" data-role="te-where-projects">
       <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}${subtotalLabel}${retainedLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
-        `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : historyNotice ?? (currentDay ? words.noProjects : words.noToday)}</p>`}
+        `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : historyNotice ??
+          (waiting ? html(waiting) : currentDay ? words.noProjects : words.noToday)}</p>`}
       ${otherProjects ? `<p class="te-muted">${words.moreProjects}</p>` : ''}</section>`,
     labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.sessions}</small><small>${words.model}</small><small>${words.tokens}</small></div>`,
   };
