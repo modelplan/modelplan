@@ -4,7 +4,7 @@
 // only review record; the comment stays the gate's input either way (rules.mjs reads the App review as the same lane's
 // VERDICT, so both agree by construction).
 import { createHash } from "node:crypto";
-import { appCleared, codexState, findingSeverity, isCodexBot, isQualifiedResolver, resolverRule } from "../merge-gates/codex.mjs";
+import { codexReview, codexState, findingSeverity, isCodexBot, resolverRule } from "../merge-gates/codex.mjs";
 import { APP_REVIEW_LANES, isShadowLane } from "../merge-gates/rules.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -56,8 +56,9 @@ export function appReviewRequest(job, runUrl = "") {
 }
 
 // Connector translation is independent of the legacy Sol lane markers during the pilot.
-// Thread clearance follows the merge gate's configured resolver policy. Only a completed current-head summary
-// can produce a verdict, including when a blocking finding is present.
+// The verdict is the merge gate's own (codexReview, under the same resolver rule): APPROVE only when the gate passes
+// this exact head. The checks here are about completeness and can only make the translator wait. Only a completed
+// current-head summary can produce a verdict, including when a blocking finding is present.
 export function connectorDecision({ head, comments, reviewComments, threads, loopMode }) {
   if (!SHA.test(head) || !Array.isArray(comments) || !Array.isArray(threads) || !Array.isArray(reviewComments)) return null;
   const state = codexState(comments);
@@ -68,7 +69,9 @@ export function connectorDecision({ head, comments, reviewComments, threads, loo
   // a missing connector finding could be mistaken for a clean review.
   const commentIds = new Set(reviewComments.map((c) => c.id));
   if (threads.some((t) => !commentIds.has(t.firstCommentId))) return null;
-  const qualified = resolverRule(loopMode) === "qualified";
+  const gate = codexReview({ comments, reviewComments, threads, head, rule: resolverRule(loopMode), strictSummary: true });
+  if (gate.state === "pending") return null;
+  const event = gate.state === "block" ? "REQUEST_CHANGES" : "APPROVE";
   const evidence = [];
   for (const finding of findings) {
     const thread = threads.find((t) => t.firstCommentId === finding.id);
@@ -76,19 +79,11 @@ export function connectorDecision({ head, comments, reviewComments, threads, loo
     if (thread.outdated === true && SHA.test(finding.original_commit_id ?? "") && finding.original_commit_id !== head && !state.unresolved) continue;
     const severity = findingSeverity(finding.body);
     if (!severity) return null;
-    const blocking = severity === "P0" || severity === "P1";
-    const resolved = qualified && blocking
-      ? appCleared(finding.id, reviewComments) || (thread.resolved && isQualifiedResolver(thread.resolvedBy))
-      : thread.resolved;
-    evidence.push([finding.id, severity, resolved, finding.body]);
+    // Fingerprint input only: a passing gate leaves no blocker open, so a change of verdict changes the marker.
+    const settled = severity === "P0" || severity === "P1" ? event === "APPROVE" : thread.resolved;
+    evidence.push([finding.id, severity, settled, finding.body]);
   }
-  const open = evidence.filter((f) => !f[2]);
   if (state.any && !evidence.length) return null;
-  const event = open.some((f) => ["P0", "P1"].includes(f[1])) ? "REQUEST_CHANGES" : "APPROVE";
-  // The summary names the current head. An older finding alone cannot account
-  // for its unresolved flag, even if that older thread has been resolved. A
-  // current-head finding can be resolved after Codex last updated the flag.
-  if (event === "APPROVE" && state.unresolved && !findings.some((c) => c.original_commit_id === head)) return null;
   const fingerprint = createHash("sha256").update(JSON.stringify([head, state.unresolved, evidence.sort((a, b) => a[0] - b[0])])).digest("hex");
   return { commit_id: head, event, body: `CODEX-TRANSLATOR: ${fingerprint}\n\nCodex connector completed its review of ${head}. ${event === "APPROVE" ? "No unresolved P0/P1 findings." : "Unresolved P0/P1 findings remain."}` };
 }

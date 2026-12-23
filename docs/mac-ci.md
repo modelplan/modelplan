@@ -335,7 +335,8 @@ later failed attempt supersedes an earlier success) and moves `green` forward, f
 commit, written with the modelplan-gates App token (environment merge-gates), and only while green's ruleset is
 publisher-only: creation, update, deletion and non_fast_forward rules, bypass for that App alone (read back each time).
 `node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>` allows a test build only for a commit with
-its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553).
+its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553)
+whose `walkthrough (synthetic)` and `notch-geometry` jobs ran and passed (#2552).
 
 For a macOS release, record the exact candidate SHA and its own current passing train run and attempt. The
 [release runbook](../desktop/native/update/README.md#releasing) freezes landing only for selecting that SHA and dispatching
@@ -449,7 +450,8 @@ verified commit, and builds use only that commit or hold.
 `test-build-walkthrough.yml` is a separate workflow on a hosted `macos-15`: it never uses the
 pinned reusable workflow or the dedicated group. It runs daily (TG-05) at main's head, binding its title and the packaged
 app to the commit it was triggered at, and by manual dispatch with a full candidate sha (the fallback for a commit with no
-scheduled run of its own). Either way `build-check` accepts only a green main run titled with exactly the build's sha; a
+scheduled run of its own). A scheduled run that left the Macs to a waiting train is green without a walk, so `build-check` also reads its jobs.
+Either way it accepts only a green main run titled with exactly the build's sha; a
 scheduled run must also have been triggered at that sha. It walks a packaged owner test app with synthetic
 data and uploads screenshots and a manifest (45-minute cap). See
 [WALKTHROUGH.md](../desktop/native/verification/walkthrough/WALKTHROUGH.md).
