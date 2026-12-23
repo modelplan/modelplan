@@ -101,7 +101,9 @@ async function open(page, { native, name = 'normal', load = {}, data: given, thr
     holdEnd: () => input({ kind: 'knobHold', partId: 'knob', phase: 'ended' }),
     exit: () => input({ kind: 'knobPreviewExit', partId: 'knob' }),
   };
-  return { receive, send, input, keyEvent, do: native ? shellSide : web, nextGen: () => ++gen };
+  // The web body asks for the close only after its closing motion, the shell's page at once: wait for it before reading what was asked.
+  const closeAsked = () => expect.poll(() => page.evaluate(() => window.sent.filter(message => message.action === 'close').length)).toBe(1);
+  return { receive, send, input, keyEvent, do: { ...(native ? shellSide : web), closeAsked }, nextGen: () => ++gen };
 }
 
 const lastFrame = page => page.evaluate(() => window.frames.at(-1)?.frame);
@@ -160,8 +162,9 @@ const SCRIPTS = {
   'turn the key page': ['multi-page', async (t, at) => { for (const label of ['page 2', 'page 1']) { await t.press('key-next'); await t.release(); await at(label); } }],
   'page change during a press': ['normal', async (t, at) => {
     await t.press('key-sub-2'); await t.key('2', ['meta']); await at('usage page while held'); await t.release(); await at('released on the new page');
-    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('release stays behind reminders');
-    await t.key('Escape'); await at('reminders dismissed');
+    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('release dismisses reminders');
+    // Nothing is left to leave, so this Esc closes the Deck (#2624).
+    await t.key('Escape'); await t.closeAsked(); await at('close asked');
   }],
   'drag two detents, hold to compare, release': ['normal', async (t, at) => {
     await t.drag(1); await at('one detent'); await t.holdStart(); await at('held'); await t.holdEnd(); await at('back to the preview'); await t.exit(); await at('current');
