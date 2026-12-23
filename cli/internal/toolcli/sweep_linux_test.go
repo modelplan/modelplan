@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -32,6 +33,42 @@ func TestSweepStopsAWorkerStillInExec(t *testing.T) {
 		killTagged(tag)
 		waitDead(t, w.Process.Pid)
 		_ = w.Wait()
+	}
+}
+
+// Issue #2824: one look at the recorded code address does not make the next empty read final. The
+// reads are answered in the order a slow exec can give them.
+func TestEmptyReadIsNotTrustedAfterOneLook(t *testing.T) {
+	stat := func(code, stack string) string {
+		f := make([]string, 50)
+		for i := range f {
+			f[i] = "0"
+		}
+		f[20], f[23], f[25] = "4096", code, stack // fields 23, 26 and 28
+		return "7 (sleep) " + strings.Join(f, " ")
+	}
+	const env = "TAG=1\x00"
+	for name, reads := range map[string][]string{
+		// The kernel refused the first look and printed 1 for the code address.
+		"refused look": {"", stat("1", "0"), "", stat("0", "0"), env},
+		// The first program finished its exec and started another before the next read.
+		"second exec": {"", stat("4096", "900"), "", stat("0", "0"), env},
+		"other image": {"", stat("4096", "900"), "", stat("4096", "700"), env},
+	} {
+		t.Run(name, func(t *testing.T) {
+			old := procFile
+			t.Cleanup(func() { procFile = old })
+			next := 0
+			procFile = func(string) ([]byte, error) {
+				r := reads[min(next, len(reads)-1)]
+				next++
+				return []byte(r), nil
+			}
+			got, err := readEnviron("7", time.Now().Add(time.Minute))
+			if err != nil || string(got) != env {
+				t.Fatalf("environ %q after %d reads, %v", got, next, err)
+			}
+		})
 	}
 }
 

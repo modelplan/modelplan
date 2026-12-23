@@ -44,26 +44,41 @@ func killTagged(tag string) {
 	}
 }
 
+// procFile reads a file under /proc; a variable so a test can force the order in which a slow exec
+// answers the reads.
+var procFile = os.ReadFile
+
 // readEnviron reads the environment of process pid. Inside execve it reads empty: the new program
 // has its memory before the kernel has recorded the environment there, and Start returns in that
-// time (issue #2754). So an empty read is repeated until the kernel records the program's code
-// address, which it does after the environment, or until the deadline. A process without memory (a
-// kernel thread, a zombie) is not waited for.
+// time (issue #2754). The kernel records the program's code and stack addresses after the
+// environment, so an empty read counts only when the same two addresses are recorded both before and
+// after it (issue #2824). One look at them is not enough: the next read may already be of another
+// exec, and a code address of 1 means only that the kernel refused that look (proc(5)). Otherwise the
+// read is repeated until the deadline. A process without memory (a kernel thread, a zombie) is not
+// waited for.
 func readEnviron(pid string, deadline time.Time) ([]byte, error) {
-	for loaded := false; ; time.Sleep(time.Millisecond) {
-		env, err := os.ReadFile("/proc/" + pid + "/environ")
-		if err != nil || len(env) > 0 || loaded || time.Now().After(deadline) {
+	for before := ""; ; time.Sleep(time.Millisecond) {
+		env, err := procFile("/proc/" + pid + "/environ")
+		if err != nil || len(env) > 0 || time.Now().After(deadline) {
 			return env, err
 		}
-		stat, err := os.ReadFile("/proc/" + pid + "/stat")
+		stat, err := procFile("/proc/" + pid + "/stat")
 		if err != nil {
 			return nil, err
 		}
-		// proc(5) fields 23 (vsize) and 26 (startcode), counted from field 3 after the name.
+		// proc(5) fields 23 (vsize), 26 (startcode) and 28 (startstack), counted from field 3 after
+		// the name.
 		f := bytes.Fields(stat[bytes.LastIndexByte(stat, ')')+1:])
-		if len(f) < 24 || string(f[20]) == "0" {
+		if len(f) < 26 || string(f[20]) == "0" {
 			return env, nil
 		}
-		loaded = string(f[23]) != "0" // read once more: the exec may have ended between the two reads
+		image := ""
+		if code := string(f[23]); code != "0" && code != "1" {
+			image = code + " " + string(f[25])
+		}
+		if image != "" && image == before {
+			return env, nil
+		}
+		before = image
 	}
 }
