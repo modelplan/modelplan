@@ -12,6 +12,18 @@ function ladderTargets(published, base) {
   });
 }
 
+/** The engine's fallback ladder (cockpitFallbackLadder): every level against the recommended one, or for a model with
+ *  no recommendation against its displayed level (highest ability, the cheaper on a tie), never as a current one. */
+export function fallbackLadder(model) {
+  const scored = model.efforts.filter(level => Number.isFinite(level.ability) && Number.isFinite(level.cost));
+  const recommended = model.efforts.find(level => level.effort === model.recommended);
+  const base = recommended ?? scored.reduce((best, level) => !best || level.ability > best.ability ||
+    (level.ability === best.ability && level.cost < best.cost) ? level : best, null);
+  const efforts = model.efforts.map(level => level.effort);
+  return base ? { model: model.id, current: '', baseline: { effort: base.effort, basis: recommended ? 'recommended' : 'fallback' },
+    efforts, targets: ladderTargets(model, base) } : { model: model.id, current: '', efforts, targets: [] };
+}
+
 /** The same scene when the engine knows no model's current effort: ladders only against the recommended one. */
 export function withoutCurrentEfforts(data) {
   const { effortComparisons, publication, publishedModels } = withEffortComparisons(data).details;
@@ -20,12 +32,7 @@ export function withoutCurrentEfforts(data) {
   const models = new Map([...publishedModels ?? [], ...publication.models].map(model => [model.id, model]));
   data.details.effortComparisons = { ...effortComparisons, today: strip(effortComparisons.today),
     recent7d: strip(effortComparisons.recent7d), recent30d: strip(effortComparisons.recent30d), ladders: [],
-    fallbackLadders: [...models.values()].flatMap(model => {
-      const base = model.efforts.find(level => level.effort === model.recommended);
-      if (!base || !used.has(model.id)) return [];
-      return [{ model: model.id, current: '', baseline: { effort: base.effort, basis: 'recommended' },
-        efforts: model.efforts.map(level => level.effort), targets: ladderTargets(model, base) }];
-    }) };
+    fallbackLadders: [...models.values()].filter(model => used.has(model.id) && model.efforts.length).map(fallbackLadder) };
   return data;
 }
 
@@ -53,6 +60,8 @@ export function withEffortComparisons(data, sessions = data.details.recentSessio
     return { scope, models: [...ranked.values()].sort((a, b) => b.tokens - a.tokens), otherModels: 0 };
   });
   data.details.effortComparisons = { publicationId: publication.publicationId, today: scopes, recent7d: scopes,
-    recent30d: scopes, ladders: [...ladders.values()], truncated: false };
+    recent30d: scopes, ladders: [...ladders.values()], truncated: false,
+    // The engine also publishes one for each listed model no scope lists, so a selected hollow ring has numbers.
+    fallbackLadders: [...models.values()].filter(model => model.efforts.length).map(fallbackLadder) };
   return data;
 }

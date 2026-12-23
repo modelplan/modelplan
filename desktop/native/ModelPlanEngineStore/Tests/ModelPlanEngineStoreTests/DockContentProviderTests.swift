@@ -98,6 +98,24 @@ import ModelPlanEngineClient
         }
     }
 
+    /// #2157 L4: the replacement child's first floor arrives as `generationAdvanced` even when unchanged. That keeps the
+    /// hold; an advanced floor (a revoke while the engine was away) clears at once.
+    func testTheReplacementChildsUnchangedFloorKeepsTheHoldAndAnAdvancedFloorEndsIt() async throws {
+        for advanced in [false, true] {
+            let store = EngineStore(), first = context()
+            let provider = EngineDockMenuProvider(store: store)
+            await store.consume(.connection(.ready(first))); await store.consume(.context(first))
+            await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: first.sessionID, storeEpoch: first.floor.storeEpoch, consentGeneration: first.floor.generation, data: try rows()), delivery: first), invalidRowCount: 0))
+            await store.consume(.clearPrivateViews(.init(revision: 2, reason: .connectionLost, previous: first, nextFloor: first.floor)))
+            XCTAssertTrue(provider.holdsLastReading)
+            let floor = EngineConsentFloor(storeEpoch: first.floor.storeEpoch, generation: advanced ? 8 : 7)
+            let next = EngineDeliveryContext(sessionID: "synthetic-u6-next", floor: floor, revision: 3)
+            await store.consume(.clearPrivateViews(.init(revision: 3, reason: .generationAdvanced, previous: next, nextFloor: floor)))
+            XCTAssertEqual(provider.holdsLastReading, !advanced)
+            if advanced { XCTAssertEqual(provider.dockContent.status, .cleared) }
+        }
+    }
+
     /// The host's hold limit ends a hold that lasts; nothing is shown from it after that.
     func testReleasingAHoldEndsIt() async throws {
         let store = EngineStore(), first = context()

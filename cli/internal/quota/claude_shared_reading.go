@@ -19,7 +19,8 @@ import (
 //   - a session whose numbers changed is current: its reading is adopted, up or down;
 //   - a session repeating its numbers changes nothing, not even the reading's age when they agree;
 //   - a session seen for the first time is adopted when its numbers can only be newer (a later
-//     reset, or more used in the same cycle), and otherwise waits, unproven, for its next response.
+//     reset, or more used in the same cycle; under another spend limit also more dollars used), and
+//     otherwise waits, unproven, for its next response.
 
 // ccSessionReading is what one session last reported. It is saved as one compact line (MarshalText),
 // so that many open sessions fit in the snapshot.
@@ -314,9 +315,10 @@ func reportedUsage(w Window) ccReportedUsage {
 }
 
 func (u ccReportedUsage) same(o ccReportedUsage) bool {
-	equal := func(a, b *float64) bool { return a == b || a != nil && b != nil && *a == *b }
-	return u.Kind == o.Kind && equal(u.Used, o.Used) && equal(u.USD, o.USD) && equal(u.LimitUSD, o.LimitUSD) && sameOrUnknownCycle(u.ResetsAt, o.ResetsAt)
+	return u.Kind == o.Kind && equalAmount(u.Used, o.Used) && equalAmount(u.USD, o.USD) && equalAmount(u.LimitUSD, o.LimitUSD) && sameOrUnknownCycle(u.ResetsAt, o.ResetsAt)
 }
+
+func equalAmount(a, b *float64) bool { return a == b || a != nil && b != nil && *a == *b }
 
 // below: less used than o in the same cycle.
 func (u ccReportedUsage) below(o ccReportedUsage) bool {
@@ -639,7 +641,12 @@ func canOnlyBeNewer(w, cur Window, ev ccEvidence, now time.Time) bool {
 	case ev.Lowered && sameOrUnknownCycle(ev.LoweredReset, w.ResetsAt):
 		return false
 	}
-	return reportedUsage(cur).below(reportedUsage(w))
+	was, is := reportedUsage(cur), reportedUsage(w)
+	if !equalAmount(was.LimitUSD, is.LimitUSD) && (was.USD == nil || is.USD == nil || *is.USD <= *was.USD) {
+		// Under another limit the used share moves without any use (issue 2649): only more spent is newer.
+		return false
+	}
+	return was.below(is)
 }
 
 // disputes: an open session's numbers for the same window and reset differ from the shared ones, by

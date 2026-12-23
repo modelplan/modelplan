@@ -34,6 +34,49 @@ func D692ReplayZCode(t *testing.T, cache string, savedLogin bool, at time.Time) 
 	return consent.ScopeZaiAccountUsageSavedLogin, "Bearer " + zcodeAccountCanary
 }
 
+// The route cases change only ZCode's own synthetic files, as the desktop app would.
+func D692ReplayZCodeSelectedKey(t *testing.T) (authorization string) {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeZCodeProviders(t, home, zcodeTemplateProvider)
+	return "zcode-key-canary"
+}
+
+func D692ReplayZCodeKeylessLeftover(t *testing.T) {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeZCodeProviders(t, home, zcodeStaleProviderFiles["no_selection"])
+}
+
+// D692ReplayZCodeStartPlan replaces the sign-in with a Start Plan one, whose only credential is the JWT.
+func D692ReplayZCodeStartPlan(t *testing.T, expires time.Time) {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeZCodeLogin(t, home, zcodeFixture{family: "zai", kind: "start-plan", jwt: zcodeTestJWT(expires)})
+}
+
+func D692ReplayZCodeSwitchAccount(t *testing.T, id string) (authorization string) {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	review1284SwitchAccount(t, filepath.Join(home, ".zcode", "v2"), id)
+	return "Bearer key-of-" + id
+}
+
+// D692ReplayElapse passes the in-process attempt floor, which holds wall-clock time; persisted gates still apply.
+func D692ReplayElapse() { lcElapse() }
+
 func D692ReplayHTTP(t *testing.T, server *httptest.Server, hosts ...string) {
 	t.Helper()
 	t.Cleanup(server.Close)

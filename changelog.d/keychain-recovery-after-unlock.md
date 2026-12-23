@@ -1,0 +1,1 @@
+When macOS reports that the Keychain is temporarily unavailable, for example just after the Mac wakes, ModelPlan keeps the last Claude reading, retries on its own and reads again after you unlock the Mac, instead of asking for Keychain permission that was never missing.

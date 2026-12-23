@@ -363,9 +363,11 @@ struct DeckTierTarget {
         let offered = TEEffortLevel.allCases.filter { !disabled.contains("knob-tier-" + $0.code.lowercased()) }
         let current = frame.currentTier.flatMap { TEEffortLevel(code: $0.rawValue) }
         let recommended = frame.recommendedTier.flatMap { TEEffortLevel(code: $0.rawValue) }.flatMap { offered.contains($0) ? $0 : nil }
-        let real = current ?? recommended ?? (offered.contains(.high) ? .high : offered.first ?? .high)
+        let fallback = frame.fallbackTier.flatMap { TEEffortLevel(code: $0.rawValue) }.flatMap { offered.contains($0) ? $0 : nil }
+        let real = current ?? recommended ?? fallback ?? (offered.contains(.high) ? .high : offered.first ?? .high)
         let sameView = previous?.context == frame.context && previous?.viewRevision == frame.viewRevision
-        let sameSubject = sameView && previous?.currentTier == frame.currentTier && previous?.recommendedTier == frame.recommendedTier
+        let sameSubject = sameView && previous?.currentTier == frame.currentTier
+            && previous?.recommendedTier == frame.recommendedTier && previous?.fallbackTier == frame.fallbackTier
         let enabled = (lock == nil || lock?.allowedParts?.contains("knob") == true)
             && !tourLocked.contains("knob") && !disabled.contains("knob") && offered.contains(real)
         if sameView, let held, let previous {
@@ -564,7 +566,9 @@ struct DeckTierTarget {
         switch view.part.kind {
         case .knob:
             let frame = deck.lastFrame
-            let tier = (frame?.previewTier ?? frame?.currentTier ?? frame?.recommendedTier).flatMap { TEEffortLevel(code: $0.rawValue) }
+            let fallback = frame?.fallbackTier?.rawValue == knob.real.code ? knob.real : nil
+            let tier = (frame?.previewTier ?? frame?.currentTier ?? frame?.recommendedTier)
+                .flatMap { TEEffortLevel(code: $0.rawValue) } ?? fallback
             let animating = knob.nextDeadlineMs != nil
             turn(knob.pointerDown(at: point(p, in: view), button: .primary, pointerId: gen,
                                   displayedAngle: deck.metal.displayedKnobAngle,
