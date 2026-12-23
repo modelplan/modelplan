@@ -19,6 +19,14 @@ async function openPanel(page, panel) {
   return payload => page.evaluate(snapshot => window.modelPlanTEPanel.receive(snapshot), payload);
 }
 
+test('#2608 line 3: TE Settings offers no key sound switch until samples ship', async ({ page }) => {
+  const receive = await openPanel(page, 'settings');
+  expect(await receive({ ...state, keySounds: true })).toBe(true);
+  await expect(page.locator('[data-setting=haptics]')).toHaveCount(2);
+  await expect(page.locator('[data-setting=keySounds]')).toHaveCount(0);
+  await expect(page.getByText('Key sounds')).toHaveCount(0);
+});
+
 test('TE Settings sends a typed preference request and applies the finish only when the host confirms', async ({ page }) => {
   const receive = await openPanel(page, 'settings');
   expect(await receive(state)).toBe(true);

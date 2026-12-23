@@ -1,8 +1,12 @@
 package localusage
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -85,6 +89,9 @@ func parseQwenRecords(b []byte, jsonl bool) ([]record, error) {
 			if u := r.UsageMetadata; u != nil && r.Type == "assistant" {
 				r.Tokens = &tokens{u.Input, u.Output, u.Cached, u.Thoughts, u.Tool, u.Total}
 			}
+		} else if id := qwenRecordID(r); r.ID == "" && id != "" {
+			u := r.UsageMetadata
+			r.ID, r.Tokens = id, &tokens{u.Input, u.Output, u.Cached, u.Thoughts, u.Tool, u.Total}
 		} else {
 			normalize(&r.message)
 		}
@@ -98,4 +105,33 @@ func parseQwenRecords(b []byte, jsonl bool) ([]record, error) {
 		}
 	}
 	return records, nil
+}
+
+// qwenRecordID identifies a response recorded without a uuid the way ccusage identifies every Qwen
+// record (tokenacct.Qwen): session, time, model and counts. It is empty when the record is no
+// response, reports no usage, or lacks the time or model that would tell it from another one.
+func qwenRecordID(r *record) string {
+	u := r.UsageMetadata
+	if u == nil || r.Type != "assistant" || r.Model == "" {
+		return ""
+	}
+	if _, err := time.Parse(time.RFC3339Nano, r.Timestamp); err != nil {
+		return ""
+	}
+	parts, used := []string{r.Session, r.Timestamp, r.Model}, false
+	for _, n := range []*int64{u.Input, u.Output, u.Cached, u.Thoughts, u.Tool, u.Total} {
+		n = historyCount(n)
+		used = used || (n != nil && *n > 0)
+		if n == nil {
+			parts = append(parts, "")
+			continue
+		}
+		parts = append(parts, strconv.FormatInt(*n, 10))
+	}
+	if !used {
+		return ""
+	}
+	key, _ := json.Marshal(parts)
+	sum := sha256.Sum256(key)
+	return "record:" + hex.EncodeToString(sum[:])
 }

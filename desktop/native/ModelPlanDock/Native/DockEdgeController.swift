@@ -72,8 +72,8 @@ public struct DockEdgePresentation:Equatable,Sendable {
     private var geometry:[DockDisplayArea]=[],layouts:[DockEdgeLayout]=[]
     private var primaryID:String?
     private var drag: PulsePanelDrag?
-    /// The panel is the TE widget: released away from every edge it stays there (D26 section 14). The ring dock
-    /// rests on its edges only and ignores a floating spot.
+    /// The panel is the TE widget: a carry takes the widget's snap distances, and released away from every edge it
+    /// stays there (D26 section 14). The ring dock rests on its edges only and ignores a floating spot.
     public var carriesWidget = false
     private var dragStart: DockEdgePresentation?
     /// Called once per press, when it is taken (Pulse rebuilds nothing during a carry): the host prepares every

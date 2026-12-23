@@ -39,6 +39,7 @@
           "ProductionDockFactoryTests",
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEApprovedBehaviourTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
         ]
@@ -119,6 +120,7 @@
           "ProductionDockFactoryTests",
           "RingCardHostTimingTests",
           "RingCardTimingTests",
+          "TEApprovedBehaviourTests",
           "V05CardJourneyTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
@@ -297,6 +299,7 @@
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
+          "TEApprovedBehaviourTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests",
@@ -392,6 +395,7 @@
           "NightOnlyCockpitTests",
           "NormalEntryActivityTests",
           "SettingsPluginsRefreshTests",
+          "TEApprovedBehaviourTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests"
         ]

@@ -258,9 +258,16 @@ struct DockHelpInteraction: Equatable {
     var teGlanceOpen = false {
         didSet { if oldValue != teGlanceOpen { updateTEKeyLamp() } }
     }
+    /// The menu-bar dot's unread answer; the widget's top lamp shows the same.
+    var teUnread = false {
+        didSet { if oldValue != teUnread { updateTEKeyLamp() } }
+    }
     private var teWindowOpen: Bool { ignitionCockpitState != .closed || teGlanceOpen }
     private func updateTEKeyLamp() {
-        for view in [dockView] + alternateViews { view.setTEWidgetDeckOpen(teWindowOpen) }
+        for view in [dockView] + alternateViews {
+            view.setTEWidgetDeckOpen(teWindowOpen)
+            view.setTEWidgetUnread(teUnread)
+        }
     }
     private func applyIgnitionLabel() {
         let text = ignitionCockpitState.text.value(preferences.language)
@@ -753,6 +760,7 @@ struct DockHelpInteraction: Equatable {
     }
     private var appearanceDisplay: DockDisplayArea?
     private var cardID: String?
+    private var hoverSafeArea = DockHoverSafeArea()
     private var cardPresentedRevision: UInt64?, cardPresentedGeneration: UInt64?
     private var fallbackCardLeaveTask: Task<Void, Never>?
     private var interactionController: DockInteractionController?
@@ -871,7 +879,13 @@ struct DockHelpInteraction: Equatable {
         var result = value; result.pressedOutside = pressedOutside && !(cardHasKeyboardFocus || focusedID != nil)
         result.orderCatalogue = orderCatalogue
         if usesTEWidget {
-            if focusedID == nil { result.hoverDelay = cardID == nil ? 0.3 : 0.12 }
+            hoverSafeArea.sample(env.pointer)
+            if focusedID == nil {
+                // #2608: heading for the open card across another cell waits longer before switching.
+                let towardsCard = env.cardFrame.map { hoverSafeArea.protects(card: $0) } == true
+                result.hoverDelay = cardID == nil ? DockWidgetSpec.hoverOpen
+                    : towardsCard ? DockWidgetSpec.triangleMax : DockWidgetSpec.hoverSwitch
+            }
             result.leaveDelay = 0.25
         }
         // G3-114 (Pulse `.onChange(of: placement.isDragging)` deselects): a carry, ring or body, closes the card.
@@ -1811,8 +1825,9 @@ struct DockHelpInteraction: Equatable {
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
                                    marks: marks, topMark: Self.teWidgetTopMark, peakIDs: peakIDs,
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
-                                   deckOpen: teWindowOpen, showsPercentages: oriented.showPercentages,
+                                   deckOpen: teWindowOpen, unread: teUnread, showsPercentages: oriented.showPercentages,
                                    reduceMotion: (application?.effective.reduceMotion ?? false) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                                   steadyLamp: oriented.te.runLamp == .steady,
                                    tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
                                    retainedFailureReadAt: retainedFailureReadAt)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
