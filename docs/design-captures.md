@@ -22,6 +22,7 @@ non-draft, owner-authored, same-repository PR into `main` whose current head has
   set already captured, or being captured by an earlier run, skips the captures; dispatch with `force` to capture again.
   A stored capture counts for a set only when the run's latest attempt uploaded
   `design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>` after capturing it.
+  A rerun replaces the images artifact, whose name carries no attempt number, so the images are the latest upload's.
 - **One request.** The head is read again right before the dispatch, and the request is never retried. When it fails,
   the run is looked for; if none shows, the sweep sends nothing else and the next one looks again.
 - **Bounds.** Two failed runs that would count as a capture (see below) end a key until a new head or set. A run that could not read the PR head counts; only a
