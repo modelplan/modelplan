@@ -151,7 +151,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   // A monthly quota is always "month"; two of them in one subscription (Kiro) keep the names that tell them apart.
   const months = account?.windows.filter(window => monthlyQuota(window) && !scopedWindow(window)) ?? [];
   const windows = !account || consent ? [] : account.windows.map(source => {
-    const wire = months.length === 1 && source === months[0] ? { ...source, label: teMonth } : source;
+    const wire = months.length === 1 && source === months[0] ? { ...source, label: { en: teMonth.en, zh: teMonth['zh-CN'] } } : source;
     const shown = verdict.windows.find(window => window.id === wire.id);
     const kept = shown?.state === 'stale' || shown?.state === 'failed';
     const unknownReset = !wire.resetsAt;

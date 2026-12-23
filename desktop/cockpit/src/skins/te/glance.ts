@@ -4,7 +4,7 @@ import { effectiveAt } from '../../calendar-data.js';
 import { moneyText } from '../../prototype-data-adapter.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
-import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord } from '../../strings/te/quota.js';
+import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord } from '../../strings/te/quota.js';
 import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
 import { bar, observe, percent, readAt, rowBrand } from './page.js';
@@ -115,7 +115,7 @@ export function glanceRowHTML(c: TE, row: QuotaRow, status: string, now: number,
 /** The column titles' words for the plan's own windows; any other keeps its name. */
 function windowName(c: TE, window: QuotaWindow) {
   if (planWide(window) && window.wire.role === 'weekly') return teLongColumn[c.appearance.locale].week;
-  return planWide(window) && window.wire.durationSeconds === 18_000 ? teGlanceWords[c.appearance.locale].short : c.local(window.wire.label);
+  return planWide(window) && window.wire.durationSeconds === 18_000 ? teShortWindow(c.appearance.locale, 18_000)! : c.local(window.wire.label);
 }
 
 /** Its windows in the Deck's order: week, 5 hours, then the tightest of the others. The rest stay on its Deck page. */
@@ -144,7 +144,7 @@ export function glanceRestHTML(c: TE) {
 
 export function glanceLabels(c: TE, rows: readonly QuotaRow[]) {
   const words = teGlanceWords[c.appearance.locale];
-  return `<div class="te-column-labels te-glance-labels">${columnRead(rows, 0) ? `<small data-column="short">${words.short}</small>` : ''}${
+  return `<div class="te-column-labels te-glance-labels">${columnRead(rows, 0) ? `<small data-column="short">${teShortWindow(c.appearance.locale, 18_000)!}</small>` : ''}${
     columnRead(rows, 1) ? `<small data-column="long">${teLongColumn[c.appearance.locale][longColumn(rows)]}</small>` : ''}</div>`;
 }
 

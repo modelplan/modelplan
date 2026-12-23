@@ -90,7 +90,10 @@ export function snapshot() {
     chart: chartPoints.map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
     // A published model nobody used is drawn too, as a ring: it is not evidence of this provider's usage.
     usedChart: chartPoints.filter(el => !el.classList.contains('unused-model')).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
-    nonRingPoints: chartPoints.filter(el => !el.classList.contains('unused-model')).length,
+    // The chart's own count of used and unused models, and the marks only a used model gets.
+    chartSummary: screen.querySelector('[data-role=te-effort-map]')?.getAttribute('aria-label') ?? '',
+    usedMarks: screen.querySelectorAll('[data-role=te-effort-map] circle.current, [data-role=te-effort-map] circle.used-model').length,
+    nonRingPoints:chartPoints.filter(el => !el.classList.contains('unused-model')).length,
     keys: shown('[data-role=te-model-key]:enabled').filter(el => el.innerText.trim()).map(el => el.title),
     cards: shown('[data-role=glance-row-open]', screen).map(el => ({
       member: el.dataset.member,
@@ -358,7 +361,11 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     }
     if (page === 2 && scope === 'all' && (!facts.sessions.includes('unbound') || !facts.projects)) missing('Destination unbound');
     if (page === 3 && scope !== 'all') {
-      if (facts.keys.includes(provider.modelName) || facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) missing('Models privacy');
+      const drawn = facts.chart.some(label => label.startsWith(provider.modelName + ' · '));
+      // The account may still be offered the published model as one nobody used. That is the catalogue, not this account's usage,
+      // and only the chart can say so: it draws the model, counts no used one and marks no point as current or used.
+      const catalogueOnly = drawn && facts.usedMarks === 0 && /· (0 used|用过 0 个) · /.test(facts.chartSummary);
+      if (!catalogueOnly && (facts.keys.includes(provider.modelName) || drawn)) missing('Models privacy');
       return;
     }
   }

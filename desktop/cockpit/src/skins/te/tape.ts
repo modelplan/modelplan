@@ -39,6 +39,14 @@ export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, e
   return { text: day + ' ' + clock, dated: true };
 }
 
+/** What an announced reset mark's note says, free of the display language, so a held note is worded when painted (CKP-10). */
+export interface TapeNote { label: WireText; source: 'tapeObserved' | 'tapeOfficial' | 'tapePublication'; url?: string }
+
+export function tapeNoteText(locale: 'en' | 'zh-CN', note: TapeNote, local: (name: WireText) => string): string {
+  const words = teTapeWords[locale];
+  return [local(note.label), words.tapeReset, words[note.source], note.url].filter(Boolean).join(' · ');
+}
+
 export const tapeSpan = (range: CockpitRange) => range === 'today' ? DAY : range === '7d' ? 7 * DAY : 30 * DAY;
 export const tapeStep = (range: CockpitRange) => range === 'today' ? HOUR : range === '7d' ? 3 * HOUR : DAY;
 /** The time the band shows, and the range whose labels are leaving while the scale changes. */
@@ -184,10 +192,12 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   const announcements = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []);
   const selectedWindows = compactName ? selected?.windows.slice(0, 3) :
     selected?.windows.filter(window => !month || (window.wire.durationSeconds ?? Infinity) >= DAY / 1000);
-  const lanes = (selected && selectedWindows ? selectedWindows.map(window => ({ row: selected, label: compactName ? compactName(selected, window) : local(window.wire.label), windows: [window] })) :
-    rows.map(row => ({ row, label: compactName ? compactName(row) : local(row.row.name), windows: row.windows.filter(planWide) })));
-  if (month && selected && !selectedWindows?.length) lanes.push({ row: selected, label: local(selected.row.name), windows: [] });
-  const html = lanes.map(({ row, label, windows: laneWindows }, index) => {
+  // The Glance writes its own short name on a lane; `name` stays language-free for a held note (CKP-10).
+  const lanes = (selected && selectedWindows ? selectedWindows.map(window => ({ row: selected, name: window.wire.label, short: compactName?.(selected, window), windows: [window] })) :
+    rows.map(row => ({ row, name: row.row.name, short: compactName?.(row), windows: row.windows.filter(planWide) })));
+  if (month && selected && !selectedWindows?.length) lanes.push({ row: selected, name: selected.row.name, short: undefined, windows: [] });
+  const html = lanes.map(({ row, name, short, windows: laneWindows }, index) => {
+    const label = short ?? local(name);
     const windows = laneWindows.filter(window => !window.stale);
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
     const compactCurrent = !compactName || readingCurrent(row);
@@ -258,12 +268,12 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const showNotices = !selected || (month ? monthlyWindow?.wire.role === 'weekly' : index === 0);
     const marks = showNotices ? notices.map(({ event, at }) => {
       const official = event.source.links?.find(link => link.type === 'official')?.url;
-      const source = event.confirmedAtBasis === 'observed' ? review('tapeObserved') : official ? review('tapeOfficial') : review('tapePublication');
-      const detail = label + ' · ' + eventStamp(at) + ' · ' + review('tapeReset') + ' · ' + source + (official ? ' · ' + official : '');
+      const source = event.confirmedAtBasis === 'observed' ? 'tapeObserved' : official ? 'tapeOfficial' : 'tapePublication';
+      const detail = label + ' · ' + eventStamp(at) + ' · ' + review('tapeReset') + ' · ' + review(source) + (official ? ' · ' + official : '');
       if (compactName) return item(event.status === 'confirmed' ? 'glance-confirmed' : 'glance-announced', detail, at);
       const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z"/></svg>' : '';
-      const note = [label, review('tapeReset'), source, official].filter(Boolean).join(' · ');
-      return `<button type="button" class="te-tape-announced" data-confirmed="${event.status === 'confirmed'}" data-act="tape-note" data-tip="${escapeHTML(detail)}" data-note="${escapeHTML(note)}"
+      const note: TapeNote = { label: name, source, url: official };
+      return `<button type="button" class="te-tape-announced" data-confirmed="${event.status === 'confirmed'}" data-act="tape-note" data-tip="${escapeHTML(detail)}" data-note="${escapeHTML(JSON.stringify(note))}"
         aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}" data-tape-event="${at}">${diamond}</button>`;
     }).join('') : '';
     // The Glance writes when the lane is back into the empty stretch before its reset, where it has the room.

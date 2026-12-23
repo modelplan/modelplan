@@ -39,7 +39,7 @@ export function teGapSpan(locale: keyof typeof teCopy, milliseconds: number): st
 }
 
 /** A subscription's monthly quota has one name everywhere (#2607). "MCP" is only ZCode's call count. */
-export const teMonth = { en: 'Month', zh: '月' } as const;
+export const teMonth = { en: 'Month', 'zh-CN': '月' } as const;
 /** The second column: its title, and what a month's small text starts with while weeks stand in the same column. */
 export const teLongColumn = {
   en: { week: 'Week', month: 'Month', both: 'Week / Month', prefix: 'mo' },
@@ -49,7 +49,7 @@ export const teLongColumn = {
 /** The Glance's own words (#2607). Nothing here says a quota lasts unless the engine judged it. */
 export const teGlanceWords = {
   en: {
-    all: (count: number) => `Quota · All ${count}`, short: '5h', more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Deck`,
+    all: (count: number) => `Quota · All ${count}`, more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Deck`,
     unread: 'not read yet · see what first', waiting: 'waiting for consent',
     used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)',
     restLasts: (count: number) => `The other ${count} last to their reset`,
@@ -58,7 +58,7 @@ export const teGlanceWords = {
     restNone: (count: number) => `No known changes for the other ${count}`,
   },
   'zh-CN': {
-    all: (count: number) => `额度 · 全部 ${count} 个`, short: '5时', more: (count: number) => `另外 ${count} 个`, moreLabel: (count: number) => `另外 ${count} 个，在完整面板里看`,
+    all: (count: number) => `额度 · 全部 ${count} 个`, more: (count: number) => `另外 ${count} 个`, moreLabel: (count: number) => `另外 ${count} 个，在完整面板里看`,
     unread: '还没读 · 进去看要读什么', waiting: '等你同意',
     used: '用完', payg: '按量', separator: '、', lastsOne: '够用到恢复', lastsAll: '都够用到恢复', pace: '（按当前速度）',
     restLasts: (count: number) => `其余 ${count} 个都够用到恢复`,
@@ -146,7 +146,8 @@ export const teGlanceConclusion = {
   en: {
     unavailable: 'Nothing available now · return time unknown',
     earliest: (name: string, time: string) => `Nothing available now · earliest: ${name} back ${time}`,
-    none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range}`,
+    // A sentence writes the days out; the bare "30d" is the label of a key (D516 #6).
+    none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range === '30d' ? '30 days' : range}`,
     // An empty time is the preview's form: the plate before the text already says when (spec section 5).
     restore: (time: string) => ['back', time].filter(Boolean).join(' '),
     overage: (time: string) => ['back within quota', time, '(pay-as-you-go now)'].filter(Boolean).join(' '),
@@ -178,7 +179,7 @@ export const teTapeWords = {
   en: {
     today: 'Today',
     sevenDays: '7 days',
-    thirtyDays: '30 days',
+    thirtyDays: '30d',
     tapeAvailable: 'Available (estimated)',
     tapeUnavailable: 'Unavailable (estimated)',
     tapeNoReading: 'No current reading',
@@ -288,6 +289,6 @@ export const teTapeLegend = {
     forecast: '按当前速度会用完（估算）',
     peak: '官方高峰，扣得快',
     peakTentative: '高峰（暂定），扣得快',
-    peakMissing: '暂无高峰规则',
+    peakMissing: '还没有高峰规则',
   },
 } as const;
