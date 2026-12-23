@@ -126,7 +126,10 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const stamp = (event: QuotaEvent) => tapeEventTime(locale, event.at, now, event.kind === 'forecast').text;
   if (allBlocked) {
     const restore = ordered.find(event => event.kind === 'restore');
-    return restore ? nameHTML(words.earliest(c.local(restore.row.row.name), stamp(restore))) : html(words.unavailable);
+    if (!restore) return html(words.unavailable);
+    const name = c.local(restore.row.row.name), time = stamp(restore);
+    const [before, after] = words.earliest('\u0000', time).split('\u0000');
+    return `<span>${html(before)}</span>${nameHTML(name, 'b')}<span class="te-glance-return" title="${html(words.earliest(name, time))}">${html(after)}</span>`;
   }
   const event = firstQuotaEvent(ordered.filter(item => item.at <= now + tapeSpan(GLANCE_TAPE_RANGE)));
   if (!event) return html(words.none(teTapeWords[locale].sevenDays, false));
@@ -151,6 +154,9 @@ export function glanceConclusion(c: TE, selected: QuotaRow | undefined, visible:
 
 export function fitGlanceConclusion(lower: HTMLElement) {
   const line = lower.querySelector<HTMLElement>('[data-role=glance-conclusion]');
+  // All blocked: only the name shortens. A sentence too long even without it (English) stays one run, cut at its end.
+  const tail = line?.querySelector<HTMLElement>('.te-glance-return');
+  if (line && tail && line.scrollWidth > line.clientWidth) line.innerHTML = nameHTML(tail.title);
   const detail = line?.querySelector<HTMLElement>('[data-compact]');
   if (!line || !detail) return;
   detail.textContent = detail.title;

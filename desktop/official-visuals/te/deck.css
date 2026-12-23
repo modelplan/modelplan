@@ -564,7 +564,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
    The head selector carries h2 so it beats :is(.te-lower,.te-snapshot-lower) h2 (its gap, margin and line-height used to win). */
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] + :is(.te-lower,.te-snapshot-lower)::before { content:''; position:absolute; left:0; right:0; top:1px; height:1px; background:#222221; pointer-events:none }
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-compare-head { align-items:baseline; gap:10px; margin:3px 0 0; height:15px; line-height:15px }
-.te-deck .te-compare-head .te-badge { box-sizing:border-box; align-self:flex-start; height:15px; padding:2.5px 5px 0; line-height:10.8px; font-size:11px }
+.te-deck .te-compare-head .te-badge { flex:none; white-space:nowrap; box-sizing:border-box; align-self:flex-start; height:15px; padding:2.5px 5px 0; line-height:10.8px; font-size:11px }
 .te-deck .te-compare-head .te-compare-name { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .te-deck .te-compare-head small { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px }
 .te-deck .te-comparison { --te-comparison-width:131px; display:grid; grid-template-columns:repeat(3,140px); margin-top:11px }
@@ -580,7 +580,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   transform:translateX(clamp(calc(0px - var(--te-baseline-position)), -50%, calc(var(--te-comparison-width) - var(--te-baseline-position) - 100%)));
 }
 .te-deck .te-comparison em .star { color:var(--te-accent) }
-.te-deck .te-comparison > div > small { position:absolute; left:0; top:72.01px; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
+.te-deck .te-comparison > div > small { position:absolute; left:0; top:72.01px; max-width:138px; overflow:hidden; text-overflow:ellipsis; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar { width:3px }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-track { background:transparent }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-thumb { background:#959592; border-radius:2px }
@@ -876,7 +876,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-sub-route { padding:12px 14px 0 40px }
 .te-sub-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:12px 14px }
 .te-sub-grid button { grid-template-columns:20px minmax(0,1fr); grid-template-rows:16px 14px; column-gap:6px;
-  height:44px; padding:6px 8px; border:1px solid var(--te-rule) }
+  height:44px; padding:6px 4px; border:1px solid var(--te-rule) }
 .te-sub-grid .te-vendor { grid-row:1/3 }
 .te-sub-grid b { font:700 12px var(--te-font) }
 .te-sub-grid button:hover:not(:disabled) { border-color:var(--te-ink) }
@@ -958,6 +958,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 .te-deck[data-form=glance] .te-glance-conclusion i { flex:none; width:12px; font-style:normal }
 .te-deck[data-form=glance] .te-glance-conclusion b { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.te-deck[data-form=glance] .te-glance-conclusion b:has(+ .te-glance-return) { min-width:2em }
+.te-deck[data-form=glance] .te-glance-conclusion .te-glance-return { flex:none }
 .te-deck[data-form=glance] .te-glance-conclusion span[data-estimate=true] { color:var(--te-muted) }
 .te-deck[data-form=glance] .te-time[data-read-only] { position:absolute; top:28px; left:0; right:14px; margin:0; padding:0; border:0; touch-action:auto; cursor:default }
 .te-deck[data-form=glance] .te-tape-days { margin-left:44px; height:20px }
@@ -1127,4 +1129,5 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-effort-map [data-role=te-selected-cross] { stroke-width:1; stroke-dasharray:1.5 3 }
 .te-deck .te-compare-head .te-compare-unused { flex:none; color:var(--te-muted); font-weight:500 }
 .te-deck [data-role=te-model-comparison] small { margin-left:auto }
+.te-deck .te-compare-head:not([data-role=te-model-comparison]) small { flex:none }
 #cockpit.te-deck[data-kbd-nav] .te-effort-map [data-role=te-model-point]:focus circle { stroke:var(--te-ink); stroke-width:2 }

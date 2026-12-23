@@ -59,7 +59,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
       ${keptWindow ? `<small>${html([label, teTapeWords[c.appearance.locale].tapeNoReading].filter(Boolean).join(' · '))}</small>` :
-        unknownReset ? `<small>${label ? html(label) + ' · ' : ''}<span>${teQuotaWords[c.appearance.locale].unknownReset}</span></small>` :
+        unknownReset ? (label ? `<small class="te-label-reset" title="${html(label + ' · ' + teQuotaWords[c.appearance.locale].unknownReset)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · <span>${teQuotaWords[c.appearance.locale].unknownReset}</span></span></small>` :
+          `<small><span>${teQuotaWords[c.appearance.locale].unknownReset}</span></small>`) :
         label && description && !overage ? labelReset(c, label, description, reset, remaining === 0) :
         label || description ? `<small${overage ? ` class="te-overage-reset"${narrow ? ` title="${html(teOverageReset(c.appearance.locale, reset))}"` : ''}` : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
 }
