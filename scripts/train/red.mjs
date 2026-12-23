@@ -5,8 +5,8 @@
 //      requested after a fresh exact-run read; the serialized queue retains waiting trains.
 //   2. A leg green on the rerun is a flake: the train passes, nothing is reverted.
 //   3. A failure counts as reproduced only when both attempts failed the same legs, every one a product failure, each in
-//      the same step, and that step is not runner or toolchain setup (macrevb-1544-1). It is then attributed over the
-//      first-parent range (green, first red]. Every commit in that range must be a pull request that GitHub records as
+//      the same step, and that step is not runner or toolchain setup (macrevb-1544-1) or a dependency
+//      install (#2282). It is then attributed over the first-parent range (green, first red]. Every commit in that range must be a pull request that GitHub records as
 //      merged into main as exactly that commit (titles are never trusted), every diff must be readable, and exactly one
 //      merge may change anything outside the inert paths (docs/, root markdown) (macrevb-1544-2): green passed without
 //      it, the first red failed twice with it, and nothing else that can reach a Mac build changed. Anything else (two
@@ -65,6 +65,10 @@ export function failingStep(job) {
   const steps = Array.isArray(job?.steps) ? [...job.steps].sort((a, b) => (a.number ?? 0) - (b.number ?? 0)) : [];
   return steps.find((s) => s.conclusion === "failure")?.name ?? null;
 }
+// #2282: steps that run npm ci and then build or test. The Jobs API has one result for the whole step, so a failed download
+// looks like a broken build: the step is named, but it is no product evidence. Split the install out to make it one again.
+export const DEPENDENCY_INSTALL_STEPS = Object.freeze(["Build the official cockpit and its pins", "Canonical web/native pin regression (no GUI)",
+  "Build the canonical cockpit editions and admission pins for Glance", "Build both editions, generate their pins, rebuild from scratch and require the same pins"]);
 // The failed legs of one judged attempt with their failing step. A product failure without a failing step, or failing in
 // a setup step, becomes infrastructure. earlier: the verdict of the attempt before; a leg rerun-failed-jobs did not rerun
 // because it passed there is not a failure of this attempt.
@@ -80,6 +84,7 @@ export function evidence(verdict, jobs, earlier = null) {
     const step = failingStep((jobs ?? []).find((j) => row?.id != null && j.id === row.id));
     if (!step) out.push({ ...f, cls: "infrastructure", step: null, why: f.why + "; no failed step recorded" });
     else if (SETUP_STEPS.some((re) => re.test(step))) out.push({ ...f, cls: "infrastructure", step, why: f.why + "; failed in setup step " + step });
+    else if (DEPENDENCY_INSTALL_STEPS.includes(step)) out.push({ ...f, cls: "infrastructure", step, why: f.why + "; the failed step also installs dependencies: " + step });
     else out.push({ ...f, step });
   }
   return out;
