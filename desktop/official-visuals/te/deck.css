@@ -434,6 +434,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-tape-track > span, .te-deck .te-tape-overlay > i { position:absolute; display:block }
 .te-deck .te-tape-track > .te-tape-retained { height:7px; background:#6a6a66 }
 .te-deck .te-tape-track > .te-tape-retained-reset { width:1px; height:11px; top:-2px; background:var(--te-muted) }
+.te-deck .te-tape-track > .te-tape-unread { left:4px; top:50%; transform:translateY(-50%); line-height:1; color:var(--te-muted); white-space:nowrap }
 .te-deck .te-tape-track > .te-tape-metered { top:2px; height:3px; background:var(--te-ink) }
 .te-deck .te-tape-track .te-tape-available { height:7px; background:var(--te-ink) }
 .te-deck .te-tape-track .te-tape-unavailable { height:7px; border:1px dashed var(--te-rule) }
