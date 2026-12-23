@@ -296,7 +296,7 @@ jobs:
         run: node --test scripts/tests/dependency-wake.test.mjs
       - name: "source-policy: workflow reviewer tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
-        run: node --test scripts/tests/pr-review.test.mjs
+        run: node --test scripts/tests/pr-review.test.mjs scripts/tests/drafts.test.mjs
       - name: "source-policy: Sol workflow reviewer tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/pr-review-sol.test.mjs

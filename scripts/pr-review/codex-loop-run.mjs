@@ -11,6 +11,7 @@ import { prRoute } from "./sol.mjs";
 import { CLEARED_RE, clearedBody, requestBody } from "../merge-gates/codex.mjs";
 import { isReviewerApp } from "../merge-gates/rules.mjs";
 import { appJobProblem, appReviewRequest } from "./app.mjs";
+import { DRAFTS, draftPass } from "./drafts.mjs";
 import { ackBody, approvalJob, assignBody, collectFindings, fixListBody, fixListComment, followupIssue, followupMark, followupReply, loopMode, nextStep, readSlots, resultBody } from "./codex-loop.mjs";
 
 const THREADS_Q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{id isResolved resolvedBy{login databaseId} comments(first:1){nodes{databaseId author{login}}}}}}}}";
@@ -221,15 +222,21 @@ if (import.meta.url === "file://" + process.argv[1]) {
     catch (e) { say("CODEX_LOOP_MODE=on needs its tokens: " + String(e?.message || e)); process.exit(1); }
   } else gh = client({ token: env.GH_TOKEN, repo, api });
   const input = String(env.PR_INPUT ?? "").trim();
-  const prs = input ? [Number(input)] : (await gh.all("/pulls?state=open&base=main", null, 300)).filter((p) => !p.draft && isTrusted(p.user)).map((p) => p.number);
+  const prs = input ? [input === DRAFTS ? DRAFTS : Number(input)] : (await gh.all("/pulls?state=open&base=main", null, 300)).filter((p) => !p.draft && isTrusted(p.user)).map((p) => p.number).concat(DRAFTS);
   // Plan job: the PRs to reconcile, one matrix worker each (the event's PR, or every open trusted PR for the sweep).
   if (process.argv.includes("--list")) {
-    const list = JSON.stringify(prs.filter((n) => Number.isInteger(n) && n > 0));
+    const list = JSON.stringify(prs.filter((n) => n === DRAFTS || Number.isInteger(n) && n > 0));
     if (env.GITHUB_OUTPUT) (await import("node:fs")).appendFileSync(env.GITHUB_OUTPUT, "prs=" + list + "\n");
     say("PRs: " + list);
     process.exit(0);
   }
   for (const n of prs) {
+    if (n === DRAFTS) {
+      // An event run looks at the recently changed drafts only; the sweep looks at all of them. A failed draft makes the run red.
+      const failed = await draftPass({ gh, repo, mode, readyLimit: env.READY_PR_LIMIT, recentOnly: env.GITHUB_EVENT_NAME === "workflow_run", log: say });
+      if (failed) process.exitCode = 1;
+      continue;
+    }
     if (!Number.isInteger(n) || n <= 0) continue;
     try { await loopOne({ gh, repo, n, mode, deps, log: say }); } catch (e) { console.error("codex-loop: #" + n + ": " + String(e?.message || e).slice(0, 200)); }
   }

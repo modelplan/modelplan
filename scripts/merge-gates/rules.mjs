@@ -321,7 +321,7 @@ const LOCAL_EXEMPT = new RegExp(reviewRouting.localExempt, "i");
 const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new RegExp(a.re, "i") }));
 // The post-merge audit also covers workflows that supply required results. A
 // routine test leg in one of those workflows keeps its ordinary review routing.
-const GATE_PATH = ROUTING_AREAS.find(({ area }) => area === "gates-ci").re;
+export const GATE_PATH = ROUTING_AREAS.find(({ area }) => area === "gates-ci").re;
 const AUDIT_ONLY_GATE_PATHS = [
   /^\.github\/workflows\/(dependency-wake|mac-tail|runner-smoke|train)[^/]*$/i,
   /^scripts\/(ci-pool|train)\/|^scripts\/(dependency-wake|workflow-policy|route-selectors|mac-ci-routing|check-source-policy|check-pr-body|check-font-pack|check-porthole-pack|check-visual-pack|check-i18n-pairs)\.mjs$/i,
