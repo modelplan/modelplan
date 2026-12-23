@@ -35,6 +35,7 @@ const CLIENT_ONLY = new Map([
   ["history_import_v1", "plain capability name gating the history/import_* methods on the client side"],
   ["reader_key", "plain capability name gating the readerkey/* methods on the client side"],
   ["memberRefreshV1", "client opt-in the server reads from clientCapabilities, not an advertised feature"],
+  ["readerKeyVaultV1", "client opt-in (P2-54): declared only by an app with a Keychain vault for the pasted keys; gates readerkey/handoff, moved and kept"],
   ["unreadRecordsV1", "client opt-in (P2-29): the server echoes it only to a client that declares it and then adds projection.unread, which feeds the menu-bar dot (P2-38)"],
 ]);
 

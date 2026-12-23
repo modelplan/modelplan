@@ -73,6 +73,7 @@ func Generate(root string) ([]byte, error) {
 		"PluginInstallParams":      reflect.TypeFor[wire.PluginInstallParams](),
 		"ReaderKeyParams":          reflect.TypeFor[wire.ReaderKeyParams](),
 		"ReaderKeyResult":          reflect.TypeFor[wire.ReaderKeyResult](),
+		"ReaderKeyHandoff":         reflect.TypeFor[wire.ReaderKeyHandoff](),
 		"HistoryImportStartParams": reflect.TypeFor[wire.HistoryImportStartParams](),
 		"HistoryImportStatus":      reflect.TypeFor[wire.HistoryImportStatus](),
 		"PublicationResult":        reflect.TypeFor[wire.PublicationResult](),
@@ -178,7 +179,7 @@ func Generate(root string) ([]byte, error) {
 	errorProps["id"] = object{"anyOf": []any{object{"$ref": "#/$defs/RequestID"}, object{"type": "null"}}}
 
 	incoming := []any{}
-	requestMethods := map[string]string{"initialize": "InitializeParams", "shutdown": "", "rows/subscribe": "", "consent/get": "", "consent/grant": "ConsentGrantParams", "credentials/result": "CredentialResult", "diagnostics/get": "", "$/cancel": "CancelParams", "history/query": "HistoryQueryParams", "cockpit/query": "CockpitQueryParams", "publication/get": "", "refresh/request": "RefreshRequestParams", "plugin/install": "PluginInstallParams", "readerkey/set": "ReaderKeyParams", "readerkey/test": "ReaderKeyParams", "readerkey/remove": "ReaderKeyParams", "readerkey/status": "ReaderKeyParams", "history/import_start": "HistoryImportStartParams", "history/import_status": "", "history/import_cancel": "", "history/import_remove": ""}
+	requestMethods := map[string]string{"initialize": "InitializeParams", "shutdown": "", "rows/subscribe": "", "consent/get": "", "consent/grant": "ConsentGrantParams", "credentials/result": "CredentialResult", "diagnostics/get": "", "$/cancel": "CancelParams", "history/query": "HistoryQueryParams", "cockpit/query": "CockpitQueryParams", "publication/get": "", "refresh/request": "RefreshRequestParams", "plugin/install": "PluginInstallParams", "readerkey/set": "ReaderKeyParams", "readerkey/test": "ReaderKeyParams", "readerkey/remove": "ReaderKeyParams", "readerkey/status": "ReaderKeyParams", "readerkey/handoff": "ReaderKeyParams", "readerkey/moved": "ReaderKeyParams", "readerkey/kept": "ReaderKeyParams", "history/import_start": "HistoryImportStartParams", "history/import_status": "", "history/import_cancel": "", "history/import_remove": ""}
 	requestMethods["unread/acknowledge"] = "UnreadAcknowledgeParams"
 	requestMethods["surfaces/query"] = "SurfacesQueryParams"
 	requestMethods["system/signal"] = "SystemSignal"
@@ -201,7 +202,7 @@ func Generate(root string) ([]byte, error) {
 	}
 	b.defs["Request"] = object{"oneOf": incoming}
 	envelopes := []any{}
-	for _, name := range []string{"InitializeResult", "RowsSnapshot", "ConsentFacts", "ConsentReceipt", "Diagnostics", "Health", "HistoryPage", "CockpitData", "PluginInstallResult", "PublicationResult", "MemberRefreshResult", "ReaderKeyResult", "HistoryImportStatus", "Surfaces"} {
+	for _, name := range []string{"InitializeResult", "RowsSnapshot", "ConsentFacts", "ConsentReceipt", "Diagnostics", "Health", "HistoryPage", "CockpitData", "PluginInstallResult", "PublicationResult", "MemberRefreshResult", "ReaderKeyResult", "ReaderKeyHandoff", "HistoryImportStatus", "Surfaces"} {
 		env := b.schema(reflect.TypeFor[wire.Envelope[wire.Empty]](), false).(object)
 		env["properties"].(object)["data"] = object{"$ref": "#/$defs/" + name}
 		b.defs[name+"Envelope"] = env

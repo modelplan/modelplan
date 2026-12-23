@@ -180,13 +180,17 @@ test("every workflow triggers only on events GitHub Actions supports (no webhook
   assert.deepEqual(unsupported("'on':\n  push:\n"), []);
 });
 
+// #2312: ci.yml calls every other queue workflow on the group commit.
+const joinsGroups = (file) => /^    if: \$\{\{ github\.event_name == 'merge_group' \}\}$/m.test((jobBlocks(wfText(".github/workflows/ci.yml")).get(file.replace(/\.yml$/, "")) ?? []).join("\n"))
+  && jobBlocks(wfText(".github/workflows/ci.yml")).get(file.replace(/\.yml$/, "")).includes(`    uses: ./.github/workflows/${file}`);
+
 test("hosted legs never start on pull_request (D508: they run in merge groups), so no PR run waits for a hosted Mac", () => {
   // Any run the gate reads then completes when its required jobs do, and its workflow_run re-evaluates the gate.
   // D587 WP5: no table leg keeps a pull_request route, not even u11-native on MAC_CI_NONGUI (no PR code on owner Macs).
   const routed = {};
   // D508: they join merge groups now (queue-scope); trusted-mac.yml routes a group run to a hosted Mac.
   for (const f of ["u4b-engine-client.yml", "u6-engine-store-core.yml"])
-    assert.ok(onEvents(wfText(`.github/workflows/${f}`)).includes("merge_group"), `${f}: joins merge groups`);
+    assert.ok(joinsGroups(f), `${f}: joins merge groups`);
   for (const leg of Hs.HOSTED_MAC_LEGS) {
     const lines = jobBlocks(wfText(leg.workflow)).get(leg.key);
     assert.ok(lines, `${leg.workflow}: job ${leg.key}`);
@@ -427,7 +431,7 @@ test("WP5: u11-native has no pull_request route at all and still runs in merge g
   const ifLine = (jobBlocks(wfText(".github/workflows/u11-native.yml")).get("native") ?? []).find((l) => /^    if:/.test(l)) ?? "";
   assert.ok(ifLine.endsWith(` && ${Hs.PRE_MERGE_SKIP} }}`), ifLine);
   assert.ok(!/MAC_CI_NONGUI/.test(ifLine), "the caller's guard no longer reads MAC_CI_NONGUI");
-  assert.ok(onEvents(wfText(".github/workflows/u11-native.yml")).includes("merge_group"), "merge groups keep the leg");
+  assert.ok(joinsGroups("u11-native.yml"), "merge groups keep the leg");
 });
 
 // ---- #1477: the report reads the main train ----
@@ -605,15 +609,16 @@ test("AUD-1942: a Mac job with a top-level pull request alternative is listed", 
 });
 
 test("D890: transport-linux and sequences-linux have exactly the known if:, which a pull_request always passes", () => {
-  const known = "${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true') }}";
+  const known = "${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') }}";
   for (const [file, key] of [[U4B, "transport-linux"], [U6, "sequences-linux"]]) {
     const cond = String(parseWorkflowYaml(wfText(file)).doc.jobs[key].if ?? "");
     assert.equal(cond, known);
     const expression = cond.slice(3, -2).replaceAll("cancelled()", "false").replaceAll("failure()", "false").replaceAll("needs.queue-scope", 'needs["queue-scope"]');
-    const applies = new Function("github", "needs", `return (${expression});`);
+    const applies = new Function("github", "needs", "inputs", `return (${expression});`);
     for (const event_name of ["pull_request", "merge_group"]) {
-      assert.equal(applies({ event_name }, { "queue-scope": { outputs: { run: "true" } } }), true, key);
-      assert.equal(applies({ event_name }, { "queue-scope": { outputs: { run: "false" } } }), false, key);
+      assert.equal(applies({ event_name }, { "queue-scope": { outputs: { run: "true" } } }, {}), true, key);
+      assert.equal(applies({ event_name }, { "queue-scope": { outputs: { run: "false" } } }, {}), false, key);
+      for (const queue_run of ["true", "false"]) assert.equal(applies({ event_name }, { "queue-scope": { outputs: {} } }, { queue_run }), queue_run === "true", `${key} shared scope`);
     }
   }
 });

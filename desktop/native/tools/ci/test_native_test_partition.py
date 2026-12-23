@@ -306,6 +306,57 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("cannot resolve the skip helper for Mod.Fast/testInstance", errors[0])
 
+    def test_a_skip_in_xctest_setup_belongs_to_every_test_of_the_class(self):
+        """#2278: XCTest calls setup before each test, so registering those tests places its skip."""
+        entries = {f"Fast/{name}": {"leg": "headless", "reason": "synthetic"} for name in ("testA", "testB")}
+        for setup in ('override func setUpWithError() throws { try XCTSkipIf(fixtureMissing) }',
+                      'override func setUpWithError() throws { try super.setUpWithError(); throw XCTSkip("no fixture") }',
+                      '@MainActor override func setUp() async throws { try XCTSkipUnless(fixtureAvailable) }',
+                      'override func setUpWithError() throws { try requireFixture() }\n'
+                      'private func requireFixture() throws { try XCTSkipUnless(fixtureAvailable) }'):
+            with self.subTest(setup=setup):
+                source = f"""
+                final class Fast: XCTestCase {{
+                    {setup}
+                    func testA() {{}}
+                }}
+                """
+                extension = "extension Fast { func testB() {} }"
+                errors = self.run_check(source, helper=extension)
+                self.assertEqual(len(errors), 2, errors)
+                for name, error in zip(("testA", "testB"), sorted(errors)):
+                    self.assertIn(f'Mod.Fast/{name} can skip on the headless leg (Tests/Fast.swift:', error)
+                    self.assertIn(f'add allowedSkips["Fast/{name}"]', error)
+                self.assertEqual(self.run_check(source, helper=extension, allowed=entries), [])
+
+    def test_super_setup_in_a_test_class_never_reaches_another_class(self):
+        """A test class's superclass is XCTestCase, so `super` cannot name a project class's skipping setup."""
+        self.assertEqual(self.run_check("""
+        final class Fast: XCTestCase {
+            override func setUpWithError() throws { try super.setUpWithError() }
+            func testA() {}
+        }
+        final class Window: XCTestCase {
+            override func setUpWithError() throws { throw XCTSkip("needs a display") }
+            func testB() {}
+        }
+        """, allowed={"Window/testB": {"leg": "gui", "reason": "synthetic"}}), [])
+
+    def test_a_skip_no_test_setup_reaches_stays_unplaced(self):
+        skip = '{ throw XCTSkip("x") }'
+        for source in (f"final class Fast: XCTestCase {{ override func setUpWithError() throws {skip} }}",
+                       f"class Base {{ func setUpWithError() throws {skip} }}\n"
+                       "final class Fast: XCTestCase { func testA() {} }",
+                       # None of these is a method XCTest calls, or one whose XCTSkip can propagate.
+                       f"final class Fast: XCTestCase {{ static func setUp() throws {skip}\n func testA() {{}} }}",
+                       f"final class Fast: XCTestCase {{ func setUp(_ x: Int) throws {skip}\n func testA() {{}} }}",
+                       "final class Fast: XCTestCase { override func setUp() { try? XCTSkipIf(true) }\n"
+                       " func testA() {} }"):
+            with self.subTest(source=source):
+                errors = self.run_check(source)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("cannot place this XCTest skip", errors[0])
+
     def test_overloaded_skip_helper_diagnoses_ambiguity(self):
         errors = self.run_check("""
         final class Fast: XCTestCase {
