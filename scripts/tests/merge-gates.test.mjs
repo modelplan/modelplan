@@ -6786,8 +6786,10 @@ test("#2737: a verdict comment that blocks a queued PR withdraws the PR and its 
 });
 
 test("#2737: a drain evaluates each group once, and again only after a cut serving or a withdrawal", async () => {
-  await drainReplay(async ({ go, state, statuses, posts, requests, headRun, setRefs, refs, first, second, group, descendant, evaluationFile }) => {
+  // With an earlier release, every member evaluation also checks which release its groups' statuses cover.
+  for (const earlier of [[], ["REL_1"]]) await drainReplay(async ({ go, state, statuses, posts, requests, headRun, setRefs, refs, first, second, group, descendant, evaluationFile, setReleases }) => {
     setRefs(refs.slice(0, 2));
+    setReleases(() => releasedBy(...earlier));
     const member = { name: "workflow_run", wr: headRun }, once = 2; // one evaluation and its settling read
     const branch = (i) => refs[i].ref.slice("refs/heads/".length);
     const fresh = () => { statuses.clear(); rmSync(evaluationFile, { force: true }); };
@@ -6803,6 +6805,7 @@ test("#2737: a drain evaluates each group once, and again only after a cut servi
       assert.equal(result.code, 0, result.out);
       assert.deepEqual(counts(), [once, stacked], `${wakes}`);
       assert.deepEqual([posts.get(group), posts.get(descendant)], [R.SUCCESS, R.SUCCESS]);
+      assert.equal(/#release-.*7-REL_1/.test(statuses.get(group).target_url), earlier.length > 0, "the status names the release");
     }
     // Serving that its limit cut is no evaluation: the member's own refresh follows.
     fresh();

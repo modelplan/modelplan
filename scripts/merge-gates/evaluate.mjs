@@ -895,13 +895,13 @@ async function voidReleasedApprovals(pr, release) {
     }
   } catch (e) { failure = e; }
   for (const sha of await groupsForPrHead(pr.head.sha)) {
-    refreshed.delete(sha);
     try {
       const combined = await gh.get(`/commits/${sha}/status`);
       if (!Array.isArray(combined?.statuses)) throw new Error("group status evidence unreadable");
       const gate = gateStatus(combined.statuses);
       const marker = String(gate?.target_url ?? "").split("#release-")[1]?.split(".");
       if (gate?.state === SUCCESS && (!release || !marker?.includes(`${pr.number}-${release}`))) {
+        refreshed.delete(sha);
         await post(sha, { state: PENDING, why: "fresh evaluation required after member release", previousGate: gate });
       }
     } catch (e) { failure ??= e; }
