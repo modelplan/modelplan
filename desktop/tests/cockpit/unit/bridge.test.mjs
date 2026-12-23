@@ -767,4 +767,13 @@ test('#2710 the Deck strip writes missing peak rules and the hatched hours on sc
   const pointed = tapeHTML(data, [four], four, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, undefined, { span: 7 * 86_400_000, strip: true });
   assert.match(pointed, /data-tip="[^"]*Official peak, counts faster · Mon 12:00–16:00"/);
   assert.doesNotMatch(pointed, /te-peak-note/);
+  // A lane with a stale window draws the kept band without hatching; beside it a window that is used up until after the peak draws none either.
+  const [window] = lanes.windows, spent = { ...window, remaining: 0, reset: Date.parse(day(10, 9)) };
+  data.details.peaks = [{ rowId: row.id, startsAt: day(5, 14), endsAt: day(5, 18), status: 'confirmed' }];
+  for (const [windows, hatched] of [[[{ ...window, stale: true }, spent], false], [[{ ...window, stale: true }, window], true]]) {
+    const one = { ...lanes, windows }, html = tapeHTML(data, [one], one, Date.parse(at(8)), '7d', 'en', value => value.en, undefined, undefined, { span: 7 * 86_400_000, strip: true });
+    assert.match(html, /class="te-tape-retained"/);
+    assert.equal(html.includes('class="te-tape-peak"'), hatched);
+    assert.equal(html.includes('Hatching = peak'), hatched, 'the line explains only hatching that is drawn');
+  }
 });

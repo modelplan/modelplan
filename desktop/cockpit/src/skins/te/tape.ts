@@ -254,6 +254,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       from = outage.to;
     }
     if (from < end) usablePeaks.push({ from, to: end });
+    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
     const peaks = range === '30d' || !row.account || !readingCurrent(row) || !row.display.readingUsable || !row.windows.some(window => window.remaining !== null) ? '' :
       rules.flatMap(peak => {
@@ -262,7 +263,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
         const drawn = usablePeaks.map(({ from, to }) => [Math.max(start, from), Math.min(finish, to)])
           .filter(([from, to]) => from < to);
         const hours = selected ? peakHours(peak) : '';
-        if (drawn.length) {
+        // A kept lane shows its grey band instead: it draws no hatching that the line could explain.
+        if (drawn.length && !retained) {
           hatchedHours.add(hours);
           hatchedTentative ||= peak.status === 'tentative';
         }
@@ -271,7 +273,6 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     // A lane with data carries no text: missing rules are said by its accessible name, tooltip and the lines around the strip.
     if (missingRules) unknownPeaks.add(local(row.row.name) + unknown);
     const spoken = escapeHTML(missingRules ? label + ' · ' + teTapeLegend[locale].peakMissing : label);
-    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     const notices = !row.account || row.consent || (!compactCurrent && !retained) || row.account.kind === 'api' ? [] :
       announcements.filter(event => event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
         (!compactMark || event.kind !== 'reset_credit') &&
