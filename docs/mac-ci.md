@@ -324,19 +324,23 @@ When main does not move, the job repeats the deferred train at the newest commit
 waiting or running, two hours apart, and at most twice per commit. It never repeats a failed train, whose red path stays in
 charge. A candidate must be reserved again after recovery.
 
-`train-ok.yml` (main only) evaluates finished trains. It starts in one of three ways:
+`train-ok.yml` (main only) evaluates finished trains. It is started, in this order:
 
-- `workflow_run`, seconds after a train that a person or a push started.
-- `workflow_dispatch` from the `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/start-publisher.mjs`), for
-  every other train. The cadence dispatches trains with the workflow token, and GitHub creates no `workflow_run` run for
-  events of that token ([GitHub's rule](https://docs.github.com/en/actions/concepts/security/github_token)); only
-  `workflow_dispatch` and `repository_dispatch` are exempt. Each sweep takes the train that finished last and starts
-  `train-ok.yml` once if no publisher run started after that finish. A failed or cancelled publisher run gets one more start.
-- `workflow_dispatch` by hand on `main`, without inputs.
+1. **Normally by the train itself.** The last job of `train.yml`, `start-train-ok`, dispatches `train-ok.yml` with the run
+   id and attempt, whether the train is green, red or cancelled, and again in every rerun. The train is still in progress
+   then, so the `wait` job of `train-ok.yml` (`scripts/train/await-train.mjs`) holds the requeue and the evaluation until
+   that attempt is completed. After five minutes it fails, and nothing is evaluated. The job is no leg: its result changes
+   no verdict, retry or fallback.
+2. **Backstop: the sweep.** The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/start-publisher.mjs`) looks
+   at the attempt that finished last and dispatches `train-ok.yml` if no publisher run evaluated it, at most twice per
+   attempt. A publisher run that only requeued is no evaluation. The sweep is scheduled every ten minutes, but GitHub
+   delivered it only four to six times a day from 18 to 22 December 2026, so this can take hours.
+3. **Last resort: by hand.** Dispatch `train-ok.yml` on `main` without inputs. It evaluates at once and waits for nothing.
 
-The sweep is scheduled every ten minutes, but GitHub delivers scheduled runs late or drops them: from 18 to 22 December
-2026 this one ran four to six times a day, hours apart. Until such a run, a cadence train stays unevaluated. To evaluate it at once,
-dispatch `mac-compile-sweep.yml` or `train-ok.yml` by hand. A repeat is harmless, because the publisher rereads everything.
+GitHub creates no `workflow_run` run for events of the workflow token, with which the cadence starts trains
+([GitHub's rule](https://docs.github.com/en/actions/concepts/security/github_token)); only `workflow_dispatch` and
+`repository_dispatch` are exempt. The `workflow_run` trigger still fires for a train that a person started, which is then
+evaluated twice. A repeat is harmless, because the publisher rereads everything.
 
 `train-ok.yml` runs `scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
 `scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and every

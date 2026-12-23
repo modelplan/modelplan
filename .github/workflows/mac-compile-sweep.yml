@@ -64,8 +64,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # #2756: a train started with the workflow token raises no workflow_run, so train-ok.yml is started here.
-      - name: Start train-ok after a finished train without an evaluation
+      # #2756: the backstop of train.yml's last job, which normally starts train-ok.yml.
+      - name: Start train-ok for a finished train without an evaluation
         run: node scripts/train/start-publisher.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
