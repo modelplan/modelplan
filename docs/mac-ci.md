@@ -902,17 +902,15 @@ Recover only the affected jobs after confirming ownership and delivery state.
 
 `merge-gates.yml` runs on GitHub-hosted runners only (D934); `scripts/workflow-policy.mjs` refuses any other runner for it.
 
-Ordinary wakes (admitted comments, reviews, completed PR, group and branch checks, PR GUI runs) share one concurrency key: one runs,
-one waits, and a newer one replaces the waiting one. The run name holds the subject (a PR, a head or a group), so GitHub's run list is
-the record of what waits: the running one lists the cancelled and failed runs of the last two hours and evaluates each subject once,
-the head of the merge queue first, then oldest first (`scripts/merge-gates/waiting.mjs`, `drain` in `evaluate.mjs`). The merge groups
-that contain a subject's live head are evaluated with it, each at most once unless an approval is withdrawn. The PR evaluation
-cache remembers which runs were served. Without it they are evaluated again; if the list or a run name cannot be read, every open PR and
-live group is evaluated. A cancelled `merge-gates` run is therefore normal, and `merge-gates-wake` does not repeat it.
-
-Lifecycle probes, group creation probes, dispatches, recovery and the schedule keep a run of their own. Before a lifecycle run, the
-`decide` job (#2719) reads with the workflow's own token whether the head belongs only to draft, closed or replaced PRs and has no
-`modelplan-gates` success to withdraw. Only then `gates` is skipped, and only on an answer that is newer than the event.
+Ordinary wakes (admitted comments, reviews, PR events, completed PR, group and branch checks, PR GUI runs) share one concurrency key:
+one runs, one waits, and a newer one replaces the waiting one. The run name holds the subject (a PR, a head or a group), so GitHub's run
+list is the record of what waits: the running one lists the cancelled, failed and timed-out runs of the last two hours (`scripts/merge-gates/waiting.mjs`,
+`drain` in `evaluate.mjs`), reads all open PRs in one request per 100 and evaluates each subject once: first heads whose success must be withdrawn,
+then the head of the merge queue, then oldest first. A head that belongs only to draft, closed or replaced PRs and has no success needs no
+evaluation. A group that contains a subject's live head is evaluated with it. Each drain leaves a `merge-gates drain` notice on its job: the
+time up to which every wake is served, and the exceptions (#2823). The next drain starts there; without a readable notice it evaluates all
+of the two hours, and without a readable run list every open PR and live group. A cancelled run is therefore normal. Group creation
+probes, dispatches, recovery and the schedule keep a run of their own.
 
 ### Main train outcome rates and candidate windows (#2207)
 

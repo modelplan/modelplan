@@ -78,6 +78,35 @@ test('Q-21 a locked page key temporarily replaces the conclusion', async ({ page
   expect(await page.evaluate(() => window.sent.some(item => item.action === 'scopeSelect'))).toBe(false);
 });
 
+// CKP-10 (#2512): a message that is still on screen follows the application language when it changes.
+for (const [from, to] of [['en', 'zh-CN'], ['zh-CN', 'en']]) {
+  test(`CKP-10 a locked key hint follows the language from ${from} to ${to}`, async ({ page }) => {
+    const words = { en: 'Only one page of subscriptions', 'zh-CN': '订阅只有一页，不用翻页' };
+    const { receive, settings } = await open(page, 'one', 'day', from);
+    await page.keyboard.press('Alt+ArrowDown');
+    const hint = page.locator('.te-lower .te-lock-hint');
+    await expect(hint).toHaveText(words[from]);
+    await receive('appearance', { ...settings, locale: to });
+    await expect(hint).toHaveText(words[to]);
+  });
+
+  test(`CKP-10 a reset mark note follows the language from ${from} to ${to}`, async ({ page }) => {
+    // The sentence is the lane label, the word for a reset and the word for where it came from.
+    const words = { en: 'Codex · Reset · publication', 'zh-CN': 'Codex · 重置 · 公告汇编' };
+    const at = new Date(now + 3_600_000).toISOString();
+    const { receive, settings } = await open(page, 'normal', 'day', from, data => ({ ...data, details: { ...data.details,
+      resetEvents: [{ version: 1, id: 'note-language', rowId: 'codex', provider: 'openai', status: 'announced', kind: 'direct_reset',
+        publishedAt: NOW, expiresAt: new Date(now + 7_200_000).toISOString(),
+        schedule: { from: at, through: at, precision: 'deadline' },
+        source: { kind: 'publication', publicationId: data.details.publication.publicationId } }] } }));
+    await page.locator('[data-act=tape-note]').first().press('Enter');
+    const note = page.locator('.te-lower .te-tape-note');
+    await expect(note).toHaveText(words[from]);
+    await receive('appearance', { ...settings, locale: to });
+    await expect(note).toHaveText(words[to]);
+  });
+}
+
 test('U-04 historical zero buckets remain measured zero', async ({ page }) => {
   await open(page, 'normal', 'day', 'zh-CN');
   await page.keyboard.press('Meta+2');
