@@ -242,7 +242,7 @@ test("#2598: cancelled lifecycle evaluations retry their original event at most 
   const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
   const startsWith = (value, prefix) => String(value ?? "").startsWith(prefix);
   const name = new Function("github", "inputs", "format", "startsWith", `return (${gate["run-name"].replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
-  const github = { event_name: "workflow_run", event: { action: "completed", workflow_run: { event: "pull_request", path: ".github/workflows/merge-gates-probe.yml", head_sha: SHA }, repository: { default_branch: "main" } } };
+  const github = { event_name: "workflow_run", event: { action: "completed", issue: {}, workflow_run: { event: "pull_request", path: ".github/workflows/merge-gates-probe.yml", head_sha: SHA }, repository: { default_branch: "main" } } };
   assert.equal(name(github, {}, format, startsWith), title);
   github.event.workflow_run.path = ".github/workflows/repo-checks.yml";
   assert.notEqual(name(github, {}, format, startsWith), title);
@@ -253,22 +253,26 @@ test("#2598: cancelled lifecycle evaluations retry their original event at most 
   assert.equal(condition({ ...context, event: { workflow_run: { ...event, run_attempt: 3 } } }, startsWith, (value, suffix) => String(value ?? "").endsWith(suffix)), false);
 });
 
-test("#2638: replaced comment batch and group runs cannot start a wake retry", async () => {
+test("#2638, #2737: replaced ordinary runs cannot start a wake retry", async () => {
   const gate = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates.yml", root), "utf8")).doc;
   const wake = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc.jobs.wake;
   const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
   const startsWith = (value, prefix) => String(value ?? "").startsWith(prefix);
   const endsWith = (value, suffix) => String(value ?? "").endsWith(suffix);
-  const name = new Function("github", "inputs", "format", "startsWith", "contains", `return (${gate["run-name"].replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
+  const name = new Function("github", "inputs", "format", "startsWith", `return (${gate["run-name"].replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
   const condition = new Function("github", "startsWith", "endsWith", `return (${wake.if});`);
-  for (const [event, workflow_run, inputs] of [
-    ["issue_comment", undefined, {}],
-    ["workflow_run", { event: "merge_group", head_sha: SHA }, {}],
+  const branch = "gh-readonly-queue/main/pr-7-fixture", probe = ".github/workflows/merge-gates-probe.yml";
+  // The next publisher run finds these in the run list and serves them; a rerun would only wait in line again.
+  for (const [event, workflow_run, title] of [
+    ["issue_comment", {}, "merge-gates PR #7"],
+    ["workflow_run", { event: "merge_group", head_sha: SHA, head_branch: branch }, `merge-gates group ${SHA} ${branch}`],
+    ["workflow_run", { event: "pull_request", path: ".github/workflows/ci.yml", head_sha: SHA }, `merge-gates PR head ${SHA}`],
+    ["workflow_run", { event: "pull_request_review", path: probe, head_sha: SHA }, `merge-gates PR head ${SHA}`],
+    ["workflow_run", { event: "workflow_dispatch", path: ".github/workflows/desktop.yml", head_sha: SHA, display_title: `desktop PR GUI #7 @ ${SHA}` }, `merge-gates desktop PR GUI #7 @ ${SHA}`],
   ]) {
-    const comment = { issue: { pull_request: {} }, comment: { user: { login: "guanbear" }, body: "VERDICT" }, changes: {} };
-    const display_title = name({ event_name: event, event: { workflow_run: {}, ...(workflow_run ? { workflow_run } : comment) } }, inputs, format, startsWith,
-      (value, part) => String(value ?? "").includes(part));
-    assert.equal(display_title, workflow_run ? `merge-gates group ${SHA}` : "merge-gates batch comment");
+    const issue = event === "issue_comment" ? { pull_request: {}, number: 7 } : {};
+    const display_title = name({ event_name: event, event: { issue, workflow_run } }, {}, format, startsWith);
+    assert.equal(display_title, title);
     const wr = { ...WR, event, display_title, conclusion: "cancelled", run_attempt: 1 };
     const context = { repository: env.GITHUB_REPOSITORY, ref: "refs/heads/main", event: { workflow_run: wr } };
     assert.equal(condition(context, startsWith, endsWith), false, display_title);
@@ -354,8 +358,7 @@ test("1946: a rate-limited manual repo-check completion still refreshes the grou
     git("update-ref", "refs/remotes/origin/main", "main");
 
     const gates = readFileSync(new URL(".github/workflows/merge-gates.yml", root), "utf8");
-    assert.match(gates, /merge-gates batch queue head \{0\}.*github\.event\.workflow_run\.head_sha/);
-    assert.match(gates, /workflow_run\.path == '\.github\/workflows\/repo-checks\.yml'/);
+    assert.match(gates, /github\.event\.workflow_run\.head_sha && format\('merge-gates PR head \{0\}/);
     const gh = fakeGh([{ message: noteMsg([{ queue_head: head }]) }]);
     assert.deepEqual(await main(env, { gh, event: WR, now: () => Date.parse("2026-12-05T02:00:00Z") }), [{ queue_head: head }]);
     const [[, dispatch]] = gh.posts;
