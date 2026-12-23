@@ -43,6 +43,11 @@ export const MERGE_GATES_PATH = ".github/workflows/merge-gates.yml";
 export const MERGE_GATES_EXPR = "${{ github.ref == 'refs/heads/main' && (inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted') && fromJSON('[\"self-hosted\",\"Linux\",\"ARM64\",\"modelplan-gates\"]') || 'ubuntu-latest' }}";
 export const MERGE_GATES_ROUTE = "runs-on: " + MERGE_GATES_EXPR;
 export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch", "schedule"]);
+// #2696: the one other job decides whether a run takes the publisher slot: hosted, read-only token, inline steps only.
+const DECIDE_KEYS = new Set(["if", "runs-on", "timeout-minutes", "continue-on-error", "permissions", "outputs", "steps"]);
+const slotDecision = (job) => job?.["runs-on"] === "ubuntu-latest" && Object.keys(job).every((k) => DECIDE_KEYS.has(k))
+  && Object.entries(job.permissions ?? {}).sort().join() === "contents,read,pull-requests,read"
+  && Array.isArray(job.steps) && job.steps.every((s) => typeof s?.run === "string" && !Object.hasOwn(s, "uses"));
 
 // The one place merge-gates.yml may read secrets: the pinned App-token action's two inputs (environment merge-gates, main only).
 export const GATES_APP_ACTION = /^actions\/create-github-app-token@[0-9a-f]{40}$/;
@@ -58,7 +63,8 @@ export function mergeGatesProblems(text) {
     const keys = onKeys(text);
     if (!keys.length || keys.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
     if (text.split("\n").filter((l) => l.trim() === MERGE_GATES_ROUTE).length !== 1) problems.push("merge-gates.yml has exactly one gates-runner job");
-    if (text.split("\n").filter((l) => /^\s*runs-on:/.test(l)).length !== 1) problems.push("merge-gates.yml has no other runs-on");
+    const others = text.split("\n").filter((l) => /^\s*runs-on:/.test(l) && l.trim() !== MERGE_GATES_ROUTE).map((l) => l.trim());
+    if (others.length > 1 || others.some((l) => l !== "runs-on: ubuntu-latest")) problems.push("merge-gates.yml has no other runs-on");
     const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
     if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every merge-gates.yml checkout must set persist-credentials: false");
     if (text.split("\n").some((l) => !/^\s*#/.test(l) && !GATES_APP_SECRET_LINES.test(l) && /\bsecrets(?:\.|\s*\[)|^\s*secrets:\s*inherit\b/.test(l))) problems.push("merge-gates.yml may not use secrets");
@@ -74,8 +80,8 @@ export function mergeGatesProblems(text) {
   const events = typeof on === "string" ? [on] : Array.isArray(on) ? on : on && typeof on === "object" ? Object.keys(on) : [];
   if (!events.length || events.some((k) => !MERGE_GATES_TRIGGERS.includes(k))) problems.push("merge-gates.yml may start only from issue_comment, workflow_run, workflow_dispatch or schedule");
   const jobs = doc?.jobs && typeof doc.jobs === "object" && !Array.isArray(doc.jobs) ? Object.values(doc.jobs) : [];
-  const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on"));
-  if (routes.length !== 1 || routes[0]["runs-on"] !== MERGE_GATES_EXPR) problems.push("merge-gates.yml has exactly one gates-runner job and no other runs-on");
+  const routes = jobs.filter((job) => job && typeof job === "object" && Object.hasOwn(job, "runs-on") && !(job === doc.jobs.decide && slotDecision(job)));
+  if (routes.length !== 1 || routes[0]["runs-on"] !== MERGE_GATES_EXPR) problems.push("merge-gates.yml has exactly one gates-runner job and no other runs-on but the read-only decide job's");
   for (const job of jobs) for (const step of Array.isArray(job?.steps) ? job.steps : []) {
     if (typeof step?.uses === "string" && /^actions\/checkout@/i.test(step.uses) && step.with?.["persist-credentials"] !== false)
       problems.push("every merge-gates.yml checkout must set persist-credentials: false on that checkout");
@@ -1441,7 +1447,8 @@ function runsMacos(text) {
 // Only main's own (protected) ref joins the group: a dispatch from any other ref, or a case variant of main,
 // gets a group of its own and its plan job refuses it (macrevb-1543-5).
 export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}\n  queue: max\n  cancel-in-progress: false";
-export const TRAIN_ON = "on:\n  push:\n    branches: [main]\n  workflow_dispatch:";
+export const TRAIN_ON = "on:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        description: Exact main SHA requested by cadence or candidate reservation\n        type: string\n        required: false";
+const TRAIN_ROLLBACK_ON = TRAIN_ON.replace("on:\n", "on:\n  push:\n    branches: [main]\n");
 const REPO_CHECKS_PATH = ".github/workflows/repo-checks.yml";
 const REPO_CHECKS_CONCURRENCY = "concurrency:\n  group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}\n  queue: max\n  cancel-in-progress: false";
 
@@ -1453,11 +1460,11 @@ export function macConcurrencyProblems(text, path = "") {
     return conc?.trimEnd() === REPO_CHECKS_CONCURRENCY ? [] : ["repo checks must queue PR runs without cancellation and give each non-PR run its own group"];
   }
   const on = topLevelBlock(text, "on");
-  if (!on || !/\b(pull_request|push)\b/.test(on) || !runsMacos(text)) return problems;
   if (conc?.trimEnd() === TRAIN_CONCURRENCY || /main-train/.test(conc ?? "")) {
-    if (conc.trimEnd() !== TRAIN_CONCURRENCY || on.trimEnd() !== TRAIN_ON) problems.push("the main-train concurrency group is only for a workflow started by a push to main or a dispatch, in exactly that form");
+    if (conc.trimEnd() !== TRAIN_CONCURRENCY || ![TRAIN_ON, TRAIN_ROLLBACK_ON].includes(on?.trimEnd())) problems.push("the main-train concurrency group is only for a workflow started by a push to main or a dispatch, in exactly that form");
     return problems;
   }
+  if (!on || !/\b(pull_request|push)\b/.test(on) || !runsMacos(text)) return problems;
   if (!conc || !/^\s+group:/m.test(conc)) {
     problems.push('macOS workflow has no concurrency group (group: <workflow>-${{ github.event.pull_request.number && format(\'pr-{0}\', github.event.pull_request.number) || github.run_id }})');
     return problems;

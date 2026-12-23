@@ -684,9 +684,7 @@ func TestProductionRegrantWaitsForDisconnectCleanup(t *testing.T) {
 	}
 	assertWaiting()
 	lock := filepath.Join(cache, "observed", "native.lock")
-	if err := os.WriteFile(lock, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
+	release := holdCacheLock(t, lock)
 	erase := func(tool string, forget bool, guard consent.EraseGuard) error {
 		if tool != "claude" || !forget {
 			t.Fatalf("unexpected obligation: %q, forget=%v", tool, forget)
@@ -697,9 +695,7 @@ func TestProductionRegrantWaitsForDisconnectCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertWaiting()
-	if err := os.Remove(lock); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	if err := consent.RetryCleanup(consent.Path(), erase); err != nil || consent.Capture().CleanupPending("claude") {
 		t.Fatalf("cleanup did not finish: %v", err)
 	}
@@ -751,9 +747,7 @@ func TestProductionRegrantWaitsForScopedCleanupAfterDisconnect(t *testing.T) {
 	before := hits()
 	file := consent.Path()
 	lock := filepath.Join(cache, "observed", "native.lock")
-	if err := os.WriteFile(lock, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
+	release := holdCacheLock(t, lock)
 	state, _ := consent.Current()
 	forget := consent.Grant{RequestID: "forget-login", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, Forget: []string{scope}}
 	receipt, err := consent.ApplyGrant(file, forget, consent.GrantHooks{Cleanup: func(id string, forget bool) error {
@@ -775,9 +769,7 @@ func TestProductionRegrantWaitsForScopedCleanupAfterDisconnect(t *testing.T) {
 	if !admission.CleanupPending(scope) || !admission.CleanupPending("claude") {
 		t.Fatal("both obligations must be pending before Disconnect cleanup")
 	}
-	if err := os.Remove(lock); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	if err := ForgetToolGuarded(paths(), "claude", func() error {
 		live, _ := consent.Current()
 		return live.CheckDisconnectRevocation("claude", admission.Fence())

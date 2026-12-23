@@ -1178,7 +1178,8 @@ struct StatusNoticePresentation {
 
     func allowDockPresentation() {
         // Owner 11-12: no Quota Gauges until Done; Done reveals it (`.revealDock`).
-        guard settingsAvailable, !onboardingUnresolved, !setupActive, !lifecycleEverReady || !lifecyclePaused else { return }
+        guard settingsAvailable, !onboardingUnresolved, !setupActive,
+              !lifecycleEverReady || !lifecyclePaused || composition.holdsReading else { return }
         composition.dock.setPresentationAllowed(true)
         interactionBinding?.start()
     }
@@ -1212,6 +1213,7 @@ struct StatusNoticePresentation {
             guard let self, !self.lifecyclePaused else { return }
             self.composition.resumeDeadlines()
         }
+        composition.heldReadingDidChange = { [weak self] in self?.heldReadingChanged() }
         coordinator.setActivityPaused(activityPaused)
         coordinator.observeSystem(workspace: workspace, local: local, lockEvents: lockEvents, displayIDs: displayIDs,
                                   onConsole: onConsole, displaysAsleep: displaysAsleep, screenLocked: screenLocked) {
@@ -1229,6 +1231,7 @@ struct StatusNoticePresentation {
             composition.dock.resumeFromLifecycle()
             composition.resumeDeadlines()
             allowDockPresentation()
+            cockpitRecovery?()
             dockHelp?.resume()
             revealPendingWidgetIfReadable()
             renderMenu()
@@ -1241,7 +1244,8 @@ struct StatusNoticePresentation {
                 refreshStatusTooltip()
             }
             Task { [weak self] in await self?.restoreFirstRunIfNeeded() }
-        } else if previous.presentation == .ready || (previous.osGateOpen && !current.osGateOpen) {
+        } else if (previous.presentation == .ready && current.presentation != .ready)
+                    || (previous.osGateOpen && !current.osGateOpen) {
             withdrawForLifecycle()
         } else if !previous.osGateOpen && current.osGateOpen {
             allowDockPresentation()
@@ -1274,8 +1278,11 @@ struct StatusNoticePresentation {
         statusHelpRequestID = nil
         spotlight.finish(.withdrawn)
         dockHelp?.suspend()
+        // #2157 L4: a closed OS gate withdraws everything at once, a held reading too (a revoke can happen meanwhile).
+        // With the gate open, the widget keeps its place for a reading held across the engine restart.
+        if !dockPresentationGateOpen { composition.endHeldReading(privacy: true) }
         composition.suspendDeadlines()
-        composition.dock.pauseForLifecycle()
+        if !composition.holdsReading { composition.dock.pauseForLifecycle() }
         // Store sinks clear cockpit data at the delivery barrier. Keep the window through engine recovery.
         if !dockPresentationGateOpen {
             console?.hide()
@@ -1288,6 +1295,18 @@ struct StatusNoticePresentation {
         }
         renderMenu()
     }
+    /// A held reading started, or ended, while presentation is recovering.
+    private func heldReadingChanged() {
+        guard !terminating, lifecyclePaused, dockPresentationGateOpen else { return }
+        if composition.holdsReading {
+            composition.dock.resumeFromLifecycle()
+            allowDockPresentation()
+        } else {
+            composition.dock.pauseForLifecycle()
+        }
+    }
+    /// Presentation is ready again: the factory asks the cockpit to query once more.
+    var cockpitRecovery: (@MainActor () -> Void)?
     /// D37: an unassigned chord registers nothing. Each outcome is recorded for that exact chord.
     private func registerShortcuts(openCockpit: ShortcutChord, toggleDock: ShortcutChord) {
         guard let shortcutRegistrar else { return }

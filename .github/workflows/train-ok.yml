@@ -6,7 +6,8 @@
 # workflow_run and workflow_dispatch both run the default branch's copy of this file and of the script, so no pull request
 # can change what it accepts. A newer evaluation rereads everything, so a replaced pending one loses nothing.
 # Switch: vars.MAIN_TRAIN == 'on'. Rollback: set it off; green stays where it is (the last verified commit).
-# Requeue retries confirmed acquisition misses before publishing (once per job, twice for shared Mac jobs), while no newer train waits or runs.
+# Requeue retries confirmed acquisition misses before publishing (once per job, twice for shared Mac jobs).
+# #2562 allows a capacity-only retry alongside newer first attempts, with at most one outstanding rerun.
 # Rollback: vars.TRAIN_REQUEUE = off.
 # D857 records a capacity-only miss as neutral until the required work passes. It never authorizes a build.
 # D587 WP3 (only with vars.TRAIN_RED_INCIDENT == 'on'; unset = no red or revert job runs): red reruns the first red train's failed legs once, keeps one train-red incident per red range and attributes a
@@ -15,6 +16,8 @@
 # and open a pull request, so the revert gets the normal review and checks). Rollback: unset TRAIN_REVERT; the incident
 # and the build hold stay, and the fixer acts on the attribution.
 name: train-ok
+# scripts/train/owner-evidence.mjs reads the reserved release candidate from this title.
+run-name: ${{ inputs.candidate_sha && format('train-ok candidate {0}', inputs.candidate_sha) || 'train-ok' }}
 on:
   workflow_run:
     workflows:
@@ -32,12 +35,12 @@ permissions:
 concurrency:
   group: train-ok
   cancel-in-progress: false
+  queue: max
 jobs:
   requeue:
     if: ${{ !cancelled() && vars.TRAIN_REQUEUE != 'off' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' && ((github.event_name == 'workflow_dispatch' && (inputs.candidate_sha == '' || github.actor_id == '11829005')) || (github.event_name == 'workflow_run' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_branch == 'main')) }}
     outputs:
       pending: ${{ steps.retry.outputs.pending }}
-      capacity-cancelled: ${{ steps.retry.outputs.capacity-cancelled }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -57,6 +60,7 @@ jobs:
         id: retry
         env:
           TRAIN_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/train/requeue.mjs
   # A retry API failure still permits a fresh evaluation; success and green require a final exact-attempt read.
@@ -97,6 +101,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GREEN_TOKEN: ${{ steps.gates_app.outputs.token }}
           TRAIN_EVIDENCE: ${{ runner.temp }}/train-evidence.json
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
         run: node scripts/train/train.mjs publish
       - name: Keep the evidence
         if: ${{ always() }}
@@ -135,7 +140,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TRAIN_RED_INCIDENT: ${{ vars.TRAIN_RED_INCIDENT }}
           TRAIN_REVERT: ${{ vars.TRAIN_REVERT }}
-          TRAIN_CAPACITY_CANCELLED: ${{ needs.requeue.outputs.capacity-cancelled }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
         run: node scripts/train/red.mjs
   revert:
     needs: red

@@ -22,6 +22,17 @@ updates and sidechain copies. An occurrence ordinal preserves distinct identical
 Codex records in one file. Live snapshots replace a changed file's prior live contribution. Imports replace
 only their requested per-file intervals, preserving earlier valid intervals and
 independently owned live records. Records seen by both paths are counted once.
+Fork replay is matched on ordinary usage in the fork's startup only, against the
+parent's prefix or the end of its pre-fork usage. Compaction responses neither match nor end the
+replay and are identified by response ID. Equal counters later in the fork are its own usage.
+A typed usage record or settings event that names the fork's own thread ends its replay, whatever
+the time or counters. The startup limit applies only to rollouts without such thread markers.
+Records between a marker naming another thread and the fork's own are copies even when no parent
+usage matches. Only a rollout's first header gives its identity; a copied parent header does
+not. Equal responses that two threads each recorded as their own are both counted.
+A cached log whose ownership was never read keeps the narrower earlier rule (the parent's prefix or
+the leading burst), so its counted usage does not shrink. The live observer or an import that
+parses it again supplies the ownership. If its source file is gone, the earlier rule stays.
 
 The private compressed cache contains token counts, timestamps, model names,
 consent epochs and hashed identities. It contains no transcript text or raw IDs or
