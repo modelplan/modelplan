@@ -3,6 +3,8 @@
 # leg itself) it runs main's
 # scripts/train/train.mjs: it judges the recent train commits from GitHub's job records (policy.json), publishes the check
 # run train-ok (app github-actions, external_id naming this run) on each and moves the branch green forward (fast-forward only) to the newest commit whose train passed.
+# #2756: GitHub raises no workflow_run for a train started with the workflow token, as the cadence does. For those the
+# owner-evidence job of mac-compile-sweep.yml dispatches this workflow (scripts/train/start-publisher.mjs).
 # workflow_run and workflow_dispatch both run the default branch's copy of this file and of the script, so no pull request
 # can change what it accepts. A newer evaluation rereads everything, so a replaced pending one loses nothing.
 # Switch: vars.MAIN_TRAIN == 'on'. Rollback: set it off; green stays where it is (the last verified commit).

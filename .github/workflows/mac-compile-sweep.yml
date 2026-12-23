@@ -64,7 +64,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node scripts/train/owner-evidence.mjs
+      # #2756: a train started with the workflow token raises no workflow_run, so train-ok.yml is started here.
+      - name: Start train-ok after a finished train without an evaluation
+        run: node scripts/train/start-publisher.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # A failed start above does not hide the owner-evidence obligation.
+      - if: ${{ !cancelled() }}
+        run: node scripts/train/owner-evidence.mjs
         env:
           RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
           GITHUB_TOKEN: ${{ github.token }}

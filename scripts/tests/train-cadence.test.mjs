@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import { cadence, MISSED_MS } from "../train/cadence.mjs";
 import { reserveCandidate } from "../train/requeue.mjs";
+import { MAX_STARTS, startPublisher } from "../train/start-publisher.mjs";
+import { parseWorkflowYaml } from "../workflow-policy.mjs";
 const A = "a".repeat(40), B = "b".repeat(40);
 const C = "c".repeat(40), D = "d".repeat(40), E = "e".repeat(40), F = "f".repeat(40);
 const dispatchOf = (sha) => ["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: sha } }];
@@ -270,4 +273,64 @@ test("#2619: an unreadable older rerun keeps the finding and does not stop the d
   assert.deepEqual(await cadence({ gh, now, dispatch: true }), { sha: B, changed: true, missed: true, dispatched: true });
   assert.deepEqual(posts, [dispatchOf(B)]);
   assert.match(warn.mock.calls[0].arguments[0], /^::warning::cannot read train 1: .*HTTP 502/);
+});
+
+// #2756: a train started with the workflow token raises no workflow_run, so the sweep starts the publisher.
+const minutes = (n) => new Date(now + n * 60_000).toISOString();
+const finished = (over = {}) => ({ ...run(A), id: 10, actor: { login: "github-actions[bot]" }, updated_at: minutes(0), ...over });
+const publisherRun = (over = {}) => ({ id: 90, path: ".github/workflows/train-ok.yml", head_branch: "main", event: "workflow_run",
+  display_title: "train-ok", status: "completed", conclusion: "success", created_at: minutes(1), run_started_at: minutes(1), ...over });
+// Sweeps every ten minutes. GitHub lists each dispatched publisher run, which ends with `conclusion`.
+async function sweeps({ trains, publishers = [], count = 4, conclusion = "success" }) {
+  const listed = [...publishers], posts = [];
+  for (let n = 1; n <= count; n++) {
+    await startPublisher({ gh: {
+      all: async (path) => {
+        if (path === "/actions/workflows/train.yml/runs?branch=main") return trains;
+        if (path === "/actions/workflows/train-ok.yml/runs?branch=main") return [...listed];
+        throw new Error("unexpected " + path);
+      },
+      post: async (path, body, options) => {
+        posts.push([path, body, options]);
+        listed.unshift(publisherRun({ id: 100 + n, event: "workflow_dispatch", conclusion, created_at: minutes(10 * n), run_started_at: minutes(10 * n) }));
+      },
+    } });
+  }
+  return posts;
+}
+const START = ["/actions/workflows/train-ok.yml/dispatches", { ref: "main" }, { retry: false }];
+for (const [what, conclusion] of [["finished green", "success"], ["finished red", "failure"], ["was cancelled by a missed Mac job", "cancelled"]]) {
+  test(`#2756: a bot-started train that ${what} starts the publisher exactly once`, async () => {
+    const before = publisherRun({ created_at: minutes(-30), run_started_at: minutes(-30) });
+    assert.deepEqual(await sweeps({ trains: [finished({ conclusion })], publishers: [before] }), [START]);
+  });
+}
+test("#2756: an evaluated train starts no publisher, whoever started either run", async () => {
+  for (const event of ["workflow_run", "workflow_dispatch"]) for (const over of [{}, { status: "queued", conclusion: null }, { status: "in_progress", conclusion: null }])
+    assert.deepEqual(await sweeps({ trains: [finished()], publishers: [publisherRun({ event, ...over })] }), [], event + " " + JSON.stringify(over));
+});
+test("#2756: a running train starts none, and a candidate reservation is no evaluation", async () => {
+  assert.deepEqual(await sweeps({ trains: [] }), []);
+  assert.deepEqual(await sweeps({ trains: [finished({ status: "in_progress", conclusion: null })] }), []);
+  assert.deepEqual(await sweeps({ trains: [finished()], publishers: [publisherRun({ event: "workflow_dispatch", display_title: "train-ok candidate " + A })] }), [START]);
+});
+test("#2756: a rerun that finishes after a newer train is a finished attempt of its own", async () => {
+  const newer = finished({ id: 11, head_sha: B, updated_at: minutes(0) });
+  const rerun = finished({ run_attempt: 2, updated_at: minutes(5) });
+  assert.deepEqual(await sweeps({ trains: [newer, rerun], publishers: [publisherRun()] }), [START]);
+});
+test("#2756: a publisher that keeps failing is not started on every sweep", async () => {
+  assert.equal((await sweeps({ trains: [finished()], conclusion: "failure", count: 6 })).length, MAX_STARTS);
+});
+test("#2756: only the scheduled owner-evidence job starts the publisher, and its evidence step still runs after a failed start", () => {
+  const workflow = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-sweep.yml", import.meta.url), "utf8")).doc;
+  const command = "node scripts/train/start-publisher.mjs";
+  const jobs = Object.entries(workflow.jobs).filter(([, job]) => (job.steps ?? []).some((step) => step.run === command));
+  assert.deepEqual(jobs.map(([name]) => name), ["owner-evidence"]);
+  const { steps, permissions } = jobs[0][1];
+  assert.equal(permissions.actions, "write");
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.deepEqual(steps.find((step) => step.run === command).env, { GITHUB_TOKEN: "${{ github.token }}" });
+  assert.equal(steps.at(-1).run, "node scripts/train/owner-evidence.mjs");
+  assert.equal(steps.at(-1).if, "${{ !cancelled() }}");
 });

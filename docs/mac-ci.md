@@ -324,8 +324,21 @@ When main does not move, the job repeats the deferred train at the newest commit
 waiting or running, two hours apart, and at most twice per commit. It never repeats a failed train, whose red path stays in
 charge. A candidate must be reserved again after recovery.
 
-`train-ok.yml` (main only; after each train) runs
-`scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
+`train-ok.yml` (main only) evaluates finished trains. It starts in one of three ways:
+
+- `workflow_run`, seconds after a train that a person or a push started.
+- `workflow_dispatch` from the `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/start-publisher.mjs`), for
+  every other train. The cadence dispatches trains with the workflow token, and GitHub creates no `workflow_run` run for
+  events of that token ([GitHub's rule](https://docs.github.com/en/actions/concepts/security/github_token)); only
+  `workflow_dispatch` and `repository_dispatch` are exempt. Each sweep takes the train that finished last and starts
+  `train-ok.yml` once if no publisher run started after that finish. A failed or cancelled publisher run gets one more start.
+- `workflow_dispatch` by hand on `main`, without inputs.
+
+The sweep is scheduled every ten minutes, but GitHub delivers scheduled runs late or drops them: from 18 to 22 December
+2026 this one ran four to six times a day, hours apart. Until such a run, a cadence train stays unevaluated. To evaluate it at once,
+dispatch `mac-compile-sweep.yml` or `train-ok.yml` by hand. A repeat is harmless, because the publisher rereads everything.
+
+`train-ok.yml` runs `scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
 `scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and every
 hosted macOS leg in the same run, with the D857 substitution below. The shared jobs supply one completed step
 result per check. The reader also accepts the original job records from trains before the change. The last read before any success
