@@ -24,9 +24,15 @@ registered ids. An empty line fails too.
 | `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCapture2487*` (TE edge cases; silver and black, en and zh-CN, 1x) | `design-capture-pilot/verify2487.py` |
 | `2487-te-deck` | the TE Deck with data: Quota overview and single, Usage, Where, Models and the keyboard help | same |
 | `2487-te-deck-waiting` | the TE Deck Usage, Where and Models pages while Codex waits for consent. Only for a PR that contains #2416, which makes the keys of the app's Deck open the disclosure | same |
+| `2404-te-settings-pages` | the PR's own `TEGeneralSectionTests/testCaptureGeneralWhenRequested`: General in zh-CN and English with its control states, and Appearance, Quota Bar, Models and Data & Privacy in zh-CN; silver and black. Only for a PR that contains #2404 | none |
+| `2404-te-window-frames` | the PR's own `TEWindowFrameTests/testD831CaptureFourWindowFramesWhenRequested` (TE shell package): the window frame in silver and black under light and dark system appearance, and the pressed, keyboard-focus and disabled states. `frontmost.png` is added when the runner lets the window become key | none |
 
 The `2487-*` scenarios read `desktop/tests/cockpit/te-edge-fixture.mjs` from the PR, so merge a main that contains it
 before you declare one.
+
+The `2404-*` scenarios run capture tests that live in the PR. The workflow sets only `MODELPLAN_DESIGN_CAPTURE_OUT`, so
+`design-capture-pilot/DesignCapture2404.swift` starts each test in its own process with the variable that test reads,
+and builds the TE shell package for the second one.
 
 ## When a run fails
 
@@ -37,6 +43,11 @@ runner has no such line; GitHub's own annotation says so, and a re-run is enough
 
 A compile error in a harness file means `main`'s harness and the PR's code disagree: fix the harness on `main`, or
 merge `main` into the PR.
+
+`lamps not settled after 10.0 s` comes from a `2487-*` or `2525-*` Deck scenario. Before each image the harness compares the
+lamps of the page, of the native frame and of the hull on screen, and it saves no image while they differ. The message
+names each lamp that differs, the hull's draw count, and whether one more redraw request brought the hull up to date. If
+it did, the app lost or did not present its last hull drawing: that is a fault to fix in the app, not a reason to re-run.
 
 ## Trust boundary
 

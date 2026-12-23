@@ -7,12 +7,13 @@ import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
 import { historyRunningUntil } from '../../session-activity.js';
 import { teDuration, teRangeNames } from '../../strings/te/common.js';
+import { teUsageWords } from '../../strings/te/usage.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 import { sameLocalDay } from './usage.js';
-import { usageModelRows, usageSourceBindings } from './usage-data.js';
+import { providerHistoryNotice, usageModelRows, usageSourceBindings } from './usage-data.js';
 
 const zcodeHistorySource = providerCatalogue.providers.find(provider =>
   provider.consentScopes.some(scope => scope === 'zai.local_history'))?.historySources[0];
@@ -79,10 +80,17 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const pagedAll = !selected && rows.length > PAGE_SIZE;
   const visibleRefs = new Set(visible.map(row => row.id));
   const history = data?.history;
-  const currentDay = range !== 'today' || sameLocalDay(new Date(now), new Date(deliveredAt));
+  // The day the engine counted on, not the day the reply arrived; NaN when the engine did not say.
+  const counted = sameLocalDay(new Date(now), new Date(deliveredAt));
+  const currentDay = range !== 'today' || counted;
+  // Longer ranges stay after local midnight, under the day they were counted on, as on Usage. Without that day, none show.
+  const retained = range !== 'today' && !counted && Number.isFinite(deliveredAt);
+  const dated = counted || retained;
+  // Why the selected tool has no local history; it replaces the lists' "nothing recorded" sentences.
+  const historyNotice = providerHistoryNotice(data, selected, appearance.locale);
   // Q20: after local midnight today's lists are empty at once and say so, until a new delivery brings today's records.
-  const noRecords = currentDay ? words.noSessions : words.noToday;
-  const usage = currentDay && history?.coverage === 'local-history' && history.usage?.measure === 'total-tokens' ?
+  const noRecords = historyNotice ?? (currentDay ? words.noSessions : words.noToday);
+  const usage = dated && history?.coverage === 'local-history' && history.usage?.measure === 'total-tokens' ?
     history.usage[windowKey[range]] : null;
   const admitted = new Set(data?.subscriptions.map(subscription => subscription.subscriptionRef));
   const members = new Map(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && admitted.has(row.id))
@@ -162,7 +170,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
         (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : '—'}</small>
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
         data-reading="${html('where:' + range + ':' + session.sessionRef)}" data-reading-owner="${html(row?.id ?? 'unbound')}"
-        ${(!row || !row.stale && !row.failed) ? `data-reading-value="${session.tokens.total}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens.total).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
+        ${!retained && (!row || !row.stale && !row.failed) ? `data-reading-value="${session.tokens.total}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens.total).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
   }).filter(Boolean);
   const sessions = listedRows.join('');
   const projectReadings = scopedRanking ? (selection?.projects ?? []).map(project => ({
@@ -191,9 +199,11 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const n = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
     const reason = unbound.some(binding => binding.source === zcodeHistorySource) ? words.unboundZCode : words.unboundHistory;
     const reasons = [...new Set(unbound.map(binding => words.bindingReasons[binding.reason as keyof typeof words.bindingReasons]).filter(Boolean))];
-    const notice = [reason, (n === 1 ? words.unboundOne : words.unboundCount).replace('{n}', String(n)), ...reasons].join(' · ');
+    // Imported history has tokens but no session identity, so it adds nothing to the count.
+    const countLabel = n > 0 ? (n === 1 ? words.unboundOne : words.unboundCount).replace('{n}', String(n)) : '';
+    const notice = [reason, countLabel, ...reasons].filter(Boolean).join(' · ');
     sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');
-  } else if (!usage?.bindings && currentDay && !legacyCapped && !sessions && sessionCount === 0) {
+  } else if (!usage?.bindings && dated && !legacyCapped && !sessions && sessionCount === 0) {
     const bindings = usageSourceBindings(data, rows);
     const zcodeOwner = zcodeHistorySource ? bindings.owner(zcodeHistorySource) : null;
     if (zcodeOwner && belongs(zcodeOwner) && (!pagedAll || visibleRefs.has(zcodeOwner)) && usageModelRows(bindings, range)
@@ -227,12 +237,19 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   if (restCount) projects.push(`<li class="te-where-rest">${nameHTML((restCount === 1 ? words.oneOtherProject : words.otherProjects).replace('{n}', String(restCount)), 'b')}${
     unlistedProjects ? '' : `<small>${html(count(rest.reduce((sum, project) => sum + project.sessions, 0)))}</small>
       <strong>${tokenHTML(rest.reduce((sum, project) => sum + project.tokens, 0))}</strong>`}</li>`);
-  const summaryCount = pagedAll && otherSessions ? words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
+  // The dated line stays on one line: the count says "listed" itself instead of the longer words at the right edge.
+  const showsDate = retained && !!usage;
+  const summaryCount = pagedAll && otherSessions || showsDate && listedSubtotal ?
+    words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
+  // A zero is a record too: none is claimed beside a history notice, or when the day of the records is unknown.
+  const uncounted = !!historyNotice && !listedRows.length && !projectReadings.length || !usage && range !== 'today' && !counted;
   // The first line of the lower area states the page's answer; activity and provenance stand grey at the right edge.
-  const conclusion = teRangeNames[appearance.locale][range] + words.countSeparator + summaryCount +
-    (projectTotal ? ' · ' + (projectTotal === 1 ? words.oneProject : words.projectCount).replace('{n}', String(projectTotal)) : '');
+  const conclusion = teRangeNames[appearance.locale][range] + (uncounted ? '' : words.countSeparator + summaryCount +
+    (projectTotal ? ' · ' + (projectTotal === 1 ? words.oneProject : words.projectCount).replace('{n}', String(projectTotal)) : ''));
   const activity = active ? (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) : sessionList.length ? words.idle : '';
-  const subtotalLabel = listedSubtotal ? `<span aria-hidden="true">${activity ? ' · ' : ''}${html(words.listed)}</span>` : '';
+  const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${activity ? ' · ' : ''}${html(words.listed)}</span>` : '';
+  const retainedLabel = showsDate ? `${activity ? ' · ' : ''}<span data-role="te-where-retained">${html(teUsageWords[appearance.locale].asOf.replace('{date}',
+    new Date(deliveredAt).toLocaleDateString(appearance.locale, { year: 'numeric', month: 'short', day: 'numeric' })))}</span>` : '';
   // Unassigned rows are listed too, so count the rows drawn, not the subscriptions' tallies.
   const listed = listedRows.length;
   const overflow = listed > rowsInView;
@@ -247,11 +264,12 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     header: overflow ? (marker: string) => `<span class="te-where-title-markers"><small data-role="te-where-position">1–${rowsInView} / ${listed}</small>${marker}</span>` : undefined,
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}
-      ${listNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${html(listNotice || noRecords)}</p>` : ''}${floating}</div>`,
+      ${listNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${html(
+        (sessions ? listNotice : [historyNotice, listNotice].filter(Boolean).join(' · ')) || noRecords)}</p>` : ''}${floating}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
-      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${html(conclusion)} <small>${html(activity)}${subtotalLabel}</small></h2>
+      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${html(conclusion)} <small>${html(activity)}${subtotalLabel}${retainedLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
-        `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : currentDay ? words.noProjects : words.noToday}</p>`}
+        `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : historyNotice ?? (currentDay ? words.noProjects : words.noToday)}</p>`}
       ${otherProjects && partial ? `<p class="te-muted">${words.moreProjects}</p>` : ''}</section>`,
     labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(words.tokens, overflow ? undefined : selected, appearance.locale)}</div>`,
   };
