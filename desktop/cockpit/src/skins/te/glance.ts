@@ -138,18 +138,23 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const pageNote = !selected && page !== c.page ? words.page(page + 1) : '';
   const kind = event.kind;
   const windowEvent = kind === 'forecast' || kind === 'reset';
-  const detail = (windowEvent ? words[kind](window, time) : words[kind](time)) + pageNote;
-  // Spec section 5: the name stays and the verb and time stay whole. An overflowing line drops the window name first,
-  // then, as the Deck's shorter form does, the bracket after the verb and time. The mark and the verb still say how sure
-  // an announced or confirmed reset is, and the title keeps the full sentence.
-  const unnamed = windowEvent ? words[kind]('', time) + pageNote : '';
-  const bracketed = kind === 'forecast' ? words.forecast('', time) :
-    kind === 'overage' || kind === 'announced' || kind === 'confirmed' ? words[kind](time) : '';
-  const bare = bracketed && bracketed.split(/ ?[（(]/)[0] + pageNote;
-  const short = [['data-compact', unnamed], ['data-bare', bare]].map(([attr, text]) => text ? ` ${attr}="${html(text)}"` : '').join('');
+  const statement = windowEvent ? words[kind](window, time) : words[kind](time);
+  const detail = statement + pageNote;
+  // Spec section 5: the verb and time stay whole. A forecast gives up its pace bracket before it gives up which quota
+  // runs out, then the quota name; a pay-as-you-go return gives up its bracket. An announced or confirmed reset never
+  // gives up its status: the bracket is set small, and only "announced" or "extra" may go. The name is shortened last
+  // (CSS), and the full sentence stays in the title and the accessible name.
+  const unbracketed = (text: string) => text.replace(/ ?[（(][^（()）]*[）)]$/, '');
+  const main = unbracketed(statement), bracket = statement.slice(main.length);
+  const status = kind === 'announced' || kind === 'confirmed';
+  const forms = status ? [['data-full', main], ['data-bare', unbracketed(words[`${kind}Short`](time))]] :
+    (kind === 'forecast' ? [['data-compact', main], ['data-bare', unbracketed(words.forecast('', time))]] :
+      kind === 'overage' ? [['data-bare', main]] : []).map(([attr, text]) => [attr, text + pageNote]);
+  const short = forms.map(([attr, text]) => ` ${attr}="${html(text)}"`).join('');
+  const markup = status ? `${html(main)}<small>${html(bracket)}</small>${html(pageNote)}` : html(detail);
   const name = selected ? '' : c.local(event.row.row.name);
   const mark = tapeEventMark(event.kind);
-  return `<i aria-hidden="true">${mark}</i>${name ? nameHTML(name, 'b') + ' ' : ''}<span data-estimate="${isTapeEstimate(event)}"${short && `${short} title="${html(detail)}"`}>${html(detail)}</span>`;
+  return `<i aria-hidden="true">${mark}</i>${name ? nameHTML(name, 'b') + ' ' : ''}<span data-estimate="${isTapeEstimate(event)}"${short && `${short} title="${html(detail)}"`}>${markup}</span>`;
 }
 
 /** D757: the compact screen has one next event and a read-only strip for the open bank. */
@@ -163,9 +168,14 @@ export function fitGlanceConclusion(lower: HTMLElement) {
   const line = lower.querySelector<HTMLElement>('[data-role=glance-conclusion]');
   const detail = line?.querySelector<HTMLElement>('[data-compact],[data-bare]');
   if (!line || !detail) return;
-  detail.textContent = detail.title;
+  // Where the status bracket has its own element, only the words before it are exchanged.
+  const words = detail.querySelector('small') ? detail.firstChild! : detail;
+  const full = detail.dataset.full ?? detail.title;
+  words.textContent = full;
+  line.removeAttribute('aria-label');
   const name = line.querySelector('b');
   for (const shorter of [detail.dataset.compact, detail.dataset.bare]) {
-    if (shorter && (line.scrollWidth > line.clientWidth || (name && name.scrollWidth > name.clientWidth))) detail.textContent = shorter;
+    if (shorter && (line.scrollWidth > line.clientWidth || (name && name.scrollWidth > name.clientWidth))) words.textContent = shorter;
   }
+  if (words.textContent !== full) line.setAttribute('aria-label', [name?.textContent, detail.title].filter(Boolean).join(' '));
 }
