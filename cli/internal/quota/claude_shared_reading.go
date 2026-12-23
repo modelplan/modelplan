@@ -209,6 +209,17 @@ func (s ccSnapshot) windowsFor(key, endpoint string) (ccPool, []Window) {
 	return p, ws
 }
 
+// binding is the subscription p's windows are returned with: the account they were recorded under,
+// while it is the signed-in one. The signed-in account meters nothing on a custom endpoint, and a
+// reading that names no account is nobody's: neither inherits it.
+func (s ccSnapshot) binding(p ccPool) *Binding {
+	id := s.Identity
+	if p.Endpoint != "" || id == nil || id.Ref == "" || p.Ref != id.Ref || IdentityOff() {
+		return nil
+	}
+	return &Binding{Ref: id.Ref, Status: "verified", Basis: "claude-config", ObservedAt: id.ObservedAt}
+}
+
 // endpointOf is the endpoint of a session whose harness entry is gone, from its newest reading. ok is
 // false when it was on an endpoint that has no windows here: the latest writer's are not its own. A
 // session without any reading is not known at all; it is answered as the latest writer.
@@ -419,7 +430,10 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 	}
 	snap.WindowsRef = ref
 	if ref == "" && endpoint == "" {
-		snap.WindowsRef = base.Ref // the account cannot be read just now; the windows are still its
+		// The account cannot be read just now. The windows are still its, and so is what is reported
+		// meanwhile: numbers without an account would pass for the next one's after a switch.
+		ref = base.Ref
+		snap.WindowsRef = ref
 	}
 
 	reading := ccSessionReading{Key: snap.SessionKey, ObservedAt: snap.ObservedAt, Since: seen, Ref: ref, Windows: usage, Endpoint: SessionKey(endpoint)}
@@ -457,10 +471,11 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 			}
 		}
 	}
-	current := reading.Ref == "" || ref == "" || reading.Ref == ref
+	// Another account's numbers, or ones reported before any account was known, are not this one's.
+	current := ref == "" || reading.Ref == ref
 
 	evidence := map[string]ccEvidence{}
-	shared := []Window{}
+	shared, kept := []Window{}, false
 	for _, kind := range []string{"five_hour", "weekly", "spend"} {
 		cur, w := windowOf(base.Windows, kind), windowOf(own, kind)
 		ev := base.Evidence[kind]
@@ -484,7 +499,7 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 				continue
 			}
 		case cur == nil:
-			// current is false for the previous subscription's numbers, repeated after the change.
+			// current is false for numbers of another or an unknown account, repeated under this one.
 			take = current
 			if ev.Dropped && !fresh {
 				later := w.ResetsAt != nil && (ev.DroppedReset == nil || w.ResetsAt.After(*ev.DroppedReset)) && !sameCycle(w.ResetsAt, ev.DroppedReset)
@@ -534,7 +549,7 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 				ev.Since, ev.FirstSeen = reading.Since, !fresh && !repeat && reading.Key != ""
 			}
 		} else {
-			out = *cur
+			out, kept = *cur, true
 			if w != nil && !repeat && !fresh && !agree {
 				// First seen repeating an old value, as after an update from a version that
 				// recorded it: what it left in the history goes too.
@@ -545,15 +560,18 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 			ev.Since, ev.FirstSeen = seen, false // a new response vouches for the numbers it leaves unchanged too
 		}
 		out.recent = nil
-		kept := out
-		kept.ObservedAt = seen // repeats stay in the history, for the day rate, after the reading's own time
-		out.recent = withHistory(kept, older).recent
+		sampled := out
+		sampled.ObservedAt = seen // repeats stay in the history, for the day rate, after the reading's own time
+		out.recent = withHistory(sampled, older).recent
 		if n := len(out.recent); agree && seen.Sub(out.ObservedAt) >= sampleEvery && (n == 0 || seen.Sub(out.recent[n-1].At) >= sampleEvery) && out.UsedPercent != nil {
 			out.recent = append(out.recent, Sample{At: seen, Used: *out.UsedPercent, ResetsAt: out.ResetsAt})
 		}
 		out.recent = trueSamples(out)
 		evidence[kind] = ev
 		shared = append(shared, out)
+	}
+	if base.Ref == "" && kept && !fresh {
+		snap.WindowsRef = "" // recorded before any account was known; only a response under this one binds them
 	}
 	if fresh {
 		// A new response settles what was open: numbers first seen before it are older.
