@@ -573,7 +573,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   // #2791: a standing native "changes requested" blocks the head and every group with it, like a block verdict.
   const requested = changesRequestedBy(reviews, head);
   if (requested.length && result.state !== FAILURE) result = { ...result, state: FAILURE, why: `changes requested by ${requested.join(", ")}` };
-  log({ pr: number, head, designMode, designDecision: result.designDecision, design: result.design });
+  log({ pr: number, head, designMode, designDecision: result.designDecision, design: result.design, picture: result.picture });
   return { pr, reviewEvidence: { ...reviewEvidence, codex }, result: { ...result, previousGate: gateStatus(combined.statuses) } };
 }
 

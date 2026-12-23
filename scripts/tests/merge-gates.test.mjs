@@ -421,6 +421,26 @@ test("auto-carry: tier rules apply to the carried verdict; tier 2 needs a Sol la
 });
 
 // Preserve the registered D243 test title. #2526 supersedes its design-only advisory assertions.
+// The first lines of two real design comments, verbatim (comments 8008624009 and 8000906497 of this repository).
+const REAL_DESIGN_PASS = ["## Design-conformance review", "", "DESIGN: pass @ 3b5a9e7aac890a102b2a33426c21729189a14e43", "", "EVIDENCE: 12 native macOS widget lamp captures of this head (design-captures run 51431052899), compared with the approved reference in both finishes. 29 Linux WebKit pictures of the older head 280f8e47 are background only; for Deck, Glance and Settings at this head the verdict rests on the diff. Independent cloud designer review from the material only."].join("\n");
+const REAL_DESIGN_FAIL = ["## Design-conformance review", "", "DESIGN: fail @ bdea27ee50cc82630b89ebaf5986fb956c2e1dcb", "", "EVIDENCE: 20 WebKit (Linux) pictures of this head compared with the approved reference; independent cloud designer review from the material only. These are not macOS native captures."].join("\n");
+
+test("#2526: a real designer comment counts, with and without the Markdown heading mark", () => {
+  const files = [file("desktop/official-visuals/dock/a.svg")];
+  for (const [body, decision, state] of [[REAL_DESIGN_PASS, "pass", R.SUCCESS], [REAL_DESIGN_FAIL, "fail", R.FAILURE]]) {
+    const head = /^DESIGN: (?:pass|fail) @ ([0-9a-f]{40})$/m.exec(body)[1];
+    for (const text of [body, body.replace(/^## /, ""), body.replaceAll("\n", "\r\n")]) {
+      assert.equal(R.designVerdict(R.feed([comment(text)], []), head), decision, text);
+      assert.equal(R.designVerdict(R.feed([comment(text)], []), OLD), "missing", "another head");
+    }
+    const p = pr({ head: { ...pr().head, sha: head } });
+    const result = evalPr({ p, files, designMode: "enforce", comments: [comment(v("merge", head)), comment(body)] });
+    assert.equal(result.designDecision, decision);
+    assert.equal(result.state, state, result.why);
+  }
+  assert.equal(R.designVerdict(R.feed([comment(REAL_DESIGN_PASS.replace(/^## /, "### "))], []), OLD), "missing", "no other heading level");
+});
+
 test("design marker: paths, pin-only bundle updates, DESIGN lines only in design-conformance reviews (advisory, D243)", () => {
   assert.equal(R.designTouch([file("desktop/native/ModelPlanDock/Sources/View.swift")], conf).touching, true);
   assert.equal(R.designTouch([file("desktop/native/ModelPlanDock/Tests/ViewTests.swift")], conf).touching, false);
@@ -5984,6 +6004,7 @@ test("#2526: an enforced designer wake withdraws its own PR first, then serves t
     const result = await replay(headRun, "issue_comment", { action: "created", comment: veto }, undefined, { DESIGN_VERDICT_MODE: "enforce", GITHUB_RUN_ID: "99" });
     assert.equal(result.code, 0, result.out);
     assert.deepEqual(seen, [[first, R.PENDING], [unrelated, R.SUCCESS], [first, R.FAILURE]], result.out);
+    assert.match(result.out, /"designDecision":"fail","design":\["visuals"\],"picture":null/, "the decision line says whether a picture changed");
   });
 });
 
