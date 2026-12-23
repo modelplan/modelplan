@@ -514,6 +514,11 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   z-index:1; background:repeating-linear-gradient(135deg,transparent 0 1.9px,var(--te-glass) 1.9px 3px); opacity:1;
 }
 .te-deck .te-time[data-strip] .te-tape-reset[data-measured=false] { stroke-dasharray:1 1 }
+/* #2710: one line under the lanes, right of the now line; the cursor passes behind it. */
+.te-deck .te-lower .te-time[data-strip] .te-tape-peaks-note {
+  position:relative; z-index:3; width:fit-content; max-width:calc(100% - 80px); margin:0 0 0 78px; overflow:hidden;
+  color:var(--te-muted); background:var(--te-glass); font-size:11px; line-height:13px; white-space:nowrap; text-overflow:ellipsis;
+}
 .te-deck .te-time[data-strip] button.te-tape-announced { z-index:2 }
 .te-deck .te-time[data-strip] .te-tape-announced[data-confirmed=true] { background:var(--te-ink) }
 .te-deck .te-time[data-strip][data-range="30d"] .te-tape-announced { background:none }

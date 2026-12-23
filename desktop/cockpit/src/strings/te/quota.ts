@@ -238,6 +238,9 @@ export const teTapeLegend = {
     peak: 'Official peak, counts faster',
     peakTentative: 'Peak (tentative), counts faster',
     peakMissing: 'Peak rules unavailable',
+    peakHatch: (hours: string, tentative: boolean) => 'Hatch = peak ' + hours + (tentative ? ' (tentative)' : ''),
+    peakFrom: (start: string) => 'from ' + start,
+    peakList: ', ',
   },
   'zh-CN': {
     available: '额度内可用',
@@ -247,5 +250,8 @@ export const teTapeLegend = {
     peak: '官方高峰，扣得快',
     peakTentative: '高峰（暂定），扣得快',
     peakMissing: '暂无高峰规则',
+    peakHatch: (hours: string, tentative: boolean) => '斜线 = 高峰 ' + hours + (tentative ? '（暂定）' : ''),
+    peakFrom: (start: string) => start + ' 起',
+    peakList: '、',
   },
 } as const;

@@ -705,3 +705,40 @@ test('P2-51 pasted-key ZCode peak calendar survives the bridge and hatches today
     }
   }
 });
+
+// #2710: the strip says in text that peak hours are unknown, and one subscription's hatching is explained with its hours.
+test('#2710 the Deck strip writes missing peak rules and the hatched hours on screen, in English and Chinese', () => {
+  const data = engineProviders()['zcode-quota-only'].display, now = Date.parse('2026-11-04T12:00:00Z');
+  data.details = { version: 1, sources: [], subscriptions: [], sessions: [], sessionCoverage: 'unavailable', resetEvents: [], alerts: [], peaks: [] };
+  const row = data.projection.rows[0];
+  const at = hour => new Date(2026, 10, 4, hour).toISOString();
+  const note = (locale, { one = true, range = 'today', strip = true, compact } = {}) => {
+    const rows = quotaRows(data, now);
+    const html = tapeHTML(data, rows, one ? rows[0] : undefined, Date.parse(at(8)), range, locale, value => value[locale === 'en' ? 'en' : 'zh'],
+      undefined, compact, { span: range === '30d' ? 30 * 86_400_000 : 86_400_000, strip });
+    return /data-role="te-peak-note"[^>]*>([^<]*)</.exec(html)?.[1] ?? null;
+  };
+  for (const one of [true, false]) {
+    assert.equal(note('en', { one }), row.name.en + ' · Peak rules unavailable');
+    assert.equal(note('zh-CN', { one }), row.name.zh + ' · 暂无高峰规则');
+  }
+  assert.equal(note('en', { strip: false }), null);
+  // The line above the strip shows a mark's data-tip on pointing: every band of the lane says it, in every range.
+  for (const [locale, missing] of [['en', 'Peak rules unavailable'], ['zh-CN', '暂无高峰规则']]) {
+    for (const range of ['today', '30d']) {
+      const html = tapeHTML(data, quotaRows(data, now), undefined, now, range, locale, value => value[locale === 'en' ? 'en' : 'zh']);
+      const tips = [...html.matchAll(/(?:class="te-tape-(?:available|metered|unavailable)"|<rect class="te-tape-[a-z-]+")[^>]*? data-tip="([^"]*)"/g)];
+      assert.ok(tips.length, range);
+      for (const [, tip] of tips) assert.ok(tip.endsWith(' · ' + missing), tip);
+    }
+  }
+  assert.equal(note('en', { compact: () => 'GLM' }), null);
+  data.details.peaks = [{ rowId: row.id, startsAt: at(14), endsAt: at(18), status: 'confirmed' }];
+  assert.equal(note('en'), 'Hatch = peak 14:00–18:00');
+  assert.equal(note('zh-CN'), '斜线 = 高峰 14:00–18:00');
+  assert.equal(note('en', { one: false }), null);
+  assert.equal(note('en', { range: '30d' }), null, 'thirty days draws no hatching to explain');
+  data.details.peaks = [{ rowId: row.id, startsAt: at(14), endsAt: at(18), status: 'tentative' }];
+  assert.equal(note('en'), 'Hatch = peak 14:00–18:00 (tentative)');
+  assert.equal(note('zh-CN'), '斜线 = 高峰 14:00–18:00（暂定）');
+});
