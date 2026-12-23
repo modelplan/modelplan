@@ -4,7 +4,7 @@ import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixtu
 
 for (const [form, theme] of [['deck', 'day'], ['deck', 'night'], ['glance', 'day']]) {
   test(`D24: the ${form} subscription activity uses the shared phase and respects Reduce Motion (${theme})`, async ({ page }) => {
-    await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+    await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
     await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.addInitScript(() => {

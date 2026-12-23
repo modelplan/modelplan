@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { quotaTimeline } from '../quota-display-fixture.mjs';
+
+linkCompiledStudy();
+const { displayedWindow, longColumn, monthlyOnly, monthlyQuota, quotaCells, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const { glanceConclusion, quotaEvents } = await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
+const { teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
+
+const now = Date.parse('2026-11-04T12:00:00Z'), HOUR = 3_600_000, DAY = 24 * HOUR;
+const at = ms => new Date(now + ms).toISOString();
+const shapes = {
+  session: ['session', 18_000, 'main', '5 hours', '5 小时'], weekly: ['weekly', 604_800, 'main', 'Weekly', '每周'],
+  monthly: ['monthly', 2_592_000, 'main', 'Monthly', '每月'], mcp: ['monthly', 2_592_000, 'mcp', 'MCP', 'MCP'],
+};
+/** The windows as Go sends them: the MCP count has the main pool too. */
+function win(kind, remainingPercent, reset, extra = {}) {
+  const [role, durationSeconds, limitKey, en, zh] = shapes[kind];
+  return { id: kind, role, durationSeconds, limitKey, poolKey: 'main', label: { en, zh }, resetMode: 'fixed', remainingPercent,
+    resetsAt: reset === null ? null : at(reset), current: true, observedAt: at(-60_000), validUntil: at(HOUR), ...extra };
+}
+function member(id, windows, runsOut = {}) {
+  const forecasts = Object.entries(runsOut).map(([windowId, ms]) => ({ windowId, basis: 'recent-rate', runsOutAt: at(ms) }));
+  const account = { subscriptionRef: id, kind: 'subscription', valueState: 'current', observedAt: at(-60_000), freshUntil: at(HOUR),
+    plan: { id: 'pro', name: { en: 'Pro', zh: 'Pro' } }, windows };
+  const row = { id, state: 'fresh', consent: 'allowed', reason: { code: 'ok' }, name: { en: id, zh: id }, surfaces: ['dock'] };
+  return { ...row, accounts: [{ ...account, quotaDisplay: quotaTimeline(row, account, forecasts, now) }] };
+}
+const rowsOf = (...members) => quotaRows({ projection: { rows: members }, subscriptions: [] }, now);
+const glance = (rows, locale, details = {}) => ({
+  appearance: { locale }, local: text => locale === 'en' ? text.en : text.zh, text: key => key, since: String,
+  tapeOffset: 0, glance: true, page: 0, rows, model: { data: { details, projection: { rows: [] } }, now },
+});
+const line = (rows, locale, details) => glanceConclusion(glance(rows, locale, details), undefined, rows, now)
+  .match(/<h2[^>]*>(.*?)<\/h2>/s)[1].replace(/<i .*?<\/i>/, '').replace(/<[^>]+>/g, '');
+
+test('a monthly quota and the MCP call count are told apart by role and limitKey', () => {
+  assert.equal(monthlyQuota(win('monthly', 50, DAY)), true);
+  assert.equal(monthlyQuota(win('mcp', 50, DAY)), false);
+  assert.equal(monthlyQuota(win('weekly', 50, DAY)), false);
+});
+
+test('the MCP count is never the main number or the second column, not even as the tightest or used up', () => {
+  for (const left of [3, 0]) {
+    const zcode = member('zai', [win('session', 80, HOUR), win('weekly', 60, 3 * DAY), win('mcp', left, 9 * DAY)]);
+    // The engine itself names the count: without the shared rule this row would show it.
+    assert.equal(zcode.accounts[0].quotaDisplay[0].limitingWindowId, 'mcp');
+    const [row] = rowsOf(zcode);
+    assert.equal(displayedWindow(row).wire.id, 'weekly');
+    assert.deepEqual(quotaCells(row).fields.map(window => window?.wire.id), ['session', 'weekly']);
+    assert.equal(quotaCells(row).tightest.wire.id, 'weekly');
+    assert.equal(row.display.available, true);
+    assert.equal(row.display.state, 'normal');
+    assert.equal(row.windows.length, 3, 'the count stays in the list of its own page');
+    assert.equal(quotaEvents(glance([row], 'en'), [row], now).allBlocked, false);
+    assert.equal(line([row], 'en'), 'No known changes in the next 7 days');
+    assert.equal(line([row], 'zh-CN'), '7天内没有已知变化');
+  }
+});
+
+test('an exhausted week still stops a subscription whose MCP count is left or used up', () => {
+  for (const left of [40, 0]) {
+    const [row] = rowsOf(member('zai', [win('session', 80, HOUR), win('weekly', 0, 3 * DAY), win('mcp', left, 9 * DAY)]));
+    assert.equal(displayedWindow(row).wire.id, 'weekly');
+    assert.equal(row.display.available, false);
+    assert.equal(row.display.state, 'used_up');
+    assert.match(line([row], 'en'), /^Nothing available now · earliest: zai back /);
+  }
+});
+
+test('a subscription with only an MCP count has no number of its own', () => {
+  for (const left of [40, 0]) {
+    const [row] = rowsOf(member('zai', [win('mcp', left, 9 * DAY)]));
+    assert.equal(displayedWindow(row), undefined);
+    assert.deepEqual(quotaCells(row).fields, [undefined, undefined]);
+    assert.equal(monthlyOnly(row), false);
+    // Neither available nor used up: the count says nothing about the plan.
+    assert.deepEqual([row.display.available, row.display.readingUsable, row.display.state], [false, false, 'normal']);
+    assert.equal(line([row], 'en'), 'No known changes in the next 7 days');
+  }
+});
+
+test('week and month in one subscription: the one that blocks first is written', () => {
+  const second = (windows, runsOut) => quotaCells(rowsOf(member('kimi', windows, runsOut))[0]).fields[1].wire.id;
+  assert.equal(second([win('weekly', 60, 3 * DAY), win('monthly', 20, 9 * DAY)]), 'monthly');
+  assert.equal(second([win('weekly', 20, 3 * DAY), win('monthly', 60, 9 * DAY)]), 'weekly');
+  assert.equal(second([win('weekly', 20, 3 * DAY), win('monthly', 60, 9 * DAY)], { monthly: DAY }), 'monthly');
+  assert.equal(second([win('weekly', 0, 3 * DAY), win('monthly', 5, 9 * DAY)]), 'weekly');
+  // Both used up: usable again only when the later one is back. An unknown time is later than any known one.
+  assert.equal(second([win('weekly', 0, 3 * DAY), win('monthly', 0, 9 * DAY)]), 'monthly');
+  assert.equal(second([win('weekly', 0, 9 * DAY), win('monthly', 0, 3 * DAY)]), 'weekly');
+  assert.equal(second([win('weekly', 0, 3 * DAY), win('monthly', 0, null)]), 'monthly');
+});
+
+test('the second column is called week, month or both, in English and Chinese', () => {
+  const [week, month, count] = rowsOf(member('codex', [win('weekly', 60, DAY)]), member('kimi', [win('monthly', 60, DAY)]),
+    member('zai', [win('weekly', 60, DAY), win('mcp', 1, DAY)]));
+  assert.equal(longColumn([week, count]), 'week');
+  assert.equal(longColumn([month]), 'month');
+  assert.equal(longColumn([week, month]), 'both');
+  assert.equal(longColumn([]), 'week');
+  assert.deepEqual(Object.values(teLongColumn.en), ['Week', 'Month', 'Week / Month', 'mo']);
+  assert.deepEqual(Object.values(teLongColumn['zh-CN']), ['周', '月', '周 / 月', '月']);
+});
+
+test('a monthly quota is always called month; two in one subscription keep the names that tell them apart', () => {
+  const names = windows => rowsOf(member('kiro', windows))[0].windows.map(window => window.wire.label.zh);
+  assert.deepEqual(names([win('weekly', 60, DAY), win('monthly', 60, DAY), win('mcp', 60, DAY)]), ['每周', '月', 'MCP']);
+  assert.deepEqual(names([win('monthly', 60, DAY, { limitKey: 'kiro_credits', label: { en: 'Credit', zh: '积分' } }),
+    win('monthly', 60, DAY, { id: 'agent', limitKey: 'kiro_agentic_requests', label: { en: 'Agent', zh: '智能体' } })]), ['积分', '智能体']);
+});
+
+test('Glance order: a run-out before its reset, then what comes back, then a published reset, then no known change', () => {
+  const healthy = member('claude', [win('session', 90, HOUR), win('weekly', 70, 2 * DAY)]);
+  const back = member('zai', [win('weekly', 0, DAY)]);
+  const out = member('codex', [win('weekly', 40, 5 * DAY)], { weekly: 3 * DAY });
+  const announced = { resetEvents: [{ id: 'r', rowId: 'claude', kind: 'direct_reset', status: 'announced', publishedAt: at(-HOUR), expiresAt: at(6 * DAY),
+    schedule: { from: at(2 * HOUR), through: at(2 * HOUR), precision: 'deadline' }, source: { kind: 'publication' } }] };
+  const expected = {
+    en: [/^codex weekly runs out ~.+\(at current pace\)$/, /^zai back /, /^claude announced reset .+\(unconfirmed\)$/, /^No known changes in the next 7 days$/],
+    'zh-CN': [/^codex 周额约 .+ 用完 （按当前速度）$/, /^zai .+ 恢复$/, /^claude 官宣 .+ 重置（待确认）$/, /^7天内没有已知变化$/],
+  };
+  for (const [locale, [first, second, third, last]] of Object.entries(expected)) {
+    // Each later one is nearer in time than the one before it, so only the order can put it behind.
+    assert.match(line(rowsOf(healthy, back, out), locale, announced), first);
+    assert.match(line(rowsOf(healthy, back), locale, announced), second);
+    assert.match(line(rowsOf(healthy), locale, announced), third);
+    assert.match(line(rowsOf(healthy), locale), last);
+  }
+});
+
+test('with only monthly quotas the Glance looks 30 days ahead, otherwise seven', () => {
+  const month = member('kimi', [win('monthly', 0, 12 * DAY)]), open = member('gemini', [win('monthly', 40, 20 * DAY)]);
+  const range = rows => glanceConclusion(glance(rows, 'en'), undefined, rows, now).match(/data-range="(\w+)"/)[1];
+  const only = rowsOf(month, open), mixed = rowsOf(month, open, member('codex', [win('weekly', 60, 2 * DAY)]));
+  assert.equal(range(only), '30d');
+  assert.match(line(only, 'en'), /^kimi back /);
+  assert.match(line(only, 'zh-CN'), /^kimi .+ 恢复$/);
+  assert.equal(line(rowsOf(open), 'en'), 'No known changes in the next 30 days');
+  assert.equal(line(rowsOf(open), 'zh-CN'), '30天内没有已知变化');
+  assert.equal(range(mixed), '7d');
+  assert.equal(line(mixed, 'en'), 'No known changes in the next 7 days');
+});

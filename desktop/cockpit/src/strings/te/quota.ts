@@ -38,11 +38,49 @@ export function teGapSpan(locale: keyof typeof teCopy, milliseconds: number): st
   return locale === 'zh-CN' ? `${count} 小时` : `${count} ${count === 1 ? 'hour' : 'hours'}`;
 }
 
+/** A subscription's monthly quota has one name everywhere (#2607). "MCP" is only ZCode's call count. */
+export const teMonth = { en: 'Month', zh: '月' } as const;
+/** The second column: its title, and what a month's small text starts with while weeks stand in the same column. */
+export const teLongColumn = {
+  en: { week: 'Week', month: 'Month', both: 'Week / Month', prefix: 'mo' },
+  'zh-CN': { week: '周', month: '月', both: '周 / 月', prefix: '月' },
+} as const;
+
+/** The Glance's own words (#2607). Nothing here says a quota lasts unless the engine judged it. */
+export const teGlanceWords = {
+  en: {
+    all: (count: number) => `Quota · All ${count}`, short: '5h', more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Full Panel`,
+    used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)',
+    restLasts: (count: number) => `The other ${count} last to their reset`,
+    restSome: (good: number, count: number) => `${good} of the other ${count} last to their reset`,
+    restChanges: (count: number, days: number) => `${count} more ${count === 1 ? 'change' : 'changes'} in these ${days} days, see the rows`,
+    restNone: (count: number) => `No known changes for the other ${count}`,
+  },
+  'zh-CN': {
+    all: (count: number) => `额度 · 全部 ${count} 个`, short: '5时', more: (count: number) => `另外 ${count} 个`, moreLabel: (count: number) => `另外 ${count} 个，在完整面板里看`,
+    used: '用完', payg: '按量', separator: '、', lastsOne: '够用到恢复', lastsAll: '都够用到恢复', pace: '（按当前速度）',
+    restLasts: (count: number) => `其余 ${count} 个都够用到恢复`,
+    restSome: (good: number, count: number) => `其余 ${count} 个里，${good} 个够用到恢复`,
+    restChanges: (count: number, days: number) => `还有 ${count} 个这 ${days} 天里有变化，看上面的行`,
+    restNone: (count: number) => `其余 ${count} 个没有已知变化`,
+  },
+} as const;
+
+/** When a quota is back, in one rounded unit for the narrow rows: the whole form, and the one without "后" / "in".
+ *  An unknown time is said, never left out. */
+export function teBackIn(locale: keyof typeof teCopy, milliseconds: number, long: boolean): [string, string] {
+  const zh = locale === 'zh-CN';
+  const minutes = Math.max(1, Math.round(milliseconds / 60_000)), hours = Math.round(milliseconds / 3_600_000);
+  const time = !Number.isFinite(milliseconds) ? (zh && long ? '?天' : '?') : minutes < 60 ? minutes + (zh ? '分' : 'm') :
+    hours < 24 ? hours + (zh ? '时' : 'h') : Math.round(milliseconds / 86_400_000) + (zh ? '天' : 'd');
+  return zh ? [time + '后', time] : ['in ' + time, time];
+}
+
 /** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. */
 export function teWindowWord(locale: keyof typeof teCopy, window: { role: string; durationSeconds: number | null; label: { en: string; zh: string } }): string {
-  if (locale === 'zh-CN') return window.label.zh;
+  if (locale === 'zh-CN') return window.role === 'weekly' && window.label.zh === '每周' ? '周' : window.label.zh;
   if (window.durationSeconds === 18_000) return '5-hour';
-  return window.role === 'weekly' ? 'weekly' : window.label.en;
+  return window.role === 'weekly' ? 'weekly' : window.label.en === teMonth.en ? 'monthly' : window.label.en;
 }
 
 /** Q15: a trusted early run-out, written on the window's own line. The time is the same number as the conclusion line. */
