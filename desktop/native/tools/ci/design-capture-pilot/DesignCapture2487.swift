@@ -6,6 +6,7 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanSettings
+import ModelPlanTEShell
 import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
@@ -25,6 +26,23 @@ private struct EdgeDeckTools: Decodable {
     let second: String
     let waiting: [Tool]
 }
+
+/// The lamps that the page shows, by part id: the rule of `lamps()` in skins/te/hardware.ts. te-hardware.spec.mjs runs it.
+private let edgePageLamps = """
+const roles = { 'te-all': ['key-all'], 'te-subscription': ['key-sub-1', 'key-sub-2', 'key-sub-3', 'key-sub-4'],
+  'te-next': ['key-next'], 'te-alert': ['key-alert'],
+  'te-page-key': ['key-page-quota', 'key-page-usage', 'key-page-where', 'key-page-models'],
+  'te-model-key': ['key-model-1', 'key-model-2', 'key-model-3', 'key-model-more'] };
+const lamps = {};
+for (const [role, ids] of Object.entries(roles)) {
+  document.querySelectorAll('[data-role=' + role + ']').forEach((key, index) => {
+    if (key.disabled && /^key-(sub|model)-/.test(ids[index])) return;
+    lamps[ids[index] + '-lamp'] = key.getAttribute('aria-pressed') === 'true' ? 'orange'
+      : key.dataset.running === 'true' || Number(key.dataset.unread) > 0 ? 'white' : 'off';
+  });
+}
+return lamps;
+"""
 
 extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
@@ -198,9 +216,10 @@ extension G1SettingsJourneys {
                 (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
             }
         }
-        func image(_ name: String) async throws -> [String: Any] {
+        func image(_ name: String, hullCovered: Bool = false) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
+            try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered)
             var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: 1)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
             result["teFinish"] = try XCTUnwrap(renderedFinish)
@@ -246,12 +265,13 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models"))
             try await press("key-page-quota")
             try await waitDOM("!!\(screen)?.querySelector('[data-role=quota-value]')")
+            try await edgeLampsSettled(window, mount, web, scenario: "before deck-keyboard-help-\(suffix)")
             let help = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift,
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                 characters: "?", charactersIgnoringModifiers: "/", isARepeat: false, keyCode: 44))
             XCTAssertTrue(mount.routeKey(help), "The Deck accepted the key that opens the keyboard help")
             try await waitDOM("!!document.querySelector('dialog[open]')")
-            images.append(try await image("deck-keyboard-help"))
+            images.append(try await image("deck-keyboard-help", hullCovered: true))
         case "models-nine":
             let chart = "document.querySelector('[data-role=te-effort-map]')"
             let compare = "document.querySelector('[data-role=te-model-comparison]')"
@@ -397,7 +417,7 @@ extension G1SettingsJourneys {
             let key = "document.querySelector('[data-role=te-alert]')"
             try await waitDOM("\(key)?.dataset.unread === '1' && \(key)?.getAttribute('aria-pressed') === 'false'")
             images.append(try await image(first))
-            images.append(try edgeMenuBar(capture, app, scenario: "menu-unread-\(suffix)", locale: locale, dark: dark))
+            images.append(try await edgeMenuBar(capture, app, scenario: "menu-unread-\(suffix)", locale: locale, dark: dark))
             try await press("key-alert")
             try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]')")
             try await press("key-alert")
@@ -412,19 +432,79 @@ extension G1SettingsJourneys {
             app.renderMenu()
             XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(app.composition.store.snapshot.rows?.projection.unread, hidden: []))
             images.append(try await image("alerts-acknowledged"))
-            images.append(try edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
+            images.append(try await edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
         }
         return images
     }
 }
 
 extension G1SettingsJourneys {
+    /// Waits until the page, the native frame and the hull on screen show the same lamps. The hull is a paused Metal view:
+    /// it can keep an older drawing after the page and the native frame moved on, and no DOM wait sees that.
+    /// `hullCovered`: a page dialog lies over some lamps, so only the page and the native frame are compared.
+    private func edgeLampsSettled(_ window: NSWindow, _ mount: NativeDeckMount, _ web: WKWebView, scenario: String,
+                                  hullCovered: Bool = false, seconds: Double = 10) async throws {
+        /// What differs now; nil when all lamps agree.
+        func difference() async -> String? {
+            let page = (try? await web.callAsyncJavaScript(edgePageLamps, arguments: [:], in: nil, contentWorld: .page)) as? [String: String]
+            guard let page, let frame = mount.lastFrame else { return "no lamps from the page or the native Deck yet" }
+            let native = Dictionary(frame.lamps.map { ($0.partId, $0.state.rawValue) }, uniquingKeysWith: { $1 })
+            func list(_ seen: [String: String], _ wanted: [String: String]) -> String {
+                Set(seen.keys).union(wanted.keys).sorted().filter { seen[$0] != wanted[$0] }
+                    .map { "\($0) \(seen[$0] ?? "absent"), not \(wanted[$0] ?? "absent")" }.joined(separator: "; ")
+            }
+            if native != page { return "native frame has " + list(native, page) }
+            if !mount.input.pressed.isEmpty { return "a key is still pressed" }
+            if hullCovered { return nil }
+            guard let image = try? await captureSingleWindow(window, scale: 1) else { return "no window image yet" }
+            // A disabled key dims its lamp, so its colour is not compared.
+            let dimmed = Set(frame.disabled.map { $0.partId + "-lamp" })
+            let expected = native.filter { !dimmed.contains($0.key) }
+            let drawn = edgeDrawnLamps(NSBitmapImageRep(cgImage: image), window, mount).filter { expected[$0.key] != nil }
+            return drawn == expected ? nil : "hull on screen has " + list(drawn, expected)
+        }
+        let end = ContinuousClock.now + .seconds(seconds)
+        while let last = await difference() {
+            if ContinuousClock.now >= end {
+                // One redraw request, only to name the cause: the capture fails either way.
+                let draws = mount.metal.drawCount
+                mount.metal.needsDisplay = true
+                try await Task.sleep(for: .seconds(1))
+                let after = await difference() == nil ? "agree" : "still differ"
+                XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
+                throw HostedDesignCapture.CaptureError.invalidImage
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// The lamp colours in a 1x window image. A lit lamp has a near-white centre, and an orange one a red rim.
+    private func edgeDrawnLamps(_ image: NSBitmapImageRep, _ window: NSWindow, _ mount: NativeDeckMount) -> [String: String] {
+        var lamps: [String: String] = [:]
+        for part in mount.surface.parts where part.id.hasPrefix("key-") && part.id.hasSuffix("-lamp") {
+            let rect = mount.controls.convert(CGRect(x: part.rect.x, y: part.rect.y, width: part.rect.w, height: part.rect.h), to: nil)
+            let x = Int(rect.midX), y = Int(window.frame.height - rect.midY)
+            func colour(_ dx: Int, _ dy: Int) -> NSColor? { image.colorAt(x: x + dx, y: y + dy)?.usingColorSpace(.deviceRGB) }
+            guard let centre = colour(0, 0) else { continue }
+            let lit = min(centre.redComponent, centre.greenComponent, centre.blueComponent) > 0.87
+            let red = [(-1, 0), (1, 0), (0, -1), (0, 1)].compactMap { colour($0.0, $0.1) }
+                .contains { $0.redComponent - $0.blueComponent > 0.2 }
+            lamps[part.id] = lit ? (red ? "orange" : "white") : "off"
+        }
+        return lamps
+    }
+
     /// The menu-bar item's own image at 1x, tinted as the menu bar tints a template. A hosted runner does not place the
-    /// status item's window on screen (it stays below the display), so there is no window to capture.
+    /// status item's window on screen (it stays below the display), so there is no window to capture. That window still has
+    /// its size: the image is drawn at that measured size, and the metadata reports it.
     private func edgeMenuBar(_ capture: HostedDesignCapture, _ app: EngineDockMenuApplication, scenario: String,
-                             locale: String, dark: Bool) throws -> [String: Any] {
-        let image = try XCTUnwrap(app.statusButtonForTesting?.image)
-        let size = CGSize(width: ceil(image.size.width) + 16, height: ceil(NSStatusBar.system.thickness))
+                             locale: String, dark: Bool) async throws -> [String: Any] {
+        let button = try XCTUnwrap(app.statusButtonForTesting)
+        let image = try XCTUnwrap(button.image)
+        try await g1Wait("the \(scenario) status item window to hold its image") {
+            (button.window?.frame.width ?? 0) >= image.size.width
+        }
+        let size = try XCTUnwrap(button.window).frame.size
         let mark = NSImage(size: image.size, flipped: false) { rect in
             image.draw(in: rect)
             (dark ? NSColor.white : NSColor.black).set()
@@ -438,7 +518,8 @@ extension G1SettingsJourneys {
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
         (dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
         CGRect(origin: .zero, size: size).fill()
-        mark.draw(in: CGRect(x: 8, y: (size.height - image.size.height) / 2, width: image.size.width, height: image.size.height))
+        mark.draw(in: CGRect(x: (size.width - image.size.width) / 2, y: (size.height - image.size.height) / 2,
+                             width: image.size.width, height: image.size.height))
         NSGraphicsContext.restoreGraphicsState()
         let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
         let name = "\(scenario).png"
@@ -447,7 +528,8 @@ extension G1SettingsJourneys {
         let pixels = ["width": Int(size.width), "height": Int(size.height)]
         return [
             "scenarioID": scenario, "headSHA": capture.headSHA, "runAttempt": capture.attempt, "locale": locale,
-            "displayScale": 1.0, "windowSizePoints": pixels, "imageSizePixels": pixels,
+            "displayScale": 1.0, "windowSizePoints": ["width": Double(size.width), "height": Double(size.height)],
+            "imageSizePixels": pixels,
             "sha256": [name: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]
         ]
     }

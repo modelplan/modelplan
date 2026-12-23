@@ -273,6 +273,59 @@ func TestHiddenKeyAccountSendsNothing(t *testing.T) {
 	}
 }
 
+// A pasted key that the app keeps in the Keychain (#1997) names its account only once the app has handed it over. A
+// hidden one is then not sent, and the reading it had before does not stay.
+func TestHiddenKeychainKeySendsNothing(t *testing.T) {
+	for _, c := range []struct{ provider, region, basis, host, body string }{
+		{"zai", "china", "api-key:zai", "open.bigmodel.cn", zaiOKBody},
+		{"opencodego", "", "api-key:opencodego", "opencode.ai", goOKBody},
+	} {
+		t.Run(c.provider, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("MODELPLAN_READERS", "")
+			t.Setenv(nativeReaders[c.provider].KeyEnv, "")
+			ks := &keyServer{body: c.body}
+			useClient(t, ks.serve(t), c.host)
+			p := nativePaths(t)
+			if err := KeepManualKeyInKeychain(p.Cache, c.provider, c.region); err != nil {
+				t.Fatal(err)
+			}
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: c.provider, Backend: BackendNative, Enabled: true, Region: nativeReaders[c.provider].Regions[0]}); err != nil {
+				t.Fatal(err)
+			}
+			productionConsent(t, c.provider, true)
+			app := &appKeychain{key: "synthetic-key", status: "ok"}
+			p.ManualKeychain = app.read
+			at := time.Now().UTC()
+			ref := assignSubscription(p.Cache, c.basis, "synthetic-key", at)
+			read := func(hidden string, at time.Time) {
+				t.Helper()
+				if err := RefreshNativeProviders(hiding(p.Cache, hidden), p, at, []string{c.provider}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The first read has no earlier reading that could name the account.
+			read(ref, at)
+			if a := ks.seen(); len(a) != 0 || app.asked != 1 {
+				t.Fatalf("a hidden key was sent: %d requests, %d reads", len(a), app.asked)
+			}
+			onlyNamed(t, shownInput(p, c.provider, at), ref)
+			// Shown: it is read. Hidden again: nothing more is sent, and its windows are gone.
+			at = at.Add(time.Hour)
+			read(someoneElse, at)
+			if a := ks.seen(); len(a) != 1 || len(nativeEntry(t, p.Cache, c.provider).Windows) == 0 {
+				t.Fatalf("a shown key was not read: %d requests", len(a))
+			}
+			at = at.Add(time.Hour)
+			read(ref, at)
+			if a := ks.seen(); len(a) != 1 {
+				t.Fatalf("a key hidden later was sent: %d requests", len(a))
+			}
+			onlyNamed(t, shownInput(p, c.provider, at), ref)
+		})
+	}
+}
+
 // The two ZCode routes: the provider file's key and the sign-in.
 func TestHiddenZCodeAccountSendsNothing(t *testing.T) {
 	for _, route := range []string{"zcode.provider_file_key", "zcode.signin"} {

@@ -74,14 +74,15 @@ async function select({ gh, sha, now }) {
     missed = now - Math.max(first, Date.parse(started?.run_started_at) || 0) >= MISSED_MS;
     if (missed && started) missed = !(await restarted(gh, runs.slice(runs.indexOf(started) + 1), now));
   }
-  return { changed, missed, listed: new Set(runs.map((run) => run.id)) };
+  return { changed, missed, listed: new Map(runs.map((run) => [run.id, run.run_attempt])) };
 }
 
-// A candidate reservation may request this head after the selection listed the runs.
+// A candidate reservation may request this head after the selection listed the runs: by a new run, or by a rerun
+// of a listed one, which keeps its id and raises its attempt.
 async function requestedSince(gh, sha, listed) {
   const runs = trainRuns(await gh.all(RUNS_API + "&head_sha=" + sha, "workflow_runs", 100));
   for (const run of runs) {
-    if (run.head_sha === sha && matchesRequestedSha(run) && !listed.has(run.id) && await isRequest(gh, run)) return true;
+    if (run.head_sha === sha && matchesRequestedSha(run) && listed.get(run.id) !== run.run_attempt && await isRequest(gh, run)) return true;
   }
   return false;
 }

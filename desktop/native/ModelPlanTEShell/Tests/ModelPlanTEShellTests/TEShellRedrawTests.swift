@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: MIT
+import XCTest
+@testable import ModelPlanTEShell
+
+/// #2487: the hull on screen must end up showing the newest state, also when a display pass had no drawable.
+final class TEShellRedrawTests: XCTestCase {
+  func testAMissedPassIsTriedAgainAtGrowingIntervalsUntilItSucceeds() {
+    var redraw = TEShellRedraw()
+    redraw.stateChanged()
+    let delays = (0..<8).map { _ in redraw.missed(.visible) }
+    XCTAssertEqual(delays.compactMap { $0 }.count, 8, "a visible window is never given up")
+    XCTAssertEqual(delays[0] ?? 0, 0.1, accuracy: 0.0001)
+    for (earlier, later) in zip(delays, delays.dropFirst()) { XCTAssertLessThanOrEqual(earlier ?? 9, later ?? 0) }
+    XCTAssertEqual(delays.last ?? nil, TEShellRedraw.longestDelay)
+    XCTAssertTrue(redraw.isOwed)
+    _ = redraw.submitted()
+    XCTAssertFalse(redraw.isOwed)
+    XCTAssertFalse(redraw.cameOnScreen(), "nothing is drawn again while nothing changed")
+  }
+
+  func testNewStatesDuringARetryStartOverAndOnePictureSettlesThemAll() {
+    var redraw = TEShellRedraw()
+    redraw.stateChanged()
+    for _ in 0..<4 { _ = redraw.missed(.visible) }
+    redraw.stateChanged()
+    redraw.stateChanged()
+    XCTAssertTrue(redraw.isOwed)
+    XCTAssertEqual(redraw.missed(.visible) ?? 0, 0.1, accuracy: 0.0001)
+    _ = redraw.submitted()
+    XCTAssertFalse(redraw.isOwed)
+  }
+
+  func testAClosedWindowGetsNoRetryAndIsDrawnWhenItReopens() {
+    var redraw = TEShellRedraw()
+    XCTAssertNotNil(redraw.missed(.visible))
+    XCTAssertNil(redraw.missed(.offScreen))
+    XCTAssertTrue(redraw.cameOnScreen())
+  }
+
+  func testACoveredWindowStopsAfterAFewTriesAndIsDrawnWhenUncovered() {
+    var redraw = TEShellRedraw()
+    for _ in 0..<TEShellRedraw.coveredTries { XCTAssertNotNil(redraw.missed(.covered)) }
+    XCTAssertNil(redraw.missed(.covered))
+    XCTAssertTrue(redraw.cameOnScreen())
+    XCTAssertNotNil(redraw.missed(.visible))
+  }
+
+  func testOnlyTheNewestPictureCountsWhenOneIsDropped() {
+    var redraw = TEShellRedraw()
+    let first = redraw.submitted(), second = redraw.submitted()
+    XCTAssertNil(redraw.dropped(first, .visible))
+    XCTAssertFalse(redraw.isOwed)
+    XCTAssertNotNil(redraw.dropped(second, .visible))
+    XCTAssertTrue(redraw.isOwed)
+  }
+
+  func testADisplayThatNeverReportsAPresentationIsNotDrawnForever() {
+    var redraw = TEShellRedraw()
+    redraw.stateChanged()
+    var tries = 0
+    while redraw.dropped(redraw.submitted(), .visible) != nil, tries < 100 { tries += 1 }
+    XCTAssertEqual(tries, TEShellRedraw.dropTries)
+    redraw.stateChanged()
+    XCTAssertNotNil(redraw.dropped(redraw.submitted(), .visible), "a new state has its own tries")
+  }
+
+  func testAPictureDroppedBehindAnotherWindowWaitsUntilItIsUncovered() {
+    var redraw = TEShellRedraw()
+    XCTAssertNil(redraw.dropped(redraw.submitted(), .covered))
+    XCTAssertTrue(redraw.cameOnScreen())
+  }
+
+  /// Draws and drops visible pictures until no further try is asked for.
+  private func useUpDropTries(_ redraw: inout TEShellRedraw) {
+    redraw.stateChanged()
+    for _ in 0..<TEShellRedraw.dropTries { XCTAssertNotNil(redraw.dropped(redraw.submitted(), .visible)) }
+  }
+
+  /// #2898: retries used up, covered, visible again, first picture dropped: the next try is asked for.
+  func testAWindowUncoveredAfterItsDropTriesWereUsedUpGetsNewOnes() {
+    var redraw = TEShellRedraw()
+    useUpDropTries(&redraw)
+    XCTAssertNil(redraw.dropped(redraw.submitted(), .covered))
+    XCTAssertTrue(redraw.cameOnScreen())
+    XCTAssertEqual(redraw.dropped(redraw.submitted(), .visible) ?? 0, 1.0 / 60, accuracy: 0.0001)
+  }
+
+  /// The same when the last picture was dropped before the window was covered, so only the notice tells of the cover.
+  func testAWindowCoveredAfterItsLastDropGetsNewTriesOnceVisible() {
+    var redraw = TEShellRedraw()
+    useUpDropTries(&redraw)
+    XCTAssertNil(redraw.dropped(redraw.submitted(), .visible))
+    redraw.wentOutOfSight()
+    XCTAssertTrue(redraw.cameOnScreen())
+    var tries = 0
+    while redraw.dropped(redraw.submitted(), .visible) != nil, tries < 100 { tries += 1 }
+    XCTAssertEqual(tries, TEShellRedraw.dropTries, "new tries, still limited")
+  }
+
+  func testANoticeForAWindowThatStayedVisibleRenewsNoDropTries() {
+    var redraw = TEShellRedraw()
+    useUpDropTries(&redraw)
+    XCTAssertNil(redraw.dropped(redraw.submitted(), .visible))
+    XCTAssertTrue(redraw.cameOnScreen())
+    XCTAssertNil(redraw.dropped(redraw.submitted(), .visible))
+  }
+}
+
+#if canImport(AppKit)
+import MetalKit
+
+@MainActor final class TEShellViewRetryTests: XCTestCase {
+  private func shell() throws -> TEShellView {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let view = try TEShellView(scene: TEShellScene.bundled("silver"), device: device)
+    view.refusesDrawable = true
+    return view
+  }
+  private func spin(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+
+  /// The view asks for another pass by itself; before the repair the state was lost here.
+  func testAPassWithoutADrawableAsksForAnotherOne() throws {
+    let view = try shell()
+    view.visibilityOverride = .visible
+    view.draw(in: view)
+    XCTAssertEqual(view.drawCount, 0)
+    XCTAssertTrue(view.redraw.isOwed)
+    XCTAssertEqual(view.retryCount, 0, "not in the same turn")
+    spin(0.3)
+    XCTAssertGreaterThanOrEqual(view.retryCount, 1)
+  }
+
+  func testAWindowClosedDuringARetryIsLeftAloneUntilItReopens() throws {
+    let view = try shell()
+    view.visibilityOverride = .visible
+    view.draw(in: view)
+    view.visibilityOverride = .offScreen
+    spin(0.3)
+    XCTAssertEqual(view.retryCount, 0)
+    XCTAssertTrue(view.redraw.isOwed, "the debt stays for the reopen")
+  }
+
+  /// #2898: the view tells the redraw state when it is hidden, also when no pass runs meanwhile.
+  func testAHiddenViewIsRememberedUntilItIsVisibleAgain() throws {
+    let view = try shell()
+    view.visibilityOverride = .visible
+    view.drawIfOwed()
+    XCTAssertFalse(view.redraw.wasHidden)
+    view.visibilityOverride = .offScreen
+    view.viewDidHide()
+    XCTAssertTrue(view.redraw.wasHidden)
+    view.visibilityOverride = .visible
+    view.viewDidUnhide()
+    XCTAssertFalse(view.redraw.wasHidden)
+  }
+}
+#endif

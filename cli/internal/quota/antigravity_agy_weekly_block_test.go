@@ -24,14 +24,15 @@ func agyWeeklyExhausted(fiveHour string) []byte {
  {"id":"3p-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2099-01-01T00:00:00Z"}]}]}}}`)
 }
 
-// An empty reset_time is no reset, like an omitted or null one; a real reset keeps the row unblocked.
+// An empty reset_time is no reset, like an omitted or null one. A real reset stays on the blocked row, which still
+// shows zero left (it was unknown until #2861; Token Monitor@55ea864e no longer asks for the reset to be absent).
 func TestAgyBlockedFiveHourAbsentResetForms(t *testing.T) {
 	blocked := `"disabled":true,"description":"` + antigravityWeeklyBlockNote + `"`
 	for _, c := range []struct{ name, reset, want string }{
 		{"omitted", "", "five_hour 100 -,weekly 100 reset"},
 		{"null", `,"reset_time":null`, "five_hour 100 -,weekly 100 reset"},
 		{"empty", `,"reset_time":""`, "five_hour 100 -,weekly 100 reset"},
-		{"own reset", `,"reset_time":"2099-01-01T00:00:00Z"`, "five_hour ? reset,weekly 100 reset"},
+		{"own reset", `,"reset_time":"2099-01-01T00:00:00Z"`, "five_hour 100 reset,weekly 100 reset"},
 	} {
 		e, _ := parseAntigravityAgy(agyWeeklyExhausted(blocked+c.reset), now)
 		if got := antigravityKinds(e); e.Status != "ok" || got != c.want {

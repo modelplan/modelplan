@@ -155,11 +155,26 @@ func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence
 		return e, "", h.unverified(x.Provider)
 	}
 	if key == "" {
-		return e, "", false
+		return e, "", false // a key in the Keychain is checked once the app has handed it over (hiddenManualKey)
 	}
 	if IdentityOff() {
 		return e, scope, h.unverified(x.Provider)
 	}
 	e.SubscriptionRef, hidden = h.account(nativeKeyBasis(x, scope), key)
 	return e, scope, hidden
+}
+
+// hiddenManualKey is the check of a pasted key that the app keeps in the Keychain. Only the key names
+// its account, so the check stands between the app's answer and the usage request.
+func hiddenManualKey(ctx context.Context, p Paths, x Selection, held ManualKey, now time.Time) (e codexbarEntry, hidden bool) {
+	h := hiddenAccountsOf(ctx)
+	e = codexbarEntry{Status: "ok", Withheld: true, Region: manualKeyRegions[held.Region], ObservedAt: now.UTC()}
+	if h == nil {
+		return e, false
+	}
+	if IdentityOff() {
+		return e, h.unverified(x.Provider)
+	}
+	e.SubscriptionRef, hidden = h.account(nativeIdentityBasis(x), held.Key)
+	return e, hidden
 }

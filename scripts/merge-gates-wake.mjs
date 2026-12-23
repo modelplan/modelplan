@@ -11,15 +11,10 @@ const MAX_RECOVERY_POLL_MS = 15 * 60_000;
 const GATES_RUNS = "/actions/workflows/merge-gates.yml/runs";
 const GATES_DISPATCH = "/actions/workflows/merge-gates.yml/dispatches";
 
-// The trusted gate workflow gives lifecycle probes a distinct run name. A rerun
-// keeps the original workflow_run payload, including a closed PR's linked number.
-const cancelledLifecycle = (wr) => wr.conclusion === "cancelled" && wr.event === "workflow_run"
-  && /^merge-gates PR head [0-9a-f]{40} lifecycle$/.test(wr.display_title ?? "") && wr.run_attempt < 3;
-
 export function admitSource(wr, repo) {
   return Boolean(wr) && String(wr.path ?? "").split("@")[0] === GATES_PATH && wr.head_branch === "main"
     && wr.head_repository?.full_name === repo
-    && (wr.conclusion === "failure" || cancelledLifecycle(wr) || (wr.conclusion === "success" && wr.event === "workflow_dispatch"
+    && (wr.conclusion === "failure" || (wr.conclusion === "success" && wr.event === "workflow_dispatch"
       && /^merge-gates recovery .* with PR batch$/.test(wr.display_title ?? "")))
     && Number.isInteger(wr.run_attempt) && wr.run_attempt >= 1;
 }
@@ -67,7 +62,7 @@ export async function main(env, io = {}) {
   const runId = env.RUN_ID;
   if (!/^\d+$/.test(runId ?? "")) throw new Error("merge-gates-wake: invalid run id");
   const wr = io.event ?? (() => {
-    try { return JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).workflow_run; }
+    try { return JSON.parse(readFileSync(env.SOURCE_RUN, "utf8")); }
     catch { return null; }
   })();
   if (!wr || String(wr.id) !== runId || !admitSource(wr, env.GITHUB_REPOSITORY)) return [];
@@ -80,16 +75,6 @@ export async function main(env, io = {}) {
   };
 
   try {
-    if (cancelledLifecycle(wr)) {
-      // Give a saturated publisher queue time to drain. Re-read the run so a
-      // delayed or duplicate wake cannot consume another attempt.
-      await (io.wait ?? wait)(60_000 * wr.run_attempt);
-      const current = await gh.get(`/actions/runs/${runId}`);
-      if (current?.id === wr.id && current.run_attempt === wr.run_attempt && admitSource(current, env.GITHUB_REPOSITORY) && cancelledLifecycle(current)) {
-        await gh.post(`/actions/runs/${runId}/rerun`);
-      }
-      return [];
-    }
     const { jobs = [] } = await gh.get(`/actions/runs/${runId}/attempts/${wr.run_attempt}/jobs?per_page=100`);
     if (wr.conclusion === "success") {
       const sweep = jobs.find((job) => job.name === "gates (sweep)" && job.conclusion === "success");
@@ -111,7 +96,9 @@ export async function main(env, io = {}) {
     if (!notes.length) return [];
     const after = Math.max(...notes.map((note) => note.after ?? -Infinity));
     if (!Number.isFinite(after)) return defer(null);
-    const resetAt = new Date(after).toISOString();
+    // GitHub's reset is a whole second, but each run computed it from its own clock and some are a millisecond off. The recoveries
+    // of one reset need the same text: it names their concurrency key (merge-gates.yml) and their run.
+    const resetAt = new Date(Math.round(after / 1000) * 1000).toISOString();
     const delay = after + WAKE_SLACK_MS - (io.now ?? Date.now)();
     if (delay > MAX_WAKE_WAIT_MS) return defer(resetAt);
     const pause = io.wait ?? wait;
@@ -123,7 +110,8 @@ export async function main(env, io = {}) {
     const targets = notes.flatMap((note) => note.targets);
     const recovery = targets.find((t) => t.recovery && t.recovery !== "start")?.recovery ?? "start";
     const group = targets.find((t) => t.group_sha);
-    const recoverPr = targets.some((t) => t.batch || t.pr || t.sha);
+    // A queue head is the head of a PR that may not be queued. The sweep covers only the queue, so the PR batch must follow (#2425).
+    const recoverPr = targets.some((t) => t.batch || t.pr || t.sha || t.queue_head);
     const inputs = { queue_recovery: recovery, queue_reset: resetAt, wake: String(hop + 1), ...group,
       ...(recoverPr && { recover_pr: true }) };
     if (recovery === "start" && hop === 0) {

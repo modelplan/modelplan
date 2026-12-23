@@ -187,3 +187,38 @@ func TestDoctorUsageLogDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+// #2270: a completed recent OpenCode message whose tokens object the production decoder cannot read
+// fails the diagnostic. A recorded zero, or no tokens object at all, is not a decoding failure.
+func TestDoctorUsageOpenCodeUnsupportedTokens(t *testing.T) {
+	for _, tc := range []struct{ name, tokens, want string }{
+		{"unknown fields", `,"tokens":{"unsupported":1}`, "FAIL"},
+		{"counts as strings", `,"tokens":{"input":"100","output":"10"}`, "FAIL"},
+		{"not an object", `,"tokens":[100,10]`, "FAIL"},
+		{"recorded zero", `,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}`, ""},
+		{"no tokens", ``, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grantLocalHistory(t)
+			t.Setenv("MODELPLAN_HISTORY", "")
+			home, _ := os.UserHomeDir()
+			f := newFixture(t)
+			t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+			t.Setenv("MODELPLAN_OPENCODE_DB", "")
+			if err := consent.Change(consent.Path(), func(s *consent.State) error {
+				s.Scopes[toolid.LocalHistoryScope(toolid.OpenCodeSource)] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			db := sqliteDB(t, OpenCodeDB(home), `CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL);`)
+			for id, tokens := range map[string]string{"good": `,"tokens":{"input":100,"output":10}`, "other": tc.tokens} {
+				exec(t, db, `INSERT INTO session_message VALUES (?, 'fixture-session', 'assistant', ?)`, id,
+					`{"id":"`+id+`","time":{"created":`+itoa64(ms(t0))+`,"completed":`+itoa64(ms(t0.Add(time.Second)))+`},"model":{"id":"fixture-model"}`+tokens+`}`)
+			}
+			if _, _, state := CheckUsage(context.Background(), toolid.OpenCodeSource, home, f.home, f.now, consent.Capture()); state != tc.want {
+				t.Fatalf("result %q, want %q", state, tc.want)
+			}
+		})
+	}
+}

@@ -330,6 +330,131 @@
         "deck-models-no-chart-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "2776-te-widget-lamp": {
+      "filter": "DesignCaptureWidget/testHostedDesignCapture2776WidgetLamp",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_WIDGET_UNREAD"
+      ],
+      "npmBuild": false,
+      "outputs": [
+        "widget-lamp-off-silver-1x.png",
+        "widget-lamp-off-silver-3x.png",
+        "widget-lamp-unread-silver-1x.png",
+        "widget-lamp-unread-silver-3x.png",
+        "widget-lamp-deck-open-silver-1x.png",
+        "widget-lamp-deck-open-silver-3x.png",
+        "widget-lamp-off-black-1x.png",
+        "widget-lamp-off-black-3x.png",
+        "widget-lamp-unread-black-1x.png",
+        "widget-lamp-unread-black-3x.png",
+        "widget-lamp-deck-open-black-1x.png",
+        "widget-lamp-deck-open-black-3x.png"
+      ],
+      "verifier": null
+    },
+    "2794-te-widget-float": {
+      "filter": "DesignCaptureWidget/testHostedDesignCapture2794WidgetFloat",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "widget-docked-silver-display.png",
+        "widget-docked-silver-2x.png",
+        "widget-floating-silver-display.png",
+        "widget-floating-silver-2x.png",
+        "widget-docked-black-display.png",
+        "widget-docked-black-2x.png",
+        "widget-floating-black-display.png",
+        "widget-floating-black-2x.png",
+        "position-line.txt"
+      ],
+      "verifier": null
+    },
+    "2404-te-settings-pages": {
+      "filter": "DesignCapture2404/testHostedDesignCapture2404SettingsPages",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2404.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "general-silver.png",
+        "appearance-silver.png",
+        "quotabar-silver.png",
+        "models-silver.png",
+        "privacy-silver.png",
+        "general-en-silver.png",
+        "pressed-language-silver.png",
+        "pressed-rocker-silver.png",
+        "other-detent-silver.png",
+        "pressed-key-silver.png",
+        "focus-language-silver.png",
+        "focus-rocker-silver.png",
+        "focus-key-silver.png",
+        "disabled-silver.png",
+        "general-black.png",
+        "appearance-black.png",
+        "quotabar-black.png",
+        "models-black.png",
+        "privacy-black.png",
+        "general-en-black.png",
+        "pressed-language-black.png",
+        "pressed-rocker-black.png",
+        "other-detent-black.png",
+        "pressed-key-black.png",
+        "focus-language-black.png",
+        "focus-rocker-black.png",
+        "focus-key-black.png",
+        "disabled-black.png"
+      ],
+      "verifier": null
+    },
+    "2404-te-window-frames": {
+      "filter": "DesignCapture2404/testHostedDesignCapture2404WindowFrames",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2404.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "silver-light.png",
+        "silver-dark.png",
+        "black-light.png",
+        "black-dark.png",
+        "pressed.png",
+        "keyboard-focus.png",
+        "disabled.png"
+      ],
+      "verifier": null
+    },
+    "2592-te-widget-timeout": {
+      "filter": "DesignCapture2592/testHostedDesignCapture2592WidgetTimeout",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2592.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "widget-timeout-silver-small-en-US.png",
+        "widget-timeout-silver-small-zh-CN.png",
+        "widget-timeout-silver-medium-en-US.png",
+        "widget-timeout-silver-medium-zh-CN.png",
+        "widget-timeout-silver-large-en-US.png",
+        "widget-timeout-silver-large-zh-CN.png",
+        "widget-timeout-black-small-en-US.png",
+        "widget-timeout-black-small-zh-CN.png",
+        "widget-timeout-black-medium-en-US.png",
+        "widget-timeout-black-medium-zh-CN.png",
+        "widget-timeout-black-large-en-US.png",
+        "widget-timeout-black-large-zh-CN.png"
+      ],
+      "verifier": null
     }
   }
 }

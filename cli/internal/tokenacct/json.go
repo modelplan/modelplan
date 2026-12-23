@@ -113,11 +113,21 @@ func nonEmpty(raw json.RawMessage) string {
 // u64 is serde's Value::as_u64 (jsonl::lenient_u64): a non-negative integer
 // literal, else 0. Floats, strings, nulls and negatives are 0.
 func u64(raw json.RawMessage) int64 {
-	n, err := strconv.ParseUint(string(bytes.TrimSpace(raw)), 10, 64)
+	n, err := parseCount(raw)
 	if err != nil {
 		return 0
 	}
 	return clampU(n)
+}
+
+// isCount reports a value u64 reads, a recorded zero included.
+func isCount(raw json.RawMessage) bool {
+	_, err := parseCount(raw)
+	return err == nil
+}
+
+func parseCount(raw json.RawMessage) (uint64, error) {
+	return strconv.ParseUint(string(bytes.TrimSpace(raw)), 10, 64)
 }
 
 // f64u is Value::as_f64 then max(0).trunc() as u64 (Gemini's value_u64): any
