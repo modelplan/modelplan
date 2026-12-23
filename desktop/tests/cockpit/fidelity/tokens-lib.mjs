@@ -8,17 +8,19 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { STYLE_PROPS, comparedProps, diffBox, diffStyles } from '../../../cockpit/tools/te-proto-diff-lib.mjs';
-import { PARTS, SNAPSHOT, cockpit } from './harness.mjs';
+import { PARTS, SNAPSHOT, cockpit, dragArea } from './harness.mjs';
 
 export const TOKENS_FILE = resolve(cockpit, '../shared/te/params/params.json');
 export const EXTRA_PROPS = ['transform', 'transitionMs', 'transitionEasing'];
 export const PROPS = [...STYLE_PROPS, ...EXTRA_PROPS];
 const KEY = id => id.startsWith('key-') || id === 'knob';
+// The range switch is a sliding thumb under printed labels: it has cells and text, but no press or release of its own.
+const pressable = id => KEY(id) && !id.startsWith('key-range-');
 // The reference moves keys and knob on its canvas: a computed transition of their elements is no design value. Keys get theirs from strokeTimes.
-const propsOf = id => comparedProps(id, PROPS).filter(p => !(KEY(id) && p === 'transitionEasing') && !(id === 'knob' && p === 'transitionMs'));
+const propsOf = id => comparedProps(id, PROPS).filter(p => !(KEY(id) && p === 'transitionEasing') && !((id === 'knob' || KEY(id) && !pressable(id)) && p === 'transitionMs'));
 
 /** In-page: boxes and computed styles of one part at rest and (keys) pressed. press: 'pr7' class on the prototype, data-down on the skin. */
-export const MEASURE = ({ root, spec, region, props, kind, key }) => {
+export const MEASURE = ({ root, spec, id, props, kind, key }) => {
   const r = document.querySelector(root);
   const rr = r.getBoundingClientRect();
   const read = el => {
@@ -29,10 +31,11 @@ export const MEASURE = ({ root, spec, region, props, kind, key }) => {
     if (props.includes('transitionEasing')) out.transitionEasing = cs.transitionTimingFunction.split(/,(?![^(]*\))/)[0].trim();
     return out;
   };
-  if (region) return { box: { x: region[0], y: region[1], w: region[2], h: region[3] }, style: null };
   const el = [...r.querySelectorAll(spec.sel)][spec.nth || 0];
   if (!el) return null;
-  const b = el.getBoundingClientRect();
+  // A page can keep an element it no longer shows: its computed style is not what anybody sees.
+  const shown = getComputedStyle(el).visibility, b = el.getBoundingClientRect();
+  if (shown !== 'visible' || !b.width || !b.height) throw new Error(kind + ': part ' + id + ' is mapped to an element that is not shown (' + (shown !== 'visible' ? 'visibility: ' + shown : 'no box') + ')');
   const out = { box: { x: b.x - rr.x, y: b.y - rr.y, w: b.width, h: b.height }, style: read(el) };
   if (key) {
     if (kind === 'proto') el.classList.add('pr7'); else el.dataset.down = 'true';
@@ -65,9 +68,10 @@ export async function measureParts(side) {
   for (const part of PARTS.parts) {
     if (!(part.states === '*' || part.states.includes('quota-4plans'))) continue;
     const spec = side.kind === 'proto' ? part.proto : part.impl;
-    const m = await side.page.evaluate(MEASURE, { root: side.root, spec, region: spec.region ?? null, props: propsOf(part.id), kind: side.kind, key: KEY(part.id) });
+    const m = spec.drag ? { box: await dragArea(side, part.id) } :
+      await side.page.evaluate(MEASURE, { root: side.root, spec, id: part.id, props: propsOf(part.id), kind: side.kind, key: pressable(part.id) });
     if (!m) { out[part.id] = null; continue; }
-    if (strokes && part.id.startsWith('key-')) {
+    if (strokes && part.id.startsWith('key-') && pressable(part.id)) {
       const [down, up] = strokes[await side.page.evaluate(KEY_COLOUR, { root: side.root, spec })];
       m.style.transitionMs = String(up); m.pressed.transitionMs = String(down);
     }

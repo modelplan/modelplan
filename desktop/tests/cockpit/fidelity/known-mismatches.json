@@ -95,88 +95,88 @@
    "part": "key-range-30d",
    "kind": "box",
    "prop": "w",
-   "proto": "76",
+   "proto": "80",
    "skin": "81.33"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "box",
-   "prop": "x",
-   "proto": "356",
-   "skin": "350.66"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "color",
-   "proto": "rgb(236, 236, 232)",
-   "skin": "rgb(185, 187, 190)"
   },
   {
    "theme": "black",
    "part": "key-range-30d",
    "kind": "style",
    "prop": "color",
-   "proto": "rgb(236, 236, 232)",
+   "proto": "rgb(193, 195, 198)",
    "skin": "rgb(185, 187, 190)"
+  },
+  {
+   "theme": "black",
+   "part": "key-range-30d",
+   "kind": "style",
+   "prop": "fontSize",
+   "proto": "12px",
+   "skin": "11px"
   },
   {
    "theme": "black",
    "part": "key-range-7d",
    "kind": "box",
    "prop": "w",
-   "proto": "76",
+   "proto": "80",
    "skin": "81.33"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "box",
-   "prop": "x",
-   "proto": "272",
-   "skin": "269.33"
-  },
-  {
-   "theme": "black",
-   "part": "key-range-7d",
-   "kind": "pressed",
-   "prop": "color",
-   "proto": "rgb(236, 236, 232)",
-   "skin": "rgb(185, 187, 190)"
   },
   {
    "theme": "black",
    "part": "key-range-7d",
    "kind": "style",
    "prop": "color",
-   "proto": "rgb(236, 236, 232)",
+   "proto": "rgb(255, 255, 255)",
    "skin": "rgb(185, 187, 190)"
+  },
+  {
+   "theme": "black",
+   "part": "key-range-7d",
+   "kind": "style",
+   "prop": "fontSize",
+   "proto": "12px",
+   "skin": "11px"
+  },
+  {
+   "theme": "black",
+   "part": "key-range-7d",
+   "kind": "style",
+   "prop": "fontWeight",
+   "proto": "600",
+   "skin": "500"
   },
   {
    "theme": "black",
    "part": "key-range-today",
    "kind": "box",
    "prop": "w",
-   "proto": "76",
+   "proto": "80",
    "skin": "81.33"
   },
   {
    "theme": "black",
    "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "color",
-   "proto": "rgb(236, 236, 232)",
-   "skin": "rgb(185, 187, 190)"
+   "kind": "box",
+   "prop": "x",
+   "proto": "190",
+   "skin": "188"
   },
   {
    "theme": "black",
    "part": "key-range-today",
    "kind": "style",
    "prop": "color",
-   "proto": "rgb(236, 236, 232)",
+   "proto": "rgb(193, 195, 198)",
    "skin": "rgb(185, 187, 190)"
+  },
+  {
+   "theme": "black",
+   "part": "key-range-today",
+   "kind": "style",
+   "prop": "fontSize",
+   "proto": "12px",
+   "skin": "11px"
   },
   {
    "theme": "black",
@@ -287,15 +287,23 @@
    "part": "time-slider",
    "kind": "box",
    "prop": "h",
-   "proto": "69",
+   "proto": "84",
    "skin": "87.5"
   },
   {
    "theme": "black",
    "part": "time-slider",
    "kind": "box",
+   "prop": "w",
+   "proto": "344",
+   "skin": "436"
+  },
+  {
+   "theme": "black",
+   "part": "time-slider",
+   "kind": "box",
    "prop": "x",
-   "proto": "116",
+   "proto": "212",
    "skin": "114"
   },
   {
@@ -303,7 +311,7 @@
    "part": "time-slider",
    "kind": "box",
    "prop": "y",
-   "proto": "332",
+   "proto": "324",
    "skin": "320.5"
   },
   {
@@ -407,72 +415,88 @@
    "part": "key-range-30d",
    "kind": "box",
    "prop": "w",
-   "proto": "76",
+   "proto": "80",
    "skin": "81.33"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "box",
-   "prop": "x",
-   "proto": "356",
-   "skin": "350.66"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-30d",
-   "kind": "pressed",
-   "prop": "color",
-   "proto": "rgb(244, 244, 240)",
-   "skin": "rgb(95, 96, 97)"
   },
   {
    "theme": "silver",
    "part": "key-range-30d",
    "kind": "style",
    "prop": "color",
-   "proto": "rgb(244, 244, 240)",
+   "proto": "rgb(74, 75, 77)",
    "skin": "rgb(95, 96, 97)"
+  },
+  {
+   "theme": "silver",
+   "part": "key-range-30d",
+   "kind": "style",
+   "prop": "fontSize",
+   "proto": "12px",
+   "skin": "11px"
   },
   {
    "theme": "silver",
    "part": "key-range-7d",
    "kind": "box",
    "prop": "w",
-   "proto": "76",
+   "proto": "80",
    "skin": "81.33"
   },
   {
    "theme": "silver",
    "part": "key-range-7d",
+   "kind": "style",
+   "prop": "color",
+   "proto": "rgb(255, 255, 255)",
+   "skin": "rgb(242, 242, 238)"
+  },
+  {
+   "theme": "silver",
+   "part": "key-range-7d",
+   "kind": "style",
+   "prop": "fontSize",
+   "proto": "12px",
+   "skin": "11px"
+  },
+  {
+   "theme": "silver",
+   "part": "key-range-7d",
+   "kind": "style",
+   "prop": "fontWeight",
+   "proto": "600",
+   "skin": "500"
+  },
+  {
+   "theme": "silver",
+   "part": "key-range-today",
+   "kind": "box",
+   "prop": "w",
+   "proto": "80",
+   "skin": "81.33"
+  },
+  {
+   "theme": "silver",
+   "part": "key-range-today",
    "kind": "box",
    "prop": "x",
-   "proto": "272",
-   "skin": "269.33"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "box",
-   "prop": "w",
-   "proto": "76",
-   "skin": "81.33"
-  },
-  {
-   "theme": "silver",
-   "part": "key-range-today",
-   "kind": "pressed",
-   "prop": "color",
-   "proto": "rgb(244, 244, 240)",
-   "skin": "rgb(95, 96, 97)"
+   "proto": "190",
+   "skin": "188"
   },
   {
    "theme": "silver",
    "part": "key-range-today",
    "kind": "style",
    "prop": "color",
-   "proto": "rgb(244, 244, 240)",
+   "proto": "rgb(74, 75, 77)",
    "skin": "rgb(95, 96, 97)"
+  },
+  {
+   "theme": "silver",
+   "part": "key-range-today",
+   "kind": "style",
+   "prop": "fontSize",
+   "proto": "12px",
+   "skin": "11px"
   },
   {
    "theme": "silver",
@@ -583,15 +607,23 @@
    "part": "time-slider",
    "kind": "box",
    "prop": "h",
-   "proto": "69",
+   "proto": "84",
    "skin": "87.5"
   },
   {
    "theme": "silver",
    "part": "time-slider",
    "kind": "box",
+   "prop": "w",
+   "proto": "344",
+   "skin": "436"
+  },
+  {
+   "theme": "silver",
+   "part": "time-slider",
+   "kind": "box",
    "prop": "x",
-   "proto": "116",
+   "proto": "212",
    "skin": "114"
   },
   {
@@ -599,7 +631,7 @@
    "part": "time-slider",
    "kind": "box",
    "prop": "y",
-   "proto": "332",
+   "proto": "324",
    "skin": "320.5"
   },
   {

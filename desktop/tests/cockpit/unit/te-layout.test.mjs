@@ -39,8 +39,12 @@ test("both Deck range layouts match the frozen measurements for all mapped hardw
   for (const [finish, parts] of Object.entries(themes)) {
     const { surfaces } = decodeTELayout(document("deck"));
     const deck = surfaces.find(({ id }) => id === "range-keys");
-    for (const part of deck.parts.filter(({ kind, id }) =>
-      kind === "key" || kind === "knob" || id === "wordmark" || id === "lcd-main")) {
+    // the reference shows the range as one switch (the range-lever surface): three equal cells, 2 pt inside the ends of its track
+    const track = surfaces.find(({ id }) => id === "range-lever").parts.find(({ id }) => id === "range-lever").rect;
+    const cells = ["today", "7d", "30d"].map((range) => parts["key-range-" + range].box);
+    cells.forEach((cell, index) => assert.deepEqual(cell, { x: track.x + 2 + index * (track.w - 4) / 3, y: track.y, w: (track.w - 4) / 3, h: track.h }, `${finish} range cell ${index}`));
+    for (const part of deck.parts.filter(({ kind, id }) => !id.startsWith("key-range-") &&
+      (kind === "key" || kind === "knob" || id === "wordmark" || id === "lcd-main"))) {
       const id = part.id === "lcd-main" ? "screen" : part.id;
       // the reference nudges the printed wordmark with a transform: the measured box includes it, the layout holds the box before it
       const [, , , , dx = 0, dy = 0] = /^matrix\((.+)\)$/.exec(parts[id].style?.transform ?? "")?.[1].split(",").map(Number) ?? [];

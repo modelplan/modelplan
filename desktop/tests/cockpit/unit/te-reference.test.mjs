@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { TABLE_FILE } from '../../../shared/te/params/generate.mjs';
 import { REFERENCE_FILE, assertApproved, readReference, recordTable, recordedHashProblems, resolvePrototype, valuesDigest } from '../fidelity/reference.mjs';
 import { classify, differences, fidelityVerdict, loadPlanned, validatePlanned } from '../fidelity/classify.mjs';
-import { assertFullSize, locate } from '../fidelity/harness.mjs';
+import { PARTS, assertFullSize, dragArea, locate } from '../fidelity/harness.mjs';
+import { MEASURE } from '../fidelity/tokens-lib.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const table = () => JSON.parse(readFileSync(TABLE_FILE, 'utf8'));
@@ -88,7 +89,7 @@ test('#2640: the parameter table is read from v5 in the look the page opens with
   assert.equal(t.constants['time-slider.return-ms'].proto, 60000);
   assert.ok(!('knob.centre-press-radius-px' in t.constants), 'the whole knob returns to the current effort: there is no radius');
   const KIND = { 'key-sub': 'dark', 'key-page': 'light', 'key-model': 'model' };
-  for (const [theme, parts] of Object.entries(t.themes)) for (const [id, part] of Object.entries(parts).filter(([id]) => id.startsWith('key-'))) {
+  for (const [theme, parts] of Object.entries(t.themes)) for (const [id, part] of Object.entries(parts).filter(([id]) => id.startsWith('key-') && !id.startsWith('key-range-'))) {
     const [down, up] = t.tok26.press[KIND[id.split('-').slice(0, 2).join('-')] ?? 'grey'];
     assert.deepEqual([part.pressed.transitionMs, part.style.transitionMs], [String(down), String(up)], theme + ' ' + id);
   }
@@ -136,6 +137,47 @@ test('#2640: a part outside the viewport fails the comparison instead of passing
   await assert.rejects(locate(side({ x: 980, y: 100, w: 76, h: 40 }), 'key-sub-2'), /key-sub-2 is outside the viewport/);
   await assert.rejects(locate(side({ x: 100, y: 920, w: 76, h: 40 }), 'key-sub-2'), /outside the viewport/);
   assert.equal((await locate(side({ x: 900, y: 100, w: 76, h: 40 }), 'key-sub-2')).found, true);
+});
+
+test('#2640: the range switch is recorded as it is printed, and agrees with the ink of the native Deck', () => {
+  const t = table(), print = t.deckPrint;
+  for (const theme of ['silver', 'black']) for (const [index, range] of ['today', '7d', '30d'].entries()) {
+    const { box, style, pressed } = t.themes[theme]['key-range-' + range], on = range === '7d', name = theme + ' ' + range;
+    assert.deepEqual(box, { x: print.rangeFirst + index * print.rangePitch - 40, y: 20, w: print.rangePitch, h: 24 }, name);
+    assert.deepEqual([style.color, style.fontSize, style.fontWeight], ['rgb(' + (on ? print.white : print[theme].range).join(', ') + ')', print.rangeSize + 'px', on ? '600' : '500'], name);
+    assert.ok(!pressed && !('transitionMs' in style), name + ': the switch slides, it is not pressed like a key');
+  }
+});
+
+test('#2640: a part mapped to an element the page does not show fails the measuring step', () => {
+  const saved = { document: globalThis.document, getComputedStyle: globalThis.getComputedStyle };
+  const measure = (visibility, width = 76) => {
+    const el = { visibility, getBoundingClientRect: () => ({ x: 188, y: 20, width, height: 24 }) };
+    const root = { getBoundingClientRect: () => ({ x: 0, y: 0 }), querySelectorAll: () => [el] };
+    globalThis.document = { querySelector: () => root, getAnimations: () => [] };
+    globalThis.getComputedStyle = node => ({ visibility: node.visibility, transitionDuration: '0s', transitionTimingFunction: 'ease', color: 'rgb(244, 244, 240)' });
+    return MEASURE({ root: '#deck', spec: { sel: '.k7', nth: 0 }, id: 'key-range-today', props: ['color'], kind: 'proto', key: false });
+  };
+  try {
+    assert.deepEqual(measure('visible'), { box: { x: 188, y: 20, w: 76, h: 24 }, style: { color: 'rgb(244, 244, 240)' } });
+    assert.throws(() => measure('hidden'), /key-range-today is mapped to an element that is not shown \(visibility: hidden\)/);
+    assert.throws(() => measure('visible', 0), /not shown \(no box\)/);
+  } finally { Object.assign(globalThis, saved); }
+});
+
+test('#2640: the box of the time strip is the page\'s own drag area, and a mapped region the page does not confirm fails', async () => {
+  const { region: [x, y, w, h] } = PARTS.parts.find(part => part.id === 'time-slider').proto;
+  for (const theme of ['silver', 'black']) assert.deepEqual(table().themes[theme]['time-slider'].box, { x, y, w, h });
+  // a page whose drag area is [left, right) x [top, bottom), with the Deck at 100, 50
+  const side = ([left, top, right, bottom]) => {
+    let at;
+    const inside = () => at[0] >= 100 + left && at[0] < 100 + right && at[1] >= 50 + top && at[1] < 50 + bottom;
+    return { kind: 'proto', root: '#deck', page: { viewportSize: () => ({ width: 1680, height: 1000 }), mouse: { move: async (px, py) => { at = [px, py]; } },
+      evaluate: async (fn, arg) => Array.isArray(arg) ? inside() : { found: true, root: { x: 100, y: 50, w: 580, h: 528 } } } };
+  };
+  assert.deepEqual(await dragArea(side([x, y, x + w, y + h]), 'time-slider'), { x, y, w, h });
+  await assert.rejects(dragArea(side([x + 4, y, x + w, y + h]), 'time-slider'), /the page offers the drag of time-slider at 216,/);
+  await assert.rejects(dragArea(side([0, 0, 10, 10]), 'time-slider'), /offers no drag in the middle/);
 });
 
 test('#2640: the reference is measured at full size only', async () => {
