@@ -44,8 +44,8 @@ function pr(removals = [], over = {}) {
       nodes: [{ __typename: "StatusContext", context: "modelplan-gates", state: "SUCCESS" }] } } } }] },
     timelineItems: { nodes: removals.map((r) => r.event) }, releases: { nodes: [], pageInfo: { hasPreviousPage: false } }, ...rest };
 }
-// queue: the PR numbers in the merge queue; files: the changed paths by PR.
-function github(prs, removals, { queue = [], files = {}, unreadable = () => false, onSubmit = () => {} } = {}) {
+// queue: the PR numbers in the merge queue; files: the changed paths by PR; earlier: the page of removal events before the PR's.
+function github(prs, removals, { queue = [], files = {}, earlier = [], unreadable = () => false, onSubmit = () => {} } = {}) {
   const writes = [];
   const read = (path) => { if (unreadable(path)) throw new Error("HTTP 502 fixture"); };
   const find = (number) => prs.find((p) => p.number === number) ?? null;
@@ -75,6 +75,8 @@ function github(prs, removals, { queue = [], files = {}, unreadable = () => fals
       if (query.includes("mergeQueue(")) { read("queue"); return { repository: { mergeQueue: { entries: { nodes: queue.map((n) => ({ pullRequest: { number: n } })) } } } }; }
       if (query.includes("disablePullRequestAutoMerge")) { writes.push("disarm"); return {}; }
       if (/query Open(Scope|Priorities)/.test(query)) return { repository: { pullRequests: { nodes: prs, pageInfo: { hasNextPage: false } } } };
+      if (query.includes("before: $before")) return { repository: { pullRequest: { headRefOid: find(number).headRefOid,
+        timelineItems: { nodes: earlier, pageInfo: { hasPreviousPage: false } } } } };
       return { repository: { pullRequest: find(number) } };
     },
     async put(path, body) { writes.push([path, body.sha]); onSubmit(path); return { status: "enqueued" }; },
@@ -128,6 +130,22 @@ test("a missing Mac plus one real failure is held", async (t) => {
   const { submitted, lines } = await sweep(t, REMOVED + HOUR, github([pr(both)], both));
   assert.deepEqual(submitted, []);
   assert.match(lines, HELD);
+});
+
+test("a real failure on an earlier page of removals still holds the head", async (t) => {
+  const miss = removal(2);
+  const subject = pr([miss]);
+  subject.timelineItems.pageInfo = { hasPreviousPage: true, startCursor: "page-2" };
+  // A day later, so that the limit of submissions does not hold the head by itself.
+  const at = REMOVED + 25 * HOUR;
+  for (const [conclusion, expected] of [["failure", []], ["success", SUBMIT]]) {
+    // With success the earlier group lost its Mac too: nothing but the real failure holds the head.
+    const jobs = conclusion === "failure" ? [ran(101, "cockpit-pins", conclusion)] : [missingMac(101)];
+    const old = removal(1, { at: REMOVED - HOUR, jobs });
+    const { submitted, lines } = await sweep(t, at, github([subject], [old, miss], { earlier: [old.event] }));
+    assert.deepEqual(submitted, expected, lines);
+    if (!expected.length) assert.match(lines, HELD);
+  }
 });
 
 test("evidence that cannot be read is held", async (t) => {
