@@ -462,8 +462,8 @@ function minimalReview(files) {
 export const connectorReviewScope = (scope, files) =>
   scope === "off" || scope === "minimal" && reviewNeeds({ scope, minimal: minimalReview(files) }) === "connector";
 
-const CI_FILE = /^\.github\/(workflows|actions)\/|^scripts\/(merge-gates|pr-review|mac-compile)\//;
-const CI_TRUST_LINE = /\bpermissions\s*:|^\s*[a-z][a-z-]*\s*:\s*['"]?(read|write|none)['"]?\s*(#.*)?$|\benvironments?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on\s*:[^\n]*\bgroup\b|^\s*group\s*:|trusted-mac/i;
+export const CI_FILE = /^\.github\/(workflows|actions)\/|^scripts\/(merge-gates|pr-review|mac-compile)\//;
+const CI_TRUST_LINE = /\bpermissions['"]?\s*:|^\s*['"]?[a-z][a-z-]*['"]?\s*:\s*['"]?(read|write|none)['"]?\s*(#.*)?$|\benvironments?['"]?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on['"]?\s*:[^\n]*\bgroup\b|^\s*['"]?group['"]?\s*:|trusted-mac/i;
 // #2802: the heads Claude reviews, the one answer for the request script, the prepare and post jobs and the gate: a head the
 // connector decides alone (D901, LOCAL_REVIEW_SCOPE off), not sensitive, from the trusted account in this repository into main,
 // without an explicit review label or REVIEW-TIER comment. The provider variable is no part of it, so switching back keeps a given review.

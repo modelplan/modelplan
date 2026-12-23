@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { CLAUDE_LANE, claudeHeadline, claudeReviews, verdicts } from "../merge-gates/rules.mjs";
+import { CLAUDE_LANE, claudeHeadline, claudeReviews, prRunScope, verdicts } from "../merge-gates/rules.mjs";
 import { ACTIONS_BOT, outsidePr, prRoute } from "./sol.mjs";
 import { CLAUDE_CODES, CLAUDE_EFFORT } from "./providers.mjs";
 
@@ -23,9 +23,9 @@ export function claudeRunProblem(run, { repo, pr }) {
   if (run.event !== "pull_request") return "RUN_EVENT";
   if (run.status !== "completed" || run.conclusion !== "success") return "RUN_CONCLUSION";
   if (run.repository?.full_name !== repo || run.head_repository?.full_name !== repo) return "RUN_FORK";
-  if (!(run.pull_requests ?? []).some((p) => p.number === pr.number)) return "RUN_PR";
   if (run.head_branch !== pr.head?.ref) return "RUN_BRANCH";
   if (run.head_sha !== pr.head?.sha) return "RUN_HEAD";
+  if (!prRunScope(pr)(run)) return "RUN_PR";   // a run that lists no pull request belongs to the one on its branch
   return null;
 }
 // The pull request itself; head: the commit the event (or the review) was for, "" for a dispatch.
@@ -53,12 +53,24 @@ export function decideClaude({ pr, files, items, run, repo, localScope, triggerS
   return { review: true, head: pr.head.sha, tier, cls, since: null, replace: null, earlier: [], record: null, providers: ["claude"], gpt: false, gptFirst: false };
 }
 
-// ---- The sweep (codex-request.mjs) ----
+// ---- Attempts: the sweep (codex-request.mjs) and the check before each model call (sol-prepare.mjs) ----
 export const CLAUDE_ATTEMPTS = 3;
 export const CLAUDE_START_MS = 5 * 60000;   // the ci completion itself starts the first attempt
 export const claudeRunTitle = (n, head) => `claude review #${n} @ ${head}`;   // = run-name in pr-review-sol.yml
-// Whether the sweep starts the review of a green head again. runs: pr-review-sol.yml's runs that can be attempts, or null when
-// they could not all be read. The ci completion always counts as one attempt, also when its run is no longer listed.
+// The reviewer runs that can be attempts at a head: all since its first ci run, whichever event started them. Null when they
+// could not all be read: then nothing is started.
+export async function claudeRuns(gh, ciRuns) {
+  const since = new Date(ciRuns.map((r) => r.created_at).sort()[0]).toISOString();
+  const lists = await Promise.all(["workflow_dispatch", "workflow_run"].map((event) => gh.pages(`/actions/workflows/pr-review-sol.yml/runs?event=${event}&created=${encodeURIComponent(`>=${since}`)}`, "workflow_runs", 1000)));
+  return lists.every((l) => l.complete) ? lists.flatMap((l) => l.items) : null;
+}
+// The attempts used at a head, the one count for the sweep and for a run that asks before its model call. own: { id, attempt } of
+// that run. It counts itself; of a later run that still waits for it (the workflow runs one per head at a time) only the reruns.
+export function claudeAttempts(runs, n, head, own = null) {
+  const others = runs.filter((r) => r.display_title === claudeRunTitle(n, head) && !(own && r.id === own.id));
+  return others.reduce((sum, r) => sum + (r.run_attempt ?? 1) - (own && r.status !== "completed" && r.id > own.id ? 1 : 0), own?.attempt ?? 0);
+}
+// Whether the sweep starts the review of a green head again. runs: claudeRuns().
 export function claudeNext({ pr, repo, items, ciSucceededAt, runs, now }) {
   const none = (reason) => ({ action: "none", reason });
   const head = pr.head.sha, why = claudePrProblem(pr, { repo });
@@ -66,10 +78,8 @@ export function claudeNext({ pr, repo, items, ciSucceededAt, runs, now }) {
   if (claudeReviewed(items, head)) return none("this head has its review");
   if (!(now - Date.parse(ciSucceededAt) >= CLAUDE_START_MS)) return none("the ci completion starts the first attempt");
   if (!runs) return none("the reviewer runs could not all be read");
-  const mine = runs.filter((r) => r.display_title === claudeRunTitle(pr.number, head));
-  if (mine.some((r) => r.status !== "completed")) return none("an attempt is active");
-  const attempts = (event) => mine.filter((r) => r.event === event).reduce((n, r) => n + (r.run_attempt ?? 1), 0);
-  const used = Math.max(1, attempts("workflow_run")) + attempts("workflow_dispatch");
+  if (runs.some((r) => r.display_title === claudeRunTitle(pr.number, head) && r.status !== "completed")) return none("an attempt is active");
+  const used = claudeAttempts(runs, pr.number, head);
   return used >= CLAUDE_ATTEMPTS ? none(`${CLAUDE_ATTEMPTS} attempts used at this head`) : { action: "start", attempt: used + 1 };
 }
 

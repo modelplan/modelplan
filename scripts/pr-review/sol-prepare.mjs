@@ -15,7 +15,7 @@ import { client } from "../merge-gates/github.mjs";
 import { readDataSyncEvidence } from "../merge-gates/codex.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, prRunScope, feed, parseGlmTiers, parseLocalScope } from "../merge-gates/rules.mjs";
 import { coordinatorRulings } from "./rulings.mjs";
-import { decideClaude, modeOmitReason, parseTree, referencedFiles, referencedSection, writeBundle } from "./claude.mjs";
+import { CLAUDE_ATTEMPTS, claudeAttempts, claudeRuns, decideClaude, modeOmitReason, parseTree, referencedFiles, referencedSection, writeBundle } from "./claude.mjs";
 import { OVERSIZE_EVENT, buildSolPrompt, decideSol, diffOmitReason, omitGeneratedDiffs, prDelta } from "./sol.mjs";
 
 const env = process.env;
@@ -57,10 +57,11 @@ const admittedDataSync = connectorReviewScope(localScope, files) && dispatched &
 
 // Both readiness checks are read fresh for the exact head, whichever event started the run.
 const checks = { ci: false, compile: false };
-let compile, ciRun;
+let compile, ciRun, ciRuns;
 if (/^[0-9a-f]{40}$/.test(head)) {
   const runs = (await gh.get(`/actions/workflows/ci.yml/runs?head_sha=${head}&event=${admittedDataSync ? "workflow_dispatch" : "pull_request"}&per_page=20`)).workflow_runs ?? [];
-  const last = (admittedDataSync || claude ? runs.filter(prRunScope(pr)) : runs).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
+  ciRuns = admittedDataSync || claude ? runs.filter(prRunScope(pr)) : runs;
+  const last = ciRuns.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
   ciRun = last;
   checks.ci = !!last && last.status === "completed" && last.conclusion === "success";
   compile = await compileResult(gh, repo, head, n, { activeRuns: () => activeCompileRuns(gh) });
@@ -69,6 +70,11 @@ if (/^[0-9a-f]{40}$/.test(head)) {
 if (claude && env.EVENT === "workflow_run") ciRun = await gh.get(`/actions/runs/${Number(env.RUN_ID)}`);
 let d = claude ? decideClaude({ pr, files, items, run: ciRun, repo, localScope, triggerSha: env.TRIGGER_SHA }) : decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex, localScope, dispatched, comments, fallbackHead, admittedDataSync });
 if (!d.review) stop(n, d.why);
+if (claude) {
+  const attempts = await claudeRuns(gh, ciRuns);
+  if (!attempts) claudeFail("PREPARE_FAILED");
+  if (claudeAttempts(attempts, n, head, { id: Number(env.GITHUB_RUN_ID), attempt: Number(env.GITHUB_RUN_ATTEMPT) }) > CLAUDE_ATTEMPTS) stop(n, "ATTEMPTS_USED");
+}
 
 const dir = join(env.RUNNER_TEMP, "pr-review-sol");
 rmSync(dir, { recursive: true, force: true });

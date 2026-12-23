@@ -100,6 +100,17 @@ on:
         description: Exact SHA for one more Claude attempt (the sweep of codex-review.yml); starts only the Claude jobs
         type: string
 permissions: {}
+# One Claude attempt per head at a time, from prepare to post: a second ci completion waits and then finds the review or counts
+# the attempt. Any other run has a group of its own.
+concurrency:
+  group: >-
+    pr-review-sol-${{ vars.AUTO_REVIEW_PROVIDER == 'claude'
+    && (inputs.claude_head && format('claude-{0}-{1}', inputs.pr, inputs.claude_head)
+    || github.event.workflow_run.name == 'ci' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.pull_requests[0].number
+    && format('claude-{0}-{1}', github.event.workflow_run.pull_requests[0].number, github.event.workflow_run.head_sha))
+    || github.run_id }}
+  queue: max
+  cancel-in-progress: false
 jobs:
   resolve:
     if: >-
@@ -282,6 +293,7 @@ jobs:
       base: ${{ steps.prep.outputs.base }}
       bundle: ${{ steps.prep.outputs.bundle }}
       code: ${{ steps.prep.outputs.code }}
+      attempt: ${{ github.run_attempt }}
     steps:
       - name: Check out main (trusted scripts only)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -316,7 +328,8 @@ jobs:
 
   claude-review:
     needs: claude-prepare
-    if: needs.claude-prepare.outputs.review == 'true'
+    # A rerun of this job alone would skip the attempt count of claude-prepare, so it asks nothing.
+    if: needs.claude-prepare.outputs.review == 'true' && needs.claude-prepare.outputs.attempt == github.run_attempt
     runs-on: ubuntu-24.04
     environment: pr-review
     timeout-minutes: 30

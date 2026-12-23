@@ -566,8 +566,19 @@ const CLAUDE_PERMISSIONS = Object.freeze({
   "claude-post": "contents: read|pull-requests: read|issues: write",
 });
 const CLAUDE_INSTALL = ["set -euo pipefail", 'cd "$RUNNER_TEMP/claude/bundle"', 'cat claude-call.mjs providers.mjs meta.json request.md | sha256sum | grep -qx "$BUNDLE  -"', "node claude-call.mjs install"].join("\n");
+const CLAUDE_CONCURRENCY = `concurrency:
+  group: >-
+    pr-review-sol-\${{ vars.AUTO_REVIEW_PROVIDER == 'claude'
+    && (inputs.claude_head && format('claude-{0}-{1}', inputs.pr, inputs.claude_head)
+    || github.event.workflow_run.name == 'ci' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.pull_requests[0].number
+    && format('claude-{0}-{1}', github.event.workflow_run.pull_requests[0].number, github.event.workflow_run.head_sha))
+    || github.run_id }}
+  queue: max
+  cancel-in-progress: false
+`;
 export function claudeJobProblems(text) {
   const problems = [];
+  if (topLevelBlock(text, "concurrency")?.trimEnd() !== CLAUDE_CONCURRENCY.trimEnd()) problems.push("pr-review-sol.yml runs one Claude attempt per head at a time, from prepare to post, and cancels none");
   const all = jobBlocks(text);
   for (const m of text.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)) if (!/@[0-9a-f]{40}$/.test(m[1])) problems.push("pr-review-sol.yml pins every action by commit SHA");
   for (const name of CLAUDE_JOBS) {
@@ -589,7 +600,7 @@ export function claudeJobProblems(text) {
     if (uploads.join("\n") !== (want ?? "")) bad("uploads anything but its one artifact");
     const conjuncts = topConjuncts(jobIfText(lines)) ?? [];
     if (name === "claude-prepare" && !(requiresMainGate(jobIfText(lines)) && conjuncts.includes("vars.AUTO_REVIEW_PROVIDER == 'claude'"))) bad("runs only on main while the provider is claude");
-    if (name === "claude-review" && !conjuncts.includes("needs.claude-prepare.outputs.review == 'true'")) bad("runs only for a prepared packet");
+    if (name === "claude-review" && !["needs.claude-prepare.outputs.review == 'true'", "needs.claude-prepare.outputs.attempt == github.run_attempt"].every((c) => conjuncts.includes(c))) bad("runs only for a packet prepared in the same run attempt");
     if (/cancel-in-progress: (?!false$)/m.test(body)) bad("never cancels a running review");
     if (name === "claude-prepare") {
       if (/\bsecrets\b/i.test(body) || /^ {4}environment:/m.test(body)) bad("names a secret or an environment");
