@@ -16,8 +16,8 @@ import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, 
 
 export function paintExpand(c: TE) {
   const expand = c.get('te-expand');
-  // The compact key uses a leading window mark and the short destination name when the Deck already exists.
-  writeKey(expand, icon(c.offersDeck ? 7 : 8) + c.text(c.offersDeck ? 'toDeck' : 'expand'));
+  // D935: the key is named for the panel it opens; only its mark and spoken action say that the Deck already exists.
+  writeKey(expand, icon(c.offersDeck ? 7 : 8) + c.text('expand'));
   expand.setAttribute('aria-label', c.text(c.offersDeck ? 'toDeckLabel' : 'expandLabel'));
 }
 
@@ -239,7 +239,7 @@ function conclusionLine(c: TE, event: QuotaEvent, selected: QuotaRow | undefined
   const strip = (text: string) => basis ? text.replace(basis, '').trimEnd() : text;
   const mark = kind === 'forecast' ? '<i class="te-badge te-warning" aria-hidden="true">!</i>' :
     `<i class="te-tape-event-mark" data-mark="${tapeEventMark(kind)}" aria-hidden="true"></i>`;
-  const name = selected ? '' : `<button type="button" class="te-glance-event-name" data-act="glance-open" data-member="${html(event.row.id)}" title="${html(memberName(c, event.row))}"><b>${html(memberName(c, event.row))}</b>${chevron}</button> `;
+  const name = selected ? '' : `<button type="button" class="te-glance-event-name" data-act="glance-open" data-member="${html(event.row.id)}" title="${html(memberName(c, event.row))}">${nameHTML(memberName(c, event.row), 'b')}${chevron}</button> `;
   return `${mark}${name}<span data-estimate="${isTapeEstimate(event)}" data-compact="${html(strip(say('')))}" title="${html(whole)}">${html(strip(whole))}</span>${
     basis ? ` <small data-role="glance-basis">${html(basis)}</small>` : ''}`;
 }

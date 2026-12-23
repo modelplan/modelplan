@@ -30,7 +30,7 @@ export type HostMessage = Header & (
   {readonly type:'ignition'; readonly on:boolean} |
   {readonly type:'select'; readonly model:string|null} |
   {readonly type:'fieldClosed'} |
-  /** Spec 1.3 / D695 (TE Glance form): the Deck is open elsewhere, so the top key reads 到面板 instead of 展开. No receipt. */
+  /** Spec 1.3 / D935 (TE Glance form): the Deck is open elsewhere, so the top key swaps its mark. No receipt. */
   {readonly type:'glance'; readonly offersDeck:boolean} |
   /** #1756 (TE Deck): open the consent disclosure of this detected tool (Glance's "Allow in the Deck" handed it over). No receipt. */
   {readonly type:'consentReview'; readonly tool:string} |

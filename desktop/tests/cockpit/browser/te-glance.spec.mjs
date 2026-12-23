@@ -7,8 +7,8 @@ const now = new Date('2026-11-04T12:00:00Z');
 const unreadID = 'a'.repeat(32);
 
 // The top key as the prototype draws it: mark first, then the word, nothing after it, margin on both sides.
-function keyParts(key) {
-  return key.evaluate(node => {
+function keyParts(key, pad = 9) {
+  return key.evaluate((node, pad) => {
     const svgs = [...node.querySelectorAll('svg')], last = node.lastChild, box = node.getBoundingClientRect();
     const range = document.createRange(); range.selectNodeContents(node);
     const rects = [...range.getClientRects()].filter(rect => rect.width > 0);
@@ -18,9 +18,9 @@ function keyParts(key) {
       type: `${style.fontSize} ${style.fontWeight} ${style.columnGap}`, lamp: getComputedStyle(node, '::after').content,
       first: node.firstChild.nodeName.toLowerCase(), last: last.nodeType === 3 ? 'text' : last.nodeName.toLowerCase(), marks: svgs.length,
       filled: [...svgs[0].querySelectorAll('rect[fill=currentColor]')].map(rect => ['x', 'y', 'width', 'height'].map(name => +rect.getAttribute(name))),
-      fits: style.paddingLeft === '9px' && style.paddingRight === '9px' && left >= 9 && right >= 9 && Math.abs(left - right) <= 2 && new Set(rects.map(rect => Math.round(rect.top))).size <= 2 && node.scrollWidth <= node.clientWidth,
+      fits: style.paddingLeft === pad + 'px' && style.paddingRight === pad + 'px' && left >= pad && right >= pad && Math.abs(left - right) <= 2 && new Set(rects.map(rect => Math.round(rect.top))).size <= 2 && node.scrollWidth <= node.clientWidth,
     };
-  });
+  }, pad);
 }
 
 function readings() {
@@ -241,18 +241,18 @@ for (const theme of ['day', 'night']) {
   });
 }
 
-// D695's test title is retained for the decision-test gate; #2232 changes its wording expectation.
-test('D695: 展开 keeps its word but swaps its mark when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
+// D935 replaces D695 (#2624): the key is named for the panel it opens, wherever the Deck is.
+test('D935: the key reads Full panel and swaps its mark when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
   const { receive } = await open(page);
   const expand = page.locator('[data-role=te-expand]');
-  await expect(expand).toHaveText('Expand');
+  await expect(expand).toHaveText('Full panel');
   // Prototype key: the mark first (a window with a small filled window inside), then the word, no trailing arrow.
-  expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
-  await expect(expand).toHaveAccessibleName('Expand to the Full Panel (⌘↩)');
+  expect(await keyParts(expand, 4)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
+  await expect(expand).toHaveAccessibleName('Open the Full Panel (⌘↩)');
   expect(await receive('glance', { offersDeck: true })).toBe(true);
-  await expect(expand).toHaveText('To Deck');
-  await expect(expand).toHaveAccessibleName('To Deck — bring the Full Panel forward (⌘↩)');
-  expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
+  await expect(expand).toHaveText('Full panel');
+  await expect(expand).toHaveAccessibleName('Bring the Full Panel forward (⌘↩)');
+  expect(await keyParts(expand, 4)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
   expect(await receive('glance', { offersDeck: 'yes' })).toBe(false);
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-to-deck-1x.png'), scale: 'css' });
   await expand.click();
@@ -274,7 +274,7 @@ test('D695: Esc closes a layer first and only then asks to close Glance; ⌘W cl
   expect(await actions(page)).toEqual(['glanceEscape', 'glanceDismiss']);
 });
 
-test('D695: Chinese Glance fits 展开 and 5时 without cutting (silver and black)', async ({ page }, testInfo) => {
+test('D935: Chinese Glance fits 完整面板 and 5时 without cutting (silver and black)', async ({ page }, testInfo) => {
   for (const theme of ['day', 'night']) {
     await page.setViewportSize({ width: 368, height: 424 });
     await page.clock.setFixedTime(now);
@@ -290,12 +290,12 @@ test('D695: Chinese Glance fits 展开 and 5时 without cutting (silver and blac
     expect(await receive('display', { data: readings() })).toBe(true);
     expect(await receive('glance', { offersDeck: true })).toBe(true);
     const expand = page.locator('[data-role=te-expand]');
-    await expect(expand).toHaveText('到面板');
-    await expect(expand).toHaveAccessibleName('到面板，切换到完整面板（⌘↩）');
-    expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
+    await expect(expand).toHaveText('完整面板');
+    await expect(expand).toHaveAccessibleName('切换到完整面板（⌘↩）');
+    expect(await keyParts(expand, 4)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
     await receive('glance', { offersDeck: false });
-    await expect(expand).toHaveText('展开');
-    expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
+    await expect(expand).toHaveText('完整面板');
+    expect(await keyParts(expand, 4)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-zh-expand-1x.png`), scale: 'css' });
     await receive('glance', { offersDeck: true });
     // One line, not cut: the key's text sits on a single line box.
@@ -595,7 +595,7 @@ test('D887: TE Glance strip keeps seven days when the Deck changes range', async
   await expect(tape).toHaveAttribute('data-read-only', '');
 });
 
-test('P2-51 the Glance hatches a peak with the Deck strip dark pattern at its own 5 pt height', async ({ page }) => {
+test('P2-51 the Glance hatches a peak with the Deck strip dark pattern at its own 7 pt height', async ({ page }) => {
   const data = readings();
   data.details.peaks = [{ rowId: data.projection.rows[0].id, status: 'tentative', startsAt: '2026-11-05T12:00:00Z', endsAt: '2026-11-05T18:00:00Z' }];
   const drawn = async form => {
@@ -608,7 +608,7 @@ test('P2-51 the Glance hatches a peak with the Deck strip dark pattern at its ow
   };
   const strip = await drawn('deck'), glance = await drawn('glance');
   expect(strip.strip).toBe(true);
-  expect(glance).toEqual({ pattern: strip.pattern, opacity: '1', height: '5px', strip: false });
+  expect(glance).toEqual({ pattern: strip.pattern, opacity: '1', height: '7px', strip: false });
 });
 
 test('D831: the Glance keeps an acknowledged update as a read row with the lamp off', async ({ page }) => {
