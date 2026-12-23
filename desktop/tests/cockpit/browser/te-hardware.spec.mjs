@@ -6,7 +6,7 @@ import { expect, test } from '../../../cockpit/node_modules/@playwright/test/ind
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
-import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
+import { withEffortComparisons, withFiveEffortSessions, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
 test.use({ timezoneId: 'UTC' });
@@ -24,15 +24,8 @@ const fixture = name => {
   const { scene, mut } = FIXTURES[name === 'knob' ? 'normal' : name].skin;
   const made = scenes[scene]();
   const data = mut ? mut(made.data) : made.data;
-  if (name === 'knob') {
-    // Use the five-effort model at H in All and in both subscriptions used by the drag tests.
-    const [model] = data.details.publication.models;
-    data.details.recentSessions = ['codex', 'claude'].map((source, index) => ({
-      subscriptionRef: data.projection.rows.find(row => row.id === source).accounts[0].subscriptionRef,
-      sessionRef: '00000000000000a' + index, source, model: model.id, effort: 'high', projectLabel: null,
-      lastObservedAt: '2026-11-04T11:55:00Z', totalTokens: 1000,
-    }));
-  }
+  // The drag tests need the five-effort model at H in All and in both subscriptions they switch between.
+  if (name === 'knob') withFiveEffortSessions(data);
   return { data: data.details?.publication ? withEffortComparisons(data) : data, load: made.load ?? {} };
 };
 
@@ -138,11 +131,13 @@ async function trace(page) {
     const element = ([role, index = 0]) => root.querySelectorAll('[data-role=' + role + ']')[index];
     const text = selector => root.querySelector(selector).innerText.replace(/\s+/g, ' ').trim();
     const lit = {}, off = [];
-    let current = null, preview = null, range;
+    let current = null, preview = null, resting = null, range;
     if (frame) {
       for (const { partId, state, breathing } of frame.lamps) lit[partId.replace(/-lamp$/, '')] = state + (breathing ? ' breathing' : '');
       for (const { partId } of frame.disabled) if (parts[partId]) off.push(partId);
       current = frame.currentTier ?? null; preview = frame.previewTier ?? null; range = frame.sliderPosition;
+      // NativeDeckMount rests the knob on the same tiers in this order.
+      if (!frame.disabled.some(({ partId }) => partId === 'knob')) resting = preview ?? current ?? frame.recommendedTier ?? frame.fallbackTier ?? null;
     } else {
       // The colours the body really paints, so a wrong rule in the frame cannot hide behind the same attribute.
       const orange = 'rgb(223, 96, 76)', white = ['rgb(240, 240, 236)', 'rgb(246, 246, 242)'];
@@ -160,13 +155,15 @@ async function trace(page) {
       const shown = root.querySelector('[data-role=te-detent].current')?.textContent ?? null;
       if (!element(parts.knob).disabled) {
         current = root.querySelector('[data-role=te-detent].observed')?.textContent ?? null;
-        preview = shown === current ? null : shown;
+        // The index also rests on a recommended or fallback tier when no current effort is known. The body marks a preview itself.
+        preview = root.querySelector('[data-role=te-detent-key][data-preview=true]') ? shown : null;
+        resting = shown;
       }
       range = ['key-range-today', 'key-range-7d', 'key-range-30d'].findIndex(id => element(parts[id]).getAttribute('aria-pressed') === 'true');
     }
     if (![null, ...tiers].includes(current)) throw Error('unknown tier ' + current);
     const handle = root.querySelector('[data-role=tape-handle]');
-    return { lit, off: off.sort(), current, preview, range, top: text('.te-top'), lower: text('.te-lower'), dot: root.querySelector('[data-role=te-dot]').textContent,
+    return { lit, off: off.sort(), current, preview, resting, range, top: text('.te-top'), lower: text('.te-lower'), dot: root.querySelector('[data-role=te-dot]').textContent,
       tape: handle && !handle.hidden ? handle.style.left : null,
       // The haptic is the native knob's own in native mode.
       asked: window.sent.filter(message => message.type === 'action' && message.action !== 'deckDetent').map(({ action, key }) => key === undefined ? action : action + ':' + key) };

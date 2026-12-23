@@ -65,3 +65,13 @@ export function withEffortComparisons(data, sessions = data.details.recentSessio
     fallbackLadders: [...models.values()].filter(model => model.efforts.length).map(fallbackLadder) };
   return data;
 }
+
+/** Every knob journey starts from the published five-effort model, seen at H in All and in the first two subscriptions. */
+export function withFiveEffortSessions(data) {
+  const [model] = data.details.publication.models;
+  data.details.recentSessions = data.projection.rows.slice(0, 2).map((row, index) => ({
+    subscriptionRef: row.accounts[0].subscriptionRef, sessionRef: '00000000000000a' + index, source: row.id,
+    model: model.id, effort: 'high', projectLabel: null, lastObservedAt: '2026-11-04T11:55:00Z', totalTokens: 1000,
+  }));
+  return data;
+}

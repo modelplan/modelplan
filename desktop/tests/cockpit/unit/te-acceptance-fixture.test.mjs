@@ -5,6 +5,8 @@ import test from 'node:test';
 import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { SCENARIOS } from '../fidelity/scenarios.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
+import { mutators, scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 const account = (fixture, index = 0) => acceptanceFixture(fixture).data.projection.rows[index].accounts[0];
 const tokens = rows => rows.reduce((sum, row) => sum + row.pricedTokens + row.unpricedTokens, 0);
@@ -120,5 +122,17 @@ test('L-02 exercises continuous time between actual events in the seven-day rang
     for (const window of row.accounts[0].windows) {
       assert.ok(Math.abs(Date.parse(window.resetsAt) - preview) > snapRadius);
     }
+  }
+});
+
+test('the #2487 edge scenarios keep their own readings beside the shared scenarios', () => {
+  const readings = data => data.projection.rows.map(row => row.accounts[0].windows.map(window => window.remainingPercent));
+  assert.deepEqual(readings(scenes['edge-base']().data), [[79, 79, 0], [60, 60], [41, 41], [0]]);
+  const { history } = mutators.rich(scenes['edge-base']().data);
+  assert.deepEqual(history.usage.today.sessions.map(session => session.tokens.total), [8000, 6000, 4000, 2000]);
+  assert.equal(history.cost.hourly.length, 5);
+  for (const scenario of ['where-eight', 'where-notices', 'where-other-sessions', 'usage-unpublished', 'alerts-unread',
+    'alerts-acknowledged', 'deck', 'deck-waiting', 'models-nine', 'models-unlisted']) {
+    assert.ok(teEdgeFixture(scenario).history.usage.today, scenario);
   }
 });

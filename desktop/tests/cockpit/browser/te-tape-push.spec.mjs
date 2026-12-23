@@ -3,13 +3,27 @@
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
+import { acceptanceFixture } from '../acceptance-fixture.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
-import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+import { withEffortComparisons, withFiveEffortSessions } from '../te-comparison-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
 const now = new Date('2026-11-04T12:00:00Z');
 const pictures = process.env.TE_TAPE_PICTURES;
+
+/** Codex's weekly reset is the next event, at 13:00. */
+const codexWeekAtOne = data => {
+  data.projection.rows[0].accounts[0].windows.find(window => window.id === 'week').resetsAt = '2026-11-04T13:00:00Z';
+};
+/** The prototype's second subscription. The shared scenarios list ZCode only on their third key page. */
+const withZCodeSecond = data => {
+  const zcode = acceptanceFixture('nine').data.projection.rows.find(row => row.id === 'zcode');
+  data.projection.rows[1] = { ...zcode, name: { en: 'ZCode', zh: 'ZCode' }, order: 2 };
+  data.subscriptions = data.projection.rows.map(row => ({
+    subscriptionRef: row.accounts[0].subscriptionRef, accounts: [{ tool: row.id, account: row.accounts[0] }],
+  }));
+};
 
 async function open(page, look = {}, customize = () => {}, fixture = 'normal') {
   const { scene, mut } = FIXTURES[fixture].skin;
@@ -251,6 +265,7 @@ for (const locale of ['en', 'zh-CN']) {
 for (const reduceMotion of [false, true]) {
   test(`B2 the announced reset reason takes the conclusion line, ${reduceMotion ? 'reduced motion' : 'motion'}`, async ({ page }) => {
     await open(page, { locale: 'en', reduceMotion }, data => {
+      codexWeekAtOne(data);
       const reset = new Date(+now + 3_600_000).toISOString();
       data.details.resetEvents = [{ version: 1, id: 'reason-line', rowId: 'codex', provider: 'openai', status: 'announced',
         kind: 'direct_reset', planIds: [data.projection.rows[0].accounts[0].plan.id], publishedAt: now.toISOString(),
@@ -300,7 +315,7 @@ for (const locale of ['en', 'zh-CN']) {
 }
 
 test('turning the knob goes back to now first', async ({ page }) => {
-  const deck = await open(page, {}, data => { withEffortComparisons(data); });
+  const deck = await open(page, {}, data => { withEffortComparisons(withFiveEffortSessions(data)); });
   await deck.tape.press('Shift+ArrowRight');
   await page.locator('[data-role=te-detent-key]:not(:disabled)[aria-pressed=false]').first().press('Enter');
   expect((await deck.said('deckTape')).at(-1)).toBe('now');
@@ -349,6 +364,7 @@ test('Home tape keeps a long accessible name in its own column in both finishes 
     for (const locale of ['en', 'zh-CN']) {
       const page = await browser.newPage({ timezoneId: 'UTC' });
       await open(page, { theme, locale }, data => {
+        withZCodeSecond(data);
         data.projection.rows.find(row => row.id === 'zcode').name = { en: name, zh: name };
       });
       const lane = page.getByRole('group', { name, exact: true });
@@ -450,7 +466,7 @@ test('TS-12 dragging snaps with hysteresis and rounds a free release', async ({ 
 });
 
 test('TS-03 TS-04 TS-05 next and previous preview the same event as the conclusion', async ({ page }) => {
-  await open(page);
+  await open(page, {}, codexWeekAtOne);
   const previous = page.getByRole('button', { name: '上一件' });
   const next = page.getByRole('button', { name: '下一件' });
   const conclusion = page.locator('.te-quota-conclusion');
@@ -755,6 +771,7 @@ test('P2-49 hovering a strip mark shows its legend without starting a preview', 
 
 test('P2-51 the ZCode peak is hatched visibly today and in seven days, and not on thirty', async ({ page }) => {
   const deck = await open(page, { locale: 'en' }, data => {
+    withZCodeSecond(data);
     data.details.peaks = [
       { rowId: 'zcode', status: 'confirmed', startsAt: '2026-11-04T14:00:00Z', endsAt: '2026-11-04T18:00:00Z' },
       { rowId: 'zcode', status: 'tentative', startsAt: '2026-11-04T19:00:00Z', endsAt: '2026-11-04T22:00:00Z' },
