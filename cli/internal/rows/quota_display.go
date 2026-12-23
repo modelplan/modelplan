@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"slices"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Q2: the one display object of a quota row (D26 §7.4, D791, D794). Go decides it once; the cell, the card, the row, the
@@ -195,6 +197,10 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 
 func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDisplay {
 	consent, failed := waitsForConsent(row), readFailed(row, a)
+	// A timed-out ZCode refresh still has a reading when the engine kept it for this API-key subscription.
+	retainedTimeout := row.ID == toolid.Zai && a.Route == RouteAPIKeyAPI && a.SubscriptionRef != nil &&
+		a.ValueState == ValueStateRetained && a.LastFailure != nil && a.LastFailure.Code == CodeTimeout
+	failed = failed && !retainedTimeout
 	old := func(observed *time.Time) bool { return observed != nil && !at.Before(observed.Add(StaleHintAfter)) }
 	// Freshness is the account's own: a row reads stale as soon as any one of its accounts does. A row in any other state
 	// (retired, off) shows no current value, and after a failed read only a kept one.
@@ -202,7 +208,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 	fresh := row.Reason.Code != CodeEstimated && a.ValueState == ValueStateCurrent &&
 		(a.FreshUntil == nil || at.Before(*a.FreshUntil)) && !old(a.ObservedAt)
 	// A retained value is never a forecast source. It only gets the old-value presentation at the age boundary.
-	recentRetained := row.Reason.Code != CodeEstimated && a.ValueState == ValueStateRetained &&
+	recentRetained := !retainedTimeout && row.Reason.Code != CodeEstimated && a.ValueState == ValueStateRetained &&
 		a.ObservedAt != nil && !at.Before(*a.ObservedAt) && !old(a.ObservedAt)
 	out := QuotaDisplay{Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
 

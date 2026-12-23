@@ -9,11 +9,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/surfaces"
 )
 
 // b8-owner-61 (owner, 2026-12-02): an established ZCode subscription vanished from the widget and the
@@ -53,20 +56,7 @@ type b861Scenario struct {
 // established membership) and returns the ZCode row's facts.
 func b861Observe(t *testing.T, cache, step string, at time.Time) b861Step {
 	t.Helper()
-	p := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
-	r := ReadPermitted(p, at)
-	in := rows.Input{Now: at, ConsentGeneration: 1,
-		Catalogue: []rows.CatalogueEntry{{ToolID: "zai", Detected: true, ReaderExists: true}},
-		Consents:  []rows.ConsentRecord{{ToolID: "zai", Generation: 1, State: rows.ConsentAllowed}}}
-	AppendManagedRows(&in, p)
-	AppendReportRows(&in, r, false)
-	in.ZaiSubscriptionEstablished = r.ZaiSubscriptionEstablished
-	in.Established = r.Established
-	out := rows.Build(in)
-	if err := rows.Validate(in, out); err != nil {
-		t.Fatalf("%s: rows contract: %v", step, err)
-	}
-	for _, row := range out.Rows {
+	for _, row := range b861Projection(t, cache, at).Rows {
 		if row.ID != "zai" {
 			continue
 		}
@@ -83,8 +73,26 @@ func b861Observe(t *testing.T, cache, step string, at time.Time) b861Step {
 		}
 		return s
 	}
-	t.Fatalf("%s: no ZCode row (sources %+v)", step, r.Sources)
+	t.Fatalf("%s: no ZCode row", step)
 	return b861Step{}
+}
+
+func b861Projection(t *testing.T, cache string, at time.Time) rows.Projection {
+	t.Helper()
+	p := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
+	r := ReadPermitted(p, at)
+	in := rows.Input{Now: at, ConsentGeneration: 1,
+		Catalogue: []rows.CatalogueEntry{{ToolID: "zai", Detected: true, ReaderExists: true}},
+		Consents:  []rows.ConsentRecord{{ToolID: "zai", Generation: 1, State: rows.ConsentAllowed}}}
+	AppendManagedRows(&in, p)
+	AppendReportRows(&in, r, false)
+	in.ZaiSubscriptionEstablished = r.ZaiSubscriptionEstablished
+	in.Established = r.Established
+	out := rows.Build(in)
+	if err := rows.Validate(in, out); err != nil {
+		t.Fatalf("rows contract: %v", err)
+	}
+	return out
 }
 
 // b861Visible is the engine half of the invariant: the row keeps its ring, and every account either
@@ -103,6 +111,81 @@ func b861Visible(t *testing.T, s b861Step) {
 
 func b861Quota(at time.Time) string {
 	return fmt.Sprintf(`{"success":true,"code":200,"data":{"limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":25,"nextResetTime":%d}]}}`, at.Add(5*time.Hour).UnixMilli())
+}
+
+func TestZCodePastedKeyTimeoutKeepsDeckGlanceAndWidget(t *testing.T) {
+	h := newB121(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"success":true,"code":200,"data":{"limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":25,"nextResetTime":%d},{"type":"TOKENS_LIMIT","unit":6,"number":1,"percentage":45,"nextResetTime":%d}]}}`,
+			h.t0.Add(5*time.Hour).UnixMilli(), h.t0.Add(7*24*time.Hour).UnixMilli())
+	}))
+	t.Cleanup(server.Close)
+	useClient(t, server, "api.z.ai")
+	fault := lcHTTPFaults(t)
+	for _, step := range []struct {
+		name     string
+		state    rows.ValueState
+		failure  rows.Code
+		display  rows.QuotaState
+		offset   time.Duration
+		fault    lcFault
+		observed time.Duration
+	}{
+		{name: "good", state: rows.ValueStateCurrent, display: rows.QuotaStateNormal},
+		{name: "timeout", state: rows.ValueStateRetained, failure: rows.CodeTimeout, display: rows.QuotaStateStale, offset: NativeEvery, fault: lcTimeout},
+		{name: "recovered", state: rows.ValueStateCurrent, display: rows.QuotaStateNormal, offset: NativeEvery + time.Minute, observed: NativeEvery + time.Minute},
+	} {
+		at := h.t0.Add(step.offset)
+		fault(step.fault)
+		h.refresh(WithManualRefresh(context.Background()), at)
+		checkAt := at.Add(time.Second)
+		projection := b861Projection(t, h.cache, checkAt)
+		if len(projection.Rows) != 1 || len(projection.Rows[0].Accounts) != 1 {
+			t.Fatalf("%s: expected one ZCode account: %+v", step.name, projection.Rows)
+		}
+		account := projection.Rows[0].Accounts[0]
+		if account.Route != rows.RouteAPIKeyAPI || account.SubscriptionRef == nil || account.ValueState != step.state ||
+			len(account.Windows) != 2 || account.ObservedAt == nil || !account.ObservedAt.Equal(h.t0.Add(step.observed)) {
+			t.Fatalf("%s: observation time changed unexpectedly: %+v", step.name, account)
+		}
+		if step.failure == "" && account.LastFailure != nil ||
+			step.failure != "" && (account.LastFailure == nil || account.LastFailure.Code != step.failure) {
+			t.Fatalf("%s: failure = %+v", step.name, account.LastFailure)
+		}
+		for _, window := range account.Windows {
+			if window.ObservedAt == nil || !window.ObservedAt.Equal(h.t0.Add(step.observed)) {
+				t.Fatalf("%s: window age changed: %+v", step.name, window)
+			}
+		}
+		deck := account.QuotaDisplay[0]
+		if deck.State != step.display || len(deck.Windows) != 2 ||
+			deck.Cells[0].WindowID == "" || deck.Cells[1].WindowID == "" {
+			t.Errorf("%s: Deck did not show both windows with the expected state: %+v", step.name, deck)
+		}
+		out := surfaces.Build(surfaces.Input{Projection: projection, Now: checkAt, Zone: time.UTC,
+			Params: wire.SurfacesQueryParams{Basis: wire.SurfaceBasisUsed}})
+		glance, widget := out.Glance.Rows[0], out.Widget.Rows[0]
+		if glance.MemberID != *account.SubscriptionRef || glance.Lane == nil || !glance.Lane.Bands[0].Usable ||
+			len(glance.Lane.Resets) != 1 || glance.Bar == nil {
+			t.Errorf("%s: Glance lost the reading or time-strip lane: %+v", step.name, glance)
+		}
+		if widget.MemberID != *account.SubscriptionRef || widget.Bar == nil || widget.SecondBar == nil {
+			t.Errorf("%s: widget lost a window: %+v", step.name, widget)
+		}
+		if step.failure != "" && (glance.Plan.EN != "10m ago" || !strings.Contains(widget.Spoken.EN, "read 10 min ago")) {
+			t.Errorf("timeout: surfaces lost the original age: Glance %q, widget %q", glance.Plan.EN, widget.Spoken.EN)
+		}
+		if step.failure != "" {
+			snapshot := loadNative(h.cache)
+			if snapshot == nil || len(snapshot.Providers) != 1 {
+				t.Fatalf("timeout: expected a cached ZCode attempt: %+v", snapshot)
+			}
+			auto, manual, err := zaiRefreshDeadlines(h.paths(), snapshot.Providers[0])
+			if err != nil || !auto.Equal(at.Add(nativeRetryAfter)) || !manual.Equal(at.Add(explicitReaderSpacing)) {
+				t.Errorf("timeout: automatic retry %v, manual retry %v, error %v", auto.Sub(at), manual.Sub(at), err)
+			}
+		}
+	}
 }
 
 // ZCode's provider file with a Coding Plan key (G3-21): the d507-zcode-keyfile-rewrite replay. A
