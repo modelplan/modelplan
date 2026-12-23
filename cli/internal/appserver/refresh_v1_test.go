@@ -92,8 +92,9 @@ func TestD702V1ClaudeKeychainCallbackKeepsManualRetryAdmission(t *testing.T) {
 					req.Header.Get("Authorization") != "Bearer "+syntheticToken {
 					t.Error("unexpected Claude quota request or lost trigger/credential")
 				}
-				if _, err := os.Stat(statePath + ".lock"); err != nil {
-					t.Errorf("Claude request is missing its provider lock: %v", err)
+				if unlock, free := consent.TryCacheLock(statePath + ".lock"); free {
+					unlock()
+					t.Error("Claude request is missing its provider lock")
 				}
 				// A rejected profile read ends the round after one request.
 				return &http.Response{StatusCode: http.StatusUnauthorized, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}"))}, nil

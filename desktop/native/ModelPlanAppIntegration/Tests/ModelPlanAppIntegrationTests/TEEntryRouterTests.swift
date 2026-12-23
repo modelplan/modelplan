@@ -11,6 +11,7 @@ import XCTest
     /// A Deck the performers drive like the real one: open intent at once, visible to the user once it has settled.
     private final class World {
         var deckShowing = false, deckVisible = false, deckDisplay: CGRect?
+        var deckInFront = true
         var glanceDisplay: CGRect?
         var clock: UInt64 = 10_000
         var log: [String] = []
@@ -43,8 +44,8 @@ import XCTest
             world.deckShowing = false; world.deckVisible = false; world.glanceDisplay = display; world.log.append("shrink") }
         performers.closeDeck = { world.deckShowing = false; world.deckVisible = false; world.log.append("closeDeck") }
         return TEEntryCoordinator(glanceAvailable: glance, performers: performers, deckFacts: {
-            .init(showing: world.deckShowing, visibleToUser: world.deckVisible, display: world.deckShowing ? world.deckDisplay : nil,
-                  closing: world.deckClosing)
+            .init(showing: world.deckShowing, visibleToUser: world.deckVisible, inFront: world.deckInFront,
+                  display: world.deckShowing ? world.deckDisplay : nil, closing: world.deckClosing)
         }, now: { world.clock })
     }
     /// Never a Glance and a visible Deck on the same display.
@@ -176,6 +177,16 @@ import XCTest
         entry.handle(.widgetTile("a"), display: left)
         entry.handle(.widgetTile("b"), display: left)
         XCTAssertEqual(world.log, ["open(widget,a)", "flash(a)", "flash(b)"])
+    }
+
+    func testWidgetClickRaisesOpeningDeckAfterItLosesFocus() {
+        let world = World(); world.settles = false; world.deckDisplay = left
+        let entry = coordinator(world)
+        entry.handle(.widgetTopKey, display: left)
+        world.deckInFront = false
+
+        XCTAssertEqual(entry.handle(.widgetTile("a"), display: left), [.revealDeck(scope: .subscription("a"))])
+        XCTAssertEqual(world.log, ["open(widget,all)", "reveal(a)"])
     }
     func testD695DeckOnAnotherDisplayGetsGlanceHereWithToDeckKeyAndIsNeverPulledOver() {
         let world = World(); world.deckShowing = true; world.deckVisible = true; world.deckDisplay = right

@@ -21,18 +21,19 @@ test("titleHead: both PR titles, nothing else", () => {
   for (const t of ["mac-compile PR #1234", "mac-compile", "", undefined, `mac-compile ${H.slice(1)}`, `mac-compile PR #1 @ ${H} x`]) assert.equal(titleHead(t), null, String(t));
 });
 
-test("watchStep: overflow only after more than 5 minutes queued on the owner pool", () => {
+test("watchStep: overflow only after more than 2 minutes of runnable queue age (#2430)", () => {
+  assert.equal(OVERFLOW_MS, 2 * 60 * 1000);
   assert.equal(step(run(), [compile()]), "overflow");
   assert.equal(step(run({ display_title: `mac-compile PR #7 @ ${H}` }), [compile()]), "overflow");
-  assert.equal(step(run(), [compile({ created_at: ago(OVERFLOW_MS - 1000) })]), "wait", "under 5 minutes");
-  assert.equal(step(run(), [compile({ created_at: ago(OVERFLOW_MS) })]), "wait", "exactly 5 minutes is not over");
+  assert.equal(step(run(), [compile({ created_at: ago(OVERFLOW_MS - 1000) })]), "wait", "under 2 minutes");
+  assert.equal(step(run(), [compile({ created_at: ago(OVERFLOW_MS) })]), "wait", "exactly 2 minutes is not over");
   assert.equal(step(run(), [compile({ status: "waiting" })]), "overflow");
   assert.equal(step(run(), []), "wait", "plan still running");
   assert.equal(step(run(), [compile({ created_at: undefined })]), "wait");
   // the clock starts when the plan job finished, not when GitHub created the waiting job
   const planDone = (ms) => ({ name: "plan", status: "completed", conclusion: "success", completed_at: ago(ms) });
   assert.equal(step(run(), [planDone(OVERFLOW_MS + 2000), compile()]), "overflow");
-  assert.equal(step(run(), [planDone(OVERFLOW_MS - 1000), compile()]), "wait", "created early, but plan finished under 5 minutes ago");
+  assert.equal(step(run(), [planDone(OVERFLOW_MS - 1000), compile()]), "wait", "created early, but plan finished under 2 minutes ago");
   assert.equal(step(run(), [{ name: "plan", status: "in_progress" }, compile()]), "wait");
 });
 

@@ -62,6 +62,9 @@ type Window struct {
 	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
 	savedLogin         bool
 	scopedCodexRuntime bool
+	// fromSession: a Claude Code session reported this, and repeats it while idle. disputed: an open
+	// session disagrees, or it belongs to another account (claude_shared_reading.go). Memory only.
+	fromSession, disputed bool
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
@@ -679,6 +682,9 @@ func (w *Window) ObservedUsage() (*float64, *float64) {
 	return w.UsedPercent, w.UsedUSD
 }
 
+// unsure: a session reading that is stale, disputed or another account's never gives a surplus hint.
+func (w *Window) unsure() bool { return w.fromSession && (w.Stale || w.disputed) }
+
 func evalWindow(w *Window, now time.Time) {
 	if w.UnknownReason == "reset_passed" {
 		w.UsedPercent, w.UsedUSD = w.observedUsedPercent, w.observedUsedUSD
@@ -750,7 +756,7 @@ func evalWindow(w *Window, now time.Time) {
 		(w.RunsOutInMinutes != nil && *w.RunsOutInMinutes <= RunsOutTight) ||
 		(rem < 10 && rem < timeLeft):
 		w.Pace = "tight"
-	case w.RunsOutInMinutes == nil && rem >= timeLeft+PaceMargin && rem >= 5:
+	case w.RunsOutInMinutes == nil && !w.unsure() && rem >= timeLeft+PaceMargin && rem >= 5:
 		w.Pace = "surplus"
 	default:
 		w.Pace = "on_track"
@@ -819,6 +825,13 @@ func sameCycle(a, b *time.Time) bool {
 	}
 	d := a.Sub(*b)
 	return d < 2*time.Minute && d > -2*time.Minute
+}
+
+// ObservedCycleReset requires a reading beyond the old boundary and outside
+// the existing cycle's jitter tolerance.
+func ObservedCycleReset(previous, next *time.Time, observedAt time.Time) bool {
+	return previous != nil && next != nil && !observedAt.Before(*previous) &&
+		next.After(observedAt) && !sameCycle(previous, next)
 }
 
 // History keeps a sparse day for the full-day rate and a dense hour for bursts.

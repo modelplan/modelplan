@@ -71,9 +71,9 @@ public struct EngineMenuRefreshResult {
         HostDeadlineDriver(wallNow: deadlineWall, elapsed: deadlineElapsed, scheduler: deadlineScheduler,
             clear: { [weak self] in
                 guard let self else { return }
-                // b8-owner-63: while the engine reconnects under the same consent the widget keeps its readings; the
-                // driver's withdrawals (a stale source, a timer) leave the face, and the resume after the hold reinstalls.
-                if self.provider.holdsLastReading, self.admittedCache.hasAdmittedContent { return }
+                // b8-owner-63: while the engine reconnects under the same consent the widget keeps its held readings; the
+                // driver's withdrawals (a stale source, a timer) leave them, and the next install replaces them.
+                if self.holdsReading { return }
                 self.admittedCache.clear()
                 // WP-17: the same empty state was withdrawn already and nothing was installed since; withdrawing and
                 // redrawing it again changes nothing (a kept card is never skipped: its replacement decides it).
@@ -108,6 +108,7 @@ public struct EngineMenuRefreshResult {
             }, install: { [weak self] content in
                 guard let self else { return }
                 guard let evaluatedAt = self.pairedProjection.evaluatedAt else { return }
+                self.finishHeldReading()
                 self.emptyClearInputs = nil
                 self.faceAwaitingReinstall = false
                 self.admittedCache.install(content, evaluatedAt: evaluatedAt)
@@ -133,6 +134,56 @@ public struct EngineMenuRefreshResult {
             })
     }()
     private var activityExpiryTask: Task<Void, Never>?
+    /// #2157 L4: the widget shows readings held across an engine restart, marked stale, until the next install, a privacy
+    /// clear, their own deadlines or the hold limit.
+    private(set) var holdsReading = false
+    /// The application keeps (or withdraws) the widget when the held reading starts or ends outside a lifecycle edge.
+    var heldReadingDidChange: (() -> Void)?
+    private var heldExpiry: Task<Void, Never>?
+    private func beginHeldReading() {
+        guard admittedCache.hold(at: deadlineWall()) else { endHeldReading(privacy: false); return }
+        armReadingHoldLimit()
+        guard !holdsReading else { return }
+        holdsReading = true
+        activityExpiryTask?.cancel(); activityExpiryTask = nil
+        dock.refreshDockContent()
+        armHeldExpiry()
+        heldReadingDidChange?()
+    }
+    private func finishHeldReading() {
+        holdsReading = false
+        heldExpiry?.cancel(); heldExpiry = nil
+        readingHoldLimit?.cancel(); readingHoldLimit = nil
+    }
+    /// Withdraws a held reading now; nothing of it stays in the cache or on the face.
+    func endHeldReading(privacy: Bool) {
+        guard holdsReading else { return }
+        finishHeldReading()
+        admittedCache.clear()
+        adapter.scrubInvalidatedMenus()
+        _ = dock.withdrawAdmittedContent(privacy: privacy)
+        dock.refreshDockContent()
+        menuDidChange?()
+        heldReadingDidChange?()
+    }
+    /// A held window reached its deadline: repaint without it, or withdraw when none is left.
+    func refreshHeldReading() {
+        guard holdsReading else { return }
+        guard admittedCache.hold(at: deadlineWall()) else { endHeldReading(privacy: false); return }
+        dock.refreshDockContent()
+        menuDidChange?()
+        armHeldExpiry()
+    }
+    private func armHeldExpiry() {
+        heldExpiry?.cancel(); heldExpiry = nil
+        let now = deadlineWall()
+        guard let next = admittedCache.nextHeldDeadline(after: now) else { return }
+        heldExpiry = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(next.timeIntervalSince(now))); try Task.checkCancellation() }
+            catch { return }
+            self?.refreshHeldReading()
+        }
+    }
     /// b8-owner-63: how long the widget may keep its readings while the engine is away; after that the hold ends and the
     /// widget shows what the engine has (nothing yet), as before. Tests shorten it.
     var readingHoldLimitDuration: Duration = .seconds(300)
@@ -147,6 +198,8 @@ public struct EngineMenuRefreshResult {
             self.readingHoldLimit = nil
             DiagnosticsLog.shared.info("widget", "reading-hold limit reached")
             self.provider.releaseHold()
+            // Rows may be back while consent is still pending: the limit ends the held face in that case too.
+            self.endHeldReading(privacy: false)
         }
     }
     private let clock: EngineDockClock
@@ -225,7 +278,6 @@ public struct EngineMenuRefreshResult {
             self.deadlineDriver.close()
         }
         admittedCache.fallbackText = { [weak self] in self?.fallbackStatusText }
-        admittedCache.isHeld = { [weak self] in self?.provider.holdsLastReading == true }
         admittedCache.isCurrent = { [weak self] in
             guard let self else { return false }
             return self.pairedProjection.isCurrent(self.pairedProjection.generation)
@@ -239,15 +291,23 @@ public struct EngineMenuRefreshResult {
         dock.setDockContentProvider(admittedCache)
         provider.dockContentDidChange = { [weak self] in
             guard let self else { return }
-            // b8-owner-63: the engine connection dropped or is restarting under the same consent: keep the painted
-            // readings (no withdrawal, no redraw) and refresh only the menu; the hold ends with the engine's next rows,
-            // a privacy clear, or the hold limit.
+            // b8-owner-63: the engine connection dropped or is restarting under the same consent: keep the readings,
+            // marked stale and bounded by their deadlines, and refresh the menu.
             if self.provider.holdsLastReading {
-                self.armReadingHoldLimit()
+                self.beginHeldReading()
                 self.menuDidChange?()
                 return
             }
-            self.readingHoldLimit?.cancel(); self.readingHoldLimit = nil
+            if self.holdsReading {
+                let status = self.provider.dockContent.status
+                // Rows are back before consent or presentation is ready: the stale face stays until the install.
+                if status == .ready, self.deadlineLifecycleSuspended {
+                    self.replacedInputs = nil
+                    self.menuDidChange?()
+                    return
+                }
+                if status != .ready { self.endHeldReading(privacy: status == .cleared) }
+            }
             let inputs = self.dockInputs()
             if inputs.status == .cleared { self.replacedInputs = nil; self.emptyClearInputs = nil }
             // WP-17: nothing the Dock projects changed (a health, consent or cockpit reply). The admitted content
@@ -500,5 +560,5 @@ public struct EngineMenuRefreshResult {
     }
     func suspendDeadlines() { deadlineLifecycleSuspended = true; activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
     func resumeDeadlines() { deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
-    public func stop() async { activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
+    public func stop() async { finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
 }

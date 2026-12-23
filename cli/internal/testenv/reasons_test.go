@@ -18,6 +18,8 @@ func TestReaderReasonPositiveVocabulary(t *testing.T) {
 		errors.New("arbitrary vendor prose"),
 		fmt.Errorf("reader failed: %w", errors.New("other")),
 		[]byte(`{"reason":"unrelated prose"}`),
+		[]byte(`{"reason":"ready"}`),
+		[]byte(`{"route":"saved-login","scope":"zai.account_usage.saved_login","consent":"granted","presence":"present","admitted":false,"reason":"unrelated prose"}`),
 		[]byte(`"unrelated prose"`), []byte(`["unrelated prose"]`),
 		[]byte(`{"errorCode":"other","error":"unrelated prose"}`),
 		[]byte(`{"lastFailure":{"code":"unrelated prose"}}`),
@@ -32,6 +34,7 @@ func TestReaderReasonPositiveVocabulary(t *testing.T) {
 	}
 	for _, value := range []any{
 		struct{ Reason string }{"other"}, errors.New("other"),
+		[]byte(`{"route":"saved-login","scope":"zai.account_usage.saved_login","consent":"granted","presence":"present","admitted":false,"reason":"last_login_expired"}`),
 		[]byte(`{"reason":"http_403","error":"other","lastFailure":{"code":"network"}}`),
 		[]byte(`{"lastFailure":{"code":"expired"}}`),
 		FetchReason("0.81.0 failed: other"), map[string]string{"fetchResult": "0.81.0 ok"},

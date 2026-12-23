@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 
@@ -22,11 +23,12 @@ var routesRegistryJSON []byte
 
 // routeDecl is the part of a routes.registry.json entry registration compares with.
 type routeDecl struct {
-	ID           string `json:"id"`
-	Reader       string `json:"reader"`
-	Adapter      string `json:"adapter"`
-	Scope        string `json:"scope"`
-	ConfigSource string `json:"configSource"`
+	ID                    string   `json:"id"`
+	Reader                string   `json:"reader"`
+	Adapter               string   `json:"adapter"`
+	Scope                 string   `json:"scope"`
+	AdditionalPermissions []string `json:"additionalPermissions"`
+	ConfigSource          string   `json:"configSource"`
 }
 
 var compiledRouteDecls = sync.OnceValue(func() map[string]routeDecl {
@@ -91,9 +93,15 @@ func (r *providerRegistry) Register(p contract.Provider) error {
 		if d.Adapter != vendor {
 			return fmt.Errorf("route %s is assigned to adapter %q in routes.registry.json, not to %s", route.ID, d.Adapter, vendor)
 		}
-		if d.Scope != route.Permission || d.ConfigSource != route.ConfigSource || d.Reader != scope.Tool {
+		if !slices.Equal(d.AdditionalPermissions, route.AdditionalPermissions) || d.Scope != route.Permission || d.ConfigSource != route.ConfigSource || d.Reader != scope.Tool {
 			return fmt.Errorf("route %s differs from routes.registry.json: scope %q source %q reader %q, declared scope %q source %q reader %q",
 				route.ID, route.Permission, route.ConfigSource, scope.Tool, d.Scope, d.ConfigSource, d.Reader)
+		}
+		for _, permission := range route.AdditionalPermissions {
+			extra, ok := consent.Definition(permission)
+			if !ok || extra.Tool != d.Reader {
+				return fmt.Errorf("route %s names invalid additional consent %q", route.ID, permission)
+			}
 		}
 	}
 	sort.SliceStable(routes, func(i, j int) bool { return routes[i].Priority < routes[j].Priority })
@@ -115,20 +123,69 @@ func (r *providerRegistry) Owner(routeID string) (string, bool) {
 	return v, ok
 }
 
-// entryFromReading converts a vendor's Reading to the host's cache entry. Windows are plan-wide: the contract
-// carries no model scope yet. PoolKey and Balance have no cache field until a vendor package needs them (P2);
-// Binding becomes the entry's subscription reference.
+// adapterAllowsScopeRefresh checks the candidates of the legacy adapter-wide
+// refresh. A multi-scope adapter must dispatch a selected route explicitly;
+// until that selector is wired, a scope refresh cannot authorize its other routes.
+func adapterAllowsScopeRefresh(vendor, scope string, state consent.State, mode string) bool {
+	routes := providers.Routes(vendor)
+	if len(routes) == 0 {
+		return false
+	}
+	for _, route := range routes {
+		if route.Permission != scope || !routePermitted(route.ID, state, mode) {
+			return false
+		}
+	}
+	return true
+}
+
+// routePermitted checks all grants declared by the selected route.
+func routePermitted(id string, state consent.State, mode string) bool {
+	route, ok := declaredRoutes(id)
+	if !ok || !state.AllowsScope(route.Scope, mode) {
+		return false
+	}
+	for _, scope := range route.AdditionalPermissions {
+		if !state.AllowsScope(scope, mode) {
+			return false
+		}
+	}
+	return true
+}
+
+// entryFromReading preserves the observed facts. The host owns evaluation,
+// retention, account binding and publication.
 func entryFromReading(provider string, reading contract.Reading) codexbarEntry {
 	entry := codexbarEntry{Provider: provider, Status: "ok", ObservedAt: reading.ObservedAt, SubscriptionRef: reading.Binding}
 	if reading.Code != "" {
 		entry.Status, entry.ErrorCode = "error", reading.Code
 		return entry
 	}
+	entry.Plan, entry.PoolKey, entry.ReportedModels = reading.Plan, reading.PoolKey, reading.ReportedModels
 	for _, w := range reading.Windows {
-		entry.Windows = append(entry.Windows, Window{
-			Kind: w.Kind, UsedPercent: w.UsedPercent, WindowMinutes: w.WindowMinutes, ResetsAt: w.ResetsAt,
-			ObservedAt: reading.ObservedAt, ScopeKnown: true,
-		})
+		at := w.ObservedAt
+		if at.IsZero() {
+			at = reading.ObservedAt
+		}
+		window := Window{Kind: w.Kind, Limit: w.Limit, Disabled: w.Disabled, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, ScopeKnown: w.ScopeKnown, UsedPercent: w.UsedPercent, WindowMinutes: w.WindowMinutes, DurationUnreported: w.DurationUnreported, ResetsAt: w.ResetsAt, ResetMode: w.ResetMode, ObservedAt: at, UsedUSD: w.UsedUSD, LimitUSD: w.LimitUSD, OverageAllowed: w.OverageAllowed}
+		if w.Requests != nil {
+			requests := RequestUsage(*w.Requests)
+			window.Requests = &requests
+		}
+		entry.Windows = append(entry.Windows, window)
+	}
+	for _, card := range reading.Cards {
+		entry.Cards = append(entry.Cards, Card(card))
+	}
+	if b := reading.Balance; b != nil {
+		at := b.ObservedAt
+		if at.IsZero() {
+			at = reading.ObservedAt
+		}
+		entry.Balance = &Credits{Balance: b.Amount, Unit: b.Unit, Currency: b.Currency, Scope: b.Scope, Unlimited: b.Unlimited, Exhausted: b.Exhausted, ObservedAt: at, Granted: b.Granted, ToppedUp: b.ToppedUp, Peak: b.Peak, PeakSince: b.PeakSince}
+		for _, wallet := range b.Wallets {
+			entry.Balance.Wallets = append(entry.Balance.Wallets, Wallet(wallet))
+		}
 	}
 	return entry
 }

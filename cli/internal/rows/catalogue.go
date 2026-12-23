@@ -270,7 +270,7 @@ func SafeScopeName(raw string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func windowLabel(r Role, key string, scope *ModelScope, name string) Text {
+func windowLabel(r Role, duration *int64, key string, scope *ModelScope, name string) Text {
 	if scope != nil && len(scope.Models) == 1 {
 		if name, ok := scopeLabels[scope.Models[0]]; ok {
 			return Text{EN: name, ZH: name}
@@ -294,6 +294,9 @@ func windowLabel(r Role, key string, scope *ModelScope, name string) Text {
 	}
 	if key == "other" {
 		return Text{EN: "Other limit", ZH: "其他限额"}
+	}
+	if r == RoleSession && duration != nil && *duration == 5*3600 {
+		return Text{EN: "5 hours", ZH: "5 小时"}
 	}
 	_, label := role(string(r))
 	return label

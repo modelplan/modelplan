@@ -59,7 +59,7 @@ func lockFile(path string) (func(), error) {
 	if err := writable(); err != nil {
 		return nil, err
 	}
-	return lockFileOS(path)
+	return lockFileOS(path, false)
 }
 
 // lockPublication fences a publication against consent writers. A read-only process takes a

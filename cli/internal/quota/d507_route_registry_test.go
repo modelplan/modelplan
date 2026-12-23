@@ -28,7 +28,12 @@ type routeRegistry struct {
 	Note     string          `json:"note"`
 	Routes   []registryRoute `json:"routes"`
 	// Selections (D507 amendment, owner 2026-12-04, row D563): one per shipped provider; see registrySelection.
-	Selections []registrySelection `json:"selections"`
+	Selections            []registrySelection `json:"selections"`
+	SupplementaryJourneys []struct {
+		Reader string
+		Scope  string
+		registryJourneyCase
+	} `json:"supplementaryJourneys"`
 }
 
 // registrySelection pins a provider's SOURCE SELECTION: which routes are tried in what order, which failure classes move
@@ -70,7 +75,17 @@ type selectionReference struct {
 	} `json:"functions"`
 }
 
+type registryJourneyCase struct {
+	Fixture          string
+	RemainingPercent *float64
+}
+
 type registryRoute struct {
+	Journey struct {
+		Cases  []registryJourneyCase
+		Reason string
+	} `json:"journey"`
+
 	Contract struct {
 		Symbol             string
 		Inputs             []string
@@ -83,21 +98,22 @@ type registryRoute struct {
 		}
 	} `json:"contract"`
 
-	ID             string              `json:"id"`
-	Reader         string              `json:"reader"`
-	Adapter        string              `json:"adapter,omitempty"`
-	Scope          string              `json:"scope"`
-	ConfigSource   string              `json:"configSource,omitempty"`
-	Status         string              `json:"status"`
-	Summary        string              `json:"summary,omitempty"`
-	Note           string              `json:"note,omitempty"`
-	Upstream       []string            `json:"upstream,omitempty"`
-	Ours           []registryFile      `json:"ours,omitempty"`
-	Authority      *registryReference  `json:"authority,omitempty"`
-	AlsoCovered    []registryReference `json:"alsoCovered,omitempty"`
-	Custom         []registryCustom    `json:"custom,omitempty"`
-	OpenDeviations []registryDeviation `json:"openDeviations,omitempty"`
-	Replay         *struct {
+	ID                    string              `json:"id"`
+	Reader                string              `json:"reader"`
+	Adapter               string              `json:"adapter,omitempty"`
+	Scope                 string              `json:"scope"`
+	AdditionalPermissions []string            `json:"additionalPermissions,omitempty"`
+	ConfigSource          string              `json:"configSource,omitempty"`
+	Status                string              `json:"status"`
+	Summary               string              `json:"summary,omitempty"`
+	Note                  string              `json:"note,omitempty"`
+	Upstream              []string            `json:"upstream,omitempty"`
+	Ours                  []registryFile      `json:"ours,omitempty"`
+	Authority             *registryReference  `json:"authority,omitempty"`
+	AlsoCovered           []registryReference `json:"alsoCovered,omitempty"`
+	Custom                []registryCustom    `json:"custom,omitempty"`
+	OpenDeviations        []registryDeviation `json:"openDeviations,omitempty"`
+	Replay                *struct {
 		Command string   `json:"command"`
 		Cases   []string `json:"cases"`
 	} `json:"replay,omitempty"`
@@ -235,7 +251,7 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 		}
 		if r.Adapter != "" {
 			adapter := readerAdapters[r.Adapter]
-			if owner, owned := providers.Owner(r.ID); r.Adapter != r.Reader || adapter == nil || adapter.ConsentScope() != r.Scope || !owned || owner != r.Adapter {
+			if owner, owned := providers.Owner(r.ID); r.Adapter != r.Reader || adapter == nil || !providerDeclaresPermission(r.ID, r.Scope) || !owned || owner != r.Adapter {
 				t.Errorf("%s: adapter %q does not implement scope %q", where, r.Adapter, r.Scope)
 			}
 		}

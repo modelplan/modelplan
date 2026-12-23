@@ -28,8 +28,8 @@ export const HOSTED_RUNNER_GROUP = "GitHub Actions";
 // native-headless, and mac-compile.yml (a self-hosted check that reports as a commit status).
 export const HOSTED_MAC_LEGS = Object.freeze([
   { workflow: ".github/workflows/ci.yml", key: "claude-code-macos", name: /^claude-code-macos$/, trainLinux: true },
-  { workflow: ".github/workflows/desktop.yml", key: "app-smoke", name: /^app-smoke$/ },
-  { workflow: ".github/workflows/desktop.yml", key: "cockpit-spi-tests", name: /^cockpit-spi-tests$/ },
+  { workflow: ".github/workflows/desktop.yml", key: "app-smoke", name: /^app-smoke$/, trainLinux: true },
+  { workflow: ".github/workflows/desktop.yml", key: "cockpit-spi-tests", name: /^cockpit-spi-tests$/, trainLinux: true },
   { workflow: ".github/workflows/dock-host-port.yml", key: "contracts", name: /^contracts$/ },
   { workflow: ".github/workflows/macos-distribution.yml", key: "neutral-build", name: /^neutral-build$/ },
   { workflow: ".github/workflows/official-dock.yml", key: "geometry", name: /^geometry$/ },
@@ -98,6 +98,8 @@ export const PR_MAC_EXCEPTIONS = Object.freeze([
     why: "exercises the PR's own copy of scripts/mac-compile/run.sh; the compile Macs run main's trusted copy, so neither Linux nor the train sees an edit of it" },
   { workflow: ".github/workflows/macos-updater-compile.yml", key: "compile",
     why: "compiles the MODELPLAN_SPARKLE=1 updater path that no other workflow builds; only a PR touching those files starts it" },
+  { workflow: ".github/workflows/design-captures.yml", key: "design-captures",
+    why: "captures the exact ready PR head through AppKit and ScreenCaptureKit on hosted macOS; the images support pre-merge design review" },
 ]);
 
 // A path that can change job names, runner labels or needs: edges. Any workflow, not only the table's: reusable

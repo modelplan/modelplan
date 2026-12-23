@@ -116,6 +116,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "widgetRefill",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -761,6 +769,15 @@
       ]
     },
     {
+      "file": "RowsWidgetRefill.json",
+      "type": "RowsWidgetRefill",
+      "optional": [],
+      "required": [
+        "windowId",
+        "at"
+      ]
+    },
+    {
       "file": "RowsWindow.json",
       "type": "RowsWindow",
       "optional": [
@@ -1142,6 +1159,14 @@
       "file": "WireCockpitDetails.json",
       "type": "WireCockpitDetails",
       "optional": [
+        {
+          "field": "publicationState",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "publication",
           "omission": true,
@@ -2262,6 +2287,51 @@
       ]
     },
     {
+      "file": "WireCockpitUsageBinding.json",
+      "type": "WireCockpitUsageBinding",
+      "optional": [
+        {
+          "field": "subscriptionRef",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "reason",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "costUsd",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "approximate",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "source",
+        "state",
+        "sessions",
+        "tokens",
+        "pricedTokens"
+      ]
+    },
+    {
       "file": "WireCockpitUsageOther.json",
       "type": "WireCockpitUsageOther",
       "optional": [
@@ -2500,6 +2570,14 @@
       "type": "WireCockpitUsageWindow",
       "optional": [
         {
+          "field": "bindings",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "costUsd",
           "omission": true,
           "null": true,
@@ -2547,6 +2625,14 @@
       "file": "WireConsentFacts.json",
       "type": "WireConsentFacts",
       "optional": [
+        {
+          "field": "readerRoutes",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        },
         {
           "field": "firstRunUsage",
           "omission": true,
@@ -3167,6 +3253,19 @@
       ]
     },
     {
+      "file": "WireReaderRouteFact.json",
+      "type": "WireReaderRouteFact",
+      "optional": [],
+      "required": [
+        "route",
+        "scope",
+        "consent",
+        "presence",
+        "admitted",
+        "reason"
+      ]
+    },
+    {
       "file": "WireRefreshDecision.json",
       "type": "WireRefreshDecision",
       "optional": [],
@@ -3274,6 +3373,14 @@
       "file": "WireRowsProjection.json",
       "type": "WireRowsProjection",
       "optional": [
+        {
+          "field": "publicationState",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "resetEvents",
           "omission": true,

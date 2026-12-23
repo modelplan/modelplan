@@ -26,6 +26,13 @@ enum TEEntry: Equatable {
     case glanceEscape
     /// Glance dragged down past the tear-off distance and let go (spec 3: 往下拖速览过 24 撕成完整面板).
     case glanceTearOff
+
+    var requiresKeyWindow: Bool {
+        switch self {
+        case .widgetTile, .widgetTopKey: return true
+        default: return false
+        }
+    }
 }
 
 /// Where a surface grows from and shrinks back to (spec 4: 从图标下或挂件旁).
@@ -147,11 +154,11 @@ enum TEEntryRouter {
 /// An entry raised while effects run (a performer's own callback) is queued and handled after, never interleaved.
 @MainActor final class TEEntryCoordinator {
     struct DeckFacts: Equatable {
-        var showing: Bool, visibleToUser: Bool, display: CGRect?
+        var showing: Bool, visibleToUser: Bool, inFront: Bool, display: CGRect?
         /// macrevb-1742-1: a close is running. The outside press of a widget click (its mouse-up reaches the window's
         /// monitor before the tile's action) starts one inside the pending-open interval.
         var closing = false
-        static let closed = DeckFacts(showing: false, visibleToUser: false, display: nil)
+        static let closed = DeckFacts(showing: false, visibleToUser: false, inFront: false, display: nil)
     }
     /// One closure per effect; `display` is the entry's display (nil when unknown), `point` the press point.
     struct Performers {
@@ -185,11 +192,13 @@ enum TEEntryRouter {
         self.deckFacts = deckFacts; self.now = now
     }
 
-    func sight(display: CGRect?) -> TEDeckSight {
+    private func sight(for entry: TEEntry, display: CGRect?) -> TEDeckSight {
         let facts = deckFacts(), at = now()
         // A closing Deck is not "still opening there": the entry brings it back (reveal) instead of only flashing it.
         if !facts.showing || facts.visibleToUser || facts.closing { pendingDeck = nil }
         if let pending = pendingDeck, at >= pending.at, at - pending.at >= Self.settleMs { pendingDeck = nil }
+        // A partly visible Deck can still be behind the active app. The widget press must raise it.
+        if entry.requiresKeyWindow, facts.showing, !facts.inFront { return .elsewhere }
         let pendingHere = pendingDeck.map { $0.display == nil || display == nil || $0.display == display } ?? false
         return TEDeckSight.classify(showing: facts.showing, visibleToUser: facts.visibleToUser,
                                     deckDisplay: facts.display, entryDisplay: display, pendingHere: pendingHere)
@@ -212,7 +221,7 @@ enum TEEntryRouter {
 
     /// Whether the effect list for `entry` would do anything now (menu item enabling).
     func canHandle(_ entry: TEEntry, display: CGRect? = nil) -> Bool {
-        !available(TEEntryRouter.route(entry, deck: sight(display: display), glance: glance)).isEmpty
+        !available(TEEntryRouter.route(entry, deck: sight(for: entry, display: display), glance: glance)).isEmpty
     }
 
     @discardableResult
@@ -239,7 +248,7 @@ enum TEEntryRouter {
     }
 
     private func run(_ entry: TEEntry, display: CGRect?, point: CGPoint?) -> [TEEntryEffect] {
-        let effects = available(TEEntryRouter.route(entry, deck: sight(display: display), glance: glance))
+        let effects = available(TEEntryRouter.route(entry, deck: sight(for: entry, display: display), glance: glance))
         // The intent first, so a re-entrant entry (queued above) sees where this one is going.
         for effect in effects {
             switch effect {

@@ -179,8 +179,13 @@ extension ProcessEngineClient {
                 intent.consumed = true; intents[waiting.request.scope] = intent
                 action = intent.action
             }
-            let operation = EngineCredentialOperation(request: waiting.request, delivery: context,
-                deadline: ContinuousClock.now.advanced(by: .seconds(max(0, waiting.expires - runtime.now()))), userAction: action)
+            let request = waiting.request
+            let deadline = ContinuousClock.now.advanced(by: .seconds(max(0, waiting.expires - runtime.now())))
+            let operation = EngineCredentialOperation(request: request, delivery: context, deadline: deadline, userAction: action,
+                confirmConsent: { [weak self] in
+                    guard let self else { return false }
+                    return await self.credentialConsentFailure(request, delivery: context, deadline: deadline) == nil
+                })
             let task = Task { [weak self] in
                 let result = await credentialAgent.handle(operation)
                 await self?.credentialCompleted(provider, operation: operation, result: result)
@@ -192,23 +197,56 @@ extension ProcessEngineClient {
     func credentialIsCurrent(_ operation: String) -> Bool {
         credentialRequests.values.contains { $0.request.operationId == operation && $0.session == sessionID && $0.stamp == floor && runtime.now() < $0.expires }
     }
-    func credentialCompleted(_ provider: String, operation: EngineCredentialOperation, result: WireCredentialResult) {
+    private func credentialConsentFailure(_ credential: WireCredentialRequest, delivery: EngineDeliveryContext,
+                                          deadline: ContinuousClock.Instant) async -> WireCredentialOutcome? {
+        guard credentialIsCurrent(credential.operationId), !gateClosed, context == delivery else { return .denied }
+        let remaining = ContinuousClock.now.duration(to: deadline)
+        let checked = (try? await request("consent/get", WireEmpty(), timeout: remaining, purpose: .credentialProbe)) != nil
+        guard credentialIsCurrent(credential.operationId), !gateClosed, context == delivery else { return .denied }
+        guard checked else { return .error }
+        guard facts?.storeEpoch == delivery.floor.storeEpoch, facts?.consentGeneration == delivery.floor.generation,
+              facts?.data.scopes.contains(where: {
+                  $0.scope == credential.scope && $0.tool == credential.provider && $0.state.rawValue == "allowed" &&
+                      $0.keychain?.rawValue == "allow" && !$0.cleanupPending && $0.disabledReason == nil
+              }) == true else { return .denied }
+        return nil
+    }
+    func credentialCompleted(_ provider: String, operation: EngineCredentialOperation, result readResult: WireCredentialResult) async {
         guard let worker = credentialWorkers[provider], worker.operation == operation.request.operationId else { return }
-        credentialWorkers.removeValue(forKey: provider)
-        guard !worker.retired, credentialIsCurrent(worker.operation), !gateClosed else { return }
-        // Actor-atomic transition before enqueueing: facts/clear acknowledgements
-        // may retry admission before nextWrite/writeCompleted runs. The worker
-        // has ended, but this operation already owns its sole result.
-        credentialRequests[provider]?.resultQueued = true
+        defer { credentialWorkers.removeValue(forKey: provider) }
+        guard !worker.retired, credentialIsCurrent(worker.operation), !gateClosed else {
+            denyRetiredCredential(worker, deadline: operation.deadline)
+            return
+        }
+        let result = credentialResultAtCurrentTime(readResult, provider: provider)
         guard result.operationId == worker.operation,
-              ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error"].contains(result.outcome.rawValue),
+              ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error", "login_expired"].contains(result.outcome.rawValue),
+              result.outcome != .loginExpired || provider == "claude",
               (result.outcome.rawValue == "ok" ? validCredentialToken(result) : result.accessToken == nil && result.expiresAt == nil) else {
             sendCredentialOutcome(worker.operation, outcome: "error")
             if let waiting = credentialRequests.removeValue(forKey: provider) { waiting.timer?.cancel() }
             return
         }
+        var reply = result
+        if result.outcome.rawValue == "ok" {
+            // A durable revoke can precede its Swift notification. Ask the engine for fresh
+            // consent after the OS read and before encoding any credential on the pipe.
+            let failure = await credentialConsentFailure(operation.request, delivery: operation.delivery, deadline: operation.deadline)
+            guard credentialIsCurrent(worker.operation), !gateClosed, context == operation.delivery else {
+                denyRetiredCredential(worker, deadline: operation.deadline)
+                return
+            }
+            if let failure {
+                reply = try! WireCredentialResult(operationId: worker.operation, outcome: failure)
+            } else {
+                reply = credentialResultAtCurrentTime(result, provider: provider)
+            }
+        }
+        // Claim the sole result before dropping the worker. A later facts or clear
+        // acknowledgement may try to admit the same operation again.
+        credentialRequests[provider]?.resultQueued = true
         do {
-            let key = try enqueue("credentials/result", params: wireJSON(result), purpose: .credentialResult, timeout: runtime.requestTimeout)
+            let key = try enqueue("credentials/result", params: wireJSON(reply), purpose: .credentialResult, timeout: runtime.requestTimeout)
             pending[key]?.credentialOperation = worker.operation
             // Revalidate before the writer begins this frame, not just at callback.
             if let index = controlWrites.firstIndex(where: { $0.key == key }) {
@@ -218,13 +256,28 @@ extension ProcessEngineClient {
         intents.removeValue(forKey: operation.request.scope)
         // Keep matching metadata until writer admission, but never retain result.
     }
+    private func denyRetiredCredential(_ worker: CredentialWorker, deadline: ContinuousClock.Instant) {
+        guard handshaken, sessionID == worker.session, ContinuousClock.now < deadline,
+              floor != worker.stamp || epochUncertain else { return }
+        sendCredentialOutcome(worker.operation, outcome: "denied")
+    }
+    private func credentialResultAtCurrentTime(_ result: WireCredentialResult, provider: String) -> WireCredentialResult {
+        // The login can expire during the native callback or the consent probe. Send only the reason.
+        guard provider == "claude", result.outcome == .ok, let token = result.accessToken, !token.isEmpty,
+              token.utf8.count <= 64 << 10, let expiry = credentialExpiry(result), expiry <= Date(),
+              let expired = try? WireCredentialResult(operationId: result.operationId, outcome: .loginExpired) else { return result }
+        return expired
+    }
     func validCredentialToken(_ result: WireCredentialResult) -> Bool {
         guard let token = result.accessToken, !token.isEmpty, token.utf8.count <= 64 << 10 else { return false }
-        guard let expires = result.expiresAt else { return true }
+        guard result.expiresAt != nil else { return true }
+        return credentialExpiry(result).map { $0 > Date() } ?? false
+    }
+    private func credentialExpiry(_ result: WireCredentialResult) -> Date? {
+        guard let expires = result.expiresAt else { return nil }
         let plain = ISO8601DateFormatter(); plain.formatOptions = [.withInternetDateTime]
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = plain.date(from: expires.rawValue) ?? fractional.date(from: expires.rawValue) else { return false }
-        return date > Date()
+        return plain.date(from: expires.rawValue) ?? fractional.date(from: expires.rawValue)
     }
     func sendCredentialOutcome(_ operation: String, outcome: String) {
         guard child != nil else { return }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: a18d4b07c1d8d750ecdd3c2ad623e3371d5c51052d1e70a2f5d1ec62dc0deb0c
+// Schema SHA-256: 4dedc0d617bf4e930d9de21376e929fba74825eda45f629e41ade1cc54f5f33a
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -22,6 +22,7 @@ export type WireAccount = {
   readonly "subscriptionRef": string | null;
   readonly "today"?: WireAccountToday;
   readonly "valueState": "current" | "retained" | "none";
+  readonly "widgetRefill"?: WireWidgetRefill;
   readonly "windows": ReadonlyArray<WireWindow>;
 };
 
@@ -154,6 +155,7 @@ export type WireCockpitDetails = {
   readonly "peaks"?: ReadonlyArray<WireCockpitPeak>;
   readonly "planModels"?: ReadonlyArray<WireCockpitPlanModels>;
   readonly "publication"?: WireCockpitPublication;
+  readonly "publicationState"?: "absent" | "stale" | "rejected" | "current";
   readonly "publishedModels"?: ReadonlyArray<WireCockpitPublicationModel>;
   readonly "recentSessions"?: ReadonlyArray<WireCockpitRecentSession>;
   readonly "resetEvents": ReadonlyArray<WireResetEvent>;
@@ -496,6 +498,18 @@ export type WireCockpitUsage = {
   readonly "today": WireCockpitUsageWindow;
 };
 
+export type WireCockpitUsageBinding = {
+  readonly "approximate"?: boolean;
+  readonly "costUsd": number | null;
+  readonly "pricedTokens": number;
+  readonly "reason"?: "signed_out_at_read" | "two_accounts" | "before_cutoff" | "imported_without_session";
+  readonly "sessions": number;
+  readonly "source": string;
+  readonly "state": "bound" | "unbound" | "ambiguous";
+  readonly "subscriptionRef": string | null;
+  readonly "tokens": WireCockpitUsageTokens;
+};
+
 export type WireCockpitUsageOther = {
   readonly "costState": "priced" | "partial" | "unpriced";
   readonly "costUsd": number | null;
@@ -579,6 +593,7 @@ export type WireCockpitUsageTokens = {
 
 export type WireCockpitUsageWindow = {
   readonly "backgroundReview": WireCockpitBackgroundReview | null;
+  readonly "bindings"?: ReadonlyArray<WireCockpitUsageBinding>;
   readonly "costState": "priced" | "partial" | "unpriced";
   readonly "costUsd": number | null;
   readonly "otherProjects": WireCockpitUsageOther;
@@ -754,6 +769,7 @@ export type WireRow = {
 
 export type WireRowsProjection = {
   readonly "forecasts"?: ReadonlyArray<WireCockpitForecast>;
+  readonly "publicationState"?: "absent" | "stale" | "rejected" | "current";
   readonly "resetEvents"?: ReadonlyArray<WireResetEvent>;
   readonly "rows": ReadonlyArray<WireRow>;
   readonly "rowsSummary": WireRowsSummary;
@@ -784,6 +800,11 @@ export type WireUnreadRecord = {
 
 export type WireUnreadState = {
   readonly "records": ReadonlyArray<WireUnreadRecord>;
+};
+
+export type WireWidgetRefill = {
+  readonly "at": string;
+  readonly "windowId": string;
 };
 
 export type WireWindow = {
@@ -954,6 +975,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "none"
         ],
         "type": "string"
+      },
+      "widgetRefill": {
+        "$ref": "#/$defs/WidgetRefill"
       },
       "windows": {
         "items": {
@@ -1578,6 +1602,15 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "publication": {
         "$ref": "#/$defs/CockpitPublication"
+      },
+      "publicationState": {
+        "enum": [
+          "absent",
+          "stale",
+          "rejected",
+          "current"
+        ],
+        "type": "string"
       },
       "publishedModels": {
         "items": {
@@ -3332,6 +3365,77 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitUsageBinding": {
+    "additionalProperties": false,
+    "properties": {
+      "approximate": {
+        "type": "boolean"
+      },
+      "costUsd": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "pricedTokens": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "reason": {
+        "enum": [
+          "signed_out_at_read",
+          "two_accounts",
+          "before_cutoff",
+          "imported_without_session"
+        ],
+        "type": "string"
+      },
+      "sessions": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "source": {
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "bound",
+          "unbound",
+          "ambiguous"
+        ],
+        "type": "string"
+      },
+      "subscriptionRef": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$"
+      },
+      "tokens": {
+        "$ref": "#/$defs/CockpitUsageTokens"
+      }
+    },
+    "required": [
+      "source",
+      "subscriptionRef",
+      "state",
+      "sessions",
+      "tokens",
+      "costUsd",
+      "pricedTokens"
+    ],
+    "type": "object"
+  },
   "CockpitUsageOther": {
     "additionalProperties": false,
     "properties": {
@@ -3828,6 +3932,12 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "bindings": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageBinding"
+        },
+        "type": "array"
       },
       "costState": {
         "enum": [
@@ -4847,6 +4957,15 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxItems": 128,
         "type": "array"
       },
+      "publicationState": {
+        "enum": [
+          "absent",
+          "stale",
+          "rejected",
+          "current"
+        ],
+        "type": "string"
+      },
       "resetEvents": {
         "items": {
           "$ref": "#/$defs/ResetEvent"
@@ -4990,6 +5109,24 @@ export const definitions: Readonly<Record<string, Schema>> = {
     },
     "required": [
       "records"
+    ],
+    "type": "object"
+  },
+  "WidgetRefill": {
+    "additionalProperties": false,
+    "properties": {
+      "at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "windowId": {
+        "maxLength": 160,
+        "type": "string"
+      }
+    },
+    "required": [
+      "windowId",
+      "at"
     ],
     "type": "object"
   },

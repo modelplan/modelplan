@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import type {WireCockpitData,WireCockpitSession} from '../generated/wire.js';
+import type {WireCockpitData,WireCockpitSession,WireCockpitUsageSession} from '../generated/wire.js';
 
 // The Go query selects running sessions from the same account activity the
 // Dock reads. Age those verdicts on the existing cockpit clock, even if a
@@ -104,6 +104,14 @@ export function workingSignature(data:WireCockpitData,now:number):string {
  return refs.sort().join(',');
 }
 
+// A history session with no detail session row is running only on the history flag, for ten minutes after its last
+// activity; at exactly ten minutes it no longer is. Where reads this verdict and the clock below wakes at its end.
+const HISTORY_ACTIVITY_MS=10*60_000;
+export function historyRunningUntil(session:Pick<WireCockpitUsageSession,'running'|'lastObservedAt'>,now:number):number|null {
+ const last=Date.parse(session.lastObservedAt),until=last+HISTORY_ACTIVITY_MS;
+ return session.running&&last<=now&&now<until?until:null;
+}
+
 export function nextSessionActivityDeadline(data:WireCockpitData,now:number):number {
  const until=workingDeadlines(data);
  let next=Infinity;
@@ -115,6 +123,13 @@ export function nextSessionActivityDeadline(data:WireCockpitData,now:number):num
   if(s.state!=='running')continue;
   const end=until.get(sessionKey(s));
   if(end!==undefined&&end>now)next=Math.min(next,end);
+ }
+ // The same match Where makes: a detail row for this session and subscription replaces the history flag.
+ const detailed=new Map((data.details?.sessions??[]).map(s=>[s.sessionRef,s.subscriptionRef]));
+ const usage=data.history?.usage;
+ for(const range of [usage?.today,usage?.recent7d,usage?.recent30d])for(const s of range?.sessions??[]){
+  if(detailed.get(s.sessionRef)===s.subscriptionRef)continue;
+  next=Math.min(next,historyRunningUntil(s,now)??Infinity);
  }
  return next;
 }

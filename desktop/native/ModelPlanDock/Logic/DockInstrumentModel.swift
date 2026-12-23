@@ -410,6 +410,7 @@ public enum TEWidgetTimeline {
     /// Matches the Deck's tape: use only an admitted live window, with its first reset and the producer's paced estimate.
     public static func preview(_ reading: DockInstrumentInput, now: Date, at: Date) -> DockInstrumentInput {
         var result = reading
+        result.engineBindingWindowID = nil
         result.selectionMemory = nil
         result.windows = reading.windows.map { window in
             var projected = window

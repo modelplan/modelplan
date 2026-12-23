@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 import tempfile
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import MagicMock, patch
 
 import reader_perf
@@ -123,6 +123,31 @@ class ReaderPerfTests(unittest.TestCase):
         values = {key: limit for key, (_, limit) in reader_perf.PACKAGE_LIMITS.items()}
         checks, _ = reader_perf.compare_package(values, {})
         self.assertTrue(all(c["status"] == "missing" for c in checks))
+
+    def test_supplied_baseline_file_must_hold_the_measurements(self):
+        values = {key: limit for key, (_, limit) in reader_perf.PACKAGE_LIMITS.items()}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "measurements.json"
+            source.write_text(json.dumps(values))
+            baseline = root / "baseline.json"
+            argv = ["reader_perf.py", "--dir", directory, "--packaged", str(source)]
+            supplied = argv + ["--baseline-packaged", str(baseline)]
+            baseline.write_text(json.dumps(values))
+            for accepted in (argv, supplied):
+                with patch("sys.argv", accepted), redirect_stdout(io.StringIO()):
+                    self.assertEqual(reader_perf.main(), 0)
+            for text in ("null", "", "{}", "[]", "[1]", "0", "false", '"text"', '{"other": 1}'):
+                for extra in ([], ["--report-only"]):
+                    with self.subTest(baseline=text, extra=extra):
+                        baseline.write_text(text)
+                        with patch("sys.argv", supplied + extra), redirect_stdout(io.StringIO()), \
+                                redirect_stderr(io.StringIO()):
+                            try:
+                                status = reader_perf.main()
+                            except SystemExit as exit_:
+                                status = exit_.code
+                        self.assertNotEqual(status, 0)
 
     def test_package_invalid_values_are_missing(self):
         for invalid in (True, -1, float("nan"), float("inf"), "12"):

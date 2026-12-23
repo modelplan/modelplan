@@ -493,6 +493,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var onGlancePageChanged: (((any CockpitGlancePage)?) -> Void)?
   /// What the Glance page asks the app for (its three entry actions, Alerts' retry and Settings keys).
   public var onGlanceIntent: ((CockpitIntent) -> Void)?
+  public var onTEUpdateAcknowledged: ((UUID) -> Void)?
   public private(set) var glancePage: (any CockpitGlancePage)?
   /// The theme the Glance page shows. The app answers with its plate's finish (black is night, silver is day), so the
   /// plate and the page cannot disagree; nil leaves the Deck's theme. Read at every send to the Glance page.
@@ -631,7 +632,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private func receiveGlanceIntent(_ intent: CockpitIntent) {
     switch intent {
-    case .scopeSelect, .cautionAck, .pinnedModels, .rangeSelect, .newsLook, .unreadAck: receiveIntent(intent)
+    case .scopeSelect, .cautionAck, .pinnedModels, .rangeSelect, .newsLook, .unreadAck, .teAcknowledgeUpdate: receiveIntent(intent)
     case .glanceOpenMember(let key):
       guard glancePresented, let delivery, key != "all", !hiddenMembers.contains(key) else { return }
       if let reply = lastReply, reply.id == glanceReplyID, reply.delivery == delivery, CockpitMemberScopes.keys(reply.data).contains(key) {
@@ -973,6 +974,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if case .pluginsEdit(let state) = intent { onPluginsEdit?(state); return }
     if case .newsLook(let events) = intent { if (1...64).contains(events.count) { onNewsLook?(events) }; return }
     if case .pluginClose(let id) = intent { if CockpitPluginWire.validID(id) { onPluginClose?(id) }; return }
+    if case .teAcknowledgeUpdate(let id) = intent { onTEUpdateAcknowledged?(id); return }
     if case .unreadAck(let ids) = intent {
       guard let client, let delivery, let params = try? WireUnreadAcknowledgeParams(ids: ids) else { return }
       // A lost request can be tried again by the user. Rows from Go drive both lamps.
@@ -1046,6 +1048,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     requestTicket = nil
     requestTrace = nil
     refreshAgain = false
+  }
+  /// #2157 L4: the app's presentation is ready again. Ask once more although no row changed: the read made when the
+  /// context arrived can have been refused before consent and rows were accepted, and nothing else would ask.
+  public func recover() {
+    cancelReadRetry(); readRetryAttempt = 0
+    refresh()
   }
   public func refresh() {
     // D695 (F01): a shown Glance asks with its own ticket while the Deck has no loaded page; the reply feeds both.

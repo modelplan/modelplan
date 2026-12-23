@@ -1597,6 +1597,8 @@ struct DockHelpInteraction: Equatable {
         setPresentationAllowed(false)
     }
     func resumeFromLifecycle() { lifecycleSuspended = false }
+    /// Whether the widget may be on screen now (checks only).
+    var presentationPermittedForChecks: Bool { permitted && !lifecycleSuspended }
     public func setPresentationAllowed(_ allowed: Bool) {
         guard !retired else { return }
         inputGeneration &+= 1
