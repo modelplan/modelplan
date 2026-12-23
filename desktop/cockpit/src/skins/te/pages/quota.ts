@@ -231,12 +231,14 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   })();
   const basisAt = event?.kind === 'forecast' ? eventText?.search(/ ?[（(]/) ?? -1 : -1;
   const eventCopy = basisAt < 0 ? eventText : eventText?.slice(0, basisAt);
-  // Spec section 5: the shorter form leaves out the window name; fitQuotaConclusion takes it when the line overflows.
+  // Spec section 5: the shorter form leaves out the window name, or an announced reset's "(unconfirmed)";
+  // fitQuotaConclusion takes it when the line overflows.
   const compact = event?.kind === 'forecast' ? events.forecast('', when(true)).split(/ ?[（(]/)[0] :
-    event?.kind === 'reset' && event.window ? events.reset('', when()) + pageNote : '';
+    event?.kind === 'reset' && event.window ? events.reset('', when()) + pageNote :
+      event?.kind === 'announced' ? events.announcedShort(when()) + pageNote : '';
   const eventHTML = event && eventText ? `<i class="te-tape-event-mark" data-mark="${tapeEventMark(event.kind)}" aria-hidden="true"></i>${
     selected ? '' : `<button type="button" class="te-tape-event-name" data-act="tape-member" data-member="${html(event.row.id)}" title="${html(eventName)}">${html(eventName)}</button> `
-  }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
+  }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''}${event.kind === 'announced' ? ' data-announced' : ''} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
     basisAt < 0 ? '' : `<small>${html(eventText.slice(basisAt))}</small>`}` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
   // #2702: previewing a date-only announcement itself, the plate says its day without a clock.
@@ -251,7 +253,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const noticeLine = previewAt || !notice ? '' : [event ? c.local(notice.heading) : '', noticeDetail].filter(Boolean).join(' · ');
   const note = c.note ? tapeNoteText(locale, c.note, c.local) : '';
   const title = [heading, note || noticeLine].filter(Boolean).join(' · ');
-  const stampHTML = previewAt ? `<span class="te-tape-preview">${preview} <span class="te-tape-plate">${html(stamp)}</span></span>` : '';
+  const stampHTML = previewAt ? `<span class="te-tape-preview"><span data-role="tape-preview-word">${preview}</span> <span class="te-tape-plate">${html(stamp)}</span></span>` : '';
   const factHTML = previewAt ? stampHTML + (eventHTML ? ' · ' + eventHTML : '') : eventHTML || html(heading);
   const more = note ? `<span class="te-tape-note">${html(note)}</span>` : !previewAt && !event && noticeDetail ? `<span>${html(noticeDetail)}</span>` : '';
   const lineHTML = factHTML + (more ? `<small class="te-conclusion-more"> · ${more}</small>` : '');

@@ -533,6 +533,53 @@ test('D895 x51: Glance names the local day of a forecast and reset', async ({ br
   }
 });
 
+// #2919: the whole sentence does not fit 352 pt beside any name, so the line keeps the name and drops "(unconfirmed)".
+for (const theme of ['day', 'night']) {
+  test(`#2919: the Glance announced-reset line keeps the name and the time uncut (${theme})`, async ({ browser }, testInfo) => {
+    const page = await browser.newPage({ baseURL: testInfo.project.use.baseURL, timezoneId: 'UTC' });
+    try {
+      const { receive } = await open(page, theme);
+      const line = page.locator('[data-role=glance-conclusion]');
+      for (const name of ['Codex', 'Claude Code']) {
+        // Monday midnight is the widest weekday and time the seven days ahead of this fixed Wednesday can name.
+        for (const [precision, at, shown] of [['deadline', '2026-11-05T20:42:00Z', 'Thu 20:42'],
+          ['deadline', '2026-11-09T00:00:00Z', 'Mon 00:00'], ['date', '2026-11-05T00:00:00Z', 'Thu']]) {
+          const data = readings();
+          data.projection.rows[0].name = { en: name, zh: name };
+          // The announcement is the next event: every measured reset comes after it.
+          for (const row of data.projection.rows) for (const account of row.accounts) {
+            account.windows = [{ ...account.windows.find(window => window.role === 'weekly') ?? account.windows[0],
+              resetsAt: '2026-11-10T12:00:00Z' }];
+          }
+          data.details.forecasts = [];
+          data.projection.unread = { records: [] };
+          data.details.resetEvents = [{ version: 1, id: 'announced', rowId: 'codex', provider: 'openai', kind: 'direct_reset',
+            status: 'announced', publishedAt: now.toISOString(), expiresAt: '2026-11-11T00:00:00Z',
+            schedule: { from: at, through: at, precision }, source: { kind: 'publication', publicationId: '0123456789abcdef01234567' } }];
+          expect(await receive('display', { data })).toBe(true);
+          const sentence = line.locator('span[data-compact]');
+          await expect(sentence).toHaveText('announced reset ' + shown);
+          await expect(sentence).toHaveAttribute('title', `announced reset ${shown} (unconfirmed)`);
+          await expect(line.locator('b')).toHaveText(name);
+          // Neither the line nor the name is clipped, and the sentence's last letter is inside the line.
+          expect(await line.evaluate(node => {
+            const width = element => {
+              const range = document.createRange();
+              range.selectNodeContents(element);
+              return range.getBoundingClientRect();
+            };
+            const bold = node.querySelector('b'), text = node.querySelector('[data-compact]');
+            return [node.scrollWidth <= node.clientWidth, width(bold).width <= bold.getBoundingClientRect().width + 0.05,
+              width(text).right <= node.getBoundingClientRect().right];
+          }), `${name}, ${shown}`).toEqual([true, true, true]);
+        }
+      }
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 test('Codex review #1716: Glance reads the plan-wide window, never a model-scoped one in its place', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();

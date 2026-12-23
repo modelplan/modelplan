@@ -209,10 +209,16 @@ export function fitQuotaConclusion(c: TE) {
   // Text that only runs on after the fact is cut at the end of the line; it takes no room from the name or the window.
   const more = heading.querySelector<HTMLElement>('.te-conclusion-more');
   if (more) more.style.display = 'none';
+  const previewWord = heading.querySelector<HTMLElement>('[data-role=tape-preview-word]');
+  if (previewWord) previewWord.hidden = false;
   if (detail) {
+    const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
     detail.textContent = detail.title;
-    if (heading.scrollWidth > heading.clientWidth || name && name.scrollWidth > name.clientWidth) {
+    if (cut()) {
       detail.textContent = detail.dataset.compact!;
+      // #2919: beside the plate and the arrows "announced reset" still takes the name's room. The plate and "Back to now"
+      // already say this is a preview, so the word goes before the subscription's name does.
+      if (previewWord && detail.hasAttribute('data-announced') && cut()) previewWord.hidden = true;
     }
   }
   const excess = heading.scrollWidth - heading.clientWidth;
