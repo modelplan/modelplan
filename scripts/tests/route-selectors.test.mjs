@@ -146,6 +146,12 @@ test("upstream JS comparison detects regex spacing and line terminators", async 
   }
 });
 
+test("a Unicode line separator does not end a line comment outside JavaScript", () => {
+  const hash = (source) => extract(source, "x.go", "f").bodyHash;
+  const plain = hash("func f() {\n  return\n}\n");
+  assert.equal(hash("func f() {\n  return // a\u{2028}b }\n}\n"), plain);
+});
+
 test("upstream comparison: unchanged, changed, moved and missing, and the report lists deviations", async () => {
   const src = "func f() {\n  return 1\n}\n";
   const pin = { provider: "p", role: "authority", app: "CodexBar", repo: "o/r", commit: "a".repeat(40), path: "x.go", symbol: "f", ...(({ lines, bodyHash }) => ({ lines, bodyHash }))(extract(src, "x.go", "f")) };
