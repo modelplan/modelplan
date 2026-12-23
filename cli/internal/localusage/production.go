@@ -106,7 +106,7 @@ func HistoryToolRootLive(tool, root string) bool {
 		return HistoryDetected(tool, root)
 	}
 	if tool == antigravityTool {
-		return agRootLive(root)
+		return detect.AntigravityHistoryFolder(root)
 	}
 	return HistoryRootLive(tool == "kimi", root)
 }
@@ -121,9 +121,9 @@ func HistoryDetected(tool, root string) bool {
 	case "copilot":
 		return detect.LocalRoot(root) || detect.LocalRoot(filepath.Join(root, "..", "otel"))
 	case antigravityTool:
-		// Presence of the tool's own directory, the same signal detection already uses; the
-		// conversation store below it is not listed.
-		return detect.LocalRoot(filepath.Join(root, ".gemini", "antigravity"))
+		// Presence of the tool's own directory or of a conversation folder, the same signals
+		// detection uses; nothing is listed.
+		return detect.LocalRoot(filepath.Join(root, ".gemini", "antigravity")) || detect.AntigravityHistoryFolder(root)
 	case "gemini":
 		// The reader's own path check (no symlink anywhere on the path) applies to the root first.
 		if safePath(root, true) != nil {
@@ -346,8 +346,9 @@ func ForgetProductionHistoryLocked(cache, tool string) error {
 }
 
 // CheckUsage runs the production history decoder with a fresh, in-memory
-// checkpoint. The caller receives only session counts and observed model IDs.
-func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission consent.Admission) (int, []string, string) {
+// checkpoint; cache is read only for the verified publication's model aliases.
+// The caller receives only session counts and observed model IDs.
+func CheckUsage(ctx context.Context, home, cache, tool string, now time.Time, admission consent.Admission) (int, []string, string) {
 	if admission.CleanupPending(tool) || admission.CleanupPending(tool+".local_history") || !consent.CurrentFence(admission.Fence()) {
 		return 0, nil, "SKIP"
 	}
@@ -386,6 +387,7 @@ func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission
 			}
 		}
 	} else if tool == antigravityTool {
+		access.agLabels = agLoadPublishedLabels(cache)
 		result := readAntigravityUsage(ctx, antigravityDatabases(root, access.StillValid), access, now, 30)
 		status = result.Availability
 		for _, session := range result.Sessions {

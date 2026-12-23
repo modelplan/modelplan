@@ -104,7 +104,14 @@ func queryOpenCode(db *sql.DB, where string, args ...any) ([]dbRow, error) {
 	return queryOpenCodeRows(db, true, where, args...)
 }
 
+// queryOpenCodeRows is queryOpenCodeAll without the rows whose token counts cannot be scanned.
 func queryOpenCodeRows(db *sql.DB, projects bool, where string, args ...any) ([]dbRow, error) {
+	rows, err := queryOpenCodeAll(db, projects, where, args...)
+	return slices.DeleteFunc(rows, func(r dbRow) bool { return r.unscanned }), err
+}
+
+// queryOpenCodeAll also returns the unreadable rows, for the usage diagnostic.
+func queryOpenCodeAll(db *sql.DB, projects bool, where string, args ...any) ([]dbRow, error) {
 	dir, join, pid, pname, seq := "''", "", "''", "''", "NULL"
 	forks := map[string]int64{}
 	if hasColumns(db, "session_message", "seq") {
@@ -156,10 +163,13 @@ func queryOpenCodeRows(db *sql.DB, projects bool, where string, args ...any) ([]
 		var r dbRow
 		var id, tokens string
 		var input, read, write, at sql.NullInt64
+		var rawInput, rawRead, rawWrite any
 		var linked int
-		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &tokens, &r.cwd, &r.np.ID, &r.np.Name, &input, &read, &write, &at, &linked) != nil {
+		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &tokens, &r.cwd, &r.np.ID, &r.np.Name, &rawInput, &rawRead, &rawWrite, &at, &linked) != nil {
 			continue
 		}
+		r.unscanned = input.Scan(rawInput) != nil || read.Scan(rawRead) != nil || write.Scan(rawWrite) != nil
+		r.badTokens = r.unscanned || tokenacct.OpenCodeTokensUnreadable(tokens)
 		r.TokenKinds = TokenKinds{InputTokens: nullCount(input), CacheReadTokens: nullCount(read), CacheWriteTokens: nullCount(write)}
 		if b, reportedTotal, ok := tokenacct.OpenCodeTokens(tokens); ok {
 			r.out = sat(b.Output, b.Reasoning)

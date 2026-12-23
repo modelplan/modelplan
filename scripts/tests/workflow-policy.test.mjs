@@ -525,7 +525,7 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.match(text, /^  schedule:\n    - cron: "[0-9]+ [0-9]+ \* \* \*"\n/m, "a nightly schedule");
   assert.doesNotMatch(text, /gui-ci/, "no label starts a GUI leg on pull_request");
   const scope = job("gui-scope");
-  assert.match(scope, /if: \$\{\{ !cancelled\(\) && !inputs\.mac_ci_probe && !inputs\.perf && \(\(github\.event_name == 'workflow_dispatch' && \(inputs\.gui \|\| inputs\.sha != ''\)\) \|\| \(github\.event_name == 'merge_group' && needs\.queue-scope\.outputs\.gui == 'true'\) \|\| github\.event_name == 'schedule'\) \}\}/);
+  assert.match(scope, /if: \$\{\{ !cancelled\(\) && !inputs\.mac_ci_probe && !inputs\.perf && \(\(github\.event_name == 'workflow_dispatch' && \(inputs\.gui \|\| inputs\.sha != ''\)\) \|\| \(github\.event_name == 'merge_group' && \(needs\.queue-scope\.outputs\.gui == 'true' \|\| inputs\.queue_gui == 'true'\)\) \|\| github\.event_name == 'schedule'\) \}\}/);
   for (const name of ["native", "native-hosted", "native-owner-gui"]) {
     const body = job(name);
     assert.match(body, /needs: \[gui-scope, gui-defer, gui-pool\]\n/, name);
@@ -551,6 +551,14 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.match(macReader, /persist-credentials: false/);
   assert.match(macReader, /reader_perf\.py --dir/);
   assert.doesNotMatch(macReader, /--report-only|secrets\./);
+  // #2101: the packaged app is measured for a given commit on the same runners, read-only, and only collected so far.
+  assert.match(macReader, /^permissions:\n  contents: read\nconcurrency:/m);
+  assert.deepEqual([...new Set(macReader.match(/runs-on: .*/g))].sort(), ["runs-on: macos-15", "runs-on: ubuntu-latest"]);
+  assert.equal(macReader.match(/permissions:/g).length, 2, "only train-idle has its own permissions");
+  assert.match(macReader, /before_sha:[\s\S]*?default: 49e0083a918425575379e0bf71e7e2e0985a8765\n/);
+  assert.match(macReader, /"\$SUBJECT_SHA" =~ \^\[0-9a-f\]\{40\}\$/);
+  assert.match(macReader, /packaged_perf\.py measure/);
+  assert.match(macReader, /reader_perf\.py --dir "\$RUNNER_TEMP\/packaged-table" --packaged-collect/);
   for (const name of ["cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 
@@ -711,6 +719,9 @@ test("the compile runner is confined to main's mac-compile.yml trigger, dispatch
     ["          path: pr\n          persist-credentials: false\n", "          path: pr\n"],                                         // persisted credentials
     ["          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          T: ${{ secrets.X }}\n"], // a secret
     ["slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]", "slot: [modelplan-mac-gui]"],                                    // another runner
+    ["'modelplan-compile-slot-2') && 'modelplan-compile-slot-2'", "'modelplan-compile-slot-2') && 'none'"],                       // #2260: a current slot queues a job
+    ["        exclude:\n", "        include:\n"],                                                                                    // more legs
+    ["slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]", "slot: ${{ fromJSON(needs.plan.outputs.seed_slots) }}"],
     ['modelplan-compile, "${{ matrix.slot }}"]', '"${{ matrix.slot }}"]'],                                                        // outside the compile pool
     ["needs.plan.outputs.plan != '' && github.repository", "true && github.repository"],                                          // seed gate changed
     ["  compile:\n", "  compile2:\n    needs: plan\n    " + MAC_COMPILE_IF + "\n    " + MAC_COMPILE_ROUTE + "\n    steps: []\n  compile:\n"], // a second Mac job
@@ -1253,12 +1264,13 @@ test("2422: required heavy families skip draft scope, rerun on ready, and retain
     assert.equal(runTitle("merge_group", false), "", family);
     const scope = doc.jobs["queue-scope"];
     const condition = scope.if.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
-    const enabled = (event_name, draft) => new Function("github", "return " + condition)({
+    const enabled = (event_name, draft, inputs = {}) => new Function("github", "inputs", "return " + condition)({
       event_name, event: { pull_request: { draft } },
-    });
+    }, inputs);
     assert.equal(enabled("pull_request", true), false, family);
     assert.equal(enabled("pull_request", false), true, family);
     assert.equal(enabled("merge_group", false), true, family);
+    for (const queue_run of ["true", "false"]) assert.equal(enabled("merge_group", false, { queue_run }), false, `${family}: the shared decision replaces the local one`);
     assert.ok(doc.on.pull_request.types.includes("ready_for_review"), family);
     assert.ok(doc.on.pull_request.types.includes("synchronize"), family);
     const paths = scope.steps.find((step) => step.id === "scope").env.QUEUE_PATHS;
@@ -1268,7 +1280,8 @@ test("2422: required heavy families skip draft scope, rerun on ready, and retain
       assert.equal(matches.test("desktop/native/Sources/ModelPlanShell/Example.swift"), true, family);
     }
     assert.ok(doc.on.push.paths.length, family);
-    assert.deepEqual(doc.on.merge_group, { types: ["checks_requested"] }, family);
+    assert.equal(doc.on.merge_group, undefined, family);
+    assert.equal(doc.on.workflow_call.inputs.queue_run.type, "string", family);
   }
 });
 
@@ -1579,13 +1592,8 @@ test("merge gate runner policy rejects reserved labels and structural bypasses",
   const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
   const cases = [
-    // #2696: the only other job is the read-only slot decision.
     [text.replace("\njobs:\n", "\njobs:\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"), "publisher job"],
-    [text.replace("  decide:\n", "  decide:\n    environment: merge-gates\n"), "publisher job"],
     [text.replace("    runs-on: ubuntu-latest\n", "    runs-on: macos-15\n"), "publisher job"],
-    [text.replace("      pull-requests: read\n", "      pull-requests: write\n"), "publisher job"],
-    [text.replace("  decide:\n", "  decide:\n    container: example/image\n"), "publisher job"],
-    [text.replace("    steps:\n      - id: head\n", "    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n        with:\n          persist-credentials: false\n      - id: head\n"), "publisher job"],
     [text.replace("  issue_comment:", "  'push':\n  issue_comment:"), "may start only"],
     [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ secrets['EXAMPLE'] }}"), "may not use secrets"],
     [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ format('{0}{1}', 'x', secrets.EXAMPLE) }}"), "may not use secrets"],

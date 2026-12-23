@@ -209,6 +209,7 @@
         "keychain_unset",
         "keychain_denied",
         "keychain_canceled",
+        "keychain_not_found",
         "keychain_confirmation_needed",
         "keychain_unavailable",
         "keychain_temporarily_unavailable",

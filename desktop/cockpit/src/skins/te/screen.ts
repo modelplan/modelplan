@@ -15,7 +15,9 @@ import type { PageContext } from './page.js';
 import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
+import { fitHistoryNotices } from './usage-data.js';
 import { paintTapeCursor, resetTape } from './tape-input.js';
+import { teHardwareWords } from '../../strings/te/hardware.js';
 import { follow } from './tape-push.js';
 import { escapeHTML as html, tapeHTML } from './tape.js';
 import { sameLocalDay } from './usage.js';
@@ -80,7 +82,7 @@ export function refresh(c: TE, deliveredAt: number) {
     c.more ? moreModelsHTML(c) :
     pageView && (pageView.showsFailed || !selected?.failed) && (!showingEffortPreview || pageView.overridesEffortPreview) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
-    const hint = `class="te-lock-hint" role="status">${html(c.lockHint)}`;
+    const hint = `class="te-lock-hint" role="status">${html(teHardwareWords[c.appearance.locale][c.lockHint])}`;
     const heading = /<h2\b[^>]*>[\s\S]*?<\/h2>/;
     if (lowerHTML.startsWith('<h2 class="te-compare-head">')) {
       lowerHTML = lowerHTML.replace(heading, title => title.replace(/(?:<small>[^<]*<\/small>)?<\/h2>$/, () => `<small ${hint}</small></h2>`));
@@ -174,6 +176,7 @@ export function refresh(c: TE, deliveredAt: number) {
     if (tapeRange && tape && tapeRange !== tape.dataset.range) c.refreshTapeLegend?.();
     if (document.fonts.status === 'loading') void document.fonts.ready.then(() => {
       fitQuotaConclusion(c);
+      fitHistoryNotices(c.screen);
       paintTapeCursor(c);
       c.syncKnobHint?.();
     });
@@ -184,6 +187,7 @@ export function refresh(c: TE, deliveredAt: number) {
       c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
     }
   }
+  fitHistoryNotices(c.screen);
   synchronizeActivityLamps(c);
   paintTapeCursor(c);
   c.tour.show(c.active && !!c.model && !c.alerts && !c.root.hasAttribute('data-keyboard-help-open'), c.appearance.teTour === true, c.appearance.locale);

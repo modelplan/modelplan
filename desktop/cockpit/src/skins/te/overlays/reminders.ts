@@ -9,6 +9,7 @@ import { teCommonWords, teDuration } from '../../../strings/te/common.js';
 import { teEventMonthDay, teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
+import { readAt } from '../page.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, HOUR, tapePlateTime } from '../tape.js';
 
@@ -134,7 +135,7 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const failure = item.readFailure;
     const retry = failure?.cause === 'causeNetwork' || failure?.cause === 'causeSignIn';
     const last = failure && Number.isFinite(failure.lastSuccessfulAt) ?
-      `<small>${html(teQuotaWords[locale].lastSuccessful + past(failure.lastSuccessfulAt))}</small>` : '';
+      `<small>${html(teQuotaWords[locale].lastSuccessful + readAt(c, failure.lastSuccessfulAt, now))}</small>` : '';
     // A quota row does not repeat the banked-reset count (item.detail): an expiring reserve has its own row.
     const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') : '';
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';

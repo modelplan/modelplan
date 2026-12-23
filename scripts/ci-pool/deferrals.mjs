@@ -1,56 +1,114 @@
 // SPDX-License-Identifier: MIT
 // Owner 2026-12-02: merge-queue runs may defer native-owner-gui (job gui-owner-deferral, see desktop.yml gui-pool) to the nightly
-// main GUI run. When that nightly fails, name the PRs deferred since the last green nightly so they get fixed or reverted.
+// main GUI run. When that nightly fails, name the deferred PRs no nightly owner GUI job has passed on, so they get fixed or reverted.
 //   node scripts/ci-pool/deferrals.mjs   (env: GITHUB_TOKEN, GITHUB_REPOSITORY, OWN_RUN_ID, GITHUB_STEP_SUMMARY)
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+// A merge group's desktop jobs are in its desktop.yml run, or in the ci.yml run that calls desktop.yml (#2312).
 export const DEFER_JOB = "gui-owner-deferral";
+const DEFER_JOBS = [DEFER_JOB, `desktop / ${DEFER_JOB}`];
+const QUEUE_PAGES = 8; // 100 runs each, per workflow.
+const JOB_REQUESTS = 800; // One or more per run read, against the token's hourly limit.
 export const prOfQueueBranch = (b) => Number(/^gh-readonly-queue\/main\/pr-([1-9][0-9]*)-/.exec(String(b ?? ""))?.[1]) || null;
 
-// runs: desktop.yml merge_group runs (newest first or not), jobsOf(run) -> its jobs. Returns [{pr, sha, run}] created after sinceMs.
+// runs: desktop.yml and ci.yml merge_group runs (newest first or not), jobsOf(run) -> its jobs. Returns [{pr, sha, run}] created at or after sinceMs.
 export async function collectDeferrals({ runs, jobsOf, sinceMs = 0 }) {
   const out = [];
   for (const r of runs) {
-    if (r.event !== "merge_group" || !(Date.parse(r.created_at) > sinceMs)) continue;
+    if (r.event !== "merge_group" || !(Date.parse(r.created_at) >= sinceMs)) continue;
     const pr = prOfQueueBranch(r.head_branch);
     if (!pr) continue;
     const jobs = await jobsOf(r);
-    if (jobs.some((j) => j.name === DEFER_JOB && j.conclusion === "success")) out.push({ pr, sha: r.head_sha, run: r.id });
+    if (jobs.some((j) => DEFER_JOBS.includes(j.name) && j.conclusion === "success")) out.push({ pr, sha: r.head_sha, run: r.id });
   }
   return out;
 }
 
+// The newest nightly whose owner GUI job passed, whatever the run concluded: the independent Linux job can fail beside it.
 export async function lastGreenNightly(runs, ownRunId, jobsOf) {
-  const successful = runs.filter((r) => r.event === "schedule" && r.conclusion === "success" && String(r.id) !== String(ownRunId))
+  const nightlies = runs.filter((r) => r.event === "schedule" && String(r.id) !== String(ownRunId))
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-  for (const run of successful) {
+  for (const run of nightlies) {
     const jobs = await jobsOf(run);
     const ownerGuiPassed = jobs.some((job) => job.conclusion === "success" &&
       (job.labels ?? []).includes("modelplan-mac-gui") && /\/ native(?:-owner-gui)? \(macos-latest\)$/.test(job.name));
-    if (ownerGuiPassed) return Date.parse(run.created_at);
+    if (ownerGuiPassed) return run;
   }
-  return 0;
+  return null;
+}
+
+// A group built before the verified commit was made is either inside it or never lands, so older runs need no reading.
+// The nightly's own start time is too late a bound: a group built before it can land after the commit it checked out.
+const sinceOf = (nightly) => Date.parse(nightly?.head_commit?.timestamp) || 0;
+
+// A queue group lands on main as built, so the nightly verified a deferred leg exactly when its commit contains it.
+async function unverified(list, nightly, contains) {
+  const out = [];
+  for (const d of list) if (!nightly || !(await contains(nightly.head_sha, d.sha))) out.push(d);
+  return out;
 }
 
 export const alertText = (list) => list.length
   ? `Nightly main GUI run failed while owner GUI legs were deferred for ${list.map((d) => `#${d.pr} (${d.sha.slice(0, 8)}, run ${d.run})`).join(", ")}. Fix or revert them.`
-  : "Nightly main GUI run failed; no merge-queue owner GUI leg was deferred since the last green nightly.";
+  : "Nightly main GUI run failed; no merge-queue owner GUI leg was deferred without a later passing nightly owner GUI job.";
+
+// GitHub refuses a title over 256 characters; the body always holds the whole list.
+const issueTitle = (list) => {
+  const title = `Nightly GUI failed with deferred owner GUI legs: ${list.map((d) => "#" + d.pr).join(", ")}`;
+  return title.length > 256 ? `${title.slice(0, 253)}...` : title;
+};
+
+// Every job of a run: a ci.yml group run lists more than one page.
+export async function allJobs(get, id) {
+  const jobs = [];
+  for (let page = 1; ; page++) {
+    const data = await get(`/actions/runs/${id}/jobs?filter=latest&per_page=100&page=${page}`);
+    jobs.push(...data.jobs);
+    if (data.jobs.length < 100 || jobs.length >= data.total_count) return jobs;
+  }
+}
 
 async function main(env) {
   const base = `https://api.github.com/repos/${env.GITHUB_REPOSITORY}`;
   const get = async (path) => { const r = await fetch(path.startsWith("http") ? path : base + path, { headers: { accept: "application/vnd.github+json", authorization: `Bearer ${env.GITHUB_TOKEN}`, "user-agent": "modelplan-deferrals" } }); if (!r.ok) throw new Error(`GET ${path}: HTTP ${r.status}`); return r.json(); };
   const wf = "/actions/workflows/desktop.yml/runs";
   const nightly = (await get(`${wf}?event=schedule&per_page=50`)).workflow_runs;
-  const queue = (await get(`${wf}?event=merge_group&per_page=100`)).workflow_runs;
-  const jobsOf = async (run) => (await get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`)).jobs;
-  const since = await lastGreenNightly(nightly, env.OWN_RUN_ID, jobsOf);
-  const list = await collectDeferrals({ runs: queue, jobsOf, sinceMs: since });
-  const text = alertText(list);
+  const jobsOf = (run) => allJobs(get, run.id);
+  const green = await lastGreenNightly(nightly, env.OWN_RUN_ID, jobsOf);
+  const sinceMs = sinceOf(green);
+  let truncated = false;
+  const queueRuns = async (path) => {
+    const runs = new Map(); // by id: runs that arrive while paging shift older ones onto the next page
+    for (let page = 1; ; page++) {
+      const batch = (await get(`${path}?event=merge_group&per_page=100&page=${page}`)).workflow_runs;
+      for (const run of batch) runs.set(run.id, run);
+      if (batch.length < 100 || Date.parse(batch.at(-1).created_at) < sinceMs) break;
+      if (page === QUEUE_PAGES) { truncated = true; break; }
+    }
+    return [...runs.values()];
+  };
+  const own = await queueRuns(wf);
+  // A group with its own desktop.yml run has no desktop jobs in its ci.yml run: do not spend requests on that one.
+  const ownHeads = new Set(own.map((r) => r.head_sha));
+  const shared = (await queueRuns("/actions/workflows/ci.yml/runs")).filter((r) => !ownHeads.has(r.head_sha));
+  let requests = 0, read = 0;
+  const counted = (path) => { requests++; return get(path); };
+  const queueJobs = async (run) => {
+    if (requests >= JOB_REQUESTS) { truncated = true; return []; }
+    read++;
+    return allJobs(counted, run.id);
+  };
+  const runs = [...own, ...shared].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  // An unreadable comparison (a discarded group's commit can be gone) keeps the PR named.
+  const contains = async (head, sha) => head === sha || get(`/compare/${sha}...${head}?per_page=1`)
+    .then((c) => c.status === "ahead" || c.status === "identical", () => false);
+  const list = await unverified(await collectDeferrals({ runs, jobsOf: queueJobs, sinceMs }), green, contains);
+  const text = alertText(list) + (truncated ? ` Only the newest ${read} merge-queue runs were read; older deferred PRs may be missing.` : "");
   console.log(`::error title=Nightly GUI failed::${text}`);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, text + "\n");
   if (list.length) {
-    const r = await fetch(base + "/issues", { method: "POST", headers: { accept: "application/vnd.github+json", authorization: `Bearer ${env.GITHUB_TOKEN}` }, body: JSON.stringify({ title: `Nightly GUI failed with deferred owner GUI legs: ${list.map((d) => "#" + d.pr).join(", ")}`, body: text + `\n\nNightly run ${env.OWN_RUN_ID}.` }) });
+    const r = await fetch(base + "/issues", { method: "POST", headers: { accept: "application/vnd.github+json", authorization: `Bearer ${env.GITHUB_TOKEN}` }, body: JSON.stringify({ title: issueTitle(list), body: text + `\n\nNightly run ${env.OWN_RUN_ID}.` }) });
     if (!r.ok) console.log(`::warning::could not open the alert issue (HTTP ${r.status})`);
   }
 }

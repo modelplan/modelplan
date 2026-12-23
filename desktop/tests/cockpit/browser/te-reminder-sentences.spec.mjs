@@ -170,9 +170,9 @@ for (const [locale, key, today, older] of [
   });
 }
 
-// A failed read with a short cause is dated by the failure; the line below dates the last good reading, with its day.
-for (const [locale, sentence, last] of [['en', 'Cursor network problem, quota unreadable', ['Last successful read 10:42', 'Last successful read Tue 10:42']],
-  ['zh-CN', 'Cursor 网络问题，读不到额度', ['上次成功 10:42', '上次成功 二 10:42']]]) {
+// A failed read with a short cause is dated by the failure; the line below dates the last good reading as Quota does.
+for (const [locale, sentence, last] of [['en', 'Cursor network problem, quota unreadable', ['Last successful read 10:42', 'Last successful read yesterday']],
+  ['zh-CN', 'Cursor 网络问题，读不到额度', ['上次成功 10:42', '上次成功 昨天']]]) {
   test(`#2068: the ${locale} list dates a failed read by the failure`, async ({ page }) => {
     const data = listFixture();
     const account = data.projection.rows[2].accounts[0];
@@ -190,23 +190,27 @@ for (const [locale, sentence, last] of [['en', 'Cursor network problem, quota un
 }
 
 // An exact announced time is quoted to the minute; a middle of a range, or a time published as approximate, is marked.
+// An exact moment (#2702) reads as a clock time; another single published time still counts "in …" to that minute.
 const schedules = {
   range: { from: '2026-11-06T20:00:00Z', through: '2026-11-06T21:30:00Z', precision: 'window' },
   approximate: { from: '2026-11-06T20:42:00Z', through: '2026-11-06T20:42:00Z', precision: 'approximate' },
   // Today, so that "in …" shows the minutes that rounding would lose.
   exact: { from: '2026-11-04T20:42:00Z', through: '2026-11-04T20:42:00Z', precision: 'deadline' },
+  point: { from: '2026-11-04T20:42:00Z', through: '2026-11-04T20:42:00Z', precision: 'window' },
   later: { from: '2026-11-04T20:00:00Z', through: '2026-11-04T21:30:00Z', precision: 'window' },
 };
 for (const [locale, cases] of Object.entries({
   en: [['direct_reset', 'range', 'Antigravity announced reset ~Fri 20:30'],
     ['direct_reset', 'approximate', 'Antigravity announced reset ~Fri 20:42'],
-    ['direct_reset', 'exact', 'Antigravity official reset · in 8h12 · announced'],
-    ['reset_credit', 'exact', 'Antigravity official banked reset · in 8h12 · announced'],
+    ['direct_reset', 'exact', 'Antigravity official reset · 20:42 · announced'],
+    ['reset_credit', 'exact', 'Antigravity official banked reset · 20:42 · announced'],
+    ['reset_credit', 'point', 'Antigravity official banked reset · in 8h12 · announced'],
     ['reset_credit', 'later', 'Antigravity official banked reset · ~in 8h30 · announced']],
   'zh-CN': [['direct_reset', 'range', 'Antigravity 官宣约 五 20:30 重置'],
     ['direct_reset', 'approximate', 'Antigravity 官宣约 五 20:42 重置'],
-    ['direct_reset', 'exact', 'Antigravity 官方额度重置 · 8h12后 · 已公告'],
-    ['reset_credit', 'exact', 'Antigravity 官方额外重置 · 8h12后 · 已公告'],
+    ['direct_reset', 'exact', 'Antigravity 官方额度重置 · 20:42 · 已公告'],
+    ['reset_credit', 'exact', 'Antigravity 官方额外重置 · 20:42 · 已公告'],
+    ['reset_credit', 'point', 'Antigravity 官方额外重置 · 8h12后 · 已公告'],
     ['reset_credit', 'later', 'Antigravity 官方额外重置 · 约 8h30后 · 已公告']],
 })) {
   test(`#2068: the ${locale} list marks an announced time that was not announced as such`, async ({ page }) => {
