@@ -15,6 +15,8 @@ Own-session cumulative `tokenUsage` counters: input, output, cache read, cache c
 - [Pulse@78eddaaf](https://github.com/qunqin24/Pulse/blob/78eddaaf9f19bc17c5a5446aee8d98724961b8f9/Sources/Pulse/Usage/Readers/DroidSessionReader.swift): distinguishes aggregate settings usage from tokenless transcript replies; applies its own historical/time and counter semantics. ModelPlan keeps its stricter undated/unallocated representation and does not distribute a total over replies.
 - [tokscale@669fdaee](https://github.com/junhoyeo/tokscale/blob/669fdaeec54502a30468adbfa97789bb7ee2b762/crates/tokscale-core/src/sessions/droid.rs): reads settings and can inspect a sibling transcript/model or filesystem timestamp. Those extra inference paths are not adopted by this reader.
 
+Pulse and ccusage file the whole cumulative count under the settings' current model. ModelPlan leaves the model empty on purpose, because a session can change model and the file does not say which tokens belong to which. The missing `m` in the #2515 comparison is this rule; the token counts agree.
+
 ## Candidate paths
 
 | Path | Carrier | Auth | Endpoint status | Side effects | Red-line check |

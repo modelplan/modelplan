@@ -300,6 +300,17 @@ func CockpitPeakCalendarEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityCockpitVisibleScopeV1 opts in to CockpitQueryParams.HiddenSubscriptions: the comparison's "all" scope
+// leaves out the subscriptions the App hides.
+const CapabilityCockpitVisibleScopeV1 = "cockpitVisibleScopeV1"
+
+type cockpitVisibleScopeContextKey struct{}
+
+func CockpitVisibleScopeEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitVisibleScopeContextKey{}).(bool)
+	return enabled
+}
+
 func CockpitPeaksEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(cockpitPeaksContextKey{}).(bool)
 	return enabled
