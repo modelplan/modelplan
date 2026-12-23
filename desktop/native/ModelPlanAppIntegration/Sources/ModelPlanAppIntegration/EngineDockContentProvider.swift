@@ -369,7 +369,7 @@ public enum EngineDeadlineFacts {
             var descriptions:[String:String]=[:]
             for window in account.windows {
                 if let reset=date(window.resetsAt) { resets[window.id]=reset }
-                else if let expiry=date(window.expiresAt) { expiries[window.id]=expiry }
+                else if window.role == .other, let expiry=date(window.expiresAt) { expiries[window.id]=expiry }
                 switch window.role {
                 case .daily: descriptions[window.id]=english ? "Daily":"每日"
                 case .monthly: descriptions[window.id]=english ? "Monthly":"每月"
@@ -726,7 +726,7 @@ public enum EngineDeadlineFacts {
         // outlive the real reset by hours when the reading was taken near the window's end, so no reset means no kept value.
         // A one-time grant has no reset; its producer-stated expiry ends it in the same way.
         let reset = date(window.resetsAt)
-        guard let end = reset ?? date(window.expiresAt) else { return nil }
+        guard let end = reset ?? (window.role == .other ? date(window.expiresAt) : nil) else { return nil }
         // Q1: the engine's display deadline (reset, or 24 h after this window's own reading) ends a kept value too.
         let until = date(window.displayUntil).map { min($0, end) } ?? end
         guard until.timeIntervalSinceReferenceDate.isFinite, until > now else { return nil }

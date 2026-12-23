@@ -12,6 +12,8 @@ public final class TEShellAnimator {
     public let core: LampColor?
     public let glowColor: LampColor
     public let glowOpacity: Double
+    /// The whole lamp's opacity: below 1 only while a running lamp breathes.
+    public var opacity: Double = 1
   }
 
   public struct Frame: Equatable, Sendable {
@@ -79,7 +81,20 @@ public final class TEShellAnimator {
     return TECubicBezier(values[0], values[1], values[2], values[3])
   }()
 
+  /// The web lamp's `te-breathe` keyframes (1 → 0.35 at 60 % → 1 over 4 s, one curve per segment), the same
+  /// cycle as the widget's `TEWidgetActivityLamp`.
+  private static let breathCurve = TECubicBezier(0.45, 0, 0.55, 1)
+
+  private static func breathOpacity(at seconds: Double) -> Double {
+    let phase = seconds.truncatingRemainder(dividingBy: 4)
+    let progress = phase <= 2.4 ? phase / 2.4 : (4 - phase) / 1.6
+    return 1 - 0.65 * breathCurve.value(progress)
+  }
+
   private let clock: TEControlClock
+  /// Unix time, so the Deck, Glance and widget lamps share one phase.
+  private let wallSeconds: () -> Double
+  private var breathing: Set<String> = []
   private var litLamps: [String: LampColor] = [:]
   private var glows: [String: Glow] = [:]
   private var lastFrame = Frame.rest
@@ -101,8 +116,9 @@ public final class TEShellAnimator {
     }
   }
 
-  public init(clock: TEControlClock) {
+  public init(clock: TEControlClock, wallSeconds: @escaping () -> Double = { Date().timeIntervalSince1970 }) {
     self.clock = clock
+    self.wallSeconds = wallSeconds
   }
 
   /// Applies the authoritative lit lamps. A replaced core disappears on this frame and its glow can linger.
@@ -110,6 +126,7 @@ public final class TEShellAnimator {
     visibleLamps = nil
     disabledLampParents = []
     blankKeys = []
+    breathing = []
     let nowMs = clock.nowMs
     for id in Set(litLamps.keys).union(lamps.keys) where litLamps[id] != lamps[id] {
       let oldColor = litLamps[id]
@@ -141,6 +158,7 @@ public final class TEShellAnimator {
     visibleLamps = visible
     disabledLampParents = disabled
     blankKeys = blank
+    breathing = Set(lamps.filter { $0.breathing == true && colors[$0.partId] != nil }.map(\.partId))
     for id in blank {
       pressed.removeValue(forKey: id)
       strokes.removeValue(forKey: id)
@@ -168,6 +186,10 @@ public final class TEShellAnimator {
     self.focus = focus
   }
 
+  /// A running lamp keeps the shell drawing until it stops running; the host pauses this while unseen.
+  public var isBreathing: Bool { !reduceMotion && !breathing.isEmpty }
+
+  /// A press, seat or glow transition that ends by itself.
   public var isAnimating: Bool {
     let nowMs = clock.nowMs
     return glows.values.contains { !$0.hasEnded(at: nowMs) }
@@ -196,6 +218,10 @@ public final class TEShellAnimator {
     var frame = litLamps.mapValues { LampFrame(core: $0, glowColor: $0, glowOpacity: 1) }
     for (id, glow) in glows {
       frame[id] = LampFrame(core: litLamps[id], glowColor: glow.color, glowOpacity: glow.opacity(at: nowMs))
+    }
+    if !reduceMotion, !breathing.isEmpty {
+      let opacity = Self.breathOpacity(at: wallSeconds())
+      for id in breathing { frame[id]?.opacity = opacity }
     }
     return frame
   }

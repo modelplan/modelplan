@@ -126,9 +126,10 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   return { id, row, workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline), account: consent || !account ? undefined : withoutExpiredCredits(account, now), walletUntil: time(account?.credits?.displayUntil), display, consent, failed, stale, observed, windows };
 }
 
-/** When a one-time grant (Kiro bonus credits) lapses; Infinity for every other window. A window that resets is no grant. */
+/** When a one-time grant (Kiro bonus credits) lapses; Infinity for every other window. The engine gives a grant the role
+ * `other` and no reset, so a session, weekly or monthly window whose reset is unknown stays "Time unknown". */
 export const lapsesAt = (window: QuotaWindow): number =>
-  window.wire.expiresAt && !window.wire.resetsAt ? time(window.wire.expiresAt) : Infinity;
+  window.wire.role === 'other' && window.wire.expiresAt && !window.wire.resetsAt ? time(window.wire.expiresAt) : Infinity;
 
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire);
 

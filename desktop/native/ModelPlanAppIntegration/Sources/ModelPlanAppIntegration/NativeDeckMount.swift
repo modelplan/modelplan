@@ -240,7 +240,7 @@ import WebKit
         presentation = appearance
         controls.presentation = appearance
         input.setKeySounds(appearance.teKeySounds)
-        input.knob.reduceMotion = appearance.reduceMotion || appearance.teMotionOff
+        input.knob.reduceMotion = appearance.reduceMotion
         input.lever.reduceMotion = input.knob.reduceMotion
         if let lastFrame { paint(lastFrame) }
     }
@@ -280,7 +280,7 @@ import WebKit
            previous.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .off,
            frame.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .white,
            !controls.disabled.contains("key-alert"), window?.isVisible == true,
-           !presentation.reduceMotion, !presentation.teMotionOff {
+           !presentation.reduceMotion {
             controls.pulseAlert()
         }
     }
@@ -306,10 +306,10 @@ import WebKit
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
         controls.paintRangePreview(frame.sliderPreview, lever: input.lever.position,
-                                   reduceMotion: presentation.reduceMotion || presentation.teMotionOff)
+                                   reduceMotion: presentation.reduceMotion)
         metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: angle,
                     leverPosition: input.lever.position, focus: input.focusRing,
-                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blankModelKeys)
+                    reduceMotion: presentation.reduceMotion, blankKeys: blankModelKeys)
     }
 
     // A physical model key is empty only when the page marks it unavailable and supplies no legend.

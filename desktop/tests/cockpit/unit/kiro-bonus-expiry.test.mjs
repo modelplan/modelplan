@@ -73,3 +73,15 @@ test('a preview on a forecast counts to the expiry from the time it shows, as it
   // Past the expiry itself there is no quota to show.
   assert.match(value({ ...c, tapeOffset: lapse - now, tapeReadingAt: lapse }, bonus, kiro, now, false, true), /te-missing/);
 });
+
+test('an ordinary window with no known reset still says so, whatever expiry its data carries', () => {
+  for (const role of ['session', 'weekly', 'monthly']) {
+    const ordinary = grant(80);
+    ordinary.wire.role = role;
+    for (const [locale, words, wrong] of [['en', 'Time unknown', /Expires/], ['zh-CN', '时间未知', /到期/]]) {
+      const text = visible(value(deck(locale), ordinary, row([ordinary]), now, false, true));
+      assert.ok(text.includes(words), text);
+      assert.doesNotMatch(text, wrong);
+    }
+  }
+});

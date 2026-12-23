@@ -34,6 +34,7 @@ public struct DockCardInteraction:Sendable {
     public private(set) var closedOnPointerLeave = false
     public var pendingHoverID: String? { hoverAt == nil ? nil : hovered }
     private var hovered:String?,hoverAt:TimeInterval?,leaveAt:TimeInterval?,lastTime:TimeInterval?
+    private var hoverSince:TimeInterval=0
     private var catalogue=Set<String>()
     public init(){}
     public mutating func step(catalogue:[String],hoveredID:String?,insideShared:Bool?,parentOwnsHide:Bool,parentExpanded:Bool,menuActuallyOpen:Bool,pressedOutside:Bool=false,carrying:Bool=false,hoverDelay:TimeInterval=0,leaveDelay:TimeInterval=Self.leaveSample,at now:TimeInterval)throws{
@@ -49,7 +50,12 @@ public struct DockCardInteraction:Sendable {
         }
         if hover != hovered{
             hovered=hover
+            hoverSince = now
             hoverAt = hover.map { _ in now + hoverDelay }
+        } else if hoverAt != nil {
+            // The delay follows the pointer while the switch is pending (the safe area towards the card ends
+            // as soon as the pointer turns away); it is still counted from the arrival.
+            hoverAt = hoverSince + hoverDelay
         }
         if let hover, let ready = hoverAt, now >= ready {
             visibility = .hover(hover); hoverAt = nil; leaveAt = nil

@@ -625,7 +625,7 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 			}
 		}
 		return record, nil
-	}, Cleanup: cleanup})
+	}, Cleanup: cleanup, HistoryOnly: func(id string) bool { return tools[id].HistoryOnly() }})
 	if err != nil && !receipt.Committed {
 		return GrantResult{}, grantError(err)
 	}
