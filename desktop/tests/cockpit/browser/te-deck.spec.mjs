@@ -1998,25 +1998,35 @@ test('D791 P2-58: Deck stays open and shows the engine’s readers-off message',
   data.subscriptions = [];
   data.details.recentSessions = [];
 
-  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
-  const heading = page.getByRole('heading', { name: texts.en, exact: true });
-  expect(await receive('display', { data })).toBe(true);
-  await expect(heading).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'No subscriptions yet', exact: true })).toHaveCount(0);
-
   const empty = structuredClone(data);
   empty.projection.rowsSummary = { ...empty.projection.rowsSummary, state: 'empty',
     reason: { code: 'no_dock_rows', text: { en: 'No Dock reading', zh: '尚无 Dock 读数' } } };
-  expect(await receive('display', { data: empty })).toBe(true);
-  const noSubscriptions = page.getByRole('heading', { name: 'No subscriptions yet', exact: true });
-  await expect(noSubscriptions).toBeVisible();
-  expect(await receive('shell', { ...shell, readersOffText: texts })).toBe(true);
-  await expect(heading).toBeVisible();
-  expect(await receive('shell', shell)).toBe(true);
-  await expect(noSubscriptions).toBeVisible();
-  expect(await receive('display', { data: readings() })).toBe(true);
-  await expect(page.locator('[data-role=reading-number]').first()).toBeVisible();
-  await expect(heading).toHaveCount(0);
+  for (const form of ['deck', 'glance']) {
+    for (const [locale, disabled, noSubscriptions] of [
+      ['en', texts.en, 'No subscriptions yet'],
+      ['zh-CN', texts.zh, '还没有订阅'],
+    ]) {
+      await test.step(`${form} · ${locale}`, async () => {
+        const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } }, form);
+        const heading = page.getByRole('heading', { name: disabled, exact: true });
+        const emptyHeading = page.getByRole('heading', { name: noSubscriptions, exact: true });
+        expect(await receive('display', { data })).toBe(true);
+        await expect(heading).toBeVisible();
+        await expect(emptyHeading).toHaveCount(0);
+
+        expect(await receive('display', { data: empty })).toBe(true);
+        await expect(emptyHeading).toBeVisible();
+        expect(await receive('shell', { ...shell, readersOffText: texts })).toBe(true);
+        await expect(heading).toBeVisible();
+        expect(await receive('shell', shell)).toBe(true);
+        await expect(emptyHeading).toBeVisible();
+        expect(await receive('display', { data: readings() })).toBe(true);
+        if (form === 'deck') await expect(page.locator('[data-role=reading-number]').first()).toBeVisible();
+        await expect(heading).toHaveCount(0);
+        await expect(emptyHeading).toHaveCount(0);
+      });
+    }
+  }
 });
 
 function runOutReadings() {
