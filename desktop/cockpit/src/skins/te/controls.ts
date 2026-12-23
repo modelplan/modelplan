@@ -190,10 +190,12 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   });
   const peers = c.models.map(key => key.model.name);
   const measure = document.createElement('canvas').getContext('2d');
+  // More is also lit while the selected model is one of those only its list holds, so that the row never goes dark.
+  const inMore = c.models.findIndex(entry => entry.model.id === c.modelID) >= 3;
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
-    button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
+    button.setAttribute('aria-pressed', String(index === 3 ? c.more || inMore : !!entry && entry.model.id === c.modelID));
     if (index === 3) {
       if (button.disabled) {
         c.legends.delete(button);

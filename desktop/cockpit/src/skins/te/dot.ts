@@ -49,7 +49,7 @@ export function dotMatrix(entry: ModelKey | undefined, effort: string | null, pr
   return `<svg viewBox="0 0 68 80" aria-hidden="true"${preview ? ' class="preview"' : ''}>
     <rect class="bg" width="68" height="80"/>
     <text class="name${entry ? '' : ' note'}" x="5" y="13"${caption === 'Recommended' ? ' textLength="58" lengthAdjust="spacingAndGlyphs"' : ''}>${escapeHTML(caption)}</text>
-    ${baseCaption ? `<text class="name note" x="63" y="13" text-anchor="end"${entry?.base === 'max' ?
+    ${baseCaption ? `<text class="name note" x="63" y="13" text-anchor="end"${[...effortMark(entry?.base)].length >= 3 ?
       ' textLength="36" lengthAdjust="spacingAndGlyphs"' : ''}>${escapeHTML(baseCaption)}</text>` : ''}${unknown ? `<text class="name" x="34" y="44" text-anchor="middle">${escapeHTML(mark)}</text>` : cells}
     ${right ? `<text class="name" x="63" y="56" text-anchor="end">${right}</text>` : ''}
     ${marker ? `<text class="name note" x="63" y="56" text-anchor="end">${escapeHTML(marker)}</text>` : ''}${ladder}

@@ -4,7 +4,7 @@ import test from 'node:test';
 import { linkCompiledStudy } from "../compiled-study-link.mjs";
 linkCompiledStudy();
 const quota = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const { effortMark } = await import('../../../cockpit/.tmp/compiled/src/skins/te/dot.js');
+const { dotMatrix, effortMark } = await import('../../../cockpit/.tmp/compiled/src/skins/te/dot.js');
 
 const now = Date.parse('2026-12-18T12:00:00Z');
 const keys = ['popular', 'latest', 'working'].map(id => ({ model: { id } }));
@@ -30,6 +30,12 @@ test('#2119 missing selection falls back to the last used listed model', () => {
 });
 test('#2119 unfamiliar tier uses its published label', () => {
   assert.equal(effortMark('extreme'), 'EXTR');
+});
+
+test('#2495 an unfamiliar base tier is squeezed like MAX beside the preview caption', () => {
+  const squeezed = base => / textLength="36" lengthAdjust="spacingAndGlyphs">now /.test(
+    dotMatrix({ base, current: base, model: { efforts: [] } }, 'high', true, 'Try', 'now ' + effortMark(base)));
+  assert.deepEqual(['extreme', 'max', 'xhigh', 'high'].map(squeezed), [true, true, false, false]);
 });
 
 test('#2119 destination state with no usable timestamp is blank', async () => {

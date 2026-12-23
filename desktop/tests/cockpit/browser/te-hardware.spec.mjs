@@ -592,6 +592,57 @@ test('a model key without a model, and More without further models, is blank: di
   }
 });
 
+// #2495: a model that has only just started running has no measured use yet, so it ranks after the used ones and can be
+// the one the Deck opens with. Past the third key, More is the only lamp of the model row that can say which is chosen.
+test('a selected model past the third key lights More on every page, on the web body and the native shell', async ({ page }) => {
+  const four = withModelCount(structuredClone(fixture('normal').data), 4);
+  // The three ranges share their scope objects here, so each is split once.
+  const { today, recent7d, recent30d } = four.details.effortComparisons;
+  for (const scope of new Set([...today, ...recent7d, ...recent30d])) scope.liveModels = scope.models.splice(3);
+  four.details.sessions = [{ sessionRef: '00000000000000d4', source: 'codex', model: 'test-model-4', effort: null, state: 'running',
+    subscriptionRef: null, projectLabel: null, rate: null, lastObservedAt: new Date(NOW.getTime() - 60_000).toISOString() }];
+  for (const native of [false, true]) {
+    const side = await open(page, { native, data: structuredClone(four) });
+    const row = async () => {
+      const { lit } = await trace(page);
+      return ['key-model-1', 'key-model-2', 'key-model-3', 'key-model-more'].map(id => lit[id]);
+    };
+    const press = async id => { await side.do.press(id); await side.do.release(); };
+    const where = native ? 'native ' : 'web ';
+    expect(await row(), where + 'as opened').toEqual(['off', 'off', 'off', 'orange']);
+    for (const id of ['key-page-usage', 'key-page-where', 'key-page-models', 'key-page-quota']) {
+      await press(id);
+      expect(await row(), where + id).toEqual(['off', 'off', 'off', 'orange']);
+    }
+    await press('key-model-1');
+    expect(await row(), where + 'after key 1').toEqual(['orange', 'off', 'off', 'off']);
+  }
+});
+
+// #2495: beside "Try" the small display names the current tier. An unfamiliar one is up to four letters and is squeezed
+// like MAX, or the two captions print over each other.
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const [locale, words] of [['en', ['Try', 'now EXTR']], ['zh-CN', ['预演', '当前 EXTR']]]) {
+    test(`comparing from an unfamiliar tier keeps the small display's captions apart: ${finish} ${locale}`, async ({ page }) => {
+      const { data } = fixture('normal');
+      for (const model of data.details.publication.models) {
+        model.efforts.push({ effort: 'extreme', label: 'Extreme', star: false, ability: 55, cost: 4, time: 15 });
+      }
+      for (const session of data.details.recentSessions) session.effort = 'extreme';
+      const side = await open(page, { native: false, data: withEffortComparisons(data), load: { appearance: { ...appearance, theme, locale } } });
+      await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+      await side.do.tier(TIERS.indexOf('H'));
+      const [left, right, ...more] = await page.locator('[data-role=te-dot] text[y="13"]').evaluateAll(texts => texts.map(text => {
+        const { x, width } = text.getBBox();
+        return { words: text.textContent, start: x, end: x + width };
+      }));
+      expect([left.words, right.words, more.length]).toEqual([...words, 0]);
+      // In the display's own points; rounded, because the Chinese pair stands at exactly 2.
+      expect(Math.round((right.start - left.end) * 10) / 10).toBeGreaterThanOrEqual(2);
+    });
+  }
+}
+
 test('a subscription key without a subscription has no lamp', async ({ page }) => {
   await open(page, { native: true, data: scenes.empty().data });
   const frame = await lastFrame(page);
