@@ -28,6 +28,9 @@ const swiftForms = [
   [new RegExp(`==\\s*\\.chinese\\s*\\?\\s*${quoted}\\s*:\\s*${quoted}`, "g"), 2, 1],
   [new RegExp(`==\\s*\\.english\\s*\\?\\s*${quoted}\\s*:\\s*${quoted}`, "g"), 1, 2],
 ];
+// The TE Settings pages (#2404) pair their strings as t(zh, en). Scoped to their files: other `t` helpers differ.
+const teSettingsPage = /^TE\w+Section\.swift$/;
+const teSettingsForms = [[new RegExp(`\\bt\\(\\s*${quoted}\\s*,\\s*${quoted}\\s*\\)`, "g"), 2, 1]];
 const single = "'((?:[^'\\\\\\n]|\\\\.)*)'";
 const webForms = [
   [new RegExp(`\\['[^']*',\\s*${single},\\s*${single}`, "g"), 1, 2],
@@ -49,7 +52,7 @@ function walk(dir, extension, forms) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) { if (e.name !== "Tests" && e.name !== "node_modules" && e.name !== ".tmp") walk(p, extension, forms); continue; }
     if (!e.name.endsWith(extension)) continue;
-    collect(path.relative(root, p), fs.readFileSync(p, "utf8"), forms);
+    collect(path.relative(root, p), fs.readFileSync(p, "utf8"), teSettingsPage.test(e.name) ? [...forms, ...teSettingsForms] : forms);
   }
 }
 walk(path.join(root, "desktop", "native"), ".swift", swiftForms);

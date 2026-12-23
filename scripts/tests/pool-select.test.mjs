@@ -112,7 +112,7 @@ test("#2430: the inventory counts online runners with every required label, over
     return { ok: true, json: async () => ({ total_count: groups[group].length, runners: groups[group].slice((page - 1) * 3, page * 3) }) };
   };
   const result = await readInventory({ token: "synthetic-token", fetch: paged, now: () => now });
-  assert.deepEqual(result, { at: now, pools: { [L]: { online: 2, idle: 1 }, "modelplan-mac-nongui": { online: 1, idle: 1 }, "modelplan-compile": { online: 0, idle: 0 } } });
+  assert.deepEqual(result, { at: now, pools: { [L]: { online: 2, idle: 1 }, "modelplan-mac-nongui": { online: 1, idle: 1 }, "modelplan-compile": { online: 0, idle: 0 } }, seed_slots: {} });
   assert.equal(calls.length, 3, "two pages of group 3 and one of group 5");
   assert.doesNotMatch(JSON.stringify(result), /secret-host|synthetic-token/);
   const failures = [
@@ -128,6 +128,20 @@ test("#2430: the inventory counts online runners with every required label, over
     assert.doesNotMatch(JSON.stringify(failed), /synthetic-token/, name);
     assert.equal(decide({ ...base, inventory: failed }).pool, "hosted", name);
   }
+});
+
+test("#2259: the inventory gives the numeric IDs of the runners that hold each seed slot, and nothing else about them", async () => {
+  const mac = (id, status, ...labels) => ({ id, name: `secret-host-${id}`, status, busy: false, labels: ["self-hosted", "macOS", "ARM64", ...labels].map((name) => ({ name })) });
+  const slots = async (...runners) => {
+    const fetch = async (url) => { const list = url.includes("/5/") ? runners : []; return { ok: true, json: async () => ({ total_count: list.length, runners: list }) }; };
+    const result = await readInventory({ token: "synthetic-token", fetch, now: () => now });
+    assert.doesNotMatch(JSON.stringify(result), /secret-/);
+    return result.seed_slots;
+  };
+  const C = "modelplan-compile", ONE = `${C}-slot-1`, TWO = `${C}-slot-2`;
+  assert.deepEqual(await slots(mac(11, "online", C, ONE), mac(22, "offline", C, TWO, "secret-label")), { [ONE]: [11], [TWO]: [22] }, "an offline runner still holds its slot");
+  assert.deepEqual(await slots(mac(22, "offline", C, TWO), mac(33, "online", C, TWO)), { [TWO]: [33] }, "a replaced runner left registered offline does not count");
+  assert.deepEqual(await slots(mac(44, "online", ONE), mac(55, "online", C)), {}, "a runner that cannot take the leg");
 });
 
 test("#2430: the inventory token reaches one step of one main-only job, and callers get counts only", () => {
@@ -435,11 +449,15 @@ const f = JSON.parse(readFileSync(process.env.FAKE_API, "utf8"));
 globalThis.fetch = async (url, init) => {
   const u = new URL(url), ok = (body) => ({ ok: true, json: async () => body });
   if (init.method === "POST") { console.log("ISSUE " + init.body); return ok({}); }
-  if (u.pathname.endsWith("/jobs")) return ok({ jobs: f.jobs[u.pathname.split("/").at(-2)] ?? f.queueJobs });
+  if (u.pathname.endsWith("/jobs")) {
+    const jobs = f.jobs[u.pathname.split("/").at(-2)] ?? f.queueJobs, page = Number(u.searchParams.get("page") ?? 1);
+    console.log("JOBS " + u.pathname.split("/").at(-2));
+    return ok({ total_count: jobs.length, jobs: jobs.slice((page - 1) * 100, page * 100) });
+  }
   const [, base, head] = /\\/compare\\/(\\w+)\\.\\.\\.(\\w+)$/.exec(u.pathname) ?? [];
   if (base) return f.history.includes(base) ? ok({ status: f.history.indexOf(base) <= f.history.indexOf(head) ? "ahead" : "behind" }) : { ok: false, status: 404 };
   const size = Number(u.searchParams.get("per_page")), page = Number(u.searchParams.get("page") ?? 1);
-  const runs = u.searchParams.get("event") === "schedule" ? f.nightly : f.queue;
+  const runs = u.searchParams.get("event") === "schedule" ? f.nightly : u.pathname.includes("/ci.yml/") ? f.shared ?? [] : f.queue;
   return ok({ workflow_runs: runs.slice((page - 1) * size, page * size) });
 };`;
 function runAlert(t, fixture) {
@@ -505,6 +523,22 @@ test("#2245: unverified PRs beyond the first page of queue runs are still named"
   const capped = runAlert(t, { ...fixture, queue: newer(801, () => 7) });
   assert.equal(capped.named.length, 800);
   assert.match(capped.out, /Only the newest 800 merge-queue runs were read; older deferred PRs may be missing\./);
+});
+
+test("#2312: the alert reads the ci.yml run of a group without its own desktop.yml run, within one request limit", (t) => {
+  const sharedJobs = [...Array.from({ length: 100 }, (_, i) => ({ name: `job ${i}` })), { name: "desktop / gui-owner-deferral", conclusion: "success" }];
+  const green = nightlyRun(700, "failure", sha("d"), at("08:00:00"), at("09:23:00"));
+  const fixture = { history: [sha("d"), sha("e"), sha("f")], nightly: [green] };
+  const mixed = runAlert(t, { ...fixture, jobs: { 700: ownerJob("success"), 31: sharedJobs, 32: sharedJobs },
+    queue: [queued(21, 11, sha("e"), at("10:00:00"))],
+    shared: [queued(32, 12, sha("f"), at("11:00:00")), queued(31, 11, sha("e"), at("10:00:00"))] });
+  assert.deepEqual(mixed.named, [12, 11]);
+  assert.doesNotMatch(mixed.out, /^JOBS 31$/m, "that group has its own desktop.yml run");
+  // Two job pages per run: 800 requests read 400 runs, and the alert says so.
+  const many = Array.from({ length: 401 }, (_, i) => queued(2000 - i, 7, sha("f"), at("10:00:00")));
+  const capped = runAlert(t, { ...fixture, jobs: { 700: ownerJob("success") }, queueJobs: sharedJobs, queue: [], shared: many });
+  assert.equal(capped.out.match(/^JOBS /gm).length, 801, "one for the nightly");
+  assert.match(capped.out, /Only the newest 400 merge-queue runs were read/);
 });
 
 test("desktop.yml: the deferral job, the owner leg guard and the nightly alert", () => {
@@ -584,6 +618,30 @@ test("default single GUI slot routes busy to hosted and idle to owner, compile i
   assert.equal(decide({ label: compile, now, inventory: online, jobs: [owner, owner, hosted, hosted] }).pool, "hosted");
 });
 
+// #2264: the run list is read one status at a time, so a run can change status between two of those reads.
+for (const [from, to] of [["queued", "in_progress"], ["in_progress", "queued"]]) {
+  test(`#2264: a compile run that moves from ${from} to ${to} between the status reads still occupies the pool`, async (t) => {
+    let status = from, jobReads = 0;
+    t.mock.method(console, "log", () => {});
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith("/jobs")) {
+        jobReads++;
+        const busy = { status, labels: ["self-hosted", "modelplan-compile"], created_at: new Date().toISOString(), run_id: 1 };
+        return { ok: true, json: async () => ({ jobs: [busy, busy] }) };
+      }
+      const asked = u.searchParams.get("status");
+      const workflow_runs = asked === status ? [{ id: 1 }] : [];
+      if (asked === from || asked === to) status = to; // the run moves right after the first read of either status
+      return { ok: true, json: async () => ({ workflow_runs }) };
+    });
+    const result = await main({ LABEL: "modelplan-compile", RUNNER_INVENTORY: live(), OWN_RUN_ID: "99", GITHUB_REPOSITORY: "o/r" });
+    assert.equal(result.pool, "hosted", result.reason);
+    assert.match(result.reason, /modelplan-compile is occupied/);
+    assert.equal(jobReads, 1, "a run listed under two statuses is read once");
+  });
+}
+
 test("an Actions rate limit selects hosted and logs the failed read", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 403 }));
   const log = t.mock.method(console, "log", () => {});
@@ -612,7 +670,7 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
   assert.match(fs.readFileSync(output, "utf8"), /^pool=hosted$/m);
   assert.match(fs.readFileSync(output, "utf8"), /^deferred=false$/m);
   fs.writeFileSync(output, "");
-  let completedJobsRead = false, includeCompleted = true, rangeSplits = 0;
+  let completedJobsRead = false, includeCompleted = true, rangeSplits = 0, ciGroupsRead = false;
   stub.mock.mockImplementation(async (url) => {
     const parsed = new URL(url);
     let body;
@@ -625,7 +683,8 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
     else if (parsed.searchParams.get("status") === "completed" && parsed.searchParams.get("event") === "merge_group") {
       const [from, to] = parsed.searchParams.get("created").split("..").map(Date.parse);
       if (to - from > 30 * 86400000) {
-        rangeSplits++;
+        if (parsed.pathname.includes("/desktop.yml/")) rangeSplits++;
+        else ciGroupsRead = parsed.pathname.endsWith("/ci.yml/runs");
         body = { total_count: 1158, workflow_runs: [] };
       } else {
         // This run was created before the split and finished inside the outage window.
@@ -639,6 +698,7 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
   });
   await main(env);
   assert.equal(completedJobsRead, true);
+  assert.equal(ciGroupsRead, true, "#2312: ci.yml's merge groups hold desktop.yml's jobs");
   assert.equal(rangeSplits, 1);
   assert.match(fs.readFileSync(output, "utf8"), /^deferred=false$/m);
   fs.writeFileSync(output, "");

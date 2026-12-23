@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { findDraftProof, matchingJobs } from "../ci-ok/draft-proof.mjs";
+import resultNames from "../ci-ok/results.json" with { type: "json" };
+import { findDraftProof, matchingJobs, queueOnlyJobs } from "../ci-ok/draft-proof.mjs";
 
 const repo = "modelplan/modelplan";
 const base = "a".repeat(40);
@@ -17,9 +18,10 @@ const workflow = ".github/workflows/ci.yml";
 
 function fixture() {
   const jobs = [
-    ["queue-reuse", "skipped"], ["cli", "success", ["Reader route contracts", "CLI tests"]],
+    ["draft-proof", "skipped"], ["cli", "success", ["Reader route contracts", "CLI tests"]],
     ["codex", "success", ["Codex plugin on Node 22", "Codex plugin on Node 24"]],
     ["checks", "success", ["skill: evals"]], ["mac-tail", "skipped"], ["claude-code-macos", "skipped"],
+    ...queueOnlyJobs.map((name) => [name, "skipped"]),
     ["ci result", "success", ["Every expected job ended as expected", "Draft CI evidence"]],
   ].map(([name, conclusion, steps = []]) => ({
     name, status: "completed", conclusion,
@@ -87,7 +89,7 @@ test("a green result cannot substitute for directly executed jobs or missing mer
 test("a successful ready push and a success without executed test work are ineligible", () => {
   const ready = fixture();
   ready.jobs.at(-1).steps.at(-1).conclusion = "skipped";
-  assert.equal(ready.prove(), null, "ordinary ready pushes also skip queue-reuse");
+  assert.equal(ready.prove(), null, "ordinary ready pushes also skip the draft proof");
   for (const name of ["cli", "codex", "checks"]) {
     const prior = fixture();
     const job = prior.jobs.find((job) => job.name === name);
@@ -98,17 +100,30 @@ test("a successful ready push and a success without executed test work are ineli
 
 test("the job evidence covers the workflow and the ready-only scope remains outside the reusable jobs", () => {
   const yaml = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8").split("\njobs:\n")[1];
-  const names = [...yaml.matchAll(/^  ([\w-]+):$/gm)].map((match) => match[1] === "result" ? "ci result" : match[1]);
+  // As GitHub lists them on a draft pull request: a skipped job with an expression name keeps the expression's text.
+  const names = [...yaml.matchAll(/^  ([\w-]+):$\n(?:    name: (.*)$)?/gm)].map(([, id, name]) => id === "result" ? "ci result" : name?.replace(/^\$\{\{ (.*) \}\}$/, "$1") ?? id);
   const { jobs } = fixture();
   assert.deepEqual(names.sort(), jobs.map((job) => job.name).sort());
   assert.match(yaml, /^  result:\n {4}name: .*'ci result'/m);
   assert.equal(matchingJobs({ total_count: jobs.length + 1, jobs }), false);
   const [scope] = yaml.split(/^  cli:$/m);
-  assert.match(scope, /^  queue-reuse:\n +if: .*merge_group.*pull_request.*ready_for_review.*!github\.event\.pull_request\.draft/m);
-  assert.match(scope, /id: macscope\n\s+#[^\n]*\n\s+if: .*merge_group.*steps\.draft-proof\.outputs\.reuse == 'true'/);
+  assert.match(scope, /^  queue-reuse:\n +name: draft-proof\n +if: \$\{\{ \(github\.event_name == 'pull_request'.*ready_for_review.*!github\.event\.pull_request\.draft/m);
+  assert.match(scope, /id: macscope\n\s+#[^\n]*\n\s+if: \$\{\{ steps\.draft-proof\.outputs\.reuse == 'true' \}\}/);
   assert.match(yaml, /name: Draft CI evidence\n\s+if: .*pull_request.*&& github\.event\.pull_request\.draft/);
   assert.match(yaml, /name: "mac-scope: does a ready PR need the claude-code macOS leg"\n\s+id: scope\n\s+if: .*pull_request.*!github\.event\.pull_request\.draft/);
   for (const name of ["cli", "codex", "checks"]) {
-    assert.match(yaml, new RegExp(`^  ${name}:\\n +needs: queue-reuse\\n +if: .*&& !\\(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true'\\)`, "m"));
+    assert.match(yaml, new RegExp(`^  ${name}:\\n +needs: \\[shared-queue-scope, queue-reuse\\]\\n +if: .*&& !\\(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true'\\)`, "m"));
+  }
+});
+
+test("#2312: the merge-group jobs must each be listed once and skipped in a reusable draft run", () => {
+  assert.equal(queueOnlyJobs.length, 1 + 20 + Object.keys(resultNames).length - 1);
+  assert.equal(new Set(queueOnlyJobs).size, queueOnlyJobs.length);
+  for (const name of queueOnlyJobs) {
+    for (const alter of [(job) => { job.conclusion = "success"; }, (job) => { job.conclusion = "failure"; }, (job) => { job.name = "cli"; }]) {
+      const prior = fixture();
+      alter(prior.jobs.find((job) => job.name === name));
+      assert.equal(prior.prove(), null, name);
+    }
   }
 });

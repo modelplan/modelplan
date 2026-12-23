@@ -234,7 +234,10 @@ const binding = (subscriptionRef, tokens, source) => ({ subscriptionRef, source,
 function allData(readings, bindings) {
   const window = bindings && { sessions: [], projects: [], subscriptionProjects: [], otherSessions: { count: 0 },
     otherProjects: { count: 0 }, bindings };
-  return { subscriptions: allRows.map(member => ({ subscriptionRef: member.id })), history: { coverage: 'local-history',
+  // As the engine does: a reading in total tokens means the reply has cost buckets.
+  const cost = readings.some(value => value.unit === 'total') ?
+    { basis: 'api-list-price', currency: 'USD', daily: [], hourly: [], models: { today: [], recent7d: [], recent30d: [] } } : undefined;
+  return { subscriptions: allRows.map(member => ({ subscriptionRef: member.id })), history: { coverage: 'local-history', cost,
     subscriptions: readings.map((value, index) => ({ subscriptionRef: allRows[index].id, sources: [{ source: 'source-' + index }],
       usage: { today: value, recent7d: value, recent30d: value } })),
     ...(window ? { usage: { today: window, recent7d: window, recent30d: window } } : {}) } };
@@ -271,8 +274,10 @@ test('#2590 Usage All shows a total of zero when every reading is a measured zer
       assert.equal([...view.top.matchAll(/data-reading-value="0"/g)].length, 2);
       assert.equal(heading(view), unit === 'total' ? '0 tokens' : '0 output tokens');
       assert.match(view.labels, unit === 'total' ? />tokens</ : />output tokens</);
-      assert.match(view.lower, noBreakdown.en);
-      assert.doesNotMatch(view.lower, noRecorded);
+      // #2512: a measured zero is a complete breakdown of nothing, so its zero bars are drawn.
+      assert.match(view.lower, /te-usage-bars/);
+      // Neither sentence stands in for the chart; a future slot's hover text may still say it has no record.
+      assert.doesNotMatch(view.lower, /<p class="te-muted">/);
     }
   }
 });

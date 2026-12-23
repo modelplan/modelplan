@@ -1,0 +1,1 @@
+Two independent Codex sessions that start in the same minute no longer lose the older one's usage and estimated cost when it was recorded before response accounting existed. The Usage page now counts the same imported history as the history totals once newer usage of the same tool has been read.

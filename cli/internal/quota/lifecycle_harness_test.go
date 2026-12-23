@@ -751,3 +751,35 @@ func TestLifecycleCoverageTable(t *testing.T) {
 		t.Fatalf("%s is out of date; run MODELPLAN_UPDATE_LIFECYCLE=1 go test -run TestLifecycleCoverageTable ./internal/quota/", path)
 	}
 }
+
+// Claude Code's status line has no read that fails: its lifecycle is a first response, restarts,
+// repeats and renders without limits, an idle session's old numbers, and the next response. The
+// subscription never disappears, and only the age of the last response makes it stale.
+func TestLifecycleClaudeStatusLine(t *testing.T) {
+	s := newSharedReading(t)
+	s.weekly, s.five = now.Add(6*24*time.Hour), now.Add(12*time.Hour)
+	s.render("idle", 20, 10)
+	s.render("current", 40, 30)
+	step := func(name string, wantStale bool, used float64) {
+		t.Helper()
+		o := lcObserveAt(lcPaths(s.cache), "claude", "claude-code", s.at)
+		if v := lcCheck(o, wantStale); len(v) != 0 {
+			t.Fatalf("%s: %v", name, v)
+		}
+		if w := windowOf(o.account.Windows, "weekly"); w == nil || w.UsedPercent == nil || *w.UsedPercent != used {
+			t.Fatalf("%s: weekly %+v, want %v", name, w, used)
+		}
+	}
+	step("first response", false, 40)
+	lcRestart()
+	step("engine restarted", false, 40)
+	s.render("current", -1, -1)
+	step("a render without limits", false, 40)
+	s.render("idle", 20, 10)
+	step("an idle session", false, 40)
+	s.at = s.at.Add(2 * time.Hour)
+	s.render("current", 40, 30)
+	step("repeats for two hours", true, 40)
+	s.render("current", 41, 31)
+	step("the next response", false, 41)
+}

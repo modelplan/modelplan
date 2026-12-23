@@ -14,7 +14,7 @@
 //     The fixer links each thread ("CODEX-FIX: <sha>") or disputes it with evidence ("CODEX-DISPUTE: <evidence>").
 //     A blocker is cleared only by a qualified reviewer: its thread resolved by the Codex app or the modelplan-reviewer App
 //     (login and numeric id), or the App's CODEX-CLEARED reply in the thread (codex.mjs appCleared, the gate's own rule, armed
-//     with this loop); a thread the author account resolved itself stays a blocker.
+//     with this loop, naming the commit the slot reviewed); a thread the author account resolved itself stays a blocker.
 //  4. Re-review. All blockers linked and CI green at the head: request review slot 2 (D567), delta-only against slot 1's
 //     findings, at this exact head. After slot 2 there is no third request: residual non-risk blockers become follow-ups
 //     resolved by the reviewer App (scope cut); an evidenced D520 risk parks the PR for the owner. D569 allows one
@@ -184,7 +184,7 @@ export const isRisk = (f) => f.blocking && sensitiveReview({ files: [{ filename:
 // prRoute at the head; null = unknown), ciGreen (ci.yml at the head: true/false/null), appReviews (reviewer App reviews) }.
 // Returns { state, why, actions, approve }. state: none|pending|blocked|tracking|rereview|parked|ready.
 // actions (performed in order, each after a fresh head check): fixlist | slotresult{slot, sha, outcome, lane, covered} |
-// followup{finding} | assign{key, findings} | rereview{slot, sha, base, fixes, escape?} | resolve{finding, followup, why} |
+// followup{finding} | assign{key, findings} | rereview{slot, sha, base, fixes, escape?} | resolve{finding, followup, sha, why} |
 // park{reason, findings}. approve: null or { sha, lane, slot } (exact head only).
 export function nextStep(snap) {
   const { pr, reviews = [], reviewComments = [], threads, comments = [], slots = null, route = null, ciGreen = null, appReviews = [] } = snap;
@@ -240,7 +240,7 @@ export function nextStep(snap) {
       keep(a);
       // Only findings the answer covers (the slot's fix list) can be cleared by it; a finding raised later is not.
       const cleared = a.outcome === "clear" ? blockers.filter((f) => a.covered.includes(f.id)) : [];
-      for (const f of cleared) actions.push({ kind: "resolve", finding: f.id, followup: false, why: "slot " + a.n + " answer at " + a.sha.slice(0, 8) + " (" + a.lane + ") cleared it" });
+      for (const f of cleared) actions.push({ kind: "resolve", finding: f.id, followup: false, sha: a.sha, why: "slot " + a.n + " answer at " + a.sha.slice(0, 8) + " (" + a.lane + ") cleared it" });
       const rest = blockers.filter((f) => !cleared.includes(f));
       if (!rest.length) return out("tracking", "slot " + a.n + " cleared " + cleared.length + " blocker(s); resolving their threads", actions);
       // D569: ONE escape per PR, the first recorded, unspent (no slot 3), at this head, naming one of the open blockers.
@@ -258,7 +258,7 @@ export function nextStep(snap) {
       // later, on this SHA or a later head) is never cut or resolved here; it stays a blocker (no third review without a D569 escape).
       const cut = rest.filter((f) => a.covered.includes(f.id));
       const outside = rest.filter((f) => !a.covered.includes(f.id));
-      for (const f of cut) actions.push({ kind: "resolve", finding: f.id, followup: !f.followup, why: "cut to a follow-up after slot " + last.n + " (D567)" });
+      for (const f of cut) actions.push({ kind: "resolve", finding: f.id, followup: !f.followup, sha: a.sha, why: "cut to a follow-up after slot " + last.n + " (D567)" });
       if (outside.length) return out("blocked", outside.length + " Codex blocker(s) outside slot " + last.n + "'s coverage stay open (" + outside.map((f) => f.id).join(",") + "); no third review without a D569 escape", actions);
       return out("tracking", "slot " + last.n + " answered; " + cut.length + " blocker(s) cut to follow-ups (D567)", actions);
     }
