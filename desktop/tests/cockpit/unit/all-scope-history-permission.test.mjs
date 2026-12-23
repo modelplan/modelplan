@@ -25,8 +25,8 @@ const models = (data, locale, selected) => createModelsPage().render({ screenPag
   { model: { data }, appearance: { locale }, rows, selected, models: [], preview: null });
 
 for (const [locale, one, two] of [
-  ['en', 'History permission needed: Codex', 'History permission needed: Codex, Claude Code'],
-  ['zh-CN', 'Codex 尚未授权读取历史', 'Codex、Claude Code 尚未授权读取历史'],
+  ['en', 'Allow history: Codex', 'Allow history: Codex, Claude Code'],
+  ['zh-CN', '历史待授权：Codex', '历史待授权：Codex、Claude Code'],
 ]) {
   test(`All names the waiting tool and claims no zero (${locale})`, () => {
     const data = reply(['codex']);
@@ -40,12 +40,15 @@ for (const [locale, one, two] of [
     assert.match(used.top, locale === 'en' ? /Waiting for consent/ : /等你同意/);
     assert.ok(models(data, locale).top.includes(one));
     assert.ok(where(reply(['codex', 'claude']), locale).top.includes(two));
+    // Two names or more carry their number for a line that cannot hold them; one name is never replaced.
+    assert.ok(where(reply(['codex', 'claude']), locale).top.includes(`data-compact="${locale === 'en' ? 'Allow history: 2 tools' : '历史待授权：2 个工具'}"`));
+    assert.ok(!page.top.includes('data-compact'));
   });
 }
 
 test('a pending detected tool is named too, and nothing waiting keeps the empty sentences', () => {
   const pending = [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }];
-  assert.match(where(reply([]), 'en', undefined, pending).top, /History permission needed: Antigravity/);
+  assert.match(where(reply([]), 'en', undefined, pending).top, /Allow history: Antigravity/);
   const clear = where(reply([]), 'en');
   assert.match(clear.top, /No sessions recorded/);
   assert.match(clear.lower, /Today · 0 sessions/);
@@ -59,7 +62,12 @@ test('a waiting tool on another page is named beside the other figures', () => {
   data.history = { ...data.history, coverage: 'local-history',
     subscriptions: [{ subscriptionRef: 'codex-account', sources: [{ source: 'codex' }] }],
     daily: [], hourly: [{ at: day, source: 'codex', observedOutputTokens: 5 }] };
-  assert.match(usage(data, 'en', undefined, [rows[0]]).top, /History permission needed: Claude Code/);
+  const first = usage(data, 'en', undefined, [rows[0]]);
+  // Under the chart, not in the rows: those scroll, and nothing says so.
+  assert.match(first.lower, /data-foot>[\s\S]*data-role="te-usage-waiting"[^]*Allow history: Claude Code/);
+  assert.doesNotMatch(first.top, /Allow history/);
+  const both = usage(data, 'en');
+  assert.doesNotMatch(both.lower, /te-usage-waiting|data-foot/, 'its own row says that it waits');
 });
 
 test('"Allow local history in Settings" carries the key that goes to Settings, on Usage and Models', () => {
@@ -77,7 +85,7 @@ test('All Models keeps naming the waiting tool beside other tools\' models', () 
   const c = { screenPage: 3, detected: [], models: [], chartModels: [], local: name => name.en, text: word => word, appearance: { locale: 'en' } };
   const render = (waiting, shown, drawn = shown) => createModelsPage().render(c, { model: { data: reply(waiting) },
     appearance: { locale: 'en' }, rows, models: shown, chartModels: drawn, modelKey: shown[0], preview: null }).top;
-  const notice = /data-role="te-map-waiting"[^>]*>History permission needed: Claude Code</;
+  const notice = /data-role="te-map-waiting"[^>]*><span[^>]*>Allow history: Claude Code</;
   const charted = render(['claude'], [key([tier])]);
   assert.match(charted, /<svg/);
   assert.match(charted, notice);

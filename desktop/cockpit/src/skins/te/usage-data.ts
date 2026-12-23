@@ -4,6 +4,7 @@ import { teCommonWords } from '../../strings/te/common.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import type { CockpitRange } from '../../range.js';
 import type { QuotaRow } from './quota.js';
+import { escapeHTML as html } from './label.js';
 
 export function usageSourceBindings(data: WireCockpitData | undefined, rows: readonly QuotaRow[]) {
   const history = data?.history?.coverage === 'local-history' ? data.history : null;
@@ -76,7 +77,19 @@ export function historyWaiting(data: WireCockpitData | undefined, rows: readonly
   const names = [...tools].map(id => rows.find(row => row.row.id === id)?.row.name[locale === 'en' ? 'en' : 'zh'] ??
     detected.find(tool => tool.id === id)?.name ?? id);
   const notice = names.length ? teUsageWords[locale].historyNotAllowedFor.replace('{tools}', names.join(teUsageWords[locale].listSeparator)) : '';
-  return { tools, notice };
+  // More names than fit give way to their number (fitHistoryNotices); the title keeps every name.
+  const short = names.length > 1 ? ` data-compact="${html(teUsageWords[locale].historyNotAllowedCount.replace('{n}', String(names.length)))}"` : '';
+  const markup = notice && `<span data-role="te-history-waiting"${short} title="${html(notice)}">${html(notice)}</span>`;
+  return { tools, notice, markup };
+}
+
+/** A line that cannot hold the names of all waiting tools says how many they are, never half a name. */
+export function fitHistoryNotices(root: HTMLElement) {
+  for (const names of root.querySelectorAll<HTMLElement>('[data-role=te-history-waiting][data-compact]')) {
+    names.textContent = names.title;
+    // Widths with fractions: a line as wide as its text would round to one less.
+    if (names.getBoundingClientRect().width > names.parentElement!.getBoundingClientRect().width + .5) names.textContent = names.dataset.compact!;
+  }
 }
 
 /** The reader's local-history status is independent of quota consent. */

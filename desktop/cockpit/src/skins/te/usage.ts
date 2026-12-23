@@ -304,10 +304,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     }
   }
   const hasTotals = (totals.size > 0 || (!selected && unboundBySource.size > 0)) && !(waiting.notice && !total.tokens);
-  // A waiting tool on another page has no row here to say so; the line names it.
-  if (hasTotals && [...waiting.tools].some(tool => !visible.some(row => row.row.id === tool))) {
-    entries.push(`<p class="te-muted" data-role="te-usage-waiting">${html(waiting.notice)}</p>`);
-  }
+  // A waiting tool on another page has no row here to say so. The line under the chart names it, where it is in view without scrolling.
+  const elsewhere = hasTotals && [...waiting.tools].some(tool => !visible.some(row => row.row.id === tool));
   // Time buckets describe whole sources. Require the chart to cover the displayed
   // bindings in the same unit, and require exclusive attribution for an account.
   const chartBindings = usage?.bindings;
@@ -333,7 +331,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const measuredRange = !waiting.notice && range !== 'today' && !!reported?.length &&
     reported.every(subscription => subscription.usage?.[shownRange]?.state === 'measured');
   const chart = slots.map((slot, index) => {
-    const bar = bars[index], height = Math.round(bar.tokens * (hasPeak ? 52 : 66) / maximum);
+    const bar = bars[index], height = Math.round(bar.tokens * (hasPeak || elsewhere ? 52 : 66) / maximum);
     const peak = overlapsPeak(slot);
     return `<div class="te-usage-slot" data-peak="${peak}">
       <div data-role="te-usage-bar" data-current="${slot.current}" data-future="${slot.future}"
@@ -357,9 +355,10 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <small>${hasTotals && !(bindingRows && selected) ? unit : words.tokens}</small><small>${cost ? words.estimateLabel : ''}</small></div>`,
     top: `<div role="rowgroup" data-role="te-usage-rows" class="te-usage-rows">${entries.join('') ||
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
-    lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}">
+    lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}"${elsewhere ? ' data-foot' : ''}>
       <h2>${words[range]}<small>${allTotalPrefix + totalLabel}${staleLabel}${retainedLabel}</small></h2>
       ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>
-      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${selected ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : historySettingsOffer(notice, locale) || `<p class="te-muted">${html(notice ?? (waiting.notice || (range === 'today' && !currentDay ? words.noToday : words.empty)))}</p>`}</section>`,
+      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${selected ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : historySettingsOffer(notice, locale) || `<p class="te-muted">${!notice && waiting.markup || html(notice ?? (range === 'today' && !currentDay ? words.noToday : words.empty))}</p>`}
+      ${elsewhere ? `<p class="te-muted te-usage-waiting" data-role="te-usage-waiting">${waiting.markup}</p>` : ''}</section>`,
   };
 }

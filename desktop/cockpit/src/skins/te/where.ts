@@ -227,9 +227,11 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     }
   }
   // All names the tools still waiting for history permission: their sessions are unknown, not zero.
-  const waiting = selected ? '' : historyWaiting(data, rows, appearance.locale, detected).notice;
+  const { notice: waiting, markup: waitingHTML } = historyWaiting(selected ? undefined : data, rows, appearance.locale, selected ? [] : detected);
   if (waiting) sessionNotice = [waiting, sessionNotice].filter(Boolean).join(' · ');
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
+  // The waiting tools come first in a notice and keep their own markup.
+  const noticeHTML = (text: string) => waiting && text.startsWith(waiting) ? waitingHTML + html(text.slice(waiting.length)) : html(text);
   const listedSubtotal = partial && projects.length > 0;
   // The dated heading stays on one line: the count says "listed" itself instead of the longer words after it.
   const showsDate = retained && !!usage;
@@ -252,18 +254,18 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   // The floating notice never covers text of any session row (#2044): it keeps to the second line right of the tool name,
   // and right of the Sessions column too when a running row writes its elapsed time there. A cut one is read on hover.
   // It is the list's last child, held at its foot, so the wheel over it still scrolls the rows.
-  const floating = fixedNotice ? `<div class="te-where-foot"><p class="te-muted te-where-more${timedRows ? ' te-where-more-narrow' : ''}" data-role="te-where-more" title="${html(fixedNotice)}">${html(fixedNotice)}</p></div>` : '';
+  const floating = fixedNotice ? `<div class="te-where-foot"><p class="te-muted te-where-more${timedRows ? ' te-where-more-narrow' : ''}" data-role="te-where-more" title="${html(fixedNotice)}">${noticeHTML(fixedNotice)}</p></div>` : '';
   return {
     header: overflow ? (marker: string) => `<span class="te-where-title-markers"><small data-role="te-where-position">1–${rowsInView} / ${listed}</small>${marker}</span>` : undefined,
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}
-      ${listNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${html(
+      ${listNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${noticeHTML(
         (sessions ? listNotice : [historyNotice, listNotice].filter(Boolean).join(' · ')) || noRecords)}</p>` : ''}${floating}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
       <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}${subtotalLabel}${retainedLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
         `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : historyNotice ??
-          (waiting ? html(waiting) : currentDay ? words.noProjects : words.noToday)}</p>`}
+          (waiting ? waitingHTML : currentDay ? words.noProjects : words.noToday)}</p>`}
       ${otherProjects ? `<p class="te-muted">${words.moreProjects}</p>` : ''}</section>`,
     labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.sessions}</small><small>${words.model}</small><small>${words.tokens}</small></div>`,
   };

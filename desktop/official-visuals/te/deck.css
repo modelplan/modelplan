@@ -397,12 +397,14 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row) .te-value { color:var(--te-ink) }
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row).stale .te-value { color:var(--te-muted) }
 .te-deck :is(.te-usage-chart,.te-snapshot-usage-chart) h2 { margin-top:4px; margin-bottom:10px; white-space:nowrap; font:700 14px/1.2 var(--te-font) }
-.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-peak=true] h2 { margin-bottom:4px }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart):is([data-peak=true],[data-foot]) h2 { margin-bottom:4px }
 .te-deck .te-usage-peak { position:absolute; right:5px; bottom:1px; color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
+/* #2709: a waiting tool on another page, on the peak note's line at the left; the note keeps the right end. */
+.te-deck .te-lower .te-usage-waiting { position:absolute; left:30px; bottom:1px; max-width:340px; margin:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font:500 11px/1.2 var(--te-font) }
 .te-deck .te-usage-bars { display:flex; white-space:nowrap }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) { position:relative; display:grid; grid-template-rows:66px 18px; justify-items:center;
   flex:1 1 0; min-width:0; color:var(--te-muted); font:500 11px/18px var(--te-font) }
-.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-peak=true] :is(.te-usage-slot,.te-snapshot-usage-slot) { grid-template-rows:52px 18px }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart):is([data-peak=true],[data-foot]) :is(.te-usage-slot,.te-snapshot-usage-slot) { grid-template-rows:52px 18px }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot)[data-peak=true]::before { content:''; position:absolute; inset:0 0 18px;
   background:repeating-linear-gradient(135deg,transparent 0 2.8px,var(--te-rule) 2.8px 4px) }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) :is([data-role=te-usage-bar],[data-snapshot-role=te-usage-bar]) { align-self:end; position:relative; width:62%;

@@ -26,11 +26,11 @@ export function createModelsPage(): ModelsPage {
           heading: pageHeading(c, v), header: marker => marker };
       }
       // With nothing to draw, say why: the selected tool's history, or in All the tools still waiting for permission.
-      const waiting = v.selected ? '' : historyWaiting(v.model?.data, v.rows, v.appearance.locale, c.detected).notice;
+      const waiting = historyWaiting(v.selected ? undefined : v.model?.data, v.rows, v.appearance.locale, v.selected ? [] : c.detected);
       const notice = v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale) ??
-        ((v.chartModels ?? v.models).length ? undefined : waiting || undefined);
+        ((v.chartModels ?? v.models).length ? undefined : waiting.notice || undefined);
       // Other tools' models keep their chart; the waiting tools are named in the strip under it.
-      const beside = waiting && !notice ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting" title="${html(waiting)}">${html(waiting)}</p>` : '';
+      const beside = waiting.notice && !notice ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting">${waiting.markup}</p>` : '';
       const map = modelMap([...(v.chartModels ?? v.models)], v.modelKey, v.preview, wireframe, v.appearance.locale, notice, c.showAllModels);
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
