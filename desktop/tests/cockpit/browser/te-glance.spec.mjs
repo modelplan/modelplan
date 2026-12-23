@@ -537,7 +537,7 @@ test('#2644: waiting, failed and pay-as-you-go rows keep to the columns and neve
   Object.assign(api.accounts[0], { kind: 'api', windows: [], credits: { unit: 'money', currency: 'USD', balance: 3.4 } });
   expect(await receive('display', { data })).toBe(true);
   const row = name => page.locator('.te-glance-row').filter({ hasText: name });
-  await expect(row('Claude').locator('[data-act="consent-review:claude"]')).toContainText('Waiting for consent');
+  await expect(row('Claude').locator('[data-act="consent-review:claude"]')).toContainText('not read yet · see what first');
   await expect(row('Antigravity')).toContainText("? Can't read");
   await expect(row('Kimi')).toContainText('$3.40');
   await expect(row('Kimi')).toContainText('Wallet balance');
@@ -753,5 +753,128 @@ for (const locale of ['en', 'zh-CN']) {
     expect(await receive('display', { data: scene([only, codex]) })).toBe(true);
     await expect(tape).toHaveAttribute('data-range', '7d');
     await expect(page.locator('.te-glance-row .te-value > small').first()).toHaveText(zh ? '月 · 11天20时后' : 'mo · In 11d 20h');
+  });
+}
+
+// #2733, design review of 90543ea2: what the rows show when they cannot all show everything.
+const grok = ['grok', 'Grok', 'Pro', ['m', 40, 400]];
+// A subscription of the scene turned into a pay-as-you-go account with a balance.
+const asWallet = (data, id, balance) => Object.assign(data.projection.rows.find(row => row.id === id).accounts[0],
+  { kind: 'api', windows: [], credits: { unit: 'money', currency: 'USD', balance } });
+const failRead = (account, observedAt = '2026-11-04T11:55:00Z') =>
+  Object.assign(account, { valueState: 'retained', observedAt, lastFailure: { code: 'network', at: '2026-11-04T11:59:00Z' } });
+const uncut = locator => locator.evaluateAll(nodes => nodes.every(node => node.getClientRects().length > 0 && node.scrollWidth <= node.clientWidth));
+
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN', name = zh ? 'zh' : 'en';
+  const clock = (page, at) => page.evaluate(([at, locale]) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false }), [at, locale]);
+
+  test(`#2733: from five rows a kept figure keeps the time it was read and twins keep their plan (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const read = await clock(page, '2026-11-04T11:55:00Z'), earlier = await clock(page, '2026-11-04T11:40:00Z');
+    const failed = zh ? '读不到 · ' : "Can't read · ", none = zh ? '没有当前读数 · ' : 'No current reading · ';
+    const kept = ['codex', 'Codex', 'Pro 200', ['h', 80, 3], ['w', 38, 111]];
+    const build = members => {
+      const data = scene(members);
+      for (const id of ['zai', 'antigravity', 'claude']) for (const account of data.projection.rows.find(row => row.id === id).accounts) failRead(account);
+      // The 5-hour window has the most left, so it is kept while the row itself has a current reading.
+      Object.assign(data.projection.rows.find(row => row.id === 'codex').accounts[0].windows[0], { current: false, observedAt: '2026-11-04T11:40:00Z' });
+      return data;
+    };
+    const five = [zcode, antigravity, max, pro, kept];
+    for (const [count, members] of [[5, five], [8, [...five, kimi, gemini, grok]]]) {
+      expect(await receive('display', { data: build(members) })).toBe(true);
+      await settle(page);
+      await page.screenshot({ path: testInfo.outputPath(`glance-kept-rows-${count}-${name}.png`) });
+      await expect(page.locator('.te-glance-row')).toHaveCount(count);
+      // ZCode, Antigravity, the two Claude plans and the kept window: each bare time, and the plan that tells twins apart.
+      await expect(page.locator('.te-glance-read')).toHaveText([read, read, read, read, earlier]);
+      await expect(page.locator('.te-glance-row strong small:not(.te-glance-read)')).toHaveText(['Max', 'Pro']);
+      expect(await uncut(page.locator('.te-glance-row strong > .te-reading-name, .te-glance-row strong small'))).toBe(true);
+      for (const { right } of await boxes(page, '.te-glance-row strong small')) expect(right).toBeLessThanOrEqual(148);
+      const row = index => page.locator('.te-glance-row').nth(index).locator('.te-glance-row-target');
+      await expect(row(0)).toHaveAccessibleName(new RegExp('^ZCode ' + failed + read));
+      await expect(row(2)).toHaveAccessibleName(new RegExp('^Claude Max ' + failed + read));
+      await expect(row(3)).toHaveAccessibleName(new RegExp('^Claude Pro ' + failed + read));
+      await expect(row(4)).toHaveAccessibleName(new RegExp('^Codex .*' + none + earlier));
+      await expect(page.locator('.te-glance-read').nth(2)).toHaveAttribute('title', 'Max · ' + failed + read);
+      await expect(page.locator('.te-glance-read').nth(4)).toHaveAttribute('title', new RegExp(none + earlier + '$'));
+    }
+    // A reading of another day is written as its date, which fits where the word would not.
+    const data = build(five);
+    failRead(data.projection.rows.find(row => row.id === 'antigravity').accounts[0], '2026-11-03T12:00:00Z');
+    expect(await receive('display', { data })).toBe(true);
+    await settle(page);
+    await expect(page.locator('.te-glance-read').nth(1)).toHaveText('11/3');
+    await expect(page.locator('.te-glance-read').nth(1)).toHaveAttribute('title', failed + (zh ? '昨天' : 'yesterday'), { ignoreCase: true });
+    expect(await uncut(page.locator('.te-glance-row strong > .te-reading-name, .te-glance-row strong small'))).toBe(true);
+  });
+
+  test(`#2733: from five rows the label of a wallet is read whole beside its amount (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const wallets = [['deepseek', 'DeepSeek', 'API', ['w', 50, 60]], ['openrouter', 'OpenRouter', 'API', ['w', 50, 60]]];
+    for (const [count, members] of [[5, [codex, max, zcode]], [8, [codex, max, zcode, antigravity, kimi, gemini]]]) {
+      const data = scene([...members, ...wallets]);
+      asWallet(data, 'deepseek', 3.4);
+      asWallet(data, 'openrouter', 128);
+      expect(await receive('display', { data })).toBe(true);
+      await settle(page);
+      await page.screenshot({ path: testInfo.outputPath(`glance-wallet-rows-${count}-${name}.png`) });
+      await expect(page.locator('.te-glance-row')).toHaveCount(count);
+      const labels = page.locator('.te-glance-wallet-label'), amounts = page.locator('.te-glance-wallet b');
+      await expect(labels).toHaveText(Array(2).fill(zh ? '钱包余额' : 'Wallet balance'));
+      await expect(amounts).toHaveText(zh ? ['US$3.40', 'US$128.00'] : ['$3.40', '$128.00']);
+      expect(await uncut(labels)).toBe(true);
+      expect(await uncut(page.locator('.te-glance-wallet .te-reading-clip'))).toBe(true);
+      const label = await boxes(page, '.te-glance-wallet-label'), amount = await boxes(page, '.te-glance-wallet b');
+      const names = await boxes(page, '.te-glance-row:has(.te-glance-wallet) strong');
+      for (const index of [0, 1]) {
+        expect([label[index].x, amount[index].x]).toEqual([150, 246]);
+        expect(label[index].right).toBeLessThan(amount[index].x);
+        expect(names[index].right).toBeLessThan(label[index].x);
+      }
+    }
+  });
+
+  test(`#2733: a waiting row says what opening it shows, whole and above the row line (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const build = members => {
+      const data = scene(members);
+      const waiting = data.projection.rows.find(row => row.id === 'claude');
+      waiting.consent = 'unset'; waiting.accounts = [];
+      failRead(data.projection.rows.find(row => row.id === 'antigravity').accounts[0]);
+      Object.assign(data.projection.rows.find(row => row.id === 'gemini').accounts[0].windows[0], { remainingPercent: 0, full: true });
+      return data;
+    };
+    const state = page.locator('.te-glance-state');
+    // The words sit above the row line (the row's own bottom edge), with at least 3 to spare.
+    const spare = () => state.evaluate(node => node.closest('.te-glance-row').getBoundingClientRect().bottom -
+      Math.max(...[node, ...node.querySelectorAll('small')].map(part => part.getBoundingClientRect().bottom)));
+    const four = build([codex, max, antigravity, gemini]), five = build([codex, max, antigravity, gemini, kimi]);
+    for (const [count, data, words] of [[4, four, zh ? '还没读 · 进去看要读什么' : 'not read yet · see what first'], [5, five, zh ? '等你同意' : 'waiting for consent']]) {
+      expect(await receive('display', { data })).toBe(true);
+      for (const theme of ['day', 'night']) {
+        expect(await receive('appearance', { ...appearance, theme, locale })).toBe(true);
+        await settle(page);
+        await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
+        const finish = theme === 'day' ? 'silver' : 'black';
+        await page.screenshot({ path: testInfo.outputPath(`glance-failed-waiting-overage-rows-${count === 4 ? '' : count + '-'}${finish}-${name}.png`) });
+      }
+      await expect(page.locator('.te-glance-row')).toHaveCount(count);
+      expect(await state.first().evaluate(node => node.firstChild.textContent)).toBe(words);
+      expect(await uncut(state.first())).toBe(true);
+      await expect(state.first()).not.toContainText(/key|number|编号|按键/i);
+      await expect(state.first().locator(':scope > small')).toHaveCount(count === 4 ? 1 : 0);
+      expect(await spare()).toBeGreaterThanOrEqual(3);
+    }
+    // Two found sources share the one second line.
+    expect(await receive('detected', { tools: [{ id: 'claude', name: 'Claude', detected: true, quotaSources: ['runtime', 'status'] }] })).toBe(true);
+    expect(await receive('display', { data: four })).toBe(true);
+    await settle(page);
+    await expect(state.first().locator(':scope > small > small')).toHaveCount(2);
+    expect(await spare()).toBeGreaterThanOrEqual(3);
   });
 }

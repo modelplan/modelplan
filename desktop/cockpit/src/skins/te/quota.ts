@@ -213,6 +213,10 @@ export const quotaCells = (row: QuotaRow) => ({
   fields: row.display.cells.map(cell => windowOf(row, cell.windowId)), tightest: windowOf(row, row.display.tightestWindowId),
 });
 
+/** A column of plan readings (0: the short one, 1: the long one) is titled only when one of these rows has a reading in it. */
+export const columnRead = (rows: readonly QuotaRow[], index: number) => rows.some(row =>
+  !row.consent && row.account?.kind !== 'api' && (quotaCells(row).fields[index]?.remaining ?? null) !== null);
+
 /** An all-failed conclusion can refer to grey readings only if one is still displayed. */
 export function hasRetainedQuota(rows: readonly QuotaRow[]): boolean {
   return rows.some(row => row.account?.valueState === 'retained' && row.windows.some(window => window.remaining !== null));

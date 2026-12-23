@@ -10,7 +10,7 @@ import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
 import { bar, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { displayedWindow, hasRetainedQuota, longColumn, monthlyQuota, PAGE_SIZE, planWide, quotaCells } from '../quota.js';
+import { columnRead, displayedWindow, hasRetainedQuota, longColumn, monthlyQuota, PAGE_SIZE, planWide, quotaCells } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -346,7 +346,7 @@ export function createQuotaPage(): TEPage {
       const plan = one ? observe(c, one, v.now) || (one.account?.plan.name ? c.local(one.account.plan.name) : '') : '';
       return {
         labels: c.glance ? v.rows.length > 0 && !one && !v.firstRun && !v.focusedTool ? glanceLabels(c, v.visible) : '' : v.rows.length > 0 && !v.selected && !v.firstRun && !v.focusedTool ?
-          `<div class="te-column-labels te-quota-home-labels"><span></span><small>${c.text('fiveHours')}</small><small>${teLongColumn[v.appearance.locale][longColumn(v.visible)]}</small>
+          `<div class="te-column-labels te-quota-home-labels"><span></span><small>${columnRead(v.visible, 0) ? c.text('fiveHours') : ''}</small><small>${teLongColumn[v.appearance.locale][longColumn(v.visible)]}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][c.tapeHome ?? v.range]}</small></div>` : '',
         header: plan ? () => nameHTML(plan, 'small', 'te-home-plan') : undefined,
         get top() { const counted = countedDay(v.model?.data.calculatedOn); return quotaRowsHTML(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(counted)), counted); },

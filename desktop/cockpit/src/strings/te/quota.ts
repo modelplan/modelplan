@@ -50,6 +50,7 @@ export const teLongColumn = {
 export const teGlanceWords = {
   en: {
     all: (count: number) => `Quota · All ${count}`, short: '5h', more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Full Panel`,
+    unread: 'not read yet · see what first', waiting: 'waiting for consent',
     used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)',
     restLasts: (count: number) => `The other ${count} last to their reset`,
     restSome: (good: number, count: number) => `${good} of the other ${count} last to their reset`,
@@ -58,6 +59,7 @@ export const teGlanceWords = {
   },
   'zh-CN': {
     all: (count: number) => `额度 · 全部 ${count} 个`, short: '5时', more: (count: number) => `另外 ${count} 个`, moreLabel: (count: number) => `另外 ${count} 个，在完整面板里看`,
+    unread: '还没读 · 进去看要读什么', waiting: '等你同意',
     used: '用完', payg: '按量', separator: '、', lastsOne: '够用到恢复', lastsAll: '都够用到恢复', pace: '（按当前速度）',
     restLasts: (count: number) => `其余 ${count} 个都够用到恢复`,
     restSome: (good: number, count: number) => `其余 ${count} 个里，${good} 个够用到恢复`,

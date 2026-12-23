@@ -548,8 +548,8 @@ const monthOf = (window, remainingPercent, resetsAt) => ({ ...window, id: 'month
   poolKey: 'main', label: { en: 'Monthly', zh: '每月' }, remainingPercent, resetsAt });
 
 for (const [locale, words] of Object.entries({
-  en: { both: 'Week / Month', month: 'Month', week: 'Week', small: 'mo · In 11d 20h', alone: 'In 11d 20h', unknown: 'mo · Time unknown' },
-  'zh-CN': { both: '周 / 月', month: '月', week: '周', small: '月 · 11天20时后', alone: '11天20时后', unknown: '月 · 时间未知' },
+  en: { both: 'Week / Month', month: 'Month', week: 'Week', short: '5 hours', small: 'mo · In 11d 20h', alone: 'In 11d 20h', unknown: 'mo · Time unknown' },
+  'zh-CN': { both: '周 / 月', month: '月', week: '周', short: '5时', small: '月 · 11天20时后', alone: '11天20时后', unknown: '月 · 时间未知' },
 })) {
   test(`#2644: a monthly quota shares the second Deck column with the week (${locale})`, async ({ page }, testInfo) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
@@ -559,9 +559,11 @@ for (const [locale, words] of Object.entries({
     claude.accounts[0].windows = [monthOf(week, 72, '2026-11-16T08:00:00Z')];
     data.projection.rows = [codex, claude];
     const header = page.locator('.te-quota-home-labels small').nth(1);
+    const short = page.locator('.te-quota-home-labels small').nth(0);
     const cell = page.locator('.te-quota-home-row').nth(1).locator('.te-home-quota-cell').nth(1);
     expect(await receive('display', { data })).toBe(true);
     await expect(header).toHaveText(words.both);
+    await expect(short).toHaveText(words.short);
     await expect(cell.locator('[data-role=reading-number]')).toHaveText('72%');
     await expect(cell.locator('small')).toHaveText(words.small);
     expect(await cell.locator('small').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
@@ -584,6 +586,9 @@ for (const [locale, words] of Object.entries({
     expect(await receive('display', { data })).toBe(true);
     await expect(header).toHaveText(words.month);
     await expect(page.locator('.te-quota-home-row .te-home-quota-cell').nth(1).locator('small')).toHaveText(words.alone);
+    // #2733: no row has a 5-hour reading, so nothing titles that column, and the month keeps its place.
+    await expect(short).toHaveText('');
+    expect(Math.round((await header.boundingBox()).x)).toBe(346);
     await page.screenshot({ path: testInfo.outputPath(`deck-all-month-${locale}.png`) });
   });
 

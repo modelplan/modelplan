@@ -7,9 +7,9 @@ import type { WireResetEvent } from '../../../generated/wire.js';
 import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord } from '../../strings/te/quota.js';
 import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
-import { bar, observe, percent, rowBrand } from './page.js';
+import { bar, observe, percent, readAt, rowBrand } from './page.js';
 import { quotaPace, value } from './pages/quota.js';
-import { hasRetainedQuota, longColumn, monthlyOnly, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota } from './quota.js';
+import { columnRead, hasRetainedQuota, longColumn, monthlyOnly, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, tapeSpan } from './tape.js';
@@ -67,22 +67,40 @@ function denseCell(c: TE, row: QuotaRow, window: QuotaWindow | undefined, column
 const teGlanceUsed = (c: TE, prefix: string, until: number) =>
   [prefix, teResetText(c.appearance.locale, c.since(until / 60_000), false).replace(/^In /, 'in ')].filter(Boolean).join(' · ');
 
+/** From five rows the status has no line of its own. Behind the name stand the plan that tells twins apart and, for a
+ *  kept figure, the bare time or date it was read; the whole sentence is its tooltip and what a screen reader hears. */
+function denseTagHTML(c: TE, row: QuotaRow, now: number) {
+  if (row.consent) return '';
+  const twin = twinPlan(c, row), plan = twin ? nameHTML(twin, 'small') : '';
+  const kept = row.stale ? [] : quotaCells(row).fields.flatMap(window => window?.stale && window.remaining !== null ? [window] : []);
+  const at = row.stale ? row.observed : Math.min(...kept.map(window => Date.parse(window.wire.observedAt ?? '') || row.observed));
+  // Never read: the cells say "? Can't read". A wallet row has no such cell, so the words stay here.
+  if (!Number.isFinite(at)) return plan || (row.failed && row.account?.kind === 'api' ? nameHTML(observe(c, row, now), 'small') : '');
+  const read = readAt(c, at, now), date = new Date(at);
+  const bare = read === c.text('yesterday') ? (date.getMonth() + 1) + '/' + date.getDate() : read;
+  const sentence = row.stale ? observe(c, row, now) :
+    [kept.map(window => c.local(window.wire.label)).join(c.text('listSeparator')), teTapeWords[c.appearance.locale].tapeNoReading, read].join(' · ');
+  return `${plan}<small class="te-glance-read" title="${html([twin, sentence].filter(Boolean).join(' · '))}" aria-hidden="true">${html(bare)}</small><span class="te-glance-spoken">${html(sentence)}</span>`;
+}
+
 /** One subscription, on the Deck's rows and columns with the right side covered. */
 export function glanceRowHTML(c: TE, row: QuotaRow, status: string, now: number, cellLabel: (window: QuotaWindow | undefined, index: number) => boolean | string) {
   const dense = c.rows.length > PAGE_SIZE;
-  const name = c.local(row.row.name), tag = dense ? (row.stale || row.failed) && !row.consent ? observe(c, row, now) : twinPlan(c, row) : '';
-  const title = `<strong>${rowBrand(c, row)}${nameHTML(name, 'span', 'te-reading-name')}${tag ? nameHTML(tag, 'small') : ''}${chevron}</strong>` +
+  const name = c.local(row.row.name);
+  const title = `<strong>${rowBrand(c, row)}${nameHTML(name, 'span', 'te-reading-name')}${dense ? denseTagHTML(c, row, now) : ''}${chevron}</strong>` +
     (dense ? '' : nameHTML(status, 'small', 'te-glance-plan'));
   const shell = (attributes: string, cells: string) => `<div class="te-glance-row${row.stale ? ' stale' : ''}" role="row"><div role="cell">
     <button type="button" class="te-glance-row-target" ${attributes}>${row.workingUntil ? '<i class="te-glance-run-dot" aria-hidden="true"></i>' : ''}${title}${cells}</button></div></div>`;
   if (row.consent) return shell(`data-act="consent-review:${html(row.row.id)}"`,
-    `<span class="te-glance-state">${html(c.text('consentHint'))}${dense ? '' : `<small>${consentLocationsHTML(c, row.row.id)}</small>`}</span>`);
+    `<span class="te-glance-state">${html(teGlanceWords[c.appearance.locale][dense ? 'waiting' : 'unread'])}${dense ? '' : `<small>${consentLocationsHTML(c, row.row.id)}</small>`}</span>`);
   const open = `data-role="glance-row-open" data-act="glance-open" data-member="${html(row.id)}"`;
   if (row.account?.kind === 'api') {
     // F05: no spend history exists for pay-as-you-go accounts, so the row shows the wallet and never a spend.
     const wallet = moneyText(row.account.credits ?? null, c.appearance.locale);
-    return shell(open, wallet === null ? '' : `<span class="te-value te-glance-wallet" data-column="long"><span class="te-reading-clip"><b>${html(wallet)}</b>${
-      dense ? `<small>${html(c.text('walletBalance'))}</small>` : ''}</span>${dense ? '' : `<small>${html(c.text('walletBalance'))}</small>`}</span>`);
+    const label = html(c.text('walletBalance'));
+    // From five rows the label has no line under the amount; this row has no 5-hour reading, so it takes that column.
+    return shell(open, wallet === null ? '' : `${dense ? `<span class="te-glance-wallet-label" data-column="short">${label}</span>` : ''}<span class="te-value te-glance-wallet" data-column="long"><span class="te-reading-clip"><b>${
+      html(wallet)}</b></span>${dense ? '' : `<small>${label}</small>`}</span>`);
   }
   const { fields } = quotaCells(row), main = mainCell(row);
   if (!fields.some(window => window && window.remaining !== null)) return shell(open, row.failed ?
@@ -126,9 +144,8 @@ export function glanceRestHTML(c: TE) {
 
 export function glanceLabels(c: TE, rows: readonly QuotaRow[]) {
   const words = teGlanceWords[c.appearance.locale];
-  const shown = (index: number) => rows.some(row => !row.consent && row.account?.kind !== 'api' && (quotaCells(row).fields[index]?.remaining ?? null) !== null);
-  return `<div class="te-column-labels te-glance-labels">${shown(0) ? `<small data-column="short">${words.short}</small>` : ''}${
-    shown(1) ? `<small data-column="long">${teLongColumn[c.appearance.locale][longColumn(rows)]}</small>` : ''}</div>`;
+  return `<div class="te-column-labels te-glance-labels">${columnRead(rows, 0) ? `<small data-column="short">${words.short}</small>` : ''}${
+    columnRead(rows, 1) ? `<small data-column="long">${teLongColumn[c.appearance.locale][longColumn(rows)]}</small>` : ''}</div>`;
 }
 
 type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';
