@@ -39,8 +39,13 @@ func waitDead(t *testing.T, pid int) {
 			return
 		}
 	}
+	// What the survivor looks like, taken before it is stopped (Linux only; empty elsewhere).
+	proc := "/proc/" + strconv.Itoa(pid)
+	stat, _ := os.ReadFile(proc + "/stat")
+	env, envErr := os.ReadFile(proc + "/environ")
+	exe, _ := os.Readlink(proc + "/exe")
 	_ = syscall.Kill(pid, syscall.SIGKILL)
-	t.Fatalf("grandchild %d outlived the read", pid)
+	t.Fatalf("grandchild %d outlived the read: exe %q, environ %d bytes (%v), stat %q", pid, exe, len(env), envErr, stat)
 }
 
 func grandchildPID(t *testing.T, out []byte) int {
