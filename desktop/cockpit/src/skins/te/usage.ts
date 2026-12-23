@@ -312,9 +312,10 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       chartBindings.every(binding => binding.source !== source || (binding.subscriptionRef === selected.id && binding.state === 'bound'))) &&
     chartBindings.every(binding => binding.subscriptionRef !== selected.id || chartSources.has(binding.source));
   const drawn = bars.reduce((sum, bar) => sum + bar.tokens, 0);
-  // Flat bars are right for a zero total and would read as no use under any other.
-  const chartScoped = !total.tokens ? !drawn : drawn > 0 && (!chartBindings || (chartSources.size > 0 && chartCoverage &&
-    usageUnit === (cost ? 'total' : 'output') && drawn === total.tokens));
+  // Bars stand under the total only when they add up to it, a zero included: part of a breakdown would read as the whole,
+  // and its empty columns as no use.
+  const chartScoped = drawn === total.tokens && (!total.tokens || !chartBindings || (chartSources.size > 0 && chartCoverage &&
+    usageUnit === (cost ? 'total' : 'output')));
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));
   const chartTools = new Set(rows
     .filter(row => !row.consent && row.account).map(row => row.row.id));
@@ -356,7 +357,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}">
       <h2>${words[range]}<small>${allTotalPrefix + totalLabel}${staleLabel}${retainedLabel}</small></h2>
       ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>
-      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${selected ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : `<p class="te-muted">${providerHistoryNotice(data, selected, locale) ??
+      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${selected && chartBindings ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : `<p class="te-muted">${providerHistoryNotice(data, selected, locale) ??
         // Models listed above are recorded use; only their time breakdown is missing.
         (single.length ? words.noAccountBreakdown : range === 'today' && !currentDay ? words.noToday : words.empty)}</p>`}</section>`,
   };

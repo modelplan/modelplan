@@ -352,6 +352,8 @@ test('MP1705-2: Usage keeps the chart and model shares after the quota reader fa
 
 test('AUD-02: Today counts the dated buckets only on the day the engine counted', async ({ page }) => {
   const data = usageSample();
+  // At 15:30 the 13:00 bucket is past: the day's total holds it too, so the hours add up to what the chart is under.
+  data.history.cost.daily.push(bucket('2026-11-04', 'codex', 100_000_000));
   const receive = await openUsage(page, data, new Date('2026-11-04T15:30:00Z'));
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const chart = page.locator('[data-role=te-usage-chart]');
@@ -381,9 +383,10 @@ test.describe('Local time outside UTC', () => {
       for (const account of row.accounts)
         Object.assign(account, { freshUntil: null, windows: [], activity: [] });
     }
+    // The hours up to 22:55 and 23:00 both add up to the 4th's total: a partial sum is not drawn.
     data.history.cost.hourly = [
-      bucket('2026-11-05T06:00:00Z', 'codex', 1000),
-      bucket('2026-11-05T07:00:00Z', 'codex', 2000),
+      bucket('2026-11-05T06:00:00Z', 'codex', 3000),
+      bucket('2026-11-05T07:00:00Z', 'codex', 0),
       bucket('2026-11-05T08:00:00Z', 'codex', 7000),
     ];
     data.history.cost.daily = [

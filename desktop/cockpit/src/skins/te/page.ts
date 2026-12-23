@@ -77,19 +77,29 @@ export const bar = (value: number, count = 12, needle?: number) =>
 export const brandID = (row: QuotaRow) => row.row.vendorKey && Object.hasOwn(brandMarks, row.row.vendorKey) ? row.row.vendorKey : row.row.id;
 export const rowBrand = (c: TE, row: QuotaRow) => brand(brandID(row), c.local(row.row.name));
 
-/** Q2: when the number on screen was read. Today a time, yesterday the word, earlier the month and day (12/13). Calendar days, not 24 hours. */
-export function readAt(c: TE, observed: number, now: number): string {
+/** Calendar days, not 24 hours. */
+function daysBefore(observed: number, now: number): number {
   const day = (at: number) => { const date = new Date(at); return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); };
-  const days = Math.round((day(now) - day(observed)) / 86_400_000);
+  return Math.round((day(now) - day(observed)) / 86_400_000);
+}
+
+/** Q2: when the number on screen was read. Today a time, yesterday the word, earlier the month and day (12/13). */
+export function readAt(c: TE, observed: number, now: number): string {
+  const days = daysBefore(observed, now);
   if (days <= 0) return c.shortTime(observed);
   if (days === 1) return c.text('yesterday');
   const date = new Date(observed);
   return (date.getMonth() + 1) + '/' + date.getDate();
 }
 
-export function observe(c: TE, row: QuotaRow, now: number): string {
+/** A row in an All list is narrow: a failed reading from an earlier day takes the short words there, so its day is not cut off. */
+export function observe(c: TE, row: QuotaRow, now: number, narrow = false): string {
   if (!Number.isFinite(row.observed)) return row.failed ? c.text('cannotRead') : '';
-  if (row.failed) return c.text('failed') + readAt(c, row.observed, now);
+  if (row.failed) {
+    const days = narrow ? daysBefore(row.observed, now) : 0;
+    if (days <= 0) return c.text('failed') + readAt(c, row.observed, now);
+    return c.text('failedShort') + (days === 1 ? c.text('yesterdayShort') : readAt(c, row.observed, now));
+  }
   if (!row.stale) return '';
   const minutes = (now - row.observed) / 60_000;
   return minutes < 60 ? c.since(minutes) + c.text('ago') : c.text('last') + readAt(c, row.observed, now);

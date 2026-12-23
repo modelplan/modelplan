@@ -72,11 +72,29 @@ for (const [locale, word] of Object.entries(words)) {
     const one = render(input, { locale, selected: row });
     assert.match(one.top, /model-a/);
     assert.match(one.lower, /<small>5M tokens?/);
-    assert.ok(one.lower.includes(word.noAccount), one.lower);
+    assert.ok(one.lower.includes(word.noTime), one.lower);
     assert.ok(!one.lower.includes('te-usage-bars'), 'an all-empty chart would read as no use');
-    // Buckets that hold only part of the range do not replace the measured total either.
-    input.history.cost.daily = [{ at: '2026-12-17', source: 'codex', pricedTokens: 1_000_000, unpricedTokens: 0, estimatedUsd: 0.5 }];
-    assert.match(render(input, { locale }).top, reading('30d', 5_000_000));
+    // Buckets that hold only part of the range do not replace the measured total, and are not drawn as if they were it.
+    const buckets = tokens => {
+      const part = at => [{ at, source: 'codex', pricedTokens: tokens, unpricedTokens: 0, estimatedUsd: 0.5 }];
+      input.history.cost.daily = part('2026-12-17');
+      input.history.cost.hourly = part(new Date(2026, 11, 17, 9).toISOString());
+    };
+    buckets(1_000_000);
+    for (const range of ['today', '7d', '30d']) for (const selected of [undefined, row]) {
+      const view = render(input, { range, locale, selected });
+      if (!selected) assert.match(view.top, reading(range, 5_000_000));
+      assert.match(view.lower, /<small>5M tokens?/);
+      assert.ok(!view.lower.includes('te-usage-bar'), view.lower);
+      assert.doesNotMatch(view.lower, / 0 tokens?"/);
+      assert.ok(view.lower.includes(`<p class="te-muted">${word.noTime}</p>`), view.lower);
+    }
+    buckets(5_000_000);
+    for (const range of ['today', '7d', '30d']) for (const selected of [undefined, row]) {
+      const view = render(input, { range, locale, selected });
+      assert.ok(view.lower.includes('te-usage-bars'), view.lower);
+      assert.ok(!view.lower.includes(word.noTime) && !view.lower.includes(word.noAccount), view.lower);
+    }
   });
 
   test('CKP-04: listed model consumption is never beside "no recorded usage": ' + locale, () => {
@@ -121,6 +139,17 @@ const context = locale => ({
   shortTime: () => '09:00', since: () => '30m',
 });
 const days = [[new Date(2026, 11, 17, 9), 'today'], [new Date(2026, 11, 16, 9), 'yesterday'], [new Date(2026, 11, 14, 9), 'earlier']];
+
+test('CKP-08: only a narrow row shortens a failed reading from an earlier day', () => {
+  for (const [locale, narrow, wide] of [
+    ['en', ["Can't read · 09:00", 'failed yday', 'failed 12/14'], ["Can't read · 09:00", "Can't read · yesterday", "Can't read · 12/14"]],
+    ['zh-CN', ['读不到 · 09:00', '读不到 · 昨天', '读不到 · 12/14'], ['读不到 · 09:00', '读不到 · 昨天', '读不到 · 12/14']],
+  ]) for (const [index, [at]] of days.entries()) {
+    const failed = { observed: at.getTime(), stale: true, failed: true };
+    assert.equal(observe(context(locale), failed, now, true), narrow[index], locale);
+    assert.equal(observe(context(locale), failed, now), wide[index], locale);
+  }
+});
 
 for (const [locale, stale, success, labels] of [
   ['en', 'Last ', 'Last successful read ', { today: '09:00', yesterday: 'yesterday', earlier: '12/14' }],
