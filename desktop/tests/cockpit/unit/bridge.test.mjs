@@ -707,24 +707,27 @@ test('P2-51 pasted-key ZCode peak calendar survives the bridge and hatches today
 });
 
 // The pasted-key ZCode lane, by the classes drawn on it, with one tentative peak four hours after the reading.
-function zcodeLane(valueState, hoursLater, compact) {
+function zcodeLane(valueState, hoursLater, compact, range = 'today') {
   const data = engineProviders()['zcode-quota-only'].display;
   data.projection.rows[0].accounts[0].valueState = valueState;
   data.details = { version: 1, sources: [], subscriptions: [], sessions: [], sessionCoverage: 'unavailable', resetEvents: [], alerts: [], peaks: [
     { rowId: 'zai', startsAt: '2026-11-04T16:00:00Z', endsAt: '2026-11-04T20:00:00Z', status: 'tentative' },
   ] };
   const now = Date.parse('2026-11-04T12:00:00Z') + hoursLater * 3_600_000;
-  const html = tapeHTML(data, quotaRows(data, now), undefined, now, 'today', 'en', value => value.en, undefined, compact);
-  return new Set([...html.matchAll(/class="te-tape-(available|peak|retained|retained-reset)"/g)].map(match => match[1]));
+  const html = tapeHTML(data, quotaRows(data, now), undefined, now, range, 'en', value => value.en, undefined, compact);
+  return new Set([...html.matchAll(/class="te-tape-(available|peak|reset|retained|retained-reset)"/g)].map(match => match[1]));
 }
 
-// #2589: a reading past its freshness but under ten minutes old still draws availability on the Deck. Without the
-// hatching that lane reads as off-peak; the published window does not depend on the reading.
-test('P2-51 a kept reading that still draws availability on the Deck keeps the published peak', () => {
-  assert.deepEqual(zcodeLane('retained', 0), new Set(['available', 'peak']));
+// #2589: a reading past its freshness but under ten minutes old still draws availability, and its row still says so. Without
+// the hatching that lane reads as off-peak; the published window does not depend on the reading.
+test('P2-51 a kept reading under ten minutes old keeps its bar, its reset and the published peak on the Deck and the Glance', () => {
+  for (const compact of [undefined, () => 'GLM']) assert.deepEqual(zcodeLane('retained', 0, compact), new Set(['available', 'reset', 'peak']));
 });
 
-// #2589, #2518: the pasted-key lane of an old reading takes the Deck's kept state on the Glance, never a blank lane.
-test('P2-51 an old reading shows the kept state on the Glance as on the Deck, not a blank lane', () => {
-  for (const compact of [undefined, () => 'GLM']) assert.deepEqual(zcodeLane('retained', 2, compact), new Set(['retained', 'retained-reset']));
+// #2589, #2518: an old reading takes the kept state on both surfaces, never a blank lane, and the published peak stays on it.
+test('P2-51 an old reading shows the kept state with the published peak on the Glance as on the Deck, not a blank lane', () => {
+  for (const compact of [undefined, () => 'GLM']) {
+    for (const range of ['today', '7d']) assert.deepEqual(zcodeLane('retained', 2, compact, range), new Set(['retained', 'retained-reset', 'peak']), range);
+    assert.ok(!zcodeLane('retained', 2, compact, '30d').has('peak'), 'thirty days draws no hatching');
+  }
 });
