@@ -80,16 +80,37 @@ import ModelPlanDock
 @MainActor final class HostPairedContentCache: DockContentProvider {
     private var value: DockContent?
     private var evaluatedAt: Date?
+    /// Set while the content is kept across an engine restart (`hold`).
+    private var heldSince: Date?
     var isCurrent: (@MainActor () -> Bool)?
-    /// b8-owner-63: true while the engine reconnects under the same consent (`EngineDockMenuProvider.holdsLastReading`).
-    /// The admitted content then stays as it is, without the currency check that would drop it and blank the widget.
-    var isHeld: (@MainActor () -> Bool)?
     var onStale: (@MainActor () -> Void)?
     var fallbackText: (@MainActor () -> String?)?
     func install(_ value: DockContent, evaluatedAt: Date) {
-        self.value = value; self.evaluatedAt = evaluatedAt
+        self.value = value; self.evaluatedAt = evaluatedAt; heldSince = nil
     }
-    func clear() { value = nil; evaluatedAt = nil }
+    func clear() { value = nil; evaluatedAt = nil; heldSince = nil }
+    /// #2157 L4 (b8-owner-63 kept, bounded): keeps the admitted content while the engine restarts under the same consent.
+    /// It is marked stale and each window lasts only until the deadline it was admitted with. False, and empty, when no
+    /// window is left to show; a cleared cache is never revived.
+    func hold(at now: Date) -> Bool {
+        if heldSince != nil { return held(at: now) != nil }
+        guard let evaluatedAt, now >= evaluatedAt, value != nil else { clear(); return false }
+        heldSince = now
+        return held(at: now) != nil
+    }
+    /// The next instant at which a held window expires.
+    func nextHeldDeadline(after now: Date) -> Date? {
+        guard heldSince != nil else { return nil }
+        return value?.snapshot.inputs.flatMap(\.windows).compactMap { HostHeldContent.deadline($0) }.filter { $0 > now }.min()
+    }
+    /// The held content at `now`. An expired window is removed from the cache itself, so a later read with an earlier
+    /// clock cannot bring it back; a clock behind the start of the hold withdraws everything.
+    private func held(at now: Date) -> DockContent? {
+        guard let value, let heldSince, now.timeIntervalSinceReferenceDate.isFinite, now >= heldSince,
+              let next = HostHeldContent.make(value, now: now) else { clear(); return nil }
+        self.value = next
+        return next
+    }
     /// B9: whether a content is admitted now (false between a clear and the next install). No side effects: a
     /// provider that wraps this cache asks it after `makeContent`, which already dropped a stale value.
     var hasAdmittedContent: Bool { value != nil && evaluatedAt != nil }
@@ -106,7 +127,7 @@ import ModelPlanDock
     /// bar title tells this gap apart from an admitted content that has no number.
     func admittedContent(_ context: DockContentContext) -> DockContent? {
         guard let value, let evaluatedAt else { return nil }
-        if isHeld?() == true { return value }
+        if heldSince != nil { return held(at: context.now) }
         guard valid(value, evaluatedAt: evaluatedAt, now: context.now) else {
             clear(); onStale?()
             if let replacement = self.value, let at = self.evaluatedAt,

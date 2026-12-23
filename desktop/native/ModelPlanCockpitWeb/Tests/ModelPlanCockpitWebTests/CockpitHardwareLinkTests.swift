@@ -385,6 +385,18 @@ import XCTest
     XCTAssertEqual(shown as? NSDictionary, frame as NSDictionary)
   }
 
+  func testTheShellPreservesAnUnobservedFallbackTier() throws {
+    let rig = try Rig()
+    var message = rig.frameMessage(.m, focus: "knob")
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame["currentTier"] = nil
+    frame["fallbackTier"] = "XH"
+    message["frame"] = frame
+    XCTAssertTrue(rig.post(message))
+    let shown = try JSONSerialization.jsonObject(with: JSONEncoder().encode(XCTUnwrap(rig.shell.frames.last)))
+    XCTAssertEqual(shown as? NSDictionary, frame as NSDictionary)
+  }
+
   // MARK: a new view
 
   func testAClearWithAnInputInFlightLeavesTheOldViewBehind() throws {

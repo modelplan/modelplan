@@ -259,19 +259,36 @@ test("#2638: replaced comment batch and group runs cannot start a wake retry", a
   const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
   const startsWith = (value, prefix) => String(value ?? "").startsWith(prefix);
   const endsWith = (value, suffix) => String(value ?? "").endsWith(suffix);
-  const name = new Function("github", "inputs", "format", "startsWith", `return (${gate["run-name"].replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
+  const name = new Function("github", "inputs", "format", "startsWith", "contains", `return (${gate["run-name"].replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
   const condition = new Function("github", "startsWith", "endsWith", `return (${wake.if});`);
   for (const [event, workflow_run, inputs] of [
-    ["issue_comment", {}, {}],
+    ["issue_comment", undefined, {}],
     ["workflow_run", { event: "merge_group", head_sha: SHA }, {}],
   ]) {
-    const display_title = name({ event_name: event, event: { workflow_run } }, inputs, format, startsWith);
+    const comment = { issue: { pull_request: {} }, comment: { user: { login: "guanbear" }, body: "VERDICT" }, changes: {} };
+    const display_title = name({ event_name: event, event: { workflow_run: {}, ...(workflow_run ? { workflow_run } : comment) } }, inputs, format, startsWith,
+      (value, part) => String(value ?? "").includes(part));
+    assert.equal(display_title, workflow_run ? `merge-gates group ${SHA}` : "merge-gates batch comment");
     const wr = { ...WR, event, display_title, conclusion: "cancelled", run_attempt: 1 };
     const context = { repository: env.GITHUB_REPOSITORY, ref: "refs/heads/main", event: { workflow_run: wr } };
     assert.equal(condition(context, startsWith, endsWith), false, display_title);
     assert.equal(admitSource(wr, env.GITHUB_REPOSITORY), false, display_title);
     const gh = fakeGh([]);
     assert.deepEqual(await main(env, { event: wr, gh, wait: async () => assert.fail("replaced wake must not retry") }), []);
+    assert.deepEqual([gh.urls, gh.posts], [[], []]);
+  }
+});
+
+test("#2696: a run whose gates job was filtered is no failure or interrupted run to the wake workflow", async () => {
+  // GitHub concludes it success: the decision succeeded and gates was skipped.
+  const wake = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc.jobs.wake;
+  const condition = new Function("github", "startsWith", "endsWith", `return (${wake.if});`);
+  for (const display_title of [`merge-gates PR head ${SHA}`, "merge-gates batch"]) {
+    const event = { ...WR, event: "workflow_run", conclusion: "success", display_title, run_attempt: 1 };
+    assert.equal(condition({ repository: env.GITHUB_REPOSITORY, ref: "refs/heads/main", event: { workflow_run: event } },
+      (value, prefix) => value.startsWith(prefix), (value, suffix) => value.endsWith(suffix)), false);
+    const gh = fakeGh([]);
+    assert.deepEqual(await main(env, { event, gh, wait: async () => assert.fail("nothing to retry") }), []);
     assert.deepEqual([gh.urls, gh.posts], [[], []]);
   }
 });

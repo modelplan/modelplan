@@ -1,5 +1,3 @@
 [
-  {"id": "glm-imported-models", "invariant": "provider-field-regression", "scenario": "provider-zcode-imported", "views": ["deck:3"], "contains": "Historic Models chart", "ref": "modelplan/modelplan#2095", "scopes": ["all"]},
-  {"id": "glm-imported-keys", "invariant": "provider-field-regression", "scenario": "provider-zcode-imported", "views": ["deck:3"], "contains": "Historic Model keys", "ref": "modelplan/modelplan#2095", "scopes": ["all"]},
   {"id": "antigravity-30d-destination", "invariant": "provider-field-regression", "scenario": "provider-antigravity-ten-days", "views": ["deck:2"], "contains": "Historic Destination session", "ref": "modelplan/modelplan#2112"}
 ]
