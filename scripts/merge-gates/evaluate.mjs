@@ -1153,7 +1153,7 @@ async function evaluateGroupWake(groupSha, { created = false, pr = null } = {}) 
 async function drain(name, own) {
   // Tests shorten the limit; it can never grow.
   const until = Date.now() + Math.min(DRAIN_MS, Number(env.GATE_DRAIN_MS) || DRAIN_MS);
-  // Below the reserve of the scheduled sweep: only this run's lifecycle event and the withdrawals that one GraphQL request finds.
+  // Below the reserve of the scheduled sweep: only this run's lifecycle event and the withdrawals that the open PRs show.
   const limited = await admit().then(() => null, (e) => e);
   const listedAt = Date.now();
   const listed = limited ? null : await waitingRuns(gh, log, listedAt).catch((e) => {

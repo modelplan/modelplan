@@ -216,7 +216,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      # PR head times and validators. GitHub lets only the schedule and dispatches save them; the schedule keeps its own and can
+      # PR head times and validators. Only the schedule and dispatches can save them; the schedule keeps its own and can
       # seed it from the original prefix.
       - name: Restore PR evaluation times
         id: evaluation_times
@@ -265,7 +265,7 @@ jobs:
           # V3-4: "on" arms the WP4 review loop and, with it, the qualified-resolver rule for Codex P0/P1 threads (codex.mjs resolverRule).
           CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
       - name: Save PR evaluation times
-        if: always() && steps.evaluation_times.outcome == 'success' && hashFiles('.merge-gates-pr-evaluations.json') != ''
+        if: always() && contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) && steps.evaluation_times.outcome == 'success' && hashFiles('.merge-gates-pr-evaluations.json') != ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         timeout-minutes: 1
         continue-on-error: true

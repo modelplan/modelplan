@@ -1038,9 +1038,9 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
   const pullNode = (p) => p && ({ number: p.number, state: p.merged_at ? "MERGED" : p.state.toUpperCase(), isDraft: Boolean(p.draft), headRefOid: p.head.sha,
     updatedAt: "2026-11-04T10:00:05Z", isInMergeQueue: false, autoMergeRequest: p.auto_merge ? { enabledAt: "now" } : null,
     labels: { nodes: p.labels ?? [] }, commits: { nodes: [{ commit: gateNode(p.head.sha) }] } });
-  const pullsReply = (query) => {
-    const open = listed.filter((p) => p.state === "open").map(pullNode);
-    return { data: { repository: { pullRequests: { totalCount: open.length, nodes: open },
+  const pullsReply = ({ query, variables }) => {
+    const open = listed.filter((p) => p.state === "open").map(pullNode), from = Number(variables.cursor ?? 0), to = from + 100;
+    return { data: { repository: { pullRequests: { totalCount: open.length, nodes: open.slice(from, to), pageInfo: { hasNextPage: open.length > to, endCursor: String(to) } },
       ...Object.fromEntries([...query.matchAll(/(h\d+): object\(oid: "([0-9a-f]{40})"\)/g)].map(([, alias, sha]) => [alias, gateNode(sha)])),
       ...Object.fromEntries([...query.matchAll(/(p\d+): pullRequest\(number: (\d+)\)/g)].map(([, alias, n]) => [alias, pullNode(listed.find((p) => p.number === Number(n)))])) } } };
   };
@@ -1068,8 +1068,8 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     // The release history is answered here, so a test that replaces /graphql for review threads need not know it.
     let data = req.method === "POST" && path.startsWith("/statuses/") ? {}
       : path.endsWith("/statuses") ? [statuses.get(path.split("/")[2])].filter(Boolean)
-      : query.includes("query Pulls") && !Object.hasOwn(state, "pulls") ? pullsReply(JSON.parse(query).query)
-      : query.includes("query Pulls") ? state.pulls && { data: state.pulls(pullsReply(JSON.parse(query).query).data) }
+      : query.includes("query Pulls") && !Object.hasOwn(state, "pulls") ? pullsReply(JSON.parse(query))
+      : query.includes("query Pulls") ? state.pulls && { data: state.pulls(pullsReply(JSON.parse(query)).data) }
       : query.includes("query Releases") ? { data: { repository: { pullRequest: { releases: releases() } } } }
         : await reply(path, url.searchParams, req);
     if (path.endsWith("/status") && Array.isArray(data?.statuses)) {
@@ -6500,7 +6500,7 @@ const drainReplay = (check) => gateReplay(async (fx) => {
   fx.intercept((path, query, req) => {
     const injected = state.override?.(path, query, req);
     if (injected !== undefined) return injected;
-    if (path === "/actions/workflows/merge-gates.yml/runs" && ["cancelled", "failure", "success"].includes(query.get("status"))) {
+    if (path === "/actions/workflows/merge-gates.yml/runs" && ["cancelled", "failure", "timed_out", "success"].includes(query.get("status"))) {
       if (state.list !== undefined && query.get("status") !== "success") return state.list;
       assert.equal(query.get("branch"), "main");
       const [from, to] = (query.get("created") ?? "").replace(/^>=/, "").split("..").map((time) => Date.parse(time));
@@ -6720,6 +6720,75 @@ test("#2823: without a cache, a drain starts where the one before it stopped, al
   });
 });
 
+test("#2823: a wake whose run timed out is served by the next drain, once", async () => {
+  await drainReplay(async ({ go, state, posts, statuses, setRefs, first, second }) => {
+    setRefs([]);
+    state.wakes = [{ id: 1, title: "merge-gates PR #8", at: 30, ended: 9, status: "timed_out" }];
+    for (const [id, expected] of [[99, [second, first]], [100, [first]]]) {
+      statuses.clear();
+      const result = await go(id);
+      assert.equal(result.code, 0, result.out);
+      assert.deepEqual([...posts.keys()], expected, result.out);
+    }
+  });
+});
+
+test("#2823: a drain looks for the last notice in three earlier runs, so one or two lost runners do not start the window again", async () => {
+  const now = Date.parse("2026-12-23T07:00:00Z"), iso = (minutes) => new Date(now - minutes * 60_000).toISOString();
+  // Run 9 left a notice; `lost` newer runs left none. `through`: minutes before now that the notice names, `ended`: run 9's end.
+  const progress = async (lost, { through = 40, ended = 35 } = {}) => {
+    const run = (id, minutes) => ({ id, event: "workflow_run", conclusion: "failure", updated_at: iso(minutes) });
+    const runs = [run(9, ended), ...Array.from({ length: lost }, (_, i) => run(10 + i, 30 - i))], read = [], logs = [];
+    const { progress } = await W.waitingRuns({
+      pages: async (path) => ({ complete: true, items: path.includes("status=failure") ? runs : [] }),
+      runJobs: async ({ id }) => { read.push(id); return [{ id, name: "gates (event)" }]; },
+      all: async (path) => (path === "/check-runs/9/annotations" ? [{ title: W.PROGRESS_TITLE, message: `served through ${iso(through)}, tries: 5.1=1` }] : []),
+    }, (line) => logs.push(line), now);
+    return { ...progress, read, unknown: logs.length > 0 };
+  };
+  for (const lost of [0, 1, 2]) {
+    const { through, tries, unknown } = await progress(lost);
+    assert.deepEqual([through, [...tries], unknown], [now - 40 * 60_000, [["5.1", 1]], false], `${lost} lost`);
+  }
+  const { through, read, unknown } = await progress(3);
+  assert.deepEqual([through, read, unknown], [0, [12, 11, 10], true]);
+  // A notice cannot know what was served after its run had ended.
+  assert.equal((await progress(0, { through: 35 })).through, now - 35 * 60_000);
+  const late = await progress(0, { through: 34.9 });
+  assert.deepEqual([late.through, late.tries.size, late.unknown], [0, 0, true]);
+});
+
+test("#2823: the open PRs are read page by page, and an answer that lacks one is incomplete", async () => {
+  const sha = (n) => n.toString(16).padStart(40, "0");
+  const node = (number) => ({ number, state: "OPEN", isDraft: number !== 250, headRefOid: sha(number), updatedAt: "2026-12-23T06:00:00Z", isInMergeQueue: false,
+    autoMergeRequest: null, labels: { nodes: [] }, commits: { nodes: [{ commit: { oid: sha(number), status: { context: { state: "SUCCESS" } } } }] } });
+  const read = async (count, total = () => count) => {
+    const cursors = [];
+    const pulls = await W.readPulls({ graphql: async (query, { owner, name, cursor }) => {
+      assert.deepEqual([owner, name], ["modelplan", "modelplan"]);
+      const from = Number(cursor ?? 0);
+      assert.equal(/h0: object/.test(query), !cursor, "the subjects are read once");
+      cursors.push(cursor);
+      return { repository: { ...(!cursor && { h0: { oid: H, status: null } }), pullRequests: { totalCount: total(cursors.length),
+        nodes: Array.from({ length: Math.min(100, count - from) }, (_, i) => node(from + i + 1)), pageInfo: { hasNextPage: count > from + 100, endCursor: String(from + 100) } } } };
+    } }, "modelplan/modelplan", [{ head: H }]);
+    return { ...pulls, cursors };
+  };
+  for (const [count, cursors] of [[97, [null]], [100, [null]], [250, [null, "100", "200"]], [500, [null, "100", "200", "300", "400"]]]) {
+    const pulls = await read(count);
+    assert.deepEqual([pulls.open.length, pulls.complete, pulls.cursors], [count, true, cursors]);
+    assert.deepEqual([pulls.gates.size, pulls.gates.get(sha(count)), pulls.gates.get(H)], [count + 1, "SUCCESS", "NONE"], "the gates of every page");
+  }
+  // A ready PR on the last page keeps its success; the drafts lose theirs.
+  const pulls = await read(250);
+  assert.deepEqual([249, 250].map((n) => W.judge(pulls, { head: sha(n), newest: 0 })), ["withdraw", null]);
+  const long = await read(501);
+  assert.deepEqual([long.cursors.length, long.open.length, long.complete], [5, 500, false]);
+  assert.equal(W.judge(long, { head: H, newest: 0 }), null, "an incomplete answer passes no head over");
+  assert.equal((await read(150, (request) => 148 + request)).complete, true, "the last page's count");
+  assert.equal((await read(150, (request) => 149 + request)).complete, false, "a PR was opened between two pages");
+});
+
 test("#2737: no subject starves behind one that fails, which is tried again and then given up", async () => {
   await drainReplay(async ({ go, state, statuses, requests, setRefs, base, second, other, first }) => {
     setRefs([]);
@@ -6755,7 +6824,7 @@ test("#2737: no subject starves behind one that fails, which is tried again and 
 
 test("#2823: a drain notice never hides a run that is not finished, and stays inside the runner's limit", () => {
   const now = Date.parse("2026-12-23T07:00:00Z"), empty = () => ({ through: 0, tries: new Map() });
-  const runs = Array.from({ length: 900 }, (_, i) => ({ id: 51252323401 + i, run_attempt: 1, updated_at: new Date(now - (900 - i) * 1000).toISOString() }));
+  const runs = Array.from({ length: 900 }, (_, i) => ({ id: 51252323401 + i, run_attempt: 1, updated_at: new Date(now - (900 - i) * 6000).toISOString() }));
   const read = (notice) => {
     const [, through, tries] = /^served through (\S+), tries:(.*)$/.exec(notice);
     return { through: Date.parse(through), tries: new Map(tries.trim().split(" ").filter(Boolean).map((x) => x.split("=")).map(([k, n]) => [k, Number(n)])) };
@@ -6768,10 +6837,12 @@ test("#2823: a drain notice never hides a run that is not finished, and stays in
     assert.ok(notice.length < 4096, `${why}: ${notice.length}`);
     const next = read(notice);
     runs.forEach((run, i) => assert.ok(W.triesOf(next, run) <= Math.min(3, result(i)), `${why}: run ${i} counts as ${W.triesOf(next, run)}, was ${result(i)}`));
-    if (why === "all served") assert.ok(runs.every((run) => W.triesOf(next, run) === 3), "nothing is served twice");
+    if (why !== "all served") continue;
+    assert.ok(runs.every((run) => W.triesOf(next, run) === 3), "nothing is served twice");
+    assert.equal(next.tries.size, 49, "the runs of the last five minutes are named, with the drain's own about 50");
   }
-  // A run that ended less than a minute before the list was read may be missing in it.
-  assert.ok(read(W.progressNotice(empty(), [], [], now)).through <= now - 60_000);
+  // A run that ended less than five minutes before the list was read may be missing in it.
+  assert.equal(read(W.progressNotice(empty(), [], [], now)).through, now - 5 * 60_000);
   // A rerun is another wake.
   assert.equal(W.triesOf({ through: now, tries: new Map() }, { ...runs[0], run_attempt: 2, updated_at: new Date(now + 1000).toISOString() }), 0);
 });
@@ -6835,7 +6906,7 @@ test("#2823: ready, draft and ready again is one evaluation, and heads without a
 });
 
 test("#2823: a head is passed over only on a complete answer that has seen the wake", () => {
-  const at = Date.parse("2026-12-23T07:00:00Z"), old = at - 120_000, updatedAt = new Date(old).toISOString();
+  const at = Date.parse("2026-12-23T07:00:00Z"), old = at - 6 * 60_000, updatedAt = new Date(old).toISOString();
   const pull = (over) => ({ number: 7, state: "OPEN", isDraft: true, headRefOid: H, updatedAt, isInMergeQueue: false, autoMergeRequest: null, labels: { nodes: [] }, ...over });
   const answer = (gate, open, over) => ({ at, open, named: [], complete: true, gates: new Map([[H, gate]]), ...over });
   const lifecycle = { head: H, lifecycle: true, newest: old };
@@ -6850,7 +6921,7 @@ test("#2823: a head is passed over only on a complete answer that has seen the w
     expect(null, answer(gate, [pull({ autoMergeRequest: { enabledAt: updatedAt } })]), lifecycle, "auto-merge");
     expect(null, answer(gate, [], { complete: false }), lifecycle, "more than one page");
     // The PR may have become ready after what this answer has seen. Only a later update of the PR, or time, proves otherwise.
-    for (const newest of [at - 5000, NaN]) expect(null, answer(gate, [pull()]), { ...lifecycle, newest }, "fresh");
+    for (const newest of [at - 5000, at - 4 * 60_000, NaN]) expect(null, answer(gate, [pull()]), { ...lifecycle, newest }, "fresh");
     expect("idle", answer(gate, [pull({ updatedAt: new Date(at - 1000).toISOString() })]), { ...lifecycle, newest: at - 5000 });
     expect(null, answer(gate, []), { ...lifecycle, newest: at - 5000 }, "fresh without a PR");
   }
@@ -6895,8 +6966,8 @@ test("#2737: a lost or unreadable record of the waiting wakes evaluates and neve
     assert.equal(statuses.get(second).state, R.SUCCESS);
     // The notice is gone, broken or refused: every wake of the last two hours is evaluated again, on the evidence of now.
     let id = 100;
-    const notice = (message) => ({ title: W.PROGRESS_TITLE, message }), good = `served through ${iso(0)}, tries:`;
-    for (const annotations of [[], null, {}, [notice("")], [notice("served through now, tries:")], [notice(`${good} 1=3`)], [notice(`${good} 1.1=4`)], [notice(good), notice(good)]]) {
+    const notice = (message) => ({ title: W.PROGRESS_TITLE, message }), good = `served through ${iso(6)}, tries:`, late = `served through ${iso(-1)}, tries:`;
+    for (const annotations of [[], null, {}, [notice("")], [notice("served through now, tries:")], [notice(`${good} 1=3`)], [notice(`${good} 1.1=4`)], [notice(good), notice(good)], [notice(late)]]) {
       statuses.set(second, { context: R.CONTEXT, state: R.SUCCESS, id: 5000 + id });
       state.comments[8] = block(second);
       state.annotations = annotations;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // #2737: the ordinary wakes that wait for the publisher. GitHub's own run list is the record: every wake is a merge-gates run
-// whose name holds its subject, and a run that a newer wake replaced stays listed as cancelled. A failed run may not have
-// reached its own subject, so it counts as well. Which of them were served stands in a notice annotation of the drain that
+// whose name holds its subject, and a run that a newer wake replaced stays listed as cancelled. A failed or timed-out run may
+// not have reached its own subject, so it counts as well. Which of them were served stands in a notice annotation of the drain that
 // served them (#2823): event runs cannot write the Actions cache. Without that notice they are all evaluated again.
 import { CONTEXT, PR_GUI_TITLE } from "./rules.mjs";
 
@@ -11,13 +11,16 @@ export const DRAIN_MS = 4 * 60_000;
 // A subject whose evaluation fails is tried again by later drains, behind the others, and then left to the schedule. One
 // that needed no evaluation takes no place in the notice.
 export const SERVE_TRIES = 3, NOTHING_TO_DO = SERVE_TRIES + 1;
-// GitHub's lists and GraphQL answers may miss what happened less than this ago (measured: a few seconds).
-export const LAG_MS = 60_000;
+// GitHub's lists and GraphQL answers may miss what happened less than this ago (measured: a few seconds). The notice names every
+// wake served in this time: about 50 at 520 wakes an hour.
+export const LAG_MS = 5 * 60_000;
 const LIST_LIMIT = 1000; // GitHub returns no more runs than this for a filtered list, so each hour is a list of its own.
 
 export const PROGRESS_TITLE = "merge-gates drain";
 const PROGRESS = /^served through (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z), tries:((?: \d+\.\d+=[1-3])*)$/;
-const NOTICE_RUNS = 200, EARLIER_DRAINS = 10; // The runner cuts a notice at 4096 characters.
+const NOTICE_RUNS = 200; // The runner cuts a notice at 4096 characters.
+const EARLIER_DRAINS = 3; // A lost runner leaves no notice.
+const PULL_PAGES = 5;
 
 const runKey = (run) => `${run.id}.${run.run_attempt ?? 1}`;
 // When a run was replaced or ended. A run still waiting when a drain lists gets a later time than that drain's.
@@ -45,6 +48,7 @@ async function readProgress(gh, runs) {
       if (!notices.length) continue;
       const [, through, list] = PROGRESS.exec(notices[0].message) ?? [];
       if (notices.length > 1 || !through) throw new Error(`run ${run.id}: invalid drain notice`);
+      if (!(Date.parse(through) <= endedAt(run))) throw new Error(`run ${run.id}: drain notice from after its end`);
       return { through: Date.parse(through), tries: new Map(list.trim().split(" ").filter(Boolean).map((x) => x.split("=")).map(([k, n]) => [k, Number(n)])) };
     }
   }
@@ -57,7 +61,7 @@ export async function waitingRuns(gh, log, now = Date.now()) {
   const list = (status, created, max) => gh.pages(`/actions/workflows/merge-gates.yml/runs?branch=main&status=${status}${created}`, "workflow_runs", max);
   const hours = [`&created=>=${iso(WAITING_MS / 2)}`, `&created=${iso(WAITING_MS)}..${iso(WAITING_MS / 2)}`];
   const [succeeded, ...lists] = await Promise.all([list("success", "", 100),
-    ...["cancelled", "failure"].flatMap((status) => hours.map((created) => list(status, created, LIST_LIMIT)))]);
+    ...["cancelled", "failure", "timed_out"].flatMap((status) => hours.map((created) => list(status, created, LIST_LIMIT)))]);
   if (lists.some(({ items, complete }) => !complete || items.length >= LIST_LIMIT)) throw new Error("list of waiting runs incomplete");
   const wakes = (items) => items.filter((run) => ["workflow_run", "issue_comment"].includes(run.event)); // The others keep their own path.
   const runs = [...new Map(wakes(lists.flatMap(({ items }) => items)).map((run) => [run.id, run])).values()];
@@ -108,21 +112,28 @@ export function waitingSubjects(runs, progress, own) {
   return { all, subjects: [...subjects.values()].sort((a, b) => a.tries - b.tries || (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) };
 }
 
-// All open PRs, the PRs that a subject names, and the gate of every head among them, in one request.
+// All open PRs, the PRs that a subject names, and the gate of every head among them, in one request per 100 open PRs. What changes
+// between two pages is newer than `at`; a count that no longer fits makes the answer incomplete.
 export async function readPulls(gh, repo, subjects) {
   const [owner, name] = repo.split("/"), at = Date.now();
   const heads = subjects.flatMap(({ head }) => head ?? []), numbers = subjects.flatMap(({ pr }) => pr ?? []);
-  const { repository } = await gh.graphql(`query Pulls($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, first: 100) { totalCount nodes { ...pull } }
-    ${heads.map((sha, i) => `h${i}: object(oid: "${sha}") { ...gate }`).join("\n")}
-    ${numbers.map((n, i) => `p${i}: pullRequest(number: ${n}) { ...pull }`).join("\n")} } }
+  const read = async (cursor, subjectFields = "") => (await gh.graphql(`query Pulls($owner: String!, $name: String!, $cursor: String) { repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 100, after: $cursor) { totalCount pageInfo { hasNextPage endCursor } nodes { ...pull } }
+    ${subjectFields} } }
     fragment gate on Commit { oid status { context(name: "${CONTEXT}") { state } } }
     fragment pull on PullRequest { number state isDraft headRefOid updatedAt isInMergeQueue autoMergeRequest { enabledAt }
-      labels(first: 100) { nodes { name } } commits(last: 1) { nodes { commit { ...gate } } } }`, { owner, name });
-  const { totalCount, nodes: open } = repository.pullRequests;
+      labels(first: 100) { nodes { name } } commits(last: 1) { nodes { commit { ...gate } } } }`, { owner, name, cursor })).repository;
+  const repository = await read(null, [...heads.map((sha, i) => `h${i}: object(oid: "${sha}") { ...gate }`),
+    ...numbers.map((n, i) => `p${i}: pullRequest(number: ${n}) { ...pull }`)].join("\n"));
+  let page = repository.pullRequests;
+  const open = [...page.nodes];
+  for (let n = 1; page.pageInfo.hasNextPage && n < PULL_PAGES; n++) {
+    page = (await read(page.pageInfo.endCursor)).pullRequests;
+    open.push(...page.nodes);
+  }
   const named = numbers.map((_, i) => repository[`p${i}`]);
   const commits = [...heads.map((_, i) => repository[`h${i}`]), ...[...open, ...named].flatMap((pull) => pull?.commits.nodes.map(({ commit }) => commit))];
-  return { at, open, named, complete: totalCount === open.length,
+  return { at, open, named, complete: !page.pageInfo.hasNextPage && page.totalCount === open.length,
     gates: new Map(commits.filter((commit) => commit?.oid).map(({ oid, status }) => [oid, status?.context?.state ?? "NONE"])) };
 }
 

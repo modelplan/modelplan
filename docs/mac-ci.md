@@ -899,8 +899,8 @@ Recover only the affected jobs after confirming ownership and delivery state.
 
 Ordinary wakes (admitted comments, reviews, PR events, completed PR, group and branch checks, PR GUI runs) share one concurrency key:
 one runs, one waits, and a newer one replaces the waiting one. The run name holds the subject (a PR, a head or a group), so GitHub's run
-list is the record of what waits: the running one lists the cancelled and failed runs of the last two hours (`scripts/merge-gates/waiting.mjs`,
-`drain` in `evaluate.mjs`), reads all open PRs in one request and evaluates each subject once: first heads whose success must be withdrawn,
+list is the record of what waits: the running one lists the cancelled, failed and timed-out runs of the last two hours (`scripts/merge-gates/waiting.mjs`,
+`drain` in `evaluate.mjs`), reads all open PRs in one request per 100 and evaluates each subject once: first heads whose success must be withdrawn,
 then the head of the merge queue, then oldest first. A head that belongs only to draft, closed or replaced PRs and has no success needs no
 evaluation. A group that contains a subject's live head is evaluated with it. Each drain leaves a `merge-gates drain` notice on its job: the
 time up to which every wake is served, and the exceptions (#2823). The next drain starts there; without a readable notice it evaluates all
