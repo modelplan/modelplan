@@ -24,7 +24,7 @@ final class ResourceCardTests: XCTestCase {
         XCTAssertEqual(c.cadence, "每 10 秒")
         XCTAssertEqual(c.screenLink, "在完整面板查看")
         XCTAssertEqual(card(sample(), key: .memory, language: .english).cadence, "every 10 s")
-        XCTAssertEqual(card(sample(), key: .memory, language: .english).screenLink, "View in full panel")
+        XCTAssertEqual(card(sample(), key: .memory, language: .english).screenLink, "View in Deck")
         XCTAssertEqual(card(sample(), key: .memory, language: .english).rows.map(\.label), ["CPU", "Memory", "Disk"])
     }
 
