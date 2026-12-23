@@ -119,7 +119,12 @@ func reportedModelsGET(ctx context.Context, c *http.Client, url string, header m
 // claudeModelAccess reads only the modelAccessCache field of the Claude Code config file (a list of
 // {apiName, entitled}) and keeps the entitled apiNames. Nothing else in the file is decoded or kept, and the
 // file is never logged. The undocumented bootstrap endpoint is deliberately not called.
-func claudeModelAccess(file string) []string {
+func claudeModelAccess(file string) []string { return claudeModelAccessOf(file, nil) }
+
+// claudeModelAccessOf is claudeModelAccess for one account: owner judges the account and organization
+// ids recorded in the same file, compared in memory only. Without an owner to satisfy, only the
+// modelAccessCache field is decoded; with one, a file that names no account gives no models.
+func claudeModelAccessOf(file string, owner func(account, org string) bool) []string {
 	if file == "" {
 		return nil
 	}
@@ -136,12 +141,26 @@ func claudeModelAccess(file string) []string {
 	if t, err := d.Token(); err != nil || t != json.Delim('{') {
 		return nil
 	}
-	for d.More() {
+	var ids []string
+	owned, listed := owner == nil, false
+	for d.More() && !(owned && listed) {
 		t, err := d.Token()
 		if err != nil {
 			return nil
 		}
-		if k, _ := t.(string); k == "modelAccessCache" {
+		k, _ := t.(string)
+		if k == "oauthAccount" && !owned {
+			var a struct {
+				Account string `json:"accountUuid"`
+				Org     string `json:"organizationUuid"`
+			}
+			if d.Decode(&a) != nil || a.Account == "" || !owner(a.Account, a.Org) {
+				return nil
+			}
+			owned = true
+			continue
+		}
+		if k == "modelAccessCache" {
 			var list []struct {
 				APIName  string `json:"apiName"`
 				Entitled *bool  `json:"entitled"`
@@ -149,18 +168,21 @@ func claudeModelAccess(file string) []string {
 			if d.Decode(&list) != nil {
 				return nil
 			}
-			var ids []string
 			for _, m := range list {
 				if m.Entitled != nil && *m.Entitled {
 					ids = append(ids, m.APIName)
 				}
 			}
-			return cleanReportedModels(ids)
+			listed = true
+			continue
 		}
 		var skip json.RawMessage
 		if d.Decode(&skip) != nil {
 			return nil
 		}
 	}
-	return nil
+	if !owned || !listed {
+		return nil
+	}
+	return cleanReportedModels(ids)
 }

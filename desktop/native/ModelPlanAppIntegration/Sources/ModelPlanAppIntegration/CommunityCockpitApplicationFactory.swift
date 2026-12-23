@@ -138,6 +138,7 @@ import ModelPlanResources
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {
             application.teHelpPageReady = { [weak coordinator] in coordinator?.presentedPageRendered == true }
+            application.cockpitRecovery = { [weak coordinator] in coordinator?.recover() }
             let onRenderVerified = coordinator.onRenderVerified
             coordinator.onRenderVerified = { [weak application] in
                 onRenderVerified?()
@@ -1040,7 +1041,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             let alert = NSAlert()
             alert.icon = NSApplication.shared.applicationIconImage
             if !notice.history {
-                alert.messageText = english ? "The Full Panel can’t open right now" : "完整面板暂时打不开"
+                alert.messageText = english ? "The Deck can’t open right now" : "完整面板暂时打不开"
                 alert.informativeText = notice.fullPanelMessage(english: english)
                 alert.addButton(withTitle: english ? "OK" : "好")
                 if let feedback = owner.feedback {

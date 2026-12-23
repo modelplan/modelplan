@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -498,6 +499,228 @@ func TestAntigravityDatabasesDiscoveryNeverFollowsSymlinks(t *testing.T) {
 	}
 }
 
+// One conversation folder per root the reader claims, written out here so that dropping or
+// misspelling one in the reader fails. profile is the path of the folder a host creates.
+var agRootFixtures = []struct{ name, profile, dir string }{
+	{name: "ide", dir: ".gemini/antigravity/conversations"},
+	{name: "cli", dir: ".gemini/antigravity-cli/conversations"},
+	{name: "ide-fork", dir: ".gemini/antigravity-ide/conversations"},
+	{name: "backup", dir: ".gemini/antigravity-backup/conversations"},
+	{name: "acp", dir: ".gemini/antigravity-acp/conversations"},
+	{name: "xdg-default", dir: ".config/antigravity/conversations"},
+	{name: "gemini-sessions", profile: ".gemini/sessions/p1", dir: ".gemini/sessions/p1/conversations"},
+	{name: "orca-linux", profile: ".config/orca/agy-sessions/p2", dir: ".config/orca/agy-sessions/p2/conversations"},
+	{name: "orca-macos", profile: "Library/Application Support/orca/agy-sessions/p3", dir: "Library/Application Support/orca/agy-sessions/p3/conversations"},
+	{name: "orca-windows", profile: "AppData/Roaming/orca/agy-sessions/p4", dir: "AppData/Roaming/orca/agy-sessions/p4/conversations"},
+	{name: "t3-userdata", profile: ".t3/userdata/providers/antigravity/p5", dir: ".t3/userdata/providers/antigravity/p5/antigravity-acp/conversations"},
+	{name: "t3-dev", profile: ".t3/dev/providers/antigravity/p6", dir: ".t3/dev/providers/antigravity/p6/antigravity-acp/conversations"},
+}
+
+// agRootDB writes the root's own conversation: ten input tokens under its own name and id.
+func agRootDB(t *testing.T, home, name, dir string) {
+	t.Helper()
+	agSingleUsageFixture(t, filepath.Join(home, filepath.FromSlash(dir), name+".db"), "Gemini 3 Pro", agFix{input: 10, message: name}, agBase())
+}
+
+func agInput(r HistoryResult) int64 {
+	var sum int64
+	for _, row := range r.Rows {
+		sum += n64(row.Input)
+	}
+	return sum
+}
+
+func TestAntigravityEveryRootIsReadOnItsOwn(t *testing.T) {
+	for _, root := range agRootFixtures {
+		t.Run(root.name, func(t *testing.T) {
+			agAccess(t)
+			home := os.Getenv("HOME")
+			agRootDB(t, home, root.name, root.dir)
+			agGrant(t, true)
+			if !HistoryToolRootLive(antigravityTool, home) {
+				t.Fatal("root is not live")
+			}
+			r := ProductionHistory(home, t.TempDir(), antigravityTool, false, testNow)
+			if r.Availability != "ok" || agInput(r) != 10 {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+}
+
+// A root that is absent, or present and unusable, costs only its own conversations.
+func TestAntigravityOneRootNeverBlanksTheOthers(t *testing.T) {
+	breaks := []struct {
+		name, want string
+		apply      func(t *testing.T, home, dir, profile string)
+	}{
+		{"absent", "ok", func(*testing.T, string, string, string) {}},
+		{"folder is a file", "ok", func(t *testing.T, home, dir, _ string) {
+			path := filepath.Join(home, filepath.FromSlash(dir))
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"symlinked folder", "ok", func(t *testing.T, home, dir, profile string) {
+			// A host profile is linked at the profile, a plain root at its conversations folder.
+			link, below := dir, ""
+			if profile != "" {
+				link, below = profile, strings.TrimPrefix(dir, profile+"/")
+			}
+			outside := t.TempDir()
+			agRootDB(t, outside, "outside", below)
+			path := filepath.Join(home, filepath.FromSlash(link))
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, path); err != nil {
+				t.Skip(err)
+			}
+		}},
+		{"damaged database", "partial", func(t *testing.T, home, dir, _ string) {
+			path := filepath.Join(home, filepath.FromSlash(dir), "damaged.db")
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("not a database, long enough to be read as one"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, broken := range breaks {
+		for i, root := range agRootFixtures {
+			t.Run(broken.name+"/"+root.name, func(t *testing.T) {
+				agAccess(t)
+				home := os.Getenv("HOME")
+				for j, other := range agRootFixtures {
+					if j != i {
+						agRootDB(t, home, other.name, other.dir)
+					}
+				}
+				broken.apply(t, home, root.dir, root.profile)
+				agGrant(t, true)
+				r := ProductionHistory(home, t.TempDir(), antigravityTool, false, testNow)
+				if want := int64(10 * (len(agRootFixtures) - 1)); r.Availability != broken.want || agInput(r) != want {
+					t.Fatalf("availability %q input %d, want %q %d", r.Availability, agInput(r), broken.want, want)
+				}
+			})
+		}
+	}
+}
+
+func TestAntigravityCrowdedRootDoesNotHideOthers(t *testing.T) {
+	// The first plain root and the first host root, each holding more entries than one scan budget.
+	for _, crowded := range []string{".gemini/antigravity/conversations", ".gemini/sessions/p1/conversations"} {
+		t.Run(crowded, func(t *testing.T) {
+			agAccess(t)
+			home := os.Getenv("HOME")
+			dir := filepath.Join(home, filepath.FromSlash(crowded))
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < agMaxScan; i++ {
+				if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%05d.txt", i)), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			last := agRootFixtures[len(agRootFixtures)-1]
+			agRootDB(t, home, last.name, last.dir)
+			if got := AntigravityDatabases(home); len(got) != 1 {
+				t.Fatalf("the other root's conversation: %v", got)
+			}
+		})
+	}
+}
+
+// The same conversation file held by several roots is one session and is counted once, also for
+// usage that carries no id of its own (a primary record and a retry).
+func TestAntigravitySameConversationInTwoRootsCountsOnce(t *testing.T) {
+	for _, shape := range []struct {
+		name string
+		db   agDB
+		want int64
+	}{
+		{"keyed", agDB{gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &agFix{input: 10, message: "m"}, agBase(), nil, nil)}}, 10},
+		{"no ids", agDB{gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &agFix{input: 10}, agBase(), nil, nil)}}, 10},
+		{"generation retries without ids", agDB{gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &agFix{input: 10, message: "m"}, agBase(),
+			[]agFix{{input: 3}, {input: 3}}, nil)}}, 16},
+		{"step retry without ids", agDB{gens: map[int64][]byte{}, steps: map[int64][]byte{1: agPutBytes(
+			agStepBlob("Gemini 3 Pro", &agFix{input: 10, message: "m"}, agBase()), 28, agRetry(agFix{input: 3}))}}, 13},
+	} {
+		t.Run(shape.name, func(t *testing.T) {
+			agAccess(t)
+			home := os.Getenv("HOME")
+			agGrant(t, true)
+			for _, root := range agRootFixtures {
+				agWriteDB(t, filepath.Join(home, filepath.FromSlash(root.dir), "conversation.db"), shape.db)
+			}
+			cache := t.TempDir()
+			r := ProductionHistory(home, cache, antigravityTool, false, testNow)
+			if r.Availability != "ok" || agInput(r) != shape.want {
+				t.Fatalf("availability %q input %d, want %d", r.Availability, agInput(r), shape.want)
+			}
+			_, a := ProductionHistoryAccess(home, antigravityTool, false)
+			if sessions := ReadAntigravityCache(cache, a, testNow).Sessions; len(sessions) != 1 || n64(sessions[0].Input) != shape.want {
+				t.Fatalf("sessions: %+v", sessions)
+			}
+		})
+	}
+}
+
+// Host and custom-folder overrides point the reader outside the folders the permission covers
+// today, so none of them is read.
+func TestAntigravityFolderOverridesAreNotRead(t *testing.T) {
+	agAccess(t)
+	home := os.Getenv("HOME")
+	moved := t.TempDir()
+	for env, dir := range map[string]string{
+		"ORCA_USER_DATA_PATH":           "agy-sessions/p/conversations",
+		"T3CODE_HOME":                   "userdata/providers/antigravity/p/antigravity-acp/conversations",
+		"ANTIGRAVITY_DATA_DIR":          "conversations",
+		"XDG_CONFIG_HOME":               "antigravity/conversations",
+		"APPDATA":                       "orca/agy-sessions/p/conversations",
+		"MODELPLAN_ANTIGRAVITY_FOLDERS": "conversations",
+	} {
+		base := filepath.Join(moved, env)
+		agRootDB(t, base, env, dir)
+		t.Setenv(env, base)
+	}
+	agGrant(t, true)
+	if got := AntigravityDatabases(home); len(got) != 0 || HistoryToolRootLive(antigravityTool, home) {
+		t.Fatalf("an override was read: %v", got)
+	}
+}
+
+func TestAntigravityProfileRootsNeedConsentThroughoutDiscovery(t *testing.T) {
+	agAccess(t)
+	home := os.Getenv("HOME")
+	for _, root := range agRootFixtures {
+		if root.profile != "" {
+			agRootDB(t, home, root.name, root.dir)
+		}
+	}
+	listed := 0
+	agListHook = func(string) { listed++ }
+	t.Cleanup(func() { agListHook = nil })
+	if r := ProductionHistory(home, t.TempDir(), antigravityTool, false, testNow); len(r.Rows) != 0 || listed != 0 {
+		t.Fatalf("read before grant: %+v listed=%d", r, listed)
+	}
+	checks := 0
+	if got := antigravityDatabases(home, func() bool { checks++; return true }); len(got) != 6 {
+		t.Fatalf("%v", got)
+	}
+	// Withdrawal at any check during discovery returns no path at all.
+	for at, total := 1, checks; at <= total; at++ {
+		n := 0
+		if got := antigravityDatabases(home, func() bool { n++; return n < at }); len(got) != 0 {
+			t.Fatalf("withdrawn at check %d of %d: %v", at, total, got)
+		}
+	}
+}
+
 func agGrant(t *testing.T, allowed bool) {
 	t.Helper()
 	if err := consent.Change(consent.Path(), func(s *consent.State) error {
@@ -817,5 +1040,34 @@ func writeUsagePublication(t *testing.T, cache string, client []byte, dependency
 	}
 	if err := st.SaveState(store.State{PublicationID: id, ManifestHash: hash(manifest), Component: "client", ComponentHash: hash(client)}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// #2112, reference note of 2026-12-21: three logged Claude effort ids are use of their base
+// model. No other suffix is admitted, and a published exact spelling still wins.
+func TestAntigravityClaudeEffortIDsCountAsTheBaseModel(t *testing.T) {
+	agAccess(t)
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	gens := map[int64][]byte{}
+	for i, model := range []string{"claude-sonnet-5-5-medium", "claude-sonnet-5-5-high", "claude-opus-5-5-high", "claude-sonnet-5-5", "claude-sonnet-5-5-private"} {
+		gens[int64(i+1)] = agGenBlob(model, &agFix{input: 1 << i, message: model}, agBase()+uint64(i), nil, nil)
+	}
+	agWriteDB(t, filepath.Join(home, ".gemini", "antigravity", "conversations", "m.db"), agDB{gens: gens})
+	agGrant(t, true)
+	want := map[string]int64{"claude-sonnet-5-5": 1 + 2 + 8, "claude-opus-5-5": 4, agDefaultModel: 16}
+	for _, readOnly := range []bool{false, true} {
+		r := ProductionHistory(home, cache, antigravityTool, readOnly, testNow)
+		got := map[string]int64{}
+		for _, row := range r.Rows {
+			got[row.Model] += n64(row.Input)
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("readOnly=%v: input by model %v, want %v", readOnly, got, want)
+		}
+	}
+	published := agPublishedLabels([]digest.Model{{ID: "claude-sonnet-5-5-high", Name: "Claude Sonnet 5.5 High"}})
+	if got := agNormalizePublishedModel("claude-sonnet-5-5-high", published); got != "claude-sonnet-5-5-high" {
+		t.Fatalf("published exact id lost to the fallback: %q", got)
 	}
 }

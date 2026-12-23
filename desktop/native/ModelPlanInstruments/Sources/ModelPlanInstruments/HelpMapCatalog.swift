@@ -22,7 +22,7 @@ public struct HelpMapCatalog: Sendable {
     public init(_ language: InstrumentLanguage) { self.language = language }
     private func copy(_ chinese: String, _ english: String) -> String { language == .chinese ? chinese : english }
     public var menuTitle: String { copy("说明…", "Help…") }
-    public var title: String { copy("完整面板说明", "Full Panel help") }
+    public var title: String { copy("完整面板说明", "Deck help") }
     public var metaphor: String {
         copy("发动机 = 订阅 · 档位推杆 = 模型 · 喷口光 = 正在用", "Engine = subscription · Effort slider = model · Glow = working now")
     }
@@ -40,8 +40,8 @@ public struct HelpMapCatalog: Sendable {
         case .shutter: return copy("舷窗开关：拖动或按一下，收起或展开。", "Porthole shutter: drag or press to fold or expand the Porthole.")
         case .alert: return copy("告警灯：按一下查看全部提醒并停止闪烁。", "Alert lamp: press for all alerts and to stop flashing.")
         case .settings: return copy("设置：在独立窗口调整偏好或重新显示提示。", "Settings: adjust preferences or show hints again in its window.")
-        case .pin: return copy("钉住：点别处也保持完整面板打开。", "Pin: keep the Full Panel open when clicking elsewhere.")
-        case .close: return copy("关闭：结束本地试档并收起完整面板。", "Close: end the local Try and close the Full Panel.")
+        case .pin: return copy("钉住：点别处也保持完整面板打开。", "Pin: keep the Deck open when clicking elsewhere.")
+        case .close: return copy("关闭：结束本地试档并收起完整面板。", "Close: end the local Try and close the Deck.")
         case .fiveHours: return copy("5小时：这一行只放 5小时额度，空白表示没有此额度。", "5h: only 5h quota appears here; a blank means none exists.")
         case .weekly: return copy("每周：这一行只放每周额度，空白表示没有此额度。", "Weekly: only weekly quota appears here; a blank means none exists.")
         case .other: return copy("额外：其余周期和单独限额，+N 表示还有更多。", "Extra: remaining periods and scoped quotas; +N means more.")
@@ -55,7 +55,7 @@ public struct HelpMapCatalog: Sendable {
         case .rings: return copy("额度圈：外圈较短、内圈较长，两个都表示剩余。", "Quota rings: outer is shorter and inner longer; both show quota left.")
         case .number: return copy("数字：显示这个喷口当前选中周期的剩余额度。", "Number: quota left in the window selected for this nozzle.")
         case .eventDot: return copy("事件点：蓝色表示这个订阅有新的重置消息，空心为已公告，实心为已确认。", "Event dot: blue means new reset news for this subscription; hollow is announced, solid is confirmed.")
-        case .ignition: return copy("启动键：点按打开完整面板。", "Launch button: tap to open the Full Panel.")
+        case .ignition: return copy("启动键：点按打开完整面板。", "Launch button: tap to open the Deck.")
         case .sliver: return copy("细条：额度条收起后贴在边缘，靠近稍停即可展开，右键打开菜单。", "Sliver: rest near it to reveal the Quota Bar or right-click for its menu.")
         }
     }

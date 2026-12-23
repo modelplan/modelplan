@@ -96,7 +96,7 @@ struct StatusNoticePresentation {
     }()
     private let applicationCloseItem = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     /// D510: Command-M hides the cockpit like the close control (the cockpit panel answers performMiniaturize).
-    private let applicationMinimizeItem = NSMenuItem(title: "Close Full Panel", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    private let applicationMinimizeItem = NSMenuItem(title: "Close Deck", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     private let applicationQuitItem = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     /// D635: the standard Window menu (Minimize, Zoom, Fill, Center, Move to <display>, Bring All to Front). The menu bar shows
     /// it only while this app is frontmost. Titles and the per-display items are refreshed each time it opens.
@@ -658,9 +658,17 @@ struct StatusNoticePresentation {
         let ids = key == "all" ? composition.accountMembers.members.filter(\.isStable).map(\.id) : [key]
         for id in ids { activateMember(id) }
     }
+    private func isVisibleForRefresh(_ id: String) -> Bool {
+        // The admitted engine snapshot retains hidden members. Visibility belongs to Settings.
+        let snapshot = composition.presentedContent.snapshot
+        guard let preferences = settings.editor.snapshot?.preferences else { return false }
+        let visible = try? preferences.withoutUnstableMemberChoices(snapshot.subscriptions)
+            .presentedSubscriptionIDs(snapshot.inputs.map(\.id))
+        return visible?.contains(id) == true
+    }
     private func activateMember(_ id: String) {
         guard !terminating, !lifecyclePaused,
-              composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }) else { return }
+              isVisibleForRefresh(id) else { return }
         guard !memberRefreshInFlight.contains(id) else { return }
         _ = composition.dock.sweepRefresh(id)
         var handedOff = false
@@ -688,7 +696,7 @@ struct StatusNoticePresentation {
             }
             guard let adapter, !self.terminating, !self.lifecyclePaused,
                   self.composition.client.isCurrent(delivery),
-                  self.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }),
+                  self.isVisibleForRefresh(id),
                   self.composition.accountMembers.members.contains(where: {
                       $0.id == id && $0.isStable && $0.rowID == member.rowID && $0.source == member.source &&
                       $0.account.subscriptionRef == member.account.subscriptionRef && $0.account.accountLocator == member.account.accountLocator
@@ -698,7 +706,7 @@ struct StatusNoticePresentation {
             catch {
                 landed = false
                 guard !self.terminating, self.composition.client.isCurrent(delivery),
-                      self.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }) else { return }
+                      self.isVisibleForRefresh(id) else { return }
                 self.unavailableMemberRefreshes.insert(id); self.renderMenu()
             }
         }
@@ -1085,7 +1093,7 @@ struct StatusNoticePresentation {
             context.unavailableControls.removeValue(forKey: .dockShortcut)
             // A build without the cockpit entry has nothing for this shortcut to open.
             if cockpitEntryEnabled { context.unavailableControls.removeValue(forKey: .openShortcut) }
-            else { context.unavailableControls[.openShortcut] = .init("Unavailable until this build can open the full panel.", "此版本可打开完整面板前不可用。") }
+            else { context.unavailableControls[.openShortcut] = .init("Unavailable until this build can open the Deck.", "此版本可打开完整面板前不可用。") }
         }
         // Project names reach the cockpit through `applySettings`, so the row is a real control.
         context.unavailableControls.removeValue(forKey: .projectNames)
@@ -1178,7 +1186,8 @@ struct StatusNoticePresentation {
 
     func allowDockPresentation() {
         // Owner 11-12: no Quota Gauges until Done; Done reveals it (`.revealDock`).
-        guard settingsAvailable, !onboardingUnresolved, !setupActive, !lifecycleEverReady || !lifecyclePaused else { return }
+        guard settingsAvailable, !onboardingUnresolved, !setupActive,
+              !lifecycleEverReady || !lifecyclePaused || composition.holdsReading else { return }
         composition.dock.setPresentationAllowed(true)
         interactionBinding?.start()
     }
@@ -1212,6 +1221,7 @@ struct StatusNoticePresentation {
             guard let self, !self.lifecyclePaused else { return }
             self.composition.resumeDeadlines()
         }
+        composition.heldReadingDidChange = { [weak self] in self?.heldReadingChanged() }
         coordinator.setActivityPaused(activityPaused)
         coordinator.observeSystem(workspace: workspace, local: local, lockEvents: lockEvents, displayIDs: displayIDs,
                                   onConsole: onConsole, displaysAsleep: displaysAsleep, screenLocked: screenLocked) {
@@ -1229,6 +1239,7 @@ struct StatusNoticePresentation {
             composition.dock.resumeFromLifecycle()
             composition.resumeDeadlines()
             allowDockPresentation()
+            cockpitRecovery?()
             dockHelp?.resume()
             revealPendingWidgetIfReadable()
             renderMenu()
@@ -1241,7 +1252,8 @@ struct StatusNoticePresentation {
                 refreshStatusTooltip()
             }
             Task { [weak self] in await self?.restoreFirstRunIfNeeded() }
-        } else if previous.presentation == .ready || (previous.osGateOpen && !current.osGateOpen) {
+        } else if (previous.presentation == .ready && current.presentation != .ready)
+                    || (previous.osGateOpen && !current.osGateOpen) {
             withdrawForLifecycle()
         } else if !previous.osGateOpen && current.osGateOpen {
             allowDockPresentation()
@@ -1274,8 +1286,11 @@ struct StatusNoticePresentation {
         statusHelpRequestID = nil
         spotlight.finish(.withdrawn)
         dockHelp?.suspend()
+        // #2157 L4: a closed OS gate withdraws everything at once, a held reading too (a revoke can happen meanwhile).
+        // With the gate open, the widget keeps its place for a reading held across the engine restart.
+        if !dockPresentationGateOpen { composition.endHeldReading(privacy: true) }
         composition.suspendDeadlines()
-        composition.dock.pauseForLifecycle()
+        if !composition.holdsReading { composition.dock.pauseForLifecycle() }
         // Store sinks clear cockpit data at the delivery barrier. Keep the window through engine recovery.
         if !dockPresentationGateOpen {
             console?.hide()
@@ -1288,6 +1303,18 @@ struct StatusNoticePresentation {
         }
         renderMenu()
     }
+    /// A held reading started, or ended, while presentation is recovering.
+    private func heldReadingChanged() {
+        guard !terminating, lifecyclePaused, dockPresentationGateOpen else { return }
+        if composition.holdsReading {
+            composition.dock.resumeFromLifecycle()
+            allowDockPresentation()
+        } else {
+            composition.dock.pauseForLifecycle()
+        }
+    }
+    /// Presentation is ready again: the factory asks the cockpit to query once more.
+    var cockpitRecovery: (@MainActor () -> Void)?
     /// D37: an unassigned chord registers nothing. Each outcome is recorded for that exact chord.
     private func registerShortcuts(openCockpit: ShortcutChord, toggleDock: ShortcutChord) {
         guard let shortcutRegistrar else { return }
@@ -1883,7 +1910,7 @@ struct StatusNoticePresentation {
         var items: [DockMenuPresentationItem] = []
         if let update { items += [update, .init(title: nil)] }
         items += [
-            .init(title: label("Open Full Panel", "打开完整面板"), accessibilityID: "status.openDeck", action: deck),
+            .init(title: label("Open Deck", "打开完整面板"), accessibilityID: "status.openDeck", action: deck),
             .init(title: label("Open Glance", "打开速览"), accessibilityID: "status.openGlance", keyEquivalent: "\r", action: glance),
             .init(title: label("Close", "收起"), accessibilityID: "status.close", keyEquivalent: "w", action: close),
             .init(title: nil),
@@ -2037,7 +2064,7 @@ struct StatusNoticePresentation {
         menuItems += [
             .init(title: nil),
             // WP-17: the item stays enabled during the launch pause; the open is kept until the engine is ready.
-            .init(title: cockpitEntryEnabled ? label("Open Full Panel", "打开完整面板") : EngineRowsText.comingSoon.value(language), action: (available || inLaunchPause) && cockpitEntryEnabled ? { [weak self] in self?.showConsoleMenu() } : nil),
+            .init(title: cockpitEntryEnabled ? label("Open Deck", "打开完整面板") : EngineRowsText.comingSoon.value(language), action: (available || inLaunchPause) && cockpitEntryEnabled ? { [weak self] in self?.showConsoleMenu() } : nil),
         ]
         // b8-owner-27: while the cockpit is open, one checkable item switches it between attached and detached, like the
         // strip's detach / put-back key. A constant title; the checkmark is the state.

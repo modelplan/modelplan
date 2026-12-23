@@ -1,0 +1,1 @@
+When Claude Code's credentials file has expired and macOS cannot read the Keychain for a moment, for example just after wake, ModelPlan now retries shortly and after you unlock the Mac instead of saying that the login has expired. A login that has really expired is still reported as expired.
