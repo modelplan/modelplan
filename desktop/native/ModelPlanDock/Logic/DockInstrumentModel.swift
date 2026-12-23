@@ -244,6 +244,12 @@ public enum TEWidgetTime {
         return chinese ? "\(duration)后" : "in \(duration)"
     }
 
+    /// A one-time grant's end: "5天2时后到期" / "Expires in 5d 2h". It is not a reset, so nothing comes back.
+    public static func expires(until expiry: Date?, now: Date, chinese: Bool) -> String? {
+        guard let duration = duration(until: expiry, now: now, chinese: chinese) else { return nil }
+        return chinese ? "\(duration)后到期" : "Expires in \(duration)"
+    }
+
     public static func earlyRunOut(until runOut: Date?, now: Date, chinese: Bool) -> String? {
         guard let duration = duration(until: runOut, now: now, chinese: chinese) else { return nil }
         return chinese ? "预计\(duration)后用完" : "Est. out in \(duration)"

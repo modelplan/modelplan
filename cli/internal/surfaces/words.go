@@ -82,6 +82,14 @@ func (b *builder) back(to *time.Time) rows.Text {
 	return wordf("%s后恢复", "back in %s", b.span(to))
 }
 
+// expires is the end of a one-time grant: "X后到期" / "expires in X". It never says that anything comes back.
+func (b *builder) expires(to *time.Time) rows.Text {
+	if to == nil || !to.After(b.in.Now) {
+		return unknownTime
+	}
+	return wordf("%s后到期", "expires in %s", b.span(to))
+}
+
 // compact is the widget's return time: always rounded up, never earlier than true (D26 8). Minutes below an hour, whole
 // hours to 100, then days with one decimal: 140 h is 5.9 days.
 func (b *builder) compact(to *time.Time) (value, unit rows.Text) {
