@@ -329,6 +329,11 @@ func WindowSourcesEnabled(ctx context.Context) bool {
 // MemberRefreshEnabled reports the negotiated member refresh contract.
 const CapabilityMemberRefresh = "memberRefreshV1"
 
+// CapabilityCredentialRecoveryV1 covers a temporary failure of the credential store (issue #2157):
+// a client that declares it may answer credentials/request with temporarily_unavailable, and an
+// engine that advertises it accepts that outcome and the unlock system signal.
+const CapabilityCredentialRecoveryV1 = "credentialRecoveryV1"
+
 type memberRefreshContextKey struct{}
 
 func MemberRefreshEnabled(ctx context.Context) bool {

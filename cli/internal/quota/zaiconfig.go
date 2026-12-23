@@ -232,7 +232,7 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 				state = "not_detected"
 			case "unsupported_login", "region_refused", "no_plan":
 				state = "not_supported_yet"
-			case "keychain_unset", "keychain_denied", "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable":
+			case "keychain_unset", "keychain_denied", "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable", "keychain_temporarily_unavailable":
 				state = "keychain"
 			}
 			e.Error = zaiConfigNext(state)

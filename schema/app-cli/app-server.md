@@ -134,7 +134,7 @@ Notification:
 | `credentials/request` | server → app | Ask the app to read a credential | first candidate |
 | `credentials/result` | app → server | Outcome, and the token on success | first candidate |
 | `refresh/request` | app → server | Ask for refreshes within the shared budget | first candidate |
-| `system/signal` | app → server | One fact the app saw: `wake`, `network_lost` or `network_returned`, with its age `agoMs`. The engine alone decides what it means for reads. What happened before the engine started travels in `initialize.signals`. Capability `systemSignalsV1` | beta.6 (D791) |
+| `system/signal` | app → server | One fact the app saw: `wake`, `network_lost` or `network_returned`, with its age `agoMs`. The engine alone decides what it means for reads. What happened before the engine started travels in `initialize.signals`. Capability `systemSignalsV1`. `unlock` (capability `credentialRecoveryV1`, #2157) is sent only here, after the handshake: an engine that does not know the kind refuses an `initialize` that names it. An unlock lets a credential read that failed as `temporarily_unavailable` run again early, once; it changes no provider budget | beta.6 (D791) |
 | `reads/exclude` | app → server | The do-not-read list: `members`, the ids of the subscriptions hidden in the app. It replaces the earlier list and lasts for the session. See "Hidden subscriptions". Capability `readExclusionsV1` | #2672 |
 | `plugin/install` | app → server | Same contract as `plugin install --json` | first candidate |
 | `readerkey/set`, `readerkey/test`, `readerkey/remove`, `readerkey/status` | app → server | Manual key for GLM or OpenCode Go (D90). One `ReaderKeyParams` (`provider`, `region`, `key`), one `ReaderKeyResult` (`present`, `region`, one outcome word). The key travels only in set and test params, is stored in a 0600 file in the app support directory, is sent only to the official host of its region, and is never echoed. Capability `reader_key` | first candidate |
@@ -278,7 +278,7 @@ type CredentialRequest struct { // server -> app
 
 type CredentialResult struct { // app -> server; the only message that may carry a token
 	OperationID string     `json:"operationId"`
-	Outcome     string     `json:"outcome"` // "ok" | "canceled" | "denied" | "not_found" | "interaction_required" | "timeout" | "error"
+	Outcome     string     `json:"outcome"` // "ok" | "canceled" | "denied" | "not_found" | "interaction_required" | "timeout" | "error" | "login_expired" | "temporarily_unavailable" (only when both sides negotiated credentialRecoveryV1)
 	AccessToken *string    `json:"accessToken,omitempty"` // only when Outcome == "ok"
 	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
 }

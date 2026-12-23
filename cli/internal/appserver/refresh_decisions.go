@@ -16,6 +16,9 @@ const (
 	refreshDeferred     refreshOutcome = "deferred"
 	refreshFailed       refreshOutcome = "failed"
 	refreshSucceeded    refreshOutcome = "succeeded"
+	// refreshRecovering: a temporary Keychain failure inside its bounded retry window. It never
+	// enters the decision ring; that history says failed.
+	refreshRecovering refreshOutcome = "recovering"
 
 	refreshStartup     refreshReason = "startup"
 	refreshWake        refreshReason = "wake"

@@ -115,7 +115,7 @@ public protocol EngineClient: Actor {
     func start() async throws -> EngineDeliveryContext
     func stop() async
     func retry() async throws -> EngineDeliveryContext
-    /// Reports a wake or a network change, also while no engine runs. Never waits for the engine.
+    /// Reports a wake, an unlock or a network change, also while no engine runs. Never waits for the engine.
     func system(_ signal: EngineSystemSignal, at instant: ContinuousClock.Instant) async
     /// Replaces the list of subscriptions the engine must not read (hidden in the app), also while no engine runs.
     /// A request made after this returns is sent after the list. Never waits for the engine.

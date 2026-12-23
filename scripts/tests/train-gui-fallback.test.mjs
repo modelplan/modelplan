@@ -161,6 +161,31 @@ test("#2507: a hosted rerun does not replace a test that failed on owner hardwar
   }
 });
 
+test("#2732: the newest owner result of a leg decides whether a hosted pass may defer it", () => {
+  const failure = { conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] };
+  const lost = { conclusion: "failure", steps: [{ name: "Test", conclusion: "cancelled" }] };
+  const run = trainRun(A);
+  // owner: the fields of the owner job in attempts 1, 2, ...; the last attempt runs the leg hosted.
+  const verdict = (key, owner, hosted = {}) => {
+    const last = { ...run, run_attempt: owner.length + 1 };
+    const carried = owner.flatMap((over, i) => jobsOf({ ...run, run_attempt: i + 1 }, "owner", { [key]: over }));
+    const v = judge(last, jobsOf(last, "hosted", { [key]: hosted }), carried);
+    return [v.state, v.failed.map((f) => [f.key, f.cls]), v.legs.find((l) => l.key === key).attempt];
+  };
+  for (const key of ["native", "perf"]) {
+    assert.deepEqual(verdict(key, [failure, {}]), ["deferred", [], 3], "the owner Mac passed after the failure");
+    assert.deepEqual(verdict(key, [failure, {}, lost]), ["deferred", [], 4], "a lost runner is no result: the pass stands");
+    const red = (attempt) => ["fail", [[key, "product"]], attempt];
+    assert.deepEqual(verdict(key, [failure, {}, failure]), red(3), "a real failure in the newest owner attempt");
+    assert.deepEqual(verdict(key, [{}, failure]), red(2), "an older pass hides nothing");
+    assert.deepEqual(verdict(key, [failure, failure]), red(2), "the newest failure is named");
+    assert.deepEqual(verdict(key, [failure, lost]), red(1), "a lost runner does not clear the failure");
+    assert.deepEqual(verdict(key, [failure, HOSTED]), red(1), "a pass off owner hardware does not clear it");
+    assert.deepEqual(verdict(key, [failure, { head_sha: B }]), red(1), "a pass of another commit does not clear it");
+    assert.deepEqual(verdict(key, [failure, {}], failure), red(3), "a failed hosted run still fails");
+  }
+});
+
 test("#2507: a partial rerun keeps the leg that already passed, on either pool", () => {
   const r2 = trainRun(A, { run_attempt: 2 });
   for (const [mode, state] of [["owner", "pass"], ["hosted", "deferred"]]) {
@@ -556,7 +581,7 @@ test("#2507: a reserved release candidate opens the incident at once", async () 
   assert.match(out.bodies[1].body, /release candidate without owner evidence/);
   assert.deepEqual((await sweep([[r, "owner"]], { candidates: [dispatch] })).writes, [], "exact owner proof");
   for (const over of [{ display_title: "train-ok" }, { conclusion: "failure" }, { head_branch: "x" }, { created_at: new Date(NOW - 25 * 3600_000).toISOString() }]) assert.deepEqual(candidateShas([{ ...dispatch, ...over }], NOW), []);
-  assert.match(read(".github/workflows/train-ok.yml"), /^run-name: \$\{\{ inputs\.candidate_sha && format\('train-ok candidate \{0\}', inputs\.candidate_sha\) \|\| 'train-ok' \}\}$/m);
+  assert.match(read(".github/workflows/train-ok.yml"), /^run-name: \$\{\{ inputs\.candidate_sha && format\('train-ok candidate \{0\}', inputs\.candidate_sha\) \|\| inputs\.train_run_id && format\('train-ok train \{0\} attempt \{1\}', inputs\.train_run_id, inputs\.train_attempt\) \|\| 'train-ok' \}\}$/m);
 });
 
 test("#2507: only a full train with passing GUI legs on owner hardware resolves the incident", async () => {
@@ -586,6 +611,39 @@ test("#2507: recovery repeats the deferred train at main's head, only with an id
   assert.deepEqual((await sweep([[active, "hosted"], [r, "hosted"]], { inventory })).writes, incident, "a train is waiting");
   assert.deepEqual((await sweep([[r, "hosted"]], { inventory, onList: (n) => (n === 2 ? [active, r] : undefined) })).writes, incident, "a train appeared before the write");
   assert.deepEqual((await sweep([[trainRun(A, { event: "workflow_dispatch", ...ago(HOLD_MS - 1000) }), "hosted"]], { inventory })).writes, [], "under two hours");
+});
+
+test("#2732: the publisher and the sweep judge the same train alike, with the switch on or off", async () => {
+  const { evaluateSha } = await import("../train/train.mjs");
+  const stepEnv = (workflow, run) => Object.values(parseWorkflowYaml(read(".github/workflows/" + workflow)).doc.jobs).flatMap((j) => j.steps ?? []).find((s) => s.run === run).env;
+  const publisher = stepEnv("train-ok.yml", "node scripts/train/train.mjs publish"), sweeper = stepEnv("mac-compile-sweep.yml", "node scripts/train/owner-evidence.mjs");
+  // Attempt 1: GUI legs hosted, u11-native recovered by its owner fallback, app-smoke missed. Attempt 2 reran app-smoke.
+  const run = trainRun(A, { event: "workflow_dispatch", run_attempt: 2, ...ago(HOLD_MS) }), other = "hosted-desktop / app-smoke";
+  const one = jobsOf({ ...run, run_attempt: 1 }, "hosted").map((j) => ([U11, other].includes(j.name) ? missed(j) : j));
+  one.push({ ...one.find((j) => j.name === U11), ...NONGUI, id: id++, name: OWNER_U11, conclusion: "success" });
+  const attempts = { 1: one, 2: [{ ...one.find((j) => j.name === other), ...HOSTED, id: id++, conclusion: "success", run_attempt: 2 }] };
+  const world = () => {
+    const gh = github({ trains: [run], jobs: {} }), { all, get } = gh;
+    gh.all = async (path, ...rest) => attempts[/\/attempts\/(\d)\/jobs/.exec(path)?.[1]] ?? all(path, ...rest);
+    gh.get = async (path) => (/annotations$/.test(path) ? [{ message: NOT_ACQUIRED }] : get(path));
+    gh.pages = async (path, key) => ({ items: key === "workflow_runs" ? [run] : Object.values(attempts).flat(), complete: true });
+    return gh;
+  };
+  // Runs fn with the switch that the workflow step hands its script when the repository variable has this value.
+  const as = async (env, variable, fn) => {
+    const before = process.env.INVENTORY_SWITCH;
+    delete process.env.INVENTORY_SWITCH;
+    if (env.INVENTORY_SWITCH !== undefined) process.env.INVENTORY_SWITCH = env.INVENTORY_SWITCH.replace("${{ vars.MAC_POOL_INVENTORY }}", variable);
+    try { return await fn(world()); } finally { process.env.INVENTORY_SWITCH = before; }
+  };
+  const state = async (gh) => { const { train } = await evaluateSha({ gh, git: line(A, G), sha: A, run }); return [train.state, train.failed]; };
+  for (const [variable, want] of [["on", "deferred"], ["", "fail"], ["off", "fail"]]) {
+    const published = await as(publisher, variable, state);
+    assert.equal(published[0], want, "publisher, variable " + JSON.stringify(variable));
+    assert.deepEqual(await as(sweeper, variable, state), published, "sweep, variable " + JSON.stringify(variable));
+    const swept = await as(sweeper, variable, (gh) => runOwnerEvidence({ gh, git: line(A, G), inventory: stock(1, 1), repo: "o/r", now: () => NOW }));
+    assert.equal(swept.dispatched, want === "deferred", "recovery starts for the deferred train only");
+  }
 });
 
 test("#2507: a failed train is never repeated by recovery, also when some of its GUI evidence is deferred", async () => {
@@ -676,6 +734,6 @@ test("#2507: the sweep runs the obligation check with the workflow token only", 
   const job = jobs["owner-evidence"];
   assert.deepEqual(job.permissions, { contents: "read", checks: "read", actions: "write", issues: "write" });
   assert.equal(job.environment, undefined);
-  assert.deepEqual(job.steps.at(-1).env, { RUNNER_INVENTORY: "${{ needs.gui-inventory.outputs.inventory }}", GITHUB_TOKEN: "${{ github.token }}" });
+  assert.deepEqual(job.steps.at(-1).env, { RUNNER_INVENTORY: "${{ needs.gui-inventory.outputs.inventory }}", INVENTORY_SWITCH: "${{ vars.MAC_POOL_INVENTORY }}", GITHUB_TOKEN: "${{ github.token }}" });
   assert.match(job.if, /^\$\{\{ !cancelled\(\) && .*github\.ref == 'refs\/heads\/main' && vars\.MAIN_TRAIN == 'on' \}\}$/);
 });

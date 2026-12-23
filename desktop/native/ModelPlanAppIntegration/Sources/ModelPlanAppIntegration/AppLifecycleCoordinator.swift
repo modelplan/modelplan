@@ -78,6 +78,11 @@ struct AppLifecycleState: Equatable {
         self.events = events
         _ = events.subscribe { [weak self] signal in
             if signal == .wake || signal == .screensWake { self?.wokeAt = .now }
+            if signal == .unlock, let client = self?.client {
+                // The client keeps it for the engine that this unlock starts.
+                let now = ContinuousClock.now
+                Task { await client.system(.unlock, at: now) }
+            }
             onSignal(signal)
         }
         events.start()

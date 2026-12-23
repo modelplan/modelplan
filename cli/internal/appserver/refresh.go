@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
@@ -99,6 +100,9 @@ type RefreshScheduler struct {
 	// The do-not-read list (read_exclusions.go), guarded by mu; replaced as a whole, never changed.
 	excluded         map[string]bool
 	excludedRevision uint64
+	// unlockEnds: sources whose pace came from a temporary Keychain failure, so an unlock ends it.
+	unlockEnds map[string]bool
+	unlockedAt atomic.Pointer[time.Time] // the latest reported unlock; read without mu
 }
 
 func (s *RefreshScheduler) now() time.Time {
@@ -132,7 +136,7 @@ const observeEvery = 30 * time.Second
 
 func NewRefreshScheduler(ctx context.Context, config RefreshConfig) *RefreshScheduler {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}, asked: map[string]Stamp{}, parked: config.parked}
+	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}, asked: map[string]Stamp{}, unlockEnds: map[string]bool{}, parked: config.parked}
 	go s.work()
 	return s
 }
@@ -433,6 +437,9 @@ func (s *RefreshScheduler) safePaths(p quota.Paths) quota.Paths {
 		}
 		p.ReaderAccess = &quota.ReaderAccess{Grants: grants}
 	}
+	if at := s.unlockedAt.Load(); at != nil {
+		p.UnlockedAt = *at
+	}
 	return p
 }
 func (s *RefreshScheduler) signal() {
@@ -564,6 +571,7 @@ func (s *RefreshScheduler) resetPacing(stamp Stamp) bool {
 	clear(s.autoNext)
 	clear(s.autoReason)
 	clear(s.autoLast)
+	clear(s.unlockEnds)
 	return true
 }
 
@@ -817,15 +825,22 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			outcome, reason = refreshSucceeded, refreshCompleted
 		case "failed":
 			outcome = refreshFailed
+		case "recovering":
+			outcome = refreshRecovering
 		}
 	}
-	s.decisions.add(started, job.scope, outcome, reason)
+	if outcome == refreshRecovering {
+		s.decisions.add(started, job.scope, refreshFailed, reason)
+	} else {
+		s.decisions.add(started, job.scope, outcome, reason)
+	}
 	settle(outcome, s.ctx.Err() != nil)
 	wait, pacing := 5*time.Minute, wire.MemberRefreshFloor
+	unlockEnds := false
 	switch {
 	case busy:
 		wait, pacing = readerBusyRetry, wire.MemberRefreshBudget
-	case err != nil || outcome == refreshFailed:
+	case err != nil || outcome == refreshFailed || outcome == refreshRecovering:
 		wait, pacing = 10*time.Minute, wire.MemberRefreshBackoff
 		if job.scope == consent.ScopeCodexRuntimeUsage {
 			wait = quota.CodexFailureWait(paths.Cache)
@@ -833,8 +848,13 @@ func (s *RefreshScheduler) run(job refreshJob) {
 		// Keep the initial executable-discovery retry. For sustained failures,
 		// spread requests over the next 5% without shortening any budget.
 		if unifiedReader(job.key) {
-			if planned, err := s.plan(paths, job.scope, started); err == nil && planned.BudgetKnown && planned.Admitted {
+			if planned, err := s.plan(s.safePaths(paths), job.scope, started); err == nil && planned.BudgetKnown && planned.Admitted {
 				wait = max(wait, planned.At.Sub(started))
+				if planned.KeychainTemporary {
+					// The Keychain failed for the moment and no provider was asked: the reader state says
+					// when the bounded retry is due, or that an unlock during this read made it due now.
+					wait, unlockEnds = planned.At.Sub(started), true
+				}
 			}
 			if wait >= time.Minute {
 				wait += rand.N(min(wait/20, 30*time.Second) + time.Nanosecond)
@@ -847,6 +867,11 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			s.autoNext[job.key] = started.Add(wait)
 			s.autoReason[job.key] = pacing
 			s.autoLast[job.key] = started
+			if unlockEnds {
+				s.unlockEnds[job.key] = true
+			} else {
+				delete(s.unlockEnds, job.key)
+			}
 		}
 		s.mu.Unlock()
 	}
@@ -865,6 +890,8 @@ func (s *RefreshScheduler) readOutcome(paths quota.Paths, scope string, started 
 		return refreshSucceeded
 	case "failed":
 		return refreshFailed
+	case "recovering":
+		return refreshRecovering
 	}
 	return refreshNotAttempted
 }
@@ -956,6 +983,8 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 			status = "not-found"
 		case wire.OutcomeLoginExpired:
 			status = "login_expired"
+		case wire.OutcomeTemporarilyUnavailable:
+			status = "temporarily-unavailable"
 		case wire.OutcomeInteractionRequired:
 			status = "confirmation-needed"
 		default:
