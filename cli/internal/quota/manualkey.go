@@ -268,20 +268,13 @@ func storeManualKey(dir, provider string, k ManualKey) error {
 	if keys == nil {
 		keys = map[string]ManualKey{}
 	}
-	// Invalidate GLM first while holding the lock. If invalidation fails, the old key stays installed.
-	if provider == "zai" {
-		if err := invalidateManualKeyReadings(dir, provider); err != nil {
-			return err
-		}
-	}
-	keys[provider] = k
-	if err := writeManualKeys(dir, keys); err != nil {
+	// Invalidate first while holding the lock. If that fails, the earlier entry, or its absence, is still what the
+	// file holds, so the app may take back the Keychain item it wrote. Writing first and undoing it could fail twice.
+	if err := invalidateManualKeyReadings(dir, provider); err != nil {
 		return err
 	}
-	if provider == "zai" {
-		return nil
-	}
-	return invalidateManualKeyReadings(dir, provider)
+	keys[provider] = k
+	return writeManualKeys(dir, keys)
 }
 
 // manualKeyGenerationFile holds one counter per manual-key provider, bumped on every replace and remove. Refresh compares
@@ -308,7 +301,7 @@ func manualKeyGenerations(dir string) map[string]uint64 {
 
 // It rewrites native.json from a copy read inside the lock; a Forget cleanup filters native.json under the same lock
 // (forgetTool), so an erased reading is never written back. Lock order: see lockManualKeys.
-// invalidateManualKeyReadings runs under lockManualKeys (before persisting GLM, after other providers): it bumps the provider's generation, so any
+// invalidateManualKeyReadings runs under lockManualKeys (before a key is stored and before GLM is removed, after another provider is removed): it bumps the provider's generation, so any
 // reading in flight or carried by a running refresh is dropped at its publish, and (OpenCode Go) removes the provider's
 // cached reading, read with the previous key and possibly another account's. The request-budget reservation is kept:
 // this never makes the provider due sooner.

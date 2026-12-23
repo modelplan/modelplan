@@ -57,7 +57,7 @@
  "cli/internal/quota/gemini.go": 3,
  "cli/internal/quota/identity.go": 9,
  "cli/internal/quota/kiro.go": 2,
- "cli/internal/quota/manualkey.go": 15,
+ "cli/internal/quota/manualkey.go": 13,
  "cli/internal/quota/minimax.go": 3,
  "cli/internal/quota/opencodego_store.go": 6,
  "cli/internal/quota/production.go": 40,

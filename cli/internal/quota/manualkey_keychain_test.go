@@ -377,6 +377,45 @@ func TestKeychainKeyReplacedDuringAReadDropsTheReading(t *testing.T) {
 	}
 }
 
+// The app takes back the item it wrote when the engine refuses to record it, so a refusal must leave the
+// earlier entry, or its absence, as it was: otherwise the engine names a Keychain key that exists nowhere.
+func TestARefusedKeychainRecordKeepsTheEarlierEntry(t *testing.T) {
+	for name, earlier := range map[string]func(string) error{
+		"no entry":       func(string) error { return nil },
+		"file key":       func(dir string) error { return SetManualKey(dir, "opencodego", fakeGoKey, "") },
+		"keychain entry": func(dir string) error { return KeepManualKeyInKeychain(dir, "opencodego", "") },
+		"other provider": func(dir string) error { return SetManualKey(dir, "zai", fakeZaiKey, "china") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			dir := t.TempDir()
+			if err := earlier(dir); err != nil {
+				t.Fatal(err)
+			}
+			before, inKeychain := keyFileText(t, dir), ManualKeyInKeychain(dir, "opencodego")
+			// A directory in the place of the generation file makes its write fail, for any user.
+			if err := os.RemoveAll(manualKeyGenerationPath(dir)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(manualKeyGenerationPath(dir), "blocker"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := KeepManualKeyInKeychain(dir, "opencodego", ""); err == nil {
+				t.Fatal("the invalidation failure was not exercised")
+			}
+			if keyFileText(t, dir) != before || ManualKeyInKeychain(dir, "opencodego") != inKeychain {
+				t.Fatal("a refused record changed the stored entry")
+			}
+			if err := os.RemoveAll(manualKeyGenerationPath(dir)); err != nil {
+				t.Fatal(err)
+			}
+			if err := KeepManualKeyInKeychain(dir, "opencodego", ""); err != nil || !ManualKeyInKeychain(dir, "opencodego") {
+				t.Fatalf("the next attempt is recorded: %v", err)
+			}
+		})
+	}
+}
+
 // Moving the same key while a read is in flight keeps that reading.
 func TestMovingAKeyDuringAReadKeepsTheReading(t *testing.T) {
 	isolateHome(t)
