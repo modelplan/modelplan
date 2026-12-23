@@ -6,7 +6,7 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
-const { modelUsage, comparisonOf, entryLower } = await import(src + 'skins/te/models-entry.js');
+const { modelUsage, comparisonOf, entryLower, historyRead } = await import(src + 'skins/te/models-entry.js');
 const { setHiddenMembers } = await import(src + 'members.js');
 const { allowsAction } = await import(src + 'skins/te/input.js');
 
@@ -83,6 +83,22 @@ test('a provisional ability gets no verdict about other models and no answer', (
     assert.ok(lower.includes(words));
     assert.doesNotMatch(lower, /data-verdict|te-answer/);
   }
+});
+
+test('an unused model is called unused only when history was read for the scope', () => {
+  for (const [locale, unused] of [['en', 'Unused'], ['zh-CN', '没用过']]) {
+    const models = keys();
+    assert.ok(entryLower(models, models[0], false, { read: true }, locale).includes(' · ' + unused));
+    assert.ok(!entryLower(models, models[0], false, { read: false }, locale).includes(unused));
+  }
+});
+
+test('local history counts as read only with a binding for a subscription in scope', () => {
+  const history = coverage => ({ history: { coverage, subscriptions: [{ subscriptionRef: first }] } });
+  assert.equal(historyRead(history('local-history'), [row(first)]), true);
+  assert.equal(historyRead(history('local-history'), [row(second)]), false);
+  assert.equal(historyRead(history('unavailable'), [row(first)]), false);
+  assert.equal(historyRead({}, [row(first)]), false);
 });
 
 test('without a published time there is no fastest column', () => {

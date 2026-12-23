@@ -9,7 +9,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { fitGlanceConclusion, paintExpand } from './glance.js';
 import { fitEntry } from './models-entry.js';
-import { comparisonOf, modelUsage } from './models-entry.js';
+import { comparisonOf, historyRead, modelUsage } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
@@ -59,9 +59,7 @@ export function refresh(c: TE, deliveredAt: number) {
     if ((c.screenPage !== 3 || !nothingUsed) && c.chartModels.some(entry => entry.model.id === c.modelID && entry.unused)) c.modelID = '';
     if (c.screenPage === 3 && nothingUsed) {
       const usage = modelUsage(c.model?.data, scopedRows, !all, c.tapeHome ?? c.range, now);
-      const history = c.model?.data.history;
-      const read = history?.coverage === 'local-history' &&
-        history.subscriptions.some(binding => scopedRows.some(row => row.id === binding.subscriptionRef));
+      const read = historyRead(c.model?.data, scopedRows);
       const base = comparisonOf(c.chartModels, undefined, c.showAllModels, usage).base?.modelId;
       c.modelID = base && (read || usage.lastUsedAt.has(base)) ? base : '';
     }

@@ -42,14 +42,17 @@ test('ninth selected: every used position stays, and the selected name is one of
   assert.equal(result.count, 9);
 });
 
-test('unused selection preserves ring positions and the used count', () => {
+test('unused selection keeps the number of ring places and the used count', () => {
   const models = fixture(5, 6);
   const before = comparisonPoints(models, models[0]);
   const after = comparisonPoints(models, models[10]);
-  // Which models are drawn, and where, has no say from the selection; only the lit point and its name do.
-  const places = result => result.rings.map(({ key, point }) => [key, point]);
+  // The selection moves a ring only by what the answers about it name (#2855): those take the first places.
+  const answers = after.rings.filter(({ answer }) => answer).map(({ key }) => key);
+  assert.deepEqual(answers, [models[9]]);
+  const places = after.rings.map(({ key }) => key).filter(key => key !== models[10] && !answers.includes(key));
+  assert.ok(places.every(key => before.rings.some(ring => ring.key === key)));
   // The selected unused model is drawn beside them as the lit point and takes none of their places.
-  assert.deepEqual(places(after).filter(([key]) => key !== models[10]), places(before));
+  assert.equal(after.rings.length, before.rings.length + 1);
   assert.equal(after.rings.find(({ key }) => key === models[10]).lit, true);
   assert.equal(after.count, 5);
 });
@@ -63,9 +66,10 @@ test('the ninth model selection renders nine points, the selected one lit under 
   assert.equal((rendered.match(/class="used-model"/g) ?? []).length, 8);
   assert.equal((rendered.match(/class="used-model lit-model"/g) ?? []).length, 1);
   assert.equal((rendered.match(/<g class="focus">/g) ?? []).length, 0);
-  assert.equal((rendered.match(/class="unused-model"/g) ?? []).length, 0);
+  // The one ring is the cheapest stronger model, drawn although the used ones leave no place (#2855).
+  assert.equal((rendered.match(/class="unused-model"/g) ?? []).length, 1);
   assert.match(rendered, /data-role="te-selected-cross"/);
-  assert.match(rendered, /9 used · 0 unused shown/);
+  assert.match(rendered, /9 used · 1 unused shown/);
 });
 
 
@@ -108,7 +112,8 @@ test('a provisional used model does not dominate an unused model', () => {
   // Four used points, so a beaten model is not needed to fill the chart.
   const models = fixture(4, 1);
   const [used, , , , unused] = models;
-  models.slice(0, 4).forEach((model, i) => point(model, i ? 5 : 20, i ? 50 + i : 1));
+  // The other used ones answer the three rows, so the unused one is drawn only if nothing dominates it.
+  [[20, 1], [15, 50], [5, 1.5], [5, 52]].forEach(([ability, cost], i) => point(models[i], ability, cost));
   point(unused, 10, 2);
   assert.equal(comparisonPoints(models, used).rings.length, 0);
   tentative(used);

@@ -73,7 +73,7 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
     }).join('')}</div>`;
 }
 
-export function compareModels(c: TE, selected: ModelKey, other: ModelKey) {
+export function compareModels(c: TE, selected: ModelKey, other: ModelKey, read = true) {
   const reference = displayEffort(selected.model.efforts, selected.model.recommended);
   const comparison = displayEffort(other.model.efforts, other.model.recommended);
   const baseline = reference.effort, target = comparison.effort;
@@ -96,7 +96,8 @@ export function compareModels(c: TE, selected: ModelKey, other: ModelKey) {
   const baseTier = (reference.isStar ? '★' : '') + effortMark(baseline.effort);
   const star = comparison.isStar ? '<i class="star">★</i>' : '';
   const title = modelNameHTML(other.model.name, peers, 'span', 'te-compare-name');
-  const unused = other.unused ? `<span class="te-compare-unused">${words.notUsed}</span>` : '';
+  // "Not used" is said only of a scope whose history was read.
+  const unused = other.unused && read ? `<span class="te-compare-unused">${words.notUsed}</span>` : '';
   const provisional = comparableAcrossModels(baseline) ? '' : words.provisional;
   const note = words.vs + shortModelName(selected.model.name, peers) + ' ' + baseTier + provisional + ' · ' + words.comparisonOnly;
   return `<h2 class="te-compare-head" data-role="te-model-comparison"><span class="te-badge">${star}${effortMark(target.effort)}</span> ${title}${unused}<small>${html(note)}</small></h2>

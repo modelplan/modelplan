@@ -141,7 +141,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const highCost = Math.max(3.3, ...points.map(relative)) + (points.some(point => relative(point) > 3.3) ? .15 : 0);
   const cost = (value: number) => (value - lowCost) / (highCost - lowCost);
   const abilities = points.map(point => point.ability);
-  const lowAbility = Math.min(...abilities) - 2, highAbility = Math.max(...abilities) + 1;
+  // The lowest point of the flat chart stands at least 10 above the axis (at 160, 142 tall), so it has room for a name.
+  const floor = wireframe ? 0 : 10 / 142, highAbility = Math.max(...abilities) + 1;
+  const lowAbility = Math.min(...abilities) - Math.max(2, floor * (highAbility - Math.min(...abilities)) / (1 - floor));
   // Round steps and no more lines than the prototype's three.
   const step = [1, 2, 5, 10, 20, 25, 50, 100].find(size =>
     Math.floor(highAbility / size) - Math.ceil(lowAbility / size) + 1 <= 3) ?? 100;
@@ -446,12 +448,14 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const levels = comparison.mode === 'levels';
   // The point of the model on the lit key is read, not pressed.
   const keyed = (key: ModelKey) => key === chosen && !facts?.chartOnly;
-  const firstTarget = levels ? undefined : flatPoints.filter(({ key }) => !keyed(key))
+  const firstTarget = flatPoints.filter(({ key }) => !keyed(key) && !(levels && key === chosen))
     .reduce<typeof flatPoints[number] | undefined>((first, entry) => !first || entry.point.cost < first.point.cost ? entry : first, undefined);
   const tierCaption = ({ key, point }: typeof flatPoints[number]) =>
     (point.effort === key.model.recommended ? '★' : '') + effortMark(point.effort);
-  // Names go out by rank, so a ring never takes the place of the lit model's name or a used one's.
-  const rankOfName = (entry: typeof flatPoints[number]) => entry.lit ? 0 : entry.used ? 1 : 2;
+  // An answer is marked while the lower half names it: on the folded view. A turned knob compares levels instead.
+  const answered = (marker: typeof flatPoints[number]) => entry && marker.answer;
+  // Names go out by rank: the lit model, the answers the lower half names, the used models, then the rings.
+  const rankOfName = (marker: typeof flatPoints[number]) => marker.lit ? 0 : answered(marker) ? 1 : marker.used ? 2 : 3;
   const markerNames = new Map<typeof flatPoints[number], { caption: string; layout: Annotation }>();
   const drawnAt = [...flatPoints.map(({ point }) => at(point)), ...entry ? [] : (focused?.points ?? []).map(point => at(point))];
   for (const marker of wireframe ? [] : [...flatPoints].sort((a, b) => rankOfName(a) - rankOfName(b))) {
@@ -460,7 +464,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const [x, y] = at(point);
     const captionAt = (width: number) => {
       const short = fitName(shortModelName(key.model.name, peerNames), '', text => labelMetrics(text, true).width <= width);
-      return !levels ? short : marker.lit ? short + ' ' + tierCaption(marker) : tierCaption(marker);
+      return !levels || key !== chosen ? short : marker.lit ? short + ' ' + tierCaption(marker) : tierCaption(marker);
     };
     let caption = captionAt(labelWidth);
     const candidates: Candidate[] = [[x + 8, y - 7, 'start'], [x - 8, y + 14, 'end'], [x, y - 14, 'middle'],
@@ -468,7 +472,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       ...[-10, -5, 0, 5, 10].flatMap((offset): Candidate[] =>
         [[x + 10, y + offset, 'start'], [x - 10, y + offset, 'end'], [x + offset, y - 9, 'middle'], [x + offset, y + 17, 'middle']])];
     // A name stands nearer its own point than any other, and is written whole or not at all: a stump could be any
-    // model. Only the lit model must be named, so only its name may be shortened or give up its nearness.
+    // model. The lit model and the answers must be named, so only their names may be shortened or give up their nearness.
     const own = at(point);
     const away = (box: Bounds, [px, py]: Position) => Math.hypot(Math.max(box.left - px, 0, px - box.right), Math.max(box.top - py, 0, py - box.bottom));
     // With 2 to spare: the box here is an estimate of the drawn text.
@@ -477,7 +481,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     let layout = whole ? place(caption, point, key, true, false, 0, mine) ?? placeBox(caption, candidates, true, 'spare', mine) : undefined;
     // Crowded rings reach further out, on a leader line.
     for (const reach of [10, 22]) if (whole) layout ??= place(caption, point, key, true, false, reach, mine);
-    if (marker.lit) {
+    if (marker.lit || answered(marker)) {
       // A shorter name beside the point is better than a whole one across another point.
       for (const width of [labelWidth, 120, 90]) {
         if (layout) break;
@@ -486,9 +490,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
         if (layout) caption = shorter;
       }
       for (const reach of [10, 22]) layout ??= place(caption, point, key, true, false, reach);
-      // The lit model is always named, at the foot of the chart when its own neighbourhood is full.
+      // They are always named, at the foot of the chart when their own neighbourhood is full.
       candidates.push([48, 148, 'middle'], [220, 148, 'middle'], [393, 148, 'middle']);
-      // Only the lit name may sit on a point when nothing else is left; no name ever covers another.
+      // Only these names may sit on a point when nothing else is left; no name ever covers another.
       layout ??= placeBox(caption, candidates, true, 'clear');
       const graphemes = Array.from(new Intl.Segmenter(locale).segment(caption), part => part.segment);
       while (!layout && graphemes.length > 1) {
@@ -504,18 +508,22 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const [x, y] = at(point);
     const isLit = entry && marker.lit;
     const named = markerNames.get(marker);
-    const full = levels ? key.model.name + ' ' + tierCaption(marker) : key.model.name;
-    const name = named ? leaderHTML(named.layout) + label(named.layout.x, named.layout.y, html(named.caption) +
+    const level = levels && key === chosen;
+    const full = level ? key.model.name + ' ' + tierCaption(marker) : key.model.name;
+    // The ★ of a level takes the accent, as on the keys and the plate.
+    const name = named ? leaderHTML(named.layout) + label(named.layout.x, named.layout.y,
+      html(named.caption).replace('★', '<tspan class="star">★</tspan>') +
       // The lit name carries its full form for a pointer when it had to be shortened.
       (isLit && named.caption !== full ? `<title>${html(full)}</title>` : ''),
       'class="model-name" aria-label="' + html(full) + '" ' + (named.layout.forced ? 'data-forced="true" ' : '') + anchorHTML(named.layout)) : '';
-    const detail = (levels ? key.model.name + ' · ' + tierCaption(marker) : full) + ' · ' + (used ? words.used : words.unused) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60) + ' ' + words.speedUnit);
+    const detail = (level ? key.model.name + ' · ' + tierCaption(marker) : full) +
+      (used ? ' · ' + words.used : facts?.read === false ? '' : ' · ' + words.unused) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60) + ' ' + words.speedUnit);
     // Only another model's point can be chosen; the lit one and the levels of one model are read, not pressed.
     const role = (isLit || key === chosen && !levels) && !used ? 'te-selected-model-ring' : isLit ? 'te-lit-model' : 'te-level-point';
-    const press = levels && key === chosen ? levelPress(point.effort, detail) : '';
-    const interaction = press ? `data-role="${role}" ${press}` : keyed(key) || levels ? `data-role="${role}" role="img" aria-label="${html(detail)}"` :
+    const press = level ? levelPress(point.effort, detail) : '';
+    const interaction = press ? `data-role="${role}" ${press}` : keyed(key) || level ? `data-role="${role}" role="img" aria-label="${html(detail)}"` :
       `data-role="te-model-point" data-model-id="${html(key.model.id)}" data-act="chart-model:${models.indexOf(key)}" data-cost="${point.cost}" tabindex="${marker === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail)}"`;
-    return `<g class="${isLit ? 'lit' : 'secondary'}${marker.answer ? ' answer' : ''}" ${interaction}><g><title>${html(detail)}</title><circle class="${used ? 'used-model' : 'unused-model'}${isLit ? ' lit-model' : ''}" cx="${number(x)}" cy="${number(y)}" r="${isLit ? used ? '4.5' : '4.6' : '2.5'}"${isLit && used ? ' data-role="te-selected-used-point"' : ''}/></g>${name}</g>`;
+    return `<g class="${isLit ? 'lit' : 'secondary'}${answered(marker) ? ' answer' : ''}" ${interaction}><g><title>${html(detail)}</title><circle class="${used ? 'used-model' : 'unused-model'}${isLit ? ' lit-model' : ''}" cx="${number(x)}" cy="${number(y)}" r="${isLit ? used ? '4.5' : '4.6' : '2.5'}"${isLit && used ? ' data-role="te-selected-used-point"' : ''}/></g>${name}</g>`;
   }).join('');
   const cross = crossPoint ? `<g data-role="te-selected-cross">${crossLines.map(line => path([...line], 'class="axis"')).join('')}</g>` : '';
   if (frontierPositions.length) {
@@ -530,5 +538,6 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     role="${wireframe || !firstTarget && !entry && !facts?.pressable?.length ? 'img' : 'group'}" aria-label="${html(words.chartName(
       wireframe ? words.wireframe : !entry ? words.ladder : levels ? words.levelComparison : words.modelComparison,
       chosen?.model.name ?? '', entry ? '' : preview ?? chosen?.current ?? unusedEffort(chosen) ?? '', chosen?.model.recommended ?? '') +
-      (wireframe ? '' : ' · ' + words.pointSummary(levels ? comparison.used.length : comparison.count, comparison.rings.length)))}">${grid}${axes}${corner}${cross}${frontier}${markers}${series}</svg>` };
+      (wireframe || facts?.read === false && comparison.rings.length ? '' :
+        ' · ' + words.pointSummary(levels ? comparison.used.length : comparison.count, comparison.rings.length)))}">${grid}${axes}${corner}${cross}${frontier}${markers}${series}</svg>` };
 }

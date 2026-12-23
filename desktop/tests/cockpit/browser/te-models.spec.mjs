@@ -2251,6 +2251,8 @@ function comparisonFixture(used, close = false) {
   });
   data.details.publication.models = catalog.slice(0, 3);
   data.details.publishedModels = catalog;
+  // The engine read the first subscription's local history: only then is a model with no record "not used".
+  data.history.coverage = 'local-history';
   data.details.subscriptions = [first.subscriptionRef, secondRef].map((subscriptionRef, parity) => ({
     subscriptionRef, credits: null, today: [], resetCounts: [],
     reportedModels: catalog.filter((_, index) => index % 2 === parity).map(model => model.id),
@@ -2296,7 +2298,9 @@ test('model comparison: nine used and six unused cap the reference points and ke
   await expect(page.locator('[data-role=te-model-count]')).toHaveText('9 个型号');
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true, showAllModels: false })).toBe(true);
   await expect(chart.locator('.used-model')).toHaveCount(9);
-  await expect(chart.locator('.unused-model')).toHaveCount(0);
+  // The one ring is the answer "cheapest stronger", drawn although the used ones leave no place (#2855).
+  await expect(chart.locator('.unused-model')).toHaveCount(1);
+  await expect(chart.locator('g.answer .unused-model')).toHaveCount(1);
 });
 
 test('model comparison: five used and six unused fill three rings and keep the selected ring across pages', async ({ page }) => {
@@ -2772,7 +2776,8 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(chart.locator('.unused-model')).toHaveCount(6);
       await expect(chart.locator('[data-model-id=comparison-14]')).toHaveCount(1);
       expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true, showAllModels: false })).toBe(true);
-      await expect(chart.locator('.unused-model')).toHaveCount(0);
+      await expect(chart.locator('.unused-model')).toHaveCount(1);
+      await expect(chart.locator('g.answer .unused-model')).toHaveCount(1);
       await page.locator('[data-act=model0]').press('Enter');
       expect(await receive('display', { data: teEdgeFixture('models-five') })).toBe(true);
       await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(5);
@@ -2867,11 +2872,7 @@ function entryCases() {
     return data;
   };
   // The local history was read and records no model.
-  const never = () => {
-    const data = sessionsFor(comparisonFixture(3), () => []);
-    data.history.coverage = 'local-history';
-    return data;
-  };
+  const never = () => sessionsFor(comparisonFixture(3), () => []);
   // A quota-only subscription: the engine sends no local history at all.
   const noHistory = () => {
     const data = never();
@@ -2883,7 +2884,8 @@ function entryCases() {
     data.details.publishedModels[0].efforts[1].ability = 90;
     return withEffortComparisons(data);
   };
-  // The second model is all but as strong as the lit one and costs nothing like it; show-all aside, it is not drawn.
+  // The last model is all but as strong as nothing and costs twenty, yet is six times as fast: only the fastest row
+  // names it, and no ring would otherwise show it.
   const undrawn = () => {
     const data = comparisonFixture(5);
     const faster = data.details.publishedModels.at(-1);
@@ -2905,16 +2907,17 @@ function entryCases() {
     { name: 'subscription-one', data: () => offering([0]), pick: '1 · Codex', lit: '★M', used: 1, hollow: 2, names: 3,
       verdict: 'stronger-cost-more', answers: ['comparison-0', 'comparison-0', 'comparison-0'] },
     { name: 'nothing-used-recent', data: older, range: 'today', lit: 'Model 2', key: /Model 2/, used: 0, hollow: 8, names: 8,
-      verdict: 'stronger-cost-more', answers: ['comparison-2', 'comparison-2', 'comparison-2'] },
-    { name: 'nothing-used-ever', data: never, lit: 'Model 9', key: /Model 9/, used: 0, hollow: 8, names: 7,
-      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-7', 'comparison-1'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-2', 'comparison-0', 'comparison-0'] },
+    { name: 'nothing-used-ever', data: never, lit: 'Model 9', key: /Model 9/, used: 0, hollow: 8, names: 8,
+      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-7', 'comparison-0'] },
     // With no local history, "nothing used" is not known: the chart marks the strongest and no model key lights.
-    { name: 'quota-only', data: noHistory, lit: 'Model 9', key: null, used: 0, hollow: 8, names: 7,
-      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-7', 'comparison-1'] },
-    { name: 'nothing-stronger', data: topLit, lit: 'Model 1', used: 5, names: 5, verdict: 'no-stronger',
-      answers: ['comparison-4', 'comparison-1', 'comparison-1'], hollow: 0 },
-    { name: 'answer-not-drawn', data: undrawn, lit: 'Model 1', used: 5, hollow: 3, names: 7,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'] },
+    { name: 'quota-only', data: noHistory, lit: 'Model 9', key: null, used: 0, hollow: 8, names: 8,
+      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-7', 'comparison-0'] },
+    // The nearest of "nothing stronger" is the strongest of every offered model, so it is drawn too.
+    { name: 'nothing-stronger', data: topLit, lit: 'Model 1', used: 5, names: 6, verdict: 'no-stronger',
+      answers: ['comparison-10', 'comparison-1', 'comparison-1'], hollow: 1 },
+    { name: 'answer-not-drawn', data: undrawn, lit: 'Model 1', used: 5, hollow: 3, names: 8,
+      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-10'] },
     { name: 'show-all', data: () => comparisonFixture(5), showAll: true, lit: 'Model 1', used: 5, hollow: 6, names: 7,
       verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'] },
   ];
@@ -3295,13 +3298,13 @@ for (const locale of ['en', 'zh-CN']) {
   });
 
   test(`#2855 4 to 6: no best-value label on entry, names whole and at their own points, answers on the chart (${locale})`, async ({ page }) => {
-    let corners = 0;
+    const corners = [];
     for (const entry of entryCases()) {
       await openEntry(page, entry, locale);
       const chart = page.locator('[data-role=te-effort-map]');
       await expect(chart.locator('[data-role=te-frontier], [data-role=te-frontier-label]')).toHaveCount(0);
       await expectEntryLabelsClear(chart);
-      corners += await chart.locator('[data-role=te-uphill]').count();
+      if (await chart.locator('[data-role=te-uphill]').count()) corners.push(entry.name);
       const missing = await page.evaluate(() => [...document.querySelectorAll('.te-lower [data-role=te-answer]')].map(row => row.dataset.modelId).filter(id => {
         const marks = [...document.querySelectorAll('.te-effort-map g.answer, .te-effort-map g.lit')];
         const name = document.querySelector('.te-lower [data-role=te-answer]').closest('.te-lower') && id;
@@ -3312,7 +3315,150 @@ for (const locale of ['en', 'zh-CN']) {
       for (const color of await chart.locator('g.answer circle, g.answer text.model-name').evaluateAll(nodes => nodes.map(node =>
         node.tagName === 'text' ? getComputedStyle(node).fill : getComputedStyle(node).color))) expect(color, entry.name).toBe('rgb(240, 240, 236)');
     }
-    // They stand only when they end before the cross: the Chinese words do in these scenes, the longer English do not.
-    expect(corners > 0).toBe(zh);
+    // They stand only when they end before the cross: the Chinese words do in every scene, the longer English only where
+    // the drawn answer at a ninth of the lit cost widens the axis and moves the cross to the right.
+    expect(corners).toEqual(zh ? entryCases().map(entry => entry.name) : ['nothing-used-ever', 'quota-only']);
   });
 }
+
+// #2855, the second design review: its five required changes.
+const chooseModel = (page, id) => page.locator(`[data-role=te-effort-map] [data-role=te-model-point][data-model-id="comparison-${id}"] circle`)
+  .click({ force: true });
+const answerMark = (page, id) => page.locator(`[data-role=te-effort-map] g.answer[data-model-id="comparison-${id}"]`);
+const white = 'rgb(240, 240, 236)';
+
+test('#2855 second review 1: the verdict and the answers speak of every model in scope, and each is drawn', async ({ page }) => {
+  const rows = page.locator('[data-role=te-answer]'), lit = page.locator('[data-role=te-effort-map] g.lit .model-name');
+  // Five used, Model 5 lit: Model 6 is stronger at 1.2 times the cost, and the ring cap would have left it out.
+  await openEntry(page, entryNamed('all-subscriptions'));
+  await chooseModel(page, 4);
+  await expect(lit).toHaveText('Model 5');
+  await expect(rows.first()).toHaveAttribute('data-model-id', 'comparison-5');
+  await expect(rows.first()).toContainText('×1.2');
+  await expect(answerMark(page, 5).locator('circle.unused-model')).toHaveCSS('color', white);
+  await expect(answerMark(page, 5).locator('text.model-name')).toHaveText('Model 6');
+  // Nine used, Model 9 lit: the used ones leave no ring place, and stronger models are there all the same.
+  await openEntry(page, entryNamed('nine-used'));
+  await chooseModel(page, 8);
+  await expect(page.locator('[data-role=te-verdict]')).toHaveText('Stronger ones all cost more');
+  await expect(rows.first()).toHaveAttribute('data-model-id', 'comparison-9');
+  await expect(answerMark(page, 9).locator('text.model-name')).toHaveText('Model 10');
+  // The fastest of all is beaten on price and ability: row 3 names it, not the lit model's "nearest".
+  await openEntry(page, entryNamed('answer-not-drawn'));
+  await expect(rows.nth(2)).toHaveAttribute('data-model-id', 'comparison-10');
+  await expect(rows.nth(2)).toContainText('×6.0');
+  await expect(rows.nth(2)).not.toContainText('nearest');
+  await expect(answerMark(page, 10).locator('text.model-name')).toHaveText('Model 11');
+  // "Show all models" only adds drawings, also of a model no subscription offers.
+  const data = comparisonFixture(5);
+  for (const subscription of data.details.subscriptions) {
+    subscription.reportedModels = subscription.reportedModels.filter(model => model !== 'comparison-5');
+  }
+  const receive = await openEntry(page, entryNamed('all-subscriptions'), 'en', data);
+  await chooseModel(page, 4);
+  await expect(rows.first()).toHaveAttribute('data-model-id', 'comparison-6');
+  const said = () => page.evaluate(() => [document.querySelector('[data-role=te-verdict]').textContent,
+    ...[...document.querySelectorAll('[data-role=te-answer]')].map(row => row.dataset.modelId)]);
+  const before = await said();
+  expect(await receive('appearance', { ...appearance, theme: 'day', reduceMotion: true, showAllModels: true })).toBe(true);
+  await expect(page.locator('[data-role=te-effort-map] g[data-model-id="comparison-5"]')).toHaveCount(1);
+  expect(await said()).toEqual(before);
+  // Nor does it turn one offered model's levels into a comparison of models; the others are points to choose.
+  const one = await openEntry(page, entryNamed('subscription-one'));
+  const levels = await said();
+  expect(await one('appearance', { ...appearance, theme: 'day', reduceMotion: true, showAllModels: true })).toBe(true);
+  await expect(page.locator('[data-role=te-effort-map] [data-role=te-model-point]')).not.toHaveCount(0);
+  expect(await said()).toEqual(levels);
+});
+
+test('#2855 second review 2: "not used" is said only where the local history was read', async ({ page }) => {
+  const oneModel = () => {
+    const data = entryNamed('subscription-one').data();
+    delete data.history;
+    return data;
+  };
+  const chart = page.locator('[data-role=te-effort-map]'), note = page.locator('[data-role=te-entry-note]');
+  // Everything the page shows, and what its points and rows say to a pointer or a screen reader.
+  const said = () => page.locator('[data-role=te-deck]').evaluate(deck => [deck.querySelector('.te-top').textContent,
+    deck.querySelector('.te-lower').textContent, ...[...deck.querySelectorAll('.te-top [aria-label], .te-lower [aria-label]')]
+      .map(node => node.getAttribute('aria-label')), ...[...deck.querySelectorAll('[title]')].map(node => node.title)].join(' | '));
+  for (const [locale, noHistory] of [['en', 'no local history'], ['zh-CN', '没有本机历史']]) {
+    const silent = async step => {
+      await expect(note, step).toHaveText(noHistory);
+      expect(await said(), step).not.toMatch(/not used|unused|没用过/i);
+    };
+    await openEntry(page, entryNamed('quota-only'), locale);
+    await silent('at rest');
+    // The lit point, then another one, then a pointer on a third.
+    await chart.locator('g.lit circle').click();
+    await expect(page.locator('[data-role=te-model-key][aria-pressed="true"]')).toHaveCount(1);
+    await silent('the lit point chosen');
+    await chart.locator('[data-role=te-model-point] circle').first().click({ force: true });
+    await silent('another chosen');
+    await chart.locator('[data-role=te-model-point]').last().focus();
+    await expect(page.locator('[data-role=te-model-comparison]')).toBeVisible();
+    await silent('a third pointed at');
+    await openEntry(page, entryNamed('subscription-one'), locale, oneModel());
+    await silent('one model');
+  }
+});
+
+test('#2855 second review 3: every answer is named on the chart, clear of the axis', async ({ page }) => {
+  test.setTimeout(120000);
+  // With the longest names a catalogue carries, an answer finds room only where the lit name may also go.
+  const long = data => {
+    for (const model of data.details.publishedModels) model.name = model.name.replace('Model', 'Aurora Frontier Model');
+    return data;
+  };
+  for (const locale of ['en', 'zh-CN']) {
+    for (const [entry, rename] of entryCases().flatMap(entry => [[entry], [entry, long]])) {
+      await openEntry(page, entry, locale, rename ? rename(entry.data()) : entry.data());
+      const chart = page.locator('[data-role=te-effort-map]');
+      expect(await chart.locator('g.answer').evaluateAll(marks => marks.filter(mark => !mark.querySelector('text.model-name'))
+        .map(mark => mark.querySelector('title').textContent)), `${locale} ${entry.name}`).toEqual([]);
+      // The axis is at 160 of the drawing: the lowest point stands 10 above it.
+      const heights = await chart.locator('g.lit circle, g.secondary circle').evaluateAll(nodes => nodes.map(node => Number(node.getAttribute('cy'))));
+      expect(Math.max(...heights), `${locale} ${entry.name}`).toBeLessThanOrEqual(150);
+    }
+  }
+});
+
+test('#2855 second review 4: the recommended star takes the accent beside the plate and on the chart', async ({ page }) => {
+  for (const theme of ['day', 'night']) {
+    for (const [name, star, paint] of [['subscription-two', '[data-role=te-verdict] i.star', 'color'],
+      ['subscription-one', '[data-role=te-effort-map] text.model-name tspan.star', 'fill']]) {
+      const receive = await openEntry(page, entryNamed(name));
+      expect(await receive('appearance', { ...appearance, theme, reduceMotion: true })).toBe(true);
+      const accent = await page.locator('[data-role=te-deck]').evaluate(deck => {
+        const probe = deck.appendChild(document.createElement('i'));
+        probe.style.color = 'var(--te-accent)';
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      });
+      expect(accent).not.toBe(white);
+      await expect(page.locator(star), `${theme} ${name}`).toHaveText('★');
+      await expect(page.locator(star), `${theme} ${name}`).toHaveCSS(paint, accent);
+    }
+  }
+});
+
+test('#2855 second review 5: with the knob turned no answer stays lit, and the rings keep their note', async ({ page }) => {
+  const chart = page.locator('[data-role=te-effort-map]'), note = page.locator('[data-role=te-entry-note]');
+  for (const [locale, ring] of [['en', '○ not used'], ['zh-CN', '○ 没用过']]) {
+    await openEntry(page, entryNamed('all-subscriptions'), locale);
+    await expect(note).toHaveText(ring);
+    for (const level of ['high', 'low']) {
+      await detentKey(page, level).click();
+      await expect(chart.locator('g.focus'), level).toHaveCount(1);
+      await expect(chart.locator('g.answer'), level).toHaveCount(0);
+      const others = await chart.locator('g.secondary circle, g.secondary text.model-name').evaluateAll(nodes => nodes.map(node =>
+        node.tagName === 'text' ? getComputedStyle(node).fill : getComputedStyle(node).color));
+      expect(others.length, level).toBeGreaterThan(0);
+      expect(others, level).not.toContain(white);
+      await expect(chart.locator('g.secondary .unused-model'), level).toHaveCount(3);
+      await expect(note, level).toHaveText(ring);
+      await endPreview(page);
+    }
+  }
+});

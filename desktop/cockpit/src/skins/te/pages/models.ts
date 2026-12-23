@@ -6,7 +6,7 @@ import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
 import { providerHistoryNotice } from '../usage-data.js';
 import { modelMap } from '../models.js';
-import { comparisonOf, entryLower, modelUsage } from '../models-entry.js';
+import { comparisonOf, entryLower, historyRead, modelUsage } from '../models-entry.js';
 import type { ModelsPage } from '../page.js';
 import { pageHeading } from '../page.js';
 import { escapeHTML as html } from '../tape.js';
@@ -30,8 +30,10 @@ export function createModelsPage(): ModelsPage {
       // The knob unfolds the lit model. Held or dragged, it stays unfolded also at the current level: to compare by
       // holding, or to turn past it. Let go there, the view folds back (the 4 s delay is #2098 slice 3).
       unfolded = c.preview !== null || unfolded && (c.holdingDial || c.draggingDial);
-      const facts = { subscription: !!v.selected, unfolded,
-        ...modelUsage(v.model?.data, v.selected ? [v.selected] : v.rows, !!v.selected, c.tapeHome ?? c.range, v.now) };
+      const scoped = v.selected ? [v.selected] : v.rows;
+      const read = historyRead(v.model?.data, scoped);
+      const facts = { subscription: !!v.selected, unfolded, read,
+        ...modelUsage(v.model?.data, scoped, !!v.selected, c.tapeHome ?? c.range, v.now) };
       const keys = [...(v.chartModels ?? v.models)];
       // With no key at all the flat chart still marks the model it compares from; pressing its point lights its key.
       const strongest = !v.modelKey && !wireframe ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
@@ -39,15 +41,19 @@ export function createModelsPage(): ModelsPage {
       const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, v.models.length || key ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale), c.showAllModels, { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts });
       const unscored = !!key && key.model.efforts.length === 0;
       const other = !map.wireframe && (v.chartModels ?? v.models).find(entry => entry.model.id === c.modelComparison && entry !== key);
-      const comparison = key && other && !unscored ? compareModels(c, key, other) : undefined;
+      const comparison = key && other && !unscored ? compareModels(c, key, other, read) : undefined;
       const marker = key?.unlisted ? teWhereWords[v.appearance.locale].unlistedModel : '';
       const entry = key && !map.wireframe && !facts.unfolded ?
         entryLower(keys, key, c.showAllModels, { ...facts, chartOnly: !v.modelKey }, v.appearance.locale) : undefined;
-      // What hollow and solid say, beside the title. With no local history, whether a model was used is not known.
-      const usage = entry === undefined ? undefined : comparisonOf(keys, key!.model.id, c.showAllModels, facts);
-      const note = !usage || usage.mode === 'models' && !usage.usedCount ?
-        usage && (v.modelKey ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.noHistory) :
-        usage.points.some(point => !point.used) ? words.ringNote : undefined;
+      // What hollow and solid say, beside the title, for as long as the flat chart draws rings, also with the knob
+      // turned. With no local history, whether a model was used is not known.
+      const usage = key && !map.wireframe ? comparisonOf(keys, key.model.id, c.showAllModels, facts) : undefined;
+      // Unfolded, the levels of one model are a line, not rings.
+      const rings = usage?.points.some(point => !point.used &&
+        (entry !== undefined || usage.mode !== 'levels' || point.modelId !== key!.model.id));
+      const nothingUsed = usage?.mode === 'models' && !usage.usedCount && (entry !== undefined || rings);
+      const note = !rings && !nothingUsed ? undefined : !read ? words.noHistory :
+        nothingUsed ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.ringNote;
       const lower = comparison ?? (!key ? '' : !unscored ? entry ?? compare(c, key, true, map.hint) :
         `<h2>${marker ? unlistedNameHTML(key.model.name, marker) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2>${marker ? `<p>${unlistedHTML(marker)}</p>` : ''}<p>${html(words.noScores)}</p>`);
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;

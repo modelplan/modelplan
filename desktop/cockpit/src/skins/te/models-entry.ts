@@ -27,7 +27,16 @@ export type ModelFacts = {
   chartOnly?: boolean;
   /** #2887: the levels the knob can choose for the lit model, which the chart's levels preview when pressed. */
   pressable?: readonly string[];
+  /** False when no local history was read for the scope: a model with no record is then not known to be unused. */
+  read?: boolean;
 };
+
+/** Whether local history was read for the subscriptions in scope, so that "not used" can be said of them. */
+export function historyRead(data: WireCockpitData | undefined, rows: readonly QuotaRow[]) {
+  const history = data?.history;
+  return history?.coverage === 'local-history' &&
+    history.subscriptions.some(binding => rows.some(row => row.id === binding.subscriptionRef));
+}
 
 /**
  * When each model of the scope last ran, also before the selected range, and the levels it ran at inside it.
@@ -89,7 +98,7 @@ export function comparisonOf(keys: readonly ModelKey[], selectedModelId: string 
     if (!recommended) return [];
     const usedEfforts = new Set(facts.usedEfforts?.get(key.model.id));
     if (key.current) usedEfforts.add(key.current);
-    return [{ model: { id: key.model.id, name: key.model.name, recommended, efforts }, used: !key.unused,
+    return [{ model: { id: key.model.id, name: key.model.name, recommended, efforts }, used: !key.unused, extra: key.extra,
       lastUsedAt: facts.lastUsedAt?.get(key.model.id), usedEfforts }];
   });
   const comparison = buildModelsComparison(models, { selectedModelId, showAll,
@@ -120,13 +129,11 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
   const hint = (forms: readonly string[]) => `<small data-role="te-entry-hint" data-forms="${html(JSON.stringify(forms))}">${html(forms[0]!)}</small>`;
   const hints: readonly string[] = facts.chartOnly ? [words.threeDHint] : words.entryHints;
   const head = (said: string, forms = hints) => `<h2 class="te-compare-head">${plate}<span data-role="te-verdict"${verdict ? ` data-verdict="${verdict}"` : ''}>${
-    html(said)}</span>${hint(forms)}</h2>`;
+    said}</span>${hint(forms)}</h2>`;
   // A tentative ability is not compared with another model, so there is no answer to give, and none to invent.
-  if (!verdict) return head(words.notCompared);
+  if (!verdict) return head(html(words.notCompared));
   // Without a published time on both sides there is no speed column and no "fastest" row at all (#2098 slice 1).
-  const timed = base.time !== null && models.some(entry => entry.model.efforts.some(level =>
-    (levels ? level.effort !== base.effort : entry.model.id !== base.modelId && level.effort === entry.model.recommended &&
-      level.provisional !== true) && level.time !== null && level.time > 0));
+  const timed = !!rows.fastest;
   type Row = NonNullable<typeof rows.fastest>;
   const figures = (row: Row) => [
     row.close ? words.close : abilityChange(base.ability > 0 ? Math.round(row.abilityDelta / base.ability * 100) : null),
@@ -147,7 +154,7 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
       return `<div data-role="te-pair-figure" role="group" aria-label="${html(columns[index] + ' ' + figure)}"><b>${figure}</b>${
         bar(mine!, 'other')}${bar(theirs!, 'base')}<small>${words.captions[index]}</small></div>`;
     }).join('');
-    return `${head(name + ' ' + spokenTier(other.modelId, other.effort), words.pairHints)}<div class="te-entry-pair" data-role="te-answer" data-answer="pair" data-model-id="${
+    return `${head(html(name + ' ') + tier(other.modelId, other.effort), words.pairHints)}<div class="te-entry-pair" data-role="te-answer" data-answer="pair" data-model-id="${
       html(other.modelId)}" role="group" aria-label="${html(reference)}">${titles}<span class="te-entry-names"><b>${html(name)}</b><small>${
       html(shortModelName(base.name, peers))}</small></span>${cells}</div>`;
   }
@@ -160,13 +167,14 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
     // One model's levels are told apart by their level alone.
     const who = levels ? `<i class="te-answer-tier">${tier(modelId, effort)}</i>` : `<span class="te-name">${html(shortModelName(name, peers))}</span>`;
     const values = figures(row);
-    const spoken = [words.answers[index], full, ...values.map((value, column) => columns[column] + ' ' + value), used ? words.used : words.unused].join(' · ');
+    const spoken = [words.answers[index], full, ...values.map((value, column) => columns[column] + ' ' + value),
+      ...used ? [words.used] : facts.read === false ? [] : [words.unused]].join(' · ');
     return [`<div class="te-entry-row" data-role="te-answer" data-answer="${id}" data-model-id="${html(modelId)}"${row.nearest ? ' data-nearest="true"' : ''} role="group" aria-label="${html(spoken)}">
       <b class="te-entry-name" title="${html(full)}">${who}</b>${values.map((value, column) => column === index ?
         `<span class="te-entry-figure" data-deciding="true"><strong data-role="te-answer-gain">${value}</strong><em data-role="te-answer-why">${why}</em></span>` :
         `<span class="te-entry-figure"><strong>${value}</strong></span>`).join('')}</div>`];
   }).join('');
-  return `${head((levels ? words.levelVerdict : words.verdict)[verdict as keyof typeof words.verdict])}<div class="te-verdict-answers" data-columns="${columns.length}" role="group" aria-label="${html(reference)}">${titles}${table}</div>`;
+  return `${head(html((levels ? words.levelVerdict : words.verdict)[verdict as keyof typeof words.verdict]))}<div class="te-verdict-answers" data-columns="${columns.length}" role="group" aria-label="${html(reference)}">${titles}${table}</div>`;
 }
 
 /** The hint takes its longest form that leaves 14 px before it, else goes; a reason stays only where it fits. */

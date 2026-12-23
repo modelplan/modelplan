@@ -116,7 +116,8 @@ test('nothing faster, or no time on the lit model, gives no fastest answer', () 
 });
 
 test('unused models: not dominated ones, frontier first, fill the places the used ones leave', () => {
-  const used = Array.from({ length: 6 }, (_, index) => model('used' + index, 20, 5, { used: true }));
+  // The cheap used one answers "strongest cheaper", so no unused model has to be drawn for that row.
+  const used = [...Array.from({ length: 5 }, (_, index) => model('used' + index, 20, 5, { used: true })), model('cheap', 17, 4, { used: true })];
   assert.deepEqual(drawn([...used,
     model('same price, close', 20.5, 5), model('off frontier', 24, 9), model('frontier', 25, 8), model('top', 30, 12),
   ]).slice(6), ['frontier', 'top']);
@@ -185,11 +186,53 @@ test('a tentative ability is drawn but never compared with another model', () =>
   assert.equal(buildModelsComparison([tentative('tentative', 30, 3), upgrade]).base.modelId, 'upgrade');
 });
 
-test('the answers name points on the chart only', () => {
+const answered = result => Object.values(result.rows).map(row => row.point.modelId);
+
+// #2855: the verdict and the answers speak of every offered model, and what they name is drawn.
+test('the answers are chosen from every offered model, also one no ring would show, and are drawn', () => {
   const used = [timed('lit', 20, 5, 100, { used: true }),
     ...['a', 'b', 'c'].map(id => timed(id, 20, 5, 200, { used: true }))];
   const quick = buildModelsComparison([...used, timed('quick', 19, 9, 10)]);
-  assert.deepEqual(ids(quick), ['lit', 'a', 'b', 'c'], 'beaten on price and ability, so not drawn');
-  assert.equal(quick.answers.fastest, null);
-  for (const row of Object.values(quick.rows)) assert.ok(ids(quick).includes(row.point.modelId));
+  assert.equal(quick.answers.fastest.point.modelId, 'quick', 'beaten on price and ability, and still the fastest');
+  assert.equal(quick.rows.fastest.nearest, false);
+  assert.deepEqual(ids(quick), ['lit', 'a', 'b', 'c', 'quick']);
+  assert.ok(quick.points.find(point => point.modelId === 'quick').named);
+});
+
+test('the cheapest stronger one is not lost to the ring cap', () => {
+  const used = Array.from({ length: 5 }, (_, index) => model('used' + index, 20 + index, 5 + index, { used: true }));
+  const unused = Array.from({ length: 6 }, (_, index) => model('next' + index, 30 + 5 * index, 10 + index));
+  const result = buildModelsComparison([...used, ...unused], { selectedModelId: 'used4' });
+  assert.equal(result.answers.cheapestStronger.point.modelId, 'next0');
+  assert.ok(ids(result).includes('next0'));
+  assert.equal(ids(result).length, 8, 'the answer takes a ring place');
+});
+
+test('with eight or more used the answers are drawn all the same, and the verdict counts them', () => {
+  const result = buildModelsComparison([...nine, model('stronger', 40, 50)], { selectedModelId: '8' });
+  assert.equal(result.verdict, 'stronger-cost-more');
+  assert.equal(result.answers.cheapestStronger.point.modelId, 'stronger');
+  assert.deepEqual(ids(result).slice(-1), ['stronger']);
+});
+
+test('what "show all models" adds is drawn and never changes the verdict or the rows', () => {
+  const used = [timed('lit', 20, 5, 100, { used: true }), timed('next', 22, 8, 50)];
+  const extras = [timed('retired', 30, 1, 5, { used: true, extra: true }), timed('unoffered', 40, 2, 4, { extra: true })];
+  const plain = buildModelsComparison(used);
+  for (const entries of [[...used, ...extras], [...extras, ...used]]) {
+    const all = buildModelsComparison(entries, { showAll: true });
+    assert.equal(all.base.modelId, 'lit');
+    assert.equal(all.verdict, plain.verdict);
+    assert.deepEqual(answered(all), answered(plain));
+    assert.equal(all.points.length, 4);
+  }
+  // Nothing used and nothing chosen: the strongest offered one is compared from, not the strongest drawn.
+  const resting = buildModelsComparison([timed('next', 22, 8, 50), ...extras], { showAll: true });
+  assert.equal(resting.base.modelId, 'next');
+  // One offered model keeps its levels.
+  const levels = buildModelsComparison([single, timed('unoffered', 40, 2, 4, { extra: true })],
+    { showAll: true, subscriptionModelIds: new Set(['base', 'unoffered']) });
+  assert.equal(levels.mode, 'levels');
+  assert.equal(levels.verdict, buildModelsComparison([single], { subscriptionModelIds: new Set(['base']) }).verdict);
+  assert.deepEqual(ids(levels), ['base', 'base', 'base', 'unoffered']);
 });

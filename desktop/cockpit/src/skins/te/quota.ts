@@ -173,6 +173,8 @@ export interface ModelKey {
   ladder?: WireCockpitEffortLadder;
   unused?: boolean;
   chartExcluded?: boolean;
+  /** No subscription in scope offers it: listed only because "show all models" is on. */
+  extra?: boolean;
   unlisted?: boolean;
 }
 
@@ -216,12 +218,12 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }] : []);
     const carriesModel = (carrier: typeof carriers[number], model: WireCockpitPublicationModel) =>
       carrier.models ? carrier.models.has(model.id) : (carrier.makerIDs as readonly string[]).includes(model.developerId);
-    const offered = (model: WireCockpitPublicationModel) => carriers.length > 0 &&
-      (showAllModels || carriers.some(carrier => carriesModel(carrier, model)));
+    const carried = (model: WireCockpitPublicationModel) => carriers.some(carrier => carriesModel(carrier, model));
+    const offered = (model: WireCockpitPublicationModel) => carriers.length > 0 && (showAllModels || carried(model));
     // A legacy feed with no explicit roster cannot establish that a recorded model has been retired.
     const rosterKnown = carriers.length > 0 && carriers.every(carrier => carrier.models !== null);
-    const listed = used.map(key => rosterKnown && byID.has(key.model.id) && !offered(byID.get(key.model.id)!) ?
-      { ...key, chartExcluded: true } : key);
+    const listed = used.map(key => !rosterKnown || !byID.has(key.model.id) || carried(byID.get(key.model.id)!) ? key :
+      offered(byID.get(key.model.id)!) ? { ...key, extra: true } : { ...key, chartExcluded: true });
     // An omitted catalogue model may have used or live evidence that did not fit on the wire.
     if (!usageComplete) return listed;
     const usedIDs = new Set(used.map(key => key.model.id));
@@ -233,7 +235,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }));
     const unused = ordered.filter(model => !usedIDs.has(model.id))
       .sort((a, b) => Number(strongest.has(b.id)) - Number(strongest.has(a.id)))
-      .map(model => ({ ...fallbackKey(model), unused: true }));
+      .map(model => ({ ...fallbackKey(model), unused: true, ...(carried(model) ? {} : { extra: true }) }));
     return [...listed, ...unused];
   };
   const unlistedModel = (display?: string) => {
