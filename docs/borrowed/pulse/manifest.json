@@ -141,13 +141,14 @@
     },
     {
       "path": "desktop/native/ModelPlanDock/Logic/PulsePanelDrag.swift",
-      "sha256": "b4e766f6442598f2bb8e6d70efd43a44ea40e0b6a2e33550706b8bfb4ed9504f",
+      "sha256": "d30c5683f89483bdf880e7dec80d793a16aa04a9fd6d10c4215411f8cb603fac",
       "upstreamCommit": "7668384cbcf357bba7dee4af85b4052a59c6e35d",
       "upstreamPath": "Sources/Pulse/Panel/FloatingPanelController.swift",
       "upstreamBlob": "4fbb40df47ad604618df355cbc59ccdb00c4a719",
       "implementationModified": true,
       "adaptations": [
         "Two internal carry modes, including Pulse pull-off hold with separate snap and break distances",
+        "The TE widget snaps by its frame's gap to the edge, 12 pt in and 18 pt out (D26 section 14), the pointer picking between two edges at a corner; the ring dock keeps the pointer distances",
         "Use destination display visible frame and four allowed edges (top added, G3-27)",
         "Preserve grab offset in follow mode; commit only at successful release",
         "Omit liquid neck, spring, short handle and floating rest"

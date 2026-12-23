@@ -42,10 +42,25 @@ test('PA-10 keeps the last successful reading dated and never forecasts a failed
       await expect(screen).toContainText('11:52');
       await expect(screen).not.toContainText(/12:29|available:|runs? out|at current pace/i);
       await expect(screen.locator('.te-warning')).toHaveCount(0);
+      // #2837: the lane keeps the grey band and the reset mark of the value the row still shows.
+      const lane = screen.locator('[data-role=tape-lane]');
+      await expect(lane.locator('.te-tape-retained')).toBeVisible();
+      await expect(lane.locator('.te-tape-retained-reset')).toBeVisible();
 
       Object.assign(account, { observedAt: null, valueState: 'none', windows: [] });
       expect(await receive('display', { data })).toBe(true);
       await expect(screen).toContainText(/can't read/i);
+      // With no last value the lane itself says so, in one line inside the strip.
+      const unread = lane.locator('.te-tape-unread');
+      await expect(unread).toHaveText("Can't read");
+      await expect(unread).toBeVisible();
+      const [word, box] = [await unread.boundingBox(), await lane.boundingBox()];
+      expect(word.height).toBeLessThanOrEqual(box.height);
+      expect(word.x + word.width).toBeLessThanOrEqual(box.x + box.width);
+      // The "now" line must not run through the words.
+      const line = await screen.locator('.te-tape-now').boundingBox();
+      expect(word.x).toBeGreaterThanOrEqual(line.x + line.width);
+      await expect(lane.locator('.te-tape-retained, .te-tape-retained-reset')).toHaveCount(0);
       await expect(screen).not.toContainText(/greyed numbers|67%|11:52|12:29|available:|runs? out|at current pace/i);
     } finally {
       await page.close();

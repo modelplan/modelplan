@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -942,7 +943,8 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 		return err
 	}
 	defer db.Close()
-	if !hasColumns(db, "model_usage", "model_id", "started_at", "completed_at", "output_tokens") {
+	if !hasColumns(db, "model_usage", "model_id", "started_at", "output_tokens") ||
+		(!hasColumns(db, "model_usage", "completed_at") && !hasColumns(db, "model_usage", "status")) {
 		j.unreadable = true
 		return nil // another layout: the live reader reads it as it can; the span stays owed
 	}
@@ -1547,6 +1549,7 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 	}
 	cutoff := now.AddDate(0, 0, -30)
 	sessions, models := map[string]bool{}, map[string]bool{}
+	state := ""
 	add := func(session, model string, at time.Time) {
 		if at.Before(cutoff) || at.After(now) {
 			return
@@ -1607,7 +1610,10 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 		read := readZCode(zcodeSessionID)
 		lastRowQuery := "SELECT COALESCE(MAX(rowid), 0) FROM model_usage"
 		if source == toolid.OpenCodeSource {
-			path, read = OpenCodeDB(home), readOpenCode
+			path = OpenCodeDB(home)
+			read = func(db *sql.DB, after int64, _ []int64) ([]dbRow, error) {
+				return queryOpenCodeAll(db, true, "m.rowid > ?", after)
+			}
 			lastRowQuery = "SELECT COALESCE(MAX(rowid), 0) FROM session_message WHERE type IN ('assistant', 'compaction')"
 		}
 		if err := admitted(); err != nil {
@@ -1628,6 +1634,7 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 			return 0, nil, "SKIP"
 		}
 		var last, after int64
+		unreadable := false
 		if err := db.QueryRowContext(ctx, lastRowQuery).Scan(&last); err != nil {
 			return 0, nil, "FAIL"
 		}
@@ -1644,11 +1651,15 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 				if r.rowid <= last && r.end > 0 {
 					at := time.UnixMilli(r.start)
 					if r.badTokens && !at.Before(cutoff) && !at.After(now) {
-						return 0, nil, "FAIL"
+						unreadable = true // #2894: the later records are still read
+						continue
 					}
 					add(r.session, r.model, at)
 				}
 			}
+		}
+		if unreadable {
+			state = "FAIL"
 		}
 	}
 	if err := admitted(); err != nil {
@@ -1658,5 +1669,5 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 	for id := range models {
 		ids = append(ids, id)
 	}
-	return len(sessions), ids, ""
+	return len(sessions), ids, state
 }

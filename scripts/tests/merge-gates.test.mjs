@@ -7837,3 +7837,116 @@ test("#2425: an hour with 8 merges and four groups in the queue costs less than 
     assert.ok(2 * total < LIMIT / 2, `${2 * total} charged requests in an hour, half of the budget is ${LIMIT / 2}`);
   }, 8);
 });
+
+// ---- #2791: a native "changes requested" of the trusted account or the reviewer App holds the gate ----
+const MAINTAINER = { ...R.TRUSTED, type: "User" };
+// Nobody else counts, whatever role GitHub reports, and neither does an account that only looks like one of the two.
+const NOT_COUNTED = [
+  ...["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE"].map((role, i) => [{ login: `other-${i}`, id: 20 + i, type: "User" }, role]),
+  [{ ...MAINTAINER, id: 30 }, "OWNER"],
+  [{ ...APP_BOT, id: 31 }, "NONE"],
+  [{ ...APP_BOT, type: "User" }, "COLLABORATOR"],
+];
+const nativeReview = (user, state, commit_id, day, author_association = "NONE") =>
+  ({ user, state, author_association, body: "", commit_id, submitted_at: `2026-11-0${day}T00:00:00Z` });
+
+test("#2791 replay: a change request of the trusted account fails head and group until approval or dismissal; the App's only at its head; nobody else's ever", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, refs, headRun, first, second, group, descendant }) => {
+    setRefs([refs[0], refs[1]]);
+    let reviews = [];
+    intercept((path) => path === "/pulls/7/reviews" ? reviews
+      : [first, group, descendant].some((sha) => path === `/commits/${sha}/status`)
+        ? { statuses: statuses.has(path.split("/")[2]) ? [statuses.get(path.split("/")[2])] : [] } : undefined);
+    const probe = { ...headRun, path: ".github/workflows/merge-gates-probe.yml", event: "pull_request_review" };
+    const evaluate = async (...list) => {
+      reviews = list;
+      const result = await replay(probe);
+      assert.equal(result.code, 0, result.out);
+      return [first, group, descendant].map((sha) => posts.get(sha));
+    };
+    const passes = [R.SUCCESS, R.SUCCESS, R.SUCCESS], fails = [R.FAILURE, R.FAILURE, R.FAILURE];
+    // Written for an older commit: it stands all the same.
+    const request = nativeReview(MAINTAINER, "CHANGES_REQUESTED", OLD, 1);
+    assert.deepEqual(await evaluate(), passes);
+    assert.deepEqual(await evaluate(request), fails);
+    assert.match(statuses.get(first).description, /^changes requested by guanbear/);
+    for (const sha of [group, descendant]) assert.match(statuses.get(sha).description, /^#7: changes requested by guanbear/);
+    assert.ok(!posts.has(second), "the other member's head is not judged by this review");
+    assert.deepEqual(await evaluate({ ...request, state: "DISMISSED" }), passes, "dismissed");
+    assert.deepEqual(await evaluate(request, nativeReview(MAINTAINER, "COMMENTED", first, 2)), fails, "a comment does not lift it");
+    assert.deepEqual(await evaluate(request, nativeReview(MAINTAINER, "APPROVED", first, 2)), passes, "its approval");
+    assert.deepEqual(await evaluate(request, nativeReview(APP_BOT, "APPROVED", first, 2)), fails, "another account's approval");
+
+    assert.deepEqual(await evaluate(nativeReview(APP_BOT, "CHANGES_REQUESTED", first, 1)), fails, "the App at its head");
+    assert.match(statuses.get(first).description, /^changes requested by modelplan-reviewer\[bot\]/);
+    assert.deepEqual(await evaluate(nativeReview(APP_BOT, "CHANGES_REQUESTED", OLD, 1)), passes, "the App at another commit");
+
+    for (const [user, role] of NOT_COUNTED)
+      assert.deepEqual(await evaluate(nativeReview(user, "CHANGES_REQUESTED", first, 1, role)), passes, `${user.login} ${user.id} ${user.type} ${role}`);
+  });
+});
+
+test("#2791 replay: across a push, the trusted account's change request stands and the reviewer App's counts no more", async () => {
+  await gateReplay(async ({ replay, posts, intercept, setRefs, pulls, headRun, first, commit }) => {
+    setRefs([]);
+    let reviews = [];
+    intercept((path) => path === "/pulls/7/reviews" ? reviews : undefined);
+    const evaluate = async () => {
+      const head = pulls[0].head.sha;
+      const result = await replay({ ...headRun, head_sha: head });
+      assert.equal(result.code, 0, result.out);
+      return posts.get(head);
+    };
+    for (const [label, user, afterPush] of [["trusted", MAINTAINER, R.FAILURE], ["reviewer App", APP_BOT, R.SUCCESS]]) {
+      pulls[0].head.sha = first;
+      const request = nativeReview(user, "CHANGES_REQUESTED", first, 1);
+      reviews = [request];
+      assert.equal(await evaluate(), R.FAILURE, `${label}: at the reviewed head`);
+      const pushed = commit(`pushed after ${label}`, first);
+      pulls[0].head.sha = pushed;
+      assert.equal(await evaluate(), afterPush, `${label}: after the push`);
+      // The same account approves the new head, or the request is dismissed.
+      reviews = [request, nativeReview(user, "APPROVED", pushed, 2)];
+      assert.equal(await evaluate(), R.SUCCESS, `${label}: approved`);
+      reviews = [{ ...request, state: "DISMISSED" }];
+      assert.equal(await evaluate(), R.SUCCESS, `${label}: dismissed`);
+    }
+    // A request of the App for the new head counts, and a later review of an older head does not replace it.
+    const pushed = pulls[0].head.sha;
+    reviews = [nativeReview(APP_BOT, "CHANGES_REQUESTED", pushed, 1), nativeReview(APP_BOT, "APPROVED", first, 2)];
+    assert.equal(await evaluate(), R.FAILURE);
+  });
+});
+
+// #2425 lets a wake wait for the commit's last required workflow, but only while the commit has no success to lose.
+test("#2791: a change request withdraws a success although a required workflow of the commit runs again", async () => {
+  await stackReplay(async ({ go, heads, runs, start, endAll, wake, state, statuses, setRefs }) => {
+    setRefs([]);
+    const head = heads[0];
+    start(head, 9, { event: "pull_request", head_branch: "feature/7", pull_requests: [{ number: 7 }] });
+    endAll(head);
+    const green = await go(100, wake(head, R.ANCHOR_WORKFLOW));
+    assert.equal(statuses.get(head)?.state, R.SUCCESS, green.out);
+    Object.assign(runs.get(head).find((run) => run.path === R.DATA_SYNC.repoChecks), { status: "in_progress", conclusion: null });
+    state.also = (path) => path === "/pulls/7/reviews" ? [nativeReview(MAINTAINER, "CHANGES_REQUESTED", head, 1)] : undefined;
+    // The wake of the review's probe: it names only the head, like the completion of a workflow.
+    const probed = { ...wake(head, R.ANCHOR_WORKFLOW).wr, path: PROBE, name: "merge-gates probe", event: "pull_request_review" };
+    const result = await go(101, { name: "workflow_run", wr: probed });
+    assert.equal(result.code, 0, result.out);
+    assert.equal(statuses.get(head)?.state, R.FAILURE, result.out);
+    assert.match(statuses.get(head).description, /^changes requested by guanbear/);
+  });
+});
+
+test("#2791: the trusted account's change request, approval and dismissal start the probe on any commit; others' requests do not", () => {
+  const ev = (action, state, login, author_association) => ({ github: { event_name: "pull_request_review", repository: "modelplan/modelplan",
+    event: { action, changes: { body: { from: null } }, pull_request: { head: { sha: H, repo: { full_name: "modelplan/modelplan" } } },
+      review: { user: { login, id: 21 }, state, author_association, commit_id: OLD, body: "please change this" } } } });
+  for (const [action, state] of [["submitted", "changes_requested"], ["submitted", "approved"], ["dismissed", "dismissed"]]) {
+    assert.equal(probeIf(ev(action, state, R.TRUSTED.login, "NONE")), true, state);
+    for (const role of ["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE"])
+      assert.equal(probeIf(ev(action, state, "passer-by", role)), false, `${state} ${role}`);
+    assert.equal(probeIf(ev(action, state, APP_BOT.login, "NONE")), true, `${state} by the App`);
+  }
+  assert.equal(probeIf(ev("submitted", "commented", R.TRUSTED.login, "OWNER")), false, "a comment changes nothing");
+});

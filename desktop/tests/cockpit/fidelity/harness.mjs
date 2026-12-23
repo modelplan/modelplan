@@ -11,12 +11,20 @@ import { dirname, resolve } from 'node:path';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { scenes, mutators, NOW } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { REFERENCE_MATERIAL } from '../../../cockpit/tools/te-proto-diff-lib.mjs';
+import { assertApproved } from './reference.mjs';
 
 export const here = dirname(fileURLToPath(import.meta.url));
 export const cockpit = resolve(here, '../../../cockpit');
 export const SNAPSHOT = resolve(here, 'snapshot/d26-proto.html');
 export const PARTS = JSON.parse(readFileSync(resolve(cockpit, 'tools/te-proto-diff-parts.json'), 'utf8'));
 export const THEME = { silver: { proto: 's', impl: 'day' }, black: { proto: 'k', impl: 'night' } };
+/** The reference page shrinks itself to fit the window; below full size its boxes and its pointer maths use different units and a drag lands elsewhere. */
+export const PROTO_VIEWPORT = { width: 1680, height: 1000 };
+export const assertFullSize = async page => {
+  const zoom = await page.evaluate(() => document.querySelector('#fit').style.getPropertyValue('--z26'));
+  if (Number(zoom) !== 1) throw new Error('the reference page runs at zoom ' + zoom + ', not 1: enlarge the viewport');
+};
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 const freePort = () => new Promise((ok, no) => { const s = createServer(); s.once('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 
@@ -48,6 +56,7 @@ const ADVANCE_SRC = `async ms => {
 
 export async function start({ build = true } = {}) {
   if (!existsSync(SNAPSHOT)) throw Object.assign(new Error('no prototype snapshot at ' + SNAPSHOT + ' (run: npm run fidelity:snapshot --prefix desktop/cockpit)'), { code: 'NO_SNAPSHOT' });
+  assertApproved(SNAPSHOT); // a snapshot left from another reference is refused
   const official = resolve(cockpit, '.tmp/official');
   if (build) {
     const done = await new Promise(ok => spawn('node', ['build.mjs', '--official'], { cwd: cockpit, stdio: 'inherit' }).on('close', ok));
@@ -76,25 +85,27 @@ const clockPause = async page => {
 
 /** The prototype page, reset to one fixture. One page per run: its load is heavy but state resets are cheap, so callers may reuse it via reset(). */
 export async function protoSide(env, { theme = 'silver', lang = 'en' } = {}) {
-  const page = await env.browser.newPage({ deviceScaleFactor: 1, viewport: { width: 1000, height: 900 } });
+  // a viewport that is too small also cuts the floating Deck off, and the pointer never reaches it
+  const page = await env.browser.newPage({ deviceScaleFactor: 1, viewport: PROTO_VIEWPORT });
   await clockUp(page);
   await page.goto(pathToFileURL(SNAPSHOT).href);
   await page.waitForFunction(() => document.body.hasAttribute('data-marks'), null, { timeout: 20000 });
   await page.waitForTimeout(400);
   await page.evaluate(() => { document.querySelector('#fit').style.transform = 'none'; document.querySelector('#strip').style.position = 'static'; });
+  await assertFullSize(page);
   const side = {
     kind: 'proto', page, root: '#deck .d6', theme, lang,
     async reset(fixture) {
       await page.mouse.up().catch(() => {});
       await page.clock.resume();
-      await page.evaluate(([lang, t, scen]) => {
+      await page.evaluate(([lang, t, scen, mat]) => {
         try { D14.menu(false); } catch {}
         document.querySelector('#win24')?.remove();
         D14.fxReset(); D14.tapeRelease(1); D14.gap(null);
         D14.S.rm = false; D14.S.occluded = false; D14.S.hinted22 = false; document.documentElement.classList.remove('rm');
-        D14.set({ scen, lang, theme: t, wsize: 'M', hc: false, mat: 'd24', toprow: 'F', range: 'w' });
-        D14.material('d24'); D14.closeCard(true); D14.form('deck', { anchor: 'icon', noAnim: 1 }); D14.deckHome();
-      }, [lang, THEME[theme].proto, fixture.proto?.scen ?? 'normal']);
+        D14.set({ scen, lang, theme: t, wsize: 'M', hc: false, mat, toprow: 'F', range: 'w' });
+        D14.material(mat); D14.closeCard(true); D14.form('deck', { anchor: 'icon', noAnim: 1 }); D14.deckHome();
+      }, [lang, THEME[theme].proto, fixture.proto?.scen ?? 'normal', REFERENCE_MATERIAL]);
       await page.mouse.move(2, 2);
       await page.waitForTimeout(500);
       await clockPause(page);
@@ -120,6 +131,12 @@ export async function skinSide(env, fixture, { theme = 'silver', lang = 'en' } =
   await rc('visibility', { visible: true, occluded: false, key: true });
   if (await rc('display', { data }) !== true) throw new Error('skin rejected the fixture display payload (fixture is not valid wire data)');
   await page.waitForTimeout(600);
+  // WebKit sometimes keeps a text box from the fallback font after the real one arrived (the wordmark: 17.8 px high instead of 17): lay out again
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const deck = document.querySelector('[data-role=te-deck]');
+    if (deck) for (const family of ['serif', '']) { deck.style.fontFamily = family; deck.getBoundingClientRect(); }
+  });
   await page.mouse.move(2, 2);
   await clockPause(page);
   await page.evaluate(FREEZE);
@@ -148,10 +165,34 @@ export async function locate(side, id) {
     const root = await side.page.evaluate(find, { root: side.root, spec: { sel: ':scope' } });
     const r = root?.root ?? (await side.page.evaluate(find, { root: side.root, spec: {} })).root;
     const [x, y, w, h] = spec.region;
-    return { found: true, abs: { x: r.x + x, y: r.y + y, w, h }, root: r };
+    return inView(side, id, { found: true, abs: { x: r.x + x, y: r.y + y, w, h }, root: r });
   }
   const f = await side.page.evaluate(find, { root: side.root, spec });
   if (!f?.found) throw new Error(side.kind + ': part ' + id + ' not found');
+  return inView(side, id, f);
+}
+/** The box in which the page itself offers a drag: outward from the middle of the mapped region, one point at a time, as long as the page
+ *  asks for the drag pointer (its own setting: a style rule of the page draws every pointer alike). The region in the part map only aims and
+ *  crops; a region the page does not confirm fails. */
+export async function dragArea(side, id) {
+  const { region: [x, y, w, h], drag } = partSpec(side, id), { root } = await locate(side, id), mid = [Math.round(x + w / 2), Math.round(y + h / 2)];
+  const offers = async (px, py) => {
+    await side.page.mouse.move(root.x + px, root.y + py);
+    return side.page.evaluate(([cx, cy, drag]) => { for (let el = document.elementFromPoint(cx, cy); el; el = el.parentElement) if (el.style.cursor) return el.style.cursor === drag; return false; }, [root.x + px, root.y + py, drag]);
+  };
+  if (!await offers(...mid)) throw new Error(side.kind + ': the page offers no drag in the middle of ' + id);
+  const edge = async (dx, dy) => { let n = 0; while (await offers(mid[0] + dx * (n + 1), mid[1] + dy * (n + 1))) if (++n > 2000) throw new Error(side.kind + ': the drag area of ' + id + ' has no edge'); return n; };
+  const left = mid[0] - await edge(-1, 0), right = mid[0] + await edge(1, 0), top = mid[1] - await edge(0, -1), bottom = mid[1] + await edge(0, 1);
+  await side.page.mouse.move(2, 2);
+  // both ends belong to it: the points 212 to 555 are a box from 212 that is 344 wide
+  const box = { x: left, y: top, w: right - left + 1, h: bottom - top + 1 };
+  if (String([box.x, box.y, box.w, box.h]) !== String([x, y, w, h])) throw new Error(side.kind + ': the page offers the drag of ' + id + ' at ' + [box.x, box.y, box.w, box.h] + ', the part map says ' + [x, y, w, h]);
+  return box;
+}
+/** A part the pointer cannot reach would make every operation a silent no-op and report it as a difference in behaviour. */
+function inView(side, id, f) {
+  const view = side.page.viewportSize(), c = centre(f);
+  if (c.x < 0 || c.y < 0 || c.x >= view.width || c.y >= view.height) throw new Error(side.kind + ': part ' + id + ' is outside the viewport');
   return f;
 }
 const centre = f => ({ x: f.abs.x + f.abs.w / 2, y: f.abs.y + f.abs.h / 2 });
@@ -164,6 +205,9 @@ const PROTO_TRACE = ({ root, keys }) => {
   for (const k of keys) {
     const el = [...r.querySelectorAll(k.sel)][k.nth || 0];
     if (!el) { out.keys[k.id] = null; continue; }
+    // the range switch has no lamp: its thumb stands under the cell that is on
+    const cell = el.closest('.rsw17')?.querySelectorAll(':scope > b')[k.nth || 0];
+    if (cell) { out.keys[k.id] = { lit: cell.classList.contains('on'), pressed: false }; continue; }
     const lamp = el.querySelector('.lp8');
     out.keys[k.id] = { lit: !!lamp && (lamp.classList.contains('lp9o') || lamp.classList.contains('on8')), pressed: el.classList.contains('pr7') || el.classList.contains('pr') };
   }
@@ -247,11 +291,12 @@ async function tapeFrame(side) {
   });
 }
 
-/** Screenshot of one part with fixed padding and the prototype's size, centred on the part (so both sides compare the same window). */
+/** Screenshot of one part with fixed padding and the prototype's size, centred on the part; for a region of the reference, the same window of the Deck on both sides. */
 export async function cropPart(side, id, size) {
   const f = await locate(side, id), pad = 6;
   const w = Math.ceil(size?.w ?? f.abs.w + 2 * pad), h = Math.ceil(size?.h ?? f.abs.h + 2 * pad);
-  const c = centre(f);
+  const region = PARTS.parts.find(p => p.id === id).proto.region;
+  const c = region ? { x: f.root.x + region[0] + region[2] / 2, y: f.root.y + region[1] + region[3] / 2 } : centre(f);
   const clip = { x: Math.max(0, Math.round(c.x - w / 2)), y: Math.max(0, Math.round(c.y - h / 2)), width: w, height: h };
   return { png: await side.page.screenshot({ clip }), size: { w, h }, natural: { w: f.abs.w + 2 * pad, h: f.abs.h + 2 * pad } };
 }

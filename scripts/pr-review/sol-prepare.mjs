@@ -72,7 +72,7 @@ let d = claude ? decideClaude({ pr, files, items, run: ciRun, repo, localScope, 
 if (!d.review) stop(n, d.why);
 if (claude) {
   const attempts = await claudeRuns(gh, ciRuns);
-  if (!attempts) claudeFail("PREPARE_FAILED");
+  if (!attempts) claudeFail("RUNS_UNREADABLE");
   if (claudeAttempts(attempts, n, head, { id: Number(env.GITHUB_RUN_ID), attempt: Number(env.GITHUB_RUN_ATTEMPT) }) > CLAUDE_ATTEMPTS) stop(n, "ATTEMPTS_USED");
 }
 
