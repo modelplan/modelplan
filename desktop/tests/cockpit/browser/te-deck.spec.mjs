@@ -2133,6 +2133,28 @@ test.describe('P2-58 Deck forecasts', () => {
     await expect.soft(voice).toContainText('14:45');
   });
 
+  for (const [locale, badge] of [['en', 'Preview'], ['zh-CN', '预演']]) {
+    test(`D759 #2629: a forecast less than a quarter hour ahead keeps its own minute in the preview (${locale})`, async ({ page }) => {
+      // The fixture's readings, moved so that they are still current at 14:50.
+      const data = JSON.parse(JSON.stringify(runOutReadings())
+        .replaceAll('2026-11-04T11:55:00Z', '2026-11-04T14:45:00Z')
+        .replaceAll('2026-11-04T13:00:00Z', '2026-11-04T18:00:00Z'));
+      data.details.forecasts[0].runsOutAt = '2026-11-04T14:52:00Z';
+      const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true },
+        shell: { ...shell, range: 'today' } });
+      await page.clock.setFixedTime(new Date('2026-11-04T14:50:00Z'));
+      expect(await receive('display', { data })).toBe(true);
+      await page.locator('[data-act=tape-next]').click();
+      const conclusion = page.locator('.te-lower h2');
+      await expect(conclusion.locator('[data-role=deck-run-out]')).toHaveCount(1);
+      // Rounded down it would read 14:45, which has already passed.
+      await expect.soft(page.locator('.te-tape-preview .te-tape-plate')).toHaveText('14:52');
+      await expect.soft(page.locator('.te-tape-ruler-plate')).toHaveText('14:52');
+      await expect.soft(conclusion).toHaveAttribute('title', new RegExp(`^${badge} 14:52 `));
+      await expect.soft(page.locator('[data-role=te-tape-voice]')).toContainText('14:52');
+    });
+  }
+
   for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
     for (const [locale, language] of [['zh-CN', 'zh'], ['en', 'en']]) {
       test(`D895 x51: weekly run-out and empty usage fit (${finish}, ${language})`, async ({ page }) => {

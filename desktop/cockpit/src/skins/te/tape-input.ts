@@ -322,11 +322,12 @@ export function plateOffset(c: TE) {
   return held && held.snapped === undefined && !held.end && !c.tapeZoom ? roundOffset(c.tapeOffset, c.range) : quotedOffset(c);
 }
 
-/** D759: the preview stays on the forecast's own instant, but reads it rounded down to the quarter hour. */
+/** D759: the preview stays on the forecast's own instant, but reads it rounded down to the quarter hour while that is still ahead. */
 function quotedOffset(c: TE) {
   if (eventNeighbours(c).current?.kind !== 'forecast') return c.tapeOffset;
   const now = c.model?.now ?? Date.now(), quarter = HOUR / 4;
-  return Math.floor((now + c.tapeOffset) / quarter) * quarter - now;
+  const rounded = Math.floor((now + c.tapeOffset) / quarter) * quarter - now;
+  return rounded > 0 ? rounded : c.tapeOffset;
 }
 
 export function insideTape(c: TE, event: Event) {
