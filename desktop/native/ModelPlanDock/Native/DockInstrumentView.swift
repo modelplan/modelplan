@@ -484,16 +484,26 @@ enum DockGripInk {
                               tapeTime: Date? = nil, hoveredID: String? = nil,
                               font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil,
                               notices: [String: DockNotice] = [:],
-                              retainedFailureReadAt: [String: Date] = [:]) throws {
+                              retainedFailureReadAt: [String: Date] = [:],
+                              paidToday: [String: String] = [:], planWords: [String: String] = [:],
+                              refills: [String: TEWidgetRefillFact] = [:]) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
-        let face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
+        var face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                                 marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
                                 retainedFailureReadAt: retainedFailureReadAt,
                                 consentIDs: consentIDs, waitingIDs: waitingIDs,
                                 overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now,
                                 showsPercentages: showsPercentages, reduceMotion: reduceMotion, tapeTime: tapeTime,
                                 font: font, hoveredID: hoveredID, deckOpen: deckOpen)
+        face.deckShowing = teDeckShowing
+        face.deckSubscriptionID = teDeckSubscriptionID
+        face.pointedID = tePointedID
+        face.paidToday = paidToday
+        face.planWords = planWords
+        offerTERefills(Array(rows.prefix(visibleCount)), facts: refills,
+                       visible: !deckOpen, reduceMotion: reduceMotion)
         try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale, showsPercentages: showsPercentages, face: face)
+        updateTERefillTimer()
         registerGripRects([layout.dragStrip], art: [layout.grip])
         self.notices = notices.filter { readings[$0.key] != nil }
         #if DEBUG
@@ -502,6 +512,92 @@ enum DockGripInk {
     }
     @_spi(DockResourceChecks) public var teTapeTimeForChecks: Date? { teFace?.tapeTime }
     @_spi(DockResourceChecks) public var teKeyLampIsOnForChecks: Bool? { teFace?.deckOpen }
+    /// #2645: what the Deck shows, kept across face rebuilds. It moves the one orange line.
+    private var teDeckShowing = false
+    private var teDeckSubscriptionID: String?
+    private var tePointedID: String?
+    public func setTEWidgetDeck(showing: Bool, subscriptionID: String?) {
+        let shown = showing ? subscriptionID : nil
+        guard teDeckShowing != showing || teDeckSubscriptionID != shown else { return }
+        teDeckShowing = showing
+        teDeckSubscriptionID = shown
+        guard var face = teFace else { return }
+        face.deckShowing = showing
+        face.deckSubscriptionID = shown
+        teFace = face
+        needsDisplay = true
+    }
+    /// #2645: a cell lights up when pointed at.
+    @_spi(DockResourceChecks) public func setTEWidgetPointed(_ id: String?) {
+        guard tePointedID != id else { return }
+        tePointedID = id
+        guard var face = teFace else { return }
+        face.pointedID = id
+        teFace = face
+        needsDisplay = true
+    }
+    @_spi(DockResourceChecks) public var teMarkedSubscriptionIDForChecks: String? { teFace?.markedSubscriptionID }
+    @_spi(DockResourceChecks) public var tePointedIDForChecks: String? { teFace?.pointedID }
+    /// The words a tile shows, beside the mark first, as drawn now.
+    @_spi(DockResourceChecks) public func teTileWordsForChecks(_ id: String) -> [String]? {
+        guard let teFace, let reading = readings[id], let side = teFace.layout.tiles.first?.width else { return nil }
+        return teFace.tileWords(reading, side: side)
+    }
+
+    /// #2392: at most one bar refills at a time; the gate consumes each confirmed reset once.
+    private var teRefillGate = TEWidgetRefillGate()
+    private var teRefill: (subscriptionID: String, replay: TEWidgetRefillReplay)?
+    private var teRefillTimer: Timer?
+    @_spi(DockResourceChecks) public var teRefillTimeForChecks: Date?
+    @_spi(DockResourceChecks) public var teRefillVisibleForChecks: Bool?
+    @_spi(DockResourceChecks) public var teRefillTimerIsRunningForChecks: Bool { teRefillTimer != nil }
+    @_spi(DockResourceChecks) public var teRefillFramesForChecks: [Double]? { teRefillFrames?.cells }
+
+    private var teRefillFrames: (subscriptionID: String, cells: [Double])? {
+        teRefill.map {
+            ($0.subscriptionID, $0.replay.frame(elapsed: (teRefillTimeForChecks ?? Date()).timeIntervalSince($0.replay.startedAt)))
+        }
+    }
+
+    /// Runs before the new rows replace the drawn ones, so the replay starts from the bar as last drawn.
+    private func offerTERefills(_ rows: [DockInstrumentReading], facts: [String: TEWidgetRefillFact],
+                                visible: Bool, reduceMotion: Bool) {
+        let onScreen = teRefillVisibleForChecks
+            ?? (window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor)
+        var started = false
+        for row in rows {
+            let replay = teRefillGate.offer(subscriptionID: row.subscriptionID, fact: facts[row.subscriptionID],
+                displayedWindowID: row.selectedWindowID,
+                previousCells: TEWidgetFace.barCells(readings[row.subscriptionID]?.remainingPercent),
+                newCells: TEWidgetFace.barCells(row.remainingPercent),
+                visible: visible && onScreen, reduceMotion: reduceMotion, now: teRefillTimeForChecks ?? Date())
+            if let replay, !started { teRefill = (row.subscriptionID, replay); started = true }
+        }
+        if let running = teRefill, reduceMotion || !visible || !rows.contains(where: {
+            $0.subscriptionID == running.subscriptionID && $0.selectedWindowID == running.replay.windowID
+        }) { teRefill = nil }
+    }
+
+    /// Draws only while a replay runs; an idle widget has no timer.
+    private func updateTERefillTimer() {
+        teRefillTimer?.invalidate()
+        teRefillTimer = nil
+        guard teRefill != nil else { return }
+        let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, let running = self.teRefill else { timer.invalidate(); return }
+                self.needsDisplay = true
+                if running.replay.isFinished(elapsed: Date().timeIntervalSince(running.replay.startedAt)) {
+                    self.teRefill = nil
+                    timer.invalidate()
+                    self.teRefillTimer = nil
+                }
+            }
+        }
+        teRefillTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     public func setTEWidgetDeckOpen(_ value: Bool) {
         guard var face = teFace, face.deckOpen != value else { return }
         face.deckOpen = value
@@ -661,7 +757,7 @@ enum DockGripInk {
         needsDisplay = true
     }
     public func dispose(){teFace=nil;ringPress=nil;readoutHolds=[:];refreshSweepRing=nil;onNozzlePosesChanged=nil;onEscape=nil;setAccessibilityValue(nil);clearFocusedHelpExplanation();onHelpFocusChanged=nil;onHelpPointerMoved=nil;registeredGripRects=[];registeredGripArtRects=[];appearanceNotices=[:];nozzleEventDelegate?.cancelNozzle();nozzleEventDelegate=nil;keyboardTargetID=nil;backgroundDragDelegate?.cancelBackgroundMove();backgroundDragDelegate=nil;permitsAction=nil;if let edgeTracking{removeTrackingArea(edgeTracking);self.edgeTracking=nil};clearObservers();resetVisuals();failed=true;workingLayerParents.values.forEach{$0.removeFromSuperlayer()};workingLayerParents=[:];nodes=[:];readings=[:];orderedIDs=[];image=nil;restingInstrumentImage=nil;backgroundImage=nil;alphaData=nil;setAccessibilityChildren([]);onAction=nil;onEmptyAction=nil;permitsEmptyAction=nil;onEmptyHover=nil;emptyHovered=false;onVisualReset=nil}
-    private func resetVisuals(keepingWorkingEffects:Bool=false){teActivityTimer?.invalidate();teActivityTimer=nil;hotGlow?.removeFromSuperlayer();hotGlow=nil;hotNozzleForChecks=nil;hoveredGripIndex=nil;updateGripEmphasis();cancelRefreshSweep();setNozzlePoses([:]);noticePulseLayers.forEach { $0.removeAllAnimations(); $0.removeFromSuperlayer() }; noticePulseLayers=[]
+    private func resetVisuals(keepingWorkingEffects:Bool=false){teActivityTimer?.invalidate();teActivityTimer=nil;teRefillTimer?.invalidate();teRefillTimer=nil;hotGlow?.removeFromSuperlayer();hotGlow=nil;hotNozzleForChecks=nil;hoveredGripIndex=nil;updateGripEmphasis();cancelRefreshSweep();setNozzlePoses([:]);noticePulseLayers.forEach { $0.removeAllAnimations(); $0.removeFromSuperlayer() }; noticePulseLayers=[]
         guard !keepingWorkingEffects else{return}
         onVisualReset?();for parent in workingLayerParents.values{parent.sublayers?.forEach{$0.removeFromSuperlayer()}}}
 
@@ -854,7 +950,7 @@ enum DockGripInk {
         super.viewDidMoveToWindow();clearObservers()
         if let window {
             windowObservers.append(NotificationCenter.default.addObserver(forName:NSWindow.didChangeOcclusionStateNotification,object:window,queue:.main){[weak self] _ in
-                MainActor.assumeIsolated {guard let self else{return};if self.window?.occlusionState.contains(.visible)==true{self.onNeedsFreshPresentation?();self.updateTEActivityTimer()}else{self.resetVisuals()}}
+                MainActor.assumeIsolated {guard let self else{return};if self.window?.occlusionState.contains(.visible)==true{self.onNeedsFreshPresentation?();self.updateTEActivityTimer()}else{self.resetVisuals();self.teRefill=nil;self.teRefillGate=TEWidgetRefillGate()}}
             })
             for name in [NSWindow.didChangeScreenNotification,NSWindow.didChangeBackingPropertiesNotification] {
                 windowObservers.append(NotificationCenter.default.addObserver(forName:name,object:window,queue:.main){[weak self] _ in
@@ -893,8 +989,10 @@ enum DockGripInk {
             let cells = teFace.layout.tiles.map { $0.offsetBy(dx: -hull.minX, dy: -hull.minY) }
             let plate = tePlate.image(size: hull.size, radius: 9, dark: teFace.dark,
                                       scale: window?.backingScaleFactor ?? 1, keys: [topKey], cells: cells)
-            teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970,
-                        aluminium: plate)
+            var face = teFace
+            if let refill = teRefillFrames { face.barFrames = [refill.subscriptionID: refill.cells] }
+            face.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970,
+                      aluminium: plate)
             return
         }
         if let image {
@@ -1144,11 +1242,12 @@ enum DockGripInk {
         let grip = isPainted(atLocal: p) ? registeredGripRects.firstIndex { $0.contains(p) } : nil
         if hoveredGripIndex != grip { hoveredGripIndex = grip; updateGripEmphasis() }
         nozzleEventDelegate?.hoverNozzle(hoverUnitID(atLocal:p))
+        if teFace != nil { setTEWidgetPointed(hoverUnitID(atLocal: p)) }
         updateEmptyHover(atLocal: p)
         onHelpPointerMoved?()
     }
     public override func mouseEntered(with event:NSEvent){mouseMoved(with:event)}
-    public override func mouseExited(with event:NSEvent){hoveredGripIndex=nil;updateGripEmphasis();nozzleEventDelegate?.hoverNozzle(nil);updateEmptyHover(atLocal:nil);onHelpPointerMoved?()}
+    public override func mouseExited(with event:NSEvent){setTEWidgetPointed(nil);hoveredGripIndex=nil;updateGripEmphasis();nozzleEventDelegate?.hoverNozzle(nil);updateEmptyHover(atLocal:nil);onHelpPointerMoved?()}
     public override func mouseDragged(with event:NSEvent){
         if ringPress != nil || nozzleEventDelegate?.hasCapture == true{
             pointerDragged(local:convert(event.locationInWindow,from:nil),global:window?.convertPoint(toScreen:event.locationInWindow));return

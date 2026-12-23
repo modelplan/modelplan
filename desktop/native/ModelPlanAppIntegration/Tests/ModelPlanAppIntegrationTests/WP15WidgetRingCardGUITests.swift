@@ -140,7 +140,7 @@ import ModelPlanWire
             let host = app.composition.dock
             try presentSyntheticHostCard(host, id: WP15Rows.Member.tight.ref)
             let fields = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
-            for id in ["te.conclusion", "row.reserve.value", "row.reserve.detail", "te.availability"] {
+            for id in ["te.conclusion", "te.basis", "row.reserve.value", "row.reserve.detail"] {
                 let label = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + id }, id)
                 let font = try XCTUnwrap(label.font)
                 let textWidth = ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width)
@@ -184,9 +184,9 @@ import ModelPlanWire
         }
     }
 
-    /// A forecast that the quota will not last until the reset inverts only the number band (approved prototype: a light
-    /// band across the tile's width behind the number; mark, label, segment bar and tick stay light on black; no "!").
-    /// The name is kept so the decision test stays paired; it used to invert the whole tile.
+    /// #2088: a forecast that the quota will not last until the reset puts a "!" badge beside the number. The tile is
+    /// never inverted and there is no band behind the number. The title is the decision test's and stays until a decision
+    /// number supersedes D826.
     func testD826_WidgetForecastInvertsTileWithoutABadge() throws {
         var risky = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
             remainingPercent: 12, resetsAt: base.addingTimeInterval(7200), durationSeconds: 604_800)
@@ -195,7 +195,7 @@ import ModelPlanWire
         riskyInput.dataState = .fresh
         let riskyReading = try DockInstrumentProjection.evaluate(riskyInput, now: base)
         XCTAssertEqual(riskyReading.widgetRunOutAt, risky.runOutAt)
-        // Low quota alone is not a forecast: the control tile stays entirely black.
+        // Low quota alone is not a forecast: the control tile has no badge.
         let calm = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
             remainingPercent: 12, resetsAt: base.addingTimeInterval(7200), durationSeconds: 604_800)
         var calmInput = DockInstrumentInput(id: "claude", name: "Claude", windows: [calm])
@@ -208,8 +208,6 @@ import ModelPlanWire
         view.presentationBackingScale = 1
         // Blank marks: without a mark the tile draws the name's first two letters wider than the mark box, into the outer columns.
         let blank = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in true }
-        // The prototype's band for each size: y and height inside the tile, full width.
-        let prototypeBand: [Int: (y: Int, height: Int)] = [48: (17, 18), 56: (19, 20), 64: (22, 22)]
         for dark in [false, true] {
             for side in [48, 56, 64] {
                 let layout = TEWidgetLayout(side: CGFloat(side), count: 2)
@@ -221,36 +219,26 @@ import ModelPlanWire
                 func red(_ x: Int, _ y: Int) throws -> CGFloat {
                     try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
                 }
-                let expected = try XCTUnwrap(prototypeBand[side])
-                let band = TEWidgetLayout.riskBand(side: CGFloat(side))
-                XCTAssertEqual(Int(band.minY), expected.y)
-                XCTAssertEqual(Int(band.height), expected.height)
-                XCTAssertEqual(band.width, CGFloat(side))
                 let message = "\(side) \(dark ? "black" : "silver")"
                 let tile = layout.tiles[0], control = layout.tiles[1]
-                // The outer columns carry no mark, label, bar or lamp, so they show only the plate and the band.
-                for column in [Int(tile.minX) + 1, Int(tile.minX) + 2, Int(tile.maxX) - 2, Int(tile.maxX) - 1] {
-                    let top = Int(tile.minY) + expected.y, bottom = top + expected.height
-                    for y in top..<bottom {
-                        XCTAssertGreaterThan(try red(column, y), 0.8, "\(message): band row \(y - Int(tile.minY)) is light")
-                    }
-                    // The mark and label area above the band and the segment bar area below it stay black.
-                    for y in (Int(tile.minY) + 4)..<top {
-                        XCTAssertLessThan(try red(column, y), 0.2, "\(message): row \(y - Int(tile.minY)) above the band is black")
-                    }
-                    for y in bottom..<(Int(tile.maxY) - 4) {
-                        XCTAssertLessThan(try red(column, y), 0.2, "\(message): row \(y - Int(tile.minY)) below the band is black")
-                    }
-                    for y in (Int(control.minY) + 4)..<(Int(control.maxY) - 4) {
-                        XCTAssertLessThan(try red(column, y), 0.2, "\(message): the control tile has no band")
+                // The outer columns carry no mark, label, bar or lamp, so they show only the plate.
+                for one in [tile, control] {
+                    for column in [Int(one.minX) + 1, Int(one.minX) + 2, Int(one.maxX) - 2, Int(one.maxX) - 1] {
+                        for y in (Int(one.minY) + 4)..<(Int(one.maxY) - 4) {
+                            XCTAssertLessThan(try red(column, y), 0.2, "\(message): no band at row \(y - Int(one.minY))")
+                        }
                     }
                 }
+                let badge = TEWidgetLayout.warningBadge(side: CGFloat(side), numberWidth: 0)
+                let x = Int(badge.minX) + 1, y = Int(badge.midY)
+                XCTAssertGreaterThan(try red(Int(tile.minX) + x, Int(tile.minY) + y), 0.8, "\(message): the badge")
+                XCTAssertLessThan(try red(Int(control.minX) + x, Int(control.minY) + y), 0.2, "\(message): no forecast, no badge")
             }
         }
     }
 
-    /// With the numbers shown, the digits are black on the band (not light on light).
-    func testWidgetForecastNumberIsBlackOnTheBand() throws {
+    /// With the numbers shown, the digits stay light on the dark tile: the number is never inverted.
+    func testWidgetForecastNumberIsNeverInverted() throws {
         var window = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
             remainingPercent: 42, resetsAt: base.addingTimeInterval(7200), durationSeconds: 604_800)
         window.runOutAt = base.addingTimeInterval(3600)
@@ -266,16 +254,16 @@ import ModelPlanWire
                 topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
             let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
             let tile = layout.tiles[0]
-            let band = TEWidgetLayout.riskBand(side: CGFloat(side))
+            let row = TEWidgetLayout.warningBadge(side: CGFloat(side), numberWidth: 0)
             var dark = 0, light = 0
-            for y in Int(tile.minY + band.minY)..<Int(tile.minY + band.maxY) {
+            for y in Int(tile.minY + row.minY)..<Int(tile.minY + row.maxY) {
                 for x in Int(tile.minX) + 4..<Int(tile.minX) + 30 {
                     let red = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
                     if red < 0.2 { dark += 1 } else if red > 0.8 { light += 1 }
                 }
             }
-            XCTAssertGreaterThan(dark, 25, "\(side): black digits are drawn on the band")
-            XCTAssertGreaterThan(light, dark, "\(side): the band behind the digits stays light")
+            XCTAssertGreaterThan(light, 5, "\(side): light digits are drawn")
+            XCTAssertGreaterThan(dark, light * 2, "\(side): on a dark tile, with no band behind them")
         }
     }
 
@@ -566,7 +554,7 @@ import ModelPlanWire
             switch member {
             case .tight:
                 XCTAssertTrue(texts.contains("! 5时额预计早用完约 1 小时"))
-                XCTAssertTrue(texts.contains("按当前速度估算 · 依据见下"))
+                XCTAssertTrue(texts.contains("5时额剩 9%，时间还剩 40%"))
                 XCTAssertTrue(texts.contains("2时后"))
             case .keptOld:
                 XCTAssertTrue(texts.contains { $0.hasPrefix("上次 ") }); XCTAssertTrue(texts.contains("63%"))

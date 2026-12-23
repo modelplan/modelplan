@@ -159,6 +159,19 @@ import XCTest
             XCTAssertEqual(world.deckDisplay, right, "\(entry)")
         }
     }
+    /// #2645: no card for the subscription an uncovered Deck already shows; a card for every other one, and for that one
+    /// while another window covers the Deck.
+    func testNoCardForTheSubscriptionTheDeckShows() {
+        let here = TEOpenSurfaces.Deck.here(covered: false)
+        XCTAssertNil(TESurfaceRule.decide(.pointAtCell("a"), open: Self.state(here, Self.a)))
+        XCTAssertEqual(TESurfaceRule.decide(.pointAtCell("b"), open: Self.state(here, Self.a))?.surface, .card)
+        XCTAssertEqual(TESurfaceRule.decide(.pointAtCell("a"), open: Self.state(.here(covered: true), Self.a))?.surface, .card)
+        let world = World(), router = coordinator(world)
+        XCTAssertTrue(router.opensCard("a"))
+        router.handle(.widgetTile("a"), display: left)
+        XCTAssertFalse(router.opensCard("a"))
+        XCTAssertTrue(router.opensCard("b"))
+    }
     private static let entries: [TEEntry] = [.pointAtCell("a"), .widgetTile("a"), .widgetTile("b"), .widgetTopKey, .markClick, .menuOpenDeck,
         .menuOpenGlance, .menuClose, .glanceToDeck, .glanceOpenMember("a"), .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
     /// Over every entry in every state: the Glance never comes up where the Deck stands, and a Deck on another display is

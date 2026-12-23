@@ -562,6 +562,14 @@ public enum EngineDeadlineFacts {
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
             presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
+            presentation.payAsYouGo = account.kind == .api
+            if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref,
+               let figures = todayFigures?(ref), figures.tokens > 0 {
+                presentation.paidToday = figures.cost
+            }
+            if account.valueState == .current, let refill = account.widgetRefill, let at = date(refill.at) {
+                presentation.widgetRefill = TEWidgetRefillFact(windowID: refill.windowId, at: at, fromEmpty: refill.fromEmpty ?? false)
+            }
             let memberPeaks=EngineDockPeaks.forMember(rowID:member.rowID,wire:wirePeaks)
             presentation.peaks=memberPeaks.windows
             // b8-owner-65: every announced official reset of this member with a scheduled time, news or not (one post can

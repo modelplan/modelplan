@@ -20,13 +20,21 @@ import AppKit
     let font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)?
     var hoveredID: String?
     var deckOpen: Bool
+    /// #2645: the Deck window itself is showing (`deckOpen` also lights the key for the Glance), and the one
+    /// subscription it shows.
+    var deckShowing = false
+    var deckSubscriptionID: String?
+    /// #2645: the cell under the pointer.
+    var pointedID: String?
+    /// #2088: today's spend of a pay-as-you-go account, and the plan word of one of two subscriptions of a provider.
+    var paidToday: [String: String] = [:]
+    var planWords: [String: String] = [:]
+    /// #2392: how lit each of the 12 bar cells is while a refill plays; a tile without an entry draws its reading.
+    var barFrames: [String: [Double]] = [:]
 
     private let light = DockInstrumentView.teWidgetLegendInk
     private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
     private let accent = NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1)
-    /// The prototype's band number is black and its percent sign is #3a3a38.
-    static let bandNumberInk = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
-    static let bandUnitInk = NSColor(srgbRed: 58 / 255, green: 58 / 255, blue: 56 / 255, alpha: 1)
     private var plate: NSColor { NSColor(white: dark ? 0.025 : 0.045, alpha: 1) }
 
     func draw(order: [String], readings: [String: DockInstrumentReading], activityTime: TimeInterval, aluminium: NSImage?) {
@@ -66,21 +74,27 @@ import AppKit
             let overflow = index == layout.tiles.count - 1 && layout.hidden > 0
             let reading = !overflow && order.indices.contains(index) ? readings[order[index]] : nil
             let runsOut = reading.map { state($0) == .ready && $0.widgetRunOutAt != nil } ?? false
-            // The tile stays black even when the quota will not last until the reset: only the number band inverts.
+            // The tile stays black even when the quota will not last until the reset: a "!" marks the number.
             if aluminium == nil {
                 plate.setFill()
+                NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
+            }
+            if let reading, reading.subscriptionID == pointedID {
+                NSColor(white: 1, alpha: 0.09).setFill()
                 NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
             }
             if overflow {
                 label("+\(layout.hidden)", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: light, weight: .bold)
             } else if let reading {
                 draw(reading, tile: tile, activityTime: activityTime, runsOut: runsOut)
-                if reading.subscriptionID == hoveredID {
+                if reading.subscriptionID == markedSubscriptionID {
                     accent.setFill()
                     CGRect(x: tile.minX, y: tile.minY + 8, width: 3, height: tile.height - 16).fill()
                 }
             } else {
-                label("—", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: muted, weight: .medium)
+                label("+", at: CGRect(x: tile.minX, y: tile.midY - 18, width: tile.width, height: 24), size: 19,
+                      ink: muted, weight: .medium)
+                if let word = TEWidgetCaption.text(.empty, period: nil, chinese: chinese) { bottomWord(word, in: tile) }
             }
         }
         // widget18's .grip is a transparent 16 × 3 strip with two 1 pt rules.
@@ -110,6 +124,70 @@ import AppKit
 
     func isUnreadable(_ row: DockInstrumentReading) -> Bool { state(row) == .failed }
 
+    var markedSubscriptionID: String? {
+        TEWidgetLayout.markedSubscriptionID(deckShowing: deckShowing, deckSubscriptionID: deckSubscriptionID, cardID: hoveredID)
+    }
+
+    /// The window word, or the state's word. The state words under the number are drawn by `bottomWord`.
+    func word(_ row: DockInstrumentReading) -> String? {
+        switch state(row) {
+        case .consent: return TEWidgetCaption.text(.consent, period: nil, chinese: chinese)
+        case .waiting: return TEWidgetCaption.text(.reading, period: nil, chinese: chinese)
+        case .failed: return TEWidgetCaption.text(.unreadable, period: nil, chinese: chinese)
+        case .stale: return TEWidgetCaption.text(.stale, period: nil, chinese: chinese)
+        case .retainedFailure: return nil
+        case .ready:
+            if isUsedUp(row) { return TEWidgetCaption.text(.usedUp, period: nil, chinese: chinese) }
+            if paidToday[row.subscriptionID] != nil { return TEWidgetCaption.text(.paidToday, period: nil, chinese: chinese) }
+            return TEWidgetCaption.text(.ready, period: row.selectedWindowPeriod, chinese: chinese)
+        }
+    }
+
+    private func isUsedUp(_ row: DockInstrumentReading) -> Bool {
+        state(row) == .ready && (row.widgetHardLimit?.isExhausted == true || DockRestoreText.isUsedUp(row))
+    }
+
+    /// The large tile's second line: when the shown window resets, in one unit.
+    func resetLine(_ row: DockInstrumentReading) -> String? {
+        guard state(row) == .ready, !isUsedUp(row), !row.atOverageLimit, paidToday[row.subscriptionID] == nil,
+              let reset = row.selectedResetAt else { return nil }
+        return DockRestoreText.text(until: reset, now: now, chinese: chinese)
+    }
+
+    /// The words beside the mark: one line, or two at M and L. Beside a plan word, S drops the window word.
+    func captionLines(_ row: DockInstrumentReading, side: CGFloat) -> [String] {
+        let state = state(row)
+        let underNumber = state == .consent || state == .waiting || state == .failed
+        var words = underNumber ? nil : word(row)
+        if words == nil, side > 48 {
+            // A kept reading names when it was read; another window keeps its own label.
+            if state == .retainedFailure {
+                words = retainedFailureReadAt[row.subscriptionID].map { TEWidgetTime.lastRead($0, now: now, chinese: chinese) }
+            } else if state == .ready {
+                words = otherWindowCaption(row)
+            }
+        }
+        let second = side > 56 ? resetLine(row) : nil
+        if let plan = planWords[row.subscriptionID] {
+            guard side > 48 else { return [plan] }
+            let rest = [words, second].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+            return rest.isEmpty ? [plan] : [plan, rest]
+        }
+        return [words, second].compactMap { $0 }.filter { !$0.isEmpty }
+    }
+
+    /// Every word of one tile: beside the mark, then under the number.
+    func tileWords(_ row: DockInstrumentReading, side: CGFloat) -> [String] {
+        let state = state(row)
+        let under = state == .consent || state == .waiting || state == .failed
+        return captionLines(row, side: side) + (under ? [word(row)].compactMap { $0 } : [])
+    }
+
+    /// The 12-cell bar's own rule for a remaining percentage.
+    static func barCells(_ remaining: Double?) -> Int? {
+        remaining.map { Int(round(max(0, min(1, $0 / 100)) * 12)) }
+    }
+
     func stateDescription(_ row: DockInstrumentReading) -> String? {
         switch state(row) {
         case .ready:
@@ -129,7 +207,7 @@ import AppKit
         case .failed: return TEWidgetTime.cannotRead(lastReadAt: nil, now: now, chinese: chinese)
         case .retainedFailure:
             return TEWidgetTime.cannotRead(lastReadAt: retainedFailureReadAt[row.subscriptionID], now: now, chinese: chinese)
-        case .stale: return chinese ? "旧读数" : "Stale reading"
+        case .stale: return chinese ? "旧读数" : "Old reading"
         }
     }
 
@@ -164,17 +242,13 @@ import AppKit
         let state = state(row)
         let blocked = state == .ready && row.widgetHardLimit?.isExhausted == true
         let overage = state == .ready && row.atOverageLimit && !blocked && !runsOut
-        let used = state == .ready && (blocked || DockRestoreText.isUsedUp(row))
+        let used = isUsedUp(row)
+        let paid = state == .ready && !used ? paidToday[row.subscriptionID] : nil
+        let underNumber = state == .consent || state == .waiting || state == .failed
         let recoveryAt = blocked ? row.widgetHardLimit?.restoresAt : row.selectedResetAt
         let ink = state == .ready ? light : muted
         let secondaryInk = muted
-        // Early run-out: the number and its percent sign sit on the light band; the window label turns light on black.
-        let captionInk = runsOut ? light : muted
-        let band = TEWidgetLayout.riskBand(side: side).offsetBy(dx: tile.minX, dy: tile.minY)
-        if runsOut {
-            light.setFill()
-            band.fill()
-        }
+        let captionInk = muted
         let markBox = CGRect(x: tile.minX + 4, y: tile.minY + 3, width: markSide, height: markSide)
         if let mark = marks[row.subscriptionID] {
             mark.draw(in: markBox, from: .zero, operation: .sourceOver,
@@ -203,24 +277,18 @@ import AppKit
         } else {
             restore = TEWidgetTime.duration(until: recoveryAt, now: now, chinese: false, compact: true)
         }
-        let value = row.readout == "--" ? "—" : accessibilityReadout(row)
+        let value = paid ?? (row.readout == "--" ? "—" : accessibilityReadout(row))
         let readout = readoutRect(in: tile)
         switch state {
         case .failed:
-            let badgeWidth = ceil(type * 0.8) + 4
-            let badgeX = floor(readout.midX - badgeWidth / 2)
-            let badge = CGRect(x: badgeX, y: readout.minY + 1, width: badgeWidth, height: type + 3)
-            light.setFill()
-            badge.fill()
-            label("?", at: CGRect(x: badgeX, y: readout.minY, width: badgeWidth, height: readout.height),
-                  size: type, ink: plate, weight: .semibold)
-            return
-        case .waiting, .consent:
             label("—", at: readout, size: type, ink: muted, weight: .semibold)
-        case .ready where runsOut:
-            if showsPercentages {
-                drawValue(value, at: readout, size: value == "100%" ? type - 4 : type,
-                          unitSize: side > 56 ? 12 : 11, ink: Self.bandNumberInk, unitInk: Self.bandUnitInk)
+            drawBadge("?", at: CGRect(x: readout.midX + type * 0.6, y: readout.minY + 4, width: 10, height: 13))
+        case .consent:
+            label("—", at: readout, size: type, ink: muted, weight: .semibold)
+        case .waiting:
+            muted.setFill()
+            for dot in -1...1 {
+                NSBezierPath(ovalIn: CGRect(x: readout.midX + CGFloat(dot) * 7 - 2, y: readout.midY - 2, width: 4, height: 4)).fill()
             }
         case .ready where overage:
             if showsPercentages {
@@ -229,15 +297,20 @@ import AppKit
                 drawValue("0%", at: compactReadout, size: numeralSize, unitSize: side > 56 ? 12 : 11, ink: ink)
             }
         case .ready, .stale, .retainedFailure:
+            var numberWidth: CGFloat = 0
             if showsPercentages {
                 let unitSize: CGFloat = side > 56 ? 12 : side > 48 ? 11 : 9
                 if let restore, let unit = restore.firstIndex(where: { !$0.isNumber }) {
-                    drawValue(String(restore[..<unit]), suffix: String(restore[unit...]),
-                              at: readout, size: type, unitSize: unitSize, ink: ink)
+                    numberWidth = drawValue(String(restore[..<unit]), suffix: String(restore[unit...]),
+                                            at: readout, size: type, unitSize: unitSize, ink: ink)
                 } else {
-                    drawValue(value, at: readout, size: value.count > 4 ? type - 5 : type,
-                              unitSize: max(unitSize, 11), ink: ink)
+                    numberWidth = drawValue(value, at: readout, size: value.count > 4 ? type - (side <= 48 ? 4 : 5) : type,
+                                            unitSize: max(unitSize, 11), ink: ink)
                 }
+            }
+            if runsOut {
+                drawBadge("!", at: TEWidgetLayout.warningBadge(side: side, numberWidth: numberWidth)
+                    .offsetBy(dx: tile.minX, dy: tile.minY))
             }
         }
         let barY = tile.maxY - (overage ? 4 : side > 56 ? 12 : 7)
@@ -248,39 +321,32 @@ import AppKit
                 label(reset, at: caption.offsetBy(dx: 0, dy: 9), size: 8, ink: muted, weight: .medium)
             }
         } else {
-            let words: String?
-            switch state {
-            case .consent: words = TEWidgetCaption.text(.consent, period: nil, chinese: chinese)
-            case .stale: words = TEWidgetCaption.text(.stale, period: nil, chinese: chinese)
-            case .ready: words = TEWidgetCaption.text(used ? .usedUp : .ready, period: row.selectedWindowPeriod, chinese: chinese)
-            case .waiting, .failed, .retainedFailure: words = nil
-            }
-            if let words {
-                let rect = Self.captionRect(in: tile)
+            let lines = captionLines(row, side: side)
+            var rect = Self.captionRect(in: tile)
+            for (index, words) in lines.prefix(2).enumerated() {
                 // On the small tile a working lamp sits in the caption's corner; the words stop before it.
                 let room = side <= 48 && showsActivity(row) ? lampRect(in: tile).minX - rect.minX + 0.5 : rect.width
-                label(words, at: rect, size: Self.captionSize, ink: captionInk, weight: .medium, alignment: .left,
-                      kern: Self.captionKern(words, font: typeface(Self.captionSize, .medium), width: room))
-            } else if side > 48 {
-                // A kept reading names when it was read; another window keeps its own label.
-                let caption: String
-                switch state {
-                case .retainedFailure:
-                    caption = retainedFailureReadAt[row.subscriptionID].map { TEWidgetTime.lastRead($0, now: now, chinese: chinese) } ?? ""
-                case .ready: caption = otherWindowCaption(row)
-                case .consent, .stale, .waiting, .failed: caption = ""
-                }
-                let x = markBox.maxX + 2
-                label(caption, at: CGRect(x: x, y: markBox.minY + 4, width: tile.maxX - x - 3, height: 12),
-                      size: 9, ink: captionInk, weight: .medium, alignment: .left)
+                if index == 1 { rect = CGRect(x: rect.minX, y: tile.minY + 13, width: rect.width, height: 11) }
+                fittedLabel(words, at: rect, sizes: index == 0 ? [Self.captionSize, 9, 8] : [9, 8], room: room,
+                            ink: captionInk, alignment: .left)
             }
         }
+        if underNumber {
+            // No reading, so no bar: the word takes the full width under the number.
+            if let words = word(row) { bottomWord(words, in: tile) }
+            return
+        }
+        // Pay as you go has no quota, so no bar either.
+        if paid != nil { return }
         let slots = 12, step = (side - 8) / 12
         let fraction = row.remainingPercent.map { max(0, min(1, $0 / 100)) } ?? 0
         let bar = CGRect(x: tile.minX + 4, y: barY, width: side - 8, height: 3)
         let track = NSColor(white: 0.16, alpha: 1)
+        let frames = barFrames[row.subscriptionID]
         for i in 0..<slots {
-            (CGFloat(i) < round(CGFloat(fraction) * 12) ? ink : track).setFill()
+            let playing: CGFloat? = frames.flatMap { $0.indices.contains(i) ? CGFloat($0[i]) : nil }
+            let lit: CGFloat = playing ?? (CGFloat(i) < round(CGFloat(fraction) * 12) ? 1 : 0)
+            (lit >= 1 ? ink : lit <= 0 ? track : track.blended(withFraction: lit, of: ink) ?? ink).setFill()
             CGRect(x: bar.minX + step * CGFloat(i), y: bar.minY, width: step - 1, height: bar.height).fill()
         }
         if !overage, side > 56, let other = [row.outer, row.inner].compactMap({ $0 }).first(where: { $0.windowID != row.selectedWindowID }),
@@ -305,6 +371,32 @@ import AppKit
             light.setFill()
             CGRect(x: x - 0.75, y: bar.minY - 1, width: 1.5, height: bar.height + 2).fill()
         }
+    }
+
+    /// Under the number, over the full width, where a tile has no bar.
+    static func bottomWordRect(in tile: CGRect) -> CGRect {
+        CGRect(x: tile.minX + 1, y: tile.maxY - 15, width: tile.width - 2, height: 14)
+    }
+
+    private func bottomWord(_ words: String, in tile: CGRect) {
+        fittedLabel(words, at: Self.bottomWordRect(in: tile), sizes: [Self.captionSize, 9], room: tile.width - 2,
+                    ink: muted, alignment: .center)
+    }
+
+    /// The largest of `sizes` at which the words fit, set tighter at the smallest one: a word is never cut.
+    private func fittedLabel(_ words: String, at rect: CGRect, sizes: [CGFloat], room: CGFloat, ink: NSColor,
+                             alignment: NSTextAlignment) {
+        let size = sizes.first {
+            Self.captionKern(words, font: typeface($0, .medium), width: room) > -1
+        } ?? sizes.last ?? Self.captionSize
+        label(words, at: rect, size: size, ink: ink, weight: .medium, alignment: alignment,
+              kern: Self.captionKern(words, font: typeface(size, .medium), width: room))
+    }
+
+    private func drawBadge(_ sign: String, at rect: CGRect) {
+        light.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2).fill()
+        label(sign, at: rect.offsetBy(dx: 0, dy: -1), size: rect.height - 3, ink: plate, weight: .bold)
     }
 
     func readoutRect(in tile: CGRect) -> CGRect {
@@ -334,27 +426,30 @@ import AppKit
     private func otherWindowCaption(_ row: DockInstrumentReading) -> String {
         let period = row.windowTag ?? row.selectedWindowLabel ?? ""
         guard !period.isEmpty else { return "" }
-        return chinese ? "\(period)余" : "\(period) left"
+        return period
     }
 
     private func typeface(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
         font?(size, weight) ?? .systemFont(ofSize: size, weight: weight)
     }
 
-    private func drawValue(_ value: String, at rect: CGRect, size: CGFloat, unitSize: CGFloat, ink: NSColor,
-                           unitInk: NSColor? = nil) {
+    /// Draws the number and its unit and returns their width.
+    @discardableResult
+    private func drawValue(_ value: String, at rect: CGRect, size: CGFloat, unitSize: CGFloat, ink: NSColor) -> CGFloat {
         guard value.hasSuffix("%") else {
             label(value, at: rect, size: size, ink: ink, weight: .bold, alignment: .left)
-            return
+            return (value as NSString).size(withAttributes: [.font: typeface(size, .bold)]).width
         }
-        drawValue(String(value.dropLast()), suffix: "%", at: rect, size: size, unitSize: unitSize, ink: ink, unitInk: unitInk)
+        return drawValue(String(value.dropLast()), suffix: "%", at: rect, size: size, unitSize: unitSize, ink: ink)
     }
 
-    private func drawValue(_ value: String, suffix: String, at rect: CGRect, size: CGFloat, unitSize: CGFloat, ink: NSColor,
-                           unitInk: NSColor? = nil) {
+    @discardableResult
+    private func drawValue(_ value: String, suffix: String, at rect: CGRect, size: CGFloat, unitSize: CGFloat,
+                           ink: NSColor) -> CGFloat {
         let text = NSMutableAttributedString(string: value, attributes: [.font: typeface(size, .bold), .foregroundColor: ink])
-        text.append(NSAttributedString(string: " " + suffix, attributes: [.font: typeface(unitSize, .medium), .foregroundColor: unitInk ?? muted]))
+        text.append(NSAttributedString(string: " " + suffix, attributes: [.font: typeface(unitSize, .medium), .foregroundColor: muted]))
         text.draw(in: rect)
+        return text.size().width
     }
 
     private func label(_ text: String, at rect: CGRect, size: CGFloat, ink: NSColor, weight: NSFont.Weight,

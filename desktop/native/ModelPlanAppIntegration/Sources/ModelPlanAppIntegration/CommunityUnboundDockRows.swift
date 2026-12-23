@@ -36,6 +36,11 @@ public struct DockContentRow: Sendable {
     var mayRunOverWindowIDs: Set<String> = []
     /// Windows the engine's current forecast says reach their reset (a safe pace and no run-out moment).
     var lastingWindowIDs: Set<String> = []
+    /// #2088: an API account pays as it goes; `paidToday` is today's spend at list price when the history has it.
+    var payAsYouGo = false
+    var paidToday: String?
+    /// #2392: the confirmed refill of the shown window, as the engine reports it.
+    var widgetRefill: TEWidgetRefillFact?
     /// D466: this subscription's published peak windows (empty when the producer sends none); `hasPeakRules` is whether it
     /// has peak rules at all, so "now off-peak" can be said.
     public var peaks: [DockPeakWindow] = []
@@ -165,7 +170,7 @@ public struct DockContentRow: Sendable {
         switch cardReadingState {
         case .ok: return ""
         case .loading: return english ? "Reading" : "读取中"
-        case .stale: return (english ? "Stale · " : "过期 · ") + age
+        case .stale: return age
         case .errorLastGood: return english ? "Read failed · showing " + age : "读取失败 · 保留 " + age + "的读数"
         case .error: return reason.isEmpty ? (english ? "Read failed · no reading" : "读取失败 · 无可用读数") : reason
         }
@@ -180,7 +185,7 @@ public struct DockContentRow: Sendable {
             if seconds.isFinite, seconds < Double(Int.max) {
                 if seconds <= 0 { expiryText = english ? "expired" : "已到期" }
                 else if usesTETime {
-                    expiryText = TEWidgetTime.duration(until: expiry, now: now, chinese: !english)
+                    expiryText = TEWidgetTime.duration(until: expiry, now: now, chinese: !english, compact: true)
                         .map { english ? "exp. " + $0 : $0 + "到期" } ?? ""
                 }
                 else {
@@ -197,12 +202,11 @@ public struct DockContentRow: Sendable {
         // Master spec §5.1 / C7 (D474): within 48 h the expiry clause is amber (the row tone colours only the clause, which
         // leads the detail); never a dot, never the ring.
         let soon = count != nil && ReserveExpiry.soon(resetCountExpiry, now: now)
-        var label = english ? "Reserve" : "储备"
+        let label = english ? "Reserve" : "储备"
         var value = Self.reserveText(resets: count?.value, credits: credits?.value, creditsClass: credits?.hint ?? "", creditsLabel: credits?.label ?? "", english: english)
-        // Issue #2088: banked resets alone read "reserve 1 · exp. 16d 23h" on the TE card.
+        // Issue #2088: banked resets alone read "Reserve 1 · exp. 16d" on the TE card.
         if usesTETime, credits == nil, let resets = count?.value {
             let number = String(resets.drop { $0 == "↺" })
-            label = english ? "reserve" : "储备"
             value = number.isEmpty ? "--" : english ? number : number + " 次"
         }
         let reserve = DockCardRow(id: "reserve", kind: .reserve, label: label, value: value,

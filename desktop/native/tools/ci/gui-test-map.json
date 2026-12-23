@@ -86,6 +86,7 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SurfaceRecoveryTests",
+          "TEWidgetCaptionTests",
           "WP15WidgetRingCardGUITests"
         ]
       }

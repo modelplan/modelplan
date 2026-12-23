@@ -114,62 +114,6 @@ import CryptoKit
         }
     }
 }
-@MainActor private final class TECardBand: NSView {
-    let availability: DockCardAvailability
-    let ink: NSColor, track: NSColor, accent: NSColor
-    override var isFlipped: Bool { true }
-    init(_ availability: DockCardAvailability, ink: NSColor, track: NSColor, accent: NSColor) {
-        self.availability = availability
-        self.ink = ink; self.track = track; self.accent = accent
-        super.init(frame: .zero)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.levelIndicator)
-        setAccessibilityValue(availability.usableThrough.map { NSNumber(value: $0 * 100) })
-        setAccessibilityMinValue(0)
-        setAccessibilityMaxValue(100)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let bar = bounds.insetBy(dx: 0.6, dy: 2)
-        func x(_ position: Double) -> CGFloat { bar.minX + bar.width * CGFloat(position) }
-        let end = x(availability.restoresAt ?? 1)
-        track.setFill()
-        bar.fill()
-        if let usableThrough = availability.usableThrough {
-            let available = x(usableThrough)
-            ink.setFill()
-            CGRect(x: bar.minX, y: bar.minY, width: available - bar.minX, height: bar.height).fill()
-            if end - available >= 1 {
-                context.saveGState()
-                context.setStrokeColor(ink.withAlphaComponent(0.6).cgColor)
-                context.setLineWidth(0.75)
-                context.setLineDash(phase: 0, lengths: [1.5, 1.5])
-                context.stroke(CGRect(x: available, y: bar.minY + 0.5, width: end - available, height: bar.height - 1))
-                context.restoreGState()
-            }
-        }
-        for peak in availability.peaks {
-            let left = x(peak.lowerBound), right = x(peak.upperBound)
-            context.saveGState()
-            context.clip(to: CGRect(x: left, y: bar.minY, width: right - left, height: bar.height))
-            context.setStrokeColor(NSColor(white: 0.42, alpha: 1).cgColor)
-            context.setLineWidth(0.75)
-            for line in stride(from: left - bar.height, through: right, by: 3) {
-                context.move(to: CGPoint(x: line, y: bar.maxY))
-                context.addLine(to: CGPoint(x: line + bar.height, y: bar.minY))
-            }
-            context.strokePath()
-            context.restoreGState()
-        }
-        if availability.restoresAt != nil {
-            ink.setFill()
-            CGRect(x: end - 0.5, y: bar.maxY + 0.5, width: 1, height: 1.5).fill()
-        }
-        accent.setFill()
-        CGRect(x: 0, y: 0, width: 1.2, height: bounds.height).fill()
-    }
-}
 /// D371 B4e (owner 11-21, compact variant 1 of 04-card-footer-compact-1138): the card's one cockpit entry. Below a 6 pt gap
 /// a 1 pt hairline, then a 22 pt row: the 16 pt menu-bar rocket, "在完整面板查看" in 12 pt muted ink and "›" at the right.
 /// The whole row is one button; on hover it lights up and its text turns to the full ink. The target's name is not drawn
@@ -769,7 +713,7 @@ import CryptoKit
             let body = field(rowID + ".value", row.value, x: valueX, y: valueY, width: width - valueX,
                              colour: style.ink, parent: group)
             let bodyWidth = max(singleLineWidth(row.value), ceil(body.intrinsicContentSize.width) + 4)
-            // Issue #2088: "reserve 1 · exp. 16d 23h" reads as one line, so the expiry follows a dot.
+            // Issue #2088: "Reserve 1 · exp. 16d" reads as one line, so the expiry follows a dot.
             let dotWidth = singleLineWidth("·")
             let inlineExpiry = row.kind == .reserve && !row.detail.isEmpty &&
                 bodyWidth + dotWidth + 4 + singleLineWidth(row.detail) <= body.frame.width
@@ -830,33 +774,22 @@ import CryptoKit
             addSubview(button)
             y += 26
         }
-        let availability = value.rows.first { $0.id == "te.availability" }
-        let primaryModel = value.rows.first { $0.id == "te.primaryModel" }
-        if availability != nil || primaryModel != nil {
+        if let primaryModel = value.rows.first(where: { $0.id == "te.primaryModel" }) {
             line(y + 3)
             y += 9
-            if let availability, let timeline = availability.availability {
-                let labelWidth: CGFloat = 30
-                _ = field(availability.id, availability.label, x: left, y: y, width: labelWidth, colour: style.muted)
-                let band = TECardBand(timeline, ink: style.ink, track: style.track, accent: accent)
-                let modelWidth = primaryModel.map { min(104, singleLineWidth($0.value)) } ?? 0
-                band.frame = CGRect(x: left + labelWidth, y: y + 2,
-                                    width: right - left - labelWidth - modelWidth - 10, height: 9)
-                band.setAccessibilityLabel(availability.label)
-                addSubview(band)
+            let title = field(primaryModel.id + ".label", primaryModel.label, x: left, y: y, width: right - left,
+                              colour: style.muted)
+            let width = min(right - left - ceil(title.intrinsicContentSize.width) - 8, singleLineWidth(primaryModel.value))
+            title.frame.size.width = right - left - width - 4
+            let model = field(primaryModel.id, primaryModel.value, x: right - width, y: y, width: width,
+                              colour: style.ink, align: .right)
+            let star = (primaryModel.value as NSString).range(of: "★")
+            if star.location != NSNotFound {
+                let text = NSMutableAttributedString(attributedString: model.attributedStringValue)
+                text.addAttribute(.foregroundColor, value: accent, range: star)
+                model.attributedStringValue = text
             }
-            if let primaryModel {
-                let width = min(104, singleLineWidth(primaryModel.value))
-                let model = field(primaryModel.id, primaryModel.value, x: right - width, y: y, width: width,
-                                  colour: style.ink, align: .right)
-                let star = (primaryModel.value as NSString).range(of: "★")
-                if star.location != NSNotFound {
-                    let text = NSMutableAttributedString(attributedString: model.attributedStringValue)
-                    text.addAttribute(.foregroundColor, value: accent, range: star)
-                    model.attributedStringValue = text
-                }
-                model.setAccessibilityLabel([primaryModel.label, primaryModel.value].filter { !$0.isEmpty }.joined(separator: " · "))
-            }
+            model.setAccessibilityLabel([primaryModel.label, primaryModel.value].filter { !$0.isEmpty }.joined(separator: " · "))
             y += 15
         }
         frame.size = CGSize(width: style.width, height: max(40, y + 17))

@@ -166,9 +166,9 @@ private actor D65Engine: EngineClient {
 
     /// The normal-entry TE card states exhaustion and the reset in both languages.
     func testD65CardSaysTheWindowIsUsedUpAndWhenItResets() async throws {
-        for (language, conclusion, recovery) in [
-            (SettingsLanguage.english, "Used up, back in 3h 18m", "this one is certain"),
-            (.chinese, "5时额已用完，3时18分后恢复", "这是确定的"),
+        for (language, conclusion, recovery, usedWord) in [
+            (SettingsLanguage.english, "Used up, back in 3h 18m", "this one is certain", "used"),
+            (.chinese, "5时额已用完，3时18分后恢复", "这是确定的", "用完"),
         ] {
             let (app, view) = try await launch(language: language)
             let ids = Dictionary(uniqueKeysWithValues: view.presentedReadingsForChecks.map { ($0.value.name, $0.key) })
@@ -179,7 +179,8 @@ private actor D65Engine: EngineClient {
             XCTAssertEqual(card.rows.filter { $0.value == conclusion }.count, 1)
             XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value, recovery)
             XCTAssertFalse(card.rows.contains { $0.kind == .alert })
-            XCTAssertEqual(card.rows.first { $0.id == "te.availability" }?.availability?.usableThrough, 0)
+            XCTAssertEqual(card.rows.first { $0.id == "quota:short" }?.value, usedWord, "the window's row says the word, not 0%")
+            XCTAssertFalse(card.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
             let other = try XCTUnwrap(dock.cardContent(for: try XCTUnwrap(ids["Codex one"]), at: base))
             XCTAssertFalse(other.rows.contains { $0.value == conclusion })
         }
