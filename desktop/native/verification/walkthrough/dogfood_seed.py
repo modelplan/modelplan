@@ -134,7 +134,19 @@ def rollout_path(home, session, start):
 
 
 def seed_session_start(session, now):
-    """A seed session's last activity is minutesAgo before now (never after now): its start is that minus its turns."""
+    """A seed session's last activity is minutesAgo before now (never after now): its start is that minus its turns.
+    A session with startedMinutesAgo is anchored by its first event instead.
+    A session with localDay (0 is the launch day) and localHour sits on that local calendar day instead, because the
+    engine groups history by local days; an hour of today that has not come yet becomes now."""
+    if "startedMinutesAgo" in session:
+        return now - datetime.timedelta(minutes=session["startedMinutesAgo"])
+    if "localDay" in session:
+        local = now.astimezone()
+        day = local.date() + datetime.timedelta(days=session["localDay"])
+        begin = datetime.datetime.combine(day, datetime.time(session["localHour"])).astimezone()
+        latest = now - datetime.timedelta(seconds=rollout_seconds(session))
+        midnight = datetime.datetime.combine(local.date(), datetime.time()).astimezone()
+        return min(begin, max(latest, midnight)).astimezone(datetime.timezone.utc)
     end = now - datetime.timedelta(minutes=session.get("minutesAgo", 2))
     return end - datetime.timedelta(seconds=rollout_seconds(session))
 

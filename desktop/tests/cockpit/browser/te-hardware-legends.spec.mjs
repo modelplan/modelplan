@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { acceptanceFixture } from '../acceptance-fixture.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
@@ -72,8 +73,14 @@ for (const name of Object.keys(FIXTURES)) for (const locale of ['en', 'zh-CN']) 
 test('each kind of key says its print in its own fields', async ({ page }) => {
   // The third plan has no artwork; the fourth is gone.
   const { frame } = await open(page, { native: true, locale: 'zh-CN', change: data => {
-    Object.assign(data.projection.rows[2], { id: 'acme', vendorKey: 'acme', name: { en: 'Acme', zh: 'Acme' } });
-    data.projection.rows.length = 3;
+    const [codex, , cursor] = data.projection.rows;
+    const zcode = acceptanceFixture('nine').data.projection.rows.find(row => row.id === 'zcode');
+    const acme = { ...cursor, id: 'acme', vendorKey: 'acme', name: { en: 'Acme', zh: 'Acme' } };
+    data.projection.rows = [codex, { ...zcode, order: 2 }, acme];
+    data.subscriptions = data.projection.rows.map(row => ({
+      subscriptionRef: row.accounts[0].subscriptionRef, accounts: [{ tool: row.id, account: row.accounts[0] }],
+    }));
+    data.details.recentSessions = data.details.recentSessions.filter(session => session.source === 'codex');
     return data;
   } });
   const { legends, recommendedTier } = await frame();
@@ -89,7 +96,7 @@ test('each kind of key says its print in its own fields', async ({ page }) => {
   expect(recommendedTier).toBe('H');
 });
 
-test('the English words are the prototype\'s', async ({ page }) => {
+test('the English words follow the prototype and the signed Where key ruling', async ({ page }) => {
   const { frame } = await open(page, { native: true });
   const { legends } = await frame();
   expect(Object.fromEntries(legends.filter(({ partId }) => !/^key-(sub-|model-\d)/.test(partId)).map(({ partId, text }) => [partId, text]))).toEqual({

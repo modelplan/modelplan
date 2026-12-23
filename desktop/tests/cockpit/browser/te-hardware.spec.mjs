@@ -9,6 +9,8 @@ import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
+test.use({ timezoneId: 'UTC' });
+
 const layout = JSON.parse(readFileSync(new URL('../../../shared/te/layout/deck.layout.json', import.meta.url)));
 const partIds = new Set(layout.surfaces.flatMap(surface => surface.parts.map(part => part.id)));
 const TIERS = ['L', 'M', 'H', 'XH', 'MAX'];
@@ -19,9 +21,18 @@ const PARTS = { 'key-close': ['te-close'], 'key-all': ['te-all'], 'key-sub-1': [
   'key-range-today': ['te-range-key', 0], 'key-range-7d': ['te-range-key', 1], 'key-range-30d': ['te-range-key', 2], knob: ['te-dial'] };
 
 const fixture = name => {
-  const { scene, mut } = FIXTURES[name].skin;
+  const { scene, mut } = FIXTURES[name === 'knob' ? 'normal' : name].skin;
   const made = scenes[scene]();
   const data = mut ? mut(made.data) : made.data;
+  if (name === 'knob') {
+    // Use the five-effort model at H in All and in both subscriptions used by the drag tests.
+    const [model] = data.details.publication.models;
+    data.details.recentSessions = ['codex', 'claude'].map((source, index) => ({
+      subscriptionRef: data.projection.rows.find(row => row.id === source).accounts[0].subscriptionRef,
+      sessionRef: '00000000000000a' + index, source, model: model.id, effort: 'high', projectLabel: null,
+      lastObservedAt: '2026-11-04T11:55:00Z', totalTokens: 1000,
+    }));
+  }
   return { data: data.details?.publication ? withEffortComparisons(data) : data, load: made.load ?? {} };
 };
 
@@ -77,7 +88,16 @@ async function open(page, { native, name = 'normal', load = {}, data: given, thr
       await page.mouse.move(x, y - 26 * steps, { steps: 4 }); await page.mouse.up();
     },
     tier: index => page.locator('[data-role=te-detent-key]').nth(index).click(),
-    holdStart: async () => { await web.press('knob'); await expect.poll(() => view(page)).toBe('H'); },
+    holdStart: async () => {
+      await web.press('knob');
+      // Headless WebKit can leave the document animation pending while the pointer stays down.
+      // Advance the real hold animation and let its finish event update the Deck.
+      await part('knob').evaluate(knob => {
+        const hold = knob.getAnimations().find(animation => animation.effect?.getComputedTiming().endTime === 260);
+        hold?.finish();
+      });
+      await expect.poll(() => view(page)).toBe('H');
+    },
     holdEnd: () => page.mouse.up(),
     exit: async () => page.mouse.click(...await centre('knob')),
   };
@@ -163,11 +183,11 @@ const SCRIPTS = {
     await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('release stays behind reminders');
     await t.key('Escape'); await at('reminders dismissed');
   }],
-  'drag two detents, hold to compare, release': ['normal', async (t, at) => {
+  'drag two detents, hold to compare, release': ['knob', async (t, at) => {
     await t.drag(1); await at('one detent'); await t.holdStart(); await at('held'); await t.holdEnd(); await at('back to the preview'); await t.exit(); await at('current');
     await t.drag(2); await at('two detents'); await t.tier(0); await at('label L'); await t.tier(2); await at('label of the current tier');
   }],
-  'page change while holding to compare': ['normal', async (t, at) => {
+  'page change while holding to compare': ['knob', async (t, at) => {
     await t.drag(1); await t.holdStart(); await t.key('2', ['meta']); await at('usage page while held'); await t.holdEnd(); await at('released');
   }],
   'every key, the range and the reminder list': ['warning', async (t, at) => {
@@ -176,7 +196,7 @@ const SCRIPTS = {
     }
     for (const index of [2, 0, 1]) { await t.range(index); await at('range ' + index); }
   }],
-  'keyboard': ['normal', async (t, at) => {
+  'keyboard': ['knob', async (t, at) => {
     for (const key of ['ArrowRight', 'Enter', 'ArrowLeft', 'Escape', 'l', 'Escape', '2', 'ArrowDown', 'ArrowUp', '0', 'q', 't']) { await t.key(key); await at(key); }
     await t.key('4', ['meta']); await at('command 4');
   }],
@@ -304,15 +324,20 @@ test('web body: during a page turn the old page stays under the wipe and is gone
 
 // The drag compared only the model, so another subscription that shows the same model let it carry on with the old ladder.
 test('web body: a knob drag ends when the subscription changes, though the model is the same', async ({ page }) => {
-  await open(page, { native: false });
+  await open(page, { native: false, name: 'knob' });
   const shown = () => page.evaluate(() => document.querySelector('[data-role=te-detent].current')?.textContent);
   const observed = () => page.evaluate(() => document.querySelector('[data-role=te-detent].observed')?.textContent);
   const box = await page.locator('[data-role=te-dial]').boundingBox();
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
   await page.mouse.move(x, y); await page.mouse.down();
   await page.mouse.move(x, y - 26, { steps: 3 });
-  expect(await shown()).not.toBe(await observed());
+  expect(await shown()).toBe('XH');
+  expect(await observed()).toBe('H');
+  const selectedModel = () => page.locator('[data-role=te-model-key][aria-pressed=true]').innerText();
+  const model = await selectedModel();
   await page.keyboard.press('2');
+  expect(await selectedModel()).toBe(model);
+  expect(await observed()).toBe('H');
   expect(await shown()).toBe(await observed());
   await page.mouse.move(x, y - 52, { steps: 3 });
   expect(await shown()).toBe(await observed());
@@ -383,7 +408,7 @@ test('a replayed sequence neither presses twice nor changes the state', async ({
 });
 
 test('a cancelled knob drag returns to the preview it started from and its leftovers do not count', async ({ page }) => {
-  const { input } = await open(page, { native: true });
+  const { input } = await open(page, { native: true, name: 'knob' });
   const drag = (pointerGen, phase, tier) => input({ kind: 'knobDrag', partId: 'knob', pointerGen, mode: 'rim', phase, ...(tier ? { tier } : {}) });
   await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' });
   for (const [gen, cancel] of [[1, () => drag(1, 'cancelled')], [2, () => input({ kind: 'cancel', partId: 'knob', pointerGen: 2, reason: 'windowResignedKey' })]]) {
@@ -408,7 +433,7 @@ test('a cancelled knob drag returns to the preview it started from and its lefto
 });
 
 test('a knob drag is over once its subject changed, also when the page is back on it before the next drag event', async ({ page }) => {
-  const { receive, input, keyEvent } = await open(page, { native: true });
+  const { receive, input, keyEvent } = await open(page, { native: true, name: 'knob' });
   const drag = (pointerGen, phase, tier) => input({ kind: 'knobDrag', partId: 'knob', pointerGen, mode: 'rim', phase, ...(tier ? { tier } : {}) });
   await input(keyEvent('2')); await input(keyEvent('0'));
   const other = await page.evaluate(() => window.sent.find(message => message.action === 'scopeSelect' && message.key !== 'all').key);
@@ -434,7 +459,7 @@ test('a knob drag is over once its subject changed, also when the page is back o
 });
 
 test('a tier reported while A/B is held is not a choice', async ({ page }) => {
-  const { input } = await open(page, { native: true });
+  const { input } = await open(page, { native: true, name: 'knob' });
   for (const event of [{ kind: 'knobStep', tier: 'XH' }, { kind: 'knobHold', phase: 'started' }, { kind: 'knobStep', tier: 'H' }, { kind: 'knobHold', phase: 'ended' }]) {
     expect(await input({ partId: 'knob', ...event })).toBe(true);
   }
@@ -499,8 +524,8 @@ test('frames name parts of the layout and give a reason for every locked one', a
 });
 
 test('with no known current effort the frame leaves the knob free, names no current tier and takes its steps', async ({ page }) => {
-  const { scene, mut } = FIXTURES.normal.skin, made = scenes[scene]();
-  const deck = await open(page, { native: true, data: withoutCurrentEfforts(mut ? mut(made.data) : made.data) });
+  const { data } = fixture('knob');
+  const deck = await open(page, { native: true, data: withoutCurrentEfforts(data) });
   const before = await lastFrame(page);
   expect(before.disabled.map(({ partId }) => partId)).not.toContain('knob');
   expect(before).not.toHaveProperty('currentTier');
@@ -512,7 +537,7 @@ test('with no known current effort the frame leaves the knob free, names no curr
 });
 
 test('without a recommendation the native frame still accepts published tiers for preview', async ({ page }) => {
-  const { data } = fixture('normal');
+  const { data } = fixture('knob');
   for (const model of [...data.details.publication.models, ...data.details.publishedModels ?? []]) {
     model.recommended = '';
     model.efforts = model.efforts.filter(level => ['low', 'high'].includes(level.effort));
@@ -665,7 +690,7 @@ test('D791: reminders own Deck input until dismissed', async ({ page }) => {
 });
 
 test('D26: hiding or losing Deck focus releases the comparison before another hardware input', async ({ page }) => {
-  const { do: hardware, receive } = await open(page, { native: true });
+  const { do: hardware, receive } = await open(page, { native: true, name: 'knob' });
   for (const visible of [false, true]) {
     await hardware.tier(3);
     expect((await lastFrame(page)).previewTier).toBe('XH');
@@ -680,7 +705,7 @@ test('D26: hiding or losing Deck focus releases the comparison before another ha
 });
 
 test('a tier the model does not publish is named and refused', async ({ page }) => {
-  const { data } = fixture('normal');
+  const { data } = fixture('knob');
   const model = data.details.publication.models[0];
   model.efforts = model.efforts.filter(level => !['xhigh', 'max'].includes(level.effort));
   const { input } = await open(page, { native: true, data: withEffortComparisons(data) });
@@ -953,7 +978,7 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
   test(`P2-53 tape drag transfers arrow focus from the knob (${finish}, ${locale})`, async ({ page }) => {
     test.slow();
     const theme = finish === 'silver' ? 'day' : 'night';
-    const load = { appearance: { ...appearance, theme, locale } };
+    const load = { appearance: { ...appearance, theme, locale }, shell: { ...shell, range: '7d' } };
     for (const native of [false, true]) {
       const { input, keyEvent } = await open(page, { native, load });
       if (native) await input({ kind: 'focusChanged', partId: 'knob' });
@@ -988,7 +1013,7 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
   test(`P2-53 tape wheel and trackpad follow the prototype axes (D755) (${finish}, ${locale})`, async ({ page }) => {
     test.slow();
     const theme = finish === 'silver' ? 'day' : 'night';
-    const load = { appearance: { ...appearance, theme, locale } };
+    const load = { appearance: { ...appearance, theme, locale }, shell: { ...shell, range: '7d' } };
     const { data } = fixture('normal');
     // Keep the tested offsets clear of reset markers so the settle timer cannot snap a notch.
     for (const row of data.projection.rows) {
@@ -1079,8 +1104,9 @@ test('D875: TE strip widens only after resting and pushing beyond the edge', asy
 
 test('D759: TE seven-day strip commits a free scrub to the closest hour', async ({ page }) => {
   for (const native of [false, true]) {
-    await open(page, { native });
+    await open(page, { native, load: { shell: { ...shell, range: '7d' } } });
     const tape = page.locator('[data-role=quota-tape]');
+    await expect(tape).toHaveAttribute('data-range', '7d');
     const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
     await page.mouse.move(x + width * (61.2 / 168), y + height / 2);
     await page.mouse.down();
@@ -1108,7 +1134,7 @@ test.describe('Today strip in UTC', () => {
 });
 
 test('D839: TE knob rim follows clockwise arcs on both sides', async ({ page }) => {
-  await open(page, { native: false });
+  await open(page, { native: false, name: 'knob' });
   const { x, y, width, height } = await page.locator('[data-role=te-dial]').boundingBox();
   const radius = width * 0.39;
   for (const start of [0, Math.PI]) {
