@@ -285,7 +285,7 @@ import ModelPlanWire
         /// A window that resets `hours` from now; without figures it is a window not read yet.
         func window(_ role: String, remaining: Int?, hours: Double?, observed: Date?, current: Bool) -> [String: Any] {
             let seconds = role == "session" ? 18_000 : role == "weekly" ? 604_800 : 2_592_000
-            let label: [String: String] = role == "session" ? ["en": "5 hours", "zh": "5 小时"]
+            let label: [String: String] = role == "session" ? ["en": "5 hours", "zh": "5小时"]
                 : role == "weekly" ? ["en": "Weekly", "zh": "每周"] : ["en": "Monthly", "zh": "每月"]
             var value = windowTemplate
             for key in ["modelScope", "displayUntil", "displayEnds", "nextChangeAt", "full"] { value.removeValue(forKey: key) }
