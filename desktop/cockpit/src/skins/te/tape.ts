@@ -3,40 +3,45 @@ import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, t
 import { teRangeNames } from '../../strings/te/common.js';
 import { escapeHTML, nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
+import { dayOffset } from '../../calendar-time.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
-import { planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const zcodeRowID = providerCatalogue.providers.find(provider =>
   provider.routeIds.some(route => route === 'zai.manual_key'))?.id;
 
-/** Local calendar days from `now`, so DST cannot move a cutoff. */
-function daysAhead(date: Date, now: number) {
-  const localDay = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-  return (localDay(date) - localDay(new Date(now))) / DAY;
-}
-
 /** Spec section 4, the preview plate: today the time alone, within six days its weekday, further out the date. */
 export function tapePlateTime(locale: 'en' | 'zh-CN', at: number, now: number, clock: string) {
-  const date = new Date(at), days = daysAhead(date, now);
+  const date = new Date(at), days = dayOffset(now, at);
   if (days === 0) return clock;
   return (days <= 6 ? date.toLocaleDateString(locale, { weekday: teTapeWeekdayWidth[locale] }) : teEventMonthDay[locale](date)) + ' ' + clock;
 }
 
 /** D759: round forecasts down. */
-export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, estimated = false) {
+export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, estimated = false, dateOnly = false) {
   if (estimated) at = Math.floor(at / (HOUR / 4)) * (HOUR / 4);
   const date = new Date(at);
   const clock = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const days = daysAhead(date, now);
-  if (days === 0) return { text: clock, dated: false };
+  const days = dayOffset(now, at);
+  if (days === 0 && !dateOnly) return { text: clock, dated: false };
   const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday: 'short' }) :
     teEventMonthDay[locale](date);
+  // #2702: a date-only announcement has a day and no clock (its midnight is only a place on the band).
+  if (dateOnly) return { text: day, dated: true };
   return { text: day + ' ' + clock, dated: true };
+}
+
+/** What an announced reset mark's note says, free of the display language, so a held note is worded when painted (CKP-10). */
+export interface TapeNote { label: WireText; source: 'tapeObserved' | 'tapeOfficial' | 'tapePublication'; url?: string }
+
+export function tapeNoteText(locale: 'en' | 'zh-CN', note: TapeNote, local: (name: WireText) => string): string {
+  const words = teTapeWords[locale];
+  return [local(note.label), words.tapeReset, words[note.source], note.url].filter(Boolean).join(' · ');
 }
 
 export const tapeSpan = (range: CockpitRange) => range === 'today' ? DAY : range === '7d' ? 7 * DAY : 30 * DAY;
@@ -183,13 +188,15 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   const announcements = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []);
   const selectedWindows = compactMark ? selected?.windows.slice(0, 3) :
     selected?.windows.filter(window => !month || (window.wire.durationSeconds ?? Infinity) >= DAY / 1000);
-  const lanes = (selected && selectedWindows ? selectedWindows.map(window => ({ row: selected, label: local(window.wire.label), windows: [window] })) :
-    rows.map(row => ({ row, label: local(row.row.name), windows: row.windows.filter(planWide) })));
-  if (month && selected && !selectedWindows?.length) lanes.push({ row: selected, label: local(selected.row.name), windows: [] });
-  const html = lanes.map(({ row, label, windows: laneWindows }, index) => {
+  const lanes = (selected && selectedWindows ? selectedWindows.map(window => ({ row: selected, name: window.wire.label, windows: [window] })) :
+    rows.map(row => ({ row, name: row.row.name, windows: row.windows.filter(planWide) })));
+  if (month && selected && !selectedWindows?.length) lanes.push({ row: selected, name: selected.row.name, windows: [] });
+  const html = lanes.map(({ row, name, windows: laneWindows }, index) => {
+    const label = local(name);
     const windows = laneWindows.filter(window => !window.stale);
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
-    const compactCurrent = !compactMark || readingCurrent(row);
+    // The Glance blanks or greys a lane by the limit of its own row: an old, failed or waiting one, not a reading merely past its freshness.
+    const compactCurrent = !compactMark || (!row.stale && !row.failed && !row.consent);
     const metered = compactCurrent && !row.failed && !row.consent && row.account?.kind === 'api' && row.display.payAsYouGo;
     const changes = month ? [] : [now, end, ...windows.flatMap(window => [window.reset, window.runOut ?? NaN])
       .filter(at => at > now && at < end)].sort((a, b) => a - b);
@@ -221,8 +228,11 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     }
     if (from < end) usablePeaks.push({ from, to: end });
     const rules = (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id);
+    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
-    const peaks = range === '30d' || !row.account || !readingCurrent(row) || !row.display.readingUsable || !row.windows.some(window => window.remaining !== null) ? '' :
+    // A peak is published, not read: the lane keeps it while it draws availability and on the grey band of an old reading.
+    const hatched = range !== '30d' && row.account && (retained || compactCurrent && row.display.readingUsable && row.windows.some(window => window.remaining !== null));
+    const peaks = !hatched ? '' :
       rules.flatMap(peak => {
         const start = Date.parse(peak.startsAt), finish = peak.endsAt ? Date.parse(peak.endsAt) : end;
         const hint = peak.status === 'tentative' ? teTapeLegend[locale].peakTentative : teTapeLegend[locale].peak;
@@ -233,7 +243,6 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const missingRules = row.row.id === zcodeRowID && row.account && !row.consent && !rules.length;
     // A lane with data carries no text: missing rules are said by its accessible name and tooltip.
     const spoken = escapeHTML(missingRules ? label + ' · ' + teTapeLegend[locale].peakMissing : label);
-    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     const notices = !row.account || row.consent || (!compactCurrent && !retained) || row.account.kind === 'api' ? [] :
       announcements.filter(event => event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
         (!compactMark || event.kind !== 'reset_credit') &&
@@ -253,19 +262,20 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const showNotices = !selected || (month ? monthlyWindow?.wire.role === 'weekly' : index === 0);
     const marks = showNotices ? notices.map(({ event, at }) => {
       const official = event.source.links?.find(link => link.type === 'official')?.url;
-      const source = event.confirmedAtBasis === 'observed' ? review('tapeObserved') : official ? review('tapeOfficial') : review('tapePublication');
-      const detail = label + ' · ' + eventStamp(at) + ' · ' + review('tapeReset') + ' · ' + source + (official ? ' · ' + official : '');
+      const source = event.confirmedAtBasis === 'observed' ? 'tapeObserved' : official ? 'tapeOfficial' : 'tapePublication';
+      const stamp = tapeEventTime(locale, at, now, false, event.schedule?.precision === 'date').text;
+      const detail = label + ' · ' + stamp + ' · ' + review('tapeReset') + ' · ' + review(source) + (official ? ' · ' + official : '');
       if (compactMark) return item(event.status === 'confirmed' ? 'glance-confirmed' : 'glance-announced', detail, at);
       const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z"/></svg>' : '';
-      const note = [label, review('tapeReset'), source, official].filter(Boolean).join(' · ');
-      return `<button type="button" class="te-tape-announced" data-confirmed="${event.status === 'confirmed'}" data-act="tape-note" data-tip="${escapeHTML(detail)}" data-note="${escapeHTML(note)}"
+      const note: TapeNote = { label: name, source, url: official };
+      return `<button type="button" class="te-tape-announced" data-confirmed="${event.status === 'confirmed'}" data-act="tape-note" data-tip="${escapeHTML(detail)}" data-note="${escapeHTML(JSON.stringify(note))}"
         aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}" data-tape-event="${at}">${diamond}</button>`;
     }).join('') : '';
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     const laneName = compactMark && !selected ? compactMark(row) : escapeHTML(label);
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}"` : ''}>${compactMark ? `<span title="${escapeHTML(label)}">${laneName}</span>` : nameHTML(label)}
-      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) + retainedResets + (compactMark ? marks : '') : monthBands + bands + peaks + gapBand + resets + marks}</div></div>`;
+      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) + peaks + retainedResets + (compactMark ? marks : '') : monthBands + bands + peaks + gapBand + resets + marks}</div></div>`;
   }).join('');
   if (!html) return '';
   return `<div class="te-time" data-role="quota-tape" data-range="${range}"${view.strip ? ' data-strip' : ''} data-lanes="${lanes.length}" ${compactMark ? 'data-read-only' : 'tabindex="0"'} role="group" aria-label="${review("tapeLabel")}">

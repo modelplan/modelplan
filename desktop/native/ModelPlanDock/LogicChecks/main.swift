@@ -915,7 +915,8 @@ do {
             gate.offer(subscriptionID: subscriptionID, fact: f, displayedWindowID: shown, previousCells: from, newCells: to,
                        visible: visible, reduceMotion: reduced, now: t0.addingTimeInterval(100))
         }
-        try expect(abs(TEWidgetRefillReplay.longest - 0.39) < 1e-9 && TEWidgetRefillReplay.litCells(fraction: 0.92) == 11, "390 ms bound and the cell count of 92 %")
+        try expect(abs(TEWidgetRefillReplay.longest - 0.39) < 1e-9 && TEWidgetRefillReplay.litCells(fraction: 0.92) == 12, "390 ms bound and the cell count of 92 %")
+        try expect(TEWidgetRefillReplay.litCells(fraction: 0) == 0 && TEWidgetRefillReplay.litCells(fraction: 0.01) == 1 && TEWidgetRefillReplay.litCells(fraction: 0.5) == 6, "any quota left lights a cell")
         try expect(TEWidgetRefillReplay.litCells(fraction: nil) == nil && TEWidgetRefillReplay.litCells(fraction: .nan) == nil, "no reading has no cells")
         try expect(offer(fact(1)) == nil, "the cue a first snapshot already carries never plays")
         try expect(offer(nil) == nil && offer(fact(1)) == nil, "the same cue seen again does not play")
@@ -933,7 +934,7 @@ do {
         }
         try expect(abs(replay.cellLit(1, elapsed: 0.03) - 0) < 1e-9 && abs(replay.cellLit(0, elapsed: 0.03) - 0.5) < 1e-9, "cells start 30 ms apart")
         let partial = offer(fact(3), from: 3, to: 11)
-        try expect(partial?.from == 3 && partial?.to == 11, "it fills to the real value (92 %), not to full")
+        try expect(partial?.from == 3 && partial?.to == 11, "it fills to the real value, not to full")
         try expect(partial?.frame(elapsed: 0).enumerated().allSatisfy { $0.offset < 3 ? $0.element == 1 : $0.element == 0 } == true, "only the new cells replay")
         try expect(abs((partial?.duration ?? 9) - (7 * 0.03 + 0.06)) < 1e-9, "fewer new cells play shorter")
         try expect(offer(fact(4), shown: "five-hour") == nil, "a reset of a window that is not shown does not play")
@@ -943,6 +944,9 @@ do {
         try expect(offer(fact(7), from: nil) == nil && offer(fact(8), to: nil) == nil, "no drawn bar or no new value: direct")
         try expect(offer(fact(9), from: 12, to: 12) == nil && offer(fact(10), from: 8, to: 5) == nil, "no new cell, nothing to play")
         try expect(offer(fact(11)) != nil, "a later cue plays again")
+        // The bar last drew 3 cells of five-hour; five-hour reset and the display moved to week.
+        let moved = offer(.init(windowID: window, at: t0.addingTimeInterval(11.5), fromEmpty: true), from: 3, to: 5)
+        try expect(moved?.from == 0 && moved?.to == 5 && abs((moved?.duration ?? 9) - 0.18) < 1e-9, "a moved display fills from empty in 180 ms")
         gate.forget(subscriptionID)
         try expect(offer(fact(12)) == nil && offer(fact(13)) != nil, "a subscription that returns starts from a first snapshot")
     }

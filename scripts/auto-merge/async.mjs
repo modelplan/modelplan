@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { setTimeout as delay } from "node:timers/promises";
 import { completeRollup, HEAD_ROLLUP, ONE, withdrawAutoMerge } from "./arm.mjs";
-import { decide, inScope, priority, STACK_SWITCH, TRIAL_EXCLUDED_PRS } from "./decide.mjs";
+import { actionsChecks, decide, inScope, priority, RUNS_UNREADABLE, STACK_SWITCH, TRIAL_EXCLUDED_PRS, unfinishedRun } from "./decide.mjs";
 import { trialDecision, trialEligibility } from "./trial.mjs";
 import { admission, GATE_CREATOR, queueEvidence } from "./shadow.mjs";
 import { all } from "./queue-removals.mjs";
@@ -125,6 +125,20 @@ async function reconcileRequests(gh, requests, acted, failures, out, submissions
   }
 }
 
+// #2705: why the head waits for a workflow run, or null. A failed or incomplete read waits. One listing of 100 runs per page,
+// at most RUN_LIMIT runs; none when no workflow reports a required check. A candidate that is otherwise ready costs one
+// listing when it is collected, and a submission two more: on the fresh read and right before the write.
+const RUN_LIMIT = 1000;
+async function awaitedRun(gh, head, required) {
+  if (!actionsChecks(required).length) return null;
+  try {
+    const { items, complete } = await gh.pages(`/actions/runs?head_sha=${head}&event=pull_request`, "workflow_runs", RUN_LIMIT);
+    return complete ? unfinishedRun(items, required, head) : RUNS_UNREADABLE;
+  } catch { return RUNS_UNREADABLE; }
+}
+const NO_PRESSURE = Object.freeze({ higherPriority: false, higherWaiting: false, fixFirst: false });
+
+// ctx.waits: awaitedRun's answer. It withdraws no earlier request and, as awaitsGate, leaves no evidence.
 function asyncDecision(pr, ctx) {
   const none = why => ({ action: "none", why });
   if (pr.state !== "OPEN") return none("PR is closed");
@@ -137,6 +151,7 @@ function asyncDecision(pr, ctx) {
   // GitHub owns queued entries, whose commits may be synthetic merge-group heads.
   if (pr.isInMergeQueue) return none("in the merge queue");
   const decision = admission(pr, ctx);
+  if (decision.action === "arm" && ctx.waits !== null) return { ...none(ctx.waits ?? RUNS_UNREADABLE), awaitsGate: true };
   if (decision.action === "arm" && pr.autoMergeRequest) return none("legacy auto-merge already active");
   return decision;
 }
@@ -300,7 +315,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   // The last read before a write: the exact snapshot that was judged, and the required checks on every page of it.
   // #2648: a hold that appears after this read is not seen, and nothing here can close that window: the merge endpoint
   // accepts only the head (sha) as a precondition. A person who adds a hold this late has to dequeue the PR.
+  // The workflow runs are read first: a run that has completed by then has its result in the checks read after it.
   async function confirm({ snapshot, proof }) {
+    const waits = await failures.withPr(snapshot.number, () => awaitedRun(gh, snapshot.headRefOid, required));
+    if (waits) return { pr: snapshot, why: waits };
     const pr = await failures.withPr(snapshot.number, () => readOne(snapshot.number));
     if (JSON.stringify(pr) !== JSON.stringify(snapshot)) return { pr, why: "GitHub snapshot changed" };
     if (await trialEligibility(gh, pr) === true) return { pr, why: "GitHub auto-merge trial (#2565)" };
@@ -323,8 +341,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     pr = await complete(pr);
     const { pr: current, failures } = scoped.force ? { pr, failures: [] } : await queueEvidence(gh, pr, repo);
     const statuses = await all(gh, `/commits/${pr.headRefOid}/statuses`);
-    const judged = { ...scoped, failures, statuses };
+    const judged = { ...scoped, failures, statuses, waits: null };
     const judge = more => asyncDecision({ ...current, autoMergeRequest: null }, { ...judged, ...more });
+    // Only a PR that nothing else holds back needs the read; priority pressure can end within this run.
+    if (judge(NO_PRESSURE).action === "arm") judged.waits = await awaitedRun(gh, pr.headRefOid, required);
     return { decision: asyncDecision(current, judged), ready: judge().action === "arm", judge, statuses, full: pr };
   }
 
@@ -647,7 +667,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   }
   // Whether a withdrawal decided under pressure still has a ready higher priority behind it; any other withdrawal stands.
   async function withdrawalStands(pr, unit, judge) {
-    if (!judge || judge({ higherPriority: false, higherWaiting: false, fixFirst: false }).action !== "arm") return true;
+    if (!judge || judge({ ...NO_PRESSURE, waits: null }).action !== "arm") return true;
     if (await pressedNow(unit, priority(pr))) return true;
     out(`#${pr.number}: withdrawal dropped (no higher priority is ready on a fresh read)`);
     return false;

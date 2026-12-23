@@ -27,6 +27,7 @@ type CredentialBroker struct {
 // after reserving the shared budget. It never issues a second remote reading.
 func (b *CredentialBroker) Paths(a consent.Admission) quota.Paths {
 	p := b.PathsFor(a)
+	p.ManualKeychain = b.ManualKey
 	if p.ReaderAccess == nil {
 		return p
 	}
@@ -83,6 +84,24 @@ func (b *CredentialBroker) Paths(a consent.Admission) quota.Paths {
 		}
 		return zcodeCredentialValue(result)
 	})
+}
+
+// ManualKey asks the app for a pasted key it keeps in the Keychain (P2-54), for one read. The
+// server admits it only under the key's own allowed scope; the reader checks that scope again
+// before the request and at the dispatch. The status is a credential outcome word.
+func (b *CredentialBroker) ManualKey(ctx context.Context, provider string) (string, string) {
+	if b.Request == nil || b.Offline || b.ReadOnly {
+		return "", "app_required"
+	}
+	result, err := b.Request(ctx, CredentialNeed{Provider: provider, Scope: manualKeyScopes[provider]})
+	defer func() { result.AccessToken = nil }()
+	if err != nil || !validCredential(result) {
+		return "", "unavailable"
+	}
+	if result.AccessToken == nil {
+		return "", string(result.Outcome)
+	}
+	return *result.AccessToken, string(result.Outcome)
 }
 
 // zcodeCredentialValue turns one app result into the Keychain value or a closed status.

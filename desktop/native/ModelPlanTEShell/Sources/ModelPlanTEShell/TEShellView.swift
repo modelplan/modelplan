@@ -14,7 +14,12 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   private var frameState = TEShellAnimator.Frame.rest
   private var ticker: Timer?
   private var tickerInterval = 0.0
-  private var occlusionObserver: NSObjectProtocol?
+  private(set) var redraw = TEShellRedraw()
+  private var retry: Timer?
+  /// Tests stand in for the window and the drawable.
+  var visibilityOverride: TEShellRedraw.Visibility?
+  var refusesDrawable = false
+  private(set) var retryCount = 0
   private let brandMarks: [String: NSImage]?
   private let brandMark = NSImageView(frame: .zero)
 
@@ -53,7 +58,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     self.scene = scene
     if finishChanged { loadBrandMark() }
     needsLayout = true
-    needsDisplay = true
+    requestDraw()
   }
 
   private var markRect: TELayout.Rect? {
@@ -85,10 +90,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     brandMark.frame = NSRect(x: left, y: bottom, width: CGFloat(mark.w) * scale, height: height)
   }
 
-  deinit {
-    ticker?.invalidate()
-    if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
-  }
+  deinit { ticker?.invalidate(); retry?.invalidate() }
 
   public func apply(pressed: [String: TEPressKind], lamps: [String: TEShellAnimator.LampColor],
                     knobAngle: Double?, leverPosition: Double?, focus: String?, reduceMotion: Bool) {
@@ -108,14 +110,29 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
-    occlusionObserver = window.map { window in
-      NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
-                                             object: window, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.sampleFrame() }
-      }
+    let center = NotificationCenter.default
+    center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+    if let window {
+      center.addObserver(self, selector: #selector(windowVisibilityChanged), name: NSWindow.didChangeOcclusionStateNotification, object: window)
     }
     sampleFrame()
+    drawIfOwed()
+  }
+
+  public override func viewDidHide() {
+    super.viewDidHide()
+    drawIfOwed()
+  }
+
+  public override func viewDidUnhide() {
+    super.viewDidUnhide()
+    drawIfOwed()
+  }
+
+  /// Occlusion starts or stops the breathing timer and draws what a hidden window missed.
+  @objc private func windowVisibilityChanged(_ note: Notification) {
+    sampleFrame()
+    drawIfOwed()
   }
 
   /// Tests of the breathing lamp state whether the view is seen (nil asks the window) and read the redraw timer.
@@ -125,7 +142,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   private func sampleFrame() {
     if let next = animator.nextFrame() {
       frameState = next
-      needsDisplay = true
+      requestDraw()
     }
     let transitioning = animator.isAnimating
     let breathing = animator.isBreathing && (seenForTests ?? (window?.occlusionState.contains(.visible) == true))
@@ -146,23 +163,71 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     RunLoop.main.add(timer, forMode: .common)
   }
 
-  public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { needsDisplay = true }
+  public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { requestDraw() }
+
+  private func requestDraw() {
+    redraw.stateChanged()
+    needsDisplay = true
+  }
+
+  private var visibility: TEShellRedraw.Visibility {
+    if let visibilityOverride { return visibilityOverride }
+    guard let window, window.isVisible, !window.isMiniaturized, !isHiddenOrHasHiddenAncestor,
+          drawableSize.width > 0, drawableSize.height > 0 else { return .offScreen }
+    return window.occlusionState.contains(.visible) ? .visible : .covered
+  }
+
+  /// The window's visibility may have changed. On screen again: draw what it missed meanwhile, once.
+  func drawIfOwed() {
+    guard visibility == .visible else { redraw.wentOutOfSight(); return }
+    guard redraw.cameOnScreen() else { return }
+    needsDisplay = true
+  }
+
+  /// One pending retry at most; nil leaves none. A window that went away meanwhile keeps the debt for `drawIfOwed`.
+  private func scheduleRetry(after delay: TimeInterval?) {
+    retry?.invalidate()
+    retry = nil
+    guard let delay else { return }
+    let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.retry = nil
+        guard self.redraw.isOwed, self.visibility != .offScreen else { return }
+        self.retryCount += 1
+        self.needsDisplay = true
+      }
+    }
+    retry = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
 
   /// Re-grab from the last presentation. A detached view has only its sampled frame.
   private var presentation: (time: Double, angle: Double)?
   public var displayedKnobAngle: Double? { presentation?.angle ?? frameState.knobAngle }
   public private(set) var drawCount = 0
   public func draw(in view: MTKView) {
-    guard let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
-          let cb = renderer.queue.makeCommandBuffer() else { return }
+    guard !refusesDrawable, let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
+          let cb = renderer.queue.makeCommandBuffer() else {
+      scheduleRetry(after: redraw.missed(visibility))
+      return
+    }
     let dpr = Double(drawableSize.width) / scene.canvasPoints.width
     do { try renderer.encode(scene, dpr: dpr, into: pass, commandBuffer: cb, frame: frameState, layout: surface) }
     catch { assertionFailure(String(describing: error)); return }
     drawCount += 1
+    scheduleRetry(after: nil)
+    let number = redraw.submitted()
     let angle = frameState.knobAngle ?? 0
     drawable.addPresentedHandler { [weak self] shown in
       let time = shown.presentedTime
-      guard time > 0 else { return }
+      guard time > 0 else {
+        Task { @MainActor [weak self] in
+          guard let self, let delay = self.redraw.dropped(number, self.visibility) else { return }
+          self.scheduleRetry(after: delay)
+        }
+        return
+      }
       Task { @MainActor [weak self] in
         guard let self, time > (self.presentation?.time ?? 0) else { return }
         self.presentation = (time, angle)
