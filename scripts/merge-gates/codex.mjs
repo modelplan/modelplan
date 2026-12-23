@@ -38,10 +38,24 @@ export const resolverRule = (loopMode) => (String(loopMode ?? "").trim().toLower
 // a reply IN THAT FINDING'S THREAD, authored by the App's bot user (REST user: login, numeric id and type, rules.mjs
 // isReviewerApp), whose first line names the finding's comment id. It does not depend on how GraphQL types resolvedBy (a bot
 // resolver may read as null there), and only the App's installation token can author it. The App also resolves the thread.
+// Its second line names the commit that was reviewed when the finding was cleared (#2695); see clearedAtHead.
 export const CLEARED_RE = /^CODEX-CLEARED: ([1-9][0-9]*)$/;
-export const clearedBody = (findingId, why) => `CODEX-CLEARED: ${findingId}\n\n${String(why ?? "").trim() || "Cleared by the WP4 review loop."}`;
-export const appCleared = (findingId, reviewComments = []) => reviewComments.some((r) => !!r && r.in_reply_to_id === findingId && isReviewerApp(r.user) &&
-  CLEARED_RE.exec(String(r.body ?? "").split("\n")[0].replace(/\r$/, "").trim())?.[1] === String(findingId));
+export const CLEARED_HEAD_RE = /^CODEX-CLEARED-HEAD: ([0-9a-f]{40})$/;
+export const clearedBody = (findingId, why, sha) => {
+  const line = sha === undefined ? "" : `\nCODEX-CLEARED-HEAD: ${sha}`;
+  if (line && !CLEARED_HEAD_RE.test(line.slice(1))) throw new Error("a clearance names a full commit");
+  return `CODEX-CLEARED: ${findingId}${line}\n\n${String(why ?? "").trim() || "Cleared by the WP4 review loop."}`;
+};
+const bodyLine = (r, i) => String(r.body ?? "").split("\n")[i]?.trim() ?? "";
+const clearances = (findingId, reviewComments = []) => reviewComments.filter((r) => !!r && r.in_reply_to_id === findingId && isReviewerApp(r.user) &&
+  CLEARED_RE.exec(bodyLine(r, 0))?.[1] === String(findingId));
+export const appCleared = (findingId, reviewComments = []) => clearances(findingId, reviewComments).length > 0;
+// #2695: was this finding cleared at this head? A record counts for the commit it names (an unreadable name counts for none). A record
+// that names none (written before #2695) counts only while the head is the commit the finding was raised on: it cannot predate that.
+const clearedAtHead = (finding, reviewComments, head) => clearances(finding.id, reviewComments).some((r) => {
+  const line = bodyLine(r, 1);
+  return line.startsWith("CODEX-CLEARED-HEAD") ? CLEARED_HEAD_RE.exec(line)?.[1] === head : finding.original_commit_id === head;
+});
 export const isCodexBot = (u) => !!u && u.login === CODEX_BOT.login && u.id === CODEX_BOT.id && u.type === CODEX_BOT.type;
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -99,13 +113,14 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   let open = findings;
   const unqualified = new Set();
   // macrevb-1540-1: findings the reviewer App cleared (its authenticated CODEX-CLEARED reply, or its pinned resolver). Codex's summary flag
-  // is edited by Codex alone and can stay "unresolved" for exactly those, so they account for it.
+  // is edited by Codex alone and can stay "unresolved" for exactly those, so they account for it, at the head they were cleared for (#2695).
+  // GitHub names no commit for a thread resolution, so the App's own counts only for a finding raised at this head.
   // #2575: so does a resolved P2/P3 raised at the reviewed head, whoever resolved it. An older head's finding cannot explain this head's
   // flag, and a resolved P0/P1 or unreadable severity never does. Nor does the P2/P3 while a P0/P1 (or unreadable-severity) finding of
   // the head lacks a qualified clearance, in either loop mode: the flag may be that finding's, and pending is its last safeguard.
   let accounted = 0;
   const isAdvisory = (c) => ["P2", "P3"].includes(findingSeverity(c.body));
-  const qualifiedlyCleared = (c) => appCleared(c.id, reviewComments) ||
+  const qualifiedlyCleared = (c) => clearedAtHead(c, reviewComments, head) ||
     (Array.isArray(threads) && threads.some((t) => t?.resolved === true && t.firstCommentId === c.id && isQualifiedResolver(t.resolvedBy)));
   const headBlockerUncleared = findings.some((c) => c.original_commit_id === head && !isAdvisory(c) && !qualifiedlyCleared(c));
   const resolvedAdvisory = (c) => !headBlockerUncleared && c.original_commit_id === head && isAdvisory(c);
@@ -127,12 +142,14 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
     // macrevb-1545-2: a thread that was read and is still open has no qualified resolver either, so an unreadable severity blocks there too.
     const openThread = new Set(threads.filter((t) => t && t.resolved !== true).map((t) => t.firstCommentId));
     open = findings.filter((c) => {
-      // The reviewer App's clearance reply in the finding's own thread clears it, whatever its severity or thread state.
-      if (appCleared(c.id, reviewComments)) { accounted++; return false; }
+      // The reviewer App's clearance reply in the finding's own thread clears it, whatever its severity or thread state. After a later push it
+      // keeps a P0/P1 from blocking but no longer explains the flag; an advisory then follows its own rule below.
+      if (clearedAtHead(c, reviewComments, head)) { accounted++; return false; }
+      if (appCleared(c.id, reviewComments) && !isAdvisory(c)) return false;
       if (!resolvedBy.has(c.id)) { if ((!threadsRead || openThread.has(c.id)) && findingSeverity(c.body) === null) unqualified.add(c.id); return true; }
       const sev = findingSeverity(c.body);
       if (sev === "P2" || sev === "P3") { if (resolvedAdvisory(c)) accounted++; return false; }
-      if (isQualifiedResolver(resolvedBy.get(c.id))) { if (bareLogin(resolvedBy.get(c.id).login) === bareLogin(REVIEWER_APP_BOT.login)) accounted++; return false; }
+      if (isQualifiedResolver(resolvedBy.get(c.id))) { if (bareLogin(resolvedBy.get(c.id).login) === bareLogin(REVIEWER_APP_BOT.login) && c.original_commit_id === head) accounted++; return false; }
       if (sev === null) unqualified.add(c.id); // unreadable severity + unqualified resolver: as blocking as a P1 (cannot be waved through)
       return true;
     });
