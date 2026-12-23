@@ -43,7 +43,10 @@ extension CommunityCockpitEntryTests {
         try Self.seedCodexSubscription(root)
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"])
         let saved = CommunityCockpitApplicationFactory.verificationPage
-        CommunityCockpitApplicationFactory.verificationPage = { $0.verificationNoWindowVisibility = .init(visible: true, occluded: false, key: true) }
+        CommunityCockpitApplicationFactory.verificationPage = {
+            $0.verificationNoWindowVisibility = .init(visible: true, occluded: false, key: true)
+            $0.verificationIgnoreDesktopOcclusion = true
+        }
         defer { CommunityCockpitApplicationFactory.verificationPage = saved }
         let entry = EngineRowsEntry.make(configuration: .init(executableURL: helper, applicationVersion: "synthetic-te-widget",
             allowedEnvironment: environment, offline: true, readOnly: true), settingsStore: settings,
@@ -57,21 +60,12 @@ extension CommunityCockpitEntryTests {
 
         var scopes: [TEDeckScope] = []
         let open = entry.teEntry.performers.openDeck
-        entry.teEntry.performers.openDeck = { origin, scope, point in
-            XCTAssertEqual(origin, .widget)
+        entry.teEntry.performers.openDeck = { scope, point, display in
+            XCTAssertNotNil(point, "a widget press opens where it was made")
             if let scope { scopes.append(scope) }
-            open(origin, scope, point)
+            open(scope, point, display)
         }
-        let reveal = entry.teEntry.performers.revealDeck
-        entry.teEntry.performers.revealDeck = { scope in
-            if let scope { scopes.append(scope) }
-            reveal(scope)
-        }
-        let flash = entry.teEntry.performers.flashDeck
-        entry.teEntry.performers.flashDeck = { scope in
-            if let scope { scopes.append(scope) }
-            flash(scope)
-        }
+        entry.teEntry.doubleClickMs = { 0 }
         let dock = entry.composition.dock
         func subscriptionID() -> String? { dock.dockView.interactionTargets(edge: .right).first?.id }
         func tile() -> NSAccessibilityElement? {
@@ -87,14 +81,15 @@ extension CommunityCockpitEntryTests {
             try await Task.sleep(for: .milliseconds(25))
         }
         let page = try XCTUnwrap(entry.currentCockpitPage?(), "The tile press opens the actual Deck")
-        let rendered = try XCTUnwrap(page.verificationWebView)
-        let deck = page.window?.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first
-        XCTAssertEqual(deck != nil, page.hasNativeDeck)
+        XCTAssertEqual(page.window?.contentView?.subviews.contains { $0 is NativeDeckMount }, page.hasNativeDeck)
         func checkScope(_ selector: String, lamp: String) async throws {
             let script = "document.querySelector('#cockpit.te-deck [data-role=\(selector)][aria-pressed=true]') !== null"
             let deadline = ContinuousClock.now + .seconds(10)
             while ContinuousClock.now < deadline {
-                let selected = (try? await rendered.evaluateJavaScript(script)) as? Bool == true
+                // A close may discard the page; the next open then shows a new one.
+                let page = entry.currentCockpitPage?()
+                let deck = page?.window?.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first
+                let selected = (try? await page?.verificationWebView?.evaluateJavaScript(script)) as? Bool == true
                 let nativeLamp = deck?.lastFrame?.lamps.contains { $0.partId == lamp && $0.state == .orange }
                 if selected, deck == nil || nativeLamp == true { return }
                 try await Task.sleep(for: .milliseconds(25))
@@ -103,10 +98,13 @@ extension CommunityCockpitEntryTests {
         }
         try await checkScope("te-subscription", lamp: "key-sub-1-lamp")
         XCTAssertEqual(scopes, [.subscription(id)])
+        // #2624: the mark on top closes the open Deck; pressed again it opens the Deck with all subscriptions.
+        XCTAssertTrue(NSApp.sendAction(NSSelectorFromString("ignitionPressed"), to: dock, from: nil))
+        XCTAssertFalse(page.isVisibleToUser, "the press closes the Deck")
+        XCTAssertEqual(scopes, [.subscription(id)])
         XCTAssertTrue(NSApp.sendAction(NSSelectorFromString("ignitionPressed"), to: dock, from: nil))
         try await checkScope("te-all", lamp: "key-all-lamp")
         XCTAssertEqual(scopes, [.subscription(id), .all])
-        XCTAssertTrue(entry.currentCockpitPage?() === page, "The top key selects All in the open Deck")
     }
 
     /// D695 through the real console: an entry that arrives while the Deck's close runs takes the close back in the same
@@ -164,31 +162,29 @@ extension CommunityCockpitEntryTests {
         page.discard(); await coordinator.shutdown()
     }
 
-    /// macrevb-1742-1 in the production Deck: a widget press's release reaches the Deck window's monitor first (an outside
-    /// close starts), then the widget's action runs. The same Deck stays open and shows the asked selection after the
-    /// close animation time, with Reduce Motion (the hosted runner) as with the animation. The pointer steps are the monitor's own entry points (`localPress`, `widgetPointer`), which
-    /// is what NSEvent's local monitor calls with the in-process events; the entry is the widget's `teWidgetEntry`.
-    @MainActor func testD695AWidgetClickThatStartsAnOutsideCloseKeepsTheSameDeckOpenOnTheAskedSelection() async throws {
-        try await withComposedCockpit { entry, page, _ in
+    /// #2624 in the production Deck: a press elsewhere (on the widget, or in another app) never closes it, so a widget
+    /// press acts on an open Deck: its mark closes it, and a press while that close runs takes it back. The pointer steps
+    /// are the monitor's own entry points (`localPress`, `widgetPointer`, `outsidePress`).
+    @MainActor func testAPressElsewhereLeavesTheDeckOpenAndTheWidgetMarkClosesIt() async throws {
+        try await withComposedCockpit(edition: .official) { entry, page, _ in
+            entry.teEntry.doubleClickMs = { 0 }
+            page.verificationIgnoreDesktopOcclusion = true
             let window = try XCTUnwrap(page.window)
             let screen = try XCTUnwrap(window.screen ?? NSScreen.main).visibleFrame
             let widget = CGRect(x: screen.minX + 40, y: screen.minY + 40, width: 160, height: 60)
             XCTAssertFalse(window.frame.intersects(widget), "fixture: the widget is outside the Deck")
             page.widgetFrame = { widget }
             let point = CGPoint(x: widget.midX, y: widget.midY)
-            let tile = entry.composition.dock.dockView.interactionTargets(edge: .right).first?.id
-            for target in [nil, tile] as [String?] {    // the top key, then a tile
-                let current = try XCTUnwrap(entry.currentCockpitPage?(), "a Deck is open")
-                current.localPress(in: nil, at: point, eventType: .leftMouseDown)
-                current.widgetPointer(.leftMouseUp, at: point)    // the monitor: a click on the widget is an outside press
-                XCTAssertTrue(current.isClosing, "fixture: the click started an outside close")
-                XCTAssertTrue(entry.teWidgetEntry(subscriptionID: target, at: point))   // then the tile's / top key's action
-                try await Task.sleep(for: .milliseconds(1500))    // longer than the close animation
-                try await waitUntil("the Deck is open after the close animation time") {
-                    current.window?.isVisible == true && !current.isClosing
-                }
-                XCTAssertTrue(entry.currentCockpitPage?() === current, "the same Deck, not a new one")
-            }
+            page.localPress(in: nil, at: point, eventType: .leftMouseDown)
+            page.widgetPointer(.leftMouseUp, at: point)
+            page.outsidePress(point, eventType: .leftMouseDown, external: true)
+            XCTAssertFalse(page.isClosing, "a press elsewhere leaves the Deck open")
+            XCTAssertTrue(entry.teWidgetEntry(subscriptionID: nil, at: point))
+            XCTAssertTrue(page.isClosing, "the widget's mark closes the open Deck")
+            XCTAssertTrue(entry.teWidgetEntry(subscriptionID: nil, at: point))
+            try await Task.sleep(for: .milliseconds(1500))    // longer than the close animation
+            try await waitUntil("the Deck is open after the close animation time") { window.isVisible && !page.isClosing }
+            XCTAssertTrue(entry.currentCockpitPage?() === page, "the same Deck, not a new one")
         }
     }
 
@@ -201,6 +197,8 @@ extension CommunityCockpitEntryTests {
             let button = try XCTUnwrap(entry.statusButtonForTesting)
             let statusWindow = try XCTUnwrap(button.window)
             page.keepClearedPageAfterClose = true
+            page.verificationIgnoreDesktopOcclusion = true
+            entry.teEntry.doubleClickMs = { 0 }
             @MainActor func startClear() {
                 page.updateAppearance(.init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: .teSilver))
                 page.requestClose()
@@ -212,7 +210,7 @@ extension CommunityCockpitEntryTests {
                 XCTAssertTrue(entry.handleStatusClick(try event(.leftMouseUp, statusWindow, at: point)))
             }
             @MainActor func openFromMenu(_ menu: NSMenu) throws {
-                let item = try XCTUnwrap(menu.items.first { $0.title == "Open Full Panel" || $0.title == "打开完整面板" })
+                let item = try XCTUnwrap(menu.items.first { $0.title == "Open Deck" || $0.title == "打开完整面板" })
                 XCTAssertTrue(item.isEnabled)
                 menu.performActionForItem(at: menu.index(of: item))
                 XCTAssertFalse(page.isClosing)

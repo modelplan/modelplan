@@ -1,0 +1,1 @@
+The Deck's aluminium is redrawn in silver and black: one even plate tone with fine grain, the same narrow lit edge on both finishes, an even dark slot and a rounded shoulder around every key, a flat knob ring with cut marks and an inset pointer, and a thin lip around the screen.
