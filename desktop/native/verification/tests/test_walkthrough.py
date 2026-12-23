@@ -74,6 +74,22 @@ class AcceptanceSeedTests(unittest.TestCase):
         self.assertEqual(last - first, datetime.timedelta(minutes=114))
         self.assertEqual(last, self.now - datetime.timedelta(minutes=5))
 
+    def test_where_rollouts_stay_on_the_launch_day_after_midnight(self):
+        seed = w.acceptance_seed.load_scenario(self.source, "where")
+        self.addCleanup(time.tzset)
+        with mock.patch.dict(os.environ):
+            for zone in ("UTC", "Asia/Shanghai", "America/Los_Angeles"):
+                os.environ["TZ"] = zone
+                time.tzset()
+                for clock in ("00:03", "00:30", "01:58", "12:00"):
+                    now = datetime.datetime.fromisoformat("2026-11-04T" + clock).astimezone(datetime.timezone.utc)
+                    for row in seed["sessions"]:
+                        start = d.seed_session_start(row, now)
+                        end = start + datetime.timedelta(seconds=d.rollout_seconds(row))
+                        self.assertEqual({start.astimezone().date(), end.astimezone().date()},
+                                         {now.astimezone().date()}, (zone, clock))
+                        self.assertLessEqual(end, now, (zone, clock))
+
     def test_packaged_profiles_derive_count_and_codex_history_from_shared_source(self):
         normal = w.acceptance_seed.load_scenario(self.source, "normal")
         self.assertEqual(len(normal["declared"]), 3)

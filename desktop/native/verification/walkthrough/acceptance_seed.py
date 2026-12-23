@@ -79,7 +79,7 @@ def load_scenario(seed, name):
     if case.get("where"):
         where = seed["where"]
         native["sessions"] = [{"model": "model-a", "cwd": "~/Workshop", "minutesAgo": where["lastObservedMinutesAgo"],
-                               "inputTokens": tokens} for tokens in where["sessionTokens"]]
+                               "inputTokens": tokens, "sameDay": True} for tokens in where["sessionTokens"]]
         native["sessions"][0]["startedMinutesAgo"] = where["firstObservedMinutesAgo"]
     else:
         native["sessions"] = [
