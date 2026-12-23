@@ -1388,6 +1388,41 @@ test("#2756: the last job changes no train verdict, also when it fails", () => {
   assert.equal(onlyPublisherJobFailed([...jobs(r, { native: product }), startJob(r, "failure")]), false);
 });
 
+test("#2795: a cancelled rerun of the last job alone keeps the evidence of the earlier attempts", async () => {
+  const product = { conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] };
+  const first = run(A, { conclusion: "failure" });
+  const second = { ...first, run_attempt: 2, conclusion: "cancelled" };
+  const judge = (over = {}, { mine = [startJob(second, "cancelled")], carried = [...jobs(first, over), startJob(first, "failure")] } = {}) =>
+    trainVerdict({ run: second, jobs: mine, carried: carried.map((j) => ({ ...j, run_id: first.id })), sha: A });
+  const v = judge();
+  assert.deepEqual([v.state, v.failed, v.reasons], ["pass", [], []]);
+  assert.ok(v.legs.length > 0 && v.legs.every((l) => l.attempt === 1 && l.conclusion === "success"));
+  assert.equal(classifyOutcome({ run: { ...second, created_at: "2026-12-23T00:00:00Z" }, verdict: v, jobs: [startJob(second, "cancelled")], notes: new Map() }).outcome, "success");
+  // No required leg may be absent, skipped, unfinished or anything but green, whichever leg it is.
+  const keys = [...POLICY.legs, ...hostedLegs()].map((l) => l.key);
+  for (const key of keys) for (const bad of [product, { conclusion: "cancelled" }, { conclusion: "timed_out" }, { conclusion: "skipped" },
+    { status: "in_progress", conclusion: null }, { head_sha: B }, { absent: true }])
+    assert.equal(judge({ [key]: bad }).state, "fail", key + " " + JSON.stringify(bad));
+  assert.deepEqual(judge({ native: product }).failed.map((f) => [f.key, f.cls]), [["native", "product"]], "a product failure stays one");
+  // Other failed train jobs still count, and without a green plan there is no train.
+  const other = { ...startJob(first, "failure"), name: "hosted-ci / go" };
+  assert.equal(judge({}, { carried: [...jobs(first), other] }).state, "fail");
+  assert.equal(judge({}, { carried: jobs(first).filter((j) => j.name !== "plan") }).state, "void");
+  assert.equal(judge({}, { carried: [] }).state, "void");
+  // Any other job in the cancelled attempt, or an empty list, is not a rerun of the last job alone.
+  const waiting = { ...startJob(second, "cancelled"), name: POLICY.legs[0].job, runner_name: null, steps: [] };
+  for (const mine of [[], [waiting], [startJob(second, "cancelled"), waiting], [startJob(second, "cancelled"), { ...waiting, name: "hosted-ci / go" }]])
+    assert.equal(judge({}, { mine }).state, "void", mine.map((j) => j.name).join(", "));
+  // The newest result of a leg counts, not an older pass.
+  const third = { ...second, run_attempt: 3 };
+  const rerun = { ...jobs(first).find((j) => j.name === POLICY.legs[0].job), ...product, run_attempt: 2 };
+  assert.equal(trainVerdict({ run: third, jobs: [startJob(third, "cancelled")], carried: [...jobs(first), rerun], sha: A }).state, "fail");
+  // Reserving that commit again finds the full proof.
+  const all = [...jobs(first), startJob(first, "failure"), startJob(second, "cancelled")].map((j) => ({ ...j, run_id: first.id }));
+  const gh = { pages: async (path) => ({ complete: true, items: path.includes("/jobs") ? all : [second] }), get: async () => [], post: async (path) => assert.fail(path) };
+  assert.equal((await reserveCandidate({ gh, sha: A })).why, "candidate already has full proof");
+});
+
 test("#2756: the last job changes no requeue, retry, reservation or fallback, also when it fails", async () => {
   const { fallbackPlan } = await import("../train/fallback.mjs");
   const f = requeueFixture();

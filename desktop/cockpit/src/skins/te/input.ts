@@ -13,7 +13,7 @@ import { after, focusElement } from './state.js';
 import { scrollWhere } from './where.js';
 import type { TE } from './state.js';
 import { keepTape, moveToEvent, pickRange, resetTape, stepTape } from './tape-input.js';
-import { tapeStep } from './tape.js';
+import { tapeStep, type TapeNote } from './tape.js';
 
 const knob = teParams.knobAddendum.values;
 type KnobPoint = { x: number; y: number };
@@ -413,16 +413,22 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   event.preventDefault();
 }
 
-export function lockedKeyReason(c: TE, button: HTMLButtonElement): string {
+export type LockReason = 'onePage' | 'emptySlot' | 'noTier' | 'emptyModelSlot' | 'noMoreModels';
+
+function lockedKeyCause(button: HTMLButtonElement): LockReason | '' {
   if (!button.disabled) return '';
-  const words = teHardwareWords[c.appearance.locale];
-  return button.dataset.role === 'te-next' ? words.onePage : button.dataset.role === 'te-subscription' ? words.emptySlot :
-    button.dataset.role === 'te-detent-key' ? words.noTier :
-    button.dataset.role === 'te-model-key' ? (button.dataset.act === 'model3' ? words.noMoreModels : words.emptyModelSlot) : '';
+  return button.dataset.role === 'te-next' ? 'onePage' : button.dataset.role === 'te-subscription' ? 'emptySlot' :
+    button.dataset.role === 'te-detent-key' ? 'noTier' :
+    button.dataset.role === 'te-model-key' ? (button.dataset.act === 'model3' ? 'noMoreModels' : 'emptyModelSlot') : '';
+}
+
+export function lockedKeyReason(c: TE, button: HTMLButtonElement): string {
+  const cause = lockedKeyCause(button);
+  return cause && teHardwareWords[c.appearance.locale][cause];
 }
 
 export function showLockedKeyHint(c: TE, button: HTMLButtonElement) {
-  const reason = lockedKeyReason(c, button);
+  const reason = lockedKeyCause(button);
   if (!reason || !c.active || c.glance || c.root.dataset.tourStep !== undefined) return;
   c.lockHintTimer?.cancel();
   c.lockHint = reason;
@@ -589,8 +595,8 @@ export function wireInput(c: TE) {
     if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
     if (button.dataset.act === 'tape-note') {
       moveToEvent(c, true, Number(button.dataset.tapeEvent));
-      c.noteTimer?.cancel(); c.note = button.dataset.note ?? '';
-      c.noteTimer = after(c, c.screen, 6000, () => { c.note = ''; c.refresh(); });
+      c.noteTimer?.cancel(); c.note = JSON.parse(button.dataset.note!) as TapeNote;
+      c.noteTimer = after(c, c.screen, 6000, () => { c.note = null; c.refresh(); });
       c.refresh();
     } else c.act(button.dataset.act, button);
   }, { signal: c.abort.signal });
