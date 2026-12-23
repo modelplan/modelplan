@@ -114,6 +114,22 @@ test("the strip and face scenarios name tests of their trusted harness, and ever
   same(face.outputs, of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]));
 });
 
+test("the Glance fallback plate scenario names a test of its trusted harness, and every picture that test writes", () => {
+  const p = plan("Design-captures: 2365-te-glance-fallback-plate", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const [s] = p.scenarios;
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture2365.swift";
+  assert.deepEqual(s.harnessFiles, [file]);
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const [type, method] = s.filter.split("/");
+  assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+  // The switch to the plate without the material exists only in #2780, so this scenario asks for it.
+  assert.deepEqual(s.swiftFlags, ["-DMODELPLAN_GLANCE_FALLBACK_KEYS"]);
+  assert.ok(harness.includes(`#if ${s.swiftFlags[0].slice(2)}\n`));
+  assert.deepEqual(s.outputs, ["silver", "black"].flatMap((finish) => ["1x", "keys-8x"].map((size) => `glance-fallback-plate-${finish}-${size}.png`)));
+});
+
 // Runs the workflow's capture step with stubbed tools for a non-2417 PR that lists both scenarios.
 import { spawnSync } from "node:child_process";
 import os from "node:os";

@@ -525,6 +525,23 @@
         "widget-face-8-black-large-zh-CN.png"
       ],
       "verifier": null
+    },
+    "2365-te-glance-fallback-plate": {
+      "filter": "DesignCapture2365/testHostedDesignCapture2365GlanceFallbackPlate",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2365.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_GLANCE_FALLBACK_KEYS"
+      ],
+      "npmBuild": false,
+      "outputs": [
+        "glance-fallback-plate-silver-1x.png",
+        "glance-fallback-plate-silver-keys-8x.png",
+        "glance-fallback-plate-black-1x.png",
+        "glance-fallback-plate-black-keys-8x.png"
+      ],
+      "verifier": null
     }
   }
 }
