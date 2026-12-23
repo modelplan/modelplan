@@ -1601,6 +1601,24 @@ test('D703: only verified recent activity lights a steady lamp in Reduce Motion'
   expect(await key.locator('.te-running-lamp').evaluate(node => getComputedStyle(node).animationName)).toBe('none');
 });
 
+test('#2608 line 3: the steady activity lamp choice stops the running lamp from breathing, and breathing brings it back', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { receive } = await open(page, 'day');
+  const data = readings();
+  const account = data.projection.rows[0].accounts[0];
+  account.activity = [{ subscriptionRef: account.subscriptionRef, sessionRef: '00000000000000a1',
+    bindingVerified: true, phase: 'model', recordAt: '2026-11-04T11:58:00Z', expiresAt: '2026-11-04T12:09:00Z' }];
+  expect(await receive('display', { data })).toBe(true);
+  const lamp = page.getByRole('button', { name: /1 · Codex/ }).locator('.te-running-lamp');
+  const animation = () => lamp.evaluate(node => getComputedStyle(node).animationName);
+  expect(await animation()).toBe('te-breathe');
+  expect(await receive('appearance', { ...appearance, teSteadyLamp: true })).toBe(true);
+  expect(await animation()).toBe('none');
+  expect(await lamp.evaluate(node => getComputedStyle(node).opacity)).toBe('1');
+  expect(await receive('appearance', { ...appearance, teSteadyLamp: false })).toBe(true);
+  expect(await animation()).toBe('te-breathe');
+});
+
 test('TE empty quota offers the real Subscriptions action', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();

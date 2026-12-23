@@ -261,10 +261,16 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       from = outage.to;
     }
     if (from < end) usablePeaks.push({ from, to: end });
-    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
+    // #2837: a failed read keeps the lane of the value its row still shows. With no such value the lane says so.
+    // Thirty days of a subscription with only shorter windows has one lane for all of them, so all of them count there.
+    const shown = month && selected && !selectedWindows?.length ? row.windows : laneWindows;
+    const lastValue = shown.some(window => window.remaining !== null) ||
+      (row.account?.kind === 'api' && typeof row.account.credits?.balance === 'number');
+    const unread = row.failed && !row.consent && !lastValue;
+    const retained = !row.consent && (row.failed ? lastValue : row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
     // A peak is published, not read: the lane keeps it while it draws availability and on the grey band of an old reading.
-    const hatched = range !== '30d' && row.account && (retained || compactCurrent && row.display.readingUsable && row.windows.some(window => window.remaining !== null));
+    const hatched = range !== '30d' && row.account && (retained && !row.failed || compactCurrent && row.display.readingUsable && row.windows.some(window => window.remaining !== null));
     const peaks = !hatched ? '' :
       rules.flatMap(peak => {
         const start = Date.parse(peak.startsAt), finish = peak.endsAt ? Date.parse(peak.endsAt) : end;
@@ -311,13 +317,17 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     }).join('') : '';
     // The Glance writes when the lane is back into the empty stretch before its reset, where it has the room.
     const outage = compactName && !row.stale && compactCurrent && usable ? monthOutages(windows, now, end).find(({ to }) => to < end) : undefined;
-    const backText = compactName && !usable && row.failed ? `<span class="te-tape-back" data-state>${escapeHTML(teCopy[locale].cannotRead)}</span>` :
-      !outage || (outage.to - outage.from) / span < .22 ? '' : `<span class="te-tape-back" data-tape-left="${x(outage.from)}" data-tape-right="${100 - parseFloat(x(outage.to))}%"${
+    const backText = !outage || (outage.to - outage.from) / span < .22 ? '' : `<span class="te-tape-back" data-tape-left="${x(outage.from)}" data-tape-right="${100 - parseFloat(x(outage.to))}%"${
         outage.from === now ? ' data-used' : ''}><b>${escapeHTML(tapeEventTime(locale, outage.to, now, false, false, teTapeWeekdayWidth[locale]).text)}</b></span>`;
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
+    const cannotRead = escapeHTML(teCopy[locale].cannotRead);
+    // The Deck's published marks stay on a failed lane, as they did before it was retained.
+    const track = unread ? `<span class="te-tape-unread" data-tip="${escapeHTML(label + ' · ')}${cannotRead}${escapeHTML(unknown)}">${cannotRead}</span>` :
+      retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (compactName || row.failed ? marks : '') :
+      monthBands + bands + peaks + gapBand + resets + marks + backText;
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${nameHTML(label)}
-      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (compactName ? marks : '') : monthBands + bands + peaks + gapBand + resets + marks + backText}</div></div>`;
+      <div class="te-tape-track">${track}</div></div>`;
   }).join('');
   if (!html) return '';
   // One line, on the Deck's strip only. The hatching is explained where one subscription is shown.

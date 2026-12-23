@@ -123,7 +123,7 @@ export const INVARIANTS = [
   ['consent-no-leak', 'no data of an unconsented subscription on any page'],
   ['consent-no-usable-span', 'an unconsented subscription never gets a usable span, forecast or recovery'],
   ['unreadable-no-usable-span', 'a failed read never yields a usable span'],
-  ['unreadable-no-forecast', 'a failed read never yields a forecast, recovery, peak or notice'],
+  ['unreadable-no-forecast', 'a failed read never yields a forecast, recovery, peak or notice; only the retained band of a last value keeps its reset and announced marks'],
   ['unknown-reset-no-recovery', 'an unknown reset never draws a recovery'],
   ['api-no-reset', 'a pay-as-you-go key has no reset to draw'],
   ['no-subscription-no-data', 'with no subscription nothing shows a reading, model or usage'],
@@ -143,6 +143,8 @@ export const INVARIANTS = [
 
 const USABLE = ['te-tape-available', 'te-tape-metered', 'te-tape-forecast'];
 const RECOVERY = ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-gap', 'te-tape-peak', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed', ...USABLE];
+// #2837: what a failed lane may keep beside the grey band of its last value. Without that band these are violations too.
+const RETAINED_MARKS = ['te-tape-retained-reset', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed'];
 const has = (classes, wanted) => classes.filter(c => wanted.includes(c));
 
 /**
@@ -159,7 +161,8 @@ export function judge(s, ctx) {
     if (who.consent.includes(name)) for (const c of has(lane.classes, RECOVERY)) add('consent-no-usable-span', name + ' draws ' + c);
     if (who.failed.includes(name)) {
       for (const c of has(lane.classes, USABLE)) add('unreadable-no-usable-span', name + ' draws ' + c);
-      for (const c of has(lane.classes, RECOVERY.filter(x => !USABLE.includes(x)))) add('unreadable-no-forecast', name + ' draws ' + c);
+      const kept = lane.classes.includes('te-tape-retained') ? RETAINED_MARKS : [];
+      for (const c of has(lane.classes, RECOVERY.filter(x => !USABLE.includes(x) && !kept.includes(x)))) add('unreadable-no-forecast', name + ' draws ' + c);
     }
     if (who.unknownReset.includes(name)) for (const c of has(lane.classes, ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-available', 'te-tape-forecast'])) add('unknown-reset-no-recovery', name + ' draws ' + c);
     if (who.api.includes(name)) for (const c of has(lane.classes, ['te-tape-reset', 'te-tape-retained-reset'])) add('api-no-reset', name + ' draws ' + c);

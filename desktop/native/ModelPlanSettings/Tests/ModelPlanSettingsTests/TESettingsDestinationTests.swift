@@ -13,7 +13,7 @@ final class TESettingsDestinationTests: XCTestCase {
         var t: [SettingKey: Destination] = [:]
         func put(_ pane: String, _ keys: [SettingKey]) { for key in keys { t[key] = .pane(pane) } }
         put("general", [.login, .loginSystemSettings, .language, .openShortcut, .dockShortcut, .automaticUpdates, .updateChannel, .resetHints])
-        put("appearance", [.teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest, .motion, .teRunLamp])
+        put("appearance", [.teAppearance, .teContrast, .teHaptics, .teSelfTest, .motion, .teRunLamp])
         put("dock", [.showDock, .size, .dockEdge, .autoHide, .reveal, .fullscreen, .dockDisplay, .activeDisplay, .order])
         put("notifications", [.notificationConsent, .notificationSystemSettings, .reset, .official, .forecast, .expiring, .stale])
         put("subscriptions", [.visible, .alias, .detectedReaders, .optionalReaders])
@@ -24,7 +24,8 @@ final class TESettingsDestinationTests: XCTestCase {
                       .privacyLink, .repositoryLink, .feedback, .exportDiagnosticsAbout, .licenses])
         for key in [SettingKey.theme, .transparency, .skin, .percentageMode, .showPercentages, .percentagePin, .redBelow, .yellowBelow,
                     .sliverAlert, .magnification, .captureHiding, .dockPosition, .opening, .countdown, .menuDisplay, .cockpitSize, .clearCLI,
-                    .source, .diagnostics] {
+                    .source, .diagnostics,
+                    .teKeySounds] { // #2608: hidden until a key sound sample ships
             t[key] = .retired
         }
         return t
@@ -78,6 +79,7 @@ final class TESettingsDestinationTests: XCTestCase {
             (.countdown, { $0.beatMilliseconds = 200 }, { $0.beatMilliseconds }),
             (.menuDisplay, { $0.menuDisplay = .tightest }, { $0.menuDisplay }),
             (.cockpitSize, { $0.cockpitSize = .percent85 }, { $0.cockpitSize }),
+            (.teKeySounds, { $0.te.keySounds = true }, { $0.te.keySounds }),
         ]
         for (key, change, read) in changes {
             var preferences = SettingsPreferences()

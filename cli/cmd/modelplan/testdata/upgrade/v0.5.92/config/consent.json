@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 2,
+  "storeEpoch": "c88014263150900abbe40b023b4b1415",
+  "scopes": {
+    "claude.local_history": {
+      "allowed": true,
+      "consentTextVersion": 2,
+      "at": "2026-12-23T12:14:02.284958714Z",
+      "readerId": "native:claude",
+      "backend": "native"
+    },
+    "codex.local_history": {
+      "allowed": false,
+      "consentTextVersion": 2,
+      "at": "2026-12-23T12:14:02.284964012Z"
+    }
+  },
+  "revokeWatermarks": {
+    "codex.local_history": 1
+  },
+  "generation": 1,
+  "privacy": "automatic",
+  "tools": {
+    "claude": {
+      "allowed": true,
+      "consentTextVersion": 2,
+      "at": "2026-12-23T12:14:02.284958714Z",
+      "readerId": "native:claude",
+      "backend": "native"
+    },
+    "codex": {
+      "allowed": false,
+      "consentTextVersion": 2,
+      "at": "0001-01-01T00:00:00Z"
+    }
+  },
+  "requests": {
+    "c88014263150900abbe40b023b4b1415/00000000-0000-4000-8000-000000000001": {
+      "requestHash": "39a9482ffe4fbfb23d355cb40fd6416c1146fb0a0cd989672641e0c6f9115140",
+      "result": {
+        "requestId": "00000000-0000-4000-8000-000000000001",
+        "storeEpoch": "c88014263150900abbe40b023b4b1415",
+        "committed": true,
+        "committedGeneration": 1,
+        "code": "ok"
+      }
+    }
+  }
+}

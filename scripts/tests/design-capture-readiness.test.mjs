@@ -469,3 +469,30 @@ test("the workflows: hosted Linux readiness with main's code, and design-capture
   assert.ok(done > names.indexOf("Capture the declared scenarios"), "the proof is stored only after the capture");
   assert.match(steps[done].with.name, /^design-capture-done-.*\.set \}\}-attempt-\$\{\{ github\.run_attempt \}\}$/);
 });
+
+test("a rerun uploads its pictures and marker, and readiness reads both as that attempt's", async (t) => {
+  const parsed = parseWorkflowYaml(fs.readFileSync(new URL(`../../${WORKFLOW}`, import.meta.url), "utf8"));
+  if (parsed.unavailable) return t.skip("no YAML parser");
+  const uploads = parsed.doc.jobs["design-captures"].steps
+    .filter((s) => s.uses?.startsWith("actions/upload-artifact@") && s.if !== "failure()");
+  const stored = new Map();
+  for (const attempt of [1, 2]) {
+    const values = {
+      "steps.head.outputs.pr": "7", "steps.head.outputs.sha": A, "steps.dedupe.outputs.set": "2487-te-deck",
+      "github.run_attempt": String(attempt),
+    };
+    for (const step of uploads) {
+      const name = step.with.name.replace(/\$\{\{ *(.*?) *\}\}/g, (_, key) => values[key] ?? assert.fail(`unknown expression ${key}`));
+      // upload-artifact@v4 refuses a name the run already holds unless it may overwrite it.
+      assert.ok(!stored.has(name) || String(step.with.overwrite) === "true", `attempt ${attempt} cannot upload ${name} again`);
+      stored.set(name, { name, size_in_bytes: 100, expired: false, attempt });
+    }
+    const rerun = run({ id: 1, pr: 7, sha: A, ids: ["2487-te-deck"] });
+    rerun.run_attempt = attempt;
+    rerun.artifacts = [...stored.values()];
+    const w = world({ prs: [visual()], runs: [rerun] });
+    assert.equal(await dedupe({ gh: w.gh, repo: REPO, pr: 7, sha: A, ids: ["2487-te-deck"], runId: 99 }), true,
+      `attempt ${attempt} is read as captured`);
+    assert.equal(stored.get(`design-captures-pr-7-${A}`)?.attempt, attempt, "the pictures are this attempt's");
+  }
+});
