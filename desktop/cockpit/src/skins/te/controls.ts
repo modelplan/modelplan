@@ -20,7 +20,7 @@ const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4
   'M2 7h4l5-5m-5 5l5 5m-2-10h3v3m-3 7h3V9', 'M2 11l3-5 3 3 4-7M2 11h.5m3-5h.5m3 3h.5m4-7h.5',
   'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', ''];
 // Prototype compact keys: an outlined window (14 pt, 1.2 stroke) with a filled part. 7: the Deck is open elsewhere, the title bar;
-// 8: 完整面板 / Full panel, a small window inside.
+// 8: 展开 / Expand, a small window inside.
 const windowMarks: Record<number, string> = {
   7: '<rect x="1" y="2" width="12" height="2.6" fill="currentColor"/>',
   8: '<rect x="2.8" y="3.8" width="5" height="4" fill="currentColor"/>',
@@ -228,9 +228,16 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       button.setAttribute('aria-label', index === 3 ? c.text('moreModels') : `${tePageNames[c.appearance.locale][3]} ${index + 1}`);
       button.title = waiting ? words.locked : words.noMoreModels;
     } else {
-      if (index !== 3 && entry) button.setAttribute('aria-label', entry.model.name +
-        (entry.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : ''));
-      else button.removeAttribute('aria-label');
+      if (index !== 3 && entry) {
+        // The name replaces the printed content for a screen reader, so it also says the effort and the ★ the key prints.
+        const { detail, recommended } = c.legends.get(button)!;
+        const words = teModelWords[c.appearance.locale];
+        button.setAttribute('aria-label', [
+          entry.model.name + (entry.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : ''),
+          words.knobHint.tiers[detents.findIndex(([mark]) => mark === detail)],
+          recommended ? words.recommendedDisplay : '',
+        ].filter(Boolean).join(' · '));
+      } else button.removeAttribute('aria-label');
       button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
     }
   });

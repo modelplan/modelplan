@@ -337,7 +337,7 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
     if (!usage.includes('title="' + modelName + '"') || !usage.includes('>' + shortModelName + '<')) finding('Usage model name');
     if (button.title !== modelName || legends.get(button)?.text?.replace(/\s+/g, ' ') !== shortModelName) finding('Model key name');
     assert.ok(usage.includes('aria-label="' + modelName + '"'));
-    assert.equal(attributes.get('aria-label'), modelName);
+    assert.equal(attributes.get('aria-label'), modelName + ' · High · Recommended');
     const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
     const where = whereHTML(data, rows, rows, selected, 'today', { locale: 'en', showProjectNames: true }, now, now, blank).top;
     assert.ok(where.includes('title="' + modelName + '" aria-label="' + modelName + '">' + shortModelName + '<'));
