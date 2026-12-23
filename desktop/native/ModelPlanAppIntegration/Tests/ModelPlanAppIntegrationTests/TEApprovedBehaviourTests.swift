@@ -105,7 +105,8 @@ import XCTest
         }
     }
 
-    func testWidgetCarrySnapsAtTwelveReleasesPastEighteenAndEscapeReturns() throws {
+    /// A widget parked on the right edge of a 1400 x 900 display, past the arrival guard, ready to be carried.
+    private func parkedWidget() throws -> (controller: DockEdgeController, start: CGRect) {
         let display = DockDisplayArea(id: "A", frame: CGRect(x: 0, y: 0, width: 1400, height: 900),
                                       visibleFrame: CGRect(x: 0, y: 70, width: 1400, height: 800))
         let layouts = DockEdgeGeometry.allowedEdges.map { edge in
@@ -122,14 +123,19 @@ import XCTest
                 return sample
             }, position: PulseDockPositioning.resolve)
         controller.carriesWidget = true
-        var commits: [DockEdgePreference] = []
-        controller.onCommittedPlacement = { commits.append($0) }
         controller.start()
-        defer { controller.stop() }
         clock += 1
         let start = try XCTUnwrap(controller.presentation?.paintedFrame)
         controller.dragRegions = .init(body: CGPath(rect: CGRect(origin: .zero, size: start.size), transform: nil),
                                        excludedControls: [])
+        return (controller, start)
+    }
+
+    func testWidgetCarrySnapsAtTwelveReleasesPastEighteenAndEscapeReturns() throws {
+        let (controller, start) = try parkedWidget()
+        defer { controller.stop() }
+        var commits: [DockEdgePreference] = []
+        controller.onCommittedPlacement = { commits.append($0) }
         XCTAssertTrue(controller.beginBackgroundMove(local: CGPoint(x: 40, y: 80),
                                                      global: CGPoint(x: start.midX, y: start.midY)))
         // The gap between the carried frame and the right edge.
@@ -145,5 +151,17 @@ import XCTest
         controller.cancelBackgroundMove()
         XCTAssertEqual(controller.presentation?.paintedFrame, start, "Escape returns to the start")
         XCTAssertTrue(commits.isEmpty)
+    }
+
+    /// At a corner the carried frame reaches two edges. Grabbed near its top, it hangs further past the bottom than
+    /// past the left edge, and the pointer (2 pt from the left, 14 pt from the bottom) still picks the left.
+    func testWidgetCarryIntoACornerTakesTheEdgeNearestThePointer() throws {
+        let (controller, start) = try parkedWidget()
+        defer { controller.stop() }
+        XCTAssertTrue(controller.beginBackgroundMove(local: CGPoint(x: 40, y: 10),
+                                                     global: CGPoint(x: start.midX, y: start.maxY - 10)))
+        controller.updateBackgroundMove(global: CGPoint(x: 2, y: 70 + 14))
+        XCTAssertEqual(controller.presentation?.placement?.edge, .left)
+        controller.cancelBackgroundMove()
     }
 }

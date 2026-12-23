@@ -118,7 +118,8 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     sampleFrame()
   }
 
-  /// Whether a redraw timer runs, for tests of the breathing lamp.
+  /// Tests of the breathing lamp state whether the view is seen (nil asks the window) and read the redraw timer.
+  var seenForTests: Bool?
   var isTickingForTests: Bool { ticker != nil }
 
   private func sampleFrame() {
@@ -127,7 +128,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       needsDisplay = true
     }
     let transitioning = animator.isAnimating
-    let breathing = animator.isBreathing && window?.occlusionState.contains(.visible) == true
+    let breathing = animator.isBreathing && (seenForTests ?? (window?.occlusionState.contains(.visible) == true))
     guard transitioning || breathing, window != nil else {
       ticker?.invalidate()
       ticker = nil

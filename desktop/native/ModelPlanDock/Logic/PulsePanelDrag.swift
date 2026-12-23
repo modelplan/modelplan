@@ -112,8 +112,9 @@ struct PulsePanelDrag {
         return (nearest, alwaysAttached || snaps)
     }
 
-    /// The held edge stays until its gap exceeds the break distance; otherwise the closest edge whose gap is
-    /// within the snap distance takes the widget. A frame past the edge has a negative gap and stays attached.
+    /// The held edge stays until its gap exceeds the break distance; otherwise an edge whose gap is within the
+    /// snap distance takes the widget. A frame past the edge has a negative gap and stays attached. At a corner
+    /// the frame reaches two edges and the pointer picks, as for the ring dock: the overshoot does not.
     private func widgetAttachment(pointer: CGPoint, display: DockDisplayArea, layouts: [DockEdgeLayout],
                                   floating: DockEdge) -> (edge: DockEdge, attached: Bool) {
         let visible = display.usableFrame
@@ -131,9 +132,10 @@ struct PulsePanelDrag {
         if heldDisplay == display.id, let heldEdge, let distance = gap(heldEdge), distance <= breakDistance {
             return (heldEdge, true)
         }
-        let closest = DockEdgeGeometry.allowedEdges.compactMap { edge in gap(edge).map { (edge: edge, gap: $0) } }
-            .min { $0.gap < $1.gap }
-        if let closest, closest.gap <= snapDistance { return (closest.edge, true) }
+        let reached = DockEdgeGeometry.allowedEdges.filter { edge in gap(edge).map { $0 <= snapDistance } == true }
+        if let edge = reached.min(by: {
+            Self.distance(from: $0, pointer: pointer, visible: visible) < Self.distance(from: $1, pointer: pointer, visible: visible)
+        }) { return (edge, true) }
         return (floating, false)
     }
 
