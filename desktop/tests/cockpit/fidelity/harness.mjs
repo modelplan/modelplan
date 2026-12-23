@@ -11,12 +11,20 @@ import { dirname, resolve } from 'node:path';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { scenes, mutators, NOW } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { REFERENCE_MATERIAL } from '../../../cockpit/tools/te-proto-diff-lib.mjs';
+import { assertApproved } from './reference.mjs';
 
 export const here = dirname(fileURLToPath(import.meta.url));
 export const cockpit = resolve(here, '../../../cockpit');
 export const SNAPSHOT = resolve(here, 'snapshot/d26-proto.html');
 export const PARTS = JSON.parse(readFileSync(resolve(cockpit, 'tools/te-proto-diff-parts.json'), 'utf8'));
 export const THEME = { silver: { proto: 's', impl: 'day' }, black: { proto: 'k', impl: 'night' } };
+/** The reference page shrinks itself to fit the window; below full size its boxes and its pointer maths use different units and a drag lands elsewhere. */
+export const PROTO_VIEWPORT = { width: 1680, height: 1000 };
+export const assertFullSize = async page => {
+  const zoom = await page.evaluate(() => document.querySelector('#fit').style.getPropertyValue('--z26'));
+  if (Number(zoom) !== 1) throw new Error('the reference page runs at zoom ' + zoom + ', not 1: enlarge the viewport');
+};
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 const freePort = () => new Promise((ok, no) => { const s = createServer(); s.once('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 
@@ -48,6 +56,7 @@ const ADVANCE_SRC = `async ms => {
 
 export async function start({ build = true } = {}) {
   if (!existsSync(SNAPSHOT)) throw Object.assign(new Error('no prototype snapshot at ' + SNAPSHOT + ' (run: npm run fidelity:snapshot --prefix desktop/cockpit)'), { code: 'NO_SNAPSHOT' });
+  assertApproved(SNAPSHOT); // a snapshot left from another reference is refused
   const official = resolve(cockpit, '.tmp/official');
   if (build) {
     const done = await new Promise(ok => spawn('node', ['build.mjs', '--official'], { cwd: cockpit, stdio: 'inherit' }).on('close', ok));
@@ -76,25 +85,27 @@ const clockPause = async page => {
 
 /** The prototype page, reset to one fixture. One page per run: its load is heavy but state resets are cheap, so callers may reuse it via reset(). */
 export async function protoSide(env, { theme = 'silver', lang = 'en' } = {}) {
-  const page = await env.browser.newPage({ deviceScaleFactor: 1, viewport: { width: 1000, height: 900 } });
+  // a viewport that is too small also cuts the floating Deck off, and the pointer never reaches it
+  const page = await env.browser.newPage({ deviceScaleFactor: 1, viewport: PROTO_VIEWPORT });
   await clockUp(page);
   await page.goto(pathToFileURL(SNAPSHOT).href);
   await page.waitForFunction(() => document.body.hasAttribute('data-marks'), null, { timeout: 20000 });
   await page.waitForTimeout(400);
   await page.evaluate(() => { document.querySelector('#fit').style.transform = 'none'; document.querySelector('#strip').style.position = 'static'; });
+  await assertFullSize(page);
   const side = {
     kind: 'proto', page, root: '#deck .d6', theme, lang,
     async reset(fixture) {
       await page.mouse.up().catch(() => {});
       await page.clock.resume();
-      await page.evaluate(([lang, t, scen]) => {
+      await page.evaluate(([lang, t, scen, mat]) => {
         try { D14.menu(false); } catch {}
         document.querySelector('#win24')?.remove();
         D14.fxReset(); D14.tapeRelease(1); D14.gap(null);
         D14.S.rm = false; D14.S.occluded = false; D14.S.hinted22 = false; document.documentElement.classList.remove('rm');
-        D14.set({ scen, lang, theme: t, wsize: 'M', hc: false, mat: 'd24', toprow: 'F', range: 'w' });
-        D14.material('d24'); D14.closeCard(true); D14.form('deck', { anchor: 'icon', noAnim: 1 }); D14.deckHome();
-      }, [lang, THEME[theme].proto, fixture.proto?.scen ?? 'normal']);
+        D14.set({ scen, lang, theme: t, wsize: 'M', hc: false, mat, toprow: 'F', range: 'w' });
+        D14.material(mat); D14.closeCard(true); D14.form('deck', { anchor: 'icon', noAnim: 1 }); D14.deckHome();
+      }, [lang, THEME[theme].proto, fixture.proto?.scen ?? 'normal', REFERENCE_MATERIAL]);
       await page.mouse.move(2, 2);
       await page.waitForTimeout(500);
       await clockPause(page);
@@ -148,10 +159,16 @@ export async function locate(side, id) {
     const root = await side.page.evaluate(find, { root: side.root, spec: { sel: ':scope' } });
     const r = root?.root ?? (await side.page.evaluate(find, { root: side.root, spec: {} })).root;
     const [x, y, w, h] = spec.region;
-    return { found: true, abs: { x: r.x + x, y: r.y + y, w, h }, root: r };
+    return inView(side, id, { found: true, abs: { x: r.x + x, y: r.y + y, w, h }, root: r });
   }
   const f = await side.page.evaluate(find, { root: side.root, spec });
   if (!f?.found) throw new Error(side.kind + ': part ' + id + ' not found');
+  return inView(side, id, f);
+}
+/** A part the pointer cannot reach would make every operation a silent no-op and report it as a difference in behaviour. */
+function inView(side, id, f) {
+  const view = side.page.viewportSize(), c = centre(f);
+  if (c.x < 0 || c.y < 0 || c.x >= view.width || c.y >= view.height) throw new Error(side.kind + ': part ' + id + ' is outside the viewport');
   return f;
 }
 const centre = f => ({ x: f.abs.x + f.abs.w / 2, y: f.abs.y + f.abs.h / 2 });

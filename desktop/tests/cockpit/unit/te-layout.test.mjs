@@ -42,8 +42,11 @@ test("both Deck range layouts match the frozen measurements for all mapped hardw
     for (const part of deck.parts.filter(({ kind, id }) =>
       kind === "key" || kind === "knob" || id === "wordmark" || id === "lcd-main")) {
       const id = part.id === "lcd-main" ? "screen" : part.id;
+      // the reference nudges the printed wordmark with a transform: the measured box includes it, the layout holds the box before it
+      const [, , , , dx = 0, dy = 0] = /^matrix\((.+)\)$/.exec(parts[id].style?.transform ?? "")?.[1].split(",").map(Number) ?? [];
+      const box = { ...parts[id].box, x: parts[id].box.x - dx, y: parts[id].box.y - dy };
       for (const axis of ["x", "y", "w", "h"]) {
-        assert.ok(Math.abs((part.bezel ?? part.rect)[axis] - parts[id].box[axis]) <= 0.5, `${finish} ${id} ${axis}`);
+        assert.ok(Math.abs((part.bezel ?? part.rect)[axis] - box[axis]) <= 0.5, `${finish} ${id} ${axis}`);
       }
     }
   }
