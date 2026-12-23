@@ -156,23 +156,28 @@ async function completedRuns(list, event, fromSecond, toSecond, token) {
   }
 }
 
-export async function readJobs(repo, token, { workflow, completedSince = null } = {}) {
+// queueWorkflow: a workflow whose merge_group runs also hold these jobs (ci.yml calls desktop.yml there, #2312).
+export async function readJobs(repo, token, { workflow, queueWorkflow, completedSince = null } = {}) {
   const base = `https://api.github.com/repos/${repo}/actions`;
   const runs = new Map();
   const list = workflow ? `${base}/workflows/${workflow}/runs` : `${base}/runs`;
+  const queueList = queueWorkflow && `${base}/workflows/${queueWorkflow}/runs`;
   // One read per status is not a snapshot (#2264). in_progress is read on both sides of the waiting states, so a run that
   // starts, or goes back to waiting, between two reads is still listed. The map keeps one entry per run.
   for (const status of ["in_progress", ...QUEUE_STATUSES, "in_progress"]) {
     const active = await readAll(`${list}?status=${status}`, "workflow_runs", token);
     for (const run of active) runs.set(run.id, run);
+    if (queueList) for (const run of await readAll(`${queueList}?status=${status}&event=merge_group`, "workflow_runs", token)) runs.set(run.id, run);
   }
   if (completedSince !== null) {
     // Runs may have queued before the outage window. Bound creation by the
     // Actions workflow lifetime, then check updated_at before loading jobs.
     const earliest = Math.floor(completedSince / 1000) - 35 * 86400;
     const latest = Math.ceil(Date.now() / 1000);
-    for (const event of ["merge_group", "workflow_dispatch", "schedule", "push"]) {
-      const completed = await completedRuns(list, event, earliest, latest, token);
+    const sources = ["merge_group", "workflow_dispatch", "schedule", "push"].map((event) => [list, event]);
+    if (queueList) sources.push([queueList, "merge_group"]);
+    for (const [source, event] of sources) {
+      const completed = await completedRuns(source, event, earliest, latest, token);
       for (const run of completed) {
         const updated = Date.parse(run.updated_at);
         if (!Number.isFinite(updated)) throw new Error("completed run has no update timestamp");
@@ -210,7 +215,7 @@ export async function main(env) {
     } else if (poolUnavailable(opts)) {
       result = decide(opts); // hosted whatever the occupancy: no Actions read
     } else {
-      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: label === NONGUI_LABEL ? undefined : label === COMPILE_LABEL ? "mac-compile.yml" : "desktop.yml" });
+      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, label === NONGUI_LABEL ? {} : label === COMPILE_LABEL ? { workflow: "mac-compile.yml" } : { workflow: "desktop.yml", queueWorkflow: "ci.yml" });
       const shortage = label !== NONGUI_LABEL ? null : await hostedShortage({ jobs, annotated: async (id) =>
         (await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations`, env.GITHUB_TOKEN)).map((a) => a?.message ?? "") });
       result = decide({ ...opts, jobs, shortage, now: Date.now() }); // the inventory can expire during the reads
@@ -245,7 +250,7 @@ export async function main(env) {
     if (needed && result.pool === "hosted" && env.EVENT_NAME === "merge_group" && opts.force !== ownerValue && !hostedGuiDisabled(manifest)) {
       try {
         const deferMinutes = Number(env.DEFER_MINUTES || 30);
-        const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: "desktop.yml", completedSince: opts.now - deferMinutes * 60000 });
+        const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: "desktop.yml", queueWorkflow: "ci.yml", completedSince: opts.now - deferMinutes * 60000 });
         const d = ownerDeferral({ label, deferMinutes, jobs, inventory: opts.inventory, ownRunId: opts.ownRunId, now: Date.now() });
         if (d.defer && await mainSupportsDeferral(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN)) { deferred = true; summary.push("**DEFERRED** native-owner-gui: " + d.reason + ". The nightly main GUI run runs the ownerGui classes; a nightly failure alerts with the deferred PRs."); }
         else summary.push("owner leg not deferred: " + (d.defer ? "main's gate cannot verify a deferral yet" : d.reason));

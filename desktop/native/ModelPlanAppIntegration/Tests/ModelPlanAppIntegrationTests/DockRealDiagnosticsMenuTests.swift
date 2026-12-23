@@ -112,7 +112,7 @@ import XCTest
         XCTAssertEqual(row()?.accounts.first?.windows.first?.remainingPercent, 75)
         let editor = app.settingsHost.application.editor
         let english = try items().map(\.title)
-        XCTAssertEqual(english, ["Time range", "Open Full Panel", "Bring Full Panel Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
+        XCTAssertEqual(english, ["Time range", "Open Deck", "Bring Deck Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         let chinese = try items().map(\.title)
         XCTAssertEqual(chinese, ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"])

@@ -206,8 +206,12 @@ func (c *pipeClient) response(t *testing.T, id int) map[string]json.RawMessage {
 }
 func (c *pipeClient) initialize(t *testing.T) {
 	t.Helper()
+	c.initializeWith(t, []string{"rows", "consent", "credentials", "diagnostics"})
+}
+func (c *pipeClient) initializeWith(t *testing.T, capabilities []string) {
+	t.Helper()
 	c.readMessages()
-	c.send(t, 1, "initialize", wire.InitializeParams{SessionID: "s-test", ProtocolVersion: wire.ProtocolVersion, AppVersion: "test", Capabilities: []string{"rows", "consent", "credentials", "diagnostics"}})
+	c.send(t, 1, "initialize", wire.InitializeParams{SessionID: "s-test", ProtocolVersion: wire.ProtocolVersion, AppVersion: "test", Capabilities: capabilities})
 	m := c.response(t, 1)
 	if m["error"] != nil {
 		t.Fatalf("initialize: %s", m["error"])

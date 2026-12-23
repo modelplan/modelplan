@@ -44,13 +44,12 @@ export const ALLOW = Object.freeze({
   "train.yml:hosted-u4-swift-wire": TRAIN_WHY,
   "u4b-engine-client.yml:nongui-pool": "#2130: selects the runner for standalone pushes; the queue still runs transport on hosted macOS",
   "u6-engine-store-core.yml:nongui-pool": "#2130: selects the runner for standalone pushes; the queue still runs sequences on hosted macOS",
-  "dependency-wake.yml:wake": "posts an unblock comment on dependent PRs after a merge; it is not a check and cannot turn main red",
 });
 
 // D523 (owner 2026-11-30, narrows D508): in a merge group the hosted claude-code-macos job runs only when the group touches its
 // mac-scope paths (the list that gates it on pull requests); after the merge the main train always runs it (#1477; the push run with the train off). Hosted macOS runners often never
 // start inside the queue window (D314), and a cancelled job turns the group red. Every other queue check keeps the push filters.
-export const D523 = Object.freeze({ "ci.yml:claude-code-macos": "group scoped to the mac-scope paths by queue-reuse's macscope step" });
+export const D523 = Object.freeze({ "ci.yml:claude-code-macos": "group scoped to the mac-scope paths by the mac-tail job" });
 
 // ---- A three-valued evaluator for the subset of the expression language our `if:` lines use ----
 // Returns true, false or null (unknown) for the given github.event_name.
@@ -166,6 +165,13 @@ export const queuePaths = (text) => /^\s+QUEUE_PATHS: (.+)$/m.exec(text)?.[1] ??
 const samples = (glob) => ["x", "x/y/z"].map((d) => glob.replace(/\*\*/g, d).replace(/\*/g, "x"));
 const sample = (glob) => samples(glob)[0];
 
+// #2312: ci.yml calls the other queue workflows on the group commit, so they need no merge_group trigger.
+const ciJobs = () => jobs(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"));
+export function calledInGroups(file, all = ciJobs()) {
+  const call = all.get(file.replace(/\.yml$/, ""));
+  return !!call && call.text.split("\n").includes(`    uses: ./.github/workflows/${file}`) && canRun(all, file.replace(/\.yml$/, ""), "merge_group") === true;
+}
+
 // Returns the problems of one workflow text, for the file name (used by the allow-list).
 export function parityProblems(file, text) {
   const t = triggers(text);
@@ -173,7 +179,7 @@ export function parityProblems(file, text) {
   const all = jobs(text), problems = [];
   const runsOnPush = [...all.keys()].filter((k) => canRun(all, k, "push") !== false && !ALLOW[`${file}:${k}`]);
   if (!runsOnPush.length) return [];
-  if (!t.events.includes("merge_group")) return [`${file}: runs on push to main (${runsOnPush.join(", ")}) but has no merge_group trigger`];
+  if (!t.events.includes("merge_group") && !calledInGroups(file)) return [`${file}: runs on push to main (${runsOnPush.join(", ")}) but has no merge_group trigger`];
   for (const k of runsOnPush) {
     if (canRun(all, k, "merge_group") === false) problems.push(`${file}:${k} runs on push to main but never in merge_group`);
     if (/!contains\(fromJSON\('\[[^\]]*"merge_group"[^\]]*\]'\), github\.event_name\)/.test(all.get(k).text)) problems.push(`${file}:${k} excludes merge_group by name`);
@@ -213,6 +219,19 @@ test("the allow-list names real jobs and gives a reason", () => {
     assert.ok(jobs(readFileSync(join(dir, file), "utf8")).has(job), `${key} is a job`);
     assert.ok(why.length > 20, `${key} has a reason`);
   }
+});
+
+test("#2312: every queue workflow but ci.yml joins a group only through ci.yml's call", () => {
+  for (const path of QUEUE_WORKFLOWS) {
+    const file = path.split("/").pop(), own = triggers(readFileSync(join(root, path), "utf8")).events.includes("merge_group");
+    assert.equal(own, file === "ci.yml", file);
+    assert.equal(calledInGroups(file), file !== "ci.yml", file);
+  }
+  // Negative control: a call that a group never starts is no queue path.
+  const all = ciJobs();
+  all.get("desktop").ifExpr = "${{ github.event_name == 'push' }}";
+  assert.equal(calledInGroups("desktop.yml", all), false);
+  assert.equal(calledInGroups("train.yml"), false);
 });
 
 test("the evaluator and the check catch a post-merge-only job (negative controls)", () => {

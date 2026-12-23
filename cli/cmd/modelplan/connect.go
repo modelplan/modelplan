@@ -111,10 +111,12 @@ func connectionsStatus(stdout, stderr io.Writer, p quota.Paths, c common, quiet 
 	type row struct {
 		quota.Selection
 		Reading *quota.SourceStatus `json:"reading,omitempty"`
+		// KeptByApp (P2-54): the app holds the pasted key; this command does not read it.
+		KeptByApp bool `json:"keptByApp,omitempty"`
 	}
 	rows := []row{}
 	for _, x := range ss {
-		w := row{Selection: x}
+		w := row{Selection: x, KeptByApp: x.Backend == quota.BackendNative && quota.ManualKeyNeedsApp(p, x.Provider)}
 		src := map[string]string{quota.BackendNative: "native:", quota.BackendCodexBar: "codexbar:"}[x.Backend]
 		if s, ok := status[src+x.Provider]; ok && src != "" {
 			w.Reading = &s
@@ -168,6 +170,9 @@ func connectionsStatus(stdout, stderr io.Writer, p quota.Paths, c common, quiet 
 		}
 		if w.Read != "" {
 			line += "\n  read: " + w.Read + "\n  hosts: " + strings.Join(w.Hosts, ", ") + "\n  " + w.SecretPolicy
+		}
+		if w.KeptByApp {
+			line += "\n  " + quota.ManualKeyNeedsAppText(w.Provider, c.lang)
 		}
 		fmt.Fprintln(stdout, line)
 	}

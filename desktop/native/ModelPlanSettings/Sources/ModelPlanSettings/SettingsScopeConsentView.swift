@@ -329,6 +329,7 @@ import ModelPlanWire
         header.setViews([heading], in: .leading); header.setViews([hint], in: .trailing)
         addArrangedSubview(header); header.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         let tools = controller.firstRunListTools
+        let missing = controller.firstRunNotFound
         let engine = controller.firstRunEngine
         // Owner 11-12: the real count while the reader works, never a made-up bar.
         if engine == .ready, !tools.isEmpty {
@@ -353,12 +354,11 @@ import ModelPlanWire
         } else if tools.isEmpty {
             label(FirstRunCopy.emptyTitle)
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.none")
-            label(FirstRunCopy.emptyBody, secondary: true)
+            label(FirstRunCopy.emptyBody(supportedCount: missing.count), secondary: true)
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.none.detail")
             line([synchronousButton(FirstRunCopy.lookAgain, id: "scope.firstRun.lookAgain") { [weak self] in self?.controller.lookAgainForTools() }])
         }
         for tool in tools { firstRunCard(tool) }
-        let missing = controller.firstRunNotFound
         if !missing.isEmpty, !tools.isEmpty || controller.firstRunPresenceDone {
             let names = missing.map { Self.toolName($0).value(language) }
             let summary = synchronousButton(FirstRunCopy.notFound(names: names), id: "scope.firstRun.notFound") { [weak self] in
@@ -603,7 +603,9 @@ import ModelPlanWire
                 // optional key entry right here; an entered key wins over a detected one (owner 2026-11-14).
                 // A saved key with reading off is not "no key found" (GLMREV Q2): say reading is off instead.
                 if !controller.isToolReading(id) {
-                    if keyEntry.entry.status.present {
+                    if keyEntry.entry.status.foundInKeychain {
+                        // The entry's own line says that a key was found and offers it.
+                    } else if keyEntry.entry.status.present {
                         line(Self.keySavedReadingOffLine(id), id: prefix + "nokey." + id, color: UIToken.hintNormal)
                     } else if !keyMissingShown {
                         line(Self.noKeyLine(provider), id: prefix + "nokey." + id, color: UIToken.hintNormal)
@@ -1026,12 +1028,12 @@ import ModelPlanWire
         return section
     }
     /// D90 / SET-9-41 in the rows layout (macrev2-804-1): a key-only tool's row carries its key entry once
-    /// "Add key" was pressed, or while a key is saved (so Test and Remove stay reachable). One row per provider.
+    /// "Add key" was pressed, or while a key is saved or was found in the Keychain (so its actions stay reachable). One row per provider.
     private func rowKeyEntry(_ row: SubscriptionRow) -> NSView? {
         guard row.section != .notInstalled, let provider = ReaderKeyProvider(rawValue: row.tool), !mountedKeyEntries.contains(provider),
               let section = readerKeySection() else { return nil }
         let entry = section.inlineEntry(for: provider)
-        guard keyEntryOpen.contains(row.tool) || entry.entry.status.present else { return nil }
+        guard keyEntryOpen.contains(row.tool) || entry.entry.status.hasKey else { return nil }
         mountedKeyEntries.insert(provider)
         return entry
     }

@@ -69,6 +69,10 @@ export function runFixture(c,paths,output) {
   actual.models=actual.models.map(id=>/^[A-Za-z0-9][A-Za-z0-9._:+/@\[\]-]{0,159}$/.test(id)?id:'unknown');
   return compare(c.expected,actual);
 }
+// A difference is a result of the job; an entry that could not be compared is a failure of the run.
+export function exitStatus(results) {
+  return results.some(result => result.status === cannotCompare) ? 1 : 0;
+}
 export function publishDiffs(findings, dryRun, log = console.log) {
   if (!findings.length) return;
     const body=issueBody(findings);
@@ -155,6 +159,8 @@ function main() {
     console.log(summary);
     if(process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary+'\n');
     publishDiffs(results.filter(result => result.status !== 'MATCH'), dryRun);
+    // Set only after publishing, so a lost entry turns the run red without losing the others.
+    process.exitCode = exitStatus(results);
   } finally {rmSync(workspace,{recursive:true,force:true});}
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) main();
