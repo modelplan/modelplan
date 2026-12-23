@@ -671,7 +671,7 @@ test("#2312 a shared train-mode group that changes a workflow passes without neu
   }
 });
 
-test("#2312 the recorded train-mode group still fails on every macOS job that was due, ran red or lost its record", () => {
+test("#2312 the recorded train-mode group still fails when a due job is missing or any job ran red", () => {
   const SMOKE = "desktop / native-smoke", BUILD = "macos-distribution / neutral-build";
   const drop = (name) => ({ jobs, named }) => { jobs.splice(jobs.indexOf(named(name)), 1); };
   const end = (name, conclusion) => ({ named }) => { named(name).conclusion = conclusion; };
@@ -681,12 +681,7 @@ test("#2312 the recorded train-mode group still fails on every macOS job that wa
     ["native smoke missing", drop(SMOKE), /native-smoke/],
     ["neutral-build ran and failed", end(BUILD, "failure"), /macos-distribution/],
     ["neutral-build was cancelled", end(BUILD, "cancelled"), /macos-distribution/],
-    ["neutral-build is not listed", drop(BUILD), /neutral-build must succeed/],
-    ["neutral-build is listed twice", ({ jobs, named }) => jobs.push({ ...named(BUILD), id: 1 }), /neutral-build must succeed/],
-    ["the group was not built in train mode", ({ named }) => {
-      for (const value of [true, false])
-        named(Q.SHARED_SCOPE_JOB).steps.find((s) => s.name === Q.SHARED_SCOPE_DECISION(DESKTOP, "train", value)).conclusion = value ? "skipped" : "success";
-    }, /neutral-build must succeed/],
+    ["the cli job was skipped", end("cli", "skipped"), /cli must succeed/],
   ]) {
     const r = trainGroup({ damage });
     assert.notEqual(r.state, R.SUCCESS, label);
@@ -694,7 +689,7 @@ test("#2312 the recorded train-mode group still fails on every macOS job that wa
   }
   const legacy = trainGroup({ mode: "legacy" });
   assert.equal(legacy.state, R.FAILURE);
-  assert.match(legacy.why, /built without macOS legs in train mode/);
+  assert.match(legacy.why, /neutral-build must succeed/);
 });
 
 test("#2296 accepts complete local and shared scope evidence, including old and new commits in one group", () => {

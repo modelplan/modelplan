@@ -417,10 +417,7 @@ export function queueRequiredEvidence(runs, shared = null, { hasMacCover = () =>
     if (!Array.isArray(run.jobs) || !run.jobs.length) { missing.push(`${family(run.path)} jobs not read`); continue; }
     if (!train && run.path === ".github/workflows/macos-distribution.yml" && shared?.get(`${run.path}:run`) === true && !hasMacCover(run.jobs)) {
       const builds = run.jobs.filter((j) => j.name === "neutral-build");
-      // #2312: a group built in train mode never starts this job; the main train builds it after the merge. Only a listed,
-      // skipped job under the recorded train decision counts: one that ran is judged, and the legacy gate fails a train-built group.
-      const deferred = shared.get(`${DESKTOP}:train`) === true && builds.length === 1 && builds[0].status === "completed" && builds[0].conclusion === "skipped";
-      if (!deferred && (builds.length !== 1 || !onMacRunner(builds[0]) || builds[0].status !== "completed" || builds[0].conclusion !== "success"))
+      if (builds.length !== 1 || !onMacRunner(builds[0]) || builds[0].status !== "completed" || builds[0].conclusion !== "success")
         unexpected.push("macos-distribution: neutral-build must succeed under shared run=true or have verified macOS cover");
     }
     const evidence = requiredEvidence(TRAIN_REQUIRED.filter((e) => e.workflow === run.path), run.jobs, shared, exactJobs);
