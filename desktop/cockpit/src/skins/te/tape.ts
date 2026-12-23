@@ -3,6 +3,7 @@ import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, t
 import { teCopy, teRangeNames } from '../../strings/te/common.js';
 import { escapeHTML, nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
+import { dayOffset } from '../../calendar-time.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
@@ -14,28 +15,24 @@ const DAY = 24 * HOUR;
 const zcodeRowID = providerCatalogue.providers.find(provider =>
   provider.routeIds.some(route => route === 'zai.manual_key'))?.id;
 
-/** Local calendar days from `now`, so DST cannot move a cutoff. */
-function daysAhead(date: Date, now: number) {
-  const localDay = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-  return (localDay(date) - localDay(new Date(now))) / DAY;
-}
-
 /** Spec section 4, the preview plate: today the time alone, within six days its weekday, further out the date. */
 export function tapePlateTime(locale: 'en' | 'zh-CN', at: number, now: number, clock: string) {
-  const date = new Date(at), days = daysAhead(date, now);
+  const date = new Date(at), days = dayOffset(now, at);
   if (days === 0) return clock;
   return (days <= 6 ? date.toLocaleDateString(locale, { weekday: teTapeWeekdayWidth[locale] }) : teEventMonthDay[locale](date)) + ' ' + clock;
 }
 
 /** D759: round forecasts down. */
-export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, estimated = false, weekday: 'short' | 'narrow' = 'short') {
+export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, estimated = false, dateOnly = false, weekday: 'short' | 'narrow' = 'short') {
   if (estimated) at = Math.floor(at / (HOUR / 4)) * (HOUR / 4);
   const date = new Date(at);
   const clock = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const days = daysAhead(date, now);
-  if (days === 0) return { text: clock, dated: false };
+  const days = dayOffset(now, at);
+  if (days === 0 && !dateOnly) return { text: clock, dated: false };
   const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday }) :
     teEventMonthDay[locale](date);
+  // #2702: a date-only announcement has a day and no clock (its midnight is only a place on the band).
+  if (dateOnly) return { text: day, dated: true };
   return { text: day + ' ' + clock, dated: true };
 }
 
@@ -269,7 +266,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const marks = showNotices ? notices.map(({ event, at }) => {
       const official = event.source.links?.find(link => link.type === 'official')?.url;
       const source = event.confirmedAtBasis === 'observed' ? 'tapeObserved' : official ? 'tapeOfficial' : 'tapePublication';
-      const detail = label + ' · ' + eventStamp(at) + ' · ' + review('tapeReset') + ' · ' + review(source) + (official ? ' · ' + official : '');
+      const stamp = tapeEventTime(locale, at, now, false, event.schedule?.precision === 'date').text;
+      const detail = label + ' · ' + stamp + ' · ' + review('tapeReset') + ' · ' + review(source) + (official ? ' · ' + official : '');
       if (compactName) return item(event.status === 'confirmed' ? 'glance-confirmed' : 'glance-announced', detail, at);
       const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z"/></svg>' : '';
       const note: TapeNote = { label: name, source, url: official };
@@ -280,7 +278,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const outage = compactName && !row.stale && compactCurrent && usable ? monthOutages(windows, now, end).find(({ to }) => to < end) : undefined;
     const backText = compactName && !usable && row.failed ? `<span class="te-tape-back" data-state>${escapeHTML(teCopy[locale].cannotRead)}</span>` :
       !outage || (outage.to - outage.from) / span < .22 ? '' : `<span class="te-tape-back" data-tape-left="${x(outage.from)}" data-tape-right="${100 - parseFloat(x(outage.to))}%"${
-        outage.from === now ? ' data-used' : ''}><b>${escapeHTML(tapeEventTime(locale, outage.to, now, false, teTapeWeekdayWidth[locale]).text)}</b></span>`;
+        outage.from === now ? ' data-used' : ''}><b>${escapeHTML(tapeEventTime(locale, outage.to, now, false, false, teTapeWeekdayWidth[locale]).text)}</b></span>`;
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}"` : ''}>${nameHTML(label)}

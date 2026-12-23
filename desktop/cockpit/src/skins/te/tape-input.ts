@@ -161,7 +161,7 @@ export function followMonth(c: TE) {
 function speak(c: TE) {
   const voice = c.get('te-tape-voice');
   if (!c.tapeOffset) { voice.textContent = ''; return; }
-  const at = new Date((c.model?.now ?? Date.now()) + c.tapeOffset), { locale } = c.appearance;
+  const at = new Date((c.model?.now ?? Date.now()) + quotedOffset(c)), { locale } = c.appearance;
   voice.textContent = teTapeSpoken(locale, teRangeNames[locale][c.range], at.toLocaleString(locale,
     { weekday: 'long', hour: '2-digit', minute: '2-digit', hour12: false }));
 }
@@ -336,9 +336,23 @@ const roundOffset = (offset: number, range: CockpitRange) => {
   return Math.round(offset / unit) * unit;
 };
 
+/** A row countdown starts at the time the preview shows for a forecast, so that the two add up; the readings stay on its instant. */
+export function countdownOffset(c: TE, now: number) {
+  const quoted = c.tapeOffset ? quotedOffset(c) : 0;
+  return quoted === c.tapeOffset ? readingOffset(c, now) : quoted;
+}
+
 export function plateOffset(c: TE) {
   const held = c.tapeDrag;
-  return held && held.snapped === undefined && !held.end && !c.tapeZoom ? roundOffset(c.tapeOffset, c.range) : c.tapeOffset;
+  return held && held.snapped === undefined && !held.end && !c.tapeZoom ? roundOffset(c.tapeOffset, c.range) : quotedOffset(c);
+}
+
+/** D759: the preview stays on the forecast's own instant, but reads it rounded down to the quarter hour while that is still ahead. */
+function quotedOffset(c: TE) {
+  if (eventNeighbours(c).current?.kind !== 'forecast') return c.tapeOffset;
+  const now = c.model?.now ?? Date.now(), quarter = HOUR / 4;
+  const rounded = Math.floor((now + c.tapeOffset) / quarter) * quarter - now;
+  return rounded > 0 ? rounded : c.tapeOffset;
 }
 
 export function insideTape(c: TE, event: Event) {

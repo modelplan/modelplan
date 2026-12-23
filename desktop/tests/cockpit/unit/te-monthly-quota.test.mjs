@@ -55,8 +55,8 @@ test('the MCP count is never the main number or the second column, not even as t
     assert.equal(row.display.state, 'normal');
     assert.equal(row.windows.length, 3, 'the count stays in the list of its own page');
     assert.equal(quotaEvents(glance([row], 'en'), [row], now).allBlocked, false);
-    assert.equal(line([row], 'en'), 'No known changes in the next 7 days');
-    assert.equal(line([row], 'zh-CN'), '7天内没有已知变化');
+    assert.equal(line([row], 'en'), 'No early run-out known');
+    assert.equal(line([row], 'zh-CN'), '没有已知的提前用完');
   }
 });
 
@@ -119,8 +119,8 @@ test('Glance order: a run-out before its reset, then what comes back, then a pub
   const announced = { resetEvents: [{ id: 'r', rowId: 'claude', kind: 'direct_reset', status: 'announced', publishedAt: at(-HOUR), expiresAt: at(6 * DAY),
     schedule: { from: at(2 * HOUR), through: at(2 * HOUR), precision: 'deadline' }, source: { kind: 'publication' } }] };
   const expected = {
-    en: [/^codex weekly runs out ~.+\(at current pace\)$/, /^zai back /, /^claude announced reset .+\(unconfirmed\)$/, /^No known changes in the next 7 days$/],
-    'zh-CN': [/^codex 周额约 .+ 用完 （按当前速度）$/, /^zai .+ 恢复$/, /^claude 官宣 .+ 重置（待确认）$/, /^7天内没有已知变化$/],
+    en: [/^codex weekly runs out ~.+\(at current pace\)$/, /^zai back /, /^claude announced reset .+\(unconfirmed\)$/, /^No early run-out known$/],
+    'zh-CN': [/^codex 周额约 .+ 用完 （按当前速度）$/, /^zai .+ 恢复$/, /^claude 官宣 .+ 重置（待确认）$/, /^没有已知的提前用完$/],
   };
   for (const [locale, [first, second, third, last]] of Object.entries(expected)) {
     // Each later one is nearer in time than the one before it, so only the order can put it behind.
@@ -138,8 +138,13 @@ test('with only monthly quotas the Glance looks 30 days ahead, otherwise seven',
   assert.equal(range(only), '30d');
   assert.match(line(only, 'en'), /^kimi back /);
   assert.match(line(only, 'zh-CN'), /^kimi .+ 恢复$/);
-  assert.equal(line(rowsOf(open), 'en'), 'No known changes in the next 30 days');
-  assert.equal(line(rowsOf(open), 'zh-CN'), '30天内没有已知变化');
+  // The month's reset is inside the 30 days: something is known to change, and no run-out before it.
+  assert.equal(line(rowsOf(open), 'en'), 'No early run-out known');
+  assert.equal(line(rowsOf(open), 'zh-CN'), '没有已知的提前用完');
+  // With no reset in the range the old words stay.
+  const far = rowsOf(member('gemini', [win('monthly', 40, 40 * DAY)]));
+  assert.equal(line(far, 'en'), 'No known changes in the next 30 days');
+  assert.equal(line(far, 'zh-CN'), '30天内没有已知变化');
   assert.equal(range(mixed), '7d');
-  assert.equal(line(mixed, 'en'), 'No known changes in the next 7 days');
+  assert.equal(line(mixed, 'en'), 'No early run-out known');
 });

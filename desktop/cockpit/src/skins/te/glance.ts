@@ -160,7 +160,7 @@ export function glanceLabels(c: TE, rows: readonly QuotaRow[]) {
 }
 
 type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';
-export type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow };
+export type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow; dateOnly?: boolean };
 
 const eventPriority = ({ kind }: QuotaEvent) => kind === 'announced' ? 2 : kind === 'forecast' ? 1 : 0;
 
@@ -196,8 +196,8 @@ const glanceRange = (rows: readonly QuotaRow[]) => rows.length > 0 && rows.every
 export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
   const end = now + tapeSpan('30d');
   const events: QuotaEvent[] = [];
-  const add = (row: QuotaRow, at: number, kind: EventKind, window?: QuotaWindow) => {
-    if (at > now && at <= end) events.push({ row, at, kind, window });
+  const add = (row: QuotaRow, at: number, kind: EventKind, window?: QuotaWindow, dateOnly?: boolean) => {
+    if (at > now && at <= end) events.push({ row, at, kind, window, dateOnly });
   };
   const resetEvents = withoutConfirmedAnnouncements(c.model?.data.details?.resetEvents ?? []);
   let allBlocked = scope.length > 0;
@@ -227,7 +227,7 @@ export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
     for (const event of resetEvents) {
       if (!appliesReset(event, row, now)) continue;
       const at = effectiveAt(event.schedule);
-      if (at !== null) add(row, at, event.status === 'confirmed' ? 'confirmed' : 'announced');
+      if (at !== null) add(row, at, event.status === 'confirmed' ? 'confirmed' : 'announced', undefined, event.schedule?.precision === 'date');
     }
   }
   return { ordered: events.sort((a, b) => a.at - b.at), allBlocked };
@@ -262,10 +262,11 @@ const newsRank = (event: QuotaEvent) => event.kind === 'forecast' ? 0 : event.ki
 function conclusion(c: TE, scope: readonly QuotaRow[], events: readonly QuotaEvent[], allBlocked: boolean, now: number,
   left: readonly QuotaWindow[]): Conclusion & { named?: boolean } {
   const locale = c.appearance.locale, words = teGlanceConclusion[locale], own = teGlanceWords[locale];
-  if (scope.length && scope.every(row => row.failed)) return { text: html(hasRetainedQuota(scope) ? teQuotaWords[locale].failedAll : c.text('cannotRead')) };
+  // F1: the reference's words, which fit the line.
+  if (scope.length && scope.every(row => row.failed)) return { text: html(hasRetainedQuota(scope) ? own.nothingNow : c.text('cannotRead')) };
   if (allBlocked) {
     const restore = events.find(event => event.kind === 'restore');
-    return { text: restore ? nameHTML(words.earliest(memberName(c, restore.row), tapeEventTime(locale, restore.at, now, false, teTapeWeekdayWidth[locale]).text)) : html(words.unavailable) };
+    return { text: restore ? nameHTML(words.earliest(memberName(c, restore.row), tapeEventTime(locale, restore.at, now, false, false, teTapeWeekdayWidth[locale]).text)) : html(words.unavailable) };
   }
   // #2067: a run-out before its reset, then what comes back, then a published reset. A quota that is not used up and
   // simply resets is no news.
@@ -276,12 +277,16 @@ function conclusion(c: TE, scope: readonly QuotaRow[], events: readonly QuotaEve
     const sentence = left.length ? own.lastsNamed(judgedNames(c, scope[0]!)) : scope.length === 1 ? own.lastsOne : own.lastsAll;
     return { named: left.length > 0, text: `<span>${html(sentence)}</span><small data-role="glance-basis">${html(own.pace)}</small>` };
   }
-  return { text: html(words.none(teTapeWords[locale][range === '30d' ? 'thirtyDays' : 'sevenDays'], false)) };
+  // "No known changes" only when the page shows none: not without a current reading, and not over a reset it names.
+  if (scope.length && !scope.some(readingCurrent)) return { text: html(own.noCurrent) };
+  const end = now + tapeSpan(range);
+  const resets = scope.some(row => row.windows.some(window => window.remaining !== null && window.reset > now && window.reset <= end));
+  return { text: html(resets ? own.noRunOut : words.none(teTapeWords[locale][range === '30d' ? 'thirtyDays' : 'sevenDays'], false)) };
 }
 
 function conclusionLine(c: TE, event: QuotaEvent, selected: QuotaRow | undefined, now: number) {
   const locale = c.appearance.locale, words = teGlanceConclusion[locale], { kind } = event;
-  const time = tapeEventTime(locale, event.at, now, kind === 'forecast', teTapeWeekdayWidth[locale]).text;
+  const time = tapeEventTime(locale, event.at, now, kind === 'forecast', event.dateOnly, teTapeWeekdayWidth[locale]).text;
   const window = event.window ? teWindowWord(locale, event.window.wire) : '';
   const say = (name: string) => kind === 'forecast' || kind === 'reset' ? words[kind](name, time) : words[kind](time);
   // The sentence and, smaller and first to go, what it assumes.
@@ -334,6 +339,13 @@ export function fitGlance(c: TE) {
       time.textContent = form;
       if (clip.scrollWidth <= clip.clientWidth) break;
     }
+  }
+  // A name, plan or time that does not fit takes the room of the row's arrow first; the whole row stays a button.
+  for (const title of c.top.querySelectorAll<HTMLElement>('.te-glance-row strong')) {
+    const arrow = title.querySelector<HTMLElement>('.te-glance-chevron');
+    if (!arrow) continue;
+    arrow.hidden = false;
+    arrow.hidden = [...title.querySelectorAll<HTMLElement>('.te-reading-name, small')].some(part => part.scrollWidth > part.clientWidth);
   }
   const line = c.lower.querySelector<HTMLElement>('[data-role=glance-conclusion]');
   const basis = line?.querySelector<HTMLElement>('[data-role=glance-basis]');

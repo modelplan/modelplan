@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
+import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
 import { teEdgeWords, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
@@ -15,7 +16,7 @@ import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML, tapeNoteText, tapePlateTime } from '../tape.js';
-import { eventNeighbours, plateOffset, readingOffset, tapeView } from '../tape-input.js';
+import { countdownOffset, eventNeighbours, plateOffset, readingOffset, tapeView } from '../tape-input.js';
 import { canPush } from '../tape-push.js';
 import { countedDay, sameLocalDay } from '../usage.js';
 
@@ -35,7 +36,9 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   // window the engine calls full may run over (AUD-07), so it is never written as used up.
   const number = !window.full && !c.showUsed && amount === 0 ? c.text('used') : String(Math.round(amount));
   const until = window.reset - now - readingOffset(c, now);
-  const reset = !keptWindow && until > 0 ? c.since(until / 60_000) : '';
+  // A window that has reset by the preview's instant has no countdown, whatever time the plate shows.
+  const left = window.reset - now - countdownOffset(c, now);
+  const reset = !keptWindow && until > 0 && left > 0 ? c.since(left / 60_000) : '';
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
@@ -51,7 +54,15 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   // In a Glance column of 84 to 90 a line that does not fit takes a shorter form, the longest that does (fitGlance).
   const forms = (...texts: string[]) => narrow ? ` data-forms="${html(JSON.stringify(texts))}" title="${html(texts[0]!)}"` : '';
   const joined = (...parts: string[]) => parts.filter(Boolean).join(' · ');
-  const noReading = teTapeWords[c.appearance.locale].tapeNoReading, shortNoReading = teGlanceWords[c.appearance.locale].noReading;
+  const noReading = teTapeWords[c.appearance.locale].tapeNoReading;
+  // The Glance's line under a kept figure says when it was read: the time today, else the date.
+  const readWords = () => {
+    const at = Date.parse(window.wire.observedAt ?? '') || row.observed;
+    if (!Number.isFinite(at)) return '';
+    const date = new Date(at);
+    return teGlanceWords[c.appearance.locale].read(dayOffset(now, at) === 0 ? c.shortTime(at) : (date.getMonth() + 1) + '/' + date.getDate());
+  };
+  const keptLine = !keptWindow ? '' : narrow ? joined(label, readWords()) : joined(label, noReading);
   const payg = `${teGlanceWords[c.appearance.locale].payg} ${reset.replace(/(\d+(?:d|天)) ?\d+(?:h|时)/, '$1')}`;
   const unknownReset = !Number.isFinite(window.reset);
   const unit = /^\d+$/.test(number) ? '%' : '';
@@ -68,7 +79,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
-      ${keptWindow ? `<small${forms(joined(label, noReading), joined(label, shortNoReading), shortNoReading)}>${html(joined(label, noReading))}</small>` :
+      ${keptWindow ? `<small${forms(keptLine, ...narrow ? [readWords()] : [])}>${html(keptLine)}</small>` :
         unknownReset ? `<small${forms(joined(label, unknownWords), joined(label, words.unknownAfterLabel), words.unknownAfterLabel)}>${label ? html(label) + ' · ' : ''}<span>${unknownWords}</span></small>` :
         label && description && !overage ? labelReset(c, label, description, reset, remaining === 0) :
         label || description ? `<small${overage ? ` class="te-overage-reset"${!narrow ? '' : ` data-forms="${html(JSON.stringify([joined(label, description), joined(label, payg), payg]))}" title="${html(teOverageReset(c.appearance.locale, reset))}"`}` : ''}>${html(joined(label, description))}</small>` : ''}</span>`;
@@ -230,7 +241,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const bank = event ? Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE) : 0;
   const pageNote = !selected && bank !== c.page ? events.page(bank + 1) : '';
   // Spec section 5: in the preview the time is on the plate, so the event text carries none.
-  const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week).text;
+  const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week, event!.dateOnly).text;
   const eventText = event && (() => {
     const time = when(event.kind === 'forecast');
     const window = event.window ? teWindowWord(locale, event.window.wire) : '';
@@ -247,7 +258,9 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
     basisAt < 0 ? '' : `<small>${html(eventText.slice(basisAt))}</small>`}` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
-  const stamp = previewAt ? tapePlateTime(locale, previewAt.getTime(), now, c.shortTime(previewAt.getTime())) : '';
+  // #2702: previewing a date-only announcement itself, the plate says its day without a clock.
+  const stamp = !previewAt ? '' : current?.dateOnly ? tapeEventTime(locale, current.at, now, false, true).text :
+    tapePlateTime(locale, previewAt.getTime(), now, c.shortTime(previewAt.getTime()));
   const preview = teCommonWords[locale].previewBadge.trimEnd();
   const fullEvent = eventText ? [selected ? '' : eventName, eventText].filter(Boolean).join(' ') : '';
   const heading = previewAt ? [preview + ' ' + stamp, fullEvent].filter(Boolean).join(' · ') : fullEvent || fallback;

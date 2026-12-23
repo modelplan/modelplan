@@ -79,7 +79,14 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   }
   const { signal } = c.abort;
   c.root.addEventListener('te-input-owner-changed', () => c.refresh(), { signal });
-  window.addEventListener('blur', () => { resetHeldInput(); c.refresh(); }, { signal });
+  window.addEventListener('blur', () => {
+    // The gap is a view the user opened, not held input. Closing Alerts from the glass gives the focus back to a hull key,
+    // and on a Mac that takes it from the page (#2911).
+    const { gap } = c;
+    resetHeldInput();
+    c.gap = gap;
+    c.refresh();
+  }, { signal });
   if (!c.glance) wireTape(c);
   wireKeyPress(c);
   if (port) c.hardware = mountHardware(c, port);

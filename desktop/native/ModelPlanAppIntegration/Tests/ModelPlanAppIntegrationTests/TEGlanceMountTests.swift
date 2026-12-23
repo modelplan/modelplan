@@ -15,7 +15,11 @@ import ModelPlanWire
         var shows = 0
         private(set) var isShowing = false
         var onShowingChanged: (() -> Void)?
-        func show() { shows += 1; isShowing = true }
+        func show() { shows += 1; isShowing = true; onShow?() }
+        var onShow: (() -> Void)?
+        var deckFrame: CGRect?
+        private(set) var goesHome = 0
+        func goHome() { goesHome += 1 }
         func render() {}
         func hide() { isShowing = false }
         func requestClose() { isShowing = false }
@@ -77,6 +81,7 @@ import ModelPlanWire
         defer { app.removeStatusItem(); app.composition.dock.close() }
         XCTAssertEqual(app.composition.latestSettings?.effective.skin, .graphite, "the release does not write a TE skin preference")
         app.installStatusItem(); app.renderMenu()
+        app.teEntry.doubleClickMs = { 0 }    // every click below is a press of its own
         let glance = try XCTUnwrap(app.teGlance as? TEGlanceWindow, "the TE skin has a Glance")
         XCTAssertNotNil(glance.content, "the factory installs the page content")
         let content = PageContent()
@@ -120,6 +125,65 @@ import ModelPlanWire
         XCTAssertEqual(glance.phase, .hidden, "Glance hands off to the Deck")
         XCTAssertEqual(console.shows, 1, "the Deck opens")
         XCTAssertEqual(content.hides, 3)
+        // #2624: the mark closes the open Deck and does not turn it into the Glance; the next press looks again.
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
+        XCTAssertFalse(console.isShowing)
+        XCTAssertEqual(glance.phase, .hidden)
+        XCTAssertEqual(content.shows, 3)
+        // The shortcut only ever opens.
+        app.performShortcut(.openCockpit); app.performShortcut(.openCockpit)
+        XCTAssertTrue(console.isShowing)
+        // The Deck's own close (its key, ⌘W, the last Esc) goes through the same decision, once.
+        XCTAssertTrue(app.teDeckAsksToClose())
+        XCTAssertFalse(console.isShowing)
+        XCTAssertFalse(app.teDeckAsksToClose(), "nothing is left to close")
+    }
+
+    /// From #2386 (its design finding B1), for a Deck with no remembered place: a menu opens it on the display the menu was
+    /// used on, the shortcut on the widget's. #2624: a press on another display brings the open Deck there. The remembered
+    /// place per display is #2634.
+    func testP250TheMenuOpensOnTheDisplayItWasUsedOnAndAPressBringsTheDeckOver() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-menu-display-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let helper = root.appendingPathComponent("test-helper")
+        try Data("synthetic helper".utf8).write(to: helper)
+        let bundle = try CommunityCockpitEntryTests.betaReleaseShapedApp(at: root.appendingPathComponent("package"),
+            helper: helper, official: nil)
+        let console = DeckConsole()
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: bundle.appendingPathComponent("Contents/Helpers/modelplan"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store,
+            createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
+            makeConsole: { _ in console }, activateSettings: {})
+        await app.prepare()
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.teEntry.doubleClickMs = { 0 }
+        // Two synthetic displays right of every real one; the widget is on B.
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100
+        let a = StatusItemAnchor.Display(frame: CGRect(x: left, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left, y: 0, width: 1920, height: 1055), id: 1)
+        let b = StatusItemAnchor.Display(frame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1055), id: 2)
+        app.statusDisplays = { [a, b] }
+        app.statusWidgetFrame = { CGRect(x: left + 2200, y: 300, width: 120, height: 120) }
+        app.statusPointerLocation = { CGPoint(x: left + 2500, y: 500) }
+        app.statusMenuBarItems = { [] }; app.statusHostedItems = { [] }
+        var openedOn: [CGRect?] = []
+        console.onShow = { [weak app] in openedOn.append(app?.cockpitStatusScreen) }
+        app.teEntry.handle(.menuOpenDeck, display: a.frame)
+        XCTAssertEqual(openedOn, [a.frame], "the menu's display")
+        console.requestClose()
+        app.performShortcut(.openCockpit)
+        XCTAssertEqual(openedOn, [a.frame, b.frame], "the shortcut names no display: the widget's")
+        // The Deck stands on B; a widget press on A brings it over, and the same press closes it.
+        console.deckFrame = CGRect(x: left + 2600, y: 400, width: 580, height: 528)
+        let onA = CGPoint(x: left + 300, y: 300)
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: nil, at: onA))
+        XCTAssertEqual(console.goesHome, 1)
+        XCTAssertEqual(openedOn.last ?? nil, a.frame, "its place on the display of the press")
+        console.deckFrame = CGRect(x: left + 600, y: 400, width: 580, height: 528)
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: nil, at: onA))
+        XCTAssertFalse(console.isShowing)
     }
 
     /// Six subscriptions, read now: one Glance bank of four and a second page.
@@ -214,7 +278,7 @@ import ModelPlanWire
         let entry = TEEntryCoordinator(glanceAvailable: true, deckFacts: { .closed }, now: { 0 })
         environment.route = { routed.append($0); _ = entry.handle($0) }
         let glance = TEGlanceWindow(environment: environment)
-        entry.performers.showGlance = { origin, offers, display in glance.show(origin: origin, offersDeck: offers, display: display) }
+        entry.performers.showGlance = { offers, display in glance.show(origin: .mark, offersDeck: offers, display: display) }
         entry.performers.closeGlance = { glance.close() }
         content.route = { glance.environment.route($0) }
         glance.content = content
