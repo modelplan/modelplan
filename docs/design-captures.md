@@ -30,7 +30,8 @@ non-draft, owner-authored, same-repository PR into `main` whose current head has
   dispatches.
 - **Shared harness failure.** Capture failures of two PRs with no success between them (in the order the runs finished) open one issue and fail that
   readiness run. Only runs that would count as a capture are evidence (`main`'s definition, or a same-repository
-  `pull_request` run of a PR that leaves the workflow alone). Nothing is dispatched until the issue is closed.
+  `pull_request` run of a PR that leaves the workflow alone). Nothing is dispatched until the issue is closed. The request
+  that opens it is never retried: when it fails, the readiness run fails, and the next sweep opens one only if none is open.
 
 Each dispatched run is a cold `swift test` build on `macos-15`; nothing from `mac-compile` is reused. Jobs measured on
 2026-12-21 ran 4.5 to 6.6 minutes.
