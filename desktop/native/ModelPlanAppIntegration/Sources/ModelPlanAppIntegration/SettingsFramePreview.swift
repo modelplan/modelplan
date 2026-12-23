@@ -35,6 +35,11 @@ import ModelPlanTEWindowLayout
         return dark ? .black : .silver
     }
 
+    /// The saved Reduce Motion choice, which follows the system only when it says so.
+    static func reducesMotion(_ editor: SettingsEditor) -> Bool {
+        editor.effective?.reduceMotion ?? editor.environment.reduceMotion
+    }
+
     private static func names(english: Bool) -> [String: String] {
         sections.compactMapValues { id -> String? in
             guard let title = SettingsStructure.te.panes.first(where: { $0.id == id })?.title else { return nil }
@@ -141,7 +146,7 @@ import ModelPlanTEWindowLayout
         frame.bodyView.addSubview(view)
         view.onContentHeightChange = { [weak self] height in
             guard let self else { return }
-            self.frame.setBodyHeight(height, reduceMotion: self.editor.environment.reduceMotion)
+            self.frame.setBodyHeight(height, reduceMotion: Self.reducesMotion(self.editor))
         }
         view.linkKeyViews(after: frame.navigationKeys.last, before: frame.navigationKeys.first)
         section = page

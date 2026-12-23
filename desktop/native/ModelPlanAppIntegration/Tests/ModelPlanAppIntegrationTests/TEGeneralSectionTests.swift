@@ -56,6 +56,72 @@ import ModelPlanTEWindowLayout
         try await waitUntil { section.page.contentHeight > 0 }
     }
 
+    /// A General page in a window of its own, with the "open the Deck" shortcut cleared and its recorder running.
+    private func recordingSection() async throws -> (SettingsEditor, TEGeneralSection, NSWindow) {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.shortcut(.openCockpit, .unassigned))
+        let section = TEGeneralSection(editor: editor, finish: .silver)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 456, height: 400), styleMask: [.titled, .closable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        try XCTUnwrap(window.contentView).addSubview(section.page)
+        section.page.layoutSubtreeIfNeeded()
+        let record = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first {
+            ["打开完整面板", "Open the Deck"].contains($0.accessibilityLabel() ?? "")
+        })
+        _ = record.sendAction(record.action, to: record.target)
+        XCTAssertEqual(section.recording, .openCockpit)
+        return (editor, section, window)
+    }
+
+    private func chord(in window: NSWindow) throws -> NSEvent {
+        XCTAssertGreaterThan(window.windowNumber, 0)
+        return try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "k", charactersIgnoringModifiers: "k",
+            isARepeat: false, keyCode: 40))
+    }
+
+    func testShortcutRecordingTakesKeysOfItsOwnWindowOnly() async throws {
+        let (editor, section, window) = try await recordingSection()
+        defer { window.close() }
+        let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+                             backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        defer { other.close() }
+        let elsewhere = try chord(in: other)
+        XCTAssertTrue(section.capture(elsewhere) === elsewhere, "typing in another window is not swallowed")
+        XCTAssertEqual(section.recording, .openCockpit)
+        XCTAssertNil(section.capture(try chord(in: window)))
+        try await waitUntil { editor.snapshot?.preferences.openShortcut.isUnassigned == false }
+    }
+
+    func testShortcutRecordingStopsWhenItsWindowResignsKeyOrCloses() async throws {
+        for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
+            let (editor, section, window) = try await recordingSection()
+            defer { window.close() }
+            NotificationCenter.default.post(name: name, object: window)
+            XCTAssertNil(section.recording, name.rawValue)
+            let later = try chord(in: window)
+            XCTAssertTrue(section.capture(later) === later, name.rawValue)
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(editor.snapshot?.preferences.openShortcut.isUnassigned, true, name.rawValue)
+        }
+    }
+
+    func testSettingsResizingFollowsTheSavedReduceMotionChoice() async throws {
+        let editor = try await editor()
+        var environment = editor.environment
+        environment.reduceMotion = false
+        editor.update(environment: environment)
+        try await editor.store.update { $0.motion = .on }
+        await editor.reload()
+        XCTAssertTrue(SettingsFramePreview.reducesMotion(editor), "on, with the system setting off")
+        try await editor.store.update { $0.motion = .system }
+        await editor.reload()
+        XCTAssertFalse(SettingsFramePreview.reducesMotion(editor))
+    }
+
     func testAppearanceChangesAreSavedAtOnce() async throws {
         let editor = try await editor()
         let section = TEAppearanceSection(editor: editor, finish: .black)

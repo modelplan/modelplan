@@ -18,8 +18,9 @@ import ModelPlanTEShell
     private var channelRocker: TEWindowRocker?
     private var readouts: [ShortcutAction: TEWindowReadout] = [:]
     private var recordKeys: [ShortcutAction: NSButton] = [:]
-    private var recording: ShortcutAction?
+    private(set) var recording: ShortcutAction?
     private var monitor: Any?
+    private var windowObservers: [NSObjectProtocol] = []
 
     init(editor: SettingsEditor, finish: TEWindowFrame.Finish,
          openSystemSettings: @escaping (SettingsSystemPane) -> Void = { _ in }) {
@@ -36,6 +37,7 @@ import ModelPlanTEShell
         MainActor.assumeIsolated {
             if let observer { editor.removeChangeObserver(observer) }
             if let monitor { NSEvent.removeMonitor(monitor) }
+            for observer in windowObservers { NotificationCenter.default.removeObserver(observer) }
         }
     }
 
@@ -194,12 +196,30 @@ import ModelPlanTEShell
 
     private func beginRecording(_ action: ShortcutAction) {
         cancelRecording()
+        guard let window = page.window else { return }
         recording = action
         readouts[action]?.setText(text("输入快捷键…", "Type a shortcut…"), empty: true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, let action = self.recording else { return event }
-            return self.handle(event, for: action) ? nil : event
+            guard let self else { return event }
+            return self.capture(event)
         }
+        // Recording belongs to this window: it ends when the window stops being key (another window or app) or closes.
+        windowObservers = [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.cancelRecording()
+                    self.sync(self.preferences)
+                }
+            }
+        }
+    }
+
+    /// What the key monitor does with an event: nil when the recorder takes it. The monitor sees the whole app, so
+    /// typing in another window passes through.
+    func capture(_ event: NSEvent) -> NSEvent? {
+        guard let action = recording, event.window === page.window else { return event }
+        return handle(event, for: action) ? nil : event
     }
 
     private func handle(_ event: NSEvent, for action: ShortcutAction) -> Bool {
@@ -220,6 +240,8 @@ import ModelPlanTEShell
     private func cancelRecording() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        for observer in windowObservers { NotificationCenter.default.removeObserver(observer) }
+        windowObservers = []
         recording = nil
     }
 }
