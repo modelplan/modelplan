@@ -8,6 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/publication"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"os"
 	"path/filepath"
@@ -48,21 +51,32 @@ type nativeSummary struct {
 	Models map[string]Totals `json:"models"`
 }
 type nativeState struct {
-	ValidationBytes int64                    `json:"validationBytes"`
-	SourceSize      int64                    `json:"sourceSize"`
-	ChangeRef       string                   `json:"changeRef"`
-	CursorStatus    string                   `json:"cursorStatus"`
-	Catchup         bool                     `json:"catchup"`
-	SchemaVersion   int                      `json:"schemaVersion"`
-	Offset          int64                    `json:"offset"`
-	FileRef         string                   `json:"fileRef"`
-	PrefixLength    int64                    `json:"prefixLength"`
-	Prefix          string                   `json:"prefix"`
-	Tail            string                   `json:"tail"`
-	Availability    string                   `json:"availability"`
-	Summaries       map[string]nativeSummary `json:"summaries"`
-	BytesRead       int64                    `json:"bytesRead"`
+	ModelValidationRevision string                   `json:"modelValidationRevision,omitempty"`
+	ValidationBytes         int64                    `json:"validationBytes"`
+	SourceSize              int64                    `json:"sourceSize"`
+	ChangeRef               string                   `json:"changeRef"`
+	CursorStatus            string                   `json:"cursorStatus"`
+	Catchup                 bool                     `json:"catchup"`
+	SchemaVersion           int                      `json:"schemaVersion"`
+	Offset                  int64                    `json:"offset"`
+	FileRef                 string                   `json:"fileRef"`
+	PrefixLength            int64                    `json:"prefixLength"`
+	Prefix                  string                   `json:"prefix"`
+	Tail                    string                   `json:"tail"`
+	Availability            string                   `json:"availability"`
+	Summaries               map[string]nativeSummary `json:"summaries"`
+	BytesRead               int64                    `json:"bytesRead"`
+	// Staged is what a re-read from the start has built so far. Summaries, the last complete
+	// view, is served until that read ends.
+	Staged    map[string]nativeSummary `json:"staged,omitempty"`
+	Replaying bool                     `json:"replaying,omitempty"`
+	// Rejected: a record failed validation, in this batch of the read or an earlier one.
+	Rejected bool `json:"rejected,omitempty"`
 }
+
+// nativeStateLimit holds both views a replay stores.
+const nativeStateLimit = 16 << 20
+
 type nativeGate struct {
 	SchemaVersion int `json:"schemaVersion"`
 	At, Next      time.Time
@@ -126,7 +140,7 @@ func nativeSave(path string, v any) bool {
 		return false
 	}
 	b, err := json.Marshal(v)
-	if err != nil || len(b) > 8<<20 {
+	if err != nil || len(b) > nativeStateLimit {
 		return false
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".qwen-usage-*")
@@ -184,7 +198,7 @@ func nativeReadRegular(path string, limit int64) ([]byte, error) {
 
 func nativeLoad(cache string, a NativeAccess) nativeState {
 	s := nativeState{}
-	if !nativeJSON(nativeCachePath(cache, a), &s, 8<<20) || s.SchemaVersion != 1 || s.Offset < 0 || s.PrefixLength < 0 || s.PrefixLength > 1024 || len(s.Summaries) > 20000 {
+	if !nativeJSON(nativeCachePath(cache, a), &s, nativeStateLimit) || s.SchemaVersion != 1 || s.Offset < 0 || s.PrefixLength < 0 || s.PrefixLength > 1024 || len(s.Summaries) > 20000 || len(s.Staged) > 20000 {
 		s = nativeState{SchemaVersion: 1}
 	}
 	if s.Summaries == nil {
@@ -204,6 +218,9 @@ func ReadNativeCache(cache string, a NativeAccess, now time.Time) NativeReport {
 	}
 	s := nativeLoad(cache, a)
 	r.Availability = s.Availability
+	if r.Availability == "ok" && s.ModelValidationRevision != localusage.ModelValidationRevision(publication.CachedModelIDs(cache, toolid.Qwen)) {
+		r.Availability = "stale"
+	}
 	if r.Availability == "" {
 		r.Availability = "stale"
 	}
@@ -264,7 +281,7 @@ func nativeAdd(a *Totals, b Totals) {
 	sum(&a.ThoughtsTokens, b.ThoughtsTokens)
 	sum(&a.TotalTokens, b.TotalTokens)
 }
-func nativeParse(line []byte, a NativeAccess, now time.Time) (string, nativeSummary, bool) {
+func nativeParse(line []byte, a NativeAccess, now time.Time, published map[string]bool) (string, nativeSummary, bool) {
 	var raw struct {
 		Version int               `json:"version"`
 		Session string            `json:"sessionId"`
@@ -283,13 +300,91 @@ func nativeParse(line []byte, a NativeAccess, now time.Time) (string, nativeSumm
 	}
 	summary := nativeSummary{At: at, Models: map[string]Totals{}}
 	for id, counts := range raw.Models {
-		// Local identifier grammar excludes URLs, resource/account selectors and paths.
-		if len(id) > 96 || strings.ContainsAny(id, "/:@") || !modelID.MatchString(id) {
+		if !nativeAccepted(id, published) {
 			return "", nativeSummary{}, false
 		}
 		summary.Models[id] = clean(counts)
 	}
 	return nativeHash(a.Key, "qwen/session/"+a.ProfileRef, raw.Session), summary, true
+}
+
+// nativeAccepted: a published ID, or the local identifier grammar, which excludes URLs,
+// resource/account selectors and paths.
+func nativeAccepted(id string, published map[string]bool) bool {
+	return published[id] || (len(id) <= 96 && !strings.ContainsAny(id, "/:@") && modelID.MatchString(id))
+}
+
+// nativeCurrent: today's rules accept every model of a stored session.
+func nativeCurrent(summary nativeSummary, published map[string]bool) bool {
+	for id := range summary.Models {
+		if !nativeAccepted(id, published) {
+			return false
+		}
+	}
+	return true
+}
+
+// nativeLater: a is a later snapshot of a session than b. Snapshots are cumulative, so at
+// one timestamp the larger total is the later one.
+func nativeLater(a, b nativeSummary) bool {
+	if !a.At.Equal(b.At) {
+		return a.At.After(b.At)
+	}
+	total := func(s nativeSummary) (n int64) {
+		for _, t := range s.Models {
+			if t.TotalTokens != nil {
+				n += *t.TotalTokens
+			}
+		}
+		return n
+	}
+	return total(a) > total(b)
+}
+
+// nativeKeep folds the sessions of a replay that is being abandoned into the stored view: after
+// a rotation, truncation or replacement, a session it recovered may be in no other place.
+func nativeKeep(into, staged map[string]nativeSummary, published map[string]bool) (full bool) {
+	for ref, summary := range staged {
+		if !nativeCurrent(summary, published) {
+			continue
+		}
+		old, ok := into[ref]
+		switch {
+		case ok && nativeCurrent(old, published) && nativeLater(old, summary):
+		case !ok && len(into) >= 20000:
+			full = true
+		default:
+			into[ref] = summary
+		}
+	}
+	return full
+}
+
+// nativeRetain copies into a re-read the stored sessions it did not meet, where today's rules
+// still accept them: a rotated source no longer holds every session that counts.
+func nativeRetain(into, from map[string]nativeSummary, published map[string]bool) (rejected, full bool) {
+	for ref, summary := range from {
+		if _, ok := into[ref]; ok {
+			continue
+		}
+		switch {
+		case !nativeCurrent(summary, published):
+			rejected = true
+		case len(into) >= 20000:
+			full = true
+		default:
+			into[ref] = summary
+		}
+	}
+	return rejected, full
+}
+
+func nativeExpire(summaries map[string]nativeSummary, now time.Time) {
+	for ref, summary := range summaries {
+		if summary.At.Before(now.AddDate(0, 0, -35)) {
+			delete(summaries, ref)
+		}
+	}
 }
 
 var nativeAttempts sync.Map
@@ -300,6 +395,8 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 	if nativeAdmission(a) != "" || cache == "" {
 		return ReadNativeCache(cache, a, now)
 	}
+	published := publication.CachedModelIDs(cache, toolid.Qwen)
+	revision := localusage.ModelValidationRevision(published)
 	lockPath := filepath.Join(cache, "observed", "qwen-usage.lock")
 	_ = os.MkdirAll(filepath.Dir(lockPath), 0700)
 	if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > time.Minute {
@@ -338,12 +435,10 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 	s := nativeLoad(cache, a)
 	s.BytesRead = 0
 	s.ValidationBytes = 0
-	for ref, summary := range s.Summaries {
-		if summary.At.Before(now.AddDate(0, 0, -35)) {
-			delete(s.Summaries, ref)
-		}
-	}
+	nativeExpire(s.Summaries, now)
+	nativeExpire(s.Staged, now)
 	s.Availability = "not_detected"
+	current := false // the source was read, or is unchanged since it was
 	f, err := nativeOpenSource(filepath.Join(root, "usage_record.jsonl"))
 	if err == nil {
 		defer f.Close()
@@ -356,20 +451,30 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 		}
 		if ref == "" || change == "" {
 			s.Availability = "not_supported_yet"
-		} else if ref == s.FileRef && change == s.ChangeRef && fi.Size() == s.SourceSize && !s.Catchup {
+		} else if revision == s.ModelValidationRevision && ref == s.FileRef && change == s.ChangeRef && fi.Size() == s.SourceSize && !s.Catchup {
 			// A complete unchanged generation needs no source content reads.
+			current = true
 			s.Availability = s.CursorStatus
 			if s.Availability == "" {
 				s.Availability = "stale"
 			}
 		} else {
-			if s.ChangeRef == "" || s.FileRef != ref || fi.Size() < s.Offset || (change != s.ChangeRef && fi.Size() <= s.SourceSize) || validate(0, s.PrefixLength) != s.Prefix || validate(max(0, s.Offset-1024), min(s.Offset, 1024)) != s.Tail {
+			if revision != s.ModelValidationRevision || s.ChangeRef == "" || s.FileRef != ref || fi.Size() < s.Offset || (change != s.ChangeRef && fi.Size() <= s.SourceSize) || validate(0, s.PrefixLength) != s.Prefix || validate(max(0, s.Offset-1024), min(s.Offset, 1024)) != s.Tail {
 				s.Offset = 0
 				s.PrefixLength = 0
 				s.Prefix = ""
 				s.Tail = ""
+				full := nativeKeep(s.Summaries, s.Staged, published)
+				s.Replaying, s.Staged, s.Rejected = len(s.Summaries) > 0, nil, full
 			}
-			s.FileRef = ref
+			target := s.Summaries
+			if s.Replaying {
+				if s.Staged == nil {
+					s.Staged = map[string]nativeSummary{}
+				}
+				target = s.Staged
+			}
+			s.FileRef, current = ref, true
 			_, _ = f.Seek(s.Offset, io.SeekStart)
 			reader := bufio.NewReader(io.LimitReader(f, 4<<20))
 			s.Availability = "ok"
@@ -379,34 +484,38 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 				}
 				line, err := reader.ReadBytes('\n')
 				s.BytesRead += int64(len(line))
+				// Checked first: a record longer than the pass ends in EOF, and is blocked, not unfinished.
+				if len(line) > 128<<10 {
+					s.Availability = "not_supported_yet"
+					break
+				}
 				if err != nil {
 					if len(line) > 0 {
 						s.Availability = "partial"
 					}
 					break
 				}
-				if len(line) > 128<<10 {
-					s.Availability = "not_supported_yet"
-					break
-				}
 				s.Offset += int64(len(line))
-				if ref, summary, valid := nativeParse(line, a, now); valid {
+				if ref, summary, valid := nativeParse(line, a, now, published); valid {
 					if ref != "" {
-						if _, exists := s.Summaries[ref]; !exists && len(s.Summaries) >= 20000 {
+						if _, exists := target[ref]; !exists && len(target) >= 20000 {
 							s.Offset -= int64(len(line))
 							s.Availability = "not_supported_yet"
 							break
 						}
-						s.Summaries[ref] = summary
+						target[ref] = summary
 					}
 				} else {
 					s.Availability = "partial"
+					s.Rejected = true
 				}
-				if len(s.Summaries) > 20000 {
+				if len(target) > 20000 {
 					s.Availability = "partial"
 					break
 				}
 			}
+			// A blocked record stops the read for good; more passes cannot get past it.
+			s.Catchup = s.Availability != "not_supported_yet" && s.BytesRead >= 4<<20 && s.Offset < fi.Size()
 			if s.Offset < fi.Size() && s.Availability == "ok" {
 				s.Availability = "partial"
 			}
@@ -417,17 +526,32 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 			s.Tail = validate(max(0, s.Offset-1024), min(s.Offset, 1024))
 			s.SourceSize = fi.Size()
 			s.ChangeRef = change
+			s.ModelValidationRevision = revision
+			if s.Replaying && !s.Catchup {
+				rejected, full := nativeRetain(s.Staged, s.Summaries, published)
+				s.Rejected = s.Rejected || rejected || full
+				if full {
+					s.Availability = "not_supported_yet"
+				}
+				s.Summaries, s.Staged, s.Replaying = s.Staged, nil, false
+			}
 			s.CursorStatus = s.Availability
-			s.Catchup = s.BytesRead >= 4<<20 && s.Offset < fi.Size()
 		}
 	} else if !os.IsNotExist(err) {
 		s.Availability = "denied"
 	}
-	for ref, summary := range s.Summaries {
-		if summary.At.Before(now.AddDate(0, 0, -35)) {
-			delete(s.Summaries, ref)
+	if !current {
+		// No source to re-read. What today's rules reject still must not stay counted, and
+		// dropping it makes the next readable source start over.
+		kept := map[string]nativeSummary{}
+		if rejected, _ := nativeRetain(kept, s.Summaries, published); rejected {
+			s.Summaries, s.ModelValidationRevision = kept, ""
 		}
+		// Nor may what an interrupted replay recovered wait for a source that may not return.
+		s.Rejected = nativeKeep(s.Summaries, s.Staged, published) || s.Rejected
 	}
+	nativeExpire(s.Summaries, now)
+	nativeExpire(s.Staged, now)
 	if ctx.Err() != nil || nativeAdmission(a) != "" {
 		return ReadNativeCache(cache, a, now)
 	}
@@ -441,6 +565,10 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 			wait = time.Hour
 		}
 		gate.Next = now.Add(wait).UTC()
+	}
+	// Applied after the gate: a rejection from an earlier batch is not a failure of this one.
+	if s.Rejected && s.Availability == "ok" {
+		s.Availability = "partial"
 	}
 	if !nativeSave(nativeCachePath(cache, a), s) {
 		r := ReadNativeCache(cache, a, now)

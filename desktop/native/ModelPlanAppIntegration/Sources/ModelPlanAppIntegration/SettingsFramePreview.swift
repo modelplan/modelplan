@@ -27,7 +27,7 @@ import ModelPlanTEWindowLayout
     /// Where the window is now; a rebuilt preview takes over this place.
     var frame: CGRect { window.frame }
 
-    init(editor: SettingsEditor, presence: PulseDockPresence, replacing previousFrame: CGRect? = nil) throws {
+    init(editor: SettingsEditor, presence: PulseDockPresence, replacing previousFrame: CGRect? = nil, openPane: ((String) -> Void)? = nil) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
             throw CocoaError(.fileReadCorruptFile)
@@ -43,6 +43,9 @@ import ModelPlanTEWindowLayout
             return english ? title.english : title.chinese
         }
         let frame = try TEWindowFrame(surface: surface, finish: dark ? .black : .silver, navigationTitles: names)
+        frame.onSelectSection = { section in
+            if let pane = sections[section], pane == "about" || pane == "diagnostics" { openPane?(pane) }
+        }
         window = frame.makeWindow(title: english ? "Settings" : "设置", above: CockpitWindowController.widgetLevel)
         let titleHeight = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
         frame.setBodyHeight(475 - titleHeight, reduceMotion: true)

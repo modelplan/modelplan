@@ -33,4 +33,20 @@ final class SystemSignalTests: XCTestCase {
         XCTAssertEqual(signals.map(\.kind), [.wake])
         XCTAssertLessThan(signals[0].agoMs, 60_000)
     }
+
+    /// Issue #2157: an older engine refuses a handshake that names a kind it does not know, so the unlock never goes
+    /// there. It is kept, and each launch marks it as not yet reported.
+    func testUnlockIsKeptOutOfTheHandshake() async throws {
+        let client = client(), now = ContinuousClock.now
+        await client.system(.unlock, at: now)
+        await client.system(.unlock, at: now.advanced(by: .seconds(-5)))
+        let alone = try await client.launchSignals()
+        XCTAssertNil(alone)
+        await client.system(.wake, at: now)
+        let signals = try await client.launchSignals() ?? []
+        XCTAssertEqual(signals.map(\.kind), [.wake])
+        let unlocked = await client.unlockedAt, announced = await client.announcedUnlock
+        XCTAssertEqual(unlocked, now, "an older report does not replace a newer one")
+        XCTAssertNil(announced)
+    }
 }

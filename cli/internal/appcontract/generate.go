@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 type Entry struct {
@@ -106,9 +108,12 @@ func Generate(root, helper string) (map[string][]byte, error) {
 					Accounts []any `json:"accounts"`
 				}
 				_ = json.Unmarshal(raw, &snap)
-				_, lockErr := os.Stat(filepath.Join(s.home, "cache", "observed", "native.lock"))
-				if len(snap.Accounts) > 0 && os.IsNotExist(lockErr) {
-					break
+				if len(snap.Accounts) > 0 {
+					// The worker is done once its cache lock can be taken.
+					if unlock, idle := consent.TryCacheLock(filepath.Join(s.home, "cache", "observed", "native.lock")); idle {
+						unlock()
+						break
+					}
 				}
 				if time.Now().After(deadline) {
 					return nil, fmt.Errorf("%s: real desktop worker never filled native cache", state)
@@ -117,16 +122,22 @@ func Generate(root, helper string) (map[string][]byte, error) {
 			}
 		}
 		if state == "unreadable" {
-			s.env = append(s.env, "MODELPLAN_CONTRACT_UNREADABLE=1")
+			if err := os.WriteFile(filepath.Join(s.home, "unreadable"), nil, 0600); err != nil {
+				return nil, err
+			}
 			if _, code, _, err := s.run([]string{"connections", "refresh", "--quiet", "--scheduled"}, nil); err != nil || code != 0 {
 				return nil, fmt.Errorf("unreadable refresh: %w (%d)", err, code)
 			}
 		}
+		releaseHeld := func() {}
 		if state == "revoked" || state == "cleanup-pending" {
 			if state == "cleanup-pending" {
-				if err := os.WriteFile(filepath.Join(s.home, "cache", "observed", "native.lock"), nil, 0600); err != nil {
-					return nil, err
+				// Another writer holds the cache for every command below, so the erase stays owed.
+				unlock, ok := consent.TryCacheLock(filepath.Join(s.home, "cache", "observed", "native.lock"))
+				if !ok {
+					return nil, fmt.Errorf("%s: could not hold the native cache lock", state)
 				}
+				releaseHeld = unlock
 			}
 			if _, err := s.grant("revoke", 1, []string{}, []string{"copilot", "codex"}); err != nil {
 				return nil, err
@@ -167,6 +178,7 @@ func Generate(root, helper string) (map[string][]byte, error) {
 				return nil, err
 			}
 		}
+		releaseHeld()
 		callsAfter, _ := os.ReadFile(filepath.Join(s.home, "calls"))
 		if !bytes.Equal(callsBefore, callsAfter) {
 			return nil, fmt.Errorf("%s: cached/read-only/not-due commands started a provider request", state)
@@ -226,7 +238,7 @@ func (s *suite) setup() error {
 	if err := os.Symlink(s.helper, filepath.Join(bin, "copilot")); err != nil {
 		return err
 	}
-	s.env = []string{"HOME=" + s.home, "PATH=" + bin, "TZ=UTC", "LANG=C", "MODELPLAN_LANG=en", "NO_COLOR=1", "MODELPLAN_CACHE=" + filepath.Join(s.home, "cache"), "CODEX_HOME=" + filepath.Join(s.home, ".codex"), "MODELPLAN_COPILOT=" + filepath.Join(bin, "copilot"), "MODELPLAN_CODEX=" + filepath.Join(bin, "codex"), "MODELPLAN_HISTORY=off", "MODELPLAN_CODEXBAR=off", "MODELPLAN_CODEX_ACCOUNT=off", "MODELPLAN_TASK_BRIEF=off", "MODELPLAN_BASE=http://127.0.0.1:1", "MODELPLAN_CONTRACT_CALLS=" + filepath.Join(s.home, "calls")}
+	s.env = []string{"HOME=" + s.home, "PATH=" + bin, "TZ=UTC", "LANG=C", "MODELPLAN_LANG=en", "NO_COLOR=1", "MODELPLAN_CACHE=" + filepath.Join(s.home, "cache"), "CODEX_HOME=" + filepath.Join(s.home, ".codex"), "MODELPLAN_COPILOT=" + filepath.Join(bin, "copilot"), "MODELPLAN_CODEX=" + filepath.Join(bin, "codex"), "MODELPLAN_HISTORY=off", "MODELPLAN_CODEXBAR=off", "MODELPLAN_CODEX_ACCOUNT=off", "MODELPLAN_TASK_BRIEF=off", "MODELPLAN_BASE=http://127.0.0.1:1"}
 	// Retain runtime proxy/trust selectors without inheriting credential/key
 	// variables into synthetic CLI homes. No environment values are printed.
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"} {

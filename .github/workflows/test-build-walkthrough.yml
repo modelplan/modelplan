@@ -38,6 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      busy: ${{ steps.find.outputs.busy }}
       sha: ${{ steps.find.outputs.sha }}
       artifact: ${{ steps.find.outputs.artifact }}
       run: ${{ steps.find.outputs.run }}
@@ -51,6 +52,17 @@ jobs:
           SUBJECT_RUN: ${{ inputs.run_id }}
         run: |
           set -euo pipefail
+          # Owner-approved train rule (2026-12-21): a scheduled walk leaves the hosted Macs to a queued or running main
+          # train. A dispatch is release evidence and always runs. An unreadable status runs the walk.
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            busy=false
+            for status in queued pending waiting requested in_progress; do
+              count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branch=main&status=$status&per_page=1" --jq .total_count) || { echo "Running: train status unreadable"; busy=false; break; }
+              if [ "$count" != 0 ]; then busy=true; fi
+            done
+            echo "busy=$busy" >> "$GITHUB_OUTPUT"
+            if [ "$busy" = true ]; then echo "Skipping the scheduled walkthrough: a main train is queued or running, hosted Macs go to the train first" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          fi
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/${SUBJECT_REF//\//%2F}" -q .sha)
           if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "could not resolve $SUBJECT_REF to a commit" >&2; exit 1
@@ -77,7 +89,7 @@ jobs:
     # finishes and languages. Capture failures stay visible in their manifest and as non-blocking leg failures.
     name: walkthrough (${{ matrix.leg }})
     needs: resolve
-    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
+    if: ${{ needs.resolve.outputs.busy != 'true' && github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
     runs-on: macos-15
     timeout-minutes: 45
     continue-on-error: ${{ matrix.leg != 'synthetic' }}
@@ -231,6 +243,7 @@ jobs:
     needs: resolve
     runs-on: macos-15
     timeout-minutes: 30
+    if: ${{ needs.resolve.outputs.busy != 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:

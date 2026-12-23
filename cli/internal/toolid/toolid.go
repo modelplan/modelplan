@@ -7,18 +7,33 @@ import (
 	"strings"
 )
 
-// ZCodeSource is the key stored by the ZCode history ledger.
-const ZCodeSource = "zcode"
+// Canonical provider IDs used by the engine.
+const (
+	Claude  = "claude"
+	Codex   = "codex"
+	Copilot = "copilot"
+	Cursor  = "cursor"
+	Grok    = "grok"
+	Kimi    = "kimi"
+	Qwen    = "qwen"
+)
+
+// Source keys stored by the history ledgers when they differ from the provider ID.
+const (
+	ClaudeCodeSource = "claude-code"
+	OpenCodeSource   = "opencode"
+	ZCodeSource      = "zcode"
+)
 
 var aliases = map[string]struct {
 	tool   string
 	ledger bool
 }{
-	"codex":       {"codex", true},
-	"claude-code": {"claude", true},
-	"opencode":    {"opencodego", true},
-	ZCodeSource:   {"zai", true},
-	"glm":         {"zai", false},
+	Codex:            {Codex, true},
+	ClaudeCodeSource: {Claude, true},
+	OpenCodeSource:   {"opencodego", true},
+	ZCodeSource:      {"zai", true},
+	"glm":            {"zai", false},
 }
 
 // Canonical resolves an engine source or tool ID. Unknown names pass through
@@ -53,6 +68,16 @@ func LedgerSource(tool string) string {
 	return ""
 }
 
+// AliasSources returns every exact source alias, including non-ledger aliases.
+func AliasSources() []string {
+	var sources []string
+	for source := range aliases {
+		sources = append(sources, source)
+	}
+	slices.Sort(sources)
+	return sources
+}
+
 // LedgerSources returns the exact source names recognized by the history ledgers.
 func LedgerSources() []string {
 	var sources []string
@@ -71,4 +96,16 @@ func LocalHistoryScope(source string) string {
 		return tool + ".local_history"
 	}
 	return ""
+}
+
+// Aliases returns the exact noncanonical aliases of a canonical tool ID.
+func Aliases(tool string) []string {
+	result := []string{}
+	for source, alias := range aliases {
+		if alias.tool == tool && source != tool {
+			result = append(result, source)
+		}
+	}
+	slices.Sort(result)
+	return result
 }

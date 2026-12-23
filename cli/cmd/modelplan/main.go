@@ -120,6 +120,8 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
                                        imported.json, marked as imported; needs each tool's history consent
   modelplan history --remove-imported
                                        delete exactly the imported history
+  modelplan history --repair-dry-run   count saved OpenCode and ZCode rows that can be verified
+  modelplan history --repair-usage     report the same counts, then correct verified saved usage
   modelplan declare <planId> [generation] [--region ID]
                                        record which plan pays for another vendor's model (GLM through
                                        Z.ai in Claude Code) in ~/.config/modelplan/local.json, so
@@ -130,6 +132,7 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
   modelplan doctor                     show base URL, cache and publication state
   modelplan doctor shapes [--tool T] [--out DIR] [--yes]  debug: structure-only samples of reader inputs, folder + zip
   modelplan doctor readers [--refresh] sanitised native-reader verification; cache only by default
+  modelplan doctor usage [--json] [--show-ids]  check admitted local usage readers (30 days; offline)
   modelplan doctor models              model ids recorded locally that the catalog does not list yet
   modelplan doctor --share             sanitised cache source/status report; no readers or network
   modelplan diagnostics --share        copy-safe versions, enabled scopes and recent error codes
@@ -236,7 +239,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	// A private copy of OpenCode's database left by a process that exited before its cleanup (macrevb-1388-9).
-	detect.RemoveStaleOpenCodeDBCopies(time.Now())
+	if len(args) == 0 || (args[0] != "doctor" && args[0] != "history") {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
+	}
 	if len(args) > 0 && args[0] == "app-server" {
 		return appServerCmd(args[1:], stdin, stdout, stderr)
 	}
@@ -283,8 +288,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	importDays := fs.Int("days", 0, "history --import: how many days back (7, 30 or 90; default 30, at most 371)")
 	importFirstRun := fs.Bool("first-run", false, "history --import: only if the first-run import has not run yet")
 	removeImported := fs.Bool("remove-imported", false, "history: delete the imported history")
+	repairDryRun := fs.Bool("repair-dry-run", false, "history: report usage repair counts without changing saved history")
+	repairUsage := fs.Bool("repair-usage", false, "history: report and apply verified usage repairs")
 	readOnly := fs.Bool("read-only", false, "desktop: read what is on disk without writing, refreshing or starting anything")
 	withHistory := fs.Bool("history", false, "desktop: include the 7/30-day performance history and rankings in the snapshot")
+	showIDs := fs.Bool("show-ids", false, "doctor usage: explicitly show unpublished model IDs")
 	refreshReaders := fs.Bool("refresh", false, "doctor readers: explicitly refresh admitted readers within request budgets")
 	share := fs.Bool("share", false, "doctor: print a sanitised share report")
 	shapeTool := fs.String("tool", "", "doctor shapes: tool to sample (codex, claude, gemini, grok, antigravity, kiro, opencode, zcode, or all)")
@@ -313,6 +321,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 		c.offline = true
+	}
+	if cmd == "doctor" && fs.NArg() > 0 && fs.Arg(0) == "usage" {
+		if fs.NArg() != 1 || *share || *refreshReaders {
+			fmt.Fprintln(stderr, "usage: modelplan doctor usage [--json] [--show-ids]")
+			return exitUsage
+		}
+		return doctorUsage(stdout, stderr, c, *showIDs)
+	}
+	if cmd == "doctor" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
+	}
+	if *showIDs {
+		fmt.Fprintln(stderr, "--show-ids requires doctor usage")
+		return exitUsage
 	}
 	if cmd == "doctor" && fs.NArg() > 0 && fs.Arg(0) == "shapes" {
 		if fs.NArg() != 1 || *share || *refreshReaders {
@@ -377,6 +399,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
+	if *repairDryRun || *repairUsage {
+		if cmd != "history" || fs.NArg() != 0 || *repairDryRun == *repairUsage || *importHistory || *removeImported || *effortSuggestion != "" {
+			fmt.Fprintln(stderr, "usage: modelplan history --repair-dry-run | --repair-usage")
+			return exitUsage
+		}
+		return historyRepairCmd(stdout, stderr, *repairUsage)
+	}
+	if cmd == "history" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
+	}
 	open := store.Open
 	if cmd == "windows" || cmd == "detect" || cmd == "consent" || cmd == "connect" || cmd == "disconnect" || (cmd == "desktop" && *readOnly) || (cmd == "publication" && c.offline) {
 		open = store.Locate // creates nothing

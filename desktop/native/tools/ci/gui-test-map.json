@@ -84,6 +84,7 @@
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
           "RingCardTimingTests",
+          "SurfaceRecoveryTests",
           "WP15WidgetRingCardGUITests"
         ]
       }
@@ -127,7 +128,7 @@
     {
       "area": "widget-window",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{QuotaWidgetSpotlight,ShowQuotaWidgetRequest,HostVerifiedWindowAdapter,HostPairedProjection,ProductionDockFactory,T2ProductionAppearance,WidgetEmptyReason}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{QuotaWidgetSpotlight,ShowQuotaWidgetRequest,HostVerifiedWindowAdapter,HostPairedProjection,HostHeldContent,ProductionDockFactory,T2ProductionAppearance,WidgetEmptyReason}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -141,6 +142,7 @@
           "ResourceDockBridgeTests",
           "SettingsFrameWindowServerTests",
           "ShowQuotaWidgetRequestTests",
+          "SurfaceRecoveryTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
         ]
@@ -175,14 +177,17 @@
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
           "CrashLaunchHookJourneyTests",
+          "CredentialNormalEntryTests",
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
+          "DockCardDismissalJourneyTests",
           "DockCarryKeepsWidgetTests",
           "DockPulseDragLogicTests",
           "DockPulseDragPersistenceTests",
           "DockPulsePlacementNormalEntryTests",
           "DockRingCarryOrderTests",
+          "DockRingReadoutNormalEntryTests",
           "EngineLifecycleNormalEntryTests",
           "EngineRowsEntryTests",
           "FirstRunLaunchJourneyTests",
@@ -205,6 +210,7 @@
           "SET926SystemFallbackJourneyTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
+          "SurfaceRecoveryTests",
           "U6StatusItemFrameTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests",
@@ -238,6 +244,7 @@
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
           "CrashLaunchHookJourneyTests",
+          "CredentialNormalEntryTests",
           "D166ResetCreditTests",
           "D238LaterInstalledToolTests",
           "D377StatusAutoDisplayTests",
@@ -288,6 +295,7 @@
           "SettingsPluginsRefreshTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
+          "SurfaceRecoveryTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests",
@@ -334,6 +342,7 @@
           "DockContentProviderTests",
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
+          "IgnitionEntryTests",
           "NormalEntryActivityTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
@@ -371,6 +380,7 @@
         "app-integration": [
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
+          "CredentialNormalEntryTests",
           "DockPulsePlacementNormalEntryTests",
           "DockRingCarryOrderTests",
           "EngineLifecycleNormalEntryTests",
@@ -402,6 +412,7 @@
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
           "HeldDockDropTests",
+          "IgnitionEntryTests",
           "NormalEntryActivityTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",

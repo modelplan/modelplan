@@ -14,4 +14,6 @@ runs:
         "$RUNNER_TEMP/pointer_drive" --self-test
     - name: Scoped menu locator and native receipt tests (no input/AX query)
       shell: bash
-      run: swift test --package-path desktop/native/verification/StatusMenu --scratch-path "$RUNNER_TEMP/menu-verification" --jobs 2 -Xswiftc -DMODELPLAN_TEST_ONLY_SPI
+      run: |
+        set -o pipefail
+        swift test --package-path desktop/native/verification/StatusMenu --scratch-path "$RUNNER_TEMP/menu-verification" --jobs 2 -Xswiftc -DMODELPLAN_TEST_ONLY_SPI 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" pointer-helper

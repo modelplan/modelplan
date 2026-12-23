@@ -137,7 +137,7 @@ func find(_ element: AXUIElement, attribute name: String, equals wanted: String,
     }
     return nil
 }
-func press(pid: Int32, by key: String, value: String, within scope: String? = nil, action: String = kAXPressAction) -> Bool {
+func press(pid: Int32, by key: String, value: String, within scope: String? = nil) -> Bool {
     var left = 6000
     let app = application(pid)
     let name = key == "title" ? kAXTitleAttribute : key == "subrole" ? kAXSubroleAttribute : kAXIdentifierAttribute
@@ -150,7 +150,7 @@ func press(pid: Int32, by key: String, value: String, within scope: String? = ni
             if find(root, attribute: kAXIdentifierAttribute, equals: scope, depth: 0, left: &probe) == nil { continue }
         }
         if let hit = find(root, attribute: name, equals: value, depth: 0, left: &left) {
-            return AXUIElementPerformAction(hit, action as CFString) == .success
+            return AXUIElementPerformAction(hit, kAXPressAction as CFString) == .success
         }
     }
     return false
@@ -270,9 +270,6 @@ case ("modes", 1): emit(modes())
 case ("setmode", 3): emit(["set": setMode(width: Int(number(arguments[1])), height: Int(number(arguments[2])))])
 case ("press", 4), ("press", 5):
     emit(["pressed": press(pid: Int32(number(arguments[1])), by: arguments[2], value: arguments[3], within: arguments.count > 4 ? arguments[4] : nil)])
-case ("increment", 4), ("decrement", 4):
-    let action = arguments[0] == "increment" ? kAXIncrementAction : kAXDecrementAction
-    emit(["pressed": press(pid: Int32(number(arguments[1])), by: "id", value: arguments[2], within: arguments[3], action: action)])
 case ("stats", 2): emit(stats(path: arguments[1]))
 case ("diff", 3): emit(difference(arguments[1], arguments[2]))
 case ("hit", 3): emit(hit(x: number(arguments[1]), y: number(arguments[2])))

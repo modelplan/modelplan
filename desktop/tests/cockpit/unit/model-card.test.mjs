@@ -4,8 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {faderModel,cardText,effortLine,stripAria,lcdView,CARD_LINE} from '../../../cockpit/study/rocket-r1/fader-view.js';
-import {approxCost,tokShort} from '../../../cockpit/study/rocket-r1/mfd-pages/fmt.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {approxCost,tokShort} from '../../../cockpit/shared/runtime/mfd-pages/fmt.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
 import {assertChartOrder} from '../chart-order.mjs';
 import {cardUsage,currentEffort,CURRENT_WINDOW_MS} from '../../../cockpit/.tmp/compiled/src/model-card.js';
 
@@ -62,6 +62,19 @@ test('CKP-FAD-52 a trial reads "试 XHigh / 当前 High" with no multiple; every
  }
  assert.deepEqual(effortLine('XHigh','High'),{cur:'XHigh',rec:''},'"XHigh ★High" does not fit: the current effort alone');
  assert.deepEqual(effortLine('High','Med'),{cur:'High',rec:'Med'});
+});
+
+test('CKP-FAD-52 Rocket cards keep distinct model versions within nine characters',()=>{
+ setLanguage('en');
+ for(const [name,label] of [
+  ['Claude Sonnet 5.5','Sonnet5.5'],
+  ['Claude Sonnet 5.1','Sonnet5.1'],
+  ['Claude Opus 5.5','Opus 5.5'],
+ ]){
+  const c=channel(fader({name}));
+  assert.equal(cardText(c.card)[0],label);
+  assert.ok(stripAria(c).startsWith(name + ':'));
+ }
 });
 
 test('macrevb-1052-1 an unaliased long name and "1000B 100%" are bounded on the card; the accessible name keeps the full text',()=>{

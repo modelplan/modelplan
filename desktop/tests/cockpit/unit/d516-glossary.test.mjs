@@ -5,11 +5,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readdirSync} from 'node:fs';
-import {tables} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {tables} from '../../../cockpit/shared/runtime/i18n.js';
 
 globalThis.document??={documentElement:{}};
-const dir=new URL('../../../cockpit/study/rocket-r1/strings/',import.meta.url);
-for(const f of readdirSync(dir).filter(f=>f.endsWith('.js')))await import(new URL(f,dir));
+for(const path of ['../../../cockpit/shared/runtime/strings/','../../../cockpit/study/rocket-r1/strings/']){
+ const dir=new URL(path,import.meta.url);
+ for(const f of readdirSync(dir).filter(f=>f.endsWith('.js')))await import(new URL(f,dir));
+}
 
 // [name, language, pattern]: the glossary's "forbidden variants" column.
 const BANNED=[

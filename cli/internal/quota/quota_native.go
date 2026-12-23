@@ -95,7 +95,6 @@ func legacyNativeReader(p Paths, provider string) bool {
 type readerAdapter interface {
 	contract.Provider
 	Detect(context.Context) adapterTarget
-	ConsentScope() string
 	DiagnosticRoute() string
 	Read() *nativeReader
 	ParseWindows(json.RawMessage, time.Time) codexbarEntry
@@ -110,18 +109,21 @@ type adapterTarget struct {
 var readerAdapters = map[string]readerAdapter{}
 
 func registerReaderAdapter(adapter readerAdapter) {
-	scope, ok := consent.Definition(adapter.ConsentScope())
-	if !ok || scope.Class == consent.Local {
-		panic("invalid reader adapter scope")
+	vendor := adapter.Vendor()
+	for _, route := range adapter.Routes() {
+		scope, ok := consent.Definition(route.Permission)
+		if !ok || scope.Class == consent.Local || scope.Tool != vendor {
+			panic("invalid reader adapter scope")
+		}
 	}
-	if readerAdapters[scope.Tool] != nil || adapter.Vendor() != scope.Tool {
+	if readerAdapters[vendor] != nil {
 		panic("duplicate reader adapter")
 	}
 	if err := providers.Register(adapter); err != nil {
 		panic("invalid reader adapter routes: " + err.Error())
 	}
-	readerAdapters[scope.Tool] = adapter
-	nativeReaders[scope.Tool] = adapter.Read()
+	readerAdapters[vendor] = adapter
+	nativeReaders[vendor] = adapter.Read()
 }
 
 // nativeReaders: the registry. A provider without one stays on CodexBar.
@@ -416,7 +418,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		return errors.New("no native provider is on")
 	}
-	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
+	unlock, ok := consent.TryCacheLock(filepath.Join(p.Cache, "observed", "native.lock"))
 	if !ok {
 		for _, x := range on {
 			// P2-06: the doctor's refresh lost the shared lock before any read: note the cause.
@@ -1130,11 +1132,14 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		e, ok := by[x.Provider]
 		e, ok = nativeJoin(p, x, e, ok, now)
 		bal := s.balance(x.Provider)
+		if ok && e.Balance != nil {
+			bal = e.Balance
+		}
 		var revisionWindows []Window
 		expired := false
 		accountCount := len(r.Accounts)
 		if ok {
-			expired = e.expiredQuotaReading || expiredQuotaWindows(e.Windows, e.ObservedAt, now, "", true)
+			expired = e.expiredQuotaReading || expiredQuotaWindows(e.Windows, e.ObservedAt, now, e.PoolKey, true)
 			revisionWindows = append([]Window(nil), e.Windows...)
 			e.Windows = visibleQuotaWindows(e.Windows, e.ObservedAt, now)
 		}
@@ -1170,7 +1175,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "missing", "not read yet"
 		case x.Provider == "kimi" && now.Sub(e.ObservedAt) > staleAfter && (len(e.Windows) > 0 || bal != nil):
 			st.Status, st.Reason = "stale", "Kimi reading older than 60 minutes"
-			account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
+			account := Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt,
 				Windows: append([]Window(nil), e.Windows...), Via: "native", Subscription: e.binding("api-key"),
 				ReportedModels: e.ReportedModels, RevisionWindows: revisionWindows, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
 			r.Accounts = append(r.Accounts, account)
@@ -1185,7 +1190,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			if (x.Provider == "zai" || readingSurvivesFailure(e.ErrorCode) || e.ErrorCode == "runtime_missing" && stabilityReader(x.Provider)) &&
 				(len(e.Windows) > 0 || bal != nil) && retainedReadingShown(p, x, e) {
 				// D506: the last good reading stays, marked retained (stale), until a read succeeds or a definite state clears it.
-				account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...),
+				account := Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...),
 					Via: "native", Subscription: e.binding("api-key"), ReportedModels: e.ReportedModels, RevisionWindows: revisionWindows, retained: true, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)}
 				if len(account.Windows) > 0 || account.Credits != nil {
 					r.Accounts = append(r.Accounts, account)
@@ -1200,7 +1205,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			if x.Provider == "cursor" {
 				basis = "cursor-auth"
 			}
-			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: windows, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels, Credits: bal,
+			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt, Windows: windows, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels, Credits: bal,
 				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now), sourceDetail: nativeSourceDetail(x.Provider, e)})
 		}
 		if x.Provider == "zai" && x.Blocked == "" && st.Status == "missing" && st.ErrorCode == "" {
@@ -1216,7 +1221,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			r.Accounts[accountCount].expiredQuotaReading = expired
 		} else if ok && x.Blocked == "" && (st.Status == "empty" || st.Status == "stale") &&
 			e.Status == "ok" && !e.ObservedAt.After(now) {
-			account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
+			account := Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt,
 				Via: "native", Subscription: e.binding("api-key"), expiredQuotaReading: expired}
 			// API balances have an independent deadline. Carry only a past balance
 			// from this admitted capture for rows to withdraw and classify.
@@ -1229,7 +1234,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			}
 		}
 		if ok && len(revisionWindows) > 0 {
-			r.RevisionAccounts = append(r.RevisionAccounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
+			r.RevisionAccounts = append(r.RevisionAccounts, Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt,
 				Windows: []Window{}, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding("api-key"),
 				ReportedModels: e.ReportedModels, Cards: e.Cards, Credits: bal, sourceDetail: nativeSourceDetail(x.Provider, e)})
 			r.RevisionSources = append(r.RevisionSources, SourceStatus{Source: st.Source, Status: e.Status, ErrorCode: e.ErrorCode})
@@ -1370,7 +1375,7 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 		!readingGenerationAccepted(p, x.Provider, e.ReadingGeneration, "") {
 		ok = false
 	}
-	if ok && (e.Status == "ok" || len(e.Windows) != 0 || e.expiredQuotaReading) && !captureAllowed(p, x.Provider, e.Admission, false) {
+	if ok && (e.Status == "ok" || len(e.Windows) != 0 || e.Balance != nil || e.expiredQuotaReading) && !captureAllowed(p, x.Provider, e.Admission, false) {
 		ok = false
 	}
 	return e, ok
@@ -1607,11 +1612,11 @@ func KeychainGrantRead(ctx context.Context, p Paths, provider string, now time.T
 // A provider failure or a success keeps its floor and any Retry-After.
 func claudeBackoffIsLocal(cache string) bool {
 	s, err := loadReaderState(cache, "claude")
-	if err != nil || s.Failures == 0 || !s.LocalBackoff || len(s.Entries) == 0 {
+	if err != nil || s.Failures == 0 && s.KeychainRetries == 0 || !s.LocalBackoff || len(s.Entries) == 0 {
 		return false
 	}
 	for _, e := range s.Entries {
-		if e.Status == "ok" || !credentialStageFailure(e) {
+		if e.Status == "ok" || !credentialStageFailure(e) && !claudeFileExpiredFailure(e) {
 			return false
 		}
 	}
@@ -1661,6 +1666,12 @@ func noteZaiDispatchDeferred(ctx context.Context, p Paths, provider string, now 
 func zcodeLoginRoute(p Paths, provider string) bool {
 	g, ok := p.ReaderAccessGrant(provider)
 	return ok && provider == "zai" && g.ConfigSource != nil && g.ConfigSource.Tool == zcodeLoginTool
+}
+
+// claudeFileExpiredFailure: the saved login had expired before the read. A provider refusal and a
+// login that expires during the read carry their own codes.
+func claudeFileExpiredFailure(e readerEntry) bool {
+	return e.Status == "expired" && e.ErrorCode == statusErrorCode("expired")
 }
 
 func credentialStageFailure(e readerEntry) bool {

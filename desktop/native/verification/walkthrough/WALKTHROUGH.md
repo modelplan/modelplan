@@ -105,6 +105,7 @@ the second open (G3-42). `setDisplay` records the display it set and `fits` the 
 
 The card name must match the hovered tile. The hover observation supplies the card's saved tree, capture frame and checks.
 The collapse step requires a visible sliver and no expanded tile.
+Auto-Collapse is turned off again after every passed collapse, also when the reveal step failed.
 The reveal step compares the widget window with its earlier frame. The Deck must fit between the menu
 bar and the Dock in the display-size steps. The synthetic seed includes a subscription at 0% for the exhausted tile
 and its hover card. Each step may name its owner ledger requirement.
@@ -167,8 +168,9 @@ can inspect each evidence gap. The `notch-geometry` job is described below.
   `modelplan history --import --first-run --offline` (the first-run import path). The manifest checks that the CLI
   imported Codex turns.
 - Reset news: an announced reset credit (AIHot link) and a confirmed one, added to the pinned client before launch.
-  `add_reset_events` re-addresses the client object, manifest and state as the CLI verifies them. `dogfood-reset-events`
-  fails if the patch cannot be applied.
+  `add_reset_events` re-addresses the client object, manifest and state as the CLI verifies them; in a schemaVersion 2
+  client the news goes inside the record table, since any other key there makes the CLI reject the whole publication and
+  every model reads Unlisted (#2753). `dogfood-reset-events` fails if the patch cannot be applied.
 - `walk.brightDesktop` sets the light desktop picture before the first step, so every shot shows seams and halos as
   the owner sees them. `walk.skipFreshProfile` skips the 120-second fresh-profile probe (the synthetic leg keeps it).
 
@@ -216,9 +218,10 @@ so an app with a missing resource bundle starts on the Mac that built it and cra
 
 ## Native controls and empty profiles
 
-Every walkthrough leg requires native part IDs. Keys use AXPress, the range lever uses AXIncrement and AXDecrement,
-and the dogfood knob still uses a scroll detent. The English synthetic leg checks the full control list in accessibility
-order, with roles, labels, enabled states and the help text of disabled controls. The displayed LCD page is also checked.
+Every walkthrough leg requires native part IDs. The range steps, the second subscription key and Alerts use pointer
+clicks on the native control; the page keys, All and Close use AXPress; the dogfood knob uses a scroll detent. The
+English synthetic leg checks the full control list in accessibility order, with roles, labels, enabled states and the
+help text of disabled controls. The displayed LCD page is also checked.
 
 The synthetic job then walks `steps-empty.json` twice using the same relocated app and helper with new disposable
 profiles. The readers-off profile explicitly denies all detected scopes and requires consent for any default reader.

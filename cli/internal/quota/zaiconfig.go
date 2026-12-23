@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
@@ -33,7 +34,7 @@ type zaiConfigSourceKey struct{}
 func RefreshConfiguredZai(ctx context.Context, cache string, source ZaiConfigSource, now time.Time) ZaiConfigResult {
 	ctx = context.WithValue(ctx, zaiConfigSourceKey{}, source)
 	if _, blocked := zaiConfigAdmission(ctx); blocked == "" && cache != "" {
-		unlock, ok := lockFile(filepath.Join(cache, "observed", "native.lock"), now, 2*nativeTimeout)
+		unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "native.lock"))
 		if ok {
 			defer unlock()
 			collectZaiConfig(ctx, nil, cache, now)
@@ -231,7 +232,7 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 				state = "not_detected"
 			case "unsupported_login", "region_refused", "no_plan":
 				state = "not_supported_yet"
-			case "keychain_unset", "keychain_denied", "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable":
+			case "keychain_unset", "keychain_denied", "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable", "keychain_temporarily_unavailable":
 				state = "keychain"
 			}
 			e.Error = zaiConfigNext(state)

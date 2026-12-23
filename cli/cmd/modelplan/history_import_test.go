@@ -94,3 +94,24 @@ func TestHistoryImportCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryRepairDryRunCommand(t *testing.T) {
+	consentFixtureHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	cache := filepath.Join(t.TempDir(), "CANARY-CACHE")
+	t.Setenv("MODELPLAN_CACHE", cache)
+	var out, errb bytes.Buffer
+	if code := run([]string{"history", "--repair-dry-run"}, nil, &out, &errb); code != 0 {
+		t.Fatal(code, errb.String())
+	}
+	const want = `{"provenRows":0,"wrongRows":0,"provenRequests":0,"unverifiedRows":0,"unverifiedImportedRows":0}`
+	if strings.TrimSpace(out.String()) != want || errb.Len() != 0 {
+		t.Fatalf("expected counts only, got %q and %q", out.String(), errb.String())
+	}
+	if _, err := os.Stat(cache); !os.IsNotExist(err) {
+		t.Fatalf("dry run created a cache, stat returned %v", err)
+	}
+	if code := run([]string{"history", "--repair-dry-run", "--repair-usage"}, nil, &out, &errb); code != exitUsage {
+		t.Fatalf("conflicting repair options returned %d", code)
+	}
+}

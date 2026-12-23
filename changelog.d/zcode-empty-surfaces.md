@@ -1,0 +1,1 @@
+The Cockpit shows models from local usage when a subscription has no session-ranked models, explains why ZCode history cannot be assigned to an account, and clarifies when this Mac has no recorded use.

@@ -2,7 +2,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CockpitBridge,MAX_MESSAGE_BYTES } from '../../../cockpit/.tmp/compiled/src/bridge.js';
-import { appearance,capture,commands,pageId,sessionId,source,shell } from '../fixture.mjs';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { reminderUnreadIDs } from '../../../cockpit/.tmp/compiled/src/caution-ack.js';
+import { engineProviders, PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
+import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { appearance,capture,rawCommands as commands,pageId,sessionId,source,shell } from '../fixture.mjs';
+
+// The TE modules import the plain-JS shared runtime, which tsc does not emit: link it before loading them.
+linkCompiledStudy();
+const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const { tapeHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
 function fixture() {
   const events=[],calls=[];let retained=null,id=100;
   const view={clear(){retained=null;calls.push('clear');},render(data){retained=data;calls.push('render');},nextDeadline(){return null;},tick(now){calls.push(['tick',now]);},configure(){calls.push('configure');},updateAppearance(){calls.push('appearance');},shell(){calls.push('shell');},active(v){calls.push('active:'+v);},dispose(){calls.push('dispose');}};
@@ -615,4 +624,84 @@ test('b8-owner-63: the shell carries an optional boolean busy to the view; anyth
   assert.equal(f.bridge.receive(f.send('shell',{...shell,busy:'yes'}),source),false);
   assert.equal(f.bridge.receive(f.send('shell',{...shell}),source),true);
   assert.equal('busy' in seen.at(-1),false,'an older host that sends no busy leaves it out');
+});
+
+// The query fixtures cross the very same decoder as a native display message.
+for (const [id, replay] of Object.entries(engineProviders())) {
+  test('provider production query decodes: ' + id, () => {
+    const f = fixture();
+    assert.ok(replay.display);
+    assert.equal(f.bridge.receive(f.send('display', { data: replay.display }), source), true);
+    assert.deepEqual(f.retained(), replay.display);
+  });
+}
+for (const [id, scenario] of Object.entries(PROVIDER_SCENARIOS)) {
+  if (!id.includes('production-quota-only') && !/^provider-(codex|zcode|claude|opencodego)-(bound|unbound|imported)$/.test(id) && id !== 'provider-antigravity-ten-days') continue;
+  test('provider surface replay decodes: ' + id, () => {
+    const f = fixture(), data = scenario.mut(scenes[scenario.scene]().data);
+    assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
+    assert.deepEqual(f.retained(), data);
+  });
+}
+
+test('D667: one update offer is included once in the shared unread report and acknowledged by identity', () => {
+  const offer = '00000000-0000-4000-8000-000000000123';
+  const ordinary = 'a'.repeat(32);
+  assert.deepEqual(reminderUnreadIDs([ordinary, ordinary], offer), [ordinary, offer]);
+  assert.deepEqual(reminderUnreadIDs([ordinary, offer], offer), [ordinary, offer]);
+  const f = fixture();
+  assert.equal(f.bridge.receive(f.send('display', {data:capture()}), source), true);
+  assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer}), source), true);
+  assert.equal(f.bridge.action('teAcknowledgeUpdate', offer), true);
+  assert.equal(f.events.at(-1).key, offer);
+  assert.equal(f.events.at(-1).action, 'teAcknowledgeUpdate');
+  assert.deepEqual(reminderUnreadIDs([ordinary]), [ordinary]);
+});
+
+test('D831: the read flag of an offered update is a boolean on the appearance message', () => {
+  const offer = '00000000-0000-4000-8000-000000000123';
+  const f = fixture();
+  assert.equal(f.bridge.receive(f.send('display', {data:capture()}), source), true);
+  assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer, teUpdateRead: true}), source), true);
+  assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer, teUpdateRead: 'yes'}), source), false);
+});
+
+// #2589: use the generated engine replay of a pasted-key subscription, including its actual row ID,
+// route, quota display and single five-hour window. The published calendar is the separate details seam.
+test('P2-51 pasted-key ZCode peak calendar survives the bridge and hatches today and seven days, never thirty', () => {
+  const f = fixture(), data = engineProviders()['zcode-quota-only'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  assert.equal(data.projection.rows[0].accounts[0].route, 'api_key_api');
+  data.details = { version: 1, sources: [], subscriptions: [], sessions: [], sessionCoverage: 'unavailable', resetEvents: [], alerts: [], peaks: [
+    { rowId: 'zai', startsAt: '2026-11-04T12:00:00Z', endsAt: '2026-11-04T14:00:00Z', status: 'tentative' },
+    { rowId: 'zai', startsAt: '2026-11-09T12:00:00Z', endsAt: '2026-11-09T16:00:00Z', status: 'tentative' },
+    { rowId: 'zai', startsAt: '2026-11-24T12:00:00Z', endsAt: '2026-11-24T16:00:00Z', status: 'tentative' },
+  ] };
+  assert.equal(f.bridge.receive(f.send('plugins', { plugins: { version: 1, entries: [], settings: {} } }), source), false);
+  assert.equal(f.bridge.lastReject, 'plugins.view');
+  assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
+  assert.deepEqual(f.retained().details.peaks, data.details.peaks);
+  const render = (range, compact) => {
+    const retained = f.retained();
+    return tapeHTML(retained, quotaRows(retained, now), undefined, now, range, 'en', value => value.en, undefined, compact);
+  };
+  for (const [range, count] of [['today', 1], ['7d', 2], ['30d', 0]]) {
+    for (const compact of [undefined, () => 'GLM']) {
+      const html = render(range, compact);
+      assert.equal((html.match(/class="te-tape-peak"/g) ?? []).length, count, range);
+      assert.equal(/Peak \(tentative\)/.test(html), count > 0, range);
+    }
+  }
+  // Missing rules are said in the lane's name and tooltip; a lane with data carries no text of its own.
+  const spoken = /class="te-tape-lane"[^>]* aria-label="([^"]+) · Peak rules unavailable" title="\1 · Peak rules unavailable"/;
+  for (const compact of [undefined, () => 'GLM']) assert.doesNotMatch(render('7d', compact), spoken);
+  for (const peaks of [[], undefined]) {
+    data.details.peaks = peaks;
+    assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
+    for (const compact of [undefined, () => 'GLM']) {
+      const html = render('7d', compact);
+      assert.match(html, spoken);
+      assert.doesNotMatch(html.replace(/<[^>]*>/g, ''), /Peak rules unavailable/);
+    }
+  }
 });
