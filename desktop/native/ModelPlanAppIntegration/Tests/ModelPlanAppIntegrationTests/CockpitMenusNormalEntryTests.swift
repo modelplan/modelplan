@@ -212,7 +212,7 @@ extension CommunityCockpitEntryTests {
                 XCTAssertTrue(entry.handleStatusClick(try event(.leftMouseUp, statusWindow, at: point)))
             }
             @MainActor func openFromMenu(_ menu: NSMenu) throws {
-                let item = try XCTUnwrap(menu.items.first { $0.title == "Open Full Panel" || $0.title == "打开完整面板" })
+                let item = try XCTUnwrap(menu.items.first { $0.title == "Open Deck" || $0.title == "打开完整面板" })
                 XCTAssertTrue(item.isEnabled)
                 menu.performActionForItem(at: menu.index(of: item))
                 XCTAssertFalse(page.isClosing)

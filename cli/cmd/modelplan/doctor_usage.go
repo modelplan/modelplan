@@ -80,7 +80,7 @@ func doctorUsage(stdout, stderr io.Writer, c common, show bool) int {
 	rows := consent.BuildStable(func(a consent.Admission) []doctorUsageRow {
 		var rows []doctorUsageRow
 		for _, tool := range localusage.HistoryProviders() {
-			n, ids, result := localusage.CheckUsage(ctx, home, tool, now, a)
+			n, ids, result := localusage.CheckUsage(ctx, home, st.Dir, tool, now, a)
 			rows = append(rows, usageRow(tool, n, ids, result, index, show))
 		}
 		for _, source := range toolid.LedgerSources() {

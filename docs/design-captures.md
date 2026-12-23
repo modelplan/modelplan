@@ -4,6 +4,37 @@ The `design-captures` workflow renders the production windows of a ready native 
 images as the artifact `design-captures-pr-<pr>-<full head sha>` (14 days). It is report-only: it is not a required
 check and stays in the merge gate's ignored-workflow list.
 
+## Automatic dispatch
+
+`design-capture-readiness` (hosted Linux, `scripts/design-capture-readiness.mjs`) dispatches this workflow for an open,
+non-draft, owner-authored, same-repository PR into `main` whose current head has no stored capture of its scenario set.
+
+- **Which PRs.** A ready PR with a `Design-captures:` line, or one that changes `desktop/native` and has a
+  `Visual-change:` line other than `none` (default scenario). A draft is never captured automatically (dispatch it by
+  hand); the hold label does not stop a capture.
+- **When.** The build proof at that head is `mac-compile` success for Swift or `desktop/native` changes. Other PRs get no
+  `mac-compile`, so their `U11 cockpit web` success at the head stands in (`ci` for paths U11 does not watch). A ready
+  native PR already starts its own capture through this workflow's `pull_request` trigger, so a finished `mac-compile`
+  does not wake the readiness run. A finished `U11 cockpit web` or `design-captures` run wakes it, and a sweep every 30
+  minutes covers missed captures.
+- **Once.** The key is PR, head SHA and scenario set, recorded by every capture run as the artifact
+  `design-capture-set-pr-<pr>-<sha>-<set>`. A queued or running capture of the head is waited for, however old. A run that finds its
+  set already captured, or being captured by an earlier run, skips the captures; dispatch with `force` to capture again.
+  A stored capture counts for a set only when the run's latest attempt uploaded
+  `design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>` after capturing it.
+- **One request.** The head is read again right before the dispatch, and the request is never retried. When it fails,
+  the run is looked for; if none shows, the sweep sends nothing else and the next one looks again.
+- **Bounds.** Two failed runs that would count as a capture (see below) end a key until a new head or set. A run that could not read the PR head counts; only a
+  run that read it and found another head does not. Failed runs are asked for by conclusion, so newer runs do not renew
+  the allowance. At most two captures are queued or running when it
+  dispatches.
+- **Shared harness failure.** Capture failures of two PRs with no success between them (in the order the runs finished) open one issue and fail that
+  readiness run. Only runs that would count as a capture are evidence (`main`'s definition, or a same-repository
+  `pull_request` run of a PR that leaves the workflow alone). Nothing is dispatched until the issue is closed.
+
+Each dispatched run is a cold `swift test` build on `macos-15`; nothing from `mac-compile` is reused. Jobs measured on
+2026-12-21 ran 4.5 to 6.6 minutes.
+
 ## Choosing scenarios
 
 Add one line to the PR body:

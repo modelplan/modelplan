@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { HOUR, nextUnblockedReset, tapeHTML } from '../../../cockpit/.tmp/compiled/src/skins/te/tape.js';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+
+// The compiled page code imports the plain-JS modules that tsc does not emit; link them before loading it.
+linkCompiledStudy();
+const { HOUR, nextUnblockedReset, tapeHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
 
 const now = Date.UTC(2026, 11, 15, 12);
 const window = (reset, remaining) => ({

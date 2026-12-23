@@ -200,7 +200,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       const available = metered || usable && !windows.some(window => window.remaining !== null && unavailable(window, start, now));
       const apiBalance = row.account?.kind === 'api' ? row.account.credits?.balance : undefined;
       if (row.failed || row.consent || (!usable && !metered && typeof apiBalance !== 'number')) return '';
-      if (row.stale) return compactName && at === 0 ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) : '';
+      if (row.stale) return '';
       if (!compactCurrent) return '';
       const overage = windows.some(window => window.full && window.remaining === 0 && !(start >= window.reset));
       const hardStop = windows.some(window => window.remaining === 0 && unavailable(window, start, now));
@@ -208,8 +208,11 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
         (hardStop || row.account?.kind === 'api' ? 'empty-rail' : 'forecast');
       return item(kind, label + ' · ' + teTapeLegend[locale][kind], start, stop);
     }).join('');
-    const resetTimes = windows.filter(window => window.remaining !== null && (!compactName || !!selected || window.remaining === 0 ||
-      (window.wire.durationSeconds ?? Infinity) >= DAY / 1000)).map(window => window.reset).filter(at => at > now && at < end);
+    // D926: with several subscriptions the Glance marks a 5-hour reset only when that window is used up, on a kept lane too.
+    const marked = (window: QuotaWindow) => !compactName || !!selected || window.remaining === 0 ||
+      (window.wire.durationSeconds ?? Infinity) >= DAY / 1000;
+    const resetTimes = windows.filter(window => window.remaining !== null && marked(window))
+      .map(window => window.reset).filter(at => at > now && at < end);
     const resets = !month && usable ? (compactName ? [...new Set(resetTimes)] : spacedPins(resetTimes, span))
       .map(at => item(compactName && !compactCurrent ? 'retained-reset' : 'reset',
         label + ' · ' + (at === returnsWithinQuota(row, now) ?
@@ -235,7 +238,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const missingRules = row.row.id === zcodeRowID && row.account && !row.consent && !rules.length;
     // A lane with data carries no text: missing rules are said by its accessible name and tooltip.
     const spoken = escapeHTML(missingRules ? label + ' · ' + teTapeLegend[locale].peakMissing : label);
-    const notices = !row.account || row.consent || !compactCurrent || row.account.kind === 'api' ? [] :
+    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
+    const notices = !row.account || row.consent || (!compactCurrent && !retained) || row.account.kind === 'api' ? [] :
       announcements.filter(event => event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
         (!compactName || event.kind !== 'reset_credit') &&
         (!event.planIds?.length || event.planIds.includes(row.account!.plan.id))).flatMap(event => {
@@ -244,8 +248,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       });
     const monthlyWindow = month && row.display.readingUsable ?
       (selected ? windows.find(window => window.remaining !== null) : monthMarkerWindow(windows, now)) : undefined;
-    const retained = !compactName && !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
-    const retainedResets = retained ? [...new Set(laneWindows.map(window => window.reset))]
+    const retainedResets = retained ? [...new Set(laneWindows.filter(window => rows.length === 1 || marked(window)).map(window => window.reset))]
       .filter(at => at > now && at < end).map(at =>
         item('retained-reset', label + ' · ' + review('tapeRecovery') + ' ' + eventStamp(at), at)).join('') : '';
     const earlyReset = monthlyWindow ? Math.min(...notices.filter(({ event }) =>
@@ -271,7 +274,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}"` : ''}>${nameHTML(label)}
-      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) + retainedResets : monthBands + bands + peaks + gapBand + resets + marks + backText}</div></div>`;
+      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) + retainedResets + (compactName ? marks : '') : monthBands + bands + peaks + gapBand + resets + marks + backText}</div></div>`;
   }).join('');
   if (!html) return '';
   return `<div class="te-time" data-role="quota-tape" data-range="${range}"${view.strip ? ' data-strip' : ''} data-lanes="${lanes.length}" ${compactName ? 'data-read-only' : 'tabindex="0"'} role="group" aria-label="${review("tapeLabel")}">

@@ -49,7 +49,7 @@ export const teLongColumn = {
 /** The Glance's own words (#2607). Nothing here says a quota lasts unless the engine judged it. */
 export const teGlanceWords = {
   en: {
-    all: (count: number) => `Quota · All ${count}`, short: '5h', more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Full Panel`,
+    all: (count: number) => `Quota · All ${count}`, short: '5h', more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Deck`,
     unread: 'not read yet · see what first', waiting: 'waiting for consent',
     used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)',
     restLasts: (count: number) => `The other ${count} last to their reset`,
@@ -257,12 +257,14 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time:
 export const teHomeQuotaWords = {
   en: {
     noUsageSource: 'Not reported', unusedRange: 'None on this Mac', unusedRangeTitle: 'No use on this Mac in this range',
+    unassignedHistory: 'Unassigned history',
     mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
     seeUsage: 'See {page}',
     reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },
   'zh-CN': {
     noUsageSource: '这家不给用量', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
+    unassignedHistory: '历史未归属',
     mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
     reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
   },

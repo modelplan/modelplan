@@ -242,16 +242,16 @@ for (const theme of ['day', 'night']) {
 }
 
 // D935 replaces D695 (#2624): the key is named for the panel it opens, wherever the Deck is.
-test('D935: the key reads Full panel and swaps its mark when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
+test('D935: the key reads Deck and swaps its mark when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
   const { receive } = await open(page);
   const expand = page.locator('[data-role=te-expand]');
-  await expect(expand).toHaveText('Full panel');
+  await expect(expand).toHaveText('Deck');
   // Prototype key: the mark first (a window with a small filled window inside), then the word, no trailing arrow.
   expect(await keyParts(expand, 4)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
-  await expect(expand).toHaveAccessibleName('Open the Full Panel (⌘↩)');
+  await expect(expand).toHaveAccessibleName('Open the Deck (⌘↩)');
   expect(await receive('glance', { offersDeck: true })).toBe(true);
-  await expect(expand).toHaveText('Full panel');
-  await expect(expand).toHaveAccessibleName('Bring the Full Panel forward (⌘↩)');
+  await expect(expand).toHaveText('Deck');
+  await expect(expand).toHaveAccessibleName('Bring the Deck forward (⌘↩)');
   expect(await keyParts(expand, 4)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
   expect(await receive('glance', { offersDeck: 'yes' })).toBe(false);
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-to-deck-1x.png'), scale: 'css' });
@@ -555,7 +555,7 @@ test('#1756 macrevb-1756-1: Glance hands the consent disclosure for that tool to
   const first = data.projection.rows[0];
   await page.getByRole('row').filter({ hasText: first.name.en }).getByRole('button', { name: first.name.en, exact: true }).click();
   await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
-  const handoff = page.getByRole('button', { name: /Allow in the Full Panel/ });
+  const handoff = page.getByRole('button', { name: /Allow in the Deck/ });
   await expect(handoff).toBeVisible();
   await page.keyboard.press('Enter');
   await handoff.click();
@@ -707,7 +707,7 @@ for (const locale of ['en', 'zh-CN']) {
     await page.screenshot({ path: testInfo.outputPath(`scene-eight-${name}.png`) });
   });
 
-  test(`#2644: the last line names the others, used up first, and opens the Full Panel (${locale})`, async ({ page }, testInfo) => {
+  test(`#2644: the last line names the others, used up first, and opens the Deck (${locale})`, async ({ page }, testInfo) => {
     const others = [['cursor', 'Cursor', 'Pro', ['w', 44, 50]], ['grok', 'Grok', 'Pro', ['m', 5, 400, 40]], ['minimax', 'MiniMax', 'Pro', ['w', 0, 60]]];
     await show(page, scene([codex, max, pro, zcode, antigravity, kimi, gemini, ...others]), testInfo, 'ten');
     await expect(page.locator('[data-role=glance-row-open]')).toHaveCount(7);

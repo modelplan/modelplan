@@ -933,7 +933,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance][data-finish=black] .te-brand { background-image:url('./assets/te/logo/ring-black-ink-32.svg') }
 .te-deck[data-form=glance] .te-wordmark { left:52px; top:23px }
 .te-deck[data-form=glance] [data-role=te-alert] { left:196px; top:20px; height:24px }
-/* D935: the name "Full panel" keeps the key's box and type size, so its sides give the room. */
+/* D935: the name (Deck / 完整面板) keeps the key's box and type size, so its sides give the room. */
 .te-deck[data-form=glance] [data-role=te-expand] { left:280px; top:20px; height:24px; display:inline-flex; justify-content:center; align-items:center; gap:3px;
   box-sizing:border-box; padding:0 4px; font-size:11px; font-weight:500; white-space:nowrap; --te-lamp-content:none }
 .te-deck[data-form=glance] [data-role=te-expand] > svg { flex:none }
