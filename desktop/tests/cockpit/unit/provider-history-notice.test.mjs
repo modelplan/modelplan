@@ -91,6 +91,20 @@ test('TE Where shows the local count notice the way it shows other session notic
   assert.equal(render(4).split('<p ').length, 2);
 });
 
+test('TE Where names local counts beside a history notice, and none without the day they were counted on', () => {
+  const now = Date.parse('2026-12-18T12:00:00Z'), ref = '0123456789abcdef';
+  const row = { id: ref, consent: false, account: { subscriptionRef: ref }, row: { id: 'antigravity', name: { en: 'Antigravity', zh: 'Antigravity' } } };
+  const window = { measure: 'reader-total', tokens: 42, models: [] };
+  const render = (availability, range, deliveredAt) => whereHTML({ subscriptions: [{ subscriptionRef: ref }], history: { coverage: 'local-history', subscriptions: [],
+    providerHistory: [{ tool: 'antigravity', availability }],
+    localCounts: [{ source: 'antigravity', subscriptionRef: ref, availability: 'partial', today: window, recent7d: window }] } },
+  [row], [row], row, range, { locale: 'en', showProjectNames: false }, now, deliveredAt, () => '').top;
+  assert.match(render('partial', 'today', now), /Local history is incomplete · Local counts cannot be linked/);
+  assert.match(render('ok', 'today', now), /te-where-empty">Local counts cannot be linked/);
+  assert.match(render('ok', '7d', now - 86_400_000), /Local counts cannot be linked/, 'a longer range stays under its known day');
+  assert.doesNotMatch(render('ok', '7d', NaN), /Local counts/);
+});
+
 test('a model seen only in local counts is a used model on the comparison page, never an unused one', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');

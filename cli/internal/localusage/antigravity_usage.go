@@ -637,7 +637,10 @@ var agModelTable = map[string]string{
 	"gemini-4-hydrogen-tiered-xhigh": "gemini-4-hydrogen-tiered-xhigh",
 	"gemini 4 hydrogen (high)":       "gemini-4-hydrogen-tiered-high",
 	"model_placeholder_m501":         "gemini-4-hydrogen",
-	"gemini 3.8 flash":               "gemini-3.8-flash", "gemini 3.8 flash thinking": "gemini-3.8-flash",
+	// Logged Claude effort ids count as their base model (#2112). Published spellings win over this table.
+	"claude-sonnet-5-5-medium": "claude-sonnet-5-5", "claude-sonnet-5-5-high": "claude-sonnet-5-5",
+	"claude-opus-5-5-high": "claude-opus-5-5",
+	"gemini 3.8 flash":     "gemini-3.8-flash", "gemini 3.8 flash thinking": "gemini-3.8-flash",
 	"gemini 3.7 flash": "gemini-3.7-flash", "gemini 3.7 flash thinking": "gemini-3.7-flash",
 	"gemini 3.7 pro": "gemini-3.7-pro", "gemini 3.7 pro thinking": "gemini-3.7-pro",
 	"gemini 3.6 flash": "gemini-3.6-flash", "gemini 3 flash": "gemini-3.6-flash",

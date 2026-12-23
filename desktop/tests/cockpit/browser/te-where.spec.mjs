@@ -1005,3 +1005,102 @@ test('#2118 unpublished models keep their names and tokens on Where and Usage', 
   await expect(usage).toContainText('3K');
   await expect(usage.locator('.star')).toHaveCount(0);
 });
+
+for (const [locale, words] of Object.entries({
+  en: { quota: 'Quota', usage: 'Usage', models: 'Models', where: 'Where', asOf: 'As of Nov 4, 2026', offer: 'History not allowed yet',
+    allow: 'Allow history…', missing: 'Local history not found', unread: 'No readings yet',
+    undated: '12 sessions · 2 running · From the listed sessions', dated: '12 sessions listed · 2 running · As of Nov 4, 2026' },
+  'zh-CN': { quota: '额度', usage: '用量', models: '模型', where: '去向', asOf: '截至 2026年11月4日', offer: '尚未授权读取历史',
+    allow: '允许读取历史…', missing: '没有找到本地历史', unread: '还没有读数',
+    undated: '12 个会话 · 运行中 2 个 按列表中的会话统计', dated: '已列出 12 个会话 · 运行中 2 个 · 截至 2026年11月4日' },
+})) {
+  const openLocalised = async (page, data, range, at = '2026-11-04T23:59:00Z') => {
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    await page.setViewportSize({ width: 580, height: 528 });
+    await page.clock.setFixedTime(new Date(at));
+    await page.goto('/?skin=te&pageId=' + pageId);
+    const send = commands();
+    const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+    expect(await receive('load', { appearance: { ...appearance, locale }, shell: { ...shell, range } })).toBe(true);
+    expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+    expect(await receive('display', { data })).toBe(true);
+    await page.getByRole('button', { name: words.where, exact: true }).press('Enter');
+    return { receive, lower: page.locator('[data-role=te-screen] > .te-lower'),
+      sessions: page.locator('[data-role=te-where-sessions]'), projects: page.locator('[data-role=te-where-projects]') };
+  };
+
+  test(`CKP-03 ${locale}: a seven-day Where kept past midnight shows its counted day in full`, async ({ page }) => {
+    const { receive, sessions, projects } = await openLocalised(page, usageData(), '7d');
+    const retained = page.locator('[data-role=te-where-retained]');
+    await expect(sessions).toContainText('Codex work');
+    await expect(retained).toHaveCount(0);
+    expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T00:00:00Z')), reason: 'deadline' })).toBe(true);
+    await expect(retained).toHaveText(words.asOf);
+    await expect(sessions).toContainText('Codex work');
+    await expect(projects).toContainText('Shared workshop');
+    // The dated heading stays inside the screen.
+    const [date, box] = await Promise.all([retained.boundingBox(), projects.boundingBox()]);
+    expect(date.x + date.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+    expect(await projects.locator('h2').evaluate(h => h.scrollWidth - h.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  for (const range of ['7d', '30d']) {
+    test(`CKP-03 ${locale}: the dated ${range} heading of a selected subscription stays on one line`, async ({ page }) => {
+      const data = usageData();
+      const today = data.history.usage.today;
+      const codex = today.sessions[1];
+      const sessions = Array.from({ length: 12 }, (_, index) => ({ ...codex, sessionRef: `00000000000000b${index.toString(16)}`,
+        running: index < 2, lastObservedAt: index < 2 ? '2026-11-04T23:58:00Z' : last }));
+      data.history.usage.recent7d = data.history.usage.recent30d = { ...today, sessions, sessionCount: sessions.length };
+      const { receive, projects } = await openLocalised(page, data, range);
+      await page.getByRole('button', { name: '1 · Codex' }).click();
+      const heading = projects.locator('h2 small');
+      const project = projects.locator('li').first();
+      await expect(heading).toContainText(words.undated);
+      await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(a => a.finished)));
+      const height = () => projects.locator('h2').evaluate(h => h.offsetHeight);
+      const before = { height: await height(), top: (await project.boundingBox()).y };
+      expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T00:00:00Z')), reason: 'deadline' })).toBe(true);
+      await expect(heading).toContainText(words.dated);
+      expect(await height()).toBe(before.height);
+      expect((await project.boundingBox()).y).toBeCloseTo(before.top, 1);
+      // One line of 11 px text, not merely the same two lines as before.
+      expect(before.height).toBeLessThan(20);
+    });
+  }
+
+  test(`CKP-05 ${locale}: Where offers the history permission and names unavailable history`, async ({ page }) => {
+    // Only Antigravity's history is allowed separately from its quota (#2145).
+    const fixtures = JSON.parse(readFileSync(new URL('../../shared/provider-surfaces.json', import.meta.url)));
+    const data = fixtures['antigravity-quota-only'].display;
+    const history = usageData().history;
+    history.usage.today = history.usage.recent30d;
+    data.history = { ...history, providerHistory: [{ tool: 'antigravity', availability: 'not_detected' }] };
+    // Noon: the fixture's quota reading (60 % left) is still current.
+    const { receive, lower, sessions, projects } = await openLocalised(page, data, 'today', '2026-11-04T12:00:00Z');
+    await page.getByRole('button', { name: /Antigravity/ }).first().click();
+    await expect(sessions).toHaveText(words.missing);
+    await expect(projects.getByText(words.missing, { exact: true })).toBeVisible();
+
+    expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }] })).toBe(true);
+    await expect(lower.getByText(words.offer, { exact: true })).toBeVisible();
+    await expect(sessions).toHaveCount(0);
+    await lower.getByRole('button', { name: words.allow, exact: true }).click();
+    expect(await page.evaluate(() => window.sent.filter(m => m.action === 'historyConsent').map(m => m.key))).toEqual(['antigravity']);
+
+    // The quota of this subscription was read, so no page with the offer may say that nothing was.
+    const top = page.locator('[data-role=te-screen] > .te-top');
+    await page.getByRole('button', { name: words.quota, exact: true }).click();
+    await expect(top).toContainText('60');
+    for (const name of [words.usage, words.models, words.where]) {
+      await page.getByRole('button', { name, exact: true }).click();
+      await expect(top.locator('.te-screen-title')).toContainText(name);
+      await expect(lower.getByText(words.offer, { exact: true })).toBeVisible();
+      await expect(lower.getByRole('button', { name: words.allow, exact: true })).toBeVisible();
+      await expect(page.locator('[data-role=te-screen]')).not.toContainText(words.unread);
+    }
+  });
+}

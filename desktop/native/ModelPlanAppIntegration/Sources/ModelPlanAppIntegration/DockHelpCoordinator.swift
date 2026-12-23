@@ -137,10 +137,10 @@ struct DockStatusHelpDismissal {
                 case .ringRefresh: return (zh ? "悬停查看详情 · 点击刷新" : "Hover to see details · click to refresh", zh ? "不再显示" : "Don't show again")
                 case .findWidget: return (EngineRowsText.widgetCollapsedHint.value(zh ? .chinese : .english), zh ? "知道了" : "OK")
                 case .widgetOff: return (EngineRowsText.widgetTurnedOffHint.value(zh ? .chinese : .english), zh ? "知道了" : "OK")
-                case .ignition: return (zh ? "点按打开完整面板" : "Tap to open Full Panel", zh ? "关闭" : "Close")
+                case .ignition: return (zh ? "点按打开完整面板" : "Tap to open Deck", zh ? "关闭" : "Close")
                 case .drag: return (zh ? "拖喷口换顺序，拖底座换到别的边" : "Drag a nozzle to reorder; drag the base to move to another edge", zh ? "关闭" : "Close")
                 // D88: the keys' glyphs are an arrow out of a box (detach) and an arrow into it (put back).
-                case .detach: return (zh ? "拖动标题条或点 ↗ 可把完整面板变成独立窗口" : "Drag the title strip or press ↗ to float the full panel as a window", zh ? "关闭" : "Close")
+                case .detach: return (zh ? "拖动标题条或点 ↗ 可把完整面板变成独立窗口" : "Drag the title strip or press ↗ to float the Deck as a window", zh ? "关闭" : "Close")
                 case .putBack: return (zh ? "点 ↙ 或拖回菜单栏图标即可贴在菜单栏" : "Press ↙ or drag it back to the menu-bar icon to attach it to the menu bar", zh ? "关闭" : "Close")
                 default: return nil
                 }

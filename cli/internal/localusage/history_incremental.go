@@ -1327,14 +1327,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			return r
 		}
 	}
-	if checking {
-		*diagnostic = s
-		return HistoryResult{Availability: s.Availability}
-	}
-	if projection == nil && len(s.Entries) == 0 && s.Availability == "ok" {
-		s.Availability = "not_supported_yet"
-	}
-	if s.Availability == "ok" {
+	// The diagnostic judges Grok by this same rule. Other readers keep rows that are unallocated
+	// by format (Droid totals, legacy Kimi steps), which it does not fail.
+	if s.Availability == "ok" && (!checking || tool == toolid.Grok) {
 		entries := s.Entries
 		if tool == "kimi" {
 			entries = kimiUnpairedEntries(entries, cutoff, now)
@@ -1348,6 +1343,13 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				break
 			}
 		}
+	}
+	if checking {
+		*diagnostic = s
+		return HistoryResult{Availability: s.Availability}
+	}
+	if projection == nil && len(s.Entries) == 0 && s.Availability == "ok" {
+		s.Availability = "not_supported_yet"
 	}
 	if s.Availability == "ok" {
 		gate.Failures = 0
