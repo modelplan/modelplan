@@ -80,9 +80,11 @@ for (const [theme, reduceMotion] of ['night', 'day'].flatMap(theme => [false, tr
         const updates = zh ? '下次成功读取后更新' : 'Updates after the next successful read.';
         const nextRead = page.getByText(updates, { exact: true });
         const line = `${expired} · ${updates}`;
+        // #2708: beside a usable reading the All view names the old subscription.
+        const named = `${zh ? 'Codex 读数已过期' : 'Codex reading is out of date'} · ${updates}`;
         expect(await receive('tick', { nowUnixMs: String(deadline), reason: 'deadline' })).toBe(true);
-        await expect(headline).toHaveText(line);
-        await expect(headline).toHaveAttribute('title', line);
+        await expect(headline).toHaveText(named);
+        await expect(headline).toHaveAttribute('title', named);
         await expect(nextRead).toBeVisible();
         await expectOneLine(page, updates);
         await screenshot('one-expired');
@@ -135,11 +137,12 @@ test('D791 D887 TE Deck explains rebuilt quota expiry alone and beside a current
   expect(await receive('display', { data })).toBe(true);
   await expect(headline).toHaveText(/resets/);
 
-  for (const [name, rows] of [['sole expired subscription', [expired]], ['expired beside current', [expired, current]]]) {
+  for (const [name, rows, heading] of [['sole expired subscription', [expired], 'Readings are out of date'],
+    ['expired beside current', [expired, current], 'Kimi Code reading is out of date']]) {
     await test.step(name, async () => {
       data.projection.rows = rows;
       expect(await receive('display', { data })).toBe(true);
-      await expect.soft(headline).toHaveText('Readings are out of date · Updates after the next successful read.', { timeout: 1500 });
+      await expect.soft(headline).toHaveText(`${heading} · Updates after the next successful read.`, { timeout: 1500 });
       await expect.soft(page.getByText('Updates after the next successful read.', { exact: true })).toBeVisible({ timeout: 1500 });
       await expectOneLine(page, 'Updates after the next successful read.');
     });

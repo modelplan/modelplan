@@ -115,6 +115,7 @@ export const teGlanceConclusion = {
     announced: (time: string) => ['announced reset', time, '(unconfirmed)'].filter(Boolean).join(' '),
     confirmed: (time: string) => ['extra reset', time, '(confirmed)'].filter(Boolean).join(' '),
     page: (page: number) => ` (page ${page})`,
+    expired: (names: string, count: number) => `${names} ${count > 1 ? 'readings are' : 'reading is'} out of date`,
   },
   'zh-CN': {
     unavailable: '现在都用不了 · 恢复时间未知',
@@ -127,6 +128,7 @@ export const teGlanceConclusion = {
     announced: (time: string) => time ? `官宣 ${time} 重置（待确认）` : '官宣重置（待确认）',
     confirmed: (time: string) => `${time ? time + ' ' : ''}额外重置（已确认）`,
     page: (page: number) => `（第 ${page} 页）`,
+    expired: (names: string) => `${names} 读数已过期`,
   },
 } as const;
 

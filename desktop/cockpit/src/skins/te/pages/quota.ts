@@ -4,7 +4,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
 import { teEdgeWords, teGapSpan, teGlanceConclusion, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
-import { glanceConclusion, glanceRowHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
+import { expiredHeading, expiredRows, expiryLead, glanceConclusion, glanceRowHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
@@ -15,7 +15,7 @@ import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML, tapePlateTime } from '../tape.js';
-import { eventNeighbours, plateOffset, readingOffset, tapeView } from '../tape-input.js';
+import { eventNeighbours, plateOffset, readingOffset, tapeEventList, tapeView } from '../tape-input.js';
 import { canPush } from '../tape-push.js';
 import { countedDay, sameLocalDay, subscriptionUsageTotals } from '../usage.js';
 
@@ -205,17 +205,23 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   if (gap) return gap;
   const { current, next } = eventNeighbours(c);
   const locale = c.appearance.locale, words = teQuotaWords[locale], events = teGlanceConclusion[locale];
-  const notice = !selected ? c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
+  const old = expiredRows(selected ? [selected] : c.rows);
+  const notice = selected ? old[0]?.display.availabilityNotice : c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
     const candidate = row.consent ? undefined : row.display.availabilityNotice;
     return candidate && (candidate.showWithAvailable || !c.rows.some(item => item.display.available)) &&
       (!best || candidate.priority > best.priority) ? candidate : best;
-  }, undefined) : undefined;
-  // Keep the engine's expiry notice ahead of routine resets. A run-out still shows the notice below it.
-  const event = c.tapeOffset ? current : notice && next?.kind !== 'forecast' && next?.kind !== 'overage' ? undefined : next;
-  const fallback = notice ? c.local(notice.heading) : c.rows.every(row => row.failed) ?
+  }, undefined);
+  // #2708: one subscription's page names it; the All view names the old ones only beside a usable reading, as the engine does.
+  const named = notice?.showWithAvailable &&
+    (selected || c.rows.some(row => row.display.readingUsable && !old.includes(row)));
+  const noticeHeading = notice && (named ? expiredHeading(c, old) : c.local(notice.heading));
+  // Keep the engine's expiry notice ahead of routine resets; a run-out or a return comes first, with the notice behind it.
+  const event = c.tapeOffset ? current : !notice ? next : notice.showWithAvailable ? expiryLead(tapeEventList(c), now) :
+    next?.kind === 'forecast' || next?.kind === 'overage' ? next : undefined;
+  const fallback = noticeHeading ?? (c.rows.every(row => row.failed) ?
     (hasRetainedQuota(c.rows) ? words.failedAll : c.text('cannotRead')) :
     c.rows.every(row => row.display.readingUsable && !row.display.available) ? events.unavailable :
-      events.none(teRangeNames[locale][c.range], c.range === 'today');
+      events.none(teRangeNames[locale][c.range], c.range === 'today'));
   const eventName = event && c.local(event.row.row.name);
   const bank = event ? Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE) : 0;
   const pageNote = !selected && bank !== c.page ? events.page(bank + 1) : '';
@@ -244,7 +250,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // The conclusion is one line (spec section 5, D756): an announced reset's reason or a notice's detail runs on at its end,
   // and beside an event the notice stays in the line's full text. Nothing is drawn below it, across the divider.
   const noticeDetail = notice?.detail ? c.local(notice.detail) : '';
-  const noticeLine = previewAt || !notice ? '' : [event ? c.local(notice.heading) : '', noticeDetail].filter(Boolean).join(' · ');
+  const noticeLine = previewAt || !notice ? '' : [event ? noticeHeading : '', noticeDetail].filter(Boolean).join(' · ');
   const title = [heading, c.note || noticeLine].filter(Boolean).join(' · ');
   const stampHTML = previewAt ? `<span class="te-tape-preview">${preview} <span class="te-tape-plate">${html(stamp)}</span></span>` : '';
   const factHTML = previewAt ? stampHTML + (eventHTML ? ' · ' + eventHTML : '') : eventHTML || html(heading);

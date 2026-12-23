@@ -65,8 +65,8 @@ test('#1932: the All view keeps the run-out headline and the expired reading det
   const current = row('claude', 'Claude Code', [win(five, { runOut: now + HOUR, pace: 'tight' })]);
   const rows = [expired, current];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\) · Readings[^"]*"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
-  assert.match(markup, /title="[^"]* · Readings are out of date · Updates after the next successful read\."/);
+  assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\) · Kimi Code reading[^"]*"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
+  assert.match(markup, /title="[^"]* · Kimi Code reading is out of date · Updates after the next successful read\."/);
   assert.doesNotMatch(markup, /te-tape-note/);
 });
 
@@ -382,7 +382,7 @@ test('#2233: the next return within quota stays visible alongside an expired-rea
   const rows = [expired, metered, forecast];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
   assert.match(markup, /title="Cursor back within quota 13:00 \(pay-as-you-go now\) · /);
-  assert.match(markup, /title="[^"]* · Readings are out of date · Updates after the next successful read\."/);
+  assert.match(markup, /title="[^"]* · Kimi Code reading is out of date · Updates after the next successful read\."/);
   assert.doesNotMatch(markup, /te-tape-note/);
 });
 
@@ -420,4 +420,55 @@ test('spec section 5: without a time every event kind reads as the preview text 
   assert.equal(teGlanceConclusion.en.reset('weekly', '13:00'), 'weekly resets 13:00');
   assert.equal(teGlanceConclusion['zh-CN'].reset('周', '13:00'), '周额 13:00 重置');
   assert.equal(teGlanceConclusion['zh-CN'].reset('', '13:00'), '13:00 重置');
+});
+
+// #2708: the engine's expiry notice, as Go sends it for a subscription whose reading was withdrawn for its age.
+const expiryNotice = { priority: 3, showWithAvailable: true, heading: { en: 'Readings are out of date', zh: '读数已过期' },
+  detail: { en: 'Updates after the next successful read.', zh: '下次成功读取后更新' } };
+const expiredRow = (id, name) => row(id, name, [], { stale: true, account: { kind: 'subscription', valueState: 'none' },
+  display: { state: 'stale', readingUsable: false, available: false, payAsYouGo: false, order: '', cells: [{}, {}], windows: [], availabilityNotice: expiryNotice } });
+const headingOf = markup => /<h2[^>]*>(.*?)<\/h2>/s.exec(markup)[1].replace(/<small class="te-conclusion-more">.*<\/small>/s, '').replace(/<[^>]*>/g, '');
+const deck = (locale, rows, selected, extra = {}) =>
+  conclusions(stub(locale, rows, { scope: selected?.id ?? 'all', ...extra }), selected, rows, now, false);
+
+test('#2708: the page of one expired subscription names it as out of date', () => {
+  for (const [locale, text] of [['en', 'Codex reading is out of date'], ['zh-CN', 'Codex 读数已过期']]) {
+    const old = expiredRow('codex', 'Codex');
+    for (const rows of [[old], [old, other('claude', 'Claude Code')]]) assert.equal(headingOf(deck(locale, rows, old)), text);
+  }
+});
+
+test('#2708: the Glance names the out-of-date subscriptions, also when every reading is old', () => {
+  for (const [locale, one, two, general] of [
+    ['en', 'Codex reading is out of date', 'Codex, Claude Code readings are out of date', 'Readings are out of date'],
+    ['zh-CN', 'Codex 读数已过期', 'Codex、Claude Code 读数已过期', '读数已过期']]) {
+    const codex = expiredRow('codex', 'Codex'), claude = expiredRow('claude', 'Claude Code');
+    const glance = (rows, selected) => deck(locale, rows, selected, { glance: true });
+    assert.equal(headingOf(glance([codex])), one);
+    assert.equal(headingOf(glance([codex, claude], codex)), one);
+    const both = glance([codex, claude]);
+    assert.equal(headingOf(both), two);
+    // A line too long for the Glance falls back to the engine's heading.
+    assert.ok(both.includes(`data-compact="${general}" title="${two}"`));
+    // Beside a usable reading a routine reset does not take the notice's place.
+    assert.equal(headingOf(glance([codex, other('cursor', 'Cursor')])), one);
+  }
+});
+
+test('#2708 D791: the All page puts a known return first and names the old subscriptions beside a usable reading', () => {
+  const codex = expiredRow('codex', 'Codex'), claude = expiredRow('claude', 'Claude Code');
+  const current = other('cursor', 'Cursor');
+  for (const [locale, named, general] of [['en', 'Codex reading is out of date', 'Readings are out of date'], ['zh-CN', 'Codex 读数已过期', '读数已过期']]) {
+    assert.equal(headingOf(deck(locale, [codex, current])), named);
+    assert.equal(headingOf(deck(locale, [codex, claude])), general);
+  }
+  // A routine reset comes before the return in time; the return still leads, with the notice behind it.
+  const used = other('cursor', 'Cursor', { remaining: 0, reset: now + 30 * HOUR });
+  const routine = other('kimi', 'Kimi', { reset: now + 2 * HOUR });
+  const rows = [codex, used, routine];
+  for (const extra of [{}, { glance: true }]) assert.match(headingOf(deck('en', rows, undefined, extra)), /Cursor ?back /);
+  assert.match(deck('en', rows), /title="Cursor back [^"]* · Codex reading is out of date · Updates after the next successful read\."/);
+  // A return beyond the seven days of the engine's sentence does not.
+  used.windows[0].reset = now + 8 * 24 * HOUR;
+  assert.equal(headingOf(deck('en', rows)), 'Codex reading is out of date');
 });

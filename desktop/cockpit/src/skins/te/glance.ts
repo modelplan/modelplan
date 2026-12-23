@@ -118,6 +118,18 @@ export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
   return { ordered: events.sort((a, b) => a.at - b.at), allBlocked };
 }
 
+/** #2708: the listed subscriptions whose reading the engine withdrew for its age. */
+export const expiredRows = (rows: readonly QuotaRow[]) =>
+  rows.filter(row => !row.consent && row.display.availabilityNotice?.showWithAvailable);
+
+/** #2708: the expiry notice's sentence with the old subscriptions named. */
+export const expiredHeading = (c: TE, old: readonly QuotaRow[]) => teGlanceConclusion[c.appearance.locale]
+  .expired(old.map(row => c.local(row.row.name)).join(c.text('listSeparator')), old.length);
+
+/** #2708: what still goes ahead of the expiry notice, in the engine's order: a run-out or a return in its seven days. */
+export const expiryLead = (ordered: readonly QuotaEvent[], now: number) => firstQuotaEvent(ordered.filter(event =>
+  (event.kind === 'forecast' || event.kind === 'restore' || event.kind === 'overage') && event.at <= now + tapeSpan(GLANCE_TAPE_RANGE)));
+
 function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | undefined, now: number) {
   const locale = c.appearance.locale, words = teGlanceConclusion[locale];
   const scope = selected ? [selected] : rows;
@@ -128,7 +140,16 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
     const restore = ordered.find(event => event.kind === 'restore');
     return restore ? nameHTML(words.earliest(c.local(restore.row.row.name), stamp(restore))) : html(words.unavailable);
   }
-  const event = firstQuotaEvent(ordered.filter(item => item.at <= now + tapeSpan(GLANCE_TAPE_RANGE)));
+  const old = expiredRows(scope);
+  const event = old.length ? expiryLead(ordered, now) :
+    firstQuotaEvent(ordered.filter(item => item.at <= now + tapeSpan(GLANCE_TAPE_RANGE)));
+  if (!event && old.length) {
+    const heading = expiredHeading(c, old);
+    if (old.length === 1) return nameHTML(heading);
+    // Several names too long for the Glance line fall back to the engine's unnamed heading (fitGlanceConclusion); the
+    // span clips nothing of its own, so the line can tell that it overflows.
+    return `<span data-compact="${html(c.local(old[0]!.display.availabilityNotice!.heading))}" title="${html(heading)}">${html(heading)}</span>`;
+  }
   if (!event) return html(words.none(teTapeWords[locale].sevenDays, false));
   const time = stamp(event), window = event.window ? c.local(event.window.wire.label) : '';
   const page = Math.floor(rows.indexOf(event.row) / PAGE_SIZE);
