@@ -398,6 +398,46 @@ func TestRetryAfterBeyondTheBackoffCapIsHonoured(t *testing.T) {
 	}
 }
 
+func TestRetryAfterDayBoundaries(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		for _, days := range []int{6, 7, 30} {
+			t.Run(fmt.Sprintf("%d/%dd", status, days), func(t *testing.T) {
+				wait := time.Duration(days) * 24 * time.Hour
+				now := now0
+				fs := newFeedServer(t, func(path string, hit int, w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Retry-After", fmt.Sprint(int64(wait/time.Second)))
+					w.WriteHeader(status)
+				})
+				f := newFallback(fs, &now)
+				has := func(row string) bool { return row == "codex" }
+				f.Records(true, has)
+				settle(t, f)
+				if fs.total() != 1 {
+					t.Fatalf("initial requests = %d, want 1", fs.total())
+				}
+				// Include the old seven-day cap when it falls inside the requested wait.
+				for _, elapsed := range []time.Duration{min(wait-time.Second, 7*24*time.Hour), wait - time.Second} {
+					now = now0.Add(elapsed)
+					f.Records(true, has)
+					settle(t, f)
+					if fs.total() != 1 {
+						t.Fatalf("requests = %d after %v, before Retry-After %v", fs.total(), elapsed, wait)
+					}
+				}
+				if due, ok := f.NextDue(); !ok || !due.Equal(now0.Add(wait)) {
+					t.Fatalf("next due = %v (%v), want %v", due, ok, now0.Add(wait))
+				}
+				now = now0.Add(wait)
+				f.Records(true, has)
+				settle(t, f)
+				if fs.total() != 2 {
+					t.Fatalf("requests = %d at Retry-After deadline, want 2", fs.total())
+				}
+			})
+		}
+	}
+}
+
 // The ordinary exponential backoff (no Retry-After) stays capped at two hours.
 func TestOrdinaryBackoffStaysCappedAtTwoHours(t *testing.T) {
 	now := now0

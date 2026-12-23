@@ -1,0 +1,1 @@
+`modelplan doctor usage` no longer passes Grok history that the local usage read reports as partial, or a recent OpenCode record whose token counts it cannot read, and it now resolves published Antigravity model aliases as the usage refresh does.

@@ -92,12 +92,16 @@ public struct EngineCredentialOperation: Sendable {
     public let delivery: EngineDeliveryContext
     public let deadline: ContinuousClock.Instant
     public let userAction: EngineUserAction?
+    /// Consult the engine's current consent before dispatching a password query.
+    public let confirmConsent: @Sendable () async -> Bool
 
-    public init(request: WireCredentialRequest, delivery: EngineDeliveryContext, deadline: ContinuousClock.Instant, userAction: EngineUserAction?) {
+    public init(request: WireCredentialRequest, delivery: EngineDeliveryContext, deadline: ContinuousClock.Instant,
+                userAction: EngineUserAction?, confirmConsent: @escaping @Sendable () async -> Bool = { false }) {
         self.request = request
         self.delivery = delivery
         self.deadline = deadline
         self.userAction = userAction
+        self.confirmConsent = confirmConsent
     }
 }
 

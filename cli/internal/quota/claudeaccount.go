@@ -93,12 +93,24 @@ func claudeProfiles() []ReaderProfile {
 }
 
 type claudeCredential struct {
-	OAuth *struct {
-		AccessToken      string   `json:"accessToken"`
-		ExpiresAt        int64    `json:"expiresAt"`
-		Scopes           []string `json:"scopes"`
-		SubscriptionType string   `json:"subscriptionType"`
-	} `json:"claudeAiOauth"`
+	OAuth *claudeOAuthLogin `json:"claudeAiOauth"`
+}
+
+type claudeOAuthLogin struct {
+	AccessToken      string   `json:"accessToken"`
+	ExpiresAt        int64    `json:"expiresAt"`
+	Scopes           []string `json:"scopes"`
+	SubscriptionType string   `json:"subscriptionType"`
+}
+
+// wellFormed: a token that can be sent and a recorded expiry. Anything else is malformed, which
+// is no expired login.
+func (l *claudeOAuthLogin) wellFormed() bool {
+	return l.AccessToken != "" && len(l.AccessToken) <= 16<<10 && !strings.ContainsAny(l.AccessToken, "\r\n") && l.ExpiresAt > 0
+}
+
+func (l *claudeOAuthLogin) expired(now time.Time) bool {
+	return l.ExpiresAt <= now.UnixMilli() || l.ExpiresAt <= claudeClock().UnixMilli()
 }
 
 func claudeFailure(state, notice string, codes ...string) readerOutcome {
@@ -174,27 +186,12 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 			}
 			return out
 		}
-		if r.Grant.Credential != nil {
-			b, status = r.Grant.Credential(ctx)
-			if status != "" {
-				clear(b)
-				return claudeCredentialFailure(status)
-			}
-		} else {
-			k := (keychain.Reader{Cache: r.Paths.Cache, Execute: claudeSecurity}).ClaudeCredentials(ctx, keychain.Policy{
-				Allowed: true, PriorGrant: r.Grant.KeychainPriorGrant, Interactive: r.Grant.Interactive, ProfileRef: r.ProfileKey,
-			})
-			if k.State != "ok" {
-				out := readerOutcome{Entry: readerEntry{Status: k.State, NextStep: k.NextStep, CredentialReadState: k.State}}
-				if k.State == "not-found" {
-					// G3-38 (owner D52): no credentials file and no Keychain login means
-					// Claude Code is installed but signed out, not a generic failure.
-					out.Entry.ErrorCode = "not_signed_in"
-				}
-				return out
-			}
-			b, status = k.Value, ""
+		var failed readerOutcome
+		var ok bool
+		if b, failed, ok = readClaudeKeychain(ctx, r); !ok {
+			return failed
 		}
+		status = ""
 	}
 	if status != "" {
 		return fail("unavailable", "Claude Code saved login is unreadable", fileErrorCode(status))
@@ -209,9 +206,43 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 	}
 	oauth := credential.OAuth
 	defer func() { oauth.AccessToken = "" }()
+	differs := func(key string) bool {
+		return meta.CredentialKey != "" && (key == "" || meta.CredentialKey != key)
+	}
 	credentialKey := readerHash(r.Paths.Cache, "claude:credential", oauth.AccessToken)
-	changed = meta.CredentialKey != "" && (credentialKey == "" || meta.CredentialKey != credentialKey)
-	if oauth.AccessToken == "" || len(oauth.AccessToken) > 16<<10 || strings.ContainsAny(oauth.AccessToken, "\r\n") || oauth.ExpiresAt <= r.Now.UnixMilli() || oauth.ExpiresAt <= claudeClock().UnixMilli() {
+	changed = differs(credentialKey)
+	expiredFileKey := ""
+	if fromFile && oauth.wellFormed() && oauth.expired(r.Now) && claudeKeychainReadable(r) {
+		// #2706: the file's login has expired and the user already allowed the Keychain, so the
+		// current login may be there. Any result but a usable login or a temporary failure of the
+		// Keychain itself leaves the file's own hint.
+		login, state := claudeKeychainLogin(ctx, r)
+		if login != nil {
+			key := readerHash(r.Paths.Cache, "claude:credential", login.AccessToken)
+			if !login.wellFormed() || login.expired(r.Now) || !contains(login.Scopes, "user:profile") {
+				login.AccessToken = ""
+				changed = changed && differs(key)
+				return fail("expired", "Open Claude Code to refresh")
+			}
+			oauth.AccessToken = ""
+			oauth, fromFile, expiredFileKey, credentialKey = login, false, credentialKey, key
+			changed = differs(credentialKey)
+		} else {
+			// The Keychain item was not seen, so a reading made with it is not known to be
+			// another account's: it stays, retained. A removed item leaves only the file's login.
+			if meta.FromKeychain && state != "not-found" {
+				changed = false
+			}
+			if state == keychainTemporary {
+				// #2760: whether the login has expired is not known yet; retry as for a missing file.
+				out := claudeCredentialFailure(state)
+				out.Invalidate = changed
+				return out
+			}
+			return fail("expired", "Open Claude Code to refresh")
+		}
+	}
+	if !oauth.wellFormed() || oauth.expired(r.Now) {
 		return fail("expired", "Open Claude Code to refresh")
 	}
 	if !contains(oauth.Scopes, "user:profile") {
@@ -256,6 +287,7 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 			binding = r.Previous.Account.Subscription
 		}
 	}
+	meta.FromKeychain = !fromFile
 	var usage json.RawMessage
 	state, retry, code := claudeGet(ctx, c, "/api/oauth/usage", oauth.AccessToken, usable, &usage, r.Now)
 	if state != "" {
@@ -279,13 +311,103 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		out.Invalidate = true
 		return out
 	}
+	if expiredFileKey != "" {
+		// The same for a new file login that arrived while the Keychain's login was read.
+		if key := claudeFileCredentialKey(r.Profile.Root, r.Paths.Cache); key != "" && key != expiredFileKey {
+			out := claudeFailure("unavailable", "Claude Code sign-in changed during the read; refresh required")
+			out.Invalidate = true
+			return out
+		}
+	}
 	a := &Account{Source: "claude-code", Plan: meta.Plan, Via: "native", ObservedAt: r.Now.UTC(), Windows: reading.Windows, Subscription: binding}
 	// D99: the model access Claude Code itself cached locally; only that field, read-only, no extra request.
-	entry := readerEntry{Status: "ok", Account: a, Metadata: meta, ReportedModels: claudeModelAccess(r.Profile.AccountFile)}
+	models := claudeModelAccess
+	if meta.FromKeychain {
+		models = func(file string) []string { return claudeKeychainModelAccess(r.Paths.Cache, file, meta) }
+	}
+	entry := readerEntry{Status: "ok", Account: a, Metadata: meta, ReportedModels: models(r.Profile.AccountFile)}
 	if len(reading.Windows) == 0 {
 		entry.Notice = "This plan does not publish quota windows"
 	}
 	return readerOutcome{Entry: entry, RetryAfter: retry}
+}
+
+// claudeKeychainModelAccess: the models Claude Code cached belong to the account it is signed in to,
+// which need not be the Keychain login's. They are kept only when the file names the verified account
+// and organization of this reading; another, unknown or unreadable account gives none.
+func claudeKeychainModelAccess(cache, file string, meta readerMetadata) []string {
+	if IdentityOff() || meta.AccountKey == "" {
+		return nil
+	}
+	return claudeModelAccessOf(file, func(account, org string) bool {
+		return readerHash(cache, "claude:account", account) == meta.AccountKey &&
+			(org == "") == (meta.OrganizationKey == "") && readerHash(cache, "claude:organization", org) == meta.OrganizationKey
+	})
+}
+
+// readClaudeKeychain reads the one Claude Code Keychain item, through the app's operation when it is
+// connected. The caller has checked the Keychain permission. The outcome is set only on failure.
+func readClaudeKeychain(ctx context.Context, r readerContext) ([]byte, readerOutcome, bool) {
+	if r.Grant.Credential != nil {
+		b, status := r.Grant.Credential(ctx)
+		if status != "" {
+			clear(b)
+			return nil, claudeCredentialFailure(status), false
+		}
+		return b, readerOutcome{}, true
+	}
+	k := (keychain.Reader{Cache: r.Paths.Cache, Execute: claudeSecurity}).ClaudeCredentials(ctx, keychain.Policy{
+		Allowed: true, PriorGrant: r.Grant.KeychainPriorGrant, Interactive: r.Grant.Interactive, ProfileRef: r.ProfileKey,
+	})
+	if k.State != "ok" {
+		out := readerOutcome{Entry: readerEntry{Status: k.State, NextStep: k.NextStep, CredentialReadState: k.State}}
+		if k.State == "not-found" {
+			// G3-38 (owner D52): no credentials file and no Keychain login means
+			// Claude Code is installed but signed out, not a generic failure.
+			out.Entry.ErrorCode = "not_signed_in"
+		}
+		return nil, out, false
+	}
+	return k.Value, readerOutcome{}, true
+}
+
+// claudeKeychainReadable: the Keychain item belongs to the default profile only, and reading it for
+// an expired file needs the permission the user already gave, still in force now.
+func claudeKeychainReadable(r readerContext) bool {
+	profiles := claudeProfiles()
+	return r.Grant.Keychain && (r.Grant.StillValid == nil || r.Grant.StillValid()) &&
+		os.Getenv("CLAUDE_CONFIG_DIR") == "" && len(profiles) == 1 && profiles[0].Root == r.Profile.Root
+}
+
+// claudeKeychainLogin is the Keychain item's login, or nil and the closed state of the failed read.
+func claudeKeychainLogin(ctx context.Context, r readerContext) (*claudeOAuthLogin, string) {
+	b, failed, ok := readClaudeKeychain(ctx, r)
+	if !ok {
+		return nil, failed.Entry.Status
+	}
+	defer clear(b)
+	var credential claudeCredential
+	if json.Unmarshal(b, &credential) != nil || credential.OAuth == nil {
+		return nil, "unavailable"
+	}
+	return credential.OAuth, ""
+}
+
+// ClaudeFileLoginExpired reports a supported saved-login file whose login has expired. The app
+// server asks it, with the Keychain permission already checked, whether the app's Keychain
+// operation is needed; nothing but the answer leaves this function.
+func ClaudeFileLoginExpired(root string, now time.Time) bool {
+	if claudeLoginUnsupported(root) != "" {
+		return false
+	}
+	b, status := readBounded(filepath.Join(root, ".credentials.json"), 64<<10)
+	defer clear(b)
+	var credential claudeCredential
+	if status != "" || json.Unmarshal(b, &credential) != nil || credential.OAuth == nil {
+		return false
+	}
+	defer func() { credential.OAuth.AccessToken = "" }()
+	return credential.OAuth.wellFormed() && credential.OAuth.expired(now)
 }
 
 // claudeFileCredentialKey: the keyed binding of the saved-login file's access token now, or "".

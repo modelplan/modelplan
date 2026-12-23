@@ -5,11 +5,14 @@ import { escapeHTML, nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
+import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
 import { planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+const zcodeRowID = providerCatalogue.providers.find(provider =>
+  provider.routeIds.some(route => route === 'zai.manual_key'))?.id;
 
 /** Local calendar days from `now`, so DST cannot move a cutoff. */
 function daysAhead(date: Date, now: number) {
@@ -174,7 +177,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       .sort((a, b) => a.time - b.time).map(label => label.markup).join('');
   };
   const item = (kind: string, title: string, from: number, to?: number) =>
-    `<span class="te-tape-${kind}" data-tip="${escapeHTML(title)}" data-tape-left="${x(from)}"${
+    `<span class="te-tape-${kind}" data-tip="${escapeHTML(title)}"${kind === 'peak' ? ` title="${escapeHTML(title)}" aria-label="${escapeHTML(title)}"` : ''} data-tape-left="${x(from)}"${
       to === undefined ? (kind === 'reset' && !compactMark ? ` data-tape-event="${from}"` : '') :
         ` data-tape-right="${100 - parseFloat(x(to))}%"`}></span>`;
   const announcements = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []);
@@ -196,7 +199,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       const available = metered || usable && !windows.some(window => window.remaining !== null && unavailable(window, start, now));
       const apiBalance = row.account?.kind === 'api' ? row.account.credits?.balance : undefined;
       if (row.failed || row.consent || (!usable && !metered && typeof apiBalance !== 'number')) return '';
-      if (row.stale) return compactMark && at === 0 ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) : '';
+      if (row.stale) return '';
       if (!compactCurrent) return '';
       const overage = windows.some(window => window.full && window.remaining === 0 && !(start >= window.reset));
       const hardStop = windows.some(window => window.remaining === 0 && unavailable(window, start, now));
@@ -209,8 +212,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       .map(at => item(compactMark && !compactCurrent ? 'retained-reset' : 'reset',
         label + ' · ' + (at === returnsWithinQuota(row, now) ?
           teGlanceConclusion[locale].overage(eventStamp(at)) : review('tapeRecovery') + ' ' + eventStamp(at)), at)).join('') : '';
-    const peakWindows = month ? windows.filter(window => (window.wire.durationSeconds ?? Infinity) >= DAY / 1000) : windows;
-    const outages = monthOutages(peakWindows, now, end);
+    const outages = monthOutages(windows, now, end);
     const usablePeaks: { from: number; to: number }[] = [];
     let from = now;
     for (const outage of outages) {
@@ -218,14 +220,21 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       from = outage.to;
     }
     if (from < end) usablePeaks.push({ from, to: end });
-    const peaks = !row.account || !readingCurrent(row) || !row.display.readingUsable || !peakWindows.some(window => window.remaining !== null) ? '' :
-      (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id && peak.status === 'confirmed')
-      .map(peak => [Date.parse(peak.startsAt), peak.endsAt ? Date.parse(peak.endsAt) : end])
-      .filter(([from, to]) => from < end && to > now && from < to)
-      .flatMap(([start, finish]) => usablePeaks.map(({ from, to }) => [Math.max(start, from), Math.min(finish, to)]))
-      .filter(([start, finish]) => start < finish)
-      .map(([start, finish]) => item('peak', label + ' · ' + teTapeLegend[locale].peak, start, finish)).join('');
-    const notices = !row.account || row.consent || !compactCurrent || row.account.kind === 'api' ? [] :
+    const rules = (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id);
+    // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
+    const peaks = range === '30d' || !row.account || !readingCurrent(row) || !row.display.readingUsable || !row.windows.some(window => window.remaining !== null) ? '' :
+      rules.flatMap(peak => {
+        const start = Date.parse(peak.startsAt), finish = peak.endsAt ? Date.parse(peak.endsAt) : end;
+        const hint = peak.status === 'tentative' ? teTapeLegend[locale].peakTentative : teTapeLegend[locale].peak;
+        return usablePeaks.map(({ from, to }) => [Math.max(start, from), Math.min(finish, to)])
+          .filter(([from, to]) => from < to)
+          .map(([from, to]) => item('peak', label + ' · ' + hint, from, to));
+      }).join('');
+    const missingRules = row.row.id === zcodeRowID && row.account && !row.consent && !rules.length;
+    // A lane with data carries no text: missing rules are said by its accessible name and tooltip.
+    const spoken = escapeHTML(missingRules ? label + ' · ' + teTapeLegend[locale].peakMissing : label);
+    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
+    const notices = !row.account || row.consent || (!compactCurrent && !retained) || row.account.kind === 'api' ? [] :
       announcements.filter(event => event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
         (!compactMark || event.kind !== 'reset_credit') &&
         (!event.planIds?.length || event.planIds.includes(row.account!.plan.id))).flatMap(event => {
@@ -234,7 +243,6 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       });
     const monthlyWindow = month && row.display.readingUsable ?
       (selected ? windows.find(window => window.remaining !== null) : monthMarkerWindow(windows, now)) : undefined;
-    const retained = !compactMark && !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     const retainedResets = retained ? [...new Set(laneWindows.map(window => window.reset))]
       .filter(at => at > now && at < end).map(at =>
         item('retained-reset', label + ' · ' + review('tapeRecovery') + ' ' + eventStamp(at), at)).join('') : '';
@@ -256,8 +264,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     const laneName = compactMark && !selected ? compactMark(row) : escapeHTML(label);
-    return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${escapeHTML(label)}">${compactMark ? `<span title="${escapeHTML(label)}">${laneName}</span>` : nameHTML(label)}
-      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) + retainedResets : monthBands + bands + peaks + gapBand + resets + marks}</div></div>`;
+    return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}"` : ''}>${compactMark ? `<span title="${escapeHTML(label)}">${laneName}</span>` : nameHTML(label)}
+      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading'), now, end) + retainedResets + (compactMark ? marks : '') : monthBands + bands + peaks + gapBand + resets + marks}</div></div>`;
   }).join('');
   if (!html) return '';
   return `<div class="te-time" data-role="quota-tape" data-range="${range}"${view.strip ? ' data-strip' : ''} data-lanes="${lanes.length}" ${compactMark ? 'data-read-only' : 'tabindex="0"'} role="group" aria-label="${review("tapeLabel")}">

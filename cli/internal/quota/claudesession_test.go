@@ -3,6 +3,7 @@ package quota
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/store"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -960,4 +962,126 @@ func TestClaudeSessionOwnNewerStatusLineReadingWins(t *testing.T) {
 			t.Fatalf("%+v: status line replaced the projection: %+v", c, h)
 		}
 	}
+}
+
+func installModelPublication(t *testing.T, cache string) {
+	t.Helper()
+	t.Setenv("MODELPLAN_CACHE", cache)
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := os.ReadFile("../publication/testdata/b8-owner-62/client.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile("../publication/testdata/b8-owner-62/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := func(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+	const id = "6d6f937184321db6707eb88d"
+	if err := st.PutObject(hash(client), client); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutManifest(id, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveState(store.State{PublicationID: id, ManifestHash: hash(manifest), Component: "client", ComponentHash: hash(client)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClaudeSessionProjectionPublicationReplay(t *testing.T) {
+	a := sessionAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	const model = "auto:google:0bb591b009df2469"
+	batch := sessionBatch("session-main", "cli", claudeSessionNow.Add(-time.Minute), model)
+	writeClaudeSession(t, filepath.Join(root, "projects", "project", "session-main.jsonl"), batch.Records...)
+	ctx := context.Background()
+	RefreshClaudeSessions(ctx, root, cache, a, claudeSessionNow)
+	if got := sessionSelected(t, cache, a, "session-main", claudeSessionNow); got.Model != "" {
+		t.Fatal(got)
+	}
+	installModelPublication(t, cache)
+	if _, r := ReadClaudeSessions(cache, a, "session-main", claudeSessionNow); r.Availability == "ok" {
+		t.Fatal(r)
+	}
+	next := claudeSessionNow.Add(time.Minute)
+	r := RefreshClaudeSessions(ctx, root, cache, a, next)
+	if !r.Complete || r.BytesRead == 0 {
+		t.Fatal(r)
+	}
+	if got := sessionSelected(t, cache, a, "session-main", next); got.Model != model {
+		t.Fatal(got)
+	}
+	if r := RefreshClaudeSessions(ctx, root, cache, a, next.Add(time.Minute)); r.BytesRead != 0 {
+		t.Fatal(r)
+	}
+}
+
+// A replay of more than one pass never serves a model the current publication rejects.
+func TestClaudeSessionPublicationReplayAcrossPasses(t *testing.T) {
+	a := sessionAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	const model = "auto:google:0bb591b009df2469"
+	const sessions = 8
+	filler := []byte(`{"type":"file-history-snapshot"}`)
+	for i := range sessions {
+		id := fmt.Sprintf("session-%02d", i)
+		modified := claudeSessionNow.Add(-time.Duration(i+1) * time.Minute)
+		batch := sessionBatch(id, "cli", modified, model)
+		rows := [][]byte{batch.Records[0]}
+		for range 1500 {
+			rows = append(rows, filler)
+		}
+		path := filepath.Join(root, "projects", "project", id+".jsonl")
+		writeClaudeSession(t, path, append(rows, batch.Records[1])...)
+		if err := os.Chtimes(path, modified, modified); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := claudeSessionNow
+	// loaded counts sessions read under the current IDs; named counts those carrying the published one.
+	count := func() (loaded, named int) {
+		for i := range sessions {
+			p, _ := ReadClaudeSessions(cache, a, fmt.Sprintf("session-%02d", i), at)
+			if p.Selected == nil {
+				continue
+			}
+			if !p.CallerMissing {
+				loaded++
+			}
+			if p.Selected.Model == model {
+				named++
+			}
+		}
+		return loaded, named
+	}
+	converge := func(step string, published bool) {
+		t.Helper()
+		for passes := 0; passes < 8; passes++ {
+			at = at.Add(time.Minute)
+			r := RefreshClaudeSessions(context.Background(), root, cache, a, at)
+			loaded, named := count()
+			if !published && named != 0 {
+				t.Fatalf("%s: withdrawn model served: %+v", step, r)
+			}
+			if r.BytesRead == 0 {
+				if passes < 2 || loaded != sessions || (published && named != sessions) {
+					t.Fatalf("%s: %d passes, %d loaded, %d named", step, passes, loaded, named)
+				}
+				return
+			}
+		}
+		t.Fatalf("%s: did not converge", step)
+	}
+	installModelPublication(t, cache)
+	converge("published", true)
+	if err := os.Remove((&store.Store{Dir: cache}).StatePath()); err != nil {
+		t.Fatal(err)
+	}
+	converge("withdrawn", false)
+	installModelPublication(t, cache)
+	converge("published again", true)
 }
