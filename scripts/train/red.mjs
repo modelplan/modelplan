@@ -30,6 +30,7 @@ import { readJobAnnotations, testIds } from "./test-evidence.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { capacityNotes, isCapacityMiss, trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 import { SHARED_MAC_GROUP_NAMES } from "./shared-mac.mjs";
+import { replacementFor } from "./fallback.mjs";
 import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
 
 export const LABEL = "train-red";
@@ -301,7 +302,7 @@ export async function latestRunAt(gh, sha) {
 }
 
 // One pass. Returns the revert plan to hand to the revert job (or null).
-export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun = false, readRange = rangeOf, now = () => new Date().toISOString(), repo = "modelplan/modelplan", say = () => {} }) {
+export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun = false, switchOn = true, readRange = rangeOf, now = () => new Date().toISOString(), repo = "modelplan/modelplan", say = () => {} }) {
   // CR-1796709538: TRAIN_RED_INCIDENT (default off) gates every write of this pass: reruns, incidents and closes.
   if (!incidentOn) { say({ off: "TRAIN_RED_INCIDENT is not on: no rerun, no incident" }); return null; }
   const green = await readGreen(gh);
@@ -337,12 +338,25 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     const sameAttempt = (r) => r?.id === p.rerun && r.status === "completed" && r.run_attempt === p.rerunAttempt;
     if (!sameAttempt(exact) || !sameAttempt(newest)) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
     else {
-      if (dryRun) {
+      // Rerunning every failed job would also start hosted misses that a replacement already covered. Then rerun one failed leg
+      // only; the others are not reproduced, so the attribution goes to the fixer. Not with MAC_POOL_INVENTORY off.
+      const all = Array.from({ length: p.rerunAttempt }, (_, i) => cache.get(p.rerun + "#" + (i + 1)) ?? []).flat();
+      const covered = switchOn && all.some((j) => replacementFor(all, j));
+      const train = records.find((e) => e.sha === p.rerunSha).train;
+      // A failure outside every named check has the physical job's name as its key, not a leg's (#2555).
+      const physical = (key) => all.filter((j) => j.name === key && j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)).at(-1)?.id;
+      const target = covered ? train.failed.map((f) => train.legs.find((l) => l.key === f.key && l.id != null)?.id ?? physical(f.key)).find(Boolean) : null;
+      if (covered && !target) {
+        // Nothing can be started again on its own: open the incident now, or this red would be deferred on every pass.
+        say({ norerun: p.rerun, why: "no failed job can be rerun without a hosted miss that its replacement covers" });
+        p.incident = { fingerprint: green + ".." + p.rerunSha, green, red: p.rerunSha, latest: records.find(isRed).sha, run: p.rerun, attempt: p.rerunAttempt, failed: train.failed };
+      }
+      else if (dryRun) {
         const jobs = cache.get(p.rerun + "#" + p.rerunAttempt);
         say({ wouldRerun: p.rerun, jobs: jobs.filter((j) => ["failure", "cancelled", "timed_out"].includes(j.conclusion)).map((j) => j.name),
           kept: jobs.filter((j) => j.conclusion === "success").map((j) => j.name) });
-      } else await gh.post("/actions/runs/" + p.rerun + "/rerun-failed-jobs", {});
-      if (!dryRun) say({ reran: p.rerun });
+      } else await gh.post(target ? "/actions/jobs/" + target + "/rerun" : "/actions/runs/" + p.rerun + "/rerun-failed-jobs", {});
+      if (!dryRun && !(covered && !target)) say({ reran: p.rerun, ...(target ? { job: target } : {}) });
     }
   }
   let out = null;
@@ -380,7 +394,7 @@ async function main() {
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
   const gh = client({ token: env.GITHUB_TOKEN, repo });
   const out = await runRed({ gh, tools: gitTools(), incidentOn: env.TRAIN_RED_INCIDENT === "on", revertOn: env.TRAIN_RED_INCIDENT === "on" && env.TRAIN_REVERT === "on",
-    dryRun: process.argv.includes("--dry-run"), repo, say: (o) => console.log(JSON.stringify(o)) });
+    dryRun: process.argv.includes("--dry-run"), switchOn: env.INVENTORY_SWITCH?.toLowerCase() === "on", repo, say: (o) => console.log(JSON.stringify(o)) });
   if (out && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "revert=" + JSON.stringify(out) + "\n");
 }
 

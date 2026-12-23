@@ -140,7 +140,7 @@ type CockpitEffortLadder struct {
 // CockpitLadderBaseline is the effort Go chose to compare against in place of a current one, and why.
 type CockpitLadderBaseline struct {
 	Effort string `json:"effort" schema:"minLength=1,maxLength=64"`
-	Basis  string `json:"basis"` // recommended
+	Basis  string `json:"basis"` // recommended | fallback (a model with no recommendation: the effort its page shows)
 }
 
 // CockpitEffortComparison is digest.EffortComparison (arch K1) for one target effort. A value that cannot be stated

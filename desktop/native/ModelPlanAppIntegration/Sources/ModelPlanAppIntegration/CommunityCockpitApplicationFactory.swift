@@ -138,6 +138,7 @@ import ModelPlanResources
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {
             application.teHelpPageReady = { [weak coordinator] in coordinator?.presentedPageRendered == true }
+            application.cockpitRecovery = { [weak coordinator] in coordinator?.recover() }
             let onRenderVerified = coordinator.onRenderVerified
             coordinator.onRenderVerified = { [weak application] in
                 onRenderVerified?()

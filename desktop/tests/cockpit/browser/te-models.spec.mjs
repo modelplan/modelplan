@@ -2222,6 +2222,69 @@ test('model comparison: five used and six unused fill three rings and keep the s
   await expect(chart.locator('g.focus .model-name')).toContainText(before[0]);
 });
 
+test('model comparison: a selected unused ring reads like a used model and its knob rests on ★ and turns', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5), 'day');
+  const models = page.locator('[data-act=page3]');
+  await models.press('Enter');
+  const chart = page.locator('[data-role=te-effort-map]');
+  const badge = page.locator('.te-compare-head .te-badge');
+  const values = page.locator('[data-role=comparison-value]');
+  const face = page.locator('.te-dial-face');
+  // The selected model is drawn as the white line, not as a point, so the points before and after differ by that one model.
+  const costs = async () => new Map((await chart.locator('[data-role=te-model-point]').evaluateAll(nodes =>
+    nodes.map(node => [node.getAttribute('aria-label').split(' · ')[0], Number(node.dataset.cost)]))));
+  const sameCosts = (left, right) => {
+    const shared = [...left.keys()].filter(id => right.has(id));
+    expect(shared.length).toBeGreaterThan(3);
+    for (const id of shared) expect(right.get(id), id).toBe(left.get(id));
+    const byCost = map => shared.sort((x, y) => map.get(x) - map.get(y));
+    assertChartOrder(byCost(right).map(id => ({ id, pos: right.get(id) })), byCost(left), 'cost order of the points after selecting a ring');
+  };
+  const before = await costs();
+  const settled = async () => {
+    await expect(page.locator('.te-compare-name')).toHaveText('Model 11');
+    await expect(badge).toHaveText('★M');
+    await expect(badge).not.toContainText(/Now|Current/i);
+    await expect(values).toHaveText(['±0%', '×1.0', '×1.0']);
+    await expect(page.locator('.te-comparison .te-bar')).toHaveCount(3);
+    await expect(page.locator('.te-comparison .te-bar i.lit')).not.toHaveCount(0);
+    await expect(page.locator('.te-comparison .te-bar i.needle')).toHaveCount(3);
+    for (const bar of await page.locator('.te-comparison .te-bar').all()) expect(await bar.locator('i.lit').count()).toBeGreaterThan(0);
+    await expect(page.locator('.te-comparison [data-role=comparison-now]')).toHaveText(['Recommended ★M', 'Recommended ★M', 'Recommended ★M']);
+    expect(await face.evaluate(node => node.style.getPropertyValue('--te-detent'))).toBe('-60deg');
+  };
+  // The fixture lists no ladder for Model 11 in a scope, as for any model nobody used: only the engine's fallback ladder.
+  await chart.locator('.unused-model').first().click();
+  await expect(chart.locator('[data-role=te-selected-model-ring]')).toHaveCount(1);
+  await settled();
+  // Turning the knob previews the next tier with the engine's own step.
+  await page.getByRole('button', { name: 'Effort preview' }).press('ArrowRight');
+  await expect(badge).toHaveText('Preview H');
+  await expect(values).not.toHaveText(['±0%', '×1.0', '×1.0']);
+  expect(await face.evaluate(node => node.style.getPropertyValue('--te-detent'))).toBe('0deg');
+  await page.getByRole('button', { name: 'Effort preview' }).press('ArrowLeft');
+  await settled();
+  sameCosts(before, await costs());
+  // The page round trip keeps the plate and the numbers; selecting changed neither the points nor their cost order.
+  await page.locator('[data-act=page1]').press('Enter');
+  await models.press('Enter');
+  await settled();
+  sameCosts(before, await costs());
+});
+
+test('model comparison: Enter on a ring and More select an unused model the same way', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5), 'day');
+  await page.locator('[data-act=page3]').press('Enter');
+  const badge = page.locator('.te-compare-head .te-badge');
+  const values = page.locator('[data-role=comparison-value]');
+  const ring = page.getByRole('button', { name: /^Model 11 · Unused/ });
+  await ring.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.te-compare-name')).toHaveText('Model 11');
+  await expect(badge).toHaveText('★M');
+  await expect(values).toHaveText(['±0%', '×1.0', '×1.0']);
+});
+
 // Advance the real, element-scoped animations deterministically without waiting for WebKit frames.
 async function pauseComparisonDelays(page) {
   await page.locator('.te-top').evaluate(node => {

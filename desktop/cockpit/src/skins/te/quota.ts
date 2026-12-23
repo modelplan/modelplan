@@ -176,7 +176,7 @@ export interface ModelKey {
   unlisted?: boolean;
 }
 
-/** A fallback is a chart/compare reference only, never an observed or recommended tier. */
+/** A fallback is a comparison reference, never an observed or recommended tier. */
 export function unusedEffort(key: ModelKey | undefined): string | null {
   if (!key || key.current || key.model.recommended || key.model.efforts.some(level => level.star)) return null;
   return displayEffort(key.model.efforts, key.model.recommended).effort?.effort ?? null;
@@ -205,7 +205,8 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
         (!!fallback && candidate.baseline?.effort === fallback))) : undefined;
     const ladder = publishedLadder ?? ((fromUsage || visibleAll || !recommended) && model.efforts.length ?
       { model: model.id, current: '', efforts: model.efforts.map(level => level.effort), targets: [] } : undefined);
-    const base = (publishedLadder?.baseline || visibleAll) && recommended && ladder?.efforts.includes(recommended) ? recommended : null;
+    const baseline = publishedLadder?.baseline?.effort ?? (visibleAll ? recommended : null);
+    const base = baseline && ladder?.efforts.includes(baseline) ? baseline : null;
     return { model, current: null, base, ladder };
   };
   const withCatalogueModels = (used: ModelKey[], usageComplete: boolean) => {

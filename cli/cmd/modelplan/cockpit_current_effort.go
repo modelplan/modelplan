@@ -2,6 +2,7 @@
 package main
 
 import (
+	"math"
 	"slices"
 	"time"
 
@@ -120,13 +121,38 @@ func (e effortEvidence) current(scope, id string, used time.Time) *comparisonEvi
 	return winner
 }
 
-// cockpitFallbackLadder gives published detents a scope-independent comparison when the publication
-// recommends an effort. Models with efforts alone still have detents.
+// cockpitFallbackLadder gives published detents a scope-independent comparison against a baseline that is never a
+// current effort: the recommended one, or, for a model with no recommendation, the effort the page would show for it
+// (the highest scored ability, the cheaper on a tie; the client's displayEffort). A model with no scored effort has
+// detents alone.
 func cockpitFallbackLadder(m *digest.Model) wire.CockpitEffortLadder {
-	if m.Effort(m.Recommended) == nil {
+	base, basis := m.Recommended, "recommended"
+	if m.Effort(base) == nil {
+		base, basis = unrecommendedBaseline(m), "fallback"
+	}
+	if base == "" {
 		return cockpitEffortLadder(m, "")
 	}
-	out := cockpitEffortLadder(m, m.Recommended)
-	out.Current, out.Baseline = "", &wire.CockpitLadderBaseline{Effort: m.Recommended, Basis: "recommended"}
+	out := cockpitEffortLadder(m, base)
+	out.Current, out.Baseline = "", &wire.CockpitLadderBaseline{Effort: base, Basis: basis}
 	return out
+}
+
+// unrecommendedBaseline is displayEffort's pick for a model without a ★ tier, "" when no effort has both a finite
+// ability and a finite cost.
+func unrecommendedBaseline(m *digest.Model) string {
+	var best *digest.Effort
+	for i := range m.Efforts {
+		e := &m.Efforts[i]
+		if e.Ability == nil || e.Cost == nil || math.IsNaN(*e.Ability) || math.IsInf(*e.Ability, 0) || math.IsNaN(*e.Cost) || math.IsInf(*e.Cost, 0) {
+			continue
+		}
+		if best == nil || *e.Ability > *best.Ability || (*e.Ability == *best.Ability && *e.Cost < *best.Cost) {
+			best = e
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return best.Effort
 }

@@ -17,15 +17,14 @@ func TestSampling1122TransientProviderFileReadFailureNotMemoized(t *testing.T) {
 	writeZCodeProviders(t, home, zcodeStaleProviderFiles["no_selection"])
 
 	file := ZCodeProviderConfig(home)
-	if err := os.Chmod(file, 0o000); err != nil {
-		t.Fatal(err)
-	}
+	read := zcodeProviderRead
+	t.Cleanup(func() { zcodeProviderRead = read })
+	// An injected read error, which root cannot bypass. The file does not change, so its revision stays the same.
+	zcodeProviderRead = func(string) ([]byte, error) { return nil, codeError("file_unreadable", "configuration unavailable") }
 	if zcodeProviderFileKeyless(file) {
 		t.Fatal("fixture: the unreadable file classified as keyless")
 	}
-	if err := os.Chmod(file, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	zcodeProviderRead = read
 	if !zcodeProviderFileKeyless(file) {
 		t.Fatal("a transient read failure stuck: the restored file still classifies as keyed")
 	}
