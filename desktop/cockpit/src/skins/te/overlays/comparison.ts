@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { displayEffort, shortModelName } from '../../../../shared/runtime/model-display.js';
+import { comparableAcrossModels, displayEffort, shortModelName } from '../../../../shared/runtime/model-display.js';
 import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teCommonWords } from '../../../strings/te/common.js';
@@ -61,7 +61,7 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const badge = effort ? `<span class="te-badge">${badgeText}${badgeStar}${html(effortMark(effort))}</span> ` : '';
   const note = showing ? words.compareOnly : hint;
   const base = html(effortMark(baseEffort));
-  const provisional = key.model.efforts.some(level => level.effort === baseEffort && level.provisional);
+  const provisional = key.model.efforts.some(level => level.effort === baseEffort && !comparableAcrossModels(level));
   const marker = recommended ? words.recommendedMark : unused ? '' : words.nowMark;
   const basis = baseEffort ? words.vs + (recommended ? '★' : '') + base + (provisional ? words.provisional : '') + ' · ' : '';
   return `<h2 class="te-compare-head">${badge}${modelNameHTML(key.model.name, c.models?.map(entry => entry.model.name) ?? [], 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}</h2>
@@ -85,7 +85,8 @@ export function compareModels(c: TE, selected: ModelKey, other: ModelKey) {
   const costRatio = ratio(target.cost, baseline.cost);
   const speedRatio = ratio(baseline.time, target.time);
   const scale = barScale([{ abilityPercent, costRatio, speedRatio }]);
-  const close = Math.abs(target.ability! - baseline.ability!) <= .815;
+  const close = comparableAcrossModels(baseline) && comparableAcrossModels(target) &&
+    Math.abs(target.ability! - baseline.ability!) <= .815;
   const measures = [
     [c.text('ability'), close ? words.close : abilityChange(abilityPercent), scale.ability(abilityPercent), scale.ability(0)],
     [c.text('cost'), multiplier(costRatio), scale.cost(costRatio), scale.cost(1)],
@@ -96,7 +97,8 @@ export function compareModels(c: TE, selected: ModelKey, other: ModelKey) {
   const star = comparison.isStar ? '<i class="star">★</i>' : '';
   const title = modelNameHTML(other.model.name, peers, 'span', 'te-compare-name');
   const unused = other.unused ? `<span class="te-compare-unused">${words.notUsed}</span>` : '';
-  const note = words.vs + shortModelName(selected.model.name, peers) + ' ' + baseTier + ' · ' + words.comparisonOnly;
+  const provisional = comparableAcrossModels(baseline) ? '' : words.provisional;
+  const note = words.vs + shortModelName(selected.model.name, peers) + ' ' + baseTier + provisional + ' · ' + words.comparisonOnly;
   return `<h2 class="te-compare-head" data-role="te-model-comparison"><span class="te-badge">${star}${effortMark(target.effort)}</span> ${title}${unused}<small>${html(note)}</small></h2>
     <div class="te-comparison">${measures.map(([label, value, cells, baseCells], index) => {
       const needle = baseCells - 1;

@@ -31,8 +31,14 @@ const ENDPOINT_FAMILIES = [
   ["git-evidence", /^\/(?:git|commits|compare)(?:\/|$)/],
 ];
 
+// A wait before a retry; an aborted signal ends it.
+const pause = (ms, signal) => new Promise((ok, no) => {
+  const timer = setTimeout(ok, ms);
+  signal?.addEventListener("abort", () => { clearTimeout(timer); no(signal.reason); }, { once: true });
+});
+
 // guard (budget.mjs serveBudget): before() may refuse a request or give it an abort signal; after() hears that
-// it ended; mayWait() may refuse a retry wait.
+// it ended; mayWait() may refuse a retry wait, which the same signal ends; track() gets each request with its retries.
 export function client({ token, repo, api = "https://api.github.com", observe, requestCounts, onRetry, guard }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;
@@ -55,7 +61,7 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
       const r = await fetch(url, { method, headers: requestHeaders, body: requestBody, signal });
       if (retry && r.status >= 500 && attempt < 2 && mayWait(2000 * (attempt + 1))) {
         onRetry?.(r.status);
-        await new Promise((ok) => setTimeout(ok, 2000 * (attempt + 1)));
+        await pause(2000 * (attempt + 1), signal);
         continue;
       }
       if (r.status === 304 && etag) return { unchanged: true };
@@ -66,7 +72,7 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
           if (retry && !waited && shouldWait(secs) && mayWait((secs + 1) * 1000)) {
             waited = true;
             onRetry?.(r.status);
-            await new Promise((ok) => setTimeout(ok, (secs + 1) * 1000));
+            await pause((secs + 1) * 1000, signal);
             continue;
           }
           const resetAt = secs == null ? null : new Date(Date.now() + secs * 1000).toISOString();
@@ -84,7 +90,11 @@ export function client({ token, repo, api = "https://api.github.com", observe, r
   }
   async function req(method, path, body, retry = true) {
     let response;
-    try { response = await request(method, path, body, retry); }
+    try {
+      const work = request(method, path, body, retry);
+      guard?.track?.(work);
+      response = await work;
+    }
     finally {
       guard?.after(method, path);
       observe?.({ method, path, body, response });

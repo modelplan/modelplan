@@ -210,6 +210,55 @@ test("#2652: serving the head group is bounded, and only a publication that bega
   assert.throws(() => reads(closed, 1), /closed/);
 });
 
+test("#2723: after the deadline a withdrawal may still be published, a success not", () => {
+  let now = 0;
+  const budget = () => { now = 0; return B.serveBudget(B.SERVE_LIMITS, () => now); };
+  const inTime = budget();
+  assert.equal(inTime.publish("failure"), false);
+  const late = budget();
+  now = 60_000;
+  assert.throws(() => late.publish("success"), /not published/);
+  assert.equal(late.publish("failure"), true);
+  assert.equal(late.publish("pending"), true);
+  assert.throws(() => late.before("GET", "/x"), /60000 ms/, "a late withdrawal buys no more reads");
+  // Its own short limit: the allowance of the status writes.
+  for (const ms of [3_000, 3_000, 3_000, 1_000]) {
+    assert.ok(late.before("POST", "/statuses/a") instanceof AbortSignal);
+    now += ms;
+    late.after("POST", "/statuses/a");
+  }
+  assert.throws(() => late.before("POST", "/statuses/a"), /10000 ms of status writes/);
+  const refused = budget();
+  refused.mayWait("GET", "/x", 60_000);
+  assert.throws(() => refused.publish("success"), /not published/);
+  assert.equal(refused.publish("pending"), true);
+  // A green whose last checks used up the publication's own time is not written either.
+  const slow = budget();
+  slow.publish("success");
+  now = 75_000;
+  assert.throws(() => slow.publish("success"), /not published/);
+});
+
+test("#2723: closing cancels outstanding reads and retry waits, and waits for the code behind them", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (url, { signal }) => String(url).endsWith("/retried") ? Promise.resolve(new Response("", { status: 502 }))
+    : new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason)));
+  try {
+    const budget = B.serveBudget({ ...B.SERVE_LIMITS, ms: 30_000 });
+    const gh = client({ token: "t", repo: "o/r", api: "http://x", guard: budget });
+    const ended = [];
+    for (const path of ["/pulls/1", "/retried"]) {
+      gh.get(path).catch(async () => { await null; ended.push([path, budget.gitTimeout()]); return gh.get("/pulls/2"); })
+        .catch((e) => ended.push([path, /closed/.test(e.message)]));
+    }
+    await new Promise((ok) => setTimeout(ok, 50)); // the 502 is answered and its 2 s wait has begun
+    const started = Date.now();
+    await budget.close();
+    assert.ok(Date.now() - started < 1_000, "nothing is waited out");
+    assert.deepEqual(ended.sort(), [["/pulls/1", 1], ["/pulls/1", true], ["/retried", 1], ["/retried", true]]);
+  } finally { globalThis.fetch = real; }
+});
+
 test("#2652: a sweep always covers the head group within its cap, and still reaches every other group", () => {
   for (const size of [1, 2, 3, 4, 7, 10]) {
     const shas = Array.from({ length: size }, (_, i) => String(i).repeat(40));

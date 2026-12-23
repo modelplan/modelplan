@@ -20,7 +20,7 @@
 // Switch: vars.TRAIN_REQUEUE == 'off' skips the job (rollback); unset = on.
 //   node scripts/train/requeue.mjs [--dry-run]   GITHUB_TOKEN (actions: write, checks: read), GITHUB_REPOSITORY
 import { appendFileSync } from "node:fs";
-import { retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
+import { onlyPublisherJobFailed, retryTrainAcquisition, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { judgeTrain, POLICY, matchesRequestedSha } from "./train.mjs";
 import { FALLBACK_LEGS, fallbackName, NOT_ACQUIRED, unstarted } from "./fallback.mjs";
@@ -46,7 +46,7 @@ export function requeuePlan({ runs, jobs, notes = new Map(), policy = POLICY }) 
   if (busy.length) return { run: null, why: "train " + busy.map((r) => r.id).join(", ") + " is " + busy.map((r) => r.status).join(", ") };
   if (newest.conclusion === "success") return { run: null, why: "the newest train run " + newest.id + " passed" };
   if (!(newest.run_attempt < MAX_ATTEMPTS)) return { run: null, why: "run " + newest.id + " is at attempt " + newest.run_attempt + " of " + MAX_ATTEMPTS };
-  const mine = (jobs ?? []).filter((j) => j.run_attempt === undefined || j.run_attempt === newest.run_attempt);
+  const mine = withoutPublisherJob(jobs).filter((j) => j.run_attempt === undefined || j.run_attempt === newest.run_attempt);
   const fallbackJobs = Object.values(FALLBACK_LEGS).map(fallbackName);
   if (mine.some((j) => fallbackJobs.includes(j.name) && j.conclusion !== "skipped"))
     return { run: null, why: "this attempt already used an owner fallback" };
@@ -66,7 +66,7 @@ export function reservationPlan({ runs, sha, verdict, policy = POLICY }) {
   const candidate = train.find((r) => matchesRequestedSha(r) && r.head_sha === sha);
   if (!candidate) return { run: null, dispatch: true, sha };
   if (candidate.status !== "completed") return { run: null, why: "candidate train is already active" };
-  if (candidate.conclusion === "success" && verdict?.state === "pass") return { run: null, why: "candidate already has full proof" };
+  if (verdict?.state === "pass") return { run: null, why: "candidate already has full proof" };
   return { run: candidate.id, attempt: candidate.run_attempt, sha };
 }
 
@@ -85,12 +85,12 @@ export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}
   const runs = await read();
   const candidate = trainRuns(runs).find((r) => matchesRequestedSha(r) && r.head_sha === sha);
   let verdict;
-  if (candidate?.status === "completed" && candidate.conclusion === "success") {
+  if (candidate?.status === "completed") {
     const page = await gh.pages("/actions/runs/" + candidate.id + "/jobs?filter=all", "jobs", 1000);
     if (!page.complete) throw new Error("incomplete candidate train job listing");
     const jobs = page.items.filter((job) => job.run_attempt === candidate.run_attempt);
     const carried = page.items.filter((job) => job.run_attempt < candidate.run_attempt);
-    verdict = await judgeTrain(gh, { run: candidate, jobs, sha, carried });
+    if (candidate.conclusion === "success" || onlyPublisherJobFailed(jobs)) verdict = await judgeTrain(gh, { run: candidate, jobs, sha, carried });
   }
   const plan = reservationPlan({ runs, sha, verdict });
   say({ reservation: plan });
