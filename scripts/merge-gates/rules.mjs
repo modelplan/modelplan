@@ -45,17 +45,17 @@ const IGNORED_WORKFLOWS = new Set([
 // A head counts as CI-checked only once this workflow has run; every other run of the same push is created
 // with it, so its completion means the head's run list is complete.
 export const ANCHOR_WORKFLOW = ".github/workflows/ci.yml";
-// Workflows that must pass on the merge-group commit itself (they have a merge_group trigger). desktop.yml
-// carries the Mac build and native-headless checks; its queue-scope job skips them for a group outside its paths.
+// Workflows that must pass on the merge-group commit itself. Only ci.yml has a merge_group trigger; it calls every other one
+// in the same run (#2312). desktop.yml carries the Mac build and native-headless checks; a group outside its paths skips them.
 // The Linux-only path-filtered workflows (D112, 11-09: #801 + #764 each passed alone and broke main's U11 cockpit
-// web together) run in the queue too; each has a queue-scope job with its pull_request path list, so it always
-// produces a run (skipped jobs count as green) and no group can finish before it has started.
+// web together) run in the queue too. ci.yml's shared-queue-scope job decides for each one with that workflow's own
+// pull_request path list and records the decision, so a skipped job counts as green only with a recorded "false".
 export const QUEUE_WORKFLOWS = Object.freeze([
   ".github/workflows/ci.yml", ".github/workflows/desktop.yml",
   ".github/workflows/u11-cockpit.yml", ".github/workflows/official-visuals.yml", ".github/workflows/u11a-aggregate.yml",
   ".github/workflows/u14-harness.yml", ".github/workflows/transport-fuzz.yml",
   // D508 (owner 2026-11-30): every check that runs on a push to main also runs in the queue, so main cannot turn red from a
-  // check the queue never ran. The workflows below gained a merge_group trigger and a queue-scope job (always runs).
+  // check the queue never ran. The workflows below joined the queue for that.
   ".github/workflows/repo-checks.yml", ".github/workflows/dock-host-port.yml", ".github/workflows/macos-distribution.yml",
   ".github/workflows/official-dock.yml", ".github/workflows/u10-candidate.yml", ".github/workflows/u11-native.yml",
   ".github/workflows/u14-engine-drive.yml", ".github/workflows/u14-macos.yml", ".github/workflows/u4-swift-wire.yml",

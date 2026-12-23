@@ -44,11 +44,14 @@ export async function readCapacityOnly(gh, jobs) {
   return failed.every((job) => isCapacityMiss(job, notes));
 }
 
+// The native smoke's job name in a merge_group run of desktop.yml, or of ci.yml when it calls desktop.yml (#2312).
+export const NATIVE_SMOKE_JOBS = Object.freeze({ ".github/workflows/desktop.yml": "native-smoke", ".github/workflows/ci.yml": "desktop / native-smoke" });
+
 export async function classifyHostedCapacity(gh, run, jobs) {
   run.hostedCapacityOnly = await readCapacityOnly(gh, jobs);
-  if (run.hostedCapacityOnly && run.event === "merge_group" && run.path === ".github/workflows/desktop.yml") {
+  if (run.hostedCapacityOnly && run.event === "merge_group" && Object.hasOwn(NATIVE_SMOKE_JOBS, run.path)) {
     const failed = retryJobs(jobs);
-    run.nativeSmokeCapacity = failed.length === 1 && failed[0].name === "native-smoke";
+    run.nativeSmokeCapacity = failed.length === 1 && failed[0].name === NATIVE_SMOKE_JOBS[run.path];
   }
 }
 

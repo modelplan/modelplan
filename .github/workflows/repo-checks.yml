@@ -9,15 +9,21 @@
 name: repo checks
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  # Merge queue (#2312): ci.yml calls this workflow on the group commit with the decisions of its one shared scope job.
   workflow_call:
+    inputs:
+      queue_run:
+        description: "Merge group only: ci.yml's shared scope decision for this workflow (true or false)"
+        type: string
+    # What each job behind this workflow's result ended as; ci.yml's result job judges them in a merge group.
+    outputs:
+      checks:
+        value: ${{ jobs.checks.result }}
   push:
     branches: [main]
   pull_request:
     # edited and labeled/unlabeled: the gate lint reads the PR body, the candidate pin check the labels and title.
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
-  # Merge queue (D508): every check below runs on the group commit (no path filter, as on push).
-  merge_group:
-    types: [checks_requested]
   workflow_dispatch:
 permissions:
   contents: read
@@ -184,9 +190,12 @@ jobs:
           printf '%s  %s\n' '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8' "$archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           # v1.7.12 predates GitHub's concurrency queue key; workflow-policy still checks queue: max.
+          # It also lacks jobs.<id>.result, which GitHub defines for on.workflow_call.outputs (#2312). The needs context lists
+          # "result" in its own type, so a wrong needs reference still fails.
           "$RUNNER_TEMP/actionlint" -shellcheck='' -pyflakes='' \
             -ignore '^unexpected key "queue" for "concurrency" section\.' \
-            .github/workflows/train.yml .github/workflows/train-cadence.yml .github/workflows/train-ok.yml \
+            -ignore '^property "result" is not defined in object type \{outputs: ' \
+            .github/workflows/ci.yml .github/workflows/train.yml .github/workflows/train-cadence.yml .github/workflows/train-ok.yml \
             .github/workflows/desktop.yml .github/workflows/macos-release.yml .github/workflows/release.yml .github/workflows/repo-checks.yml
       - name: "source-policy: once per head and base (#2740)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
@@ -264,6 +273,11 @@ jobs:
       - name: "source-policy: Linux-only merge queue switch (D587 WP1)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/queue-mac.test.mjs
+      - name: "source-policy: one shared scope job per merge group (#2312)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        env:
+          MODELPLAN_REQUIRE_YAML: '1'
+        run: node --test scripts/tests/queue-scope.test.mjs
       - name: "source-policy: queue parity, no post-merge-only check (D508)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/queue-parity.test.mjs
@@ -417,7 +431,7 @@ jobs:
   result:
     name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'repo-checks result' || 'repo-checks result (non-admission)' }}
     needs: [checks]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.queue_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

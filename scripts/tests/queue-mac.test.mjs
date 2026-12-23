@@ -366,26 +366,31 @@ test("TRAIN_REQUIRED covers every required merge-group job with its scope gate",
     const train = new Set(Q.TRAIN_LEGS.filter((l) => l.workflow === wf).map((l) => l.key));
     const required = new Map(Q.TRAIN_REQUIRED.filter((e) => e.workflow === wf).map((e) => [e.key, e]));
     for (const [key, lines] of jobs) {
-      if (key === "result") continue; // The producer suite covers the result job separately.
+      if (key === "result" || key.endsWith("-result")) continue; // The producer suite covers the result jobs separately.
+      // #2312: ci.yml's calls of the other queue workflows; each one's jobs are checked under its own file.
+      if (wf === Q.TRAIN_REQUIRED[0].workflow && R.QUEUE_WORKFLOWS.includes(`.github/workflows/${key}.yml`)) continue;
+      if (key === "queue-reuse") { assert.ok(!ifOf(lines).includes("merge_group"), "the draft proof never starts in a group"); continue; }
+      if (key === Q.SHARED_SCOPE_JOB) { assert.equal(ifOf(lines), "    if: ${{ github.event_name == 'merge_group' }}"); continue; }
       const cond = ifOf(lines);
       // WP3.1: a job gated only by its scope output runs on every event, so a merge group starts it too.
       const inGroup = !cond || groupOnly.test(cond) || /needs\.[a-z-]+\.outputs\.[a-z_]+ == 'true'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond) || /github\.event_name != 'pull_request'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond);
       if (train.has(key) || !inGroup) { assert.ok(!required.has(key), `${wf} ${key}: listed but not a required group job`); continue; }
       const e = required.get(key);
+      // #2312: ci.yml's local scope job is gone. Its gate is the shared decision; older groups still have the local record.
+      if (wf === ".github/workflows/ci.yml" && e?.gate.scope === "queue-reuse") {
+        assert.ok(cond.includes("needs.shared-queue-scope.outputs.ci-run == 'true'"), `${wf} ${key}: gated by the shared scope`);
+        continue;
+      }
       assert.ok(e, `${wf}: group job ${key} is in neither TRAIN_LEGS nor TRAIN_REQUIRED`);
       if (e.gate === "always") {
         const groupScopeConditions = [
           "",
-          "    if: ${{ github.event_name == 'merge_group' }}",
-          "    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}",
-          "    if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group' }}",
-          "    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
+          "    if: ${{ github.event_name == 'merge_group' && !inputs.queue_run }}",
+          "    if: ${{ ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') && !inputs.queue_run }}",
+          "    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.queue_run }}",
         ];
-        const ciReuseGuard = /^    if: \$\{\{ github\.event_name == 'merge_group' \|\| \(github\.event_name == 'pull_request' && github\.event\.action == 'ready_for_review' && !github\.event\.pull_request\.draft && github\.event\.pull_request\.head\.repo\.full_name == github\.repository\) \}\}$/;
-        const allowed = wf === ".github/workflows/ci.yml" && key === "queue-reuse"
-          ? ciReuseGuard.test(cond) : groupScopeConditions.includes(cond);
-        assert.ok(allowed, `${wf} ${key}: always-run scope job on merge groups`);
-      } else assert.ok(cond.includes(`needs.${e.gate.scope}.outputs.${e.gate.out} == 'true'`), `${wf} ${key}: gated by ${e.gate.scope}.${e.gate.out}`);
+        assert.ok(groupScopeConditions.includes(cond), `${wf} ${key}: always-run scope job on merge groups`);
+      } else assert.ok(cond.includes(`needs.${e.gate.scope}.outputs.${e.gate.out} == 'true' || inputs.queue_${e.gate.out} == 'true'`), `${wf} ${key}: gated by ${e.gate.scope}.${e.gate.out}`);
     }
     for (const key of required.keys()) assert.ok(jobs.has(key), `${wf}: TRAIN_REQUIRED job ${key} exists`);
   }
@@ -457,7 +462,7 @@ test("desktop.yml runs the hosted native smoke only on merge groups whose candid
   const job = jobBlocks(wfText(DESKTOP)).get("native-smoke");
   assert.ok(job, "native-smoke job exists");
   assert.deepEqual(needsOf(job), ["queue-scope"]);
-  assert.equal(ifOf(job), "    if: ${{ github.event_name == 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.queue-scope.outputs.smoke_mac == 'true' }}");
+  assert.equal(ifOf(job), "    if: ${{ !cancelled() && !failure() && github.event_name == 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.queue-scope.outputs.smoke_mac == 'true' || inputs.queue_smoke_mac == 'true') }}");
   assert.ok(job.includes("    runs-on: macos-15"));
   const code = job.join("\n");
   assert.doesNotMatch(code, /self-hosted|continue-on-error|trusted-mac\.yml/);
@@ -528,12 +533,12 @@ test("macrevb-1541-1 replay: transport-fuzz's real scope step decides run=true o
 });
 
 test("every scope job behind a TRAIN_REQUIRED gate records each output it decides, from its own scope step", () => {
-  for (const e of Q.TRAIN_REQUIRED.filter((x) => x.gate !== "always")) {
+  for (const e of Q.TRAIN_REQUIRED.filter((x) => x.gate !== "always" && x.gate.scope !== "queue-reuse")) {
     const text = wfText(e.workflow);
     const block = text.slice(text.indexOf(`\n  ${e.gate.scope}:\n`)).split(/\n  [a-z][\w-]*:\n/)[1];
     const id = new RegExp(`\\n {6}${e.gate.out}: \\$\\{\\{ steps\\.([a-z]+)\\.outputs\\.${e.gate.out} \\}\\}`).exec(block)?.[1];
     assert.ok(id, `${e.workflow} ${e.gate.scope}: job output ${e.gate.out}`);
-    for (const v of e.gate.scope === "queue-reuse" ? [true] : [true, false])
+    for (const v of [true, false])
       assert.ok(block.includes(`- name: "${Q.SCOPE_DECISION(e.gate.out, v)}"\n        if: \${{ steps.${id}.outputs.${e.gate.out} == '${v}' }}`), `${e.workflow} ${e.gate.scope}: ${e.gate.out}=${v} step only on an explicit ${v}`);
     assert.ok(!/Queue scope decision[^\n]*\n {8}if: [^\n]*!=/.test(block), `${e.workflow} ${e.gate.scope}: no record from a negated condition`);
   }

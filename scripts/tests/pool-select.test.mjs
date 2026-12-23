@@ -531,7 +531,7 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
   assert.match(fs.readFileSync(output, "utf8"), /^pool=hosted$/m);
   assert.match(fs.readFileSync(output, "utf8"), /^deferred=false$/m);
   fs.writeFileSync(output, "");
-  let completedJobsRead = false, includeCompleted = true, rangeSplits = 0;
+  let completedJobsRead = false, includeCompleted = true, rangeSplits = 0, ciGroupsRead = false;
   stub.mock.mockImplementation(async (url) => {
     const parsed = new URL(url);
     let body;
@@ -544,7 +544,8 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
     else if (parsed.searchParams.get("status") === "completed" && parsed.searchParams.get("event") === "merge_group") {
       const [from, to] = parsed.searchParams.get("created").split("..").map(Date.parse);
       if (to - from > 30 * 86400000) {
-        rangeSplits++;
+        if (parsed.pathname.includes("/desktop.yml/")) rangeSplits++;
+        else ciGroupsRead = parsed.pathname.endsWith("/ci.yml/runs");
         body = { total_count: 1158, workflow_runs: [] };
       } else {
         // This run was created before the split and finished inside the outage window.
@@ -558,6 +559,7 @@ test("selector keeps forced hosted on discovery failure and vetoes deferral for 
   });
   await main(env);
   assert.equal(completedJobsRead, true);
+  assert.equal(ciGroupsRead, true, "#2312: ci.yml's merge groups hold desktop.yml's jobs");
   assert.equal(rangeSplits, 1);
   assert.match(fs.readFileSync(output, "utf8"), /^deferred=false$/m);
   fs.writeFileSync(output, "");

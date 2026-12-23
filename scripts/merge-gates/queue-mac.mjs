@@ -25,7 +25,7 @@
 //     skipped or unfinished macOS prerequisite never hides a Linux job that has not been created yet.
 //  4. A run whose job list cannot be read is pending, never green; a required workflow whose whole run was skipped fails.
 import resultNames from "../ci-ok/results.json" with { type: "json" };
-import { canHaveCapacityMiss, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
+import { canHaveCapacityMiss, HOSTED_WAIT, hostedRetryStop, NATIVE_SMOKE_JOBS } from "./hosted-retry.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, unassignedGroup } from "./hosted.mjs";
 
 export const QUEUE_MAC_VARIABLE = "QUEUE_MAC_MODE";
@@ -141,8 +141,8 @@ export function scopeDecision(scopeJobs, out) {
   return successful.length ? successful[0].name === SCOPE_DECISION(out, true) : null;
 }
 
-// #2296 PR 1: the shared producer will record one named decision per family and output in
-// ci.yml's shared-queue-scope job. Its run and SHA marker must both identify this exact group.
+// #2296 PR 1: the shared producer records one named decision per family and output in
+// ci.yml's shared-queue-scope job (scripts/ci-ok/queue-scope.mjs decides them). Its run and SHA marker must both identify this exact group.
 // The existing family workflow/job records still supply the test conclusions. No local
 // scope job may coexist with the shared record on the same commit.
 export const SHARED_SCOPE_JOB = "shared-queue-scope";
@@ -183,6 +183,35 @@ export function queueFamilyRuns(runs) {
       ? jobs.every((j) => j.status === "completed" && OK.has(j.conclusion)) ? "success" : "failure"
       : root.conclusion }));
   return { runs: [...runs.filter((r) => r !== root), { ...root, jobs: own }, ...views] };
+}
+
+// One family's evidence in a queue run: the run itself for the old layout, or the family's jobs of a shared CI run once its
+// scope record is proven for that run's own commit. Null when the run cannot prove anything about this family.
+export function queueFamilyRun(run, jobs, workflow) {
+  const layout = queueFamilyRuns([{ ...run, jobs }]);
+  if (layout.problem) return null;
+  const proof = sharedQueueScope(layout.runs, run.head_sha);
+  if (proof && proof.state !== "success") return null;
+  return layout.runs.find((r) => String(r.path).split("@")[0] === workflow) ?? null;
+}
+// The workflows whose merge_group runs can hold a family's jobs: its own (old layout) and ci.yml (#2312).
+export const queueRunSources = (workflow) => [...new Set([workflow, SHARED_SCOPE_WORKFLOW])];
+// The run whose jobs hold the native smoke: ci.yml's in the shared layout, else desktop.yml's.
+export const smokeRun = (runs) => runs.find((run) => run.path === SHARED_SCOPE_WORKFLOW && Array.isArray(run.jobs) && run.jobs.some((job) => job.name === SHARED_SCOPE_JOB))
+  ?? runs.find((run) => String(run.path).split("@")[0] === DESKTOP);
+
+// An earlier entry's run list with its cockpit evidence in view, wherever that ran. `latest`: its current queue runs. An unproven
+// shared run adds no cockpit run, and evidence in both layouts on one commit counts in neither: a required visual report then
+// stays missing. An unfinished shared run stands for an unfinished cockpit run.
+export async function memberVisualRuns(runs, { latest, workflow, runJobs }) {
+  const pathOf = (run) => String(run.path).split("@")[0];
+  const ci = latest.find((run) => pathOf(run) === SHARED_SCOPE_WORKFLOW);
+  if (!ci) return runs;
+  const jobs = await runJobs(ci);
+  if (!jobs.some((job) => job.name === SHARED_SCOPE_JOB)) return runs;
+  const visual = latest.some((run) => pathOf(run) === workflow) ? null
+    : ci.status !== "completed" ? { ...ci, path: workflow } : queueFamilyRun(ci, jobs, workflow);
+  return [...runs.filter((run) => pathOf(run) !== workflow), ...(visual ? [visual] : [])];
 }
 
 // A null return selects the existing scope format. Once the new job is listed, any
@@ -272,12 +301,12 @@ export function queueScopeLayout(runs, sha) {
 }
 
 export function queueSmokeLayout(runs, sha, now = Date.now()) {
-  const retry = runs.find((run) => run.path === ".github/workflows/desktop.yml" && run.nativeSmokeCapacity);
+  const retry = runs.find((run) => Object.hasOwn(NATIVE_SMOKE_JOBS, run.path) && run.nativeSmokeCapacity);
   if (!retry) return queueScopeLayout(runs, sha);
   // Use a successful smoke placeholder only to validate exact-attempt scope and
   // the other jobs. Both callers must use smokeRetry before returning green.
   const layout = queueScopeLayout(runs.map((run) => run === retry ? {
-    ...run, conclusion: null, jobs: run.jobs.map((job) => job.name === "native-smoke"
+    ...run, conclusion: null, jobs: run.jobs.map((job) => job.name === NATIVE_SMOKE_JOBS[run.path]
       ? { ...job, conclusion: "success" } : job),
   } : run), sha);
   const stop = hostedRetryStop(retry, now);
