@@ -475,6 +475,7 @@ var errClearedDuringImport = errors.New("history cleared during the import")
 // Import reads the older logs of the sources the caller holds consent for and merges their turns
 // into imported.json. Cancelling ctx before the read finishes leaves the ledger untouched.
 func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, error) {
+	resets := ledgerResets(cache)
 	days := o.Days
 	if days <= 0 {
 		days = ImportDefaultDays
@@ -695,7 +696,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		finished = finished || !j.withdrawn
 	}
 	if !committed && o.Auto && finished {
-		return res, markAutoRan(cache, now)
+		return res, markAutoRan(cache, now, resets)
 	}
 	return res, nil
 }
@@ -1274,8 +1275,8 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	return writeImported(cache, led)
 }
 
-func markAutoRan(cache string, now time.Time) error {
-	unlock, ok := lockWait(cache, "perf.lock")
+func markAutoRan(cache string, now time.Time, resets int64) error {
+	unlock, ok := lockWaitSince(cache, "perf.lock", resets)
 	if !ok {
 		return errors.New("readings busy; retry the import")
 	}
@@ -1521,8 +1522,18 @@ func ImportStatus(cache string) ImportState {
 // lockWait: the live observers hold perf.lock only for a moment, so an import waits a few seconds for
 // it instead of failing.
 func lockWait(cache, name string) (func(), bool) {
+	return lockWaitSince(cache, name, ledgerResets(cache))
+}
+
+// lockWaitSince refuses a writer that has seen fewer resets than the ledgers: `modelplan reset` ran
+// after it started, and what it is about to write belongs to the erased profile.
+func lockWaitSince(cache, name string, resets int64) (func(), bool) {
 	for i := 0; i < 50; i++ {
 		if unlock, ok := lock(cache, name); ok {
+			if ledgerResets(cache) != resets {
+				unlock()
+				return nil, false
+			}
 			return unlock, true
 		}
 		time.Sleep(100 * time.Millisecond)
