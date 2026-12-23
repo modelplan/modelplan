@@ -342,7 +342,13 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     else if (c.tapeOffset || c.tapeHover !== null) resetTape(c, true);
     else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
     else if (c.more) c.more = false;
-    else { if (c.glance) { c.actions.action('glanceEscape'); event.preventDefault(); } return; }
+    else {
+      // #2624: nothing left to leave inside. A held Esc that left a level must not go on to close the Deck.
+      if (c.glance) c.actions.action('glanceEscape');
+      else if (!event.repeat) c.act('close');
+      event.preventDefault();
+      return;
+    }
     c.refresh();
   } else if (key === 'enter' && !(target instanceof HTMLButtonElement)) {
     if (c.preview) c.act('dial');
