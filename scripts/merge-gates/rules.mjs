@@ -102,6 +102,19 @@ export function appReviewVerdict(r) {
   return { verdict: want, sha: r.commit_id, lane: `(${m[3]})` };
 }
 
+// #2791: the accounts whose native "changes requested" review stands: the trusted account and the reviewer App, nobody else
+// (author_association does not say who may write). Per account the latest approval, change request or dismissal counts; a
+// comment leaves it in place. The trusted account's request stays across pushes until it approves or the request is
+// dismissed, as GitHub does it. The reviewer App judges one commit, so only its reviews of the current head count.
+const OPINIONS = ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"];
+export function changesRequestedBy(reviews = [], head) {
+  const latest = new Map();
+  for (const r of reviews.filter((x) => x?.submitted_at && OPINIONS.includes(x.state)).sort((a, b) => (a.submitted_at < b.submitted_at ? -1 : a.submitted_at > b.submitted_at ? 1 : 0))) {
+    if (isReviewerApp(r.user) ? r.commit_id === head : isTrusted(r.user)) latest.set(r.user.id, r);
+  }
+  return [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED").map((r) => r.user.login);
+}
+
 // Comments and reviews as one time-ordered list of {kind, user, body, at}. A review without a
 // submission time (a pending draft review) is not visible to anyone and never counts.
 // A counting native review from the reviewer App (appReviewVerdict) enters as an item whose body is exactly the equivalent
