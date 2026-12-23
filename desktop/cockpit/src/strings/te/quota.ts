@@ -70,6 +70,8 @@ export const teQuotaWords = {
     networkHint: 'Check the connection and retry now.',
     lastSuccessful: 'Last successful read ',
     noPrevious: 'There is no previous reading for this subscription.',
+    lastOk: 'last ok ',
+    greyedUntilRead: 'Greyed numbers are from then; a new read replaces them',
     openSystemSettings: 'Open System Settings',
   },
   'zh-CN': {
@@ -91,6 +93,8 @@ export const teQuotaWords = {
     networkHint: '检查网络连接后重试',
     lastSuccessful: '上次成功 ',
     noPrevious: '这项订阅还没有成功读取的额度',
+    lastOk: '上次成功 ',
+    greyedUntilRead: '上面是那时读到的数，已经变灰；读到新的会自动换掉',
     openSystemSettings: '打开系统设置',
   },
 } as const;

@@ -182,7 +182,7 @@ func (b *builder) clock(at time.Time) rows.Text {
 // readAt says how old a reading is: short for the plan line, long for VoiceOver.
 func (b *builder) readAt(m member) (short, long rows.Text) {
 	// #2592: the verdict keeps a reading as old although the last read failed, so it says that the read failed.
-	unread := m.State == rows.QuotaStateStale && m.account.LastFailure != nil && m.account.LastFailure.Code != rows.CodeOK
+	unread := m.keptAfterFailure()
 	at := m.account.ObservedAt
 	if !unread && m.State != rows.QuotaStateFailed && m.windowState == rows.QuotaStateStale {
 		at = m.window.ObservedAt
