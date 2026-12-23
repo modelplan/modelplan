@@ -208,30 +208,69 @@ func writeHiddenCodexSignIn(t *testing.T, home string) {
 	}
 }
 
-// Codex does not say whose account it is: with a hidden Codex account the usage is not asked for.
+// Codex does not say whose account it is, with an error or with an answer that names none: with a
+// hidden Codex account the usage is not asked for.
 func TestCodexThatNamesNoAccountIsNotAskedWhileOneIsHidden(t *testing.T) {
-	isolateHome(t)
-	bin, calls := fakeCodex(t, acctResponse)
+	const named = `printf '{"id":3,"result":{"account":{"type":"chatgpt","email":"%s","planType":"pro"},"requiresOpenaiAuth":true}}\n' "$email"`
+	for name, reply := range map[string]string{
+		"rpc error":  `echo '{"id":3,"error":{"code":-32000,"message":"synthetic"}}'`,
+		"no account": `echo '{"id":3,"result":{"account":null,"requiresOpenaiAuth":true}}'`,
+		"no email":   `echo '{"id":3,"result":{"account":{"type":"chatgpt","planType":"pro"}}}'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			bin, calls := fakeCodex(t, acctResponse)
+			cache := t.TempDir()
+			if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+				t.Fatal(err)
+			}
+			ref := loadAccount(cache).SubscriptionRef
+			script, _ := os.ReadFile(bin)
+			unnamed := bytes.Replace(script, []byte(named), []byte(reply), 1)
+			if bytes.Equal(script, unnamed) || os.WriteFile(bin, unnamed, 0o755) != nil {
+				t.Fatal("the fixture did not change")
+			}
+			for i, c := range []struct {
+				hidden string
+				asked  bool
+			}{{ref, false}, {someoneElse, true}} {
+				_ = os.Remove(calls)
+				_ = RefreshCodexAccount(hiding(cache, c.hidden), cache, bin, acctNow.Add(time.Duration(i+1)*3*time.Hour))
+				b, _ := os.ReadFile(calls)
+				if got := strings.Contains(string(b), "account/rateLimits/read"); got != c.asked {
+					t.Fatalf("hidden %s: usage asked %v, methods %s", c.hidden, got, b)
+				}
+			}
+		})
+	}
+}
+
+// A saved sign-in without an email is not sent to the usage endpoint while a Codex account is hidden.
+func TestCodexSignInWithoutAnEmailIsNotReadWhileOneIsHidden(t *testing.T) {
+	home, srv, bin, _ := codexOAuthFixture(t)
+	writeHiddenCodexSignIn(t, home)
 	cache := t.TempDir()
 	if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
 		t.Fatal(err)
 	}
-	ref := loadAccount(cache).SubscriptionRef
-	script, _ := os.ReadFile(bin)
-	broken := bytes.Replace(script, []byte(`printf '{"id":3,"result":{"account":{"type":"chatgpt","email":"%s","planType":"pro"},"requiresOpenaiAuth":true}}\n' "$email"`),
-		[]byte(`echo '{"id":3,"error":{"code":-32000,"message":"synthetic"}}'`), 1)
-	if bytes.Equal(script, broken) || os.WriteFile(bin, broken, 0o755) != nil {
-		t.Fatal("the fixture did not change")
+	s := loadAccount(cache)
+	if s.Route != "oauth" || s.SubscriptionRef == "" {
+		t.Fatalf("the sign-in route did not name the account: %+v", s)
+	}
+	ref := s.SubscriptionRef
+	token := codexTestJWT(t, map[string]any{"exp": acctNow.Add(240 * time.Hour).Unix()})
+	body := `{"auth_mode":"chatgpt","tokens":{"id_token":"` + token + `","access_token":"` + token + `","refresh_token":"r","account_id":"synthetic-account"},"last_refresh":"` + acctNow.Format(time.RFC3339) + `"}`
+	if err := os.WriteFile(home+"/auth.json", []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	for i, c := range []struct {
 		hidden string
 		asked  bool
 	}{{ref, false}, {someoneElse, true}} {
-		_ = os.Remove(calls)
+		before := srv.count()
 		_ = RefreshCodexAccount(hiding(cache, c.hidden), cache, bin, acctNow.Add(time.Duration(i+1)*3*time.Hour))
-		b, _ := os.ReadFile(calls)
-		if got := strings.Contains(string(b), "account/rateLimits/read"); got != c.asked {
-			t.Fatalf("hidden %s: usage asked %v, methods %s", c.hidden, got, b)
+		if got := srv.count() > before; got != c.asked {
+			t.Fatalf("hidden %s: the usage endpoint asked %v", c.hidden, got)
 		}
 	}
 }

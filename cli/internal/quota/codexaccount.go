@@ -1347,8 +1347,13 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 		raw, err := codexAccountRead(send, wait)
 		if err == nil {
 			identity = codexIdentity(raw)
-		} else if hidden.knows("codex-account") {
-			return nil, err // it may be the hidden account
+		}
+		// An error, or an answer that names no account: either may be the hidden one.
+		if identity == "" && hidden.knows("codex-account") {
+			if err == nil {
+				err = codeError("rpc_error", "rpc_error")
+			}
+			return nil, err
 		}
 		if hidden.codex(identity) {
 			return &rlResponse{identity: identity, withheld: true}, nil
