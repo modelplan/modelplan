@@ -218,6 +218,8 @@ test("#2204: repo checks queues follow-up PR events without cancelling the pendi
   const text = fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8");
   assert.match(text, /^  queue: max$/m);
   assert.deepEqual(macConcurrencyProblems(text, path), []);
+  // #2740: a later run reads the finished run of an earlier one, so every PR event stays subscribed and queued.
+  assert.match(text, /^    types: \[opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled\]$/m);
   for (const changed of [
     text.replace("  queue: max\n", ""),
     text.replace("cancel-in-progress: false", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"),
@@ -1307,6 +1309,14 @@ test("2422: PR-triggered workflows can cancel superseded work, except queued rep
     assert.match(concurrency.group, /github\.event\.pull_request\.number/, file);
     if (file === "repo-checks.yml") {
       assert.equal(concurrency.queue, "max");
+      // #2740: the evidence lookup is read-only and answers pull_request alone; without its answer every step runs.
+      assert.deepEqual(doc.permissions, { contents: "read", "pull-requests": "read", issues: "read", actions: "read" });
+      const { checks } = doc.jobs, proof = checks.steps.filter((step) => step.id === "proof");
+      assert.deepEqual([checks.permissions, checks.if, proof.length], [undefined, undefined, 1]);
+      assert.equal(proof[0].if, "${{ github.event_name == 'pull_request' }}");
+      assert.deepEqual(proof[0].env, { GITHUB_TOKEN: "${{ github.token }}" });
+      assert.equal(checks.steps[1], proof[0], "it runs before repository code");
+      for (const step of checks.steps) assert.ok(!/proof/.test(step.if ?? "") || step.if.includes("steps.proof.outputs.reuse != 'true'") || step.name === "Full checks reused", step.name);
       continue;
     }
     assert.ok(concurrency["cancel-in-progress"] === true ||
@@ -2231,7 +2241,7 @@ test("main train checks fallback evidence for any non-successful hosted dependen
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   const selector = parseWorkflowYaml(text).doc.jobs["select-fallback"];
   assert.ok(selector.needs.includes("plan"));
-  const hostedResults = selector.needs.filter((job) => job !== "plan")
+  const hostedResults = selector.needs.filter((job) => !["plan", "fallback-inventory"].includes(job))
     .map((job) => `needs.${job}.result != 'success'`).join(" || ");
   assert.equal(selector.if.replace(/\s+/g, " "),
     "${{ always() && github.ref_protected && needs.plan.result == 'success' && (" + hostedResults + ") }}");

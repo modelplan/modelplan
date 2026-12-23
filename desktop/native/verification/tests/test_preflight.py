@@ -128,18 +128,26 @@ class PreflightTests(unittest.TestCase):
                    head_sha=SHA, run_attempt=1)
         step = dict(name='app-smoke', status='completed', conclusion='success')
         sibling = dict(name='u10-candidate', conclusion='failure')
-        job = dict(name='hosted-mac-evidence-v2', conclusion='failure', steps=[step, sibling])
-        for conclusion in ('success', 'failure'):
-            with self.subTest(conclusion=conclusion):
-                jobs = [job | dict(conclusion=conclusion, steps=[step, sibling | dict(conclusion=conclusion)])]
+        job = dict(name='hosted-mac-evidence-v3', conclusion='failure', steps=[step, sibling])
+        # The job train.yml runs today, then the one older train commits ran; named by the manifest or not.
+        workflow = (VERIFICATION.parents[2] / '.github/workflows/train.yml').read_text()
+        self.assertIn('\n  hosted-mac-evidence-v3:\n', workflow)
+        for name, explicit, conclusion in [(n, e, c) for n in ('hosted-mac-evidence-v3', 'hosted-mac-evidence-v2')
+                                           for e in (False, True) for c in ('success', 'failure')]:
+            with self.subTest(job=name, explicit=explicit, conclusion=conclusion):
+                jobs = [job | dict(name=name, conclusion=conclusion,
+                                   steps=[step, sibling | dict(conclusion=conclusion)])]
                 host = FakeHost(digest, run=run, jobs=jobs)
                 with patch.object(host, 'gh_api', wraps=host.gh_api) as api:
-                    self.assertEqual(self.failed(self.run_preflight(digest, host=host)), [])
+                    batch = manifest(digest)
+                    if explicit:
+                        batch['artifacts']['release']['job'] = name
+                    self.assertEqual(self.failed(self.run_preflight(digest, host=host, manifest=batch)), [])
                     api.assert_any_call(f'repos/{preflight.REPO}/actions/runs/42/attempts/1/jobs?per_page=100')
 
         green = job | dict(conclusion='success')
         cases = [
-            ('wrong workflow', run | dict(path='.github/workflows/other.yml'), [green], 'hosted-mac-evidence-v2'),
+            ('wrong workflow', run | dict(path='.github/workflows/other.yml'), [green], 'hosted-mac-evidence-v3'),
             ('wrong repository', run | dict(repository=dict(full_name='fork/modelplan')), [green], None),
             ('wrong head', run | dict(head_sha='d' * 40), [green], None),
             ('wrong job', run, [green | dict(name='hosted-mac-checks-v2')], None),
@@ -147,6 +155,10 @@ class PreflightTests(unittest.TestCase):
             ('wrong step', run, [green | dict(steps=[step | dict(name='app-smoke-extra')])], None),
             ('missing step', run, [green | dict(steps=[])], None),
             ('duplicate jobs', run, [green, green], None),
+            ('both generations', run, [green, green | dict(name='hosted-mac-evidence-v2')], None),
+            ('retired generation', run, [green | dict(name='hosted-mac-evidence')], None),
+            ('retired explicit job', run, [green | dict(name='hosted-mac-evidence')], 'hosted-mac-evidence'),
+            ('explicit job absent', run, [green], 'hosted-mac-evidence-v2'),
             ('duplicate steps', run, [green | dict(steps=[step, step])], None),
             ('stale attempt', run | dict(run_attempt=2), [green], None),
         ]

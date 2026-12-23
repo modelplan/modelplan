@@ -53,9 +53,10 @@ test('D863: ids, references, legends, clipping, logos, errors and bad text', () 
   assert.deepEqual(judge(ring, ctx()), []);
   assert.deepEqual(ids(judge({ ...clean(), backgrounds: ['http://x/assets/te/logo/other.svg'] }, ctx())), ['logos-library-only']);
 });
+// The title keeps its decision-test wording; "confirmed" here now means any published peak, tentative ones included.
 test('D863: a peak band needs a confirmed peak, and a confirmed one inside the range must be drawn', () => {
   const lanes = [{ label: 'A', classes: ['te-tape-peak'] }];
-  assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx())), ['peak-only-confirmed']);
+  assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx())), ['peak-only-published']);
   assert.deepEqual(judge({ ...clean(), lanes }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } })), []);
   assert.deepEqual(ids(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-available'] }] }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } }))), ['peak-drawn']);
 });
@@ -71,7 +72,7 @@ test('D863: whoIs reads failed, consent, unknown-reset, api and peak rows from t
   const row = (id, state, extra = {}, windows = [win(50, 'x')]) => ({ id, state, consent: 'allowed', name: { en: id, zh: id + 'z' }, accounts: [{ windows, ...extra }] });
   const data = { projection: { rows: [row('ok', 'fresh'), row('bad', 'failed'), { ...row('nc', 'needs_consent'), consent: 'unset' }, row('u', 'fresh', {}, [win(0, null)]), row('k', 'fresh', { kind: 'api' }), row('zc', 'fresh')] },
     details: { peaks: [{ rowId: 'zc', status: 'confirmed' }, { rowId: 'ok', status: 'tentative' }] } };
-  assert.deepEqual(whoIs(data, 'zh'), { rows: ['okz', 'badz', 'ncz', 'uz', 'kz', 'zcz'], failed: ['badz'], consent: ['ncz'], unknownReset: ['uz'], api: ['kz'], peak: ['zcz'] });
+  assert.deepEqual(whoIs(data, 'zh'), { rows: ['okz', 'badz', 'ncz', 'uz', 'kz', 'zcz'], failed: ['badz'], consent: ['ncz'], unknownReset: ['uz'], api: ['kz'], peak: ['okz', 'zcz'] });
 });
 test('D863: a known bug is expected while it reproduces and flips when it stops, but only a full run judges that', () => {
   const v = { invariant: 'no-clipped-text', scenario: 's1', view: { kind: 'deck', page: 1 }, detail: 'outside: x' };
@@ -139,6 +140,18 @@ test('quota-only Models allows unused rings and rejects usage points and enabled
   }
 });
 
+test('an unused published ring is not evidence that local or historic usage reached Models', () => {
+  const provider = { name: 'Kimi', id: 'kimi', model: 'kimi-k2.6', modelName: 'Kimi K2.6' };
+  const label = 'Kimi K2.6 · Unused';
+  for (const [variant, range, detail] of [['local-counts', 'today', 'Local-count Models chart'], ['older-session', '30d', 'Historic Models chart']]) {
+    const state = ctx({ view: { kind: 'deck', page: 3, range, scope: 'all' }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
+      expect: { provider, variant } });
+    const facts = { chart: [label], usedChart: [label], keys: [provider.modelName] };
+    assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+    assert.deepEqual(judge({ ...clean(), provider: { ...facts, usedChart: [] } }, state), [{ invariant: 'provider-field-regression', detail }]);
+  }
+});
+
 // Render the engine-ranked list rather than a hand-built list of display models.
 test('provider comparison keeps cache-inclusive ranking and the ninth selected model', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
@@ -177,6 +190,22 @@ test('ZCode saved-login payload keeps the original reading and never makes a fai
   assert.equal(retained.windows[0].remaining, 60);
   assert.equal(readingCurrent(fresh), true);
   assert.equal(readingCurrent(retained), false);
+});
+
+test('ZCode sign-in route cases decode without borrowing a reading', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, readingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const fixtures = engineProviders();
+  const decode = (state, at) => quotaRows(fixtures['zcode-login-' + state].display, Date.parse(at));
+  const facts = rows => rows.map(row => [row.account.subscriptionRef, readingCurrent(row), row.windows.map(window => window.remaining)]);
+  const first = '0123456789abcdef', second = 'fedcba9876543210';
+  for (const state of ['selected-key', 'keyless-leftover']) assert.deepEqual(facts(decode(state, '2026-11-04T12:00:00Z')), [[first, true, [60, 0]]], state);
+  assert.ok(decode('expired', '2026-11-04T12:00:00Z').every(row => !readingCurrent(row) && row.windows.length === 0), 'expired');
+  assert.deepEqual(facts(decode('expired-after-reading', '2026-11-04T12:10:00Z')), [[first, false, [60, 0]]]);
+  // The placeholder's identity is the engine's to choose; the decoder must only show no reading for it.
+  const unread = decode('switched-unread', '2026-11-04T12:01:00Z');
+  assert.deepEqual(unread.map(row => [readingCurrent(row), row.windows]), [[false, []]]);
+  assert.deepEqual(facts(decode('switched', '2026-11-04T14:01:00Z')), [[second, true, [80, 0]]]);
 });
 
 // Run the field contracts through the actual renderers even on hosts without WebKit.

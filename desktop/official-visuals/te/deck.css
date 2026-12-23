@@ -1021,6 +1021,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-tape-lane > span { top:0; margin-inline-end:4px; line-height:13px }
 .te-deck[data-form=glance] .te-tape-track { top:0; height:7px }
 .te-deck[data-form=glance] .te-tape-available { background:var(--te-month-band-fill,#e9e9e5) }
+/* The strip's dark peak pattern: the grey one is nearly invisible on this light band. Reset marks stay on top. */
+.te-deck[data-form=glance] .te-tape-track .te-tape-peak { background:repeating-linear-gradient(135deg,transparent 0 1.9px,var(--te-glass) 1.9px 3px); opacity:1 }
 .te-deck[data-form=glance] .te-tape-retained { background:var(--te-rule) }
 .te-deck .te-tape-empty-rail { top:3px; height:1px; background:var(--te-rule) }
 .te-deck .te-tape-forecast { top:3px; height:1px;
