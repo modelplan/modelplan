@@ -1,0 +1,190 @@
+# SPDX-License-Identifier: MIT
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import packaged_fixtures as fixtures
+import packaged_perf as perf
+import reader_perf
+
+STAND_INS = "/work/steady/.local/bin"
+PS = f"""  100     1   0:10.00  204800 /work/ModelPlan.app/Contents/MacOS/ModelPlan
+  101   100   0:02.00  51200 /work/ModelPlan.app/Contents/Helpers/modelplan app-server
+  102   101   0:01.00  10240 /bin/sh {STAND_INS}/kiro-cli acp
+  103   102   0:00.50  1024 /bin/date +%s
+  200     1   0:03.00  102400 /System/WebKit.framework/com.apple.WebKit.WebContent.xpc/com.apple.WebKit.WebContent
+  201     1   0:09.00  102400 /System/WebKit.framework/com.apple.WebKit.GPU.xpc/com.apple.WebKit.GPU
+  300     1   1:00.00  999999 /usr/libexec/unrelated
+"""
+
+
+class SamplingTests(unittest.TestCase):
+    def test_tree_holds_app_engine_and_new_webkit_only(self):
+        found = perf.app_processes(perf.parse_processes(PS), 100, {201, 300}, STAND_INS)
+        self.assertEqual(sorted(found), [100, 101, 200])
+        self.assertEqual(sum(item["rssMiB"] for item in found.values()), 350)
+
+    def test_cpu_total_keeps_exited_and_counts_new_and_reused_pids(self):
+        def sample(**values):
+            return {int(pid[1:]): {"cpuMs": cpu} for pid, cpu in values.items()}
+        total = perf.CpuTotal(sample(p1=1000.0, p2=500.0))
+        total.add(sample(p1=1100.0, p2=550.0, p3=40.0))
+        total.add(sample(p1=1200.0, p2=10.0))  # 3 exited, 2 is a new process
+        self.assertEqual(total.total, 100 + 50 + 40 + 100 + 10)
+
+
+class LogTests(unittest.TestCase):
+    LINES = [
+        "2026-12-23T10:00:00.100Z notice [lifecycle] timing launch stage=engine-spawn uptimeMs=5000 sinceStartMs=90",
+        "2026-12-23T10:00:00.500Z notice [reader] reader tool=codex state=failed cause=rpc_error",
+        "2026-12-23T10:00:01.250Z notice [reader] reader tool=codex state=fresh cause=ok was state=failed cause=rpc_error",
+        "2026-12-23T10:00:01.251Z notice [lifecycle] timing launch stage=first-fresh.codex uptimeMs=6250 sinceStartMs=1340",
+    ]
+
+    def test_engine_start_uses_the_monotonic_stages(self):
+        self.assertEqual(perf.engine_start_ms(self.LINES), 1250)
+        self.assertIsNone(perf.engine_start_ms(self.LINES[:3]))
+
+    def test_fresh_line_time(self):
+        self.assertIsNone(perf.fresh_at(self.LINES[:2]))
+        self.assertAlmostEqual(perf.fresh_at(self.LINES) % 60, 1.25, places=3)
+
+    def test_log_reads_only_complete_new_lines(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            path = home / "Library/Logs/ModelPlan/ModelPlan.log"
+            path.parent.mkdir(parents=True)
+            path.write_text("old\n")
+            log = perf.AppLog(home)
+            with path.open("a") as stream:
+                stream.write("new\nhalf")
+            self.assertEqual(log.lines(), ["new"])
+
+
+class RequestTests(unittest.TestCase):
+    def measure(self, offsets, fresh):
+        with patch.object(fixtures, "request_times", lambda home, tool: [1000 + at for at in offsets.get(tool, [])]):
+            session = SimpleNamespace(home=Path("/h"), log=SimpleNamespace(
+                lines=lambda: [f"t notice [reader] reader tool={tool} state=fresh cause=ok" for tool in fresh]))
+            return perf.measure_requests(session, 1000, 3600)
+
+    def test_counts_one_hour_and_a_silent_reader_is_missing_not_zero(self):
+        result = self.measure({"codex": [-60, 0, 300, 3599, 3600], "kiro": [-60], "copilot": [5]}, ["codex", "kiro"])
+        self.assertEqual(result["requestsPerHour.codex"], 3)
+        for tool in ("kiro", "copilot", "antigravity"):
+            self.assertNotIn(f"requestsPerHour.{tool}", result)
+            self.assertIn(f"requestsPerHour.{tool}", result["notMeasured"])
+
+    def test_one_failed_measurement_keeps_the_others(self):
+        def boom(*_):
+            raise perf.MeasurementError("no button in /work/x")
+
+        class Session:
+            def __init__(self, *_): pass
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def finish_first_run(self): pass
+
+        result = perf.new_result("a" * 40)
+        rig = SimpleNamespace(work=Path("/work"), profile=lambda name: Path("/work/steady"))
+        with patch.multiple(perf, Session=Session, measure_manual_refresh=boom,
+                            measure_idle=lambda *_: {"idleCpuPercent": 1.0, "idleRssMiB": 2.0, "samples": {"n": 1}},
+                            measure_requests=lambda *_: {f"requestsPerHour.{t}": 6 for t in fixtures.MEASURED_TOOLS},
+                            measure_engine_start=lambda *_: {"firstCodexReadingMs": 9}), \
+                redirect_stdout(io.StringIO()):
+            perf.measure(rig, result, 0, 1, 1)
+        self.assertEqual(perf.failed_keys(result), ["manualRefreshMs"])
+        self.assertNotIn("/work", result["notMeasured"]["manualRefreshMs"])
+        delivered = {key for key in reader_perf.PACKAGE_LIMITS if key in result}
+        self.assertEqual(delivered | set(result["notMeasured"]), set(reader_perf.PACKAGE_LIMITS))
+
+    def test_failed_first_run_leaves_no_key_unexplained(self):
+        def profile(_):
+            raise perf.MeasurementError("no profile")
+        result = perf.new_result("")
+        with redirect_stdout(io.StringIO()):
+            perf.measure(SimpleNamespace(work=Path("/work"), profile=profile), result, 0, 1, 1)
+        self.assertEqual(set(result["notMeasured"]), set(reader_perf.PACKAGE_LIMITS))
+
+
+class FixtureTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="perf home ")  # A space: every path must be quoted.
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name) / "home"
+        codex = Path(directory.name) / "codex"
+        codex.write_text('#!/bin/sh\necho "$# $1 $CODEX_HOME"\n')
+        fixtures.install(self.home, codex)
+
+    def ask(self, program, *arguments, text=""):
+        return subprocess.run([str(fixtures.bin_dir(self.home) / program), *arguments], input=text, text=True,
+                              capture_output=True, check=True, env=fixtures.environment(self.home)).stdout
+
+    def test_codex_wrapper_drops_options(self):
+        self.assertEqual(self.ask("codex", "-c", "features.plugins=false", "app-server"),
+                         f"1 app-server {self.home}/.codex\n")
+
+    def test_only_quota_requests_are_counted(self):
+        rpc = '{"jsonrpc":"2.0","id":%d,"method":"%s","params":{}}'
+        self.ask("kiro-cli", text=rpc % (1, "initialize") + "\n")
+        self.assertEqual(fixtures.request_times(self.home, "kiro"), [])
+        reply = self.ask("kiro-cli", text=rpc % (2, "_kiro/account/getUsage") + "\n")
+        self.assertEqual(json.loads(reply)["id"], 2)
+        self.assertEqual(len(fixtures.request_times(self.home, "kiro")), 1)
+
+        bodies = [rpc % (1, "connect"), rpc % (4, "account.getQuota")]
+        reply = self.ask("copilot", text="".join(f"Content-Length: {len(b)}\r\n\r\n{b}" for b in bodies))
+        self.assertIn("quotaSnapshots", reply)
+        self.assertEqual(len(fixtures.request_times(self.home, "copilot")), 1)
+
+        self.ask("agy", "--version")
+        self.assertEqual(fixtures.request_times(self.home, "antigravity"), [])
+        self.assertEqual(json.loads(self.ask("agy", "usage"))["status"], "SUCCESS")
+        self.assertEqual(len(fixtures.request_times(self.home, "antigravity")), 1)
+
+    def test_every_budgeted_tool_is_measured_or_explained(self):
+        self.assertEqual(sorted([*fixtures.MEASURED_TOOLS, *fixtures.UNMEASURED_TOOLS]), sorted(reader_perf.TOOLS))
+
+
+class ArchiveTests(unittest.TestCase):
+    def test_archives_have_the_packager_layout_and_the_subject_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            subject, out = Path(directory) / "subject", Path(directory) / "out"
+            (subject / "codex").mkdir(parents=True)
+            (subject / "cli").mkdir()
+            (subject / "codex/cli-pin.json").write_text('{"version": "1.2.3"}')
+            (subject / "cli/THIRD-PARTY-NOTICES.md").write_text("notices")
+
+            def build(command, **_):
+                self.assertIn("-X main.version=1.2.3+perf." + "b" * 12, command)
+                Path(command[command.index("-o") + 1]).write_text("engine")
+            with patch.object(perf.subprocess, "check_output", return_value="b" * 40 + "\n"), \
+                    patch.object(perf.subprocess, "run", side_effect=build):
+                perf.build_archives(subject, out)
+            for line in (out / "checksums.txt").read_text().splitlines():
+                name = line.split("  ")[1]
+                with tarfile.open(out / name) as archive:
+                    self.assertIn(name.removesuffix(".tar.gz") + "/modelplan", archive.getnames())
+
+
+class GuardTests(unittest.TestCase):
+    def test_measure_refuses_other_machines(self):
+        argv = ["packaged_perf.py", "measure", "--sha", "x"]
+        for name in ("app", "helper", "codex-fixture", "work", "out"):
+            argv += ["--" + name, "/nonexistent"]
+        environment = {key: value for key, value in os.environ.items() if key != "RUNNER_ENVIRONMENT"}
+        with patch.dict(os.environ, environment, clear=True), patch("sys.argv", argv), \
+                self.assertRaisesRegex(SystemExit, "GitHub-hosted"):
+            perf.main()
+
+
+if __name__ == "__main__":
+    unittest.main()

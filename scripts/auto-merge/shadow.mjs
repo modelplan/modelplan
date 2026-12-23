@@ -8,6 +8,7 @@ import { client } from '../merge-gates/github.mjs';
 import { QUEUE_WORKFLOWS, TRUSTED } from '../merge-gates/rules.mjs';
 import { gateCovers, lastRelease } from '../merge-gates/release.mjs';
 import { all, bindQueueRemoval, removalHistory } from './queue-removals.mjs';
+import { readMacRetry } from './mac-retry.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -55,7 +56,7 @@ export function admission(pr, ctx) {
   const existing = decide(pr, readiness);
   const failure = repeatedFailure(ctx.failures, pr.headRefOid);
   if (!ctx.force && failure && trusted) return block('repeated queue failure; changed head required', { failure });
-  if (base.action !== 'arm') return existing.action === 'disarm' ? existing : block(base.why);
+  if (base.action !== 'arm') return existing.action === 'disarm' ? existing : block(base.why, base.awaitsGate ? { awaitsGate: true } : {});
   const gate = greenGate(ctx.statuses);
   if (!gate) return block('modelplan-gates missing trusted success');
   // #2545: not ready until the gate was evaluated after the last release, which publishes a status and so wakes the lander. That
@@ -104,14 +105,16 @@ export function report(records) {
   };
 }
 
-export async function queueEvidence(gh, pr, repo) {
+export async function queueEvidence(gh, pr, repo, now = Date.now()) {
   const failures = [];
   const nodes = [];
+  const groups = new Map();
   for (const removal of await removalHistory(gh, pr, repo)) {
     const { event, runs } = await bindQueueRemoval(gh, pr, removal, repo);
     nodes.push(event);
     const group = removal.beforeCommit?.oid;
     if (removal.reason !== 'failed_checks') continue;
+    groups.set(event, { group, runs });
     for (const r of runs) {
       if (r.status !== 'completed' || r.conclusion !== 'failure' || !QUEUE_WORKFLOWS.includes(r.path)) continue;
       const resultName = resultNames[r.path];
@@ -123,7 +126,8 @@ export async function queueEvidence(gh, pr, repo) {
       }
     }
   }
-  return { pr: { ...pr, timelineItems: { ...pr.timelineItems, nodes } }, failures };
+  const judged = { ...pr, timelineItems: { ...pr.timelineItems, nodes } };
+  return { pr: await readMacRetry(gh, judged, repo, groups, now), failures };
 }
 
 export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY }), out = console.log } = {}) {

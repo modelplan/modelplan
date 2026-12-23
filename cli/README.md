@@ -277,7 +277,10 @@ Each provider has one row with `sessions_30d`, `model_ids`,
 `unpublished_ids` and `result`. PASS means sessions were found and all IDs
 are published, WARN means some IDs are unpublished, FAIL means the reader
 could not complete or the publication was unavailable, and SKIP means no
-admitted recent history. Undated usage cannot establish a recent session.
+admitted recent history. FAIL also covers Grok history that the local usage
+read reports as partial, such as a turn Grok marks incomplete, and a recent
+OpenCode record whose token counts cannot be read. Undated usage cannot
+establish a recent session.
 The exit status is 1 if any row is FAIL and 0 otherwise. JSON uses the same
 columns. By default only counts and states are printed. Explicit
 `--show-ids` adds the safe unpublished model IDs. Paths, accounts, project
