@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Dual-pool selector: scripts/ci-pool/select.mjs, and its wiring in desktop.yml and mac-compile.yml.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -443,11 +444,91 @@ test("nightly alert names the PRs deferred since the last green nightly", async 
   ];
   const owner = { name: "native (macos-latest) / native (macos-latest)", labels: [L] };
   const jobsOf = async ({ id }) => [{ ...owner, conclusion: id === 5 ? "success" : "skipped" }];
-  const sinceMs = await lastGreenNightly(nightly, 7, jobsOf);
-  assert.equal(sinceMs, Date.parse(nightly[0].created_at));
+  const green = await lastGreenNightly(nightly, 7, jobsOf);
+  assert.equal(green, nightly[0]);
+  const sinceMs = Date.parse(green.created_at);
   const outstanding = await collectDeferrals({ runs: [run(1, 11, 120)], jobsOf: async () => [{ name: "gui-owner-deferral", conclusion: "success" }], sinceMs });
   assert.deepEqual(outstanding.map(({ pr }) => pr), [11]);
 
+});
+
+// #2245: the real script against a fake GitHub API. `history` is main, oldest first; a commit outside it never landed.
+const fakeApi = `
+import { readFileSync } from "node:fs";
+const f = JSON.parse(readFileSync(process.env.FAKE_API, "utf8"));
+globalThis.fetch = async (url, init) => {
+  const u = new URL(url), ok = (body) => ({ ok: true, json: async () => body });
+  if (init.method === "POST") { console.log("ISSUE " + init.body); return ok({}); }
+  if (u.pathname.endsWith("/jobs")) return ok({ jobs: f.jobs[u.pathname.split("/").at(-2)] ?? f.queueJobs });
+  const [, base, head] = /\\/compare\\/(\\w+)\\.\\.\\.(\\w+)$/.exec(u.pathname) ?? [];
+  if (base) return f.history.includes(base) ? ok({ status: f.history.indexOf(base) <= f.history.indexOf(head) ? "ahead" : "behind" }) : { ok: false, status: 404 };
+  const size = Number(u.searchParams.get("per_page")), page = Number(u.searchParams.get("page") ?? 1);
+  const runs = u.searchParams.get("event") === "schedule" ? f.nightly : f.queue;
+  return ok({ workflow_runs: runs.slice((page - 1) * size, page * size) });
+};`;
+function runAlert(t, fixture) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "deferrals-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "api.mjs"), fakeApi);
+  fs.writeFileSync(path.join(dir, "api.json"), JSON.stringify({ queueJobs: [{ name: "gui-owner-deferral", conclusion: "success" }], ...fixture }));
+  const out = execFileSync(process.execPath, ["--import", path.join(dir, "api.mjs"), "scripts/ci-pool/deferrals.mjs"], { encoding: "utf8",
+    env: { FAKE_API: path.join(dir, "api.json"), GITHUB_REPOSITORY: "o/r", OWN_RUN_ID: "900", GITHUB_TOKEN: "synthetic-token" } });
+  const issue = /^ISSUE (.*)$/m.exec(out);
+  return { out, issue: issue && JSON.parse(issue[1]), named: [...(issue ? JSON.parse(issue[1]).body : "").matchAll(/#(\d+) \(/g)].map((m) => Number(m[1])) };
+}
+const at = (time) => `2026-12-02T${time}Z`;
+const sha = (c) => c.repeat(40);
+const queued = (id, pr, head, created_at) => ({ id, event: "merge_group", head_branch: `gh-readonly-queue/main/pr-${pr}-abc`, head_sha: head, created_at });
+const nightlyRun = (id, conclusion, head, committed, created_at) => ({ id, event: "schedule", conclusion, head_sha: head, head_commit: { timestamp: committed }, created_at });
+const ownerJob = (conclusion) => [{ name: "native-owner-gui (macos-latest) / native-owner-gui (macos-latest)", labels: [L], conclusion }];
+
+test("#2245: a nightly with a green owner GUI job verifies its commit even when the run is red", (t) => {
+  const { named } = runAlert(t, {
+    history: [sha("a"), sha("c"), sha("d"), sha("e"), sha("f")],
+    nightly: [
+      nightlyRun(900, null, sha("f"), at("20:00:00"), "2026-12-04T09:23:00Z"),
+      // Same commit again: the GUI leg is skipped, the run is green.
+      nightlyRun(800, "success", sha("d"), at("08:00:00"), "2026-12-03T09:23:00Z"),
+      // Owner GUI passed, the independent Linux budget job failed.
+      nightlyRun(700, "failure", sha("d"), at("08:00:00"), at("09:23:00")),
+    ],
+    jobs: { 800: ownerJob("skipped"), 700: [...ownerJob("success"), { name: "budget", conclusion: "failure" }] },
+    queue: [
+      queued(6, 16, sha("f"), at("19:59:00")),
+      // Built before the 09:23 nightly started, landed after the commit it checked out: not verified.
+      queued(5, 15, sha("e"), at("09:00:00")),
+      queued(4, 14, sha("d"), at("08:00:02")),
+      // Built in the same batch as the nightly's commit, ahead of it.
+      queued(3, 13, sha("c"), at("08:00:01")),
+      queued(2, 12, sha("a"), at("07:00:00")),
+      // A discarded group from before the verified commit.
+      queued(1, 11, sha("b"), at("06:00:00")),
+    ],
+  });
+  assert.deepEqual(named, [16, 15]);
+});
+
+test("#2245: a group whose commit cannot be compared stays named", (t) => {
+  const { named } = runAlert(t, {
+    history: [sha("d")],
+    nightly: [nightlyRun(700, "failure", sha("d"), at("08:00:00"), at("09:23:00"))],
+    jobs: { 700: ownerJob("success") },
+    queue: [queued(1, 11, sha("b"), at("08:30:00"))],
+  });
+  assert.deepEqual(named, [11]);
+});
+
+test("#2245: unverified PRs beyond the first page of queue runs are still named", (t) => {
+  const green = nightlyRun(700, "success", sha("d"), at("08:00:00"), at("09:23:00"));
+  const newer = (count, prOf) => Array.from({ length: count }, (_, i) => queued(2000 - i, prOf(i), sha("e"), at("10:00:00")));
+  const fixture = { history: [sha("d"), sha("e")], nightly: [green], jobs: { 700: ownerJob("success") } };
+  const two = runAlert(t, { ...fixture, queue: newer(150, (i) => i + 1) });
+  assert.deepEqual(two.named, Array.from({ length: 150 }, (_, i) => i + 1));
+  assert.ok(two.issue.title.length <= 256 && two.issue.title.endsWith("..."), "GitHub refuses a longer title");
+  assert.doesNotMatch(two.out, /may be missing/);
+  const capped = runAlert(t, { ...fixture, queue: newer(801, () => 7) });
+  assert.equal(capped.named.length, 800);
+  assert.match(capped.out, /Only the newest 800 merge-queue runs were read; older deferred PRs may be missing\./);
 });
 
 test("desktop.yml: the deferral job, the owner leg guard and the nightly alert", () => {

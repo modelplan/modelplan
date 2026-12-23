@@ -6,6 +6,10 @@
 // A queued or running review also gets an hour from its last update. Confirmed quota exhaustion or a timed-out request follows the workflow fallback.
 // Routine (NORMAL tier-1/2) heads only: sensitive IMPORTANT heads (D566: credentials, privacy/consent, CI trust) keep the Sol review and tier 0 needs none.
 //
+// With vars.AUTO_REVIEW_PROVIDER "claude" (#2802) the heads of rules.mjs claudeReviews are never asked of Codex: the ci run starts
+// the Claude jobs of pr-review-sol.yml, and the sweep starts them again for a green head without a Claude verdict (claudeNext).
+// Automatic Codex reviews are off then, so every other head is asked at once.
+//
 // Runs main's code only (checkout of main, no PR code); the PR is read through the API. The owner's comment token (GH_TOKEN,
 // environment pr-review) is the only credential: Codex answers the owner's request, and pr-review-sol.yml accepts a dispatch
 // only from the owner. It is used for the API only and never printed.
@@ -13,9 +17,10 @@
 import { appendFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { client, firstCompletedAttempt } from "../merge-gates/github.mjs";
-import { connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts, withoutPreFallbackVerdicts, withoutStaleGlm } from "../merge-gates/rules.mjs";
+import { claudeReviews, claudeSelected, connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts, withoutPreFallbackVerdicts, withoutStaleGlm } from "../merge-gates/rules.mjs";
 import { closeOutdatedCodexThreads, codexNext, codexState, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
+import { claudeNext, claudeRuns } from "./claude.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
 
 const env = process.env;
@@ -32,6 +37,7 @@ const runUrl = env.RUN_URL ?? "";
 const autoReview = env.CODEX_AUTO_REVIEW === "on";
 const codexOn = autoReview || env.CODEX_REVIEW_MODE === "on" || ["off", "minimal"].includes(env.LOCAL_REVIEW_SCOPE);
 const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codexOn);
+const claudeOn = claudeSelected(env.AUTO_REVIEW_PROVIDER);
 const watchOn = env.VERDICT_WATCH_MODE === "on";
 const reviewerWorkflow = ".github/workflows/pr-review-sol.yml";
 const dispatchReviewer = (n, fallback = {}) => gh.post("/actions/workflows/pr-review-sol.yml/dispatches", {
@@ -57,18 +63,28 @@ async function one(n, triggerSha = "") {
   }
   const { tier, cls, codexDecided, localOnly, connectorOnly, connectorFallback } = prRoute(pr, files, items, codexOn, admittedDataSync && !connectorScope ? null : localScope);
   let ciGreen = !!triggerSha;
-  let ciSucceededAt, ciStartedAt;
+  let ciSucceededAt, ciStartedAt, ciRuns;
   if (/^[0-9a-f]{40}$/.test(head)) {
     const event = admittedDataSync ? "workflow_dispatch" : "pull_request";
     const runs = (await gh.get(`/actions/workflows/ci.yml/runs?head_sha=${head}&event=${event}&per_page=20`)).workflow_runs ?? [];
-    const scoped = runs.filter(prRunScope(pr));
-    const last = scoped.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
+    ciRuns = runs.filter(prRunScope(pr));
+    const last = ciRuns.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
     const success = !!last && last.status === "completed" && last.conclusion === "success";
     ciGreen ||= success;
     if (success) {
       ciSucceededAt = last.updated_at;
       ciStartedAt = last.created_at;
     }
+  }
+  if (claudeOn && claudeReviews({ pr, files, items, localScope })) {
+    if (triggerSha) return say(`#${n} @ ${head.slice(0, 8)}: reviewed by Claude; this ci run starts it`);
+    if (!ciGreen) return say(`#${n} @ ${head.slice(0, 8)}: reviewed by Claude; ci has not passed at this head`);
+    const next = claudeNext({ pr, repo, items, ciSucceededAt, now, runs: await claudeRuns(gh, ciRuns) });
+    if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: Claude: ${next.reason}`);
+    const current = await gh.get(`/pulls/${n}`);
+    if (current?.head?.sha !== head || !claudeReviews({ pr: current, files, items, localScope })) return say(`#${n}: review target changed; nothing started`);
+    await dispatchReviewer(n, { claude_head: head });
+    return say(`#${n} @ ${head.slice(0, 8)}: started the Claude review again (attempt ${next.attempt})`);
   }
   // Verdict watch (every tier and class): a review at this head without a machine-readable verdict.
   if (watchOn && !connectorOnly) {
@@ -103,7 +119,7 @@ async function one(n, triggerSha = "") {
   const codex = routine && ciGreen
     ? await readCodexForLoop({ gh, repo, number: n, comments, head, loopMode: env.CODEX_LOOP_MODE, log: (x) => console.log(JSON.stringify(x)) })
     : null;
-  const decide = (pr, comments) => codexNext({ pr, comments, routine, ciGreen, ciSucceededAt, ciStartedAt, admittedDataSync, reviewed: settled(feed(comments, reviews)), codex, localOnly, now });
+  const decide = (pr, comments) => codexNext({ pr, comments, routine, ciGreen, ciSucceededAt, ciStartedAt, admittedDataSync, reviewed: settled(feed(comments, reviews)), codex, localOnly, askAtOnce: claudeOn, now });
   const next = decide(pr, comments);
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
   let fallbackRun;
@@ -130,6 +146,8 @@ async function one(n, triggerSha = "") {
     const latest = await gh.all(`/issues/${n}/comments`);
     if (!isDeepStrictEqual(codexState(comments), codexState(latest))) return say(`#${n}: Codex summary changed; nothing posted`);
     if (decide(current, latest).action !== "request") return say(`#${n}: review state changed; nothing posted`);
+    // A label or REVIEW-TIER comment removed since the first read can have made the head Claude's.
+    if (claudeOn && claudeReviews({ pr: current, files, items: feed(latest, reviews), localScope })) return say(`#${n}: reviewed by Claude now; nothing posted`);
     await gh.post(`/issues/${n}/comments`, { body: requestBody(head) });
     return say(`#${n} @ ${head.slice(0, 8)}: asked Codex to review`);
   }

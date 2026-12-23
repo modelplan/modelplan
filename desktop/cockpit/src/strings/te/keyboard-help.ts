@@ -12,5 +12,5 @@ export const teKeyboardCommands = [
   ['L', 'Reminders', '提醒'],
   ['Q / W / E', 'Select a model', '选择模型'],
   ['← / →', 'Turn the dial', '转动旋钮'],
-  ['⌘W', 'Close Full Panel', '收起完整面板'],
+  ['⌘W', 'Close Deck', '收起完整面板'],
 ] as const;

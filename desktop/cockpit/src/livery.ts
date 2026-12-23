@@ -4,9 +4,15 @@
 // mark that uses it keeps its logo and name.
 import {MAKERS,TOOLS,type Shade} from './livery-table.js';
 import {UI_TOKEN} from './ui-tokens.js';
+import {providerCatalogue} from '../generated/providers.js';
 
-/** The cockpit's vendor keys (CLI rows) and the shared table's maker ids that carry their colour. */
-const makerOf:Readonly<Record<string,string>>={openai:'openai',claude:'anthropic',anthropic:'anthropic',glm:'zhipuai',zhipu:'zhipuai',zhipuai:'zhipuai',kimi:'kimi',google:'google',xai:'xai',meta:'meta',deepseek:'deepseek',alibaba:'alibaba',xiaomi:'xiaomi',minimax:'minimax'};
+/** The cockpit's vendor keys (CLI rows) and the shared table's maker ids that carry their colour: every maker is its own
+ * key, a tool's brand key takes the descriptor's default maker, and `zhipu` is an older spelling no table carries. */
+const makerOf:Readonly<Record<string,string>>=Object.fromEntries([
+ ...Object.keys(MAKERS).map(maker=>[maker,maker]),
+ ...providerCatalogue.providers.flatMap(p=>p.brandKey?p.defaultMakers.map(maker=>[p.brandKey,maker]):[]),
+ ['zhipu','zhipuai'],
+]);
 export const NEUTRAL=UI_TOKEN.ink2;
 /** Two colour-only marks closer than this (CIEDE2000) are told apart by the later one's alternate shade. */
 export const COLLISION_DELTA_E=15;

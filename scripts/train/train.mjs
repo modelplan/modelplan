@@ -28,7 +28,7 @@ import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
-import { admissionRefused, onlyPublisherJobFailed, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
+import { admissionRefused, onlyPublisherJobFailed, PUBLISHER_JOB, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 export { stem };
 export const DEFERRED_CONTEXT = "train-deferred";
 
@@ -106,6 +106,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   if (run.status !== "completed") { v.state = "pending"; v.reasons.push("train run " + run.id + " is " + run.status); return v; }
   // #2756: the job that starts train-ok.yml is no part of the proof.
   const onlyStartFailed = onlyPublisherJobFailed(jobs);
+  const allJobs = jobs;
   const rawJobs = withoutPublisherJob(jobs);
   jobs = sharedMacJobs(rawJobs);
   carried = sharedMacJobs(withoutPublisherJob(carried));
@@ -122,6 +123,10 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   }
   const attempt = (j) => j.run_attempt === undefined || j.run_attempt === run.run_attempt;
   const current = jobs.filter(attempt);
+  // #2795: a rerun of the publisher job alone touches no leg, so cancelling it voids nothing: the legs are judged on the
+  // earlier attempts, as when that rerun ends. An attempt that lists any other job, or none at all, is not such a rerun.
+  const rerunJobs = (allJobs ?? []).filter(attempt);
+  const onlyPublisherRerun = run.run_attempt > 1 && rerunJobs.length > 0 && rerunJobs.every((j) => j.name === PUBLISHER_JOB);
   const legJobs = current.filter((j) => legs.some((l) => l.match(j)));
   // A leg started only if GitHub assigned it a runner: skipped and never-assigned jobs carry timestamps too.
   const started = legJobs.some((j) => !!j.runner_name || isCapacityMiss(j, capacity.notes));
@@ -154,7 +159,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     v.reasons.push("historical reduced train requires a full run");
     return v;
   }
-  if (run.conclusion === "cancelled" && !started) {
+  if (run.conclusion === "cancelled" && !started && !onlyPublisherRerun) {
     v.reasons.push("cancelled before any leg started");
     return v;
   }

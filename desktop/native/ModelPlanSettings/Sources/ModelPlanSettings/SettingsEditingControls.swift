@@ -118,7 +118,7 @@ import AppKit
         self.chord = chord; self.language = language
         if !recording { title = Self.label(chord, language: language) }
         setAccessibilityLabel(settingKey == .openShortcut
-            ? (language == .english ? "Open full panel shortcut" : "打开完整面板快捷键")
+            ? (language == .english ? "Open Deck shortcut" : "打开完整面板快捷键")
             : (language == .english ? "Find Quota Bar shortcut" : "找到额度条快捷键"))
         setAccessibilityValueDescription(Self.label(chord, language: language))
         setAccessibilityHelp(language == .english ? "Press to record a shortcut. Escape cancels." : "按下以录制快捷键；Escape 取消。")

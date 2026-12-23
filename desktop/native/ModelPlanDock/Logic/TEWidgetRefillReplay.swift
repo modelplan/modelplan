@@ -5,7 +5,11 @@ import Foundation
 public struct TEWidgetRefillFact: Equatable, Sendable {
     public let windowID: String
     public let at: Date
-    public init(windowID: String, at: Date) { self.windowID = windowID; self.at = at }
+    /// The window shown before is the one that reset and the display moved to `windowID`: fill from an empty bar.
+    public let fromEmpty: Bool
+    public init(windowID: String, at: Date, fromEmpty: Bool = false) {
+        self.windowID = windowID; self.at = at; self.fromEmpty = fromEmpty
+    }
 }
 
 /// One fill of the 12-cell widget bar: only the cells that are new light up, one every 30 ms, each fading in over 60 ms,
@@ -18,7 +22,8 @@ public struct TEWidgetRefillReplay: Equatable, Sendable {
 
     public static func litCells(fraction: Double?) -> Int? {
         guard let fraction, fraction.isFinite else { return nil }
-        return Int((max(0, min(1, fraction)) * Double(cells)).rounded())
+        // The 12-segment bar's own rule (`DockCardView`), so the last frame is the static bar.
+        return Int(ceil(max(0, min(1, fraction)) * Double(cells) - 1e-9))
     }
 
     public let windowID: String
@@ -64,7 +69,7 @@ public struct TEWidgetRefillGate: Sendable {
         consumed[subscriptionID] = fact.at
         guard visible, !reduceMotion, fact.windowID == displayedWindowID,
               let previousCells, let newCells else { return nil }
-        let from = max(0, min(TEWidgetRefillReplay.cells, previousCells))
+        let from = fact.fromEmpty ? 0 : max(0, min(TEWidgetRefillReplay.cells, previousCells))
         let to = max(0, min(TEWidgetRefillReplay.cells, newCells))
         guard to > from else { return nil }
         return TEWidgetRefillReplay(windowID: fact.windowID, startedAt: now, from: from, to: to)
