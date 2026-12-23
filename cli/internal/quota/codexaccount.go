@@ -1195,8 +1195,8 @@ func askCodexModelsOnly(ctx context.Context, codex string) []string {
 	return r.models
 }
 
-// codexPluginsOff starts the app-server without plugins: with them on, Codex 0.145.0 downloads the
-// whole global plugin directory on every start before it answers (#2474, Pulse f0dd7b1).
+// codexPluginsOff starts the app-server without plugins: #2474 reports that with them on, Codex
+// 0.145.0 downloads the whole global plugin directory on every start before it answers.
 var codexPluginsOff = []string{"-c", "features.plugins=false"}
 
 // askCodexWith asks the app-server with plugins off. A CLI that exits with a failure before it
