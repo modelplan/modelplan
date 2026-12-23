@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { cadence, MISSED_MS } from "../train/cadence.mjs";
 import { reserveCandidate } from "../train/requeue.mjs";
+import { awaitTrain, LIMIT_MS, POLL_MS } from "../train/await-train.mjs";
+import { MAX_STARTS, startPublisher } from "../train/start-publisher.mjs";
+import { parseWorkflowYaml } from "../workflow-policy.mjs";
 const A = "a".repeat(40), B = "b".repeat(40);
 const C = "c".repeat(40), D = "d".repeat(40), E = "e".repeat(40), F = "f".repeat(40);
 const dispatchOf = (sha) => ["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: sha } }];
@@ -270,4 +277,176 @@ test("#2619: an unreadable older rerun keeps the finding and does not stop the d
   assert.deepEqual(await cadence({ gh, now, dispatch: true }), { sha: B, changed: true, missed: true, dispatched: true });
   assert.deepEqual(posts, [dispatchOf(B)]);
   assert.match(warn.mock.calls[0].arguments[0], /^::warning::cannot read train 1: .*HTTP 502/);
+});
+
+test("#2619: a listed train rerun during the selection is not doubled", async () => {
+  // A candidate reservation reruns a train cancelled before any job: same run id, next attempt. A rerun that was
+  // cancelled before any job again is still no request.
+  const cancelled = { ...run(B), id: 2, conclusion: "cancelled" };
+  for (const [rerun, dispatched] of [[run(B, "queued"), false], [cancelled, true]]) {
+    const runs = [cancelled, run(A)];
+    const { gh, posts } = world({ runs });
+    const get = gh.get;
+    gh.get = async (path) => {
+      if (path.startsWith("/commits/")) runs[0] = { ...rerun, id: 2, run_attempt: 2 };
+      return get(path);
+    };
+    assert.equal((await cadence({ gh, now, dispatch: true })).dispatched, dispatched);
+    assert.deepEqual(posts, dispatched ? [dispatchOf(B)] : []);
+  }
+});
+
+// #2756: a train started with the workflow token raises no workflow_run. Its last job starts the publisher, which waits for
+// the attempt to complete; the sweep starts it when that failed.
+const workflow = (name) => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/" + name, import.meta.url), "utf8")).doc;
+const expression = (text, scope) => Function(...Object.keys(scope), "return " + text.replace(/^\$\{\{|\}\}$/g, ""))(...Object.values(scope));
+const minutes = (n) => new Date(now + n * 60_000).toISOString();
+const finished = (over = {}) => ({ ...run(A), id: 10, actor: { login: "github-actions[bot]" }, updated_at: minutes(0), ...over });
+const titled = (train) => "train-ok train " + train.id + " attempt " + train.run_attempt;
+const publisherRun = (over = {}) => ({ id: 90, path: ".github/workflows/train-ok.yml", head_branch: "main", event: "workflow_run", run_attempt: 1,
+  display_title: "train-ok", status: "completed", conclusion: "success", created_at: minutes(1), run_started_at: minutes(1), publish: "success", ...over });
+const startOf = (train) => ["/actions/workflows/train-ok.yml/dispatches", { ref: "main", inputs: { train_run_id: String(train.id), train_attempt: String(train.run_attempt) } }, { retry: false }];
+
+// Runs the last job as GitHub would, with a fake gh, once every job it needs ended with `result`.
+function lastJob(t, train, result) {
+  const job = workflow("train.yml").jobs["start-train-ok"];
+  const github = { repository: "modelplan/modelplan", ref: "refs/heads/main", ref_protected: true };
+  const needs = Object.fromEntries(job.needs.map((id) => [id, { result }]));
+  const runs = (over = {}, vars = { MAIN_TRAIN: "on" }) => expression(job.if, { always: () => true, needs, vars, github: { ...github, ...over } });
+  assert.deepEqual([runs({ ref: "refs/heads/x" }), runs({ ref_protected: false }), runs({ repository: "fork/modelplan" }), runs({}, {})], [false, false, false, false]);
+  if (!runs()) return [];
+  const dir = fs.mkdtempSync(join(tmpdir(), "start-train-ok-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(join(dir, "gh"), '#!/bin/bash\nprintf "%s\\n" "$*" >> "$CALLS"\n', { mode: 0o755 });
+  const calls = join(dir, "calls");
+  for (const step of job.steps) {
+    const out = spawnSync("bash", ["-e", "-c", step.run], { env: { PATH: dir + ":" + process.env.PATH, CALLS: calls, GITHUB_REF: "refs/heads/main",
+      GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_RUN_ID: String(train.id), GITHUB_RUN_ATTEMPT: String(train.run_attempt) } });
+    assert.equal(out.status, 0, out.stderr.toString());
+  }
+  return fs.readFileSync(calls, "utf8").trim().split("\n");
+}
+const startCall = (train) => `api --method POST repos/modelplan/modelplan/actions/workflows/train-ok.yml/dispatches -f ref=main -f inputs[train_run_id]=${train.id} -f inputs[train_attempt]=${train.run_attempt}`;
+
+// Sweeps every ten minutes. GitHub lists each dispatched publisher run; `ends` is how it ends.
+async function sweeps({ trains, publishers = [], count = 4, ends = {}, before = () => {} }) {
+  const listed = [...publishers], posts = [];
+  for (let n = 1; n <= count; n++) {
+    before(n);
+    await startPublisher({ gh: {
+      all: async (path) => {
+        if (path === "/actions/workflows/train.yml/runs?branch=main") return trains;
+        if (path === "/actions/workflows/train-ok.yml/runs?branch=main") return [...listed];
+        const id = /^\/actions\/runs\/(\d+)\/attempts\/1\/jobs$/.exec(path)?.[1];
+        if (id) return [{ name: "requeue", conclusion: "success" }, { name: "publish", conclusion: listed.find((r) => r.id === Number(id)).publish }];
+        throw new Error("unexpected " + path);
+      },
+      post: async (path, body, options) => {
+        posts.push([path, body, options]);
+        listed.unshift(publisherRun({ id: 100 + n, event: "workflow_dispatch", created_at: minutes(10 * n), run_started_at: minutes(10 * n),
+          display_title: `train-ok train ${body.inputs.train_run_id} attempt ${body.inputs.train_attempt}`, ...ends }));
+      },
+    } });
+  }
+  return posts;
+}
+for (const [what, result, conclusion] of [["green", "success", "success"], ["red", "failure", "failure"], ["cancelled", "cancelled", "cancelled"]]) {
+  test(`#2756: a ${what} train starts the publisher once through its last job, and the sweep adds none`, async (t) => {
+    const train = finished({ conclusion });
+    assert.deepEqual(lastJob(t, train, result), [startCall(train)]);
+    // That publisher began before the train was completed.
+    const early = publisherRun({ event: "workflow_dispatch", display_title: titled(train), created_at: minutes(-1), run_started_at: minutes(-1) });
+    assert.deepEqual(await sweeps({ trains: [train], publishers: [early] }), []);
+  });
+  test(`#2756: a ${what} train whose last job failed to start the publisher gets exactly one start from the sweep`, async () => {
+    const train = finished({ conclusion });
+    const older = publisherRun({ created_at: minutes(-30), run_started_at: minutes(-30) });
+    assert.deepEqual(await sweeps({ trains: [train], publishers: [older] }), [startOf(train)]);
+  });
+}
+test("#2756: a rerun of failed jobs starts the publisher again, for the new attempt", (t) => {
+  const { jobs } = workflow("train.yml");
+  const behind = (id, seen = new Set()) => { for (const k of [jobs[id].needs ?? []].flat()) if (!seen.has(k)) { seen.add(k); behind(k, seen); } return seen; };
+  // GitHub reruns the failed jobs and every job that depends on them.
+  assert.deepEqual([...behind("start-train-ok")].sort(), Object.keys(jobs).filter((id) => id !== "start-train-ok").sort());
+  const second = finished({ run_attempt: 2 });
+  assert.deepEqual(lastJob(t, second, "success"), [startCall(second)]);
+});
+
+test("#2756: a publisher that begins early waits for its attempt, and a timeout fails", async () => {
+  const wait = async (states, { run: id = "10", attempt = "1" } = {}) => {
+    let clock = now, reads = 0;
+    const gh = { get: async (path) => { assert.equal(path, "/actions/runs/10"); return finished(states[Math.min(reads++, states.length - 1)]); } };
+    const result = await awaitTrain({ gh, run: id, attempt, now: () => clock, sleep: async (ms) => { clock += ms; } });
+    return { result, reads, waited: clock - now };
+  };
+  const running = { status: "in_progress", conclusion: null };
+  const early = await wait([running, running, {}]);
+  assert.deepEqual([early.reads, early.waited, early.result.status], [3, 2 * POLL_MS, "completed"]);
+  assert.equal((await wait([{}])).waited, 0);
+  assert.equal((await wait([{}, { ...running, run_attempt: 2 }, { run_attempt: 2 }], { attempt: "2" })).reads, 3, "attempt 1 is not attempt 2");
+  assert.equal((await wait([{ ...running, run_attempt: 2 }])).reads, 1, "a newer attempt runs only after this one was completed");
+  await assert.rejects(wait([running]), /attempt 1 is not completed after 5 minutes/);
+  assert.equal(LIMIT_MS, 5 * 60_000);
+  await assert.rejects(wait([{ path: ".github/workflows/other.yml" }]), /not a main train/);
+  for (const bad of [{ attempt: "" }, { run: "" }, { run: "10/x" }, { attempt: "0" }]) await assert.rejects(wait([{}], bad), /must be a positive number/);
+});
+test("#2756: nothing in train-ok.yml runs before the wait ended, and without the inputs nothing waits", () => {
+  const { jobs, on } = workflow("train-ok.yml");
+  assert.deepEqual(Object.entries(on.workflow_dispatch.inputs).map(([name, input]) => [name, input.required]), [["candidate_sha", false], ["train_run_id", false], ["train_attempt", false]]);
+  assert.deepEqual(jobs.wait.permissions, { contents: "read", actions: "read" });
+  assert.equal(jobs.wait.steps.at(-1).run, "node scripts/train/await-train.mjs");
+  assert.ok(jobs.wait["timeout-minutes"] * 60_000 > LIMIT_MS, "the script reports the timeout, not the runner");
+  const github = { repository: "modelplan/modelplan", ref: "refs/heads/main", event_name: "workflow_dispatch", event: {} };
+  const vars = { MAIN_TRAIN: "on" };
+  const waits = (inputs) => expression(jobs.wait.if, { github, vars, inputs: { train_run_id: "", train_attempt: "", ...inputs } });
+  assert.deepEqual([waits({}), waits({ train_run_id: "10", train_attempt: "1" }), waits({ train_run_id: "10" }), waits({ train_attempt: "1" })], [false, true, true, true]);
+  const inputs = { candidate_sha: "", train_run_id: "10", train_attempt: "1" };
+  for (const [result, allowed] of [["success", true], ["skipped", true], ["failure", false], ["cancelled", false]]) for (const name of ["requeue", "publish"]) {
+    assert.ok([jobs[name].needs].flat().includes("wait"));
+    const needs = { wait: { result }, requeue: { result: result === "failure" ? "skipped" : "success", outputs: { pending: "" } } };
+    assert.equal(expression(jobs[name].if, { github, vars, inputs, needs, cancelled: () => false }), allowed, name + " after " + result);
+  }
+});
+
+test("#2756: the sweep starts none for an evaluated or running train", async () => {
+  for (const event of ["workflow_run", "workflow_dispatch"]) for (const over of [{}, { status: "queued", conclusion: null }, { status: "in_progress", conclusion: null }])
+    assert.deepEqual(await sweeps({ trains: [finished()], publishers: [publisherRun({ event, ...over })] }), [], event + " " + JSON.stringify(over));
+  assert.deepEqual(await sweeps({ trains: [] }), []);
+  assert.deepEqual(await sweeps({ trains: [finished({ status: "in_progress", conclusion: null })] }), []);
+});
+test("#2756: a candidate reservation, a requeue and another attempt's publisher are no evaluation", async () => {
+  const train = finished({ run_attempt: 2 });
+  for (const publisher of [
+    publisherRun({ event: "workflow_dispatch", display_title: "train-ok candidate " + A }),
+    publisherRun({ publish: "skipped" }),
+    publisherRun({ display_title: titled({ ...train, run_attempt: 1 }), publish: "skipped", created_at: minutes(-20), run_started_at: minutes(-20) }),
+    publisherRun({ display_title: titled({ ...train, run_attempt: 1 }), created_at: minutes(-20), run_started_at: minutes(-20) }),
+  ]) assert.deepEqual(await sweeps({ trains: [train], publishers: [publisher] }), [startOf(train)], publisher.display_title);
+});
+test("#2756: a later updated_at of an evaluated attempt starts nothing, and never resets the start limit", async () => {
+  const moving = () => { const train = finished(); return { trains: [train], count: 6, before: (n) => { train.updated_at = minutes(10 * n + 5); } }; };
+  assert.deepEqual(await sweeps({ ...moving(), publishers: [publisherRun({ display_title: titled(finished()) })] }), []);
+  assert.equal((await sweeps({ ...moving(), ends: { conclusion: "failure", publish: "failure" } })).length, MAX_STARTS);
+  assert.deepEqual(await sweeps({ ...moving(), publishers: [publisherRun()] }), [startOf(finished())], "a run that names no attempt: one extra, harmless start");
+});
+test("#2756: a rerun that finishes after a newer train is a finished attempt of its own", async () => {
+  const newer = finished({ id: 11, head_sha: B }), rerun = finished({ run_attempt: 2, updated_at: minutes(5) });
+  assert.deepEqual(await sweeps({ trains: [newer, rerun], publishers: [publisherRun({ display_title: titled(newer) })] }), [startOf(rerun)]);
+});
+test("#2756: a publisher that keeps failing or only requeues is not started on every sweep", async () => {
+  for (const ends of [{ conclusion: "failure", publish: "skipped" }, { publish: "skipped" }])
+    assert.equal((await sweeps({ trains: [finished()], ends, count: 6 })).length, MAX_STARTS);
+});
+test("#2756: only the scheduled owner-evidence job runs the backstop, and its evidence step still runs after a failed start", () => {
+  const sweep = workflow("mac-compile-sweep.yml");
+  const command = "node scripts/train/start-publisher.mjs";
+  const jobs = Object.entries(sweep.jobs).filter(([, job]) => (job.steps ?? []).some((step) => step.run === command));
+  assert.deepEqual(jobs.map(([name]) => name), ["owner-evidence"]);
+  const { steps, permissions } = jobs[0][1];
+  assert.equal(permissions.actions, "write");
+  assert.deepEqual(sweep.permissions, { contents: "read" });
+  assert.deepEqual(steps.find((step) => step.run === command).env, { GITHUB_TOKEN: "${{ github.token }}" });
+  assert.equal(steps.at(-1).run, "node scripts/train/owner-evidence.mjs");
+  assert.equal(steps.at(-1).if, "${{ !cancelled() }}");
 });

@@ -285,7 +285,7 @@ import ModelPlanWire
             alert.icon = NSApplication.shared.applicationIconImage
             alert.messageText = text("Remove \(row.name)?", "移除 \(row.name)？")
             alert.informativeText = text(
-                "This revokes reading permission and deletes its quota records on this Mac. You can reconnect it from Subscriptions › Connect… later.\n\nHide Instead removes it from the Full Panel and Quota Bar and keeps its reading permission and records.",
+                "This revokes reading permission and deletes its quota records on this Mac. You can reconnect it from Subscriptions › Connect… later.\n\nHide Instead removes it from the Deck and Quota Bar and keeps its reading permission and records.",
                 "撤销读取同意，删掉它在这台 Mac 上的额度记录。以后可以在 订阅 › 接入… 里重新接入。\n\n改成隐藏会从完整面板和额度条隐藏这项订阅，并保留读取同意和记录。")
             alert.addButton(withTitle: text("Remove", "移除")).keyEquivalent = ""
             let hideInstead = alert.addButton(withTitle: text("Hide Instead", "改成隐藏"))

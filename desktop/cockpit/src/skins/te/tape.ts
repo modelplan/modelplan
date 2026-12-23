@@ -210,7 +210,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       const available = metered || usable && !windows.some(window => window.remaining !== null && unavailable(window, start, now));
       const apiBalance = row.account?.kind === 'api' ? row.account.credits?.balance : undefined;
       if (row.failed || row.consent || (!usable && !metered && typeof apiBalance !== 'number')) return '';
-      if (row.stale) return compactMark && at === 0 ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) : '';
+      if (row.stale) return '';
       if (!compactCurrent) return '';
       const overage = windows.some(window => window.full && window.remaining === 0 && !(start >= window.reset));
       const hardStop = windows.some(window => window.remaining === 0 && unavailable(window, start, now));
@@ -249,7 +249,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     // A lane with data carries no text: missing rules are said by its accessible name, tooltip and the lines around the strip.
     if (missingRules) unknownPeaks.add(local(row.row.name) + unknown);
     const spoken = escapeHTML(missingRules ? label + ' · ' + teTapeLegend[locale].peakMissing : label);
-    const notices = !row.account || row.consent || !compactCurrent || row.account.kind === 'api' ? [] :
+    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
+    const notices = !row.account || row.consent || (!compactCurrent && !retained) || row.account.kind === 'api' ? [] :
       announcements.filter(event => event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
         (!compactMark || event.kind !== 'reset_credit') &&
         (!event.planIds?.length || event.planIds.includes(row.account!.plan.id))).flatMap(event => {
@@ -258,7 +259,6 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       });
     const monthlyWindow = month && row.display.readingUsable ?
       (selected ? windows.find(window => window.remaining !== null) : monthMarkerWindow(windows, now)) : undefined;
-    const retained = !compactMark && !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     const retainedResets = retained ? [...new Set(laneWindows.map(window => window.reset))]
       .filter(at => at > now && at < end).map(at =>
         item('retained-reset', label + ' · ' + review('tapeRecovery') + ' ' + eventStamp(at), at)).join('') : '';
@@ -281,7 +281,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     const laneName = compactMark && !selected ? compactMark(row) : escapeHTML(label);
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${compactMark ? `<span title="${escapeHTML(label)}">${laneName}</span>` : nameHTML(label)}
-      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + retainedResets : monthBands + bands + peaks + gapBand + resets + marks}</div></div>`;
+      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + retainedResets + (compactMark ? marks : '') : monthBands + bands + peaks + gapBand + resets + marks}</div></div>`;
   }).join('');
   if (!html) return '';
   // One line, on the Deck's strip only. The hatching is explained where one subscription is shown.

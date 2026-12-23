@@ -1,0 +1,1 @@
+Antigravity local usage history now includes conversations run through Orca and T3 Code, read from their folders under your home directory with the same Antigravity local history permission. A copied conversation is counted once.

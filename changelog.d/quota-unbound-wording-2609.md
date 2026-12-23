@@ -1,0 +1,1 @@
+The TE Deck no longer says a subscription was unused on this Mac while its tool has local history that cannot be assigned to an account, and with a subscription selected the Where page shows that notice only for its own tool's history.
