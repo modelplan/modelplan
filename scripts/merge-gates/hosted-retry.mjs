@@ -98,7 +98,7 @@ export async function cancelledWithoutJobs(gh, run) {
   return !page.total_count;
 }
 
-export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {} }) {
+export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = true, say = () => {} }) {
   const done = { pending: false };
   // Train code is absent from the evaluator and GUI deferral sparse checkouts.
   const { matchesRequestedSha } = await import("../train/train.mjs");
@@ -131,7 +131,11 @@ export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {}
   const misses = latest.filter((j) => isCapacityMiss(j, notes, trainUnstarted));
   // The evaluator and GUI deferral use sparse checkouts without train code.
   const { MAX_ATTEMPTS, SHARED_MAC_GROUP_NAMES } = await import("../train/shared-mac.mjs");
+  const { replacementFor } = await import("../train/fallback.mjs");
   const eligible = misses.filter((j) => {
+    // A replacement already ran this leg, in any attempt of this run: its result stands and the leg never runs again.
+    // With MAC_POOL_INVENTORY off only the miss budget counts.
+    if (switchOn && replacementFor(attempts.flat(), j)) return false;
     const limit = SHARED_MAC_GROUP_NAMES.includes(j.name) ? MAX_ATTEMPTS : 2;
     const confirmed = [...byName.get(j.name).values()].filter((job) => isCapacityMiss(job, notes, trainUnstarted));
     return confirmed.length < limit;
