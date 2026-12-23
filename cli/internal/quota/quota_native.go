@@ -1616,7 +1616,7 @@ func claudeBackoffIsLocal(cache string) bool {
 		return false
 	}
 	for _, e := range s.Entries {
-		if e.Status == "ok" || !credentialStageFailure(e) {
+		if e.Status == "ok" || !credentialStageFailure(e) && !claudeFileExpiredFailure(e) {
 			return false
 		}
 	}
@@ -1666,6 +1666,12 @@ func noteZaiDispatchDeferred(ctx context.Context, p Paths, provider string, now 
 func zcodeLoginRoute(p Paths, provider string) bool {
 	g, ok := p.ReaderAccessGrant(provider)
 	return ok && provider == "zai" && g.ConfigSource != nil && g.ConfigSource.Tool == zcodeLoginTool
+}
+
+// claudeFileExpiredFailure: the saved login had expired before the read. A provider refusal and a
+// login that expires during the read carry their own codes.
+func claudeFileExpiredFailure(e readerEntry) bool {
+	return e.Status == "expired" && e.ErrorCode == statusErrorCode("expired")
 }
 
 func credentialStageFailure(e readerEntry) bool {

@@ -877,9 +877,12 @@ Recover only the affected jobs after confirming ownership and delivery state.
 
 The `gates` job of `merge-gates.yml` runs on the owner's Linux runner `modelplan-gates-linux-arm64-1` (labels
 `self-hosted`, `Linux`, `ARM64`, `modelplan-gates`), so the evaluation itself never waits on
-GitHub-hosted capacity. One small job, `decide` (#2696), runs on `ubuntu-latest` before it, only for a completed PR check: it
-makes one read with the workflow's own token and skips `gates` when the head belongs to no ready PR. While no hosted runner is
-available, those runs wait; the schedule, comments, merge groups and manual dispatches start `gates` without it. Its org runner group admits only
+GitHub-hosted capacity. One small job, `decide` (#2696, #2719), runs on `ubuntu-latest` before it. With one or two reads by the
+workflow's own token it skips `gates` for a run that can change no gate: a completed PR check of a head that belongs to no ready PR,
+a completed check of a merge group that left the queue, a comment batch with a newer comment batch pending, and a lifecycle probe of
+a head that belongs only to draft, closed or replaced PRs and has no `modelplan-gates` success to withdraw. Any refused, partial or
+unknown answer starts `gates`. While no hosted runner is available, those four kinds of run wait; the schedule, reviews, group creation
+probes and manual dispatches start `gates` without it. Its org runner group admits only
 `modelplan/modelplan/.github/workflows/merge-gates.yml@refs/heads/main`. The `issue_comment` and `workflow_run` triggers use the default branch's workflow definition. A manual
 `workflow_dispatch` uses its selected workflow ref; the route checks `github.ref == 'refs/heads/main'`, so a dispatch
 from another ref stays on `ubuntu-latest`. The evaluator checkout always uses the default branch. The job needs no sudo, apt or Docker: checkout (no persisted credentials, clean workspace) and

@@ -878,6 +878,11 @@ func (s *RefreshScheduler) needsCredential(paths quota.Paths, scope string) bool
 		return false
 	}
 	_, err := os.Stat(filepath.Join(grant.Profiles[0].Root, ".credentials.json"))
+	if err == nil {
+		// #2706: an expired file login needs the app's Keychain operation too. Without an app to
+		// ask, the ordinary read runs and gives the refresh hint.
+		return s.config.CredentialRequest != nil && quota.ClaudeFileLoginExpired(grant.Profiles[0].Root, s.now())
+	}
 	return os.IsNotExist(err)
 }
 
