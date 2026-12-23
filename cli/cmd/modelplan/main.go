@@ -1020,7 +1020,7 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 	var in struct {
 		SessionID      string `json:"session_id"`
 		Model          string `json:"model"`
-		TranscriptPath string `json:"transcript_path"` // Claude Code: read for local speed measurement
+		TranscriptPath string `json:"transcript_path"` // Claude Code: read for local speed measurement; also this session's key in the ledgers
 		Event          string `json:"hook_event_name"`
 		Source         string `json:"source"`   // SessionStart: startup | resume | clear | compact
 		AgentID        string `json:"agent_id"` // set inside a subagent
@@ -1140,9 +1140,12 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 				}
 			}
 		}
-		for _, fact := range state.QuotaNotices(in.SessionID, acct, now) {
-			parts = append(parts, style.QuotaNotice(fact))
+		endpoint := ""
+		if acct.Harness != nil {
+			endpoint = acct.Harness.Endpoint
 		}
+		facts := nameTopSession(st, harness, in.TranscriptPath, endpoint, state.QuotaNotices(in.SessionID, acct, now), now, deadline)
+		parts = append(parts, style.PromptNotices(facts)...)
 	}
 	// Personal default-effort suggestions stay in text history and the status
 	// line. Hooks must neither expose them to plugins nor consume their notice.
@@ -1159,6 +1162,56 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 	}
 	saveAdviceStateUntil(state, st.Dir, now, deadline)
 	return 0
+}
+
+// topSessionReserve is what naming the top session leaves of the hook's budget for the output
+// and the state save.
+const topSessionReserve = time.Second
+
+// nameTopSession adds to each pace notice which session used the most of its window, from the
+// ledgers the current consent admits. It opens no log. When they cannot tell, or not in time, the
+// notices stay as they are.
+func nameTopSession(st *store.Store, harness, transcript, endpoint string, ns []advise.QuotaNotice, now, deadline time.Time) []advise.QuotaNotice {
+	due := false
+	for _, n := range ns {
+		due = due || !n.Began.IsZero()
+	}
+	wait := time.Until(deadline) - topSessionReserve
+	if !due || wait <= 0 || endpoint != "" { // another endpoint's window is not the signed-in account's
+		return ns
+	}
+	named := make(chan []advise.QuotaNotice, 1)
+	go func() {
+		subscription := quota.ClaudeSubscription(st.Dir)
+		if harness == "codex" {
+			subscription = quota.CodexSubscription(st.Dir, now)
+		}
+		out := append([]advise.QuotaNotice(nil), ns...)
+		admission := consent.Capture()
+		for i, n := range out {
+			if n.Began.IsZero() {
+				continue
+			}
+			top, ok := speed.TopSessionSince(st.Dir, harness, transcript, subscription, n.Began, admission, now)
+			switch {
+			case !ok:
+			case top.This:
+				out[i].Most = advise.MostThis
+			default:
+				out[i].Most, out[i].MostFirstAt = advise.MostOther, top.FirstAt
+			}
+		}
+		if consent.Capture().Fence() != admission.Fence() {
+			out = ns // the permission changed while reading
+		}
+		named <- out
+	}()
+	select {
+	case out := <-named:
+		return out
+	case <-time.After(wait):
+		return ns
+	}
 }
 
 // threadAccount is the prompting thread's account with only that thread's model and effort.
@@ -1223,7 +1276,8 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 // spendHook is a PreToolUse hook on the tools that spawn subagents (Claude Code's Agent and
 // Workflow, Codex's spawn_agent). When a window of the main thread will not last to its
 // reset it tells the user and the model the same facts, nothing added. Notices share the
-// prompt's rule and marks and are capped per thread; a subagent's own
+// prompt's rule and marks and are capped per thread; in Claude Code a pace notice in force is
+// stated once per cycle here even when a prompt told it. A subagent's own
 // spawns say nothing. It reads cached readings only: no network, no refresh, and it never
 // blocks or changes the tool call.
 func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, session, model, agentID, spawnModel string, now, deadline time.Time) int {
