@@ -31,6 +31,46 @@
       ]
     },
     {
+      "id": "keychain-later",
+      "title": "Keychain reader left for later",
+      "expected": "Claude Code's row offers Allow and Later, because its sign-in is in the macOS Keychain. The walk presses Later, so that reader stays without Keychain access and nothing reads the Keychain.",
+      "profiles": [
+        "keychain"
+      ],
+      "requires": [
+        "first-run-window"
+      ],
+      "actions": [
+        {
+          "op": "await",
+          "target": "ax:scope.firstRun.keychain.later",
+          "timeout": 30
+        },
+        {
+          "op": "press",
+          "by": "id",
+          "value": "scope.firstRun.keychain.later"
+        },
+        {
+          "op": "awaitAbsent",
+          "target": "ax:scope.firstRun.keychain.later",
+          "timeout": 20
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window-of:ax:firstRun.done",
+        "window": "window-of:ax:firstRun.done"
+      },
+      "checks": [
+        {
+          "absent": "ax:scope.firstRun.keychain.later"
+        }
+      ]
+    },
+    {
       "id": "first-run-done",
       "title": "First run finished",
       "expected": "Done closes the window and the widget stays. With the tool chooser (build 14) Done needs one tool ticked; a tool found is ticked by default, so the walk ticks one only when the page asks for it. No hint is due here: v1 hints are for a concealed widget.",

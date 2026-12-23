@@ -1141,6 +1141,25 @@ def widget_frame(walkthrough):
     return node["frame"] if node else None
 
 
+def readable_tiles(host, walkthrough, seconds=45):
+    """Wait for a tile per reading the seed lists in walk.readable (the subscriptions its readers can read), so one
+    reader that cannot be read may not hide the others (#2587). Returns (tile values, listed readings not shown)."""
+    expected = walkthrough.seed.get("walk", {}).get("readable", [])
+    deadline = host.now() + seconds
+    while True:
+        readings = sorted(str(n.get("value", "")) for n in resolve_all(walkthrough.tree(), "ax^:dock.subscription."))
+        shown = [percent for reading in readings for percent in re.findall(r"\d+%", reading)]
+        missing = []
+        for percent in expected:
+            if percent in shown:
+                shown.remove(percent)
+            else:
+                missing.append(percent)
+        if not missing or host.now() >= deadline:
+            return readings, missing
+        host.sleep(0.5)
+
+
 def restart_checks(host, walkthrough, exe, env, log, before):
     """Relaunch on the same profile: nothing the first launch settled may come back or be lost."""
     process, first_window, first_reading = launch_app(host, walkthrough, exe, env, log)
@@ -1170,8 +1189,9 @@ def restart_checks(host, walkthrough, exe, env, log, before):
         # Same family as G3-36: a station that was there before the quit shows up late (or not yet).
         checks.append({"check": "restart-station-late", "status": "info",
                        "detail": {"heightBefore": before[3], "heightAfter": after[3]}})
-    readings = sorted(n.get("value", "") for n in resolve_all(tree, "ax^:dock.subscription."))
-    checks.append(outcome("restart-readings", bool(readings), {"readings": readings}))
+    readings, missing = readable_tiles(host, walkthrough)
+    detail = {"readings": readings, **({"missing": missing} if missing else {})}
+    checks.append(outcome("restart-readings", bool(readings) and not missing, detail))
     walkthrough.host.capture(walkthrough.out / "restart.png")
     code, forced = quit_app(host, walkthrough, process)
     checks.append(outcome("restart-quit", code == 0 and not forced, {"exit": code, "forced": forced}))
@@ -1442,6 +1462,9 @@ def walk_app_logged(host, walkthrough, exe, cli, env, out):
         walkthrough.after_step["first-run-done"] = time_first_reading
         walkthrough.walk_steps()
         checks.append(outcome("reader-first-reading", reading.get("seconds") is not None, {"seconds": reading.get("seconds")}))
+        if walkthrough.seed.get("walk", {}).get("readable"):
+            readings, missing = readable_tiles(host, walkthrough)
+            checks.append(outcome("readable-tiles", not missing, {"readings": readings, "missing": missing}))
         checks.append(outcome("alive-after-walk", process.poll() is None, {"exit": process.poll()}))
         code, report, seconds = doctor(host, cli, env)
         (out / "doctor-readers.json").write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
