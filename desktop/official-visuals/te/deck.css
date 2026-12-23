@@ -71,7 +71,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 }
 #cockpit.te-deck[data-finish=black] {
   --te-focus-ink:var(--te-focus-light);
-  --te-range-label:#b9bbbe; --te-range-label-selected:var(--te-range-label); --te-range-ink:#b9bbbe; --te-range-ink-lit:#b9bbbe;
+  --te-range-label:#b9bbbe; --te-range-label-selected:var(--te-range-label); --te-range-ink:#b9bbbe;
   --te-range-track-shadow:inset 0 1px 1.5px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.10);
   --te-range-thumb-shadow:inset 0 .5px 0 rgba(255,255,255,.12),0 .5px 1px rgba(0,0,0,.5);
   --te-plate:#2a2c2f; --te-plate-base:#232528; --te-plate-light:.06;
@@ -913,7 +913,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-tour-progress i { width:8px; height:4px; border:0; background:#3c3c3a }
 .te-tour-progress i.on, .te-tour-progress i.seen { background:#f0f0ec }
 .te-tour-controls { margin-top:28px; color:var(--te-muted); white-space:nowrap }
-.te-deck[data-tour-step="4"] .te-tour { top:166px; background:var(--te-glass); display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; column-gap:8px }
+.te-deck[data-tour-step="4"] .te-tour { top:240px; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; column-gap:8px }
 .te-deck[data-tour-step="4"] .te-tour :is(h2,p:first-of-type) { grid-column:1/-1 }
 .te-deck[data-tour-step="4"] .te-tour h2 { line-height:16px; margin-bottom:0 }
 .te-deck[data-tour-step="4"] .te-tour p { line-height:1.4; margin:0 }
@@ -922,7 +922,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-tour-step] .te-first-row { min-height:48px; border-bottom:1px solid var(--te-empty) }
 .te-deck .te-tour-add { margin:8px 0 0; padding:6px 8px; border:1px dashed var(--te-rule); color:var(--te-muted) }
 .te-tour-controls button { appearance:none; padding:0; border:0; font:inherit; color:inherit; background:none; cursor:pointer }
-#cockpit.te-deck[data-kbd-nav] .te-tour-controls button:focus { outline:1px solid var(--te-focus-light); outline-offset:-1px }
+#cockpit.te-deck[data-kbd-nav] .te-tour-controls button:focus { outline:1px solid var(--te-focus-light); outline-offset:2px }
 .te-tour-controls button:hover { color:var(--te-ink); text-decoration:underline }
 .te-panel[data-panel="settings"] .te-panel-rows { overflow: auto; }
 .te-deck .te-gap-reading { background:none; border:0; padding:0; color:inherit; font:inherit; cursor:pointer }

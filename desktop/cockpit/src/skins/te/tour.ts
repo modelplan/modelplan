@@ -98,7 +98,8 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
       const next = event.shiftKey ? (index <= 0 ? buttons.length - 1 : index - 1) : (index + 1) % buttons.length;
       event.preventDefault();
       root.dataset.kbdNav = '';
-      buttons[next]?.focus();
+      // The strip reaches past the screen at step 4: scrolling it into view would slide it under the card.
+      buttons[next]?.focus({ preventScroll: true });
       return true;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) { event.preventDefault(); return true; }

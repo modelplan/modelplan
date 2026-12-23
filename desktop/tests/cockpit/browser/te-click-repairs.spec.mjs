@@ -443,3 +443,16 @@ test('TE-D26-129 the lever label is drawn twice and cut at the thumb: #515254 50
   }));
   expect([await inside(0), await inside(1), await inside(2)]).toEqual([false, false, true]);
 });
+
+test('TE-D26-129 the selected lever label stays white in the black finish in all three positions', async ({ page }) => {
+  await open(page, models(), { theme: 'night' });
+  await expect(page.locator('.te-deck')).toHaveAttribute('data-finish', 'black');
+  const inner = page.locator('.te-range-thumb .te-range-ink span');
+  for (const range of ['today', '7d', '30d']) {
+    await click(page, page.locator(`[data-act="${range}"]`));
+    await expect(page.locator(`[data-act="${range}"]`)).toHaveAttribute('aria-pressed', 'true');
+    for (const span of await inner.all()) await expect(span).toHaveCSS('color', 'rgb(255, 255, 255)');
+    for (const span of await inner.all()) await expect(span).toHaveCSS('font-weight', '600');
+  }
+  for (const span of await page.locator('.te-range > .te-range-ink span').all()) await expect(span).toHaveCSS('color', 'rgb(185, 187, 190)');
+});

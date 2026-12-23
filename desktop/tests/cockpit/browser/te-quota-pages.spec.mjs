@@ -98,7 +98,7 @@ test('TS-20 D895: the tape tour explains the push at the end', async ({ page }) 
   const { receive, settings } = await open(page, 'normal', 'day', 'zh-CN');
   await receive('appearance', { ...settings, teTour: true });
   for (let step = 0; step < 3; step++) await page.keyboard.press('ArrowRight');
-  await expect(page.locator('[data-tour-step]')).toContainText('到右端再往右推一下放大');
+  await expect(page.locator('[data-tour-step]')).toContainText('到右端再往右推一下，看得更远');
 });
 
 test('S-08 failed subscriptions can be hidden and restored', async ({ page }) => {
