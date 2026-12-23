@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
+import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
@@ -218,6 +218,8 @@ test("#2204: repo checks queues follow-up PR events without cancelling the pendi
   const text = fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8");
   assert.match(text, /^  queue: max$/m);
   assert.deepEqual(macConcurrencyProblems(text, path), []);
+  // #2740: a later run reads the finished run of an earlier one, so every PR event stays subscribed and queued.
+  assert.match(text, /^    types: \[opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled\]$/m);
   for (const changed of [
     text.replace("  queue: max\n", ""),
     text.replace("cancel-in-progress: false", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"),
@@ -549,6 +551,14 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.match(macReader, /persist-credentials: false/);
   assert.match(macReader, /reader_perf\.py --dir/);
   assert.doesNotMatch(macReader, /--report-only|secrets\./);
+  // #2101: the packaged app is measured for a given commit on the same runners, read-only, and only collected so far.
+  assert.match(macReader, /^permissions:\n  contents: read\nconcurrency:/m);
+  assert.deepEqual([...new Set(macReader.match(/runs-on: .*/g))].sort(), ["runs-on: macos-15", "runs-on: ubuntu-latest"]);
+  assert.equal(macReader.match(/permissions:/g).length, 2, "only train-idle has its own permissions");
+  assert.match(macReader, /before_sha:[\s\S]*?default: 49e0083a918425575379e0bf71e7e2e0985a8765\n/);
+  assert.match(macReader, /"\$SUBJECT_SHA" =~ \^\[0-9a-f\]\{40\}\$/);
+  assert.match(macReader, /packaged_perf\.py measure/);
+  assert.match(macReader, /reader_perf\.py --dir "\$RUNNER_TEMP\/packaged-table" --packaged-collect/);
   for (const name of ["cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 
@@ -1274,14 +1284,47 @@ test("2422: PR-triggered workflows can cancel superseded work, except queued rep
   for (const [file, text] of workflows()) {
     const { doc } = parseWorkflowYaml(text);
     if (!doc?.on || !Object.hasOwn(doc.on, "pull_request")) continue;
-    // #2545: the probe cancels on its only job, after the job condition, so an event that starts no job cancels nothing.
+    // #2564: lifecycle wakes are independent so an intervening release cannot cancel invalidation.
     const probe = file === "merge-gates-probe.yml";
-    if (probe) assert.deepEqual([doc.concurrency, Object.keys(doc.jobs)], [undefined, ["probe"]], file);
+    if (probe) {
+      assert.deepEqual([doc.concurrency, Object.keys(doc.jobs)], [undefined, ["probe", "invalidate"]], file);
+      assert.match(doc.jobs.probe.concurrency.group, /github\.run_id/);
+      assert.equal(doc.jobs.probe.concurrency["cancel-in-progress"], false);
+      assert.equal(doc.jobs.invalidate.concurrency, undefined);
+      // #2570: owner-approved write permissions belong only to this inline,
+      // checkout-free invalidator. Pin the execution surface and reviewed script.
+      assert.deepEqual(Object.keys(doc).sort(), ["jobs", "name", "on", "permissions"]);
+      assert.deepEqual(doc.permissions, {});
+      assert.equal(doc.jobs.probe.permissions, undefined);
+      const invalidate = doc.jobs.invalidate;
+      assert.deepEqual(invalidate.permissions, { "pull-requests": "write", contents: "write" });
+      assert.deepEqual(Object.keys(invalidate).sort(), ["if", "permissions", "runs-on", "steps", "timeout-minutes"]);
+      assert.equal(invalidate["runs-on"], "ubuntu-latest");
+      assert.equal(invalidate["timeout-minutes"], 2);
+      assert.equal(invalidate.steps.length, 1);
+      const step = invalidate.steps[0];
+      assert.deepEqual(Object.keys(step).sort(), ["env", "name", "run"]);
+      assert.equal(step.name, "Remove queue admission and disable auto-merge");
+      assert.deepEqual(step.env, {
+        GH_TOKEN: "${{ github.token }}",
+        PR_ID: "${{ github.event.pull_request.node_id }}",
+      });
+      assert.equal(stepRunHash(step.run), "d6999f50283367f3", "only the reviewed inline GraphQL script may run");
+      continue;
+    }
     const concurrency = probe ? doc.jobs.probe.concurrency : doc.concurrency;
     assert.ok(concurrency, file);
     assert.match(concurrency.group, /github\.event\.pull_request\.number/, file);
     if (file === "repo-checks.yml") {
       assert.equal(concurrency.queue, "max");
+      // #2740: the evidence lookup is read-only and answers pull_request alone; without its answer every step runs.
+      assert.deepEqual(doc.permissions, { contents: "read", "pull-requests": "read", issues: "read", actions: "read" });
+      const { checks } = doc.jobs, proof = checks.steps.filter((step) => step.id === "proof");
+      assert.deepEqual([checks.permissions, checks.if, proof.length], [undefined, undefined, 1]);
+      assert.equal(proof[0].if, "${{ github.event_name == 'pull_request' }}");
+      assert.deepEqual(proof[0].env, { GITHUB_TOKEN: "${{ github.token }}" });
+      assert.equal(checks.steps[1], proof[0], "it runs before repository code");
+      for (const step of checks.steps) assert.ok(!/proof/.test(step.if ?? "") || step.if.includes("steps.proof.outputs.reuse != 'true'") || step.name === "Full checks reused", step.name);
       continue;
     }
     assert.ok(concurrency["cancel-in-progress"] === true ||
@@ -1503,21 +1546,20 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.equal(evalTerm("schedule", "skipped", ""), true);
 });
 
-test("workflow policy: merge-gates.yml is the only route to the gates runner, on main's definition", () => {
+test("workflow policy: merge-gates.yml runs on GitHub-hosted runners only (#2737)", () => {
   const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
   assert.deepEqual(mergeGatesProblems(text), []);
-  assert.ok(workflowProblems(text, ".github/workflows/other.yml").length > 0, "another file cannot use the route");
-  // Default is the owner runner; the switch and a non-main ref both fall back to hosted.
-  assert.ok(MERGE_GATES_ROUTE.includes("vars.MERGE_GATES_RUNNER != 'hosted'") && MERGE_GATES_ROUTE.includes("github.ref == 'refs/heads/main'"));
-  assert.ok(MERGE_GATES_ROUTE.includes('"modelplan-gates"') && MERGE_GATES_ROUTE.endsWith("|| 'ubuntu-latest' }}"));
+  assert.doesNotMatch(text, /self-hosted|MERGE_GATES_RUNNER|runner_probe/);
+  const RETIRED = `runs-on: \${{ github.ref == 'refs/heads/main' && vars.MERGE_GATES_RUNNER != 'hosted' && fromJSON('["self-hosted","Linux","ARM64","modelplan-gates"]') || 'ubuntu-latest' }}`;
   const variants = [
     text.replace("on:\n  issue_comment:", "on:\n  pull_request:\n  issue_comment:"),
     text.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n"),
-    text.replace("github.ref == 'refs/heads/main' && ", ""),
-    text.replace("vars.MERGE_GATES_RUNNER != 'hosted'", "true"),
+    text.replace("runs-on: ubuntu-latest", RETIRED),
+    text.replace("runs-on: ubuntu-latest", "runs-on: [self-hosted, Linux, ARM64, modelplan-gates]"),
+    text.replace("runs-on: ubuntu-latest", "runs-on: modelplan-gates"),
     text.replace("persist-credentials: false", "persist-credentials: true"),
-    text + "  second:\n    " + MERGE_GATES_ROUTE + "\n",
+    text + "  second:\n    " + RETIRED + "\n",
     text.replace("GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: ${{ secrets.X }}"),
     text.replace("    environment: merge-gates\n", ""),
     text.replace("secrets.GATES_APP_PRIVATE_KEY", "secrets.OTHER_KEY"),
@@ -1545,6 +1587,8 @@ test("merge gate runner policy rejects reserved labels and structural bypasses",
   const text = fs.readFileSync(new URL("../../" + MERGE_GATES_PATH, import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
   const cases = [
+    [text.replace("\njobs:\n", "\njobs:\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"), "publisher job"],
+    [text.replace("    runs-on: ubuntu-latest\n", "    runs-on: macos-15\n"), "publisher job"],
     [text.replace("  issue_comment:", "  'push':\n  issue_comment:"), "may start only"],
     [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ secrets['EXAMPLE'] }}"), "may not use secrets"],
     [text.replace("GITHUB_TOKEN: \${{ steps.gates_app.outputs.token || github.token }}", "GITHUB_TOKEN: \${{ format('{0}{1}', 'x', secrets.EXAMPLE) }}"), "may not use secrets"],
@@ -1893,7 +1937,8 @@ test("release dispatch rejects a mismatched candidate before the Mac build", { s
   assert.equal(candidate["runs-on"], "ubuntu-latest");
   assert.equal(candidate.if, build.if);
   assert.equal(build.needs, "candidate");
-  assert.equal(candidate.steps.length, 1);
+  assert.equal(candidate.steps.length, 4);
+  assert.match(candidate.steps.at(-1).run, /train\.mjs verify --sha/);
   const step = candidate.steps[0];
   assert.equal(step.env.EXPECTED_SHA, "${{ inputs.expected_sha }}");
   const sha = "a".repeat(40);
@@ -2198,10 +2243,10 @@ test("main train checks fallback evidence for any non-successful hosted dependen
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   const selector = parseWorkflowYaml(text).doc.jobs["select-fallback"];
   assert.ok(selector.needs.includes("plan"));
-  const hostedResults = selector.needs.filter((job) => job !== "plan")
+  const hostedResults = selector.needs.filter((job) => !["plan", "fallback-inventory"].includes(job))
     .map((job) => `needs.${job}.result != 'success'`).join(" || ");
   assert.equal(selector.if.replace(/\s+/g, " "),
-    "${{ always() && github.ref_protected && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (" + hostedResults + ") }}");
+    "${{ always() && github.ref_protected && needs.plan.result == 'success' && (" + hostedResults + ") }}");
 });
 
 test("D857: the pinned fallback preserves each hosted workload and admits its source before checkout", { skip: !HAVE_YAML }, () => {

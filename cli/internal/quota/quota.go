@@ -62,6 +62,9 @@ type Window struct {
 	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
 	savedLogin         bool
 	scopedCodexRuntime bool
+	// fromSession: a Claude Code session reported this, and repeats it while idle. disputed: an open
+	// session disagrees, or it belongs to another account (claude_shared_reading.go). Memory only.
+	fromSession, disputed bool
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
@@ -419,7 +422,10 @@ type Paths struct {
 	// ZCodeLoginSkipped: the fixed error code an established ZCode subscription reports when the
 	// sign-in route was skipped for this projection (file_missing, file_unreadable, other); "" otherwise.
 	ZCodeLoginSkipped string
-	eraseGuard        consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
+	// UnlockedAt: when the user last unlocked this Mac, as the app reported it to this process; zero
+	// otherwise. It lets one Keychain read that failed temporarily before it go again early.
+	UnlockedAt time.Time
+	eraseGuard consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
 // Read gathers every available source and evaluates it at now.
@@ -679,6 +685,9 @@ func (w *Window) ObservedUsage() (*float64, *float64) {
 	return w.UsedPercent, w.UsedUSD
 }
 
+// unsure: a session reading that is stale, disputed or another account's never gives a surplus hint.
+func (w *Window) unsure() bool { return w.fromSession && (w.Stale || w.disputed) }
+
 func evalWindow(w *Window, now time.Time) {
 	if w.UnknownReason == "reset_passed" {
 		w.UsedPercent, w.UsedUSD = w.observedUsedPercent, w.observedUsedUSD
@@ -750,7 +759,7 @@ func evalWindow(w *Window, now time.Time) {
 		(w.RunsOutInMinutes != nil && *w.RunsOutInMinutes <= RunsOutTight) ||
 		(rem < 10 && rem < timeLeft):
 		w.Pace = "tight"
-	case w.RunsOutInMinutes == nil && rem >= timeLeft+PaceMargin && rem >= 5:
+	case w.RunsOutInMinutes == nil && !w.unsure() && rem >= timeLeft+PaceMargin && rem >= 5:
 		w.Pace = "surplus"
 	default:
 		w.Pace = "on_track"

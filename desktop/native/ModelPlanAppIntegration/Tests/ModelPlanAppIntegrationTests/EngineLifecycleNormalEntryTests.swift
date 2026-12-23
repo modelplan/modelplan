@@ -272,6 +272,79 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(stops, 0)
     }
 
+    func testFirstRowsPushPreservesNormalEntryPresentation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("first-rows-push-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await settings.update {
+            $0.showDock = true; $0.autoHide = false; $0.dockEdge = .right
+            $0.onboarding = .finished()
+        }
+        try Data().write(to: root.appendingPathComponent("same-content-rows-push"))
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../clients/swift/tests/fixtures/lifecycle-bootstrap.py").standardizedFileURL
+        let configuration = EngineClientConfiguration(executableURL: script, applicationVersion: "synthetic",
+            allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"])
+        let display = DockDisplayArea(id: "synthetic", frame: .init(x: 0, y: 0, width: 1440, height: 900),
+                                      visibleFrame: .init(x: 0, y: 80, width: 1440, height: 820))
+        let app = EngineRowsEntry.make(configuration: configuration, settingsStore: settings, createsNativePanels: false,
+            dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: "synthetic", pointer: .zero) },
+            activateSettings: {})
+        addTeardownBlock { @MainActor in
+            await app.stopLifecycle()
+            app.composition.dock.close()
+            try? FileManager.default.removeItem(at: root)
+        }
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false }, preparing: true)
+        await app.startEngineAlongsidePreparation()
+        await app.prepare(); await app.beginSetupAtLaunch(); app.startLifecycle()
+
+        let store = app.composition.store
+        let expected = Set((1...4).map { String(format: "%016x", $0) })
+        let readyDeadline = ContinuousClock.now + .seconds(10)
+        while app.lifecyclePaused, ContinuousClock.now < readyDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let initial = try XCTUnwrap(app.lifecycleState)
+        let reply = try XCTUnwrap(store.snapshot.rows)
+        let delivery = try XCTUnwrap(initial.delivery)
+        let tiles = app.composition.dock.dockView.interactionTargets(edge: .right).map(\.id)
+        let subscriptions = app.settingsHost.application.editor.context.subscriptions.map(\.id)
+        XCTAssertEqual(initial.presentation, .ready, "The initial reply must make presentation ready before the push")
+        XCTAssertEqual(initial.consentReadiness, .accepted(delivery))
+        XCTAssertEqual(initial.acceptedRows?.sequence, reply.sequence)
+        XCTAssertEqual(store.snapshot.invalidRowCount, 0)
+        XCTAssertEqual(reply.projection.rows.first { $0.id == "claude" }?.state, .needsKeychain)
+        guard Set(tiles) == expected, expected.isSubset(of: Set(subscriptions)) else {
+            XCTFail("The initial reply must populate the widget and Settings before the push")
+            return
+        }
+
+        try Data().write(to: root.appendingPathComponent("release-same-content-push"))
+        // The fixture emits the push before the diagnostics reply. The real client delivers both in order.
+        _ = try await app.composition.client.diagnostics(timeout: nil)
+
+        let pushed = try XCTUnwrap(store.snapshot.rows)
+        XCTAssertEqual(pushed.sequence, reply.sequence + 1, "The store must accept the push, not ignore a duplicate sequence")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(try encoder.encode(pushed.projection), try encoder.encode(reply.projection))
+        XCTAssertEqual(store.snapshot.invalidRowCount, 0)
+        XCTAssertEqual(store.snapshot.acceptedRows?.delivery, delivery)
+        XCTAssertEqual(store.snapshot.acceptedConsent?.delivery, delivery)
+        let afterPush = try XCTUnwrap(app.lifecycleState)
+        XCTAssertEqual(afterPush.presentation, initial.presentation)
+        XCTAssertEqual(afterPush.consentReadiness, initial.consentReadiness)
+        XCTAssertEqual(afterPush.delivery, delivery)
+        XCTAssertEqual(afterPush.connection, initial.connection)
+        XCTAssertEqual(afterPush.pauseReasons, initial.pauseReasons)
+        XCTAssertEqual(afterPush.intentRevision, initial.intentRevision)
+        XCTAssertEqual(afterPush.acceptedRows?.sequence, pushed.sequence)
+        XCTAssertEqual(app.composition.dock.dockView.interactionTargets(edge: .right).map(\.id), tiles)
+        XCTAssertEqual(app.settingsHost.application.editor.context.subscriptions.map(\.id), subscriptions)
+    }
+
     func testStartupRowsTimeoutThenBusyRecoversAtNormalEntry() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-rows-timeout-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1110,7 +1183,7 @@ private actor LifecycleEngine: EngineClient {
         }
 
         for (language, reveal, cockpit, settings, close) in [
-            (SettingsLanguage.english, "Show Quota Bar", "Open full panel", "Settings", "Close"),
+            (SettingsLanguage.english, "Show Quota Bar", "Open Deck", "Settings", "Close"),
             (.chinese, "显示额度条", "打开完整面板", "设置", "关闭"),
         ] {
             _ = try await editor.commit(SettingsB21Edit.language(language))

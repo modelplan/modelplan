@@ -1,0 +1,1 @@
+The cockpit now explains why local history is empty for tools whose account has no bound subscription, such as a Copilot account that still needs local-history consent. Before, only tools with a bound subscription got the explanation.

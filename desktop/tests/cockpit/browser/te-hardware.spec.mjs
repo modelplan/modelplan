@@ -7,6 +7,7 @@ import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
 const layout = JSON.parse(readFileSync(new URL('../../../shared/te/layout/deck.layout.json', import.meta.url)));
@@ -101,7 +102,9 @@ async function open(page, { native, name = 'normal', load = {}, data: given, thr
     holdEnd: () => input({ kind: 'knobHold', partId: 'knob', phase: 'ended' }),
     exit: () => input({ kind: 'knobPreviewExit', partId: 'knob' }),
   };
-  return { receive, send, input, keyEvent, do: native ? shellSide : web, nextGen: () => ++gen };
+  // The web body asks for the close only after its closing motion, the shell's page at once: wait for it before reading what was asked.
+  const closeAsked = () => expect.poll(() => page.evaluate(() => window.sent.filter(message => message.action === 'close').length)).toBe(1);
+  return { receive, send, input, keyEvent, do: { ...(native ? shellSide : web), closeAsked }, nextGen: () => ++gen };
 }
 
 const lastFrame = page => page.evaluate(() => window.frames.at(-1)?.frame);
@@ -160,8 +163,9 @@ const SCRIPTS = {
   'turn the key page': ['multi-page', async (t, at) => { for (const label of ['page 2', 'page 1']) { await t.press('key-next'); await t.release(); await at(label); } }],
   'page change during a press': ['normal', async (t, at) => {
     await t.press('key-sub-2'); await t.key('2', ['meta']); await at('usage page while held'); await t.release(); await at('released on the new page');
-    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('release stays behind reminders');
-    await t.key('Escape'); await at('reminders dismissed');
+    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('release dismisses reminders');
+    // Nothing is left to leave, so this Esc closes the Deck (#2624).
+    await t.key('Escape'); await t.closeAsked(); await at('close asked');
   }],
   'drag two detents, hold to compare, release': ['normal', async (t, at) => {
     await t.drag(1); await at('one detent'); await t.holdStart(); await at('held'); await t.holdEnd(); await at('back to the preview'); await t.exit(); await at('current');
@@ -535,6 +539,31 @@ test('without a recommendation the native frame still accepts published tiers fo
   expect(await lastFrame(page)).not.toHaveProperty('previewTier');
   await deck.do.holdEnd();
   expect(await lastFrame(page)).toHaveProperty('previewTier', 'H');
+});
+
+test('the native frame carries a published fallback separately from current and recommended tiers', async ({ page }) => {
+  const { data } = fixture('normal');
+  for (const model of [...data.details.publication.models, ...data.details.publishedModels ?? []]) {
+    model.recommended = '';
+    model.efforts = [
+      { effort: 'high', label: 'High', ability: 40, cost: 2, time: 30, star: false },
+      { effort: 'xhigh', label: 'Extra high', ability: 46, cost: 3, time: 45, star: false },
+      { effort: 'max', label: 'Max', ability: 46, cost: 4, time: 90, star: false },
+    ];
+  }
+  const deck = await open(page, { native: true, data: withoutCurrentEfforts(data) });
+  async function expectFallback() {
+    const frame = await lastFrame(page);
+    expect(frame.fallbackTier).toBe('XH');
+    expect(frame).not.toHaveProperty('currentTier');
+    expect(frame).not.toHaveProperty('recommendedTier');
+    return frame;
+  }
+  expect(await expectFallback()).not.toHaveProperty('previewTier');
+  await deck.do.tier(4);
+  expect(await expectFallback()).toHaveProperty('previewTier', 'MAX');
+  await deck.do.tier(3);
+  expect(await expectFallback()).not.toHaveProperty('previewTier');
 });
 
 /** Publish distinct synthetic models so an empty or small original ranking cannot collapse the requested count. */
@@ -1139,4 +1168,26 @@ test('retrying a dropped page turn returns LCD focus to the page key', async ({ 
   expect(await input(turn, { viewRevision: 2 })).toBe(false);
   expect(await input(turn)).toBe(true);
   expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-page-usage' });
+});
+
+test('the design captures read the same lamps from the page as the native frame carries (#2487)', async ({ page }) => {
+  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
+  const script = harness.match(/edgePageLamps = """\n([\s\S]*?)\n"""/)[1];
+  const { receive, input, nextGen } = await open(page, { native: true, data: teEdgeFixture('alerts-unread') });
+  const settled = async expected => {
+    const lamps = Object.fromEntries((await lastFrame(page)).lamps.map(lamp => [lamp.partId, lamp.state]));
+    expect(lamps).toMatchObject(expected);
+    expect(await page.evaluate(source => new Function(source)(), script)).toEqual(lamps);
+  };
+  const press = partId => input({ kind: 'commit', partId, pointerGen: nextGen() });
+  await settled({ 'key-alert-lamp': 'white', 'key-page-quota-lamp': 'orange' });
+  expect(await receive('display', { data: teEdgeFixture('alerts-acknowledged') })).toBe(true);
+  await settled({ 'key-alert-lamp': 'off', 'key-page-quota-lamp': 'orange' });
+  expect(await receive('display', { data: teEdgeFixture('where-eight') })).toBe(true);
+  await press('key-page-where');
+  await settled({ 'key-page-quota-lamp': 'off', 'key-page-where-lamp': 'orange' });
+  expect(await receive('display', { data: teEdgeFixture('usage-unpublished') })).toBe(true);
+  await press('key-sub-1');
+  await press('key-page-usage');
+  await settled({ 'key-all-lamp': 'off', 'key-sub-1-lamp': 'orange', 'key-page-usage-lamp': 'orange' });
 });

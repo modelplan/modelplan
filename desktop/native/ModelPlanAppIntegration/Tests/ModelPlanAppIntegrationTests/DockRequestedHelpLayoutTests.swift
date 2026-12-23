@@ -23,7 +23,7 @@ import ModelPlanSettings
         XCTAssertTrue(chinese.sentence(.dockMove).contains("额度条"))
         XCTAssertTrue(english.sentence(.dockMove).contains("Quota Bar"))
         XCTAssertTrue(chinese.sentence(.ignition).contains("完整面板"))
-        XCTAssertTrue(english.sentence(.ignition).contains("Full Panel"))
+        XCTAssertTrue(english.sentence(.ignition).contains("Deck"))
         func hasLatinLetters(_ text: String) -> Bool {
             text.unicodeScalars.contains { (65...90).contains($0.value) || (97...122).contains($0.value) }
         }

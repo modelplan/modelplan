@@ -74,7 +74,10 @@ concurrency:
 jobs:
   candidate:
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-    permissions: {}
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -87,6 +90,19 @@ jobs:
             echo "::error::expected_sha must equal the full dispatched main commit SHA"
             exit 1
           fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Require full train proof at the release commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/train/train.mjs verify --sha "$GITHUB_SHA"
 
   build:
     needs: candidate
@@ -476,7 +492,8 @@ jobs:
           name: modelplan-macos-update-signed
           path: ${{ runner.temp }}/update-artifact/
           if-no-files-found: error
-          retention-days: 30
+          # #2755: macos-publication-check.yml compares the live files with this artifact for as long as it exists.
+          retention-days: 90
       - name: Leave a draft release (archive of every build, mirror for the previous version)
         env:
           GH_TOKEN: ${{ github.token }}

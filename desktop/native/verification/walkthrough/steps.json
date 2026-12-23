@@ -420,9 +420,25 @@
       "title": "Auto-Collapse off",
       "expected": "Turning Auto-Collapse off keeps the widget out after the pointer leaves.",
       "requires": [
-        "widget-reveal"
+        "widget-collapse"
       ],
       "actions": [
+        {
+          "op": "when",
+          "present": "ax:dock.sliver",
+          "then": [
+            {
+              "op": "hover",
+              "target": "ax:dock.sliver",
+              "seconds": 2
+            },
+            {
+              "op": "await",
+              "target": "ax:dock.ignition",
+              "timeout": 12
+            }
+          ]
+        },
         {
           "op": "click",
           "target": "ax:dock.ignition",
@@ -644,7 +660,7 @@
     {
       "id": "cockpit-open",
       "title": "Open the Deck from the widget top key",
-      "expected": "The widget top key opens the Deck. The first-open guide appears before the quota page.",
+      "expected": "The widget top key opens the Deck. Since #1912 and #1975 (21235de12), the first-open guide starts at step 1 of 5.",
       "prototype": "TE Deck",
       "actions": [
         {
@@ -659,7 +675,7 @@
         },
         {
           "op": "await",
-          "target": "label:Enter Start",
+          "target": "label:Step 1 of 5",
           "timeout": 20
         },
         {
@@ -672,7 +688,7 @@
       },
       "checks": [
         {
-          "opened": "label:Enter Start"
+          "opened": "label:Step 1 of 5"
         },
         {
           "absent": "value:Cockpit unavailable"
@@ -685,15 +701,15 @@
     },
     {
       "id": "tour-1",
-      "title": "TE Deck tour introduction",
-      "expected": "The first Deck open shows the introduction to the six-page guide.",
+      "title": "TE Deck tour opens",
+      "expected": "The first Deck open shows the five-step guide with Next and Skip on its first page.",
       "requires": [
         "cockpit-open"
       ],
       "actions": [
         {
           "op": "await",
-          "target": "label:Enter Start",
+          "target": "label:Step 1 of 5",
           "timeout": 12
         },
         {
@@ -706,10 +722,13 @@
       },
       "checks": [
         {
-          "opened": "label:Enter Start"
+          "opened": "label:Step 1 of 5"
         },
         {
-          "opened": "label:Esc For later"
+          "opened": "label:→ Next"
+        },
+        {
+          "opened": "label:Esc Skip"
         }
       ],
       "requirement": "D641"
@@ -717,18 +736,14 @@
     {
       "id": "tour-2",
       "title": "TE Deck tour: Subscription keys",
-      "expected": "The tour advances to subscription keys.",
+      "expected": "The first guide page covers subscription keys. #1912 and #1975 start directly here, so no Start button is pressed.",
       "requires": [
         "tour-1"
       ],
       "actions": [
         {
-          "op": "click",
-          "target": "label:Enter Start"
-        },
-        {
           "op": "await",
-          "target": "label^:1 / 5 · ",
+          "target": "label:Step 1 of 5",
           "timeout": 12
         },
         {
@@ -741,7 +756,7 @@
       },
       "checks": [
         {
-          "opened": "label^:1 / 5 · "
+          "opened": "label:Step 1 of 5"
         }
       ],
       "requirement": "D641"
@@ -760,7 +775,7 @@
         },
         {
           "op": "await",
-          "target": "label^:2 / 5 · ",
+          "target": "label:Step 2 of 5",
           "timeout": 12
         },
         {
@@ -773,7 +788,7 @@
       },
       "checks": [
         {
-          "opened": "label^:2 / 5 · "
+          "opened": "label:Step 2 of 5"
         }
       ],
       "requirement": "D641"
@@ -792,7 +807,7 @@
         },
         {
           "op": "await",
-          "target": "label^:3 / 5 · ",
+          "target": "label:Step 3 of 5",
           "timeout": 12
         },
         {
@@ -805,7 +820,7 @@
       },
       "checks": [
         {
-          "opened": "label^:3 / 5 · "
+          "opened": "label:Step 3 of 5"
         }
       ],
       "requirement": "D641"
@@ -824,7 +839,7 @@
         },
         {
           "op": "await",
-          "target": "label^:4 / 5 · ",
+          "target": "label:Step 4 of 5",
           "timeout": 12
         },
         {
@@ -837,7 +852,7 @@
       },
       "checks": [
         {
-          "opened": "label^:4 / 5 · "
+          "opened": "label:Step 4 of 5"
         }
       ]
     },
@@ -855,7 +870,7 @@
         },
         {
           "op": "await",
-          "target": "label^:5 / 5 · ",
+          "target": "label:Step 5 of 5",
           "timeout": 12
         },
         {
@@ -868,14 +883,14 @@
       },
       "checks": [
         {
-          "opened": "label^:5 / 5 · "
+          "opened": "label:Step 5 of 5"
         }
       ]
     },
     {
       "id": "tour-done",
       "title": "Tour done",
-      "expected": "Done closes the bubble and the circles.",
+      "expected": "Finish ends the five-step guide, clears its progress indicator and exposes Quota.",
       "requires": [
         "tour-6"
       ],
@@ -907,6 +922,9 @@
         },
         {
           "absent": "label:Enter Finish"
+        },
+        {
+          "absent": "label:Step 5 of 5"
         }
       ],
       "requirement": "D641"
@@ -1141,7 +1159,8 @@
       "expected": "The Deck selects Today and shows its time strip.",
       "actions": [
         {
-          "op": "click",
+          "op": "chooseDeckRange",
+          "index": 0,
           "target": {
             "within": "window:ModelPlan",
             "match": "label:Today"
@@ -1166,10 +1185,23 @@
       ],
       "checks": [
         {
-          "on": {
-            "within": "window:ModelPlan",
-            "match": "label:Today"
-          }
+          "anyOf": [
+            {
+              "valueIs": {
+                "target": {
+                  "within": "window:ModelPlan",
+                  "match": "ax:range-lever"
+                },
+                "value": "Today"
+              }
+            },
+            {
+              "on": {
+                "within": "window:ModelPlan",
+                "match": "label:Today"
+              }
+            }
+          ]
         },
         {
           "opened": "label^:Quota · "
@@ -1185,7 +1217,8 @@
       "expected": "The Deck selects 7 days and shows its time strip.",
       "actions": [
         {
-          "op": "click",
+          "op": "chooseDeckRange",
+          "index": 1,
           "target": {
             "within": "window:ModelPlan",
             "match": "label:7 days"
@@ -1210,10 +1243,23 @@
       ],
       "checks": [
         {
-          "on": {
-            "within": "window:ModelPlan",
-            "match": "label:7 days"
-          }
+          "anyOf": [
+            {
+              "valueIs": {
+                "target": {
+                  "within": "window:ModelPlan",
+                  "match": "ax:range-lever"
+                },
+                "value": "7d"
+              }
+            },
+            {
+              "on": {
+                "within": "window:ModelPlan",
+                "match": "label:7 days"
+              }
+            }
+          ]
         },
         {
           "opened": "label^:Quota · "
@@ -1229,7 +1275,8 @@
       "expected": "The Deck selects 30 days and shows its time strip.",
       "actions": [
         {
-          "op": "click",
+          "op": "chooseDeckRange",
+          "index": 2,
           "target": {
             "within": "window:ModelPlan",
             "match": "label:30 days"
@@ -1254,10 +1301,23 @@
       ],
       "checks": [
         {
-          "on": {
-            "within": "window:ModelPlan",
-            "match": "label:30 days"
-          }
+          "anyOf": [
+            {
+              "valueIs": {
+                "target": {
+                  "within": "window:ModelPlan",
+                  "match": "ax:range-lever"
+                },
+                "value": "30d"
+              }
+            },
+            {
+              "on": {
+                "within": "window:ModelPlan",
+                "match": "label:30 days"
+              }
+            }
+          ]
         },
         {
           "opened": "label^:Quota · "
@@ -1278,7 +1338,13 @@
       "actions": [
         {
           "op": "click",
-          "target": "label^:1 · "
+          "target": {
+            "within": "window:ModelPlan",
+            "match": [
+              "ax:key-sub-1",
+              "label^:1 · "
+            ]
+          }
         },
         {
           "op": "wait",
@@ -1294,7 +1360,13 @@
       },
       "checks": [
         {
-          "on": "label^:1 · "
+          "on": {
+            "within": "window:ModelPlan",
+            "match": [
+              "ax:key-sub-1",
+              "label^:1 · "
+            ]
+          }
         },
         {
           "opened": "label^:Quota · "
@@ -1353,7 +1425,8 @@
       ],
       "actions": [
         {
-          "op": "click",
+          "op": "chooseDeckRange",
+          "index": 1,
           "target": {
             "within": "window:ModelPlan",
             "match": "label:7 days"
@@ -1485,7 +1558,10 @@
           "op": "turnKnob",
           "target": {
             "within": "window:ModelPlan",
-            "match": "label:Effort preview"
+            "match": [
+              "ax:knob",
+              "label:Effort preview"
+            ]
           },
           "direction": "down"
         },
@@ -1596,7 +1672,14 @@
       "actions": [
         {
           "op": "click",
-          "target": "label^:Alerts"
+          "target": {
+            "within": "window:ModelPlan",
+            "match": [
+              "ax:key-alert",
+              "label:Alerts",
+              "label^:Alerts · "
+            ]
+          }
         },
         {
           "op": "wait",
@@ -1612,10 +1695,20 @@
       },
       "checks": [
         {
-          "on": "label^:Alerts"
+          "on": {
+            "within": "window:ModelPlan",
+            "match": [
+              "ax:key-alert",
+              "label:Alerts",
+              "label^:Alerts · "
+            ]
+          }
         },
         {
-          "opened": "value~:unread"
+          "opened": {
+            "within": "window:ModelPlan",
+            "match": "value~:unread"
+          }
         }
       ],
       "requirement": "D75 feature journeys",
@@ -1626,6 +1719,50 @@
       "title": "Open Settings with Command-comma",
       "expected": "Command-comma opens Settings and its subscription management control has rendered.",
       "actions": [
+        {
+          "op": "when",
+          "present": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": [
+                "ax:key-alert",
+                "label:Alerts",
+                "label^:Alerts · "
+              ]
+            },
+            "match": "value:1"
+          },
+          "then": [
+            {
+              "op": "click",
+              "target": {
+                "within": {
+                  "within": "window:ModelPlan",
+                  "match": [
+                    "ax:key-alert",
+                    "label:Alerts",
+                    "label^:Alerts · "
+                  ]
+                },
+                "match": "value:1"
+              }
+            },
+            {
+              "op": "awaitAbsent",
+              "target": {
+                "within": {
+                  "within": "window:ModelPlan",
+                  "match": [
+                    "ax:key-alert",
+                    "label:Alerts",
+                    "label^:Alerts · "
+                  ]
+                },
+                "match": "value:1"
+              }
+            }
+          ]
+        },
         {
           "op": "key",
           "name": "cmd-comma"
@@ -2237,6 +2374,91 @@
         },
         {
           "opened": "ax^:dock.subscription."
+        }
+      ]
+    },
+    {
+      "id": "cockpit-widget-raise",
+      "title": "Widget click raises the covered Deck",
+      "expected": "With another application active and its window over part of the detached Deck, a click on the widget's top key makes ModelPlan the frontmost application and the same Deck the front window with the keyboard focus.",
+      "requires": [
+        "widget-found"
+      ],
+      "actions": [
+        {
+          "op": "toggleCockpit",
+          "want": "open"
+        },
+        {
+          "op": "awaitStable",
+          "target": "window:ModelPlan",
+          "quiet": 1,
+          "timeout": 12
+        },
+        {
+          "op": "remember",
+          "target": "window:ModelPlan"
+        },
+        {
+          "op": "dragStrip",
+          "window": "window:ModelPlan",
+          "by": [
+            -320,
+            40
+          ]
+        },
+        {
+          "op": "awaitStable",
+          "target": "window:ModelPlan",
+          "quiet": 1,
+          "timeout": 12
+        },
+        {
+          "op": "raiseFromWidget"
+        }
+      ],
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "checks": [
+        {
+          "moved": "window:ModelPlan"
+        }
+      ],
+      "requirement": "#2097"
+    },
+    {
+      "id": "cockpit-raise-closed",
+      "title": "Raised Deck put back and closed",
+      "expected": "The Deck returns to its menu-bar position and closes, so the restart checks start from a closed Deck.",
+      "requires": [
+        "cockpit-widget-raise"
+      ],
+      "actions": [
+        {
+          "op": "dragStrip",
+          "window": "window:ModelPlan",
+          "toRemembered": true
+        },
+        {
+          "op": "awaitStable",
+          "target": "window:ModelPlan",
+          "quiet": 1,
+          "timeout": 12
+        },
+        {
+          "op": "toggleCockpit",
+          "want": "closed"
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "absent": "window:ModelPlan"
         }
       ]
     }

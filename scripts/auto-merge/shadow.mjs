@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Admission decision: the lander (async.mjs) submits on it, and the read-only shadow report compares it with the queue.
 import { decide, OVERLAP_LABEL, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
+import { trialDecision, trialEligibility } from './trial.mjs';
 import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
 import resultNames from '../ci-ok/results.json' with { type: 'json' };
 import { client } from '../merge-gates/github.mjs';
 import { QUEUE_WORKFLOWS, TRUSTED } from '../merge-gates/rules.mjs';
 import { gateCovers, lastRelease } from '../merge-gates/release.mjs';
 import { all, bindQueueRemoval, removalHistory } from './queue-removals.mjs';
+import { readMacRetry } from './mac-retry.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -41,6 +43,8 @@ export function repeatedFailure(failures, head) {
 }
 
 export function admission(pr, ctx) {
+  const trial = trialDecision(pr, ctx);
+  if (trial) return trial;
   // Reuse decide.mjs's readiness and trust decision with the scope enabled; async.mjs applies the switch scope.
   const readiness = { ...ctx, sw: parseSwitch('on') };
   const base = decide({ ...pr, isInMergeQueue: false, autoMergeRequest: null }, readiness);
@@ -52,7 +56,7 @@ export function admission(pr, ctx) {
   const existing = decide(pr, readiness);
   const failure = repeatedFailure(ctx.failures, pr.headRefOid);
   if (!ctx.force && failure && trusted) return block('repeated queue failure; changed head required', { failure });
-  if (base.action !== 'arm') return existing.action === 'disarm' ? existing : block(base.why);
+  if (base.action !== 'arm') return existing.action === 'disarm' ? existing : block(base.why, base.awaitsGate ? { awaitsGate: true } : {});
   const gate = greenGate(ctx.statuses);
   if (!gate) return block('modelplan-gates missing trusted success');
   // #2545: not ready until the gate was evaluated after the last release, which publishes a status and so wakes the lander. That
@@ -101,14 +105,16 @@ export function report(records) {
   };
 }
 
-export async function queueEvidence(gh, pr, repo) {
+export async function queueEvidence(gh, pr, repo, now = Date.now()) {
   const failures = [];
   const nodes = [];
+  const groups = new Map();
   for (const removal of await removalHistory(gh, pr, repo)) {
     const { event, runs } = await bindQueueRemoval(gh, pr, removal, repo);
     nodes.push(event);
     const group = removal.beforeCommit?.oid;
     if (removal.reason !== 'failed_checks') continue;
+    groups.set(event, { group, runs });
     for (const r of runs) {
       if (r.status !== 'completed' || r.conclusion !== 'failure' || !QUEUE_WORKFLOWS.includes(r.path)) continue;
       const resultName = resultNames[r.path];
@@ -120,7 +126,8 @@ export async function queueEvidence(gh, pr, repo) {
       }
     }
   }
-  return { pr: { ...pr, timelineItems: { ...pr.timelineItems, nodes } }, failures };
+  const judged = { ...pr, timelineItems: { ...pr.timelineItems, nodes } };
+  return { pr: await readMacRetry(gh, judged, repo, groups, now), failures };
 }
 
 export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY }), out = console.log } = {}) {
@@ -153,7 +160,7 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
       candidate = { ...pr, commits: { nodes: [{ commit: { ...commit, statusCheckRollup } }] } };
     }
     const evidence = await queueEvidence(gh, candidate, repo);
-    const ctx = { repo, required, statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
+    const ctx = { repo, required, trialEligible: await trialEligibility(gh, pr), statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
     candidates.push({ pr: evidence.pr, ctx, initial: admission(evidence.pr, ctx) });
   }
   const eligible = candidates.filter(c => c.initial.action === 'arm' && !c.pr.isInMergeQueue && !c.pr.autoMergeRequest);

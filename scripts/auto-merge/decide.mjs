@@ -14,6 +14,8 @@
 // withdrawn.
 import { TRUSTED } from "../merge-gates/rules.mjs";
 
+// #2565: candidates for the GitHub auto-merge trial, subject to live classification in trial.mjs.
+export const TRIAL_EXCLUDED_PRS = Object.freeze([2224, 2308, 2548, 2228, 1908]);
 export const SWITCH = "AUTO_MERGE_ON_APPROVAL";
 // Native stacks have their own switch with the same grammar; off (or unset) leaves every stacked PR alone.
 export const STACK_SWITCH = "AUTO_MERGE_STACKS";
@@ -22,10 +24,14 @@ export const OVERLAP_LABEL = "overlap";
 // Every label whose presence alone keeps a PR from landing (hold here, overlap in shadow.mjs's admission). Removing one
 // can clear the last blocker, so it wakes the lander; merge-gates-probe.yml's job condition names the same labels.
 export const LANDING_BLOCKERS = Object.freeze([HOLD_LABEL, OVERLAP_LABEL]);
-// Failed checks and manual removals hold a head until a new head or a dispatch with force.
+// Failed checks and manual removals hold a head until a new head or a dispatch with force. The one exception (#2724) is a
+// failed-checks removal whose every failed job was a confirmed missing hosted Mac (onlyMacMissing, set by mac-retry.mjs): that
+// head is submitted again after RETRY_AFTER_MS, within MAC_SUBMISSIONS submissions of the PR per MAC_WINDOW_MS.
 // Other removal reasons retain the existing retry limit and delay.
 export const RETRY_AFTER_MS = 20 * 60 * 1000;
 export const MAX_QUEUE_FAILURES = 1;
+export const MAC_SUBMISSIONS = 4;
+export const MAC_WINDOW_MS = 24 * 60 * 60 * 1000;
 const SHA = /^[0-9a-f]{40}$/;
 
 // "off" (also unset or malformed), "on", or "canary:<pr>[,<pr>...]". Malformed fails closed to off.
@@ -48,7 +54,7 @@ export function requiredContexts(rules) {
 }
 
 // The same rules as {context, integrationId} (integrationId null = any source). A requirement bound to an integration
-// is met only by a check run of that app: a commit status or another app's run of the same name does not count.
+// is met only by a report of that app: its check run or, for the gate App, its commit status (statusMeets).
 export function requiredChecks(rules) {
   const out = new Map();
   for (const r of Array.isArray(rules) ? rules : []) {
@@ -62,8 +68,18 @@ export function requiredChecks(rules) {
   return [...out.values()].sort((a, b) => a.context.localeCompare(b.context) || String(a.integrationId).localeCompare(String(b.integrationId)));
 }
 
+// GitHub also lets an app meet its bound requirement with a commit status. The rollup names a status's creator, the app's
+// bot user, not the app, so only a known pair can be matched: the gate App, which publishes modelplan-gates as a status.
+export const GATE_APP = Object.freeze({ integrationId: 6060975, botId: 364911924 });
+// Whether a rollup node is a commit status that counts for the requirement. A bound requirement takes the gate App's own
+// status only; any other or unreadable creator, and any other app, does not count.
+export function statusMeets(node, { context, integrationId }) {
+  if (node?.__typename !== "StatusContext" || node.context !== context) return false;
+  return integrationId === null || (integrationId === GATE_APP.integrationId && node.creator?.databaseId === GATE_APP.botId);
+}
+
 const CHECK_OK = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
-// contexts: statusCheckRollup.contexts.nodes of the head commit (StatusContext {context, state} and CheckRun {name,
+// contexts: statusCheckRollup.contexts.nodes of the head commit (StatusContext {context, state, creator} and CheckRun {name,
 // status, conclusion, startedAt}). Every required context must be present and passing; the newest check run of a name
 // decides, like GitHub. Returns null when green, else the first reason.
 // required: names, or {context, integrationId} from requiredChecks.
@@ -72,7 +88,7 @@ export function requiredNotGreen(contexts, required) {
   for (const req of required) {
     const name = typeof req === "string" ? req : req.context;
     const appId = typeof req === "string" ? null : req.integrationId ?? null;
-    const statuses = appId === null ? (contexts ?? []).filter((c) => c?.__typename === "StatusContext" && c.context === name) : [];
+    const statuses = (contexts ?? []).filter((c) => statusMeets(c, { context: name, integrationId: appId }));
     const runs = (contexts ?? []).filter((c) => c?.__typename === "CheckRun" && c.name === name && (appId === null || Number(c.checkSuite?.app?.databaseId) === appId))
       .sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
     if (!statuses.length && !runs.length) return `${name} has not reported at the head`;
@@ -86,18 +102,44 @@ export function requiredNotGreen(contexts, required) {
 // can only be earlier than the push, so a removal of the previous head may be counted: that holds, never arms.
 // A removal that names the head it removed (beforeCommit) counts only for that exact head; one that does not name it
 // falls back to the date rule.
+// #2598: merge-gates-probe.yml (job invalidate) dequeues a PR that gets a landing blocker, becomes a draft or is closed. GitHub
+// records every dequeue request as "manual"; only the actor tells that job, which uses the workflow token, from a person. Such
+// a removal says nothing about the head: the blocker itself holds the PR while it is there. Any other or unreadable actor
+// counts as a person.
+export const WORKFLOW_BOT_ID = 41898282;
+export const withdrawnByGate = (r) => r?.reason === "manual" && r.actor?.__typename === "Bot" && r.actor.databaseId === WORKFLOW_BOT_ID;
+const byTime = (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt);
+export function removalsAt(removals, headCommittedAt, head) {
+  const since = Date.parse(headCommittedAt ?? "");
+  const belongs = (r) => (r.beforeCommit?.oid ? !!head && r.beforeCommit.oid === head : !(Date.parse(r.createdAt) < since));
+  return (removals ?? []).filter((r) => r && r.reason !== "merged" && !withdrawnByGate(r) && belongs(r)).sort(byTime);
+}
+
+// When a PR used up its automatic submissions of a day: the time of the next one, else null. Every submission that did not
+// merge ended in a removal, whatever its head, so the removals count the submissions.
+export function macLimitUntil(removals, now) {
+  const recent = (removals ?? []).filter((r) => r && r.reason !== "merged" && Date.parse(r.createdAt) + MAC_WINDOW_MS > now).sort(byTime);
+  return recent.length < MAC_SUBMISSIONS ? null
+    : Math.max(Date.parse(recent.at(-MAC_SUBMISSIONS).createdAt) + MAC_WINDOW_MS, Date.parse(recent.at(-1).createdAt) + RETRY_AFTER_MS);
+}
+
 export function queueHold(removals, headCommittedAt, now, force = false, head = null) {
   if (force) return null;
-  const since = Date.parse(headCommittedAt ?? "");
   const safe = (v) => (/^[a-z_]+$/.test(String(v)) ? String(v) : "unknown");
-  const belongs = (r) => (r.beforeCommit?.oid ? !!head && r.beforeCommit.oid === head : !(Date.parse(r.createdAt) < since));
-  const mine = (removals ?? []).filter((r) => r && r.reason !== "merged" && belongs(r))
-    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const mine = removalsAt(removals, headCommittedAt, head);
   if (!mine.length) return null;
   if (mine.some((r) => r.reason === "manual")) return "removed from the merge queue by hand at this head (new head or dispatch with force)";
-  if (mine.some(r => r.reason === "failed_checks")) return "merge queue checks failed at this head (new head or dispatch with force)";
-  if (mine.length > MAX_QUEUE_FAILURES) return `removed from the merge queue ${mine.length} times at this head (new head or dispatch with force)`;
+  const missed = (r) => r.reason === "failed_checks" && r.onlyMacMissing === true;
+  const others = mine.filter((r) => !missed(r));
+  if (others.some(r => r.reason === "failed_checks")) return "merge queue checks failed at this head (new head or dispatch with force)";
+  if (others.length > MAX_QUEUE_FAILURES) return `removed from the merge queue ${others.length} times at this head (new head or dispatch with force)`;
   const wait = Date.parse(mine.at(-1).createdAt) + RETRY_AFTER_MS - now;
+  if (others.length < mine.length) {
+    const until = macLimitUntil(removals, now);
+    if (until !== null) return `no hosted Mac, ${MAC_SUBMISSIONS} submissions in 24 hours, next try after ${new Date(until).toISOString()}`;
+    if (!(wait <= 0)) return `no hosted Mac in the merge queue, next try in ${Math.ceil(wait / 60000)} min`;
+    return null;
+  }
   if (wait > 0) return `removed from the merge queue (${safe(mine.at(-1).reason)}); one retry in ${Math.ceil(wait / 60000)} min`;
   return null;
 }
@@ -149,7 +191,11 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
   if (notReady) return armed ? { action: "disarm", why: `armed but ${notReady}` } : none(notReady);
   if (pr.queueRemovalIncomplete && !force) return none("incomplete queue removal evidence");
   const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force, head);
-  if (held) return armed ? { action: "disarm", why: held } : none(held);
+  // macRetry (mac-retry.mjs): this head waits for a hosted Mac. Its hold ends with time or with the queue, which no readiness
+  // mark shows, so it is marked like a missing gate evaluation: async.mjs keeps no evidence of such a refusal.
+  const retry = force ? null : pr.macRetry;
+  const why = held ?? retry?.waits;
+  if (why) return { action: armed ? "disarm" : "none", why, ...(retry ? { awaitsGate: true } : {}) };
   if (armed) return none(`already armed by ${pr.autoMergeRequest.enabledBy?.login ?? "someone"}`);
   if (pr.mergeable === "CONFLICTING") return none("merge conflict with main");
   return { action: "arm", why: `approved and green at ${head.slice(0, 12)}` };

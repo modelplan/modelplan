@@ -4,6 +4,7 @@ import { modelNameHTML, nameHTML, unlistedHTML, unlistedNameHTML } from './label
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
+import { sessionTool } from '../../session-binding.js';
 import { teCopy, teRangeNames } from '../../strings/te/common.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { teHomeQuotaWords } from '../../strings/te/quota.js';
@@ -216,6 +217,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const bindingOutput = bindingRows?.some(binding => !binding.tokens.complete &&
     (binding.subscriptionRef !== null || !selected));
   const usageUnit = bindingRows ? (bindingOutput ? 'output' : 'total') : (cost ? 'total' : 'output');
+  // #2668: with an account selected, only history from its tool's sources concerns it.
+  const concerns = (source: string) => !selected || sessionTool(source) === selected.row.id;
   const unbound = zero();
   const unboundBySource = new Map<string, UsageCount>();
   if (bindingRows) {
@@ -230,7 +233,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
         add(count, value);
         totals.set(ref, count);
       } else {
-        if (!quantity && !binding.sessions) continue;
+        if ((!quantity && !binding.sessions) || !concerns(binding.source)) continue;
         add(unbound, value);
         const source = unboundBySource.get(binding.source) ?? zero();
         add(source, value);
@@ -329,7 +332,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
 
   if (bindingRows && unboundBySource.size) {
     const copy = teWhereWords[locale];
-    const reasons = [...new Set(bindingRows.filter(binding => binding.subscriptionRef === null).map(binding => copy.bindingReasons[binding.reason as keyof typeof copy.bindingReasons]).filter(Boolean))];
+    const reasons = [...new Set(bindingRows.filter(binding => binding.subscriptionRef === null && concerns(binding.source)).map(binding => copy.bindingReasons[binding.reason as keyof typeof copy.bindingReasons]).filter(Boolean))];
     const notice = [copy.unboundHistory, ...reasons].join(' · ');
     entries.push(`<p class="te-muted" data-role="te-usage-unbound">${html(notice)}</p>`);
     if (!selected) for (const [source, value] of unboundBySource) {

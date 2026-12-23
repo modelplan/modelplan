@@ -13,6 +13,9 @@ name: runner inventory
 on:
   workflow_call:
     inputs:
+      wait_label:
+        description: "Pool to wait for, up to five minutes, while it is online but busy"
+        type: string
       credential:
         description: "invalid: prove the fallback when GitHub rejects the credential"
         type: string
@@ -26,7 +29,9 @@ jobs:
     if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'workflow_run') && (vars.MAC_POOL_INVENTORY == 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/runner-inventory-proof.yml@')) }}
     runs-on: ubuntu-latest
     environment: runner-inventory
-    timeout-minutes: 3
+    timeout-minutes: 8 # a five-minute wait and one read of at most two groups
+    # Inventory only routes work. A failed read must not invalidate a successful downstream proof (#2585).
+    continue-on-error: true
     outputs:
       inventory: ${{ steps.read.outputs.inventory }}
     steps:
@@ -39,4 +44,14 @@ jobs:
         env:
           RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}
           CREDENTIAL: ${{ inputs.credential }}
+          WAIT_LABEL: ${{ inputs.wait_label }}
         run: node scripts/ci-pool/inventory.mjs
+  # A job of its own: it also reports a read that never started or timed out, and the token's job runs nothing else.
+  warn:
+    needs: read
+    if: ${{ !cancelled() && vars.MAC_POOL_INVENTORY == 'on' && needs.read.result != 'skipped' && (needs.read.outputs.inventory == '' || contains(needs.read.outputs.inventory, '"error"')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    steps:
+      - run: echo "::warning::Mac runner inventory lost while MAC_POOL_INVENTORY is on. Every owner Mac pool counts as unavailable for this selection."

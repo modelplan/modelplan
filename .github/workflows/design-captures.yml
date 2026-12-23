@@ -19,10 +19,15 @@ on:
         description: Full current PR head SHA
         type: string
         required: true
+      force:
+        description: Capture again although this scenario set is already stored for this head
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   pull-requests: read
+  actions: read
 
 concurrency:
   group: design-captures-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
@@ -39,8 +44,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Verify the current PR head
-        id: head
+      # Reading and comparing are separate steps: a failed read uses up a retry, a head that differs does not.
+      - name: Read the PR head
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || inputs.pr || 2466 }}
@@ -50,10 +55,17 @@ jobs:
             echo "::error::Supply a PR number and its full 40-character head SHA"
             exit 1
           fi
-          details=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > "$RUNNER_TEMP/design-capture-pr.json"
+          jq -e '.state and .head.sha' "$RUNNER_TEMP/design-capture-pr.json" > /dev/null
+      - name: Verify the current PR head
+        id: head
+        env:
+          PR: ${{ github.event.pull_request.number || inputs.pr || 2466 }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.sha || github.sha }}
+        run: |
           jq -e --arg sha "$HEAD_SHA" --arg repo "$GITHUB_REPOSITORY" --arg event "$GITHUB_EVENT_NAME" \
             '.state == "open" and .head.sha == $sha
-             and ($event == "pull_request" or .head.repo.full_name == $repo)' <<< "$details"
+             and ($event == "pull_request" or .head.repo.full_name == $repo)' "$RUNNER_TEMP/design-capture-pr.json"
           printf 'pr=%s\nsha=%s\n' "$PR" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
       # Trusted harness: the registry, the parser, the extra test files and the verifier always come from main.
       - uses: actions/checkout@v4
@@ -78,17 +90,44 @@ jobs:
             exit 0
           fi
           node trusted/scripts/design-captures-plan.mjs trusted/desktop/native/tools/ci/design-capture-registry.json
+      # The key is repository, PR, head and scenario set (#2525). A failed lookup captures.
+      - name: Skip a set that is already captured
+        id: dedupe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.head.outputs.pr }}
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
+          PLAN: ${{ steps.plan.outputs.plan }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set_key=$(jq -r '[.scenarios[].id] | sort | join("+")' <<< "$PLAN")
+          mkdir -p "$RUNNER_TEMP/design-capture-set"
+          printf '%s\n' "$set_key" > "$RUNNER_TEMP/design-capture-set/set.txt"
+          echo "set=$set_key" >> "$GITHUB_OUTPUT"
+          if [ -f trusted/scripts/design-capture-readiness.mjs ]; then
+            node trusted/scripts/design-capture-readiness.mjs dedupe || echo "::warning::could not check for a stored capture"
+          fi
+      - name: Record the scenario set
+        if: steps.dedupe.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: design-capture-set-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}-${{ steps.dedupe.outputs.set }}
+          path: ${{ runner.temp }}/design-capture-set/set.txt
+          overwrite: true
+          retention-days: 14
       # The subject is the verified PR head.
       - uses: actions/checkout@v4
+        if: steps.dedupe.outputs.skip != 'true'
         with:
           ref: ${{ steps.head.outputs.sha }}
           path: capture-subject
           persist-credentials: false
       - uses: actions/setup-node@v4
-        if: steps.plan.outputs.npm == 'true'
+        if: steps.plan.outputs.npm == 'true' && steps.dedupe.outputs.skip != 'true'
         with:
           node-version: "24"
       - name: Capture the declared scenarios
+        if: steps.dedupe.outputs.skip != 'true'
         timeout-minutes: 23
         env:
           PLAN: ${{ steps.plan.outputs.plan }}
@@ -100,10 +139,18 @@ jobs:
           sw_vers
           xcodebuild -version
           launchctl managername
+          # Every failure is one error annotation that names the scenario and the first cause in the command's output.
+          fail() {
+            local reason="${1//\%/%25}"
+            echo "::error title=Design capture $id::$id: ${reason:0:500}"
+            exit 1
+          }
+          first() { grep -m1 -E "$1" "$log" | sed "s|${GITHUB_WORKSPACE:-$PWD}/||" || true; }
           built=
           for id in $(jq -r '.scenarios[].id' <<< "$PLAN"); do
             s=$(jq -c --arg id "$id" '.scenarios[] | select(.id == $id)' <<< "$PLAN")
             echo "::group::$id"
+            log="$RUNNER_TEMP/design-capture-$id.log"
             export MODELPLAN_DESIGN_CAPTURE_OUT="$RUNNER_TEMP/design-captures/$id"
             mkdir -p "$MODELPLAN_DESIGN_CAPTURE_OUT"
             # Every scenario starts from the PR's own test target, then gets its trusted harness files.
@@ -114,23 +161,53 @@ jobs:
               cp "trusted/$file" "capture-subject/$tests/$(basename "$file")"
             done < <(jq -r '.harnessFiles[]' <<< "$s")
             if [ "$(jq -r .npmBuild <<< "$s")" = true ] && [ -z "$built" ]; then
-              npm ci --prefix capture-subject/desktop/cockpit --ignore-scripts
-              npm run build:official --prefix capture-subject/desktop/cockpit
+              npm ci --prefix capture-subject/desktop/cockpit --ignore-scripts || fail "npm ci of the cockpit failed"
+              npm run build:official --prefix capture-subject/desktop/cockpit || fail "the official cockpit build failed"
               built=1
             fi
             flags=()
             while IFS= read -r flag; do flags+=(-Xswiftc "$flag"); done < <(jq -r '.swiftFlags[]' <<< "$s")
-            swift test --package-path capture-subject/desktop/native/ModelPlanAppIntegration \
+            # --filter is a regular expression: the end anchor keeps ...Deck from also running ...DeckWaiting.
+            if ! swift test --package-path capture-subject/desktop/native/ModelPlanAppIntegration \
               --scratch-path "$RUNNER_TEMP/design-capture-build" --jobs 2 \
-              "${flags[@]}" --filter "$(jq -r .filter <<< "$s")"
+              "${flags[@]}" --filter "$(jq -r .filter <<< "$s")\$" 2>&1 | tee "$log"; then
+              reason=$(first '\.swift:[0-9]+(:[0-9]+)?: error:')
+              [ -n "$reason" ] || reason=$(first 'Fatal error|^error:')
+              fail "${reason:-swift test failed; see the log of this step}"
+            fi
             verifier=$(jq -r '.verifier // empty' <<< "$s")
-            if [ -n "$verifier" ]; then python3 "trusted/$verifier"; fi
-            while IFS= read -r out; do test -s "$MODELPLAN_DESIGN_CAPTURE_OUT/$out"; done < <(jq -r '.outputs[]' <<< "$s")
+            if [ -n "$verifier" ] && ! python3 "trusted/$verifier" 2>&1 | tee "$log"; then
+              fail "verifier: $(tail -n 1 "$log")"
+            fi
+            while IFS= read -r out; do
+              [ -s "$MODELPLAN_DESIGN_CAPTURE_OUT/$out" ] || fail "missing or empty output $out"
+            done < <(jq -r '.outputs[]' <<< "$s")
+            # Kept apart so that a later scenario's failure does not lose them.
+            mkdir -p "$RUNNER_TEMP/design-captures-passed"
+            cp -R "$MODELPLAN_DESIGN_CAPTURE_OUT" "$RUNNER_TEMP/design-captures-passed/"
             echo "::endgroup::"
           done
+      # The proof that this attempt captured this set; a rerun of the run can capture another one.
+      - name: Record the captured set
+        if: steps.dedupe.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: design-capture-done-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}-${{ steps.dedupe.outputs.set }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/design-capture-set/set.txt
+          retention-days: 14
       - uses: actions/upload-artifact@v4
+        if: steps.dedupe.outputs.skip != 'true'
         with:
           name: design-captures-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}
           path: ${{ runner.temp }}/design-captures/
           if-no-files-found: error
+          retention-days: 14
+      # Only the scenarios that passed, under a name that is never taken for a complete capture.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: design-captures-partial-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}
+          path: ${{ runner.temp }}/design-captures-passed/
+          if-no-files-found: ignore
+          overwrite: true
           retention-days: 14

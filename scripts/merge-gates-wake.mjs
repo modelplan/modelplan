@@ -32,7 +32,10 @@ function wakeClient(env) {
   };
   async function request(method, path, body) {
     const response = await fetch(base + path, { method, headers, body: JSON.stringify(body) });
-    if (response.ok) return response.status === 204 ? null : response.json();
+    if (response.ok) {
+      const text = await response.text();
+      return text ? JSON.parse(text) : null;
+    }
     const now = Date.now();
     if (isRateLimit(response.status, response.headers, await response.text())) {
       const seconds = resetSeconds(response.headers, now);

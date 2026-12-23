@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 import tempfile
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import MagicMock, patch
 
 import reader_perf
@@ -119,10 +119,52 @@ class ReaderPerfTests(unittest.TestCase):
                             with patch("sys.argv", argv + ["--report-only"]), redirect_stdout(io.StringIO()):
                                 self.assertEqual(reader_perf.main(), 1)
 
+    def test_collect_mode_prints_reasons_and_judges_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, baseline = Path(directory) / "after.json", Path(directory) / "before.json"
+            source.write_text(json.dumps({"idleRssMiB": 9999, "notMeasured": {
+                "requestsPerHour.claude": "no stand-in", "requestsPerHour.zai": "no stand-in", "idleRssMiB": "unused"}}))
+            baseline.write_text(json.dumps({"notMeasured": {"idleRssMiB": "app exited"}}))
+            argv = ["reader_perf.py", "--dir", directory, "--packaged", str(source), "--baseline-packaged", str(baseline)]
+            with patch("sys.argv", argv + ["--packaged-collect"]), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(reader_perf.main(), 0)
+            text = output.getvalue()
+            self.assertIn("| missing |", text)
+            self.assertIn("- Measured: claude automatic requests per hour, zai automatic requests per hour: no stand-in", text)
+            self.assertIn("RSS (MiB, 30 min): app exited", text)
+            self.assertNotIn("unused", text)
+            with patch("sys.argv", argv), redirect_stdout(io.StringIO()):
+                self.assertEqual(reader_perf.main(), 1)
+
     def test_missing_supplied_baseline_is_reported(self):
         values = {key: limit for key, (_, limit) in reader_perf.PACKAGE_LIMITS.items()}
         checks, _ = reader_perf.compare_package(values, {})
         self.assertTrue(all(c["status"] == "missing" for c in checks))
+
+    def test_supplied_baseline_file_must_hold_the_measurements(self):
+        values = {key: limit for key, (_, limit) in reader_perf.PACKAGE_LIMITS.items()}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "measurements.json"
+            source.write_text(json.dumps(values))
+            baseline = root / "baseline.json"
+            argv = ["reader_perf.py", "--dir", directory, "--packaged", str(source)]
+            supplied = argv + ["--baseline-packaged", str(baseline)]
+            baseline.write_text(json.dumps(values))
+            for accepted in (argv, supplied):
+                with patch("sys.argv", accepted), redirect_stdout(io.StringIO()):
+                    self.assertEqual(reader_perf.main(), 0)
+            for text in ("null", "", "{}", "[]", "[1]", "0", "false", '"text"', '{"other": 1}'):
+                for extra in ([], ["--report-only"]):
+                    with self.subTest(baseline=text, extra=extra):
+                        baseline.write_text(text)
+                        with patch("sys.argv", supplied + extra), redirect_stdout(io.StringIO()), \
+                                redirect_stderr(io.StringIO()):
+                            try:
+                                status = reader_perf.main()
+                            except SystemExit as exit_:
+                                status = exit_.code
+                        self.assertNotEqual(status, 0)
 
     def test_package_invalid_values_are_missing(self):
         for invalid in (True, -1, float("nan"), float("inf"), "12"):
