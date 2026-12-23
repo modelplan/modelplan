@@ -102,23 +102,15 @@ export function appReviewVerdict(r) {
   return { verdict: want, sha: r.commit_id, lane: `(${m[3]})` };
 }
 
-// #2791: the release freeze, repository variable RELEASE_FREEZE, read the same way by the gate and the lander. The workflow
-// passes "" for a variable that does not exist (off). No value at all means the workflow did not pass it, and holds.
-export const FREEZE_VAR = "RELEASE_FREEZE";
-export const releaseFrozen = (raw) => !["", "off", "false"].includes(String(raw ?? ""));
-export const freezeOn = (env) => typeof env[FREEZE_VAR] !== "string" || releaseFrozen(env[FREEZE_VAR]);
-
-// #2791: the accounts whose native "changes requested" review stands. Per account the latest approval, change request or
-// dismissal counts; a comment leaves it in place. A request by the trusted account or an account with a role in the
-// repository stays across pushes, until that account approves or it is dismissed, as GitHub does it. The reviewer App
-// judges one commit, so only its reviews of the current head count. A stranger's review on this public repository cannot
-// hold a PR.
+// #2791: the accounts whose native "changes requested" review stands: the trusted account and the reviewer App, nobody else
+// (author_association does not say who may write). Per account the latest approval, change request or dismissal counts; a
+// comment leaves it in place. The trusted account's request stays across pushes until it approves or the request is
+// dismissed, as GitHub does it. The reviewer App judges one commit, so only its reviews of the current head count.
 const OPINIONS = ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"];
-const ROLES = ["OWNER", "MEMBER", "COLLABORATOR"];
 export function changesRequestedBy(reviews = [], head) {
   const latest = new Map();
   for (const r of reviews.filter((x) => x?.submitted_at && OPINIONS.includes(x.state)).sort((a, b) => (a.submitted_at < b.submitted_at ? -1 : a.submitted_at > b.submitted_at ? 1 : 0))) {
-    if (isReviewerApp(r.user) ? r.commit_id === head : isTrusted(r.user) || ROLES.includes(r.author_association)) latest.set(r.user.id, r);
+    if (isReviewerApp(r.user) ? r.commit_id === head : isTrusted(r.user)) latest.set(r.user.id, r);
   }
   return [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED").map((r) => r.user.login);
 }

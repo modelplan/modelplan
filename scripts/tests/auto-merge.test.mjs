@@ -2458,26 +2458,13 @@ function landerActions({ runs = [frozenRun()], value = "off", changedAt = NOW - 
 }
 function frozenRun(over = {}) { return { id: 1, start: 1000, report: SEEN, ...over }; }
 
-// The saved list of release-freeze.mjs, kept in memory.
-function memoryList() {
-  let prs = null;
-  return { path: "memory", read: () => prs && structuredClone(prs), write: next => { prs = structuredClone(next); }, remove: () => { prs = null; } };
-}
-
-const mergeQueueOf = prs => ({ repository: { mergeQueue: { entries: { nodes: prs.filter(p => p.isInMergeQueue)
-  .map(({ id, number, headRefOid }) => ({ pullRequest: { id, number, headRefOid } })) } } } });
-
 // The operator's freeze command uses the live repository and PR state, independent of the lander switch.
 function freezeFixture(over = {}) {
   const candidates = [2224, 2308, 2548, 2228, 1908].map(number => pr({ number, id: `PR_${number}`, ...armed, ...over[number] }));
   const calls = [], lines = [];
   const actions = landerActions(over);
   let allowAutoMerge = true;
-  const queued = [...candidates, ...(over.ordinary ?? [])];
-  const list = memoryList();
   const gh = {
-    // #2791: no merge-gates run from before the freeze is left (release-freeze.mjs; merge-gates.test.mjs has those).
-    async all() { return []; },
     async get(path) {
       if (path !== "") return actions.get(path);
       assert.equal(path, "");
@@ -2495,25 +2482,19 @@ function freezeFixture(over = {}) {
       else { assert.equal(path, FREEZE_VARIABLE); actions.set(body.value); }
     },
     async graphql(query, vars) {
-      if (query.includes("mergeQueue(")) return mergeQueueOf(queued);
-      if (query.includes("dequeuePullRequest")) {
-        calls.push(["dequeue", vars.id]);
-        if (!over.keepQueued) queued.find(p => p.id === vars.id).isInMergeQueue = false;
-        return {};
-      }
       if (query.includes("disablePullRequestAutoMerge")) {
         calls.push(["withdraw", vars.id]);
-        const p = queued.find(p => p.id === vars.id);
+        const p = candidates.find(p => p.id === vars.id);
         if (!over.keepArmed) p.autoMergeRequest = null;
         return {};
       }
-      const p = queued.find(p => p.number === vars.number);
-      calls.push([query.includes("query FreezePr") ? "freeze read" : "read", p.number, !!p.autoMergeRequest]);
+      const p = candidates.find(p => p.number === vars.number);
+      calls.push(["read", p.number, !!p.autoMergeRequest]);
       return { repository: { pullRequest: structuredClone(p) } };
     },
   };
-  const activate = sw => run(env(sw), { gh, activateFreeze: true, freezeList: list, out: line => lines.push(line), clock: actions.clock, wait: actions.wait });
-  return { activate, calls, lines, actions, list };
+  const activate = sw => run(env(sw), { gh, activateFreeze: true, out: line => lines.push(line), clock: actions.clock, wait: actions.wait });
+  return { activate, calls, lines, actions };
 }
 
 test("#2603 freeze activation withdraws and reads back every trial before setting the variable", async () => {
@@ -2533,36 +2514,14 @@ test("#2603 freeze activation withdraws and reads back every trial before settin
   assert.ok(!calls.some(([, path]) => path === "/actions/variables/RELEASE_FREEZE"));
 });
 
-test("#2791 freeze activation sets the variable, then takes every queued PR out of the merge queue", async () => {
-  // #2224 is a trial PR; #7 is one that the lander queued.
-  const ordinary = [pr({ number: 7, id: "PR_7", isInMergeQueue: true })];
-  const { activate, calls, lines, list } = freezeFixture({ 2224: { isInMergeQueue: true, autoMergeRequest: null }, ordinary });
-  assert.equal((await activate("off")).failed, 0, lines.join("\n"));
-  const set = calls.findIndex(([, path]) => path === FREEZE_VARIABLE);
-  const dequeued = calls.flatMap(([kind, id], i) => kind === "dequeue" ? [[id, i > set]] : []);
-  assert.deepEqual(dequeued, [["PR_2224", true], ["PR_7", true]]);
-  assert.ok(!calls.some(([kind, id]) => kind === "withdraw" && id === "PR_2224"));
-  // The saved list of release-freeze.mjs, which its end restores.
-  assert.deepEqual(list.read().map(p => p.number), [2224, 7]);
-  assert.ok(active(lines));
-});
-
-test("#2791 freeze activation is not confirmed while a PR stays in the merge queue; the variable stays set", async () => {
-  const { activate, lines, actions } = freezeFixture({ 2308: { isInMergeQueue: true }, keepQueued: true });
+test("#2603 freeze activation reports queued trial numbers and waits for the queue", async () => {
+  const { activate, calls, lines } = freezeFixture({ 2224: { isInMergeQueue: true }, 2308: { isInMergeQueue: true } });
   assert.notEqual((await activate("off")).failed, 0);
-  assert.equal(actions.variable().value, "on");
-  assert.ok(lines.some(line => line.includes("#2308") && line.includes("still in the merge queue")), lines.join("\n"));
-  assert.ok(!active(lines) && lines.some(line => line.startsWith("Release freeze NOT confirmed")));
-});
-
-test("#2791 an unreadable merge queue does not confirm the freeze", async () => {
-  const { activate, lines, actions } = freezeFixture({ ordinary: null });
-  const unreadable = freezeFixture({ ordinary: [{ isInMergeQueue: true }] });
-  assert.equal((await activate("off")).failed, 0, lines.join("\n"));
-  assert.equal(actions.variable().value, "on");
-  assert.notEqual((await unreadable.activate("off")).failed, 0);
-  assert.equal(unreadable.actions.variable().value, "on");
-  assert.ok(!active(unreadable.lines), unreadable.lines.join("\n"));
+  for (const n of [2224, 2308]) {
+    assert.ok(lines.some(line => line.includes(`#${n}`) && line.includes("queue")));
+    assert.ok(!calls.some(([kind, id]) => kind === "withdraw" && id === `PR_${n}`));
+  }
+  assert.ok(!calls.some(([, path]) => path === "/actions/variables/RELEASE_FREEZE"));
 });
 
 test("#2603 freeze activation disables native arming before draining trial requests", async () => {
@@ -2597,16 +2556,7 @@ test("#2648 a hidden sweep that submits while the freeze is activated ends befor
       runs.push(frozenRun());
     } });
     let allowAutoMerge = true;
-    const dequeued = [];
     const gh = { ...base,
-      all: async () => [],
-      async graphql(query, vars) {
-        if (query.includes("mergeQueue(")) return mergeQueueOf([candidate]);
-        if (!query.includes("dequeuePullRequest")) return base.graphql(query, vars);
-        dequeued.push(vars.id);
-        candidate.isInMergeQueue = false;
-        return {};
-      },
       get: async path => path === "" ? { allow_auto_merge: allowAutoMerge } : path === FREEZE_VARIABLE || /^\/(actions|check-runs)\//.test(path) ? actions.get(path) : base.get(path),
       async patch(path, body) { if (path === "") allowAutoMerge = body.allow_auto_merge; else actions.set(body.value); },
       async put(...args) {
@@ -2619,15 +2569,15 @@ test("#2648 a hidden sweep that submits while the freeze is activated ends befor
     // The sweep started with freeze off and stops right at its submission; then the freeze is activated.
     sweep = run(env("on"), { gh, now: NOW, out: quiet });
     await Promise.race([atSubmit, sweep.then(() => assert.fail("the sweep ended without a submission"))]);
-    const result = await run(env("on"), { gh, activateFreeze: true, freezeList: memoryList(), out: line => lines.push(line), clock: actions.clock, wait: actions.wait });
+    const result = await run(env("on"), { gh, activateFreeze: true, out: line => lines.push(line), clock: actions.clock, wait: actions.wait });
     const landedFirst = landed;
     release();
     await sweep;
     assert.ok(landedFirst, `#${number}: activation ended before the submission did`);
     assert.deepEqual(submissions(base), [[`/pulls/${number}/merge-async`, H]]);
-    // #2791: the PR that this submission queued is taken out again, trial or not.
-    assert.deepEqual([dequeued, candidate.isInMergeQueue], [[`PR_${number}`], false], lines.join("\n"));
-    assert.deepEqual([result.failed > 0, active(lines)], [false, true], lines.join("\n"));
+    // A trial PR that this submission queued stops the confirmation; an ordinary queued PR belongs to GitHub.
+    assert.deepEqual([result.failed > 0, active(lines)], number === 2224 ? [true, false] : [false, true], lines.join("\n"));
+    if (number === 2224) assert.ok(lines.some(line => line.includes("#2224: in the merge queue")));
   }
 });
 

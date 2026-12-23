@@ -8,7 +8,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as G from "../merge-gates/git.mjs";
-import * as RF from "../merge-gates/release-freeze.mjs";
 import { recordConflicts } from "../record-wire-conflicts.mjs";
 import * as C from "../merge-gates/codex.mjs";
 import { client } from "../merge-gates/github.mjs";
@@ -1183,7 +1182,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
         : { action: "completed", workflow_run: wr, issue: { pull_request: {}, number: commentOn } }));
       const result = await new Promise((ok, fail) => {
         const child = spawn(process.execPath, [join(root, "scripts/merge-gates/evaluate.mjs")], {
-          cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy", RELEASE_FREEZE: "",
+          cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy",
             GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan",
             GITHUB_TOKEN: "test-gate-token", GATE_TOKEN_SOURCE: "app", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port,
             ...(evaluationFile && { GATE_PR_EVALUATIONS_FILE: evaluationFile, GITHUB_RUN_ID: "99", GITHUB_STEP_SUMMARY: join(dir, "summary.md") }),
@@ -7839,147 +7838,55 @@ test("#2425: an hour with 8 merges and four groups in the queue costs less than 
   }, 8);
 });
 
-// ---- #2791: the gate holds during a release freeze and on a native "changes requested" ----
-const GATES_DOC = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8")).doc;
-const EVALUATOR_STEPS = Object.values(GATES_DOC.jobs).flatMap((job) => job.steps ?? []).filter((step) => /merge-gates\/evaluate\.mjs/.test(step.run ?? ""));
-// The freeze environment the workflow really gives the evaluator for these repository variables: an absent variable is "",
-// and without the env line there is no value at all.
-const freezeEnv = (vars = {}) => {
-  const line = EVALUATOR_STEPS[0].env.RELEASE_FREEZE;
-  return { RELEASE_FREEZE: line === undefined ? undefined : String(line).replace(/\$\{\{ vars\.(\w+) \}\}/, (_, name) => vars[name] ?? "") };
-};
-const statusOf = (statuses, sha) => ({ statuses: statuses.has(sha) ? [statuses.get(sha)] : [] });
+// ---- #2791: a native "changes requested" of the trusted account or the reviewer App holds the gate ----
+const MAINTAINER = { ...R.TRUSTED, type: "User" };
+// Nobody else counts, whatever role GitHub reports, and neither does an account that only looks like one of the two.
+const NOT_COUNTED = [
+  ...["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE"].map((role, i) => [{ login: `other-${i}`, id: 20 + i, type: "User" }, role]),
+  [{ ...MAINTAINER, id: 30 }, "OWNER"],
+  [{ ...APP_BOT, id: 31 }, "NONE"],
+  [{ ...APP_BOT, type: "User" }, "COLLABORATOR"],
+];
+const nativeReview = (user, state, commit_id, day, author_association = "NONE") =>
+  ({ user, state, author_association, body: "", commit_id, submitted_at: `2026-11-0${day}T00:00:00Z` });
 
-test("#2791: every evaluator step of the gate workflow gets the repository variable RELEASE_FREEZE", () => {
-  assert.ok(EVALUATOR_STEPS.length > 0);
-  for (const step of EVALUATOR_STEPS) assert.equal(step.env.RELEASE_FREEZE, "${{ vars.RELEASE_FREEZE }}");
-});
-
-test("#2791 replay: a release freeze holds a head and a queue group, and both pass again once it is off", async () => {
-  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, refs, headRun, first, group }) => {
-    setRefs([refs[0]]);
-    intercept((path) => [first, group].some((sha) => path === `/commits/${sha}/status`) ? statusOf(statuses, path.split("/")[2]) : undefined);
-    const evaluate = async (env) => {
-      const result = await replay(headRun, "workflow_run", undefined, undefined, env);
-      assert.equal(result.code, 0, result.out);
-      return [posts.get(first), posts.get(group)];
-    };
-    const passes = [R.SUCCESS, R.SUCCESS], holds = [R.PENDING, R.PENDING];
-    assert.deepEqual(await evaluate(freezeEnv()), passes, "no variable");
-    // The values are read as the lander reads them (decide.mjs releaseFrozen).
-    for (const value of ["on", "true", "only:7"]) {
-      assert.deepEqual(await evaluate(freezeEnv({ RELEASE_FREEZE: value })), holds, value);
-      for (const sha of [first, group]) assert.match(statuses.get(sha).description, /^release freeze: RELEASE_FREEZE is on/);
-      for (const off of ["", "off", "false"]) assert.deepEqual(await evaluate(freezeEnv({ RELEASE_FREEZE: off })), passes, `released: "${off}"`);
-    }
-    // As for the lander, a gate that was not given the value is frozen, and says why.
-    assert.deepEqual(await evaluate({ RELEASE_FREEZE: undefined }), holds, "no env line");
-    for (const sha of [first, group]) assert.match(statuses.get(sha).description, /^release freeze: RELEASE_FREEZE was not passed/);
-  });
-});
-
-test("#2791: the scheduled run withdraws the success that every queued group had before the freeze", async () => {
-  await gateReplay(async ({ replay, posts, statuses, intercept, group, descendant, unrelated }) => {
-    const groups = [group, descendant, unrelated];
-    intercept((path) => groups.some((sha) => path === `/commits/${sha}/status`) ? statusOf(statuses, path.split("/")[2]) : undefined);
-    const sweep = async (value) => {
-      const result = await replay(undefined, "schedule", undefined, undefined, { GATE_SCHEDULE_MODE: "sweep", ...freezeEnv({ RELEASE_FREEZE: value }) });
-      assert.equal(result.code, 0, result.out);
-      return groups.map((sha) => posts.get(sha));
-    };
-    assert.deepEqual(await sweep(""), groups.map(() => R.SUCCESS));
-    assert.deepEqual(await sweep("on"), groups.map(() => R.PENDING));
-    assert.deepEqual(groups.map((sha) => statuses.get(sha).state), groups.map(() => R.PENDING));
-    assert.deepEqual(await sweep("off"), groups.map(() => R.SUCCESS));
-  });
-});
-
-test("#2791: any publisher run withdraws the head group's earlier success, and judges the held group again after the freeze", async () => {
-  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, refs, headRun, group }) => {
-    setRefs([refs[0]]);
-    // The head group's status was written after its CI finished, so without a freeze no run would evaluate it again.
-    // Fixed times, so that two reads of one status are equal.
-    const at = "2026-11-04T00:00:00Z";
-    intercept((path, query) => {
-      if (path === `/commits/${group}/status` && statuses.has(group))
-        return { statuses: [{ ...statuses.get(group), created_at: at, target_url: "https://github.com/modelplan/modelplan/actions/runs/77" }] };
-      if (path === "/actions/runs/77/jobs") return { jobs: [{ name: "gates (event)", started_at: at }] };
-      if (path === "/actions/runs" && query.get("event") === "merge_group" && query.get("head_sha") === group) return { workflow_runs: [] };
-    });
-    const green = await replay(undefined, "workflow_dispatch", { group_sha: group });
-    assert.equal(green.code, 0, green.out);
-    assert.equal(posts.get(group), R.SUCCESS);
-    // An unrelated comment, on a PR that is in no group.
-    const comment9 = async (value) => {
-      const result = await replay(headRun, "issue_comment", undefined, undefined, freezeEnv({ RELEASE_FREEZE: value }), 9);
-      assert.equal(result.code, 0, result.out);
-      return posts.get(group);
-    };
-    assert.equal(await comment9(""), undefined, "nothing to judge again");
-    assert.equal(await comment9("on"), R.PENDING, "the earlier success is withdrawn");
-    assert.equal(await comment9("on"), undefined, "a held group costs no further evaluation");
-    assert.equal(await comment9(""), R.SUCCESS, "released");
-  });
-});
-
-test("#2791: the cached PR evidence from before a freeze starts or ends is not reused", async () => {
-  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, headRun, first, evaluationFile }) => {
-    setRefs([]);
-    intercept((path) => {
-      if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } } };
-      if (path === "/pulls/7/comments") return [];
-      if (path.startsWith("/contents/")) return { content: readFileSync(join(root, "desktop/native/tools/ci/gui-test-map.json")).toString("base64") };
-      if (path.endsWith("/check-runs")) return { check_runs: [] };
-      if (path === `/commits/${first}/status`) return statusOf(statuses, first);
-    });
-    const evaluate = async (value) => {
-      const result = await replay(headRun, "workflow_run", undefined, evaluationFile, freezeEnv({ RELEASE_FREEZE: value }));
-      assert.equal(result.code, 0, result.out);
-      return { state: posts.get(first), out: result.out };
-    };
-    const skipped = /validated unchanged PR evidence/;
-    assert.equal((await evaluate("")).state, R.SUCCESS);
-    assert.match((await evaluate("")).out, skipped, "the cache is live");
-    assert.equal((await evaluate("on")).state, R.PENDING);
-    assert.equal((await evaluate("")).state, R.SUCCESS);
-  });
-});
-
-test("#2791 replay: a native change request fails the head and every group with it; dismissed, they pass again", async () => {
+test("#2791 replay: a change request of the trusted account fails head and group until approval or dismissal; the App's only at its head; nobody else's ever", async () => {
   await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, refs, headRun, first, second, group, descendant }) => {
     setRefs([refs[0], refs[1]]);
     let reviews = [];
     intercept((path) => path === "/pulls/7/reviews" ? reviews
-      : [first, group, descendant].some((sha) => path === `/commits/${sha}/status`) ? statusOf(statuses, path.split("/")[2]) : undefined);
+      : [first, group, descendant].some((sha) => path === `/commits/${sha}/status`)
+        ? { statuses: statuses.has(path.split("/")[2]) ? [statuses.get(path.split("/")[2])] : [] } : undefined);
     const probe = { ...headRun, path: ".github/workflows/merge-gates-probe.yml", event: "pull_request_review" };
-    const collaborator = { login: "maintainer-b", id: 21, type: "User" }, stranger = { login: "passer-by", id: 22, type: "User" };
-    const rv = (state, day, user = collaborator, author_association = "COLLABORATOR") =>
-      ({ user, state, author_association, body: "", commit_id: first, submitted_at: `2026-11-0${day}T00:00:00Z` });
-    const evaluate = async (list) => {
+    const evaluate = async (...list) => {
       reviews = list;
       const result = await replay(probe);
       assert.equal(result.code, 0, result.out);
       return [first, group, descendant].map((sha) => posts.get(sha));
     };
     const passes = [R.SUCCESS, R.SUCCESS, R.SUCCESS], fails = [R.FAILURE, R.FAILURE, R.FAILURE];
-    assert.deepEqual(await evaluate([]), passes);
-    assert.deepEqual(await evaluate([rv("CHANGES_REQUESTED", 1)]), fails);
-    assert.match(statuses.get(first).description, /^changes requested by maintainer-b/);
-    for (const sha of [group, descendant]) assert.match(statuses.get(sha).description, /^#7: changes requested by maintainer-b/);
+    // Written for an older commit: it stands all the same.
+    const request = nativeReview(MAINTAINER, "CHANGES_REQUESTED", OLD, 1);
+    assert.deepEqual(await evaluate(), passes);
+    assert.deepEqual(await evaluate(request), fails);
+    assert.match(statuses.get(first).description, /^changes requested by guanbear/);
+    for (const sha of [group, descendant]) assert.match(statuses.get(sha).description, /^#7: changes requested by guanbear/);
     assert.ok(!posts.has(second), "the other member's head is not judged by this review");
-    assert.deepEqual(await evaluate([rv("DISMISSED", 1)]), passes, "dismissed");
-    assert.deepEqual(await evaluate([rv("CHANGES_REQUESTED", 1), rv("COMMENTED", 2)]), fails, "a comment does not lift it");
-    assert.deepEqual(await evaluate([rv("CHANGES_REQUESTED", 1), rv("APPROVED", 2)]), passes, "the same reviewer's later approval");
-    assert.deepEqual(await evaluate([rv("CHANGES_REQUESTED", 1), rv("APPROVED", 2, stranger, "MEMBER")]), fails, "another account's approval");
-    assert.deepEqual(await evaluate([rv("CHANGES_REQUESTED", 1, stranger, "NONE"), rv("CHANGES_REQUESTED", 2, stranger, "CONTRIBUTOR")]), passes, "no role");
-    // The trusted account and the reviewer App count whatever role GitHub reports for them.
-    for (const user of [{ ...R.TRUSTED, type: "User" }, APP_BOT]) {
-      assert.deepEqual(await evaluate([rv("CHANGES_REQUESTED", 1, user, "NONE")]), fails, user.login);
-    }
+    assert.deepEqual(await evaluate({ ...request, state: "DISMISSED" }), passes, "dismissed");
+    assert.deepEqual(await evaluate(request, nativeReview(MAINTAINER, "COMMENTED", first, 2)), fails, "a comment does not lift it");
+    assert.deepEqual(await evaluate(request, nativeReview(MAINTAINER, "APPROVED", first, 2)), passes, "its approval");
+    assert.deepEqual(await evaluate(request, nativeReview(APP_BOT, "APPROVED", first, 2)), fails, "another account's approval");
+
+    assert.deepEqual(await evaluate(nativeReview(APP_BOT, "CHANGES_REQUESTED", first, 1)), fails, "the App at its head");
+    assert.match(statuses.get(first).description, /^changes requested by modelplan-reviewer\[bot\]/);
+    assert.deepEqual(await evaluate(nativeReview(APP_BOT, "CHANGES_REQUESTED", OLD, 1)), passes, "the App at another commit");
+
+    for (const [user, role] of NOT_COUNTED)
+      assert.deepEqual(await evaluate(nativeReview(user, "CHANGES_REQUESTED", first, 1, role)), passes, `${user.login} ${user.id} ${user.type} ${role}`);
   });
 });
 
-test("#2791 replay: across a push, a person's change request stands and the reviewer App's counts no more", async () => {
+test("#2791 replay: across a push, the trusted account's change request stands and the reviewer App's counts no more", async () => {
   await gateReplay(async ({ replay, posts, intercept, setRefs, pulls, headRun, first, commit }) => {
     setRefs([]);
     let reviews = [];
@@ -7990,37 +7897,30 @@ test("#2791 replay: across a push, a person's change request stands and the revi
       assert.equal(result.code, 0, result.out);
       return posts.get(head);
     };
-    const rv = (state, commit_id, day, user, author_association) =>
-      ({ user, state, author_association, body: "", commit_id, submitted_at: `2026-11-0${day}T00:00:00Z` });
-    const accounts = [
-      ["trusted", { ...R.TRUSTED, type: "User" }, "NONE", R.FAILURE],
-      ["with a role", { login: "maintainer-b", id: 21, type: "User" }, "MEMBER", R.FAILURE],
-      ["reviewer App", APP_BOT, "NONE", R.SUCCESS],
-    ];
-    for (const [label, user, role, afterPush] of accounts) {
+    for (const [label, user, afterPush] of [["trusted", MAINTAINER, R.FAILURE], ["reviewer App", APP_BOT, R.SUCCESS]]) {
       pulls[0].head.sha = first;
-      const request = rv("CHANGES_REQUESTED", first, 1, user, role);
+      const request = nativeReview(user, "CHANGES_REQUESTED", first, 1);
       reviews = [request];
       assert.equal(await evaluate(), R.FAILURE, `${label}: at the reviewed head`);
       const pushed = commit(`pushed after ${label}`, first);
       pulls[0].head.sha = pushed;
       assert.equal(await evaluate(), afterPush, `${label}: after the push`);
       // The same account approves the new head, or the request is dismissed.
-      reviews = [request, rv("APPROVED", pushed, 2, user, role)];
+      reviews = [request, nativeReview(user, "APPROVED", pushed, 2)];
       assert.equal(await evaluate(), R.SUCCESS, `${label}: approved`);
       reviews = [{ ...request, state: "DISMISSED" }];
       assert.equal(await evaluate(), R.SUCCESS, `${label}: dismissed`);
     }
     // A request of the App for the new head counts, and a later review of an older head does not replace it.
     const pushed = pulls[0].head.sha;
-    reviews = [rv("CHANGES_REQUESTED", pushed, 1, APP_BOT, "NONE"), rv("APPROVED", first, 2, APP_BOT, "NONE")];
+    reviews = [nativeReview(APP_BOT, "CHANGES_REQUESTED", pushed, 1), nativeReview(APP_BOT, "APPROVED", first, 2)];
     assert.equal(await evaluate(), R.FAILURE);
   });
 });
 
 // #2425 lets a wake wait for the commit's last required workflow, but only while the commit has no success to lose.
 test("#2791: a change request withdraws a success although a required workflow of the commit runs again", async () => {
-  await stackReplay(async ({ go, heads, groups, runs, start, endAll, wake, state, statuses, setRefs }) => {
+  await stackReplay(async ({ go, heads, runs, start, endAll, wake, state, statuses, setRefs }) => {
     setRefs([]);
     const head = heads[0];
     start(head, 9, { event: "pull_request", head_branch: "feature/7", pull_requests: [{ number: 7 }] });
@@ -8028,220 +7928,25 @@ test("#2791: a change request withdraws a success although a required workflow o
     const green = await go(100, wake(head, R.ANCHOR_WORKFLOW));
     assert.equal(statuses.get(head)?.state, R.SUCCESS, green.out);
     Object.assign(runs.get(head).find((run) => run.path === R.DATA_SYNC.repoChecks), { status: "in_progress", conclusion: null });
-    const reviews = [{ user: { login: "maintainer-b", id: 21, type: "User" }, state: "CHANGES_REQUESTED", author_association: "COLLABORATOR",
-      body: "", commit_id: head, submitted_at: "2026-11-01T00:00:00Z" }];
-    state.also = (path) => path === "/pulls/7/reviews" ? reviews : undefined;
+    state.also = (path) => path === "/pulls/7/reviews" ? [nativeReview(MAINTAINER, "CHANGES_REQUESTED", head, 1)] : undefined;
     // The wake of the review's probe: it names only the head, like the completion of a workflow.
     const probed = { ...wake(head, R.ANCHOR_WORKFLOW).wr, path: PROBE, name: "merge-gates probe", event: "pull_request_review" };
     const result = await go(101, { name: "workflow_run", wr: probed });
     assert.equal(result.code, 0, result.out);
     assert.equal(statuses.get(head)?.state, R.FAILURE, result.out);
-    assert.match(statuses.get(head).description, /^changes requested by maintainer-b/);
+    assert.match(statuses.get(head).description, /^changes requested by guanbear/);
   });
 });
 
-test("#2791: a change request or a dismissal from an account that counts starts the probe", () => {
+test("#2791: the trusted account's change request, approval and dismissal start the probe on any commit; others' requests do not", () => {
   const ev = (action, state, login, author_association) => ({ github: { event_name: "pull_request_review", repository: "modelplan/modelplan",
     event: { action, changes: { body: { from: null } }, pull_request: { head: { sha: H, repo: { full_name: "modelplan/modelplan" } } },
       review: { user: { login, id: 21 }, state, author_association, commit_id: OLD, body: "please change this" } } } });
-  for (const [login, role] of [["guanbear", "NONE"], ["maintainer-b", "OWNER"], ["maintainer-b", "MEMBER"], ["maintainer-b", "COLLABORATOR"]]) {
-    assert.equal(probeIf(ev("submitted", "changes_requested", login, role)), true, `${login} ${role}`);
-    assert.equal(probeIf(ev("dismissed", "dismissed", login, role)), true, `${login} ${role} dismissed`);
-    assert.equal(probeIf(ev("submitted", "commented", login, role)), false, `${login} ${role} comment`);
+  for (const [action, state] of [["submitted", "changes_requested"], ["submitted", "approved"], ["dismissed", "dismissed"]]) {
+    assert.equal(probeIf(ev(action, state, R.TRUSTED.login, "NONE")), true, state);
+    for (const role of ["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE"])
+      assert.equal(probeIf(ev(action, state, "passer-by", role)), false, `${state} ${role}`);
+    assert.equal(probeIf(ev(action, state, APP_BOT.login, "NONE")), true, `${state} by the App`);
   }
-  for (const role of ["NONE", "CONTRIBUTOR"]) {
-    assert.equal(probeIf(ev("submitted", "changes_requested", "passer-by", role)), false, role);
-    assert.equal(probeIf(ev("dismissed", "dismissed", "passer-by", role)), false, role);
-  }
-});
-
-// ---- #2791: the release freeze command (release-freeze.mjs), which works without the lander ----
-const FROZEN_AT = Date.parse("2026-11-04T12:00:00Z");
-const iso = (ms) => new Date(ms).toISOString();
-
-function memoryList(start = null) {
-  let prs = start;
-  return { path: "memory", read: () => prs && structuredClone(prs), write: (next) => { prs = structuredClone(next); }, remove: () => { prs = null; } };
-}
-
-// GitHub as the command sees it, one tick per wait. A PR enters the queue by auto-merge once its head is green; a queued PR
-// merges once its group is green and the group's other checks have finished (`checks` is the tick). A run listed in `runs`
-// writes what it decided without the freeze for as long as it lives.
-function freezeWorld({ variable = "off", changedAt = FROZEN_AT - 3_600_000, prs = [], runs = [], events = {}, keepQueued = false } = {}) {
-  const world = { variable, changedAt, tick: 0, time: FROZEN_AT, merged: [], writes: [], list: memoryList() };
-  const all = prs.map((p) => ({ id: `PR_${p.number}`, head: `head-${p.number}`, state: "OPEN", queued: false, auto: false,
-    headGreen: false, groupGreen: false, checks: 0, ...p }));
-  const find = (key, value) => all.find((p) => p[key] === value);
-  const live = (run) => world.tick < run.until;
-  const view = (p) => ({ id: p.id, number: p.number, state: p.state, headRefOid: p.head, isInMergeQueue: p.queued,
-    autoMergeRequest: p.auto ? { enabledAt: iso(FROZEN_AT) } : null });
-  const enter = (p) => Object.assign(p, { queued: true, groupGreen: false, checks: world.tick + 2 });
-  function github() {
-    for (const run of runs.filter(live)) if (run.writes) for (const p of all.filter((x) => !x.notReady)) p.headGreen = p.groupGreen = true;
-    for (const p of all.filter((x) => x.state === "OPEN")) {
-      if (p.queued && p.groupGreen && world.tick >= p.checks) { Object.assign(p, { state: "MERGED", queued: false }); world.merged.push(p.number); }
-      else if (!p.queued && p.auto && p.headGreen) enter(p);
-    }
-  }
-  const step = () => { world.tick++; world.time += RF.POLL_MS; events[world.tick]?.({ find, enter }); github(); };
-  const get = async (path) => {
-    assert.equal(path, "/actions/variables/RELEASE_FREEZE");
-    if (world.variable instanceof Error) throw world.variable;
-    if (world.variable === null) throw new Error("GET /actions/variables/RELEASE_FREEZE: HTTP 404 Not Found");
-    return { name: "RELEASE_FREEZE", value: world.variable, updated_at: iso(world.changedAt) };
-  };
-  const set = (body) => { Object.assign(world, { variable: body.value, changedAt: world.time }); world.writes.push(["variable", body.value]); };
-  const gh = {
-    get,
-    async patch(path, body) { set(body); return null; },
-    async post(path, body) { assert.equal(path, "/actions/variables"); set(body); return null; },
-    async all(path, key) {
-      const status = new URL(path, "http://github").searchParams.get("status");
-      assert.ok(path.startsWith(`${RF.GATE_RUNS}?status=`) && key === "workflow_runs", path);
-      return runs.filter((r) => live(r) && (r.status ?? "in_progress") === status).map((r) => ({ id: r.id, created_at: iso(r.created) }));
-    },
-    async graphql(query, vars) {
-      if (query.includes("mergeQueue(")) {
-        if (events.unreadable) return { repository: { mergeQueue: null } };
-        return { repository: { mergeQueue: { entries: { nodes: all.filter((p) => p.queued).map((p) => ({ pullRequest: view(p) })) } } } };
-      }
-      if (query.includes("query FreezePr")) return { repository: { pullRequest: view(find("number", vars.number)) } };
-      const [mutation] = /\b(disablePullRequestAutoMerge|dequeuePullRequest|enqueuePullRequest|enablePullRequestAutoMerge)\b/.exec(query);
-      const p = find("id", vars.id);
-      world.writes.push([mutation, p.number]);
-      if (p.refuse === mutation) throw new Error(`graphql: ${mutation} refused`);
-      if (mutation === "disablePullRequestAutoMerge") p.auto = false;
-      if (mutation === "dequeuePullRequest") { if (!keepQueued) p.queued = false; }
-      if (mutation === "enqueuePullRequest") {
-        if (!p.headGreen || vars.head !== p.head) throw new Error("graphql: not ready to be queued");
-        enter(p);
-      }
-      if (mutation === "enablePullRequestAutoMerge") { assert.equal(vars.head, p.head); p.auto = true; }
-      return {};
-    },
-  };
-  const lines = [];
-  const io = { repository: "modelplan/modelplan", list: world.list, out: (line) => lines.push(line), clock: () => world.time, wait: async () => step() };
-  return Object.assign(world, { gh, io, lines, pr: (n) => find("number", n), step,
-    start: () => RF.startFreeze(gh, io), end: () => RF.endFreeze(gh, io) });
-}
-
-test("#2791 freeze command: a success from before the freeze and an evaluator already running merge nothing", async () => {
-  // All three were judged green before the freeze. #1 was queued by auto-merge and #2 without it (the lander); their other
-  // queue checks finish with the first tick. #3 is armed and enters later; #5 is armed and its checks fail.
-  const old = { headGreen: true, groupGreen: true, checks: 1 };
-  const world = freezeWorld({
-    prs: [{ number: 1, queued: true, auto: true, ...old }, { number: 2, queued: true, ...old },
-      { number: 3, auto: true }, { number: 4 }, { number: 5, auto: true, notReady: true }],
-    // A gate run that was waiting when the freeze was set, runs later and writes a success without the freeze until tick 4.
-    runs: [{ id: 70, created: FROZEN_AT - 60_000, until: 5, status: "queued", writes: false },
-      { id: 71, created: FROZEN_AT - 30_000, until: 4, writes: true },
-      // Started after the freeze was set: it sees the freeze and is not waited for.
-      { id: 72, created: FROZEN_AT + 1000, until: 1000 }],
-    // A sweep that was already running puts #4 into the queue during the wait.
-    events: { 2: ({ find, enter }) => enter(find("number", 4)) },
-  });
-  const result = await world.start();
-  assert.deepEqual(result.left, [], world.lines.join("\n"));
-  assert.equal(world.tick, 5, "it returned before the older runs had finished, or waited for the newer one");
-  for (let i = 0; i < 10; i++) world.step();
-  assert.deepEqual(world.merged, [], world.lines.join("\n"));
-  assert.equal(world.variable, "on");
-  // Every PR that was in the queue is saved, the armed #3 too once the stale success queued it; #5 never was.
-  assert.deepEqual(result.saved, [1, 2, 3, 4].map((n) => ({ number: n, id: `PR_${n}`, head: `head-${n}` })));
-  assert.ok(!world.writes.some(([, n]) => n === 5) && world.pr(5).auto);
-  // Auto-merge goes off before the PR leaves the queue, after the variable is set.
-  assert.deepEqual(world.writes.slice(0, 4),
-    [["variable", "on"], ["disablePullRequestAutoMerge", 1], ["dequeuePullRequest", 1], ["dequeuePullRequest", 2]]);
-});
-
-test("#2791 freeze command: end restores exactly the saved list, in order, and no other PR", async () => {
-  const world = freezeWorld({ prs: [{ number: 1, queued: true, auto: true }, { number: 2, queued: true }, { number: 3, auto: true }, { number: 4 }] });
-  await world.start();
-  assert.deepEqual([1, 2].map((n) => [world.pr(n).queued, world.pr(n).auto]), [[false, false], [false, false]]);
-  // #2 became ready again in the meantime (a fresh verdict), #1 is still held.
-  world.pr(2).headGreen = true;
-  world.writes.length = 0;
-  assert.deepEqual(await world.end(), { failed: false }, world.lines.join("\n"));
-  assert.equal(world.variable, "off");
-  assert.deepEqual(world.writes, [["variable", "off"], ["enqueuePullRequest", 1], ["enablePullRequestAutoMerge", 1], ["enqueuePullRequest", 2]]);
-  assert.deepEqual([1, 2, 3, 4].map((n) => [world.pr(n).queued, world.pr(n).auto]), [[false, true], [true, false], [false, true], [false, false]]);
-  assert.equal(world.list.read(), null);
-});
-
-test("#2791 freeze command: end skips what is gone, never restores a moved head, and keeps what failed", async () => {
-  const world = freezeWorld({ prs: [1, 2, 3, 4].map((number) => ({ number, queued: true })) });
-  await world.start();
-  Object.assign(world.pr(1), { state: "CLOSED" });
-  Object.assign(world.pr(2), { head: "pushed" });
-  Object.assign(world.pr(3), { refuse: "enablePullRequestAutoMerge" });
-  world.writes.length = 0;
-  assert.deepEqual(await world.end(), { failed: true });
-  assert.deepEqual(world.writes.filter(([, n]) => n < 3), [], "closed or moved: nothing is written");
-  assert.ok(world.lines.some((line) => line.startsWith("#2: NOT restored, its head moved")), world.lines.join("\n"));
-  assert.equal(world.pr(4).auto, true);
-  assert.deepEqual(world.list.read().map((p) => p.number), [3]);
-  // The next run restores only what is left.
-  Object.assign(world.pr(3), { refuse: undefined });
-  world.writes.length = 0;
-  assert.deepEqual(await world.end(), { failed: false }, world.lines.join("\n"));
-  assert.deepEqual(world.writes.map(([, n]) => n), [3, 3]);
-  // Without a saved list the freeze still ends, and the command says that nothing was restored.
-  const unsaved = freezeWorld({ variable: "on", prs: [{ number: 1, auto: true }] });
-  assert.deepEqual(await unsaved.end(), { failed: true });
-  assert.deepEqual([unsaved.variable, unsaved.writes], ["off", [["variable", "off"]]]);
-});
-
-test("#2791 freeze command: it is not confirmed while a PR stays or an older run lasts; a repeat finishes it", async () => {
-  const stuck = freezeWorld({ prs: [{ number: 1, queued: true }], keepQueued: true });
-  assert.deepEqual((await stuck.start()).left, [1]);
-  const armed = freezeWorld({ prs: [{ number: 1, queued: true, auto: true, refuse: "disablePullRequestAutoMerge" }] });
-  assert.deepEqual((await armed.start()).left, [1]);
-  const slow = freezeWorld({ prs: [{ number: 1, queued: true }], runs: [{ id: 70, created: FROZEN_AT, until: RF.WAIT_MS / RF.POLL_MS + 5 }] });
-  await assert.rejects(slow.start(), /1 merge-gates run\(s\) from before the freeze still unfinished/);
-  assert.deepEqual([slow.variable, slow.pr(1).queued, slow.list.read().map((p) => p.number)], ["on", false, [1]]);
-  // The repeat keeps the change time and the saved list.
-  slow.writes.length = 0;
-  const again = await slow.start();
-  assert.deepEqual([again.left, again.since, again.saved.map((p) => p.number), slow.writes], [[], FROZEN_AT, [1], []]);
-});
-
-test("#2791 freeze command: a missing variable is created; an unreadable variable or queue confirms nothing", async () => {
-  const absent = freezeWorld({ variable: null });
-  assert.deepEqual((await absent.start()).left, []);
-  assert.deepEqual([absent.variable, absent.list.read()], ["on", []]);
-  const denied = freezeWorld({ variable: new Error("GET /actions/variables/RELEASE_FREEZE: HTTP 403 Forbidden") });
-  await assert.rejects(denied.start(), /403/);
-  assert.deepEqual(denied.writes, []);
-  const unreadable = freezeWorld({ events: { unreadable: true } });
-  await assert.rejects(unreadable.start(), /merge queue unreadable/);
-});
-
-test("#2791 freeze command: run by hand it saves the list in a file and exits by the result, without the lander", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "release-freeze-"));
-  try {
-    const world = freezeWorld({ prs: [{ number: 1, queued: true, auto: true }] });
-    const file = join(dir, "list.json");
-    const env = { GITHUB_REPOSITORY: "modelplan/modelplan", RELEASE_FREEZE_LIST: file };
-    const main = (...argv) => RF.main(argv, env, { gh: world.gh, out: world.io.out, clock: world.io.clock, wait: world.io.wait });
-    assert.equal(await main(), 1);
-    assert.equal(await main("activate"), 1);
-    assert.deepEqual(world.writes, []);
-    assert.equal(await main("start"), 0, world.lines.join("\n"));
-    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { prs: [{ number: 1, id: "PR_1", head: "head-1" }] });
-    assert.equal(await main("end"), 0, world.lines.join("\n"));
-    assert.equal(existsSync(file), false);
-    // A list that cannot be read leaves the freeze as it is.
-    world.variable = "on";
-    writeFileSync(file, "{}");
-    assert.equal(await main("end"), 1);
-    assert.equal(world.variable, "on");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-  const source = readFileSync(join(root, "scripts/merge-gates/release-freeze.mjs"), "utf8");
-  assert.doesNotMatch(source, /auto-merge\//, "deleting the lander must not delete or break the command");
-  // It waits for the runs of the only workflow that publishes the gate.
-  const workflows = join(root, ".github/workflows");
-  const publishers = readdirSync(workflows).filter((name) => /merge-gates\/evaluate\.mjs/.test(readFileSync(join(workflows, name), "utf8")));
-  assert.deepEqual(publishers, ["merge-gates.yml"]);
-  assert.ok(RF.GATE_RUNS.endsWith(`/${publishers[0]}/runs`));
+  assert.equal(probeIf(ev("submitted", "commented", R.TRUSTED.login, "OWNER")), false, "a comment changes nothing");
 });

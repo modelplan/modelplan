@@ -10,9 +10,6 @@ __pycache__/
 # Disposable local run output
 /.tmp/
 
-# The PRs that release-freeze.mjs took out of the merge queue, restored by its end (#2791)
-/.release-freeze.json*
-
 # PR body drafted for scripts/check-pr-body.mjs (preflight checks it when present)
 /.pr-body.md
 
