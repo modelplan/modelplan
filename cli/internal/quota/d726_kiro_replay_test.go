@@ -22,8 +22,8 @@ func TestD726_D721_KiroResourceTypeSurvivesLabelAndOrderChanges(t *testing.T) {
 		"bonuses":[{"displayName":"Welcome","used":1,"limit":2,"expiresAt":"2026-10-27"}]}`
 	const requests = `{"resourceType":"AGENTIC_REQUEST","displayName":"Monthly","used":2,"limit":10,"nextDateReset":"2026-11-03"}`
 	type reading struct {
-		ID, Label, Reset string
-		Remaining        float64
+		ID, Label, Reset, Expiry string
+		Remaining                float64
 	}
 	var asked []string // the methods each replay really sent to the fake Kiro
 	replay := func(at time.Time, sample string) map[string]reading {
@@ -46,12 +46,17 @@ func TestD726_D721_KiroResourceTypeSurvivesLabelAndOrderChanges(t *testing.T) {
 				if w.RemainingPercent == nil || w.ResetsAt == nil {
 					t.Fatalf("Kiro row lacks a fact: %+v", w)
 				}
-				got[w.LimitKey] = reading{w.ID, w.Label.EN, w.ResetsAt.Format(time.DateOnly), *w.RemainingPercent}
+				got[w.LimitKey] = reading{w.ID, w.Label.EN, w.ResetsAt.Format(time.DateOnly), "", *w.RemainingPercent}
 			}
 		}
 		for _, w := range out.account.Windows {
-			if (w.Limit == "Welcome" || w.Limit == "Overage") && w.ResetsAt != nil && w.UsedPercent != nil {
+			if w.Limit == "Overage" && w.ResetsAt != nil && w.UsedPercent != nil {
 				got[w.Limit] = reading{Reset: w.ResetsAt.Format(time.DateOnly), Remaining: 100 - *w.UsedPercent}
+			}
+			// #2866: the bonus date used to be read as a reset here. It is the grant's expiry, and it must survive the
+			// cache as one: no reset, and the date in ExpiresAt.
+			if w.Limit == "Welcome" && w.ResetsAt == nil && w.ExpiresAt != nil && w.UsedPercent != nil {
+				got[w.Limit] = reading{Expiry: w.ExpiresAt.Format(time.DateOnly), Remaining: 100 - *w.UsedPercent}
 			}
 		}
 		return got
@@ -72,7 +77,7 @@ func TestD726_D721_KiroResourceTypeSurvivesLabelAndOrderChanges(t *testing.T) {
 	credit, request := first["kiro_credits"], first["kiro_agentic_requests"]
 	if credit.ID == "" || request.ID == "" || credit.ID == request.ID || credit.Label == request.Label ||
 		credit.Remaining != 10 || request.Remaining != 80 || credit.Reset != "2026-11-02" || request.Reset != "2026-11-03" ||
-		first["Overage"].Remaining != 50 || first["Welcome"].Reset != "2026-10-27" {
+		first["Overage"].Remaining != 50 || first["Welcome"] != (reading{Expiry: "2026-10-27", Remaining: 50}) {
 		t.Fatalf("resource identity, quota or reset lost: %+v", first)
 	}
 }

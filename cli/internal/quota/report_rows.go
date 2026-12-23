@@ -41,8 +41,12 @@ func RouteForSource(source string) rows.Route {
 // windowPool is the pool one window meters. An account's Pool is the allowance its latest turn drew from; it
 // names the windows of that limit only. Every other window (the plan-wide weekly one above all) stays in the
 // main pool, so drawing from the credit reserve never files a used-up weekly window outside Weekly (b11-owner-12).
-func windowPool(accountPool, limit string) string {
-	if accountPool != "" && limit == accountPool {
+// A one-time grant is extra to the plan, so it never sits in the main pool, where it would read as the plan's limit.
+func windowPool(accountPool string, w Window) string {
+	if w.OneTime() {
+		return "other"
+	}
+	if accountPool != "" && w.Limit == accountPool {
 		return accountPool
 	}
 	return ""
@@ -130,7 +134,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 					source = rows.WindowSourceAPIKey
 				}
 			}
-			raw := rows.WindowInput{Source: source, Kind: window.Kind, Limit: window.Limit, ModelIDs: window.ModelIDs, ScopeName: window.ScopeName, OtherModel: window.OtherModel, Pool: windowPool(account.Pool, window.Limit), ResetMode: window.ResetMode, RemainingPercent: window.RemainingPercent, ResetsAt: window.ResetsAt, ObservedAt: reportTime(window.ObservedAt), Forecast: window.RunOutForecast()}
+			raw := rows.WindowInput{Source: source, Kind: window.Kind, Limit: window.Limit, ModelIDs: window.ModelIDs, ScopeName: window.ScopeName, OtherModel: window.OtherModel, Pool: windowPool(account.Pool, window), ResetMode: window.ResetMode, OneTime: window.OneTime(), ExpiresAt: window.ExpiresAt, RemainingPercent: window.RemainingPercent, ResetsAt: window.ResetsAt, ObservedAt: reportTime(window.ObservedAt), Forecast: window.RunOutForecast()}
 			if window.WindowMinutes > 0 && !window.DurationUnreported {
 				duration := int64(window.WindowMinutes) * 60
 				raw.DurationSeconds = &duration

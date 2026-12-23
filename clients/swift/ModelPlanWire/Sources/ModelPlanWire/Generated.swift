@@ -2273,6 +2273,7 @@ public struct RowsWindow: Codable, Sendable {
     public let `resetMode`: RowsResetMode
     public let `remainingPercent`: Double?
     public let `resetsAt`: WireTimestamp?
+    public let `expiresAt`: WireTimestamp?
     public let `observedAt`: WireTimestamp?
     public let `current`: Bool
     public let `validUntil`: WireTimestamp?
@@ -2292,6 +2293,7 @@ public struct RowsWindow: Codable, Sendable {
         case `resetMode`
         case `remainingPercent`
         case `resetsAt`
+        case `expiresAt`
         case `observedAt`
         case `current`
         case `validUntil`
@@ -2300,7 +2302,7 @@ public struct RowsWindow: Codable, Sendable {
         case `displayEnds`
         case `nextChangeAt`
     }
-    public init(`source`: RowsWindowSource? = nil, `modelScope`: RowsModelScope? = nil, `id`: String, `role`: RowsRole, `durationSeconds`: Int64? = nil, `label`: RowsText, `limitKey`: String, `poolKey`: String, `resetMode`: RowsResetMode, `remainingPercent`: Double? = nil, `resetsAt`: WireTimestamp? = nil, `observedAt`: WireTimestamp? = nil, `current`: Bool, `validUntil`: WireTimestamp? = nil, `full`: Bool? = nil, `displayUntil`: WireTimestamp? = nil, `displayEnds`: RowsDisplayEnd? = nil, `nextChangeAt`: WireTimestamp? = nil) throws {
+    public init(`source`: RowsWindowSource? = nil, `modelScope`: RowsModelScope? = nil, `id`: String, `role`: RowsRole, `durationSeconds`: Int64? = nil, `label`: RowsText, `limitKey`: String, `poolKey`: String, `resetMode`: RowsResetMode, `remainingPercent`: Double? = nil, `resetsAt`: WireTimestamp? = nil, `expiresAt`: WireTimestamp? = nil, `observedAt`: WireTimestamp? = nil, `current`: Bool, `validUntil`: WireTimestamp? = nil, `full`: Bool? = nil, `displayUntil`: WireTimestamp? = nil, `displayEnds`: RowsDisplayEnd? = nil, `nextChangeAt`: WireTimestamp? = nil) throws {
         self.`source` = `source`
         self.`modelScope` = `modelScope`
         self.`id` = `id`
@@ -2312,6 +2314,7 @@ public struct RowsWindow: Codable, Sendable {
         self.`resetMode` = `resetMode`
         self.`remainingPercent` = `remainingPercent`
         self.`resetsAt` = `resetsAt`
+        self.`expiresAt` = `expiresAt`
         self.`observedAt` = `observedAt`
         self.`current` = `current`
         self.`validUntil` = `validUntil`
@@ -2337,6 +2340,8 @@ public struct RowsWindow: Codable, Sendable {
         self.`remainingPercent` = try? c.decodeIfPresent(Double.self, forKey: .`remainingPercent`)
         do { self.`resetsAt` = try c.decodeIfPresent(WireTimestamp.self, forKey: .`resetsAt`) }
         catch { throw WireDecodeError.invalidBound }
+        if c.contains(.`expiresAt`), try c.decodeNil(forKey: .`expiresAt`) { throw WireDecodeError.invalidIdentity }
+        self.`expiresAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`expiresAt`)
         self.`observedAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`observedAt`)
         self.`current` = try c.decode(Bool.self, forKey: .`current`)
         self.`validUntil` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`validUntil`)
@@ -2364,6 +2369,7 @@ public struct RowsWindow: Codable, Sendable {
         try c.encode(`resetMode`, forKey: .`resetMode`)
         try c.encode(`remainingPercent`, forKey: .`remainingPercent`)
         try c.encode(`resetsAt`, forKey: .`resetsAt`)
+        try c.encodeIfPresent(`expiresAt`, forKey: .`expiresAt`)
         try c.encode(`observedAt`, forKey: .`observedAt`)
         try c.encode(`current`, forKey: .`current`)
         try c.encode(`validUntil`, forKey: .`validUntil`)

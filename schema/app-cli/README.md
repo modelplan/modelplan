@@ -369,6 +369,13 @@ observation time of a confirmed fresh increase across that window's reset.
 A repeated observation keeps the same cue. A widget can play the cue once,
 when that window was already displayed for the same account in this session.
 
+`windowExpiryV1` adds optional `expiresAt` on a window: the instant a one-time
+grant, such as Kiro's bonus credits, lapses with whatever is left of it. It is
+not a reset. Beside it `resetsAt` is null, `resetMode` is `unknown`, `poolKey`
+is `other`, and `displayUntil` is never later, with `displayEnds: "retention"`.
+A client words it as an expiry and draws no reset. Without the capability the
+field is removed, and the window reads as one with no known reset.
+
 `surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
 content of the two native forms, the Glance and the widget: rows in the shared
 order, numbers, marks, the conclusion, what VoiceOver says, all in both

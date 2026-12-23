@@ -7,7 +7,7 @@ import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
-import { planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { lapsesAt, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -134,7 +134,8 @@ function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefine
       bits += band(availableFrom, from, 'available') + band(from, observedEnd, 'empty-rail') + band(observedEnd, to, 'forecast');
       availableFrom = to;
     }
-    bits += band(availableFrom, end, 'available');
+    // A one-time grant is usable until it lapses; no recovery follows.
+    bits += band(availableFrom, Math.min(end, ...windows.map(lapsesAt)), 'available');
     const reset = recovery(markerWindow, now);
     // An earlier announced reset replaces the measured weekly one; the estimated cycles after it stay.
     const back = markerWindow.wire.role === 'weekly' ? Math.min(reset, earlyReset) : reset;
@@ -200,7 +201,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
     const compactCurrent = !compactMark || readingCurrent(row);
     const metered = compactCurrent && !row.failed && !row.consent && row.account?.kind === 'api' && row.display.payAsYouGo;
-    const changes = month ? [] : [now, end, ...windows.flatMap(window => [window.reset, window.runOut ?? NaN])
+    const changes = month ? [] : [now, end, ...windows.flatMap(window => [window.reset, window.runOut ?? NaN, lapsesAt(window)])
       .filter(at => at > now && at < end)].sort((a, b) => a - b);
     const bands = changes.slice(0, -1).map((start, at) => {
       const stop = changes[at + 1];
@@ -208,7 +209,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       const available = metered || usable && !windows.some(window => window.remaining !== null && unavailable(window, start, now));
       const apiBalance = row.account?.kind === 'api' ? row.account.credits?.balance : undefined;
       if (row.failed || row.consent || (!usable && !metered && typeof apiBalance !== 'number')) return '';
-      if (row.stale) return '';
+      if (row.stale || windows.some(window => start >= lapsesAt(window))) return '';
       if (!compactCurrent) return '';
       const overage = windows.some(window => window.full && window.remaining === 0 && !(start >= window.reset));
       const hardStop = windows.some(window => window.remaining === 0 && unavailable(window, start, now));

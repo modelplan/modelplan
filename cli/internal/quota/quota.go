@@ -48,7 +48,7 @@ func (w *Window) evalRequests(now time.Time) {
 	if w.Requests != nil {
 		w.observedRequests = w.Requests
 	}
-	if w.ResetsAt != nil && !now.Before(*w.ResetsAt) {
+	if w.ResetsAt != nil && !now.Before(*w.ResetsAt) || w.expired(now) {
 		w.Requests = nil
 	} else if w.Requests == nil {
 		w.Requests = w.observedRequests
@@ -82,10 +82,13 @@ type Window struct {
 	// DurationUnreported keeps WindowMinutes as a sort key when cycle length is unknown.
 	DurationUnreported bool       `json:"durationUnreported,omitempty"`
 	ResetsAt           *time.Time `json:"resetsAt"`
-	ResetMode          string     `json:"resetMode,omitempty"` // fixed | rolling | unknown; harness windows are fixed
-	ObservedAt         time.Time  `json:"observedAt"`
-	UsedUSD            *float64   `json:"usedUsd,omitempty"`
-	LimitUSD           *float64   `json:"limitUsd,omitempty"`
+	ResetMode          string     `json:"resetMode,omitempty"` // fixed | rolling | none | unknown; harness windows are fixed
+	// ExpiresAt is when a one-time grant (ResetMode "none") lapses with whatever is left of it. It is never
+	// a reset: ResetsAt stays nil, and no pace, run-out or refill is derived from it.
+	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
+	ObservedAt time.Time  `json:"observedAt"`
+	UsedUSD    *float64   `json:"usedUsd,omitempty"`
+	LimitUSD   *float64   `json:"limitUsd,omitempty"`
 
 	Requests *RequestUsage `json:"requests,omitempty"`
 	// OverageAllowed: the provider states whether use may continue past this limit (Copilot overage). Nil when
@@ -95,8 +98,9 @@ type Window struct {
 
 	RemainingPercent *float64 `json:"remainingPercent"`
 	ResetsInMinutes  *int     `json:"resetsInMinutes"`
-	ElapsedPercent   *float64 `json:"elapsedPercent"`   // share of the window already elapsed
-	ProjectedPercent *float64 `json:"projectedPercent"` // share used at reset at the cycle-average pace
+	ExpiresInMinutes *int     `json:"expiresInMinutes,omitempty"` // a one-time grant's time left, never a reset
+	ElapsedPercent   *float64 `json:"elapsedPercent"`             // share of the window already elapsed
+	ProjectedPercent *float64 `json:"projectedPercent"`           // share used at reset at the cycle-average pace
 	AgeMinutes       *int     `json:"ageMinutes"`
 	// Stale: this window's reading is older than ObservationFreshness; do not report it as current.
 	Stale bool `json:"stale,omitempty"`
@@ -106,7 +110,7 @@ type Window struct {
 	// RunsOutInMinutes: when the window is used up at that rate, only when that comes before its reset
 	// (or at any time when the reset is unknown).
 	RunsOutInMinutes *int   `json:"runsOutInMinutes"`
-	UnknownReason    string `json:"unknownReason,omitempty"` // reset_passed: awaiting a reading of the new cycle
+	UnknownReason    string `json:"unknownReason,omitempty"` // reset_passed: awaiting a reading of the new cycle; expired: a one-time grant lapsed
 	Pace             string `json:"pace"`                    // exhausted | full | tight | on_track | surplus | reset_passed | unknown
 
 	observedUsedPercent *float64 // retained only in memory for clock-independent snapshot revisions
@@ -121,6 +125,14 @@ type Window struct {
 	// the inferred cycle never depends on the order rollouts are merged in.
 	cycleAfter time.Time
 }
+
+// resetModeNone marks a one-time grant, such as Kiro's bonus credits: it is spent once and never refills.
+const resetModeNone = "none"
+
+// OneTime: the window is a grant that never refills. It adds to the plan and never limits it.
+func (w Window) OneTime() bool { return w.ResetMode == resetModeNone }
+
+func (w Window) expired(now time.Time) bool { return w.ExpiresAt != nil && !w.ExpiresAt.After(now) }
 
 // inCycle: at is not before the window's inferred cycle (no reset time): after the last reading
 // before a drop when one was seen, else not before the cycle start.
@@ -341,13 +353,16 @@ type SharedPoolBinding struct {
 }
 
 // InPool: the window meters the account's pool. An account without a window of its pool keeps
-// every window.
+// every window but its one-time grants, which are extra to the allowance.
 func (a *Account) InPool(w *Window) bool {
+	if w.OneTime() {
+		return false
+	}
 	if w.Limit == a.Pool {
 		return true
 	}
 	for i := range a.Windows {
-		if a.Windows[i].Limit == a.Pool {
+		if a.Windows[i].Limit == a.Pool && !a.Windows[i].OneTime() {
 			return false
 		}
 	}
@@ -482,7 +497,7 @@ func quotaWindowObservedAt(w Window, fallback time.Time) time.Time {
 func withinQuotaWindow(w Window, fallback, now time.Time) bool {
 	at := quotaWindowObservedAt(w, fallback)
 	return (at.IsZero() || now.Before(at.Add(QuotaWindowKeep))) &&
-		(w.ResetsAt == nil || w.ResetsAt.After(now))
+		(w.ResetsAt == nil || w.ResetsAt.After(now)) && !w.expired(now)
 }
 
 func visibleQuotaWindows(windows []Window, observedAt, now time.Time) []Window {
@@ -501,7 +516,7 @@ func expiredQuotaWindows(windows []Window, observedAt, now time.Time, pool strin
 		if w.ModelIDs != nil {
 			continue
 		}
-		if key := windowPool(pool, w.Limit); key != "" && key != "main" {
+		if key := windowPool(pool, w); key != "" && key != "main" {
 			continue
 		}
 		at := quotaWindowObservedAt(w, observedAt)
@@ -642,6 +657,9 @@ func Boundaries(a *Account) []time.Time {
 		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() && viaKeepsQuota(a.Via) {
 			out = append(out, w.ObservedAt.Add(QuotaWindowKeep))
 		}
+		if w.ExpiresAt != nil {
+			out = append(out, *w.ExpiresAt)
+		}
 		if w.UsedPercent == nil {
 			if hasQuotaFact(*w) && w.ResetsAt != nil {
 				out = append(out, *w.ResetsAt)
@@ -679,20 +697,26 @@ func round1(v float64) *float64 { x := math.Round(v*10) / 10; return &x }
 // ObservedUsage returns the original reading, including after evaluation hides an expired
 // cycle. It is for identifying observation changes, never for displaying current allowance.
 func (w *Window) ObservedUsage() (*float64, *float64) {
-	if w.UnknownReason == "reset_passed" {
+	if w.withdrawn() {
 		return w.observedUsedPercent, w.observedUsedUSD
 	}
 	return w.UsedPercent, w.UsedUSD
+}
+
+// withdrawn: evaluation hid the reading because its cycle or its grant ended.
+func (w *Window) withdrawn() bool {
+	return w.UnknownReason == "reset_passed" || w.UnknownReason == "expired"
 }
 
 // unsure: a session reading that is stale, disputed or another account's never gives a surplus hint.
 func (w *Window) unsure() bool { return w.fromSession && (w.Stale || w.disputed) }
 
 func evalWindow(w *Window, now time.Time) {
-	if w.UnknownReason == "reset_passed" {
+	if w.withdrawn() {
 		w.UsedPercent, w.UsedUSD = w.observedUsedPercent, w.observedUsedUSD
 	}
 	w.UnknownReason = ""
+	w.ExpiresInMinutes = nil
 	w.RemainingPercent, w.ResetsInMinutes, w.ElapsedPercent, w.ProjectedPercent, w.AgeMinutes = nil, nil, nil, nil, nil
 	w.RecentPercentPerHour, w.RunsOutInMinutes, w.recentRateExact = nil, nil, 0
 	if !w.ObservedAt.IsZero() {
@@ -712,6 +736,12 @@ func evalWindow(w *Window, now time.Time) {
 		w.Pace, w.UnknownReason = "reset_passed", "reset_passed"
 		return
 	}
+	if w.expired(now) {
+		w.observedUsedPercent, w.observedUsedUSD = w.UsedPercent, w.UsedUSD
+		w.UsedPercent, w.UsedUSD = nil, nil
+		w.UnknownReason = "expired"
+		return
+	}
 	if w.UsedPercent == nil {
 		return
 	}
@@ -722,12 +752,19 @@ func evalWindow(w *Window, now time.Time) {
 		m := int(math.Ceil(in.Minutes()))
 		w.ResetsInMinutes = &m
 	}
+	if w.ExpiresAt != nil {
+		m := int(math.Ceil(w.ExpiresAt.Sub(now).Minutes()))
+		w.ExpiresInMinutes = &m
+	}
 	if used >= 100 {
 		w.Pace = "exhausted"
 		if w.OverageAllowed != nil && *w.OverageAllowed {
 			w.Pace = "full" // Pulse b22fcc3: a limit that may run over is full at 100%, not spent
 		}
 		return
+	}
+	if w.OneTime() {
+		return // No cycle to pace against: a grant is only used up or not.
 	}
 	if w.ResetsAt == nil || w.WindowMinutes == 0 || w.DurationUnreported || w.ResetMode == "rolling" {
 		if w.ResetsAt == nil {

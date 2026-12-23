@@ -214,6 +214,16 @@ const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
 
 const CapabilityWidgetRefillV1 = "widgetRefillV1"
 
+// CapabilityWindowExpiryV1 opts in to rows.Window.ExpiresAt, the end of a one-time grant that never resets.
+const CapabilityWindowExpiryV1 = "windowExpiryV1"
+
+type windowExpiryContextKey struct{}
+
+func WindowExpiryEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(windowExpiryContextKey{}).(bool)
+	return enabled
+}
+
 type quotaDisplayContextKey struct{}
 
 func QuotaDisplayEnabled(ctx context.Context) bool {
