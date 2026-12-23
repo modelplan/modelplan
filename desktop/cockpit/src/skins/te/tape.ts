@@ -233,7 +233,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const missingRules = row.row.id === zcodeRowID && row.account && !row.consent && !rules.length;
     // A lane with data carries no text: missing rules are said by its accessible name and tooltip.
     const spoken = escapeHTML(missingRules ? label + ' · ' + teTapeLegend[locale].peakMissing : label);
-    const notices = !row.account || row.consent || !compactCurrent || row.account.kind === 'api' ? [] :
+    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
+    const notices = !row.account || row.consent || (!compactCurrent && !retained) || row.account.kind === 'api' ? [] :
       announcements.filter(event => event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
         (!compactMark || event.kind !== 'reset_credit') &&
         (!event.planIds?.length || event.planIds.includes(row.account!.plan.id))).flatMap(event => {
@@ -242,7 +243,6 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       });
     const monthlyWindow = month && row.display.readingUsable ?
       (selected ? windows.find(window => window.remaining !== null) : monthMarkerWindow(windows, now)) : undefined;
-    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     const retainedResets = retained ? [...new Set(laneWindows.map(window => window.reset))]
       .filter(at => at > now && at < end).map(at =>
         item('retained-reset', label + ' · ' + review('tapeRecovery') + ' ' + eventStamp(at), at)).join('') : '';

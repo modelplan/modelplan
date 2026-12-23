@@ -30,6 +30,10 @@ function reading(observed,change=()=>{}){
  return data;
 }
 
+// A direct reset announced for 24 hours from now.
+const announced=row=>({id:'announced',rowId:row.id,kind:'direct_reset',status:'announced',planIds:null,
+ schedule:{precision:'deadline',from:at(24*60),through:at(24*60)},expiresAt:at(48*60),source:{links:[]}});
+
 // The strip as glanceConclusion draws it: the 7-day range with the compact lane mark. One entry per lane.
 function lanes(data,selected=false){
  const rows=quotaRows(withQuotaDisplay(data),now);
@@ -51,18 +55,24 @@ test('TS-15 a stale reading keeps its Glance lane and reset markers, none of the
  assert.deepEqual(quotaEvents({model:{data},glance:true},quotaRows(withQuotaDisplay(data),now),now).ordered,[]);
 });
 
+test('All view: the lane of a stale reading keeps its announced reset',()=>{
+ const data=reading(-25,(value,row)=>{value.details.resetEvents=[announced(row)];});
+ const [lane,...rest]=lanes(data);
+ assert.equal(rest.length,0);
+ assert.deepEqual(lane.kinds,['retained','retained-reset','retained-reset','glance-announced']);
+});
+
 test('each window lane of a selected stale subscription keeps its own reset marker',()=>{
  const drawn=lanes(reading(-25),true);
  assert.deepEqual(drawn.map(lane=>lane.kinds),[['retained','retained-reset'],['retained','retained-reset']]);
  assert.deepEqual(drawn.map(lane=>lane.pins),[[left(sessionReset)],[left(weeklyReset)]]);
 });
 
-test('a kept window beside a current one is retained; the announced reset on its lane stays',()=>{
+test('selected-subscription lanes: a kept window beside a current one is retained; the announced reset on its lane stays',()=>{
  const data=reading(-1,(value,row,account)=>{
   account.windows[0].current=false;
   account.windows[0].remainingPercent=95;
-  value.details.resetEvents=[{id:'announced',rowId:row.id,kind:'direct_reset',status:'announced',planIds:null,
-   schedule:{precision:'deadline',from:at(24*60),through:at(24*60)},expiresAt:at(48*60),source:{links:[]}}];
+  value.details.resetEvents=[announced(row)];
  });
  const [kept,current]=lanes(data,true);
  assert.deepEqual(kept.kinds,['retained','retained-reset','glance-announced']);
