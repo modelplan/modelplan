@@ -184,6 +184,11 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action.startsWith('consent-review:')) {
     const id = action.slice('consent-review:'.length);
+    // A tool that waits only for history consent has no quota disclosure: its Subscriptions row is where consent is given.
+    if (c.detected.some(tool => tool.id === id && tool.detected && tool.historyConsentPending) && !c.rows.some(row => row.row.id === id)) {
+      c.actions.action('openSettingsRow', id);
+      return;
+    }
     if (!pendingTools(c).some(tool => tool.id === id)) return;
     if (c.managedSubscriptions) { c.actions.action('openSettingsRow', id); return; }
     c.scope = 'consent:' + id;

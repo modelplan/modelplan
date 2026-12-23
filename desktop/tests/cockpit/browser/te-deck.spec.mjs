@@ -1518,7 +1518,7 @@ test('TE empty quota offers the real Subscriptions action', async ({ page }) => 
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('.te-top')).not.toContainText('No readings');
   await expect(page.getByRole('heading', { name: 'No subscriptions yet' })).toBeVisible();
-  const add = page.getByRole('button', { name: 'Connect… ⏎', exact: true });
+  const add = page.getByRole('button', { name: 'Subscriptions ⏎', exact: true });
   await expect(add).toBeVisible({ timeout: 1500 });
   await add.click();
   expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('openSettingsSubscriptions');

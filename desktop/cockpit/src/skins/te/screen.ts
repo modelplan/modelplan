@@ -73,7 +73,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageView = c.screenPage !== 0 && open ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
-  const emptyQuota = !c.rows.length && !readersOffMessage(c) && !c.engineBusy && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
+  const emptyQuota = !c.rows.length && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   const heading = emptyQuota ? tePageNames[c.appearance.locale][0] : firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
     focusedTool ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + focusedTool.name :
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;

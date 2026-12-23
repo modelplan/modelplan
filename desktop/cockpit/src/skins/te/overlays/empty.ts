@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { teFirstRunWords } from '../../../strings/te/first-run.js';
-import { foundTools } from '../../../first-run-guide.js';
+import { DOCTOR_COMMAND, foundTools } from '../../../first-run-guide.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teEdgeWords } from '../../../strings/te/quota.js';
@@ -32,25 +32,37 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
       ${action === 'subscriptions' ? '' : `<button type="button" class="te-outline" data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`}`;
 }
 
+/** #2030: the approved block for a Mac with no supported tool. The quota pages and the first-run page draw the same one. */
+export function noToolHTML(locale: keyof typeof teFirstRunWords, keyAttributes: string) {
+  const words = teFirstRunWords[locale];
+  return `<section class="te-empty-state" data-role="te-no-tool" aria-labelledby="te-empty-title">
+    <div class="te-empty-intro"><h2 id="te-empty-title" data-role="te-empty">${teEdgeWords[locale].noSubscriptions}</h2>
+      <p class="te-muted">${words.emptyNone}</p></div>
+    <p><span class="te-muted">${words.emptyLocal}</span> ${words.emptyLocalTools}</p>
+    <p><span class="te-muted">${words.emptyKey}</span> ${words.emptyKeyTools}</p>
+    <div class="te-empty-actions te-empty-start"><button type="button" data-primary ${keyAttributes}>${words.emptyStart} ⏎</button></div>
+    <hr><p class="te-muted">${words.emptyDoctorNone}</p>
+    <code>${DOCTOR_COMMAND}</code></section>`;
+}
+
 /** The shared quota empty state for Glance and the Deck. */
 export function emptyState(c: TE) {
   const locale = c.appearance.locale, words = teFirstRunWords[locale];
   const found = foundTools(c.detected ?? []);
-  const shown = found.slice(0, 2);
-  const connect = shown.map((tool, index) => `<button type="button" ${index === 0 ? 'data-primary' : 'class="te-outline"'} data-act="consent-review:${html(tool.id)}">${
+  // #2030: "no supported tool" needs a finished detection that found nothing. The host leaves a tool that already reads out
+  // of its list, so only an idle list proves there is none.
+  if (!found.length && c.detectedIdle && c.detected.length) return noToolHTML(locale, 'data-act="subscriptions"');
+  const intro = (lead: string) => `<div class="te-empty-intro"><h2 id="te-empty-title" data-role="te-empty">${teEdgeWords[locale].noSubscriptions}</h2>
+      <p class="te-muted">${html(lead)}</p></div>`;
+  if (!found.length) return `<section class="te-empty-state" aria-labelledby="te-empty-title">${intro(teEdgeWords[locale].empty)}
+    <div class="te-empty-actions te-empty-start"><button type="button" data-primary data-act="subscriptions">${teCommonWords[locale].subscriptions} ⏎</button></div></section>`;
+  const connect = found.slice(0, 2).map((tool, index) => `<button type="button" ${index === 0 ? 'data-primary' : 'class="te-outline"'} data-act="consent-review:${html(tool.id)}">${
     html(words.emptyConnect.replace('{name}', () => tool.name))}${index === 0 ? ' ⏎' : ''}</button>`).join('');
-  const lead = found.length ? words.emptyFound.replace('{names}', () => found.map(tool => tool.name).join(words.toolSeparator)) : words.emptyNone;
-  const routes = found.length ?
-    `<div class="te-empty-actions">${connect}</div>
-      <p class="te-muted">${words.emptyOther}</p>
-      <div class="te-empty-actions"><button type="button" class="te-outline" data-act="subscriptions">${words.emptyManage}</button></div>` :
-    `<p><span class="te-muted">${words.emptyLocal}</span> ${words.emptyLocalTools}</p>
-      <p><span class="te-muted">${words.emptyKey}</span> ${words.emptyKeyTools}</p>
-      <div class="te-empty-actions te-empty-start"><button type="button" data-primary data-act="subscriptions">${words.emptyStart} ⏎</button></div>`;
   return `<section class="te-empty-state" aria-labelledby="te-empty-title">
-    <div class="te-empty-intro"><h2 id="te-empty-title" data-role="te-empty">${teEdgeWords[locale].noSubscriptions}</h2>
-      <p class="te-muted">${html(lead)}</p></div>
-    ${routes}
-    <hr><p class="te-muted">${found.length ? words.emptyDoctor : words.emptyDoctorNone}</p>
-    <code>modelplan doctor</code></section>`;
+    ${intro(words.emptyFound.replace('{names}', () => found.map(tool => tool.name).join(words.toolSeparator)))}
+    <div class="te-empty-actions">${connect}</div>
+    <p class="te-muted">${words.emptyOther}</p>
+    <div class="te-empty-actions"><button type="button" class="te-outline" data-act="subscriptions">${words.emptyManage}</button></div>
+    <hr><p class="te-muted">${words.emptyDoctor}</p>
+    <code>${DOCTOR_COMMAND}</code></section>`;
 }

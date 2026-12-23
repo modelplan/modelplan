@@ -122,6 +122,8 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
       return;
     }
     if (firstRun && button.dataset.firstAction) {
+      // The second press of a double-click lands on the consent view that just opened; it must not allow anything.
+      if (event.detail > 1) return;
       firstRun.activate(button);
       render(current);
       return;
@@ -135,6 +137,16 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   document.addEventListener('keydown', event => {
     if (event.isTrusted && (event.key === 'Escape' || (event.metaKey && event.key.toLowerCase() === 'w'))) {
       event.preventDefault(); close();
+    }
+    // The first-run keys print ⏎. A held Enter does not repeat, so it cannot open a consent and allow it in one press.
+    if (firstRun && current && event.isTrusted && event.key === 'Enter') {
+      if (event.repeat) { event.preventDefault(); return; }
+      if (event.target instanceof HTMLButtonElement) return;
+      const primary = root.querySelector<HTMLButtonElement>('[data-primary][data-first-action]');
+      if (!primary) return;
+      event.preventDefault();
+      firstRun.activate(primary);
+      render(current);
     }
   });
   return Object.freeze({

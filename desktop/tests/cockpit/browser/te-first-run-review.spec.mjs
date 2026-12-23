@@ -4,11 +4,11 @@ import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixtu
 
 const tools = [
   { id: 'codex', name: 'Codex', plan: 'Pro', status: 'reading', attached: true, routes: ['local'],
-    location: '~/.codex/auth.json', last: '', actions: [], readout: 'Weekly 62% · resets Fri 09:00' },
+    location: '~/.codex/auth.json', last: '', actions: [] },
   { id: 'claude', name: 'Claude Code', plan: '', status: 'waiting', attached: false, routes: ['local'],
     location: 'Keychain · macOS asks once', last: '', actions: ['allow'] },
   { id: 'zai', name: 'ZCode', plan: '', status: 'reading', attached: true, routes: ['local'],
-    location: '~/.zcode/config.json', last: '', actions: [], readout: '5h 80% · resets 14:00' },
+    location: '~/.zcode/config.json', last: '', actions: [] },
   { id: 'antigravity', name: 'Antigravity', plan: '', status: 'failed', reason: 'file_unreadable',
     attached: false, routes: ['local'], location: '~/Library/Application Support/Antigravity', last: '', actions: ['permissions'] },
   ...[['kimi', 'Kimi'], ['gemini', 'Gemini CLI']].map(([id, name]) => ({
@@ -16,13 +16,15 @@ const tools = [
   })),
 ];
 
-async function firstRun(page, firstRunStep, locale = 'zh-CN') {
+async function firstRun(page, locale = 'zh-CN', consent = 'claude') {
   await page.setViewportSize({ width: 512, height: 352 });
   await page.goto('/?skin=te&panel=first-run&pageId=' + pageId);
+  const list = tools.map(tool => tool.id === 'codex' ? { ...tool, status: 'waiting', attached: false, actions: ['allow'] } : tool);
   const state = { version: 1, locale, theme: 'night', reduceMotion: true, appearance: 'system', motion: 'system',
     contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true,
-    appVersion: '1.2.3', systemWindowControls: true, firstRunStep, firstRunHistory: true, subscriptionTools: tools };
+    appVersion: '1.2.3', systemWindowControls: true, subscriptionTools: list };
   expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), state)).toBe(true);
+  if (consent) await page.locator(`[data-first-row=${consent}] button.te-first-open`).click();
 }
 
 async function quota(page, form, detected = true, locale = 'zh-CN') {
@@ -39,8 +41,12 @@ async function quota(page, form, detected = true, locale = 'zh-CN') {
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('seen', { ids: [] })).toBe(true);
+  if (detected === 'history') {
+    expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }] })).toBe(true);
+    return;
+  }
   expect(await receive('detected', { tools: detected ? tools.slice(0, 2).map(({ id, name }) =>
-    ({ id, name, detected: true, quotaSources: ['runtime'] })) : [] })).toBe(true);
+    ({ id, name, detected: true, quotaSources: ['runtime'] })) : [{ id: 'codex', name: 'Codex', detected: false }], idle: !detected })).toBe(true);
 }
 
 test('P2-44 B empty 1 places a 48 pt first row and 18 pt action under the title in both forms', async ({ page }) => {
@@ -111,23 +117,23 @@ test('P2-44 B empty 6 renders the frozen E2 routes and primary action', async ({
 });
 
 test('P2-44 B first run 1 localizes the Claude Code source', async ({ page }) => {
-  await firstRun(page, 2);
-  await expect(page.locator('[data-first-row=claude] small')).toHaveText('钥匙串 · 允许后 macOS 会询问');
+  await firstRun(page, 'zh-CN', '');
+  await expect(page.locator('[data-first-row=claude] small').last()).toHaveText('钥匙串 · 允许后 macOS 会询问');
 });
 
 test('P2-44 B first run 2 names the credential before consent', async ({ page }) => {
-  await firstRun(page, 2);
+  await firstRun(page);
   await expect(page.locator('.te-first-detail p').nth(0)).toHaveText('要读额度令牌（钥匙串条目 Claude Code-credentials）');
-  await firstRun(page, 2, 'en');
+  await firstRun(page, 'en');
   await expect(page.locator('.te-first-detail p').nth(0)).toContainText('Quota token (Keychain item Claude Code-credentials)');
 });
 
 test('P2-44 B first run 3 gives Keychain instructions and a file location', async ({ page }) => {
-  await firstRun(page, 2);
+  await firstRun(page);
   await expect(page.locator('.te-first-detail p').nth(1)).toHaveText('钥匙串在 macOS 提示中选“始终允许”');
-  await page.getByRole('button', { name: /Codex.*auth.json/ }).click();
+  await firstRun(page, 'zh-CN', 'codex');
   await expect(page.locator('.te-first-detail p').nth(1)).toHaveText('位置~/.codex/auth.json');
-  await firstRun(page, 2, 'en');
+  await firstRun(page, 'en');
   const source = page.locator('.te-first-detail p').nth(1);
   await expect(source).toHaveText('KeychainChoose “Always Allow” when macOS asks');
   expect(await source.evaluate(row => {
@@ -140,50 +146,37 @@ test('P2-44 B first run 3 gives Keychain instructions and a file location', asyn
 });
 
 test('P2-44 B first run 4 discloses imported history in the Keeps row', async ({ page }) => {
-  await firstRun(page, 2);
+  await firstRun(page);
   await expect(page.locator('.te-first-detail p').nth(2))
     .toHaveText('保存窗口、余量、重置时间，过往用量的次数、模型和时间，去掉身份信息');
 });
 
 test('P2-44 B first run 5 uses the selected provider in the no-upload statement', async ({ page }) => {
-  await firstRun(page, 2);
+  await firstRun(page);
   await expect(page.locator('.te-first-detail p').nth(3)).toHaveText('不做不上传，不改 Claude Code 的设置');
-  await page.getByRole('button', { name: /Codex.*auth.json/ }).click();
+  await firstRun(page, 'zh-CN', 'codex');
   await expect(page.locator('.te-first-detail p').nth(3)).toHaveText('不做不上传，不改 Codex 的设置');
 });
 
 test('P2-44 B first run 6 fits the English settings action in the button', async ({ page }) => {
-  await firstRun(page, 2, 'en');
+  await firstRun(page, 'en', '');
   const button = page.getByRole('button', { name: 'Open Settings', exact: true });
   await expect(button).toBeVisible();
   expect(await button.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
 
-test('P2-44 B first run 7 centers headings at y14 on the same line as the hint', async ({ page }) => {
-  for (const step of [2, 3]) {
-    await firstRun(page, step);
-    const [title, hint] = await Promise.all([page.locator('.te-sub-heading h2').boundingBox(), page.locator('.te-sub-heading small').boundingBox()]);
-    expect(title.y + title.height / 2).toBeCloseTo(14, 0);
-    expect(hint.y + hint.height / 2).toBeCloseTo(14, 0);
+test('P2-44 a history-pending tool on an empty list opens its Subscriptions row', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  for (const form of ['deck', 'glance']) {
+    await quota(page, form, 'history', 'en');
+    const sent = () => page.evaluate(() => window.sent.filter(item => item.action === 'openSettingsRow').map(item => item.key));
+    await page.getByRole('button', { name: 'Connect Antigravity ⏎' }).click();
+    expect(await sent()).toEqual(['antigravity']);
+    await page.evaluate(() => { window.sent = []; document.activeElement?.blur(); });
+    await page.keyboard.press('Enter');
+    expect(await sent()).toEqual(['antigravity']);
   }
-});
-
-test('P2-44 B first run 8 renders Chinese quota readouts in step 3', async ({ page }) => {
-  await firstRun(page, 3);
-  await expect(page.locator('[data-first-row=codex]')).toContainText('周余 62% · 周五 09:00 重置');
-  await expect(page.locator('[data-first-row=zai]')).toContainText('5时余 80% · 14:00 重置');
-});
-
-test('P2-44 B first run 9 omits Chinese sentence-final full stops in steps 1 and 3', async ({ page }) => {
-  await firstRun(page, 1);
-  for (const line of await page.locator('.te-first-lead').allTextContents()) expect(line).not.toMatch(/。$/);
-  await firstRun(page, 3);
-  await expect(page.locator('.te-first-note').last()).not.toHaveText(/。$/);
-});
-
-test('P2-44 B first run 10 uses English commas in both tool lists', async ({ page }) => {
-  await firstRun(page, 2, 'en');
-  await expect(page.locator('.te-first-missing')).toContainText('Kimi, Gemini CLI');
-  await firstRun(page, 3, 'en');
-  await expect(page.locator('.te-first-note').first()).toContainText('Claude Code, Antigravity');
 });
