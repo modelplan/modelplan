@@ -123,7 +123,7 @@ test('P2-44 B first run 1 localizes the Claude Code source', async ({ page }) =>
 
 test('P2-44 B first run 2 names the credential before consent', async ({ page }) => {
   await firstRun(page);
-  await expect(page.locator('.te-first-detail p').nth(0)).toHaveText('要读额度令牌（钥匙串条目 Claude Code-credentials）');
+  await expect(page.locator('.te-first-detail p').nth(0)).toHaveText('要读额度读取凭据（钥匙串条目 Claude Code-credentials）');
   await firstRun(page, 'en');
   await expect(page.locator('.te-first-detail p').nth(0)).toContainText('Quota token (Keychain item Claude Code-credentials)');
 });

@@ -31,7 +31,7 @@ export const teFirstRunWords = {
     detailReads: '要读', detailWhere: '位置', detailKeeps: '保存', detailNever: '不做',
     keychainSource: '钥匙串 · 允许后 macOS 会询问',
     keychain: '钥匙串', keychainNote: '在 macOS 提示中选“始终允许”',
-    quotaToken: '额度令牌（钥匙串条目 Claude Code-credentials）',
+    quotaToken: '额度读取凭据（钥匙串条目 Claude Code-credentials）',
     detailStorage: '窗口、余量、重置时间，过往用量的次数、模型和时间，去掉身份信息',
     detailLimits: '不上传，不改 {name} 的设置',
     toolSeparator: '、',
