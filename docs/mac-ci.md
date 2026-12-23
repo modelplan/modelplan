@@ -570,7 +570,7 @@ python3 -B desktop/native/tools/perf/reader_perf.py --dir results \
 ```
 
 The package report has a row for every budget, including missing values. Missing current values and missing values in a supplied baseline fail
-even with `--report-only`. The hosted job reports these package rows as missing and enforces its
+even with `--report-only`. A supplied baseline file that does not contain a JSON object, `null` included, is rejected. The hosted job reports these package rows as missing and enforces its
 fixture and engine rows. Package measurements remain open until collected and compared.
 
 ## Nightly GUI run (D169, D193)
