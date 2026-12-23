@@ -62,7 +62,7 @@ export async function main(env, io = {}) {
   const runId = env.RUN_ID;
   if (!/^\d+$/.test(runId ?? "")) throw new Error("merge-gates-wake: invalid run id");
   const wr = io.event ?? (() => {
-    try { return JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).workflow_run; }
+    try { return JSON.parse(readFileSync(env.SOURCE_RUN, "utf8")); }
     catch { return null; }
   })();
   if (!wr || String(wr.id) !== runId || !admitSource(wr, env.GITHUB_REPOSITORY)) return [];

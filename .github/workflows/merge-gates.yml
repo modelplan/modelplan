@@ -26,8 +26,8 @@ on:
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
-    # Re-evaluate when a PR's or a group's checks finish, and when the probe signals a PR event,
-    # a review or a new merge-queue group. Names must match each workflow's `name:`.
+    # Re-evaluate when a PR's or a group's checks finish, and when the probe signals a PR event
+    # or a review. Names must match each workflow's `name:`.
     workflows:
       - merge-gates probe
       - ci
@@ -274,3 +274,18 @@ jobs:
         with:
           path: .merge-gates-pr-evaluations.json
           key: ${{ steps.evaluation_times.outputs.cache-primary-key }}
+  # #2425: a run that a spent budget or an interrupted sweep stopped starts its own wake, and so does a recovery that hands on
+  # the PR batch. Every other run starts none: a workflow_run trigger there created one more run for each run here.
+  # The write permission stays out of the job above, which holds the App secrets and evaluates.
+  recover:
+    needs: gates
+    if: >-
+      ${{ !cancelled() && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'
+      && (needs.gates.result == 'failure' || needs.gates.result == 'success' && inputs.queue_recovery != '' && inputs.recover_pr) }}
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    uses: ./.github/workflows/merge-gates-wake.yml
+    with:
+      run_id: ${{ github.run_id }}

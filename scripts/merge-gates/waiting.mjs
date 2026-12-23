@@ -14,7 +14,7 @@ export const SERVE_TRIES = 3, NOTHING_TO_DO = SERVE_TRIES + 1;
 // GitHub's lists and GraphQL answers may miss what happened less than this ago (measured: a few seconds). The notice names every
 // wake served in this time: about 50 at 520 wakes an hour.
 export const LAG_MS = 5 * 60_000;
-const LIST_LIMIT = 1000; // GitHub returns no more runs than this for a filtered list, so each hour is a list of its own.
+const LIST_LIMIT = 1000; // GitHub returns no more runs than this for a filtered list.
 
 export const PROGRESS_TITLE = "merge-gates drain";
 const PROGRESS = /^served through (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z), tries:((?: \d+\.\d+=[1-3])*)$/;
@@ -59,9 +59,10 @@ async function readProgress(gh, runs) {
 export async function waitingRuns(gh, log, now = Date.now()) {
   const iso = (ago) => new Date(now - ago).toISOString();
   const list = (status, created, max) => gh.pages(`/actions/workflows/merge-gates.yml/runs?branch=main&status=${status}${created}`, "workflow_runs", max);
-  const hours = [`&created=>=${iso(WAITING_MS / 2)}`, `&created=${iso(WAITING_MS)}..${iso(WAITING_MS / 2)}`];
+  // Only the replaced runs are many enough to need a list per hour; each list costs at least one request in every drain.
+  const both = [`&created=>=${iso(WAITING_MS)}`], hours = [`&created=>=${iso(WAITING_MS / 2)}`, `&created=${iso(WAITING_MS)}..${iso(WAITING_MS / 2)}`];
   const [succeeded, ...lists] = await Promise.all([list("success", "", 100),
-    ...["cancelled", "failure", "timed_out"].flatMap((status) => hours.map((created) => list(status, created, LIST_LIMIT)))]);
+    ...[["cancelled", hours], ["failure", both], ["timed_out", both]].flatMap(([status, times]) => times.map((created) => list(status, created, LIST_LIMIT)))]);
   if (lists.some(({ items, complete }) => !complete || items.length >= LIST_LIMIT)) throw new Error("list of waiting runs incomplete");
   const wakes = (items) => items.filter((run) => ["workflow_run", "issue_comment"].includes(run.event)); // The others keep their own path.
   const runs = [...new Map(wakes(lists.flatMap(({ items }) => items)).map((run) => [run.id, run])).values()];
