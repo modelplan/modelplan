@@ -38,7 +38,7 @@ const evaluatorCounts = new Map();
 const issuesCounts = new Map();
 // The limits of the head group's evaluation while it runs (serveHeadGroup); every client here obeys them.
 let serving = null;
-const guard = { before: (...a) => serving?.before(...a), after: (...a) => serving?.after(...a), mayWait: (...a) => serving?.mayWait(...a) ?? true };
+const guard = { before: (...a) => serving?.before(...a), after: (...a) => serving?.after(...a), mayWait: (...a) => serving?.mayWait(...a) ?? true, track: (...a) => serving?.track(...a) };
 const githubOptions = { guard, token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined, requestCounts: evaluatorCounts };
 const issuesOptions = { ...githubOptions, token: env.GATE_ISSUES_TOKEN || githubOptions.token, requestCounts: issuesCounts };
 const appUnavailable = env.GATE_TOKEN_SOURCE === "fallback" ||
@@ -119,7 +119,9 @@ async function writeStatus(sha, body, { retry = true } = {}) {
 
 async function post(sha, { previousGate, release, snapshots, ...result }) {
   if (appUnavailable) throw new Error("gate App token unavailable");
-  serving?.publish();
+  // #2723: a withdrawal may be late, a success not. What was cut off at the limit can look like a failure, and a failure
+  // removes the group from the queue, so a late result is always pending, and the next run evaluates again (headGroupWaits).
+  if (serving?.publish(result.state)) result = { ...result, state: PENDING, why: `evaluation limit reached: ${result.why}` };
   // A successful status must name the release read before its evidence, and still
   // refer to eligible PRs. Check again after a write in case GitHub delayed it.
   const stale = async () => {
@@ -173,9 +175,16 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
     invalidateEvidence?.();
   }
   if (wasSuccess) {
-    const live = await batchGh.get(`/commits/${sha}/status`);
-    if (!Array.isArray(live?.statuses)) throw new Error("gate status evidence unreadable");
-    const currentGate = gateStatus(live.statuses);
+    let currentGate = previousGate;
+    try {
+      const live = await batchGh.get(`/commits/${sha}/status`);
+      if (!Array.isArray(live?.statuses)) throw new Error("gate status evidence unreadable");
+      currentGate = gateStatus(live.statuses);
+    } catch (e) {
+      // At the serving limit this read is refused; the withdrawal must not be lost with it (#2723).
+      if (!serving || result.state === SUCCESS) throw e;
+      log({ sha, currentGate: "unreadable; publishing non-success" });
+    }
     // Stale evidence invalidates a competing green too. Preserve a newer non-success.
     if (JSON.stringify(currentGate) !== JSON.stringify(previousGate) &&
         !(result.state === PENDING && currentGate?.state === SUCCESS)) {
@@ -187,6 +196,8 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
   const text = description(result.why);
   log({ sha, ...result, dryRun, ...(unchanged && { unchanged: true }) });
   if (!dryRun && !unchanged) {
+    // The reads above may have passed the publication's own time.
+    if (result.state === SUCCESS) serving?.publish();
     // Never retry a green write with an old snapshot.
     try {
       await writeStatus(sha, { state: result.state, context: CONTEXT, description: text, target_url: releaseUrl(runUrl, release) }, { retry: result.state !== SUCCESS });
@@ -737,7 +748,7 @@ async function headGroupWaits(sha) {
   try {
     const gate = gateStatus((await gh.get(`/commits/${sha}/status`))?.statuses);
     const runId = /\/actions\/runs\/(\d+)(?:#|$)/.exec(gate?.target_url ?? "")?.[1];
-    if (!runId || /evidence changed (?:before|during) publication/.test(gate.description ?? "")) return true;
+    if (!runId || /^evaluation limit reached|evidence changed (?:before|during) publication/.test(gate.description ?? "")) return true;
     const [jobs, runs] = await Promise.all([
       gh.runJobs({ id: runId }, 100),
       gh.all(`/actions/runs?head_sha=${sha}&event=merge_group`, "workflow_runs", 500),
@@ -788,7 +799,7 @@ async function serveHeadGroup() {
     if (limit.refused) skipped("limit reached while settling");
   } catch (e) { skipped(e); }
   finally {
-    limit.close();
+    await limit.close();
     G.limitTime(null);
     for (const key of Object.keys(own.stats)) own.stats[key] += gh.stats[key];
     gh = own;
