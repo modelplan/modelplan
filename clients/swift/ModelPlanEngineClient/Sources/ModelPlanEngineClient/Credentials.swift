@@ -28,6 +28,13 @@ struct CredentialWorker {
     let task: Task<Void, Never>
     var retired = false
 }
+/// A login on its way to the engine. The queued frame may be written only after `confirmed`: the engine answered a
+/// consent probe while this frame was the next one to write.
+struct CredentialHandover {
+    let operation: EngineCredentialOperation
+    let result: WireCredentialResult
+    var confirmed = false
+}
 
 extension ProcessEngineClient {
     /// P2-54: the pasted keys ModelPlan keeps in its own Keychain items, one fixed scope each.
@@ -267,16 +274,62 @@ extension ProcessEngineClient {
             pending[key]?.credentialOperation = worker.operation
             // Revalidate before the writer begins this frame, not just at callback.
             if let index = controlWrites.firstIndex(where: { $0.key == key }) {
-                controlWrites[index] = ClientWrite(data: controlWrites[index].data, key: key, credentialOperation: worker.operation)
+                controlWrites[index] = ClientWrite(data: controlWrites[index].data, key: key, credentialOperation: worker.operation,
+                    handover: reply.outcome == .ok ? CredentialHandover(operation: operation, result: reply) : nil)
             }
         } catch { sendCredentialOutcome(worker.operation, outcome: "error") }
         intents.removeValue(forKey: operation.request.scope)
         // Keep matching metadata until writer admission, but never retain result.
     }
     private func denyRetiredCredential(_ worker: CredentialWorker, deadline: ContinuousClock.Instant) {
-        guard handshaken, sessionID == worker.session, ContinuousClock.now < deadline,
-              floor != worker.stamp || epochUncertain else { return }
-        sendCredentialOutcome(worker.operation, outcome: "denied")
+        denyRetiredCredential(worker.operation, session: worker.session, stamp: worker.stamp, deadline: deadline)
+    }
+    private func denyRetiredCredential(_ operation: String, session: String, stamp: EngineConsentFloor, deadline: ContinuousClock.Instant) {
+        guard handshaken, sessionID == session, ContinuousClock.now < deadline,
+              floor != stamp || epochUncertain else { return }
+        sendCredentialOutcome(operation, outcome: "denied")
+    }
+    /// The writer reached a login that no probe has confirmed for this turn. The turn goes back to the queue, so the
+    /// probe (and a revoke that is already queued) is written first; the login stays out of the queue meanwhile.
+    func confirmHandover(_ message: ClientWrite, child id: UUID) {
+        guard let key = message.key, let handover = message.handover else { return }
+        pending[key]?.sent = false
+        Task { [weak self] in await self?.finishHandover(message, key: key, handover: handover, child: id) }
+    }
+    private func finishHandover(_ message: ClientWrite, key: String, handover: CredentialHandover, child id: UUID) async {
+        let operation = handover.operation
+        let failure = await credentialConsentFailure(operation.request, delivery: operation.delivery, deadline: operation.deadline)
+        // A finished request (timeout, disconnect, stop) has already dropped this login.
+        guard child?.id == id, pending[key] != nil else { return }
+        guard credentialIsCurrent(operation.request.operationId), !gateClosed, context == operation.delivery else {
+            handoverWithdrawn(message, child: id)
+            return
+        }
+        let outcome = failure ?? credentialResultAtCurrentTime(handover.result, provider: operation.request.provider).outcome
+        guard outcome == .ok else {
+            dropHandover(message)
+            sendCredentialOutcome(operation.request.operationId, outcome: outcome.rawValue)
+            return
+        }
+        // The answer admits an immediate write only. Behind a frame that is still being written, the login asks again
+        // at its next turn; the operation's own expiry bounds that.
+        var next = message
+        next.handover?.confirmed = !writerRunning
+        controlWrites.insert(next, at: 0)
+        pumpWriter()
+    }
+    /// The permission, session or operation behind a login ended before its first byte was written.
+    func handoverWithdrawn(_ message: ClientWrite, child id: UUID) {
+        guard child?.id == id, let operation = message.handover?.operation else { return }
+        dropHandover(message)
+        denyRetiredCredential(operation.request.operationId, session: operation.delivery.sessionID,
+                              stamp: operation.delivery.floor, deadline: operation.deadline)
+    }
+    private func dropHandover(_ message: ClientWrite) {
+        if let key = message.key { finishRequest(key, error: .interrupted(.cancelled)) }
+        for (provider, waiting) in credentialRequests where waiting.request.operationId == message.credentialOperation {
+            waiting.timer?.cancel(); credentialRequests.removeValue(forKey: provider)
+        }
     }
     private func credentialResultAtCurrentTime(_ result: WireCredentialResult, provider: String) -> WireCredentialResult {
         // The login can expire during the native callback or the consent probe. Send only the reason.
