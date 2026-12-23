@@ -31,6 +31,18 @@ func q2Forecast(at time.Duration) *WindowForecast {
 	return &WindowForecast{Pace: "over", Basis: "recent-rate", RunsOutAt: q2In(at)}
 }
 
+// zaiKept is a pasted ZCode key whose last reading is kept after a failed refresh.
+func zaiKept(code Code) func(*Row, *Account) {
+	return func(r *Row, a *Account) {
+		r.ID, r.State, r.Reason.Code = "zai", StateStale, CodeStaleReading
+		a.Route, a.SubscriptionRef, a.ValueState = RouteAPIKeyAPI, ptr("zai-key"), ValueStateRetained
+		a.LastFailure = &Failure{Code: code}
+		for i := range a.Windows {
+			a.Windows[i].Current = false
+		}
+	}
+}
+
 type q2Case struct {
 	name   string
 	change func(*Row, *Account)
@@ -119,6 +131,9 @@ func q2Cases() []q2Case {
 			func(d QuotaDisplay) bool { return d.Cells[1] == QuotaCell{} }},
 		{"an unnamed window of a day is short", func(_ *Row, a *Account) { a.Windows[0] = q2Window("d", RoleOther, 86_400, 50, 2*time.Hour) },
 			func(d QuotaDisplay) bool { return d.Cells[0].WindowID == "d" }},
+		{"a ZCode key's reading kept through a timeout reads as old", zaiKept(CodeTimeout),
+			func(d QuotaDisplay) bool { return d.State == QuotaStateStale && d.Available && len(d.Windows) == 2 }},
+		{"after another failure the same reading reads as failed", zaiKept(CodeNetwork), state(QuotaStateFailed)},
 	}...)
 }
 

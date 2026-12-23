@@ -387,6 +387,29 @@
         "disabled.png"
       ],
       "verifier": null
+    },
+    "2592-te-widget-timeout": {
+      "filter": "DesignCapture2592/testHostedDesignCapture2592WidgetTimeout",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2592.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "widget-timeout-silver-small-en-US.png",
+        "widget-timeout-silver-small-zh-CN.png",
+        "widget-timeout-silver-medium-en-US.png",
+        "widget-timeout-silver-medium-zh-CN.png",
+        "widget-timeout-silver-large-en-US.png",
+        "widget-timeout-silver-large-zh-CN.png",
+        "widget-timeout-black-small-en-US.png",
+        "widget-timeout-black-small-zh-CN.png",
+        "widget-timeout-black-medium-en-US.png",
+        "widget-timeout-black-medium-zh-CN.png",
+        "widget-timeout-black-large-en-US.png",
+        "widget-timeout-black-large-zh-CN.png"
+      ],
+      "verifier": null
     }
   }
 }

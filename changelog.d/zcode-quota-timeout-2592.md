@@ -1,1 +1,1 @@
-After a ZCode quota timeout, the Deck, Glance and widget keep the last verified API-key reading and its original age. The Deck distinguishes an unreadable result from usage the provider did not report.
+After a ZCode quota timeout, the Deck and Glance keep the last verified API-key numbers in grey and say "Can't read" with the time of that read. The Glance keeps the lane and its reset marks, and the usage column no longer describes the failed quota read.

@@ -87,9 +87,13 @@ export function readAt(c: TE, observed: number, now: number): string {
   return (date.getMonth() + 1) + '/' + date.getDate();
 }
 
+/** #2592: a kept reading whose last read failed. Go draws it as old, so it keeps its numbers and its lane, and its status
+ * says it could not be read. */
+const keptAfterFailure = (row: QuotaRow) => row.stale && (row.account?.lastFailure?.code ?? 'ok') !== 'ok';
+
 export function observe(c: TE, row: QuotaRow, now: number): string {
   if (!Number.isFinite(row.observed)) return row.failed ? c.text('cannotRead') : '';
-  if (row.failed) return c.text('failed') + readAt(c, row.observed, now);
+  if (row.failed || keptAfterFailure(row)) return c.text('failed') + readAt(c, row.observed, now);
   if (!row.stale) return '';
   const minutes = (now - row.observed) / 60_000;
   return minutes < 60 ? c.since(minutes) + c.text('ago') : c.text('last') + c.shortTime(row.observed);

@@ -4,7 +4,7 @@ import { sessionTool } from '../../session-binding.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import { unlistedHTML } from './label.js';
 import { estCostText } from '../../prototype-cost.js';
-import { teCopy, tePageNames, teRangeNames } from '../../strings/te/common.js';
+import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teHomeQuotaWords } from '../../strings/te/quota.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { teUsageWords } from '../../strings/te/usage.js';
@@ -53,10 +53,11 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
     // D895 B1: English breaks the sentence over two lines ("Nothing recorded" / "today yet"); Chinese is one line.
     if (newDay) return usageWords.noTodayHome.map((line, index) => '<small class="te-home-line-' + (index ? 'two' : 'one') + '">' + html(line) + '</small>').join('');
     if (!usage) {
-      const failure = row.account?.lastFailure;
-      const cannotRead = row.row.id === zcodeProvider && (row.failed || (failure && failure.code !== 'ok'));
-      return '<small class="te-home-line-one">' + usageWords.noRecord +
-        '</small><small class="te-home-line-two">' + (cannotRead ? teCopy[locale].cannotRead : words.noUsageSource) + '</small>';
+      // #2592: this column describes usage only. The quota status says the read failed, and a failed ZCode read is no
+      // proof that the provider reports no usage.
+      const unread = row.failed || (row.account?.lastFailure?.code ?? 'ok') !== 'ok';
+      const note = row.row.id === zcodeProvider && unread ? '' : '<small class="te-home-line-two">' + words.noUsageSource + '</small>';
+      return '<small class="te-home-line-one">' + usageWords.noRecord + '</small>' + note;
     }
     const [amount, suffix] = usageNumber(usage.tokens);
     const output = usage.unit === 'output';

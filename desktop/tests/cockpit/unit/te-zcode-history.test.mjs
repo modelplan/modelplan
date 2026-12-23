@@ -187,15 +187,20 @@ test('#2095 Quota describes measured zero usage as local in both languages', () 
   }
 });
 
-test('#2592 Quota does not mistake a ZCode timeout for a provider without usage', () => {
+test('#2592 the usage column describes usage only: a failed ZCode read is neither named there nor called unreported', () => {
   const timedOut = { ...row, account: { ...row.account, lastFailure: { code: 'timeout' } } };
   const firstFailure = { ...row, account: undefined, failed: true };
-  for (const [locale, label, unavailable] of [['en', 'Not reported', "Can't read"], ['zh-CN', '这家不给用量', '读不到']]) {
-    const { column } = renderHomeUsage({ appearance: { locale }, range: 'today', rows: [timedOut] }, true, now);
-    assert.ok(column(row).includes(label), 'the usual missing-usage label stays available');
-    for (const failed of [timedOut, firstFailure]) {
-      assert.ok(column(failed).includes(unavailable), 'a failed read has its own label');
-      assert.ok(!column(failed).includes(label));
+  for (const [locale, noRecord, notReported, cannotRead] of [
+    ['en', 'No record', 'Not reported', "Can't read"], ['zh-CN', '没有记录', '这家不给用量', '读不到'],
+  ]) {
+    const { column, detailRow } = renderHomeUsage({ appearance: { locale }, range: 'today', rows: [row] }, true, now);
+    for (const draw of [column, detailRow]) {
+      assert.ok(draw(row).includes(notReported), locale + ' keeps the usual missing-usage label');
+      for (const failed of [timedOut, firstFailure]) {
+        const html = draw(failed).replaceAll('&#39;', "'");
+        assert.ok(html.includes(noRecord), locale + ' says there is no usage record');
+        assert.ok(!html.includes(notReported) && !html.includes(cannotRead), locale + ' says nothing about the quota read');
+      }
     }
   }
 });

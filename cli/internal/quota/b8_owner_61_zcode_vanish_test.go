@@ -172,8 +172,10 @@ func TestZCodePastedKeyTimeoutKeepsDeckGlanceAndWidget(t *testing.T) {
 		if widget.MemberID != *account.SubscriptionRef || widget.Bar == nil || widget.SecondBar == nil {
 			t.Errorf("%s: widget lost a window: %+v", step.name, widget)
 		}
-		if step.failure != "" && (glance.Plan.EN != "10m ago" || !strings.Contains(widget.Spoken.EN, "read 10 min ago")) {
-			t.Errorf("timeout: surfaces lost the original age: Glance %q, widget %q", glance.Plan.EN, widget.Spoken.EN)
+		read := h.t0.In(time.UTC).Format("15:04")
+		if step.failure != "" && (glance.Plan.EN != "Can't read · "+read || glance.Plan.ZH != "读不到 · "+read ||
+			!strings.Contains(widget.Spoken.EN, "can't read, last read "+read)) {
+			t.Errorf("timeout: surfaces must say the read failed and when the reading was taken: Glance %+v, widget %q", glance.Plan, widget.Spoken.EN)
 		}
 		if step.failure != "" {
 			snapshot := loadNative(h.cache)
