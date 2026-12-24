@@ -52,6 +52,8 @@ actor FakeCLI: CLITransport {
     @MainActor static func main() async throws {
         var count = 0
         func passed(_ name: String) { count += 1; print("PASS \(name)") }
+        // Throwaway proof for #3032: a deliberate contract failure.
+        try require(false, "deliberate contract failure for #3032")
         let data = try fixture("calm-4"), pubData = try fixture("publication")
         let personal = try FeedDecoder.personal(data), pub = try FeedDecoder.publication(pubData)
         let now = try WireInstant("2026-10-20T21:05:00Z").date
