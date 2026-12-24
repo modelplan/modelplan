@@ -2,6 +2,7 @@
 import { displayEffort, observedModelName } from '../../../shared/runtime/model-display.js';
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
+import { teMonth } from '../../strings/te/quota.js';
 import { cockpitMembers, hidesExactly, isHiddenTool, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import { memberModelList } from '../../plan-models.js';
@@ -46,9 +47,11 @@ export interface QuotaRow {
 
 const time = (value?: string | null) => value ? Date.parse(value) : NaN;
 
+/** #2607: a subscription's monthly quota. ZCode's MCP call count is monthly too, but it is a count of its own. */
+export const monthlyQuota = (window: WireWindow): boolean => window.role === 'monthly' && window.limitKey !== 'mcp';
+const mcpCount = (window: WireWindow): boolean => window.role === 'monthly' && window.limitKey === 'mcp';
+
 function legacyQuotaCells(windows: WireWindow[]): WireQuotaDisplay['cells'] {
-  const isShort = (window: WireWindow) => window.role === 'session' || window.role === 'daily' ||
-    (window.role === 'other' && typeof window.durationSeconds === 'number' && window.durationSeconds <= 86_400);
   const rank = (a: WireWindow, b: WireWindow) => Number(a.full === true) - Number(b.full === true) ||
     (a.remainingPercent ?? Infinity) - (b.remainingPercent ?? Infinity);
   return [true, false].map(short => {
@@ -75,6 +78,52 @@ export function quotaDisplay(row: WireRow, account: WireAccount | undefined, now
   };
 }
 
+const isShort = ({ role, durationSeconds }: WireWindow) => role === 'session' || role === 'daily' ||
+  (role === 'other' && typeof durationSeconds === 'number' && durationSeconds <= 86_400);
+
+/** Go's order of windows (quota_display.go): a limit before an overage, then the one that stops the user first, then the
+ *  least left; of two used-up ones the last to come back, an unknown reset being later than any known one. */
+export function stopsFirst(a: QuotaWindow, b: QuotaWindow): number {
+  const horizon = (window: QuotaWindow) => window.remaining === 0 ? 0 : window.runOut ?? Infinity;
+  const back = (window: QuotaWindow) => Number.isFinite(window.reset) ? window.reset : Infinity;
+  const compare = (x: number, y: number) => x === y ? 0 : x < y ? -1 : 1;
+  return Number(a.full) - Number(b.full) || compare(horizon(a), horizon(b)) || compare(a.remaining!, b.remaining!) ||
+    (a.remaining === 0 ? compare(back(b), back(a)) : 0);
+}
+
+/** #2607: Go counts the MCP calls as one more limit of the plan. Here they never take the main number or the second column,
+ *  and using them up does not stop the subscription. Of a used-up week and month the column holds the last to come back. */
+function planDisplay(display: WireQuotaDisplay, windows: readonly QuotaWindow[]): WireQuotaDisplay {
+  const shown = windows.filter(window => window.remaining !== null);
+  const count = shown.filter(window => mcpCount(window.wire));
+  const plan = shown.filter(planWide).sort(stopsFirst);
+  const held = shown.find(window => window.wire.id === display.cells[1]?.windowId);
+  const isCount = (id?: string) => count.some(window => window.wire.id === id);
+  let { cells, tightestWindowId } = display;
+  if (held && (isCount(held.wire.id) || planWide(held) && held.remaining === 0)) {
+    const primary = plan.find(window => !isShort(window.wire));
+    // As in Go, a one-time grant (#2866) is never the tighter window: it lapses and limits nothing.
+    const scoped = primary && shown.filter(window => scopedWindow(window.wire) && lapsesAt(window) === Infinity && !isShort(window.wire) && !window.full && window.remaining! > 0)
+      .sort(stopsFirst)[0];
+    const long = scoped && stopsFirst(scoped, primary) < 0 ? scoped : primary;
+    if (long !== held) {
+      cells = [cells[0], long ? { windowId: long.wire.id, ...(long === scoped ? { scoped: true } : {}) } : {}];
+      tightestWindowId = shown.filter(window => !window.full && cells.some(cell => cell.windowId === window.wire.id)).sort(stopsFirst)[0]?.wire.id;
+    }
+  }
+  if (!count.length) return cells === display.cells ? display : { ...display, cells, tightestWindowId };
+  // A count alone says nothing about the plan: neither available nor used up.
+  if (!plan.length) return { ...display, cells, tightestWindowId, limitingWindowId: undefined, available: false, readingUsable: false,
+    state: ['used_up', 'runs_out'].includes(display.state) ? 'normal' : display.state, availabilityNotice: undefined };
+  const limit = plan.find(window => !window.full);
+  const limitingWindowId = isCount(display.limitingWindowId) ? limit?.wire.id : display.limitingWindowId;
+  const available = display.available || display.readingUsable && plan.every(window => window.full || window.remaining! > 0);
+  const state = !['normal', 'used_up', 'runs_out'].includes(display.state) || !isCount(display.limitingWindowId) ? display.state :
+    display.windows.find(window => window.id === limitingWindowId)?.state ?? 'normal';
+  return { ...display, cells, tightestWindowId, limitingWindowId, available, state,
+    availabilityNotice: available && !display.available ? undefined : display.availabilityNotice };
+}
+
 export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false): QuotaRow[] {
   const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
   // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
@@ -97,11 +146,14 @@ export function quotaRows(data: WireCockpitData, now: number, managedSubscriptio
 
 function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: WireAccount | undefined, now: number): QuotaRow {
   const observed = time(account?.observedAt);
-  const display = quotaDisplay(row, account, now);
-  const consent = display.state === 'consent', failed = display.state === 'failed';
-  const stale = failed || display.state === 'stale';
-  const windows = !account || consent ? [] : account.windows.map(wire => {
-    const shown = display.windows.find(window => window.id === wire.id);
+  const verdict = quotaDisplay(row, account, now);
+  const consent = verdict.state === 'consent', failed = verdict.state === 'failed';
+  const stale = failed || verdict.state === 'stale';
+  // A monthly quota is always "month"; two of them in one subscription (Kiro) keep the names that tell them apart.
+  const months = account?.windows.filter(window => monthlyQuota(window) && !scopedWindow(window)) ?? [];
+  const windows = !account || consent ? [] : account.windows.map(source => {
+    const wire = months.length === 1 && source === months[0] ? { ...source, label: { en: teMonth.en, zh: teMonth['zh-CN'] } } : source;
+    const shown = verdict.windows.find(window => window.id === wire.id);
     const kept = shown?.state === 'stale' || shown?.state === 'failed';
     const unknownReset = !wire.resetsAt;
     // Go claims no early run-out without a known reset, so no surface writes one then. Only the gap list still reads the
@@ -113,6 +165,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
       forecastAt: unknownReset ? forecastAt : runOut, full: !!shown && wire.full === true,
       pace: stale || kept || !shown ? null : forecastPace(data, row.id, account, wire, now) };
   });
+  const display = planDisplay(verdict, windows);
   const workingUntil = !account || consent || stale || display.state === 'none' ? null : accountWorkingUntil({
     ...account,
     activity: account.activity?.filter(activity => {
@@ -126,7 +179,29 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   return { id, row, workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline), account: consent || !account ? undefined : withoutExpiredCredits(account, now), walletUntil: time(account?.credits?.displayUntil), display, consent, failed, stale, observed, windows };
 }
 
-export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire);
+/** When a one-time grant (Kiro bonus credits) lapses; Infinity for every other window. The engine gives a grant the role
+ * `other` and no reset, so a session, weekly or monthly window whose reset is unknown stays "Time unknown". */
+export const lapsesAt = (window: QuotaWindow): number =>
+  window.wire.role === 'other' && window.wire.expiresAt && !window.wire.resetsAt ? time(window.wire.expiresAt) : Infinity;
+
+/** A quota of the whole plan: not one of a model or a pool, and not ZCode's MCP call count. */
+export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire) && !mcpCount(window.wire);
+
+/** The plan has monthly quotas and no other: seven days show nothing of it, so its page stands on 30 days (#2607). */
+export function monthlyOnly(row: QuotaRow): boolean {
+  const plan = row.windows.filter(window => planWide(window) && window.remaining !== null);
+  return !row.consent && !row.failed && plan.length > 0 && plan.every(window => monthlyQuota(window.wire));
+}
+
+type CellsOf = (row: QuotaRow) => ReadonlyArray<QuotaWindow | undefined>;
+const displayCells: CellsOf = row => quotaCells(row).fields;
+
+/** What the second column holds on this page: the week, the month, or both. */
+export function longColumn(rows: readonly QuotaRow[], cells = displayCells): 'week' | 'month' | 'both' {
+  const long = rows.flatMap(row => { const window = cells(row)[1]; return window && planWide(window) && window.remaining !== null ? [window] : []; });
+  const months = long.filter(window => monthlyQuota(window.wire)).length;
+  return !months ? 'week' : months === long.length ? 'month' : 'both';
+}
 
 /** When the subscription is back within quota: the last reset among its exhausted plan windows, and only when each of them
  * has a current reading, may run over and names a future reset (#2013). */
@@ -146,6 +221,10 @@ export const displayedWindow = (row: QuotaRow) => windowOf(row, row.display.limi
 export const quotaCells = (row: QuotaRow) => ({
   fields: row.display.cells.map(cell => windowOf(row, cell.windowId)), tightest: windowOf(row, row.display.tightestWindowId),
 });
+
+/** A column of plan readings (0: the short one, 1: the long one) is titled only when one of these rows has a reading in it. */
+export const columnRead = (rows: readonly QuotaRow[], index: number, cells = displayCells) => rows.some(row =>
+  !row.consent && row.account?.kind !== 'api' && (cells(row)[index]?.remaining ?? null) !== null);
 
 /** An all-failed conclusion can refer to grey readings only if one is still displayed. */
 export function hasRetainedQuota(rows: readonly QuotaRow[]): boolean {

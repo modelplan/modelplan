@@ -169,7 +169,10 @@ type WindowInput struct {
 	ResetMode        string
 	RemainingPercent *float64
 	ResetsAt         *time.Time
-	ObservedAt       *time.Time
+	// OneTime: a grant that never refills (Kiro bonus credits). ExpiresAt is when it lapses, when known.
+	OneTime    bool
+	ExpiresAt  *time.Time
+	ObservedAt *time.Time
 	// KeepUntil is the producer's retention ceiling for this window's own observation (quota.QuotaWindowKeep
 	// after it); nil when the producer keeps no ceiling. The projection takes the earlier of it and ResetsAt.
 	KeepUntil *time.Time

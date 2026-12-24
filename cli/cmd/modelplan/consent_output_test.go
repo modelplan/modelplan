@@ -106,15 +106,35 @@ func forEachRun(t *testing.T, tool string, cases []duringRun, run func(t *testin
 	}
 }
 
+// printedOutsideTempName reports mark in out, not counting the name of the test's temporary
+// directory: Go ends it in a random number, which can hold a marker's digits. tempDir is any
+// t.TempDir() of the test; they all lie in that one directory.
+func printedOutsideTempName(out, tempDir, mark string) bool {
+	return strings.Contains(strings.ReplaceAll(out, filepath.Base(filepath.Dir(tempDir)), "TEMP"), mark)
+}
+
 func wantOutput(t *testing.T, out string, keeps bool, marks ...string) {
 	t.Helper()
 	if out == "" {
 		t.Fatal("printed nothing")
 	}
+	tempDir := t.TempDir()
 	for _, mark := range marks {
-		if strings.Contains(out, mark) != keeps {
+		if printedOutsideTempName(out, tempDir, mark) != keeps {
 			t.Errorf("printed %q = %v, want %v:\n%s", mark, !keeps, keeps, out)
 		}
+	}
+}
+
+func TestOutputMarkersSkipTheTempDirName(t *testing.T) {
+	// The directory name of the failed run in issue #2943: its random number holds 98765.
+	dir := "/tmp/TestLocalUsagePrintsUnderTheConsentReadLastqwenwithdrawn--langen2956987653/002"
+	withheld := dir + "/.qwen/projects/*/chats/{*.jsonl,session-*.json}\n"
+	if printedOutsideTempName(withheld, dir, "98765") {
+		t.Error("digits of the temporary directory name count as printed")
+	}
+	if !printedOutsideTempName(withheld+"2026-12-23  synthetic-model  1  --  98765\n", dir, "98765") {
+		t.Error("a printed value beside the temporary path is missed")
 	}
 }
 

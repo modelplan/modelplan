@@ -8,7 +8,7 @@ const COPY = { en: 'All subscriptions are hidden', 'zh-CN': '订阅已全部隐�
 
 for (const [locale, title] of Object.entries(COPY)) for (const form of ['deck', 'glance']) for (const managed of [true, false]) {
   test(`all hidden (${locale}, ${form}, ${managed ? 'host with seen' : 'older host'}) leads to the Subscriptions list`, async ({ page }) => {
-    await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+    await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
     await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
     await page.addInitScript(() => {
       window.sent = [];
@@ -42,7 +42,7 @@ const MIXED = { en: 'No quota to show', 'zh-CN': '没有可显示的额度' };
 
 for (const [locale, title] of Object.entries(MIXED)) for (const form of ['deck', 'glance']) {
   test(`some hidden (${locale}, ${form}): not called all hidden or a first run`, async ({ page }) => {
-    await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+    await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
     await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
     await page.addInitScript(() => {
       window.sent = [];
@@ -108,7 +108,7 @@ const ROWS = { deck: '.te-quota-home-row', glance: '.te-glance-row' };
 
 for (const [locale, title] of Object.entries(COPY)) for (const form of ['deck', 'glance']) {
   test(`Hide in the window (${locale}, ${form}) reaches the page, and Restore brings the subscription back`, async ({ page, context }) => {
-    await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+    await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
     await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
     const window_ = await context.newPage();
     await window_.setViewportSize({ width: 536, height: 448 });

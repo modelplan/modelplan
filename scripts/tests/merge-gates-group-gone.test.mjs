@@ -77,12 +77,14 @@ test("#2425: a completed workflow's run for a group that is gone still serves th
 test("#2425: runs that ended before their gate job do not hide the notice of the last drain", async () => {
   const ended = Array.from({ length: 5 }, (_, i) => listed(10 + i, "ended", "success", { updated_at: at(1) }));
   const read = async (runs, kind) => {
+    let annotations = 0;
     const gh = { pages: async (path) => ({ items: path.includes("status=success") ? runs : [], complete: true }),
       runJobs: async ({ id }) => [{ id, name: "gates", conclusion: id < 10 ? "success" : kind }],
-      all: async (path) => path.includes("/check-runs/2/") ? [{ title: PROGRESS_TITLE, message: `served through ${at(10)}, tries: 1.1=3` }] : [] };
-    return (await waitingRuns(gh, () => {})).progress.tries.size;
+      all: async (path) => (annotations++, path.includes("/check-runs/2/") ? [{ title: PROGRESS_TITLE, message: `served through ${at(10)}, tries: 1.1=3` }] : []) };
+    return [(await waitingRuns(gh, () => {})).progress.tries.size, annotations];
   };
   const drain = listed(2, "drain", "success", { updated_at: at(2) });
-  assert.equal(await read([...ended, drain], "skipped"), 1);
-  assert.equal(await read([...ended, drain], "success"), 0, "drains without a notice still count");
+  assert.deepEqual(await read([...ended, drain], "skipped"), [1, 1], "a skipped gate job has no notice to read");
+  // #2889: runs that did run their gate job and left no notice do not end the search either.
+  assert.deepEqual(await read([...ended, drain], "success"), [1, 6]);
 });

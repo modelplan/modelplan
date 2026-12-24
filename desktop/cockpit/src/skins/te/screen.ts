@@ -4,11 +4,10 @@ import { teParams } from '../../../generated/te-params.js';
 import { hiddenState } from '../../members.js';
 import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
-import { tePayAsYouGo } from '../../strings/te/quota.js';
+import { teGlanceWords, tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
-import { teUsageWords } from '../../strings/te/usage.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
-import { fitGlanceConclusion, paintExpand } from './glance.js';
+import { fitGlance, glanceSingle, glanceVisible, paintExpand } from './glance.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
@@ -17,7 +16,7 @@ import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
-import { paintTapeCursor, resetTape } from './tape-input.js';
+import { followMonth, paintTapeCursor, resetTape } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { follow } from './tape-push.js';
 import { escapeHTML as html, tapeHTML } from './tape.js';
@@ -35,16 +34,19 @@ export function refresh(c: TE, deliveredAt: number) {
     if (c.scope !== 'all') c.endKnobDrag?.();
     c.scope = 'all'; c.gap = null;
   }
+  followMonth(c);
   const pending = c.managedSubscriptions ? [] : pendingTools(c);
   // Hidden subscriptions are connected, so a page they leave without a column is not a first run.
   const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent) &&
     !(!c.rows.length && c.model && hiddenState(c.model.data, c.detected));
-  const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
+  const glanceList = c.glance && !detectionList, single = glanceList ? glanceSingle(c.rows) : undefined;
+  const allQuotaTitle = single ? c.text('quotaPrefix') + c.local(single.row.name) : glanceList && c.rows.length > PAGE_SIZE ?
+    teGlanceWords[c.appearance.locale].all(c.rows.length) : !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
-  const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
+  const maxPage = glanceList ? 0 : Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
   c.page = Math.min(maxPage, c.page);
   if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
-  const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
+  const visible = glanceList ? glanceVisible(c.rows) : c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
@@ -102,18 +104,21 @@ export function refresh(c: TE, deliveredAt: number) {
   c.screen.dataset.consent = String(!!selected?.consent || firstRun || c.scope.startsWith('consent:'));
   const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
   const locale = c.appearance.locale;
-  const range = teRangeNames[locale][c.range];
-  const pageMarker = c.glance ? (bank ?
-    `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${html(range)} · ${bank}">${html(range)} · ${bank} <span aria-hidden="true">›</span></button>` :
-    `<small data-role="glance-range">${html(teUsageWords[locale].glanceRange(range))}</small>`) :
+  // Only the list of tools waiting for consent still turns pages in the Glance.
+  const pageMarker = c.glance && bank ?
+    `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${bank}">${bank} <span aria-hidden="true">›</span></button>` :
     bank ? `<small data-role="page-index">${bank}</small>` : '';
   // A page that offers history permission leaves its upper half empty: the quota may well have been read.
   const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
   const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
       ${detectedHTML || rowsHTML || (c.rows.length && !offersHistory ? `<p>${c.text('noReadings')}</p>` : '')}`;
+  // Which button of the screen holds the focus: what it does and for what, and its place among any that do the same.
+  const buttonKey = ({ dataset }: HTMLButtonElement) =>
+    JSON.stringify([dataset.role, dataset.act, dataset.member, dataset.window, dataset.gapRow, dataset.gapWindow]);
+  const alike = (key: string) => [...c.top.querySelectorAll('button')].filter(button => buttonKey(button) === key);
   const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
-    ? document.activeElement.dataset : undefined;
+    ? { key: buttonKey(document.activeElement), index: alike(buttonKey(document.activeElement)).indexOf(document.activeElement) } : undefined;
   // The same row may stay visible while the scope, range, surface activity or playback changes.
   const readingContext = JSON.stringify([c.screenPage, pageId, c.page, c.scope, c.hostScopeRevision, c.range, c.showUsed,
     c.active, !!c.tapeOffset, locale, pageId === 'usage' || pageId === 'where' ? new Date(now).toDateString() : null]);
@@ -144,15 +149,9 @@ export function refresh(c: TE, deliveredAt: number) {
       if (scrollFocused) nextWindowScroll.focus({ preventScroll: true });
     }
     c.top.dataset.html = topHTML;
-    if (focusedTop?.role === 'page-index') {
-      c.top.querySelector<HTMLButtonElement>('button[data-role=page-index]')?.focus({ preventScroll: true });
-    } else if (focusedTop?.member) {
-      c.top.querySelector<HTMLButtonElement>(`[data-role=glance-row-open][data-member="${CSS.escape(focusedTop.member)}"]`)?.focus({ preventScroll: true });
-    } else if (focusedTop?.gapRow && focusedTop.gapWindow) {
-      const selector = `[data-gap-row="${CSS.escape(focusedTop.gapRow)}"][data-gap-window="${CSS.escape(focusedTop.gapWindow)}"]`;
-      c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
-    }
+    if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
   }
+  if (repaintTop && c.glance) fitGlance(c);
   if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
   const touringTape = c.root.dataset.tourStep === '4' && !c.glance ? c.model?.data : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
@@ -199,7 +198,7 @@ export function refresh(c: TE, deliveredAt: number) {
 }
 
 export function fitQuotaConclusion(c: TE) {
-  if (c.glance) { fitGlanceConclusion(c.lower); return; }
+  if (c.glance) { fitGlance(c); return; }
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
   const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');

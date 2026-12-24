@@ -7,7 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/resetmark"
 )
+
+// ledgerResets grows each time `modelplan reset` clears the ledgers. Both ledgers go in one reset,
+// which marks the perf.lock file.
+func ledgerResets(cache string) int64 {
+	return resetmark.Count(filepath.Join(cache, "observed", "perf.flock"))
+}
 
 // lock keeps new kernel locks separate from the legacy exclusive-create markers.
 // The marker check only detects older writers that already hold a fresh marker;
