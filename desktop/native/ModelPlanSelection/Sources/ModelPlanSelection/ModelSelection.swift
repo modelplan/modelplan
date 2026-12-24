@@ -188,3 +188,5 @@ public enum ModelSelection {
         return result(ordered)
     }
 }
+
+// Throwaway proof for #3032: replaced and withdrawn, first head.
