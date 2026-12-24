@@ -33,6 +33,48 @@ func plus(parts ...rows.Text) rows.Text {
 
 var unknownTime = text("时间未知", "time unknown")
 
+// unknownReturn stands under "used up", where the word "time" is already said by the column (#3050).
+var unknownReturn = text("时间未知", "unknown")
+
+// usedBack is the small text of a used-up quota.
+func (b *builder) usedBack(to *time.Time) rows.Text {
+	if to == nil || !to.After(b.in.Now) {
+		return unknownReturn
+	}
+	return b.back(to)
+}
+
+var weekdaysZH = []string{"日", "一", "二", "三", "四", "五", "六"}
+
+// daysSince counts the calendar days from at to today in the user's zone, negative while at is ahead. What is written
+// with it changes at the next midnight.
+func (b *builder) daysSince(at time.Time) int {
+	day := func(t time.Time) time.Time {
+		y, m, d := t.In(b.in.Zone).Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	}
+	y, m, d := b.in.Now.In(b.in.Zone).Date()
+	b.wake(time.Date(y, m, d+1, 0, 0, 0, 0, b.in.Zone))
+	return int(day(b.in.Now).Sub(day(at)).Hours() / 24)
+}
+
+// when is an instant ahead in the user's zone, as the web page writes it: today the time alone, within six days its
+// weekday (五 15:30 / Fri 15:30), further out the date. A forecast is rounded down to the quarter hour (D759).
+func (b *builder) when(at time.Time, forecast bool) rows.Text {
+	if forecast {
+		at = at.Truncate(15 * time.Minute)
+	}
+	local := at.In(b.in.Zone)
+	hhmm := local.Format("15:04")
+	switch days := -b.daysSince(at); {
+	case days == 0:
+		return same(hhmm)
+	case days >= -6 && days <= 6:
+		return text(weekdaysZH[local.Weekday()]+" "+hhmm, local.Format("Mon")+" "+hhmm)
+	}
+	return text(local.Format("1月2日 ")+hhmm, local.Format("Jan 2 ")+hhmm)
+}
+
 // minutesLeft is the whole minutes a countdown shows, rounded up. From a day on only the hour is shown, so the instant of
 // the next change is further away.
 func (b *builder) minutesLeft(to time.Time) int {
@@ -203,14 +245,8 @@ func (b *builder) whole(to time.Time) (value, unit rows.Text) {
 
 // clock is a past instant in the user's zone: 09:20, 昨天 09:20 / yesterday 09:20, 3 天前 09:20 / 3d ago 09:20.
 func (b *builder) clock(at time.Time) rows.Text {
-	day := func(t time.Time) time.Time {
-		y, m, d := t.In(b.in.Zone).Date()
-		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-	}
-	y, mo, d := b.in.Now.In(b.in.Zone).Date()
-	b.wake(time.Date(y, mo, d+1, 0, 0, 0, 0, b.in.Zone))
 	hhmm := same(at.In(b.in.Zone).Format("15:04"))
-	switch days := int(day(b.in.Now).Sub(day(at)).Hours() / 24); {
+	switch days := b.daysSince(at); {
 	case days <= 0:
 		return hhmm
 	case days == 1:
@@ -220,14 +256,42 @@ func (b *builder) clock(at time.Time) rows.Text {
 	}
 }
 
+// readTime is when the kept reading of a row was read: the account's, or the drawn window's while only that one is kept.
+func (m member) readTime() *time.Time {
+	if !m.keptAfterFailure() && m.State != rows.QuotaStateFailed && m.windowState == rows.QuotaStateStale {
+		return m.window.ObservedAt
+	}
+	return m.account.ObservedAt
+}
+
+// keptAt is the read time of what a row keeps: its old reading, or the oldest kept window it draws. Nil while all of it is
+// current, or the time is not known.
+func (b *builder) keptAt(m member) *time.Time {
+	at := []*time.Time{}
+	switch {
+	case m.old():
+		at = append(at, m.readTime())
+	case m.quotas():
+		for _, w := range []*rows.Window{m.short, m.long} {
+			if w != nil && m.display(w).State == rows.QuotaStateStale {
+				at = append(at, w.ObservedAt)
+			}
+		}
+	}
+	var oldest *time.Time
+	for _, t := range at {
+		if t != nil && !t.After(b.in.Now) && (oldest == nil || t.Before(*oldest)) {
+			oldest = t
+		}
+	}
+	return oldest
+}
+
 // readAt says how old a reading is: short for the plan line, long for VoiceOver.
 func (b *builder) readAt(m member) (short, long rows.Text) {
 	// #2592: the verdict keeps a reading as old although the last read failed, so it says that the read failed.
 	unread := m.keptAfterFailure()
-	at := m.account.ObservedAt
-	if !unread && m.State != rows.QuotaStateFailed && m.windowState == rows.QuotaStateStale {
-		at = m.window.ObservedAt
-	}
+	at := m.readTime()
 	if at == nil || at.After(b.in.Now) {
 		if m.State == rows.QuotaStateFailed {
 			return text("读不到", "failed"), text("读不到", "can't read")
@@ -240,7 +304,7 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 	}
 	if unread {
 		when := b.clock(*at)
-		return wordf("读不到 · %s", "Can't read · %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
+		return wordf("读不到 · %s", "failed %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
 	}
 	if age := b.in.Now.Sub(*at); age < time.Hour {
 		minutes := int(age / time.Minute)

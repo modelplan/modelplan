@@ -101,7 +101,9 @@ func project(subs ...sub) rows.Projection {
 		}
 		account := rows.AccountInput{ToolID: s.tool, ProfileKey: ref, Route: rows.RouteSavedLoginAPI, SubscriptionRef: &ref, PlanID: s.plan}
 		for _, w := range s.windows {
-			w.ObservedAt = observed
+			if w.ObservedAt == nil {
+				w.ObservedAt = observed
+			}
 			account.Windows = append(account.Windows, w)
 		}
 		if s.key {
@@ -211,7 +213,7 @@ func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
 		windows: []rows.WindowInput{five(75, 4*hour), week(55, 5*day)}}
 	broken := claudeOK
 	broken.failed = string(rows.CodeNetwork)
-	const cannot, calm = "Nothing can be read right now", "No known changes in the next 7 days"
+	const cannot, early = "Nothing can be read right now", "Too early to tell if it lasts"
 	for _, c := range []struct {
 		name, en, note string
 		subs           []sub
@@ -221,7 +223,7 @@ func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
 		{"beside one waiting for consent", cannot, "click its row for the reason", []sub{kept, {tool: "codex", consent: rows.ConsentUnset}}},
 		{"beside a failed read and one waiting for consent", cannot, "click its row for the reason",
 			[]sub{kept, broken, {tool: "codex", consent: rows.ConsentUnset}}},
-		{"beside a good one", calm, "", []sub{kept, gravity}},
+		{"beside a good one", early, "", []sub{kept, gravity}},
 	} {
 		p := project(c.subs...)
 		got := at(p, now).Glance
@@ -230,7 +232,7 @@ func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
 			t.Fatalf("%s: the fixture does not list the waiting one: %+v", c.name, got.Rows)
 		}
 		zcode := slices.IndexFunc(got.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "zai" })
-		if zcode < 0 || got.Rows[zcode].Plan.EN != "Can't read · 10:19" {
+		if zcode < 0 || got.Rows[zcode].Plan.EN != "failed 10:19" {
 			t.Fatalf("%s: the fixture is no kept reading: %+v", c.name, got.Rows)
 		}
 		if got.Sentence.EN != c.en || got.Note.EN != c.note {
@@ -300,18 +302,18 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 		name, zh, note string
 		subs           []sub
 	}{
-		{"a run-out comes before an earlier return", "ZCode / GLM 周额约 2天5时后用完", "按当前速度估算", []sub{codexOut, zcodeRisk}},
-		{"the earliest run-out", "Codex 5时额约 1时后用完", "按当前速度估算", []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(five(20, 3*hour), hour)}}, zcodeRisk}},
+		{"a run-out comes before an earlier return", "ZCode / GLM 周额约 四 15:30 用完", "（按当前速度）", []sub{codexOut, zcodeRisk}},
+		{"the earliest run-out", "Codex 5时额约 11:30 用完", "（按当前速度）", []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(five(20, 3*hour), hour)}}, zcodeRisk}},
 		{"a run-out after the range is none", "7天内没有已知变化", "", []sub{{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}, gravity}},
-		{"with monthly quotas only the range is 30 days", "Cursor 月额约 8天后用完", "按当前速度估算", []sub{{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}}},
-		{"the earliest return", "Codex 周额 1天2时后恢复", "", []sub{codexOut, spent("antigravity", week(0, 140*hour)), claudeOK}},
-		{"the window that comes back last decides", "Claude Code 周额 5天20时后恢复", "", []sub{{tool: "claude", windows: []rows.WindowInput{five(0, hour), week(0, 140*hour)}}, gravity}},
+		{"with monthly quotas only the range is 30 days", "Cursor 月额约 12月23日 10:30 用完", "（按当前速度）", []sub{{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}}},
+		{"the earliest return", "Codex 三 12:30 恢复", "", []sub{codexOut, spent("antigravity", week(0, 140*hour)), claudeOK}},
+		{"the window that comes back last decides", "Claude Code 一 06:30 恢复", "", []sub{{tool: "claude", windows: []rows.WindowInput{five(0, hour), week(0, 140*hour)}}, gravity}},
 		{"an unknown reset is no return", "7天内没有已知变化", "", []sub{{tool: "codex", windows: []rows.WindowInput{{Kind: "weekly", DurationSeconds: ptr(int64(604800)), Limit: "main", Pool: "main", RemainingPercent: ptr(0.0)}}}, gravity}},
-		{"nothing changes", "7天内没有已知变化", "", []sub{claudeOK, gravity}},
+		{"nothing changes", "现在还看不出会不会提前用完", "", []sub{claudeOK, gravity}},
 		{"only a wallet is left", "额度都用完了 · 按量可用：DeepSeek API", "最早 Cursor 12天22时后恢复", []sub{spent("cursor", month(0, 310*hour)), wallet}},
-		{"nothing usable, back after the range", "现在都用不了 · 最早 Cursor 12天22时后恢复", "", []sub{spent("cursor", month(0, 310*hour)), spent("codex", week(0, 340*hour))}},
+		{"nothing usable, back after the range", "Cursor 12月28日 08:30 恢复", "", []sub{spent("cursor", month(0, 310*hour)), spent("codex", week(0, 340*hour))}},
 		{"waiting", "还没读 · Codex 等你同意", "点它那一行看要读什么", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
-		{"one granted, its first read running", "正在读取", "", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
+		{"one granted, its first read running", "正在读取额度…", "读取服务重启时会自动重试", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
 	} {
 		got := at(project(c.subs...), now).Glance
 		if got.Sentence.ZH != c.zh || got.Note.ZH != c.note {
@@ -331,9 +333,9 @@ func TestHeldWindowDoesNotHidePlanOutage(t *testing.T) {
 		sentence string
 		lane     string
 	}{
-		{"only the weekly window is exhausted", five(60, hour), week(0, 26*hour), "Codex 周额 1天1时后恢复", "-26 + | 26"},
-		{"both windows are exhausted", five(0, hour), week(0, 26*hour), "Codex 周额 1天1时后恢复", "-26 + | 26"},
-		{"one reset is unknown", five(0, hour), unknown, "现在都用不了", "-"},
+		{"only the weekly window is exhausted", five(60, hour), week(0, 26*hour), "Codex 三 12:30 恢复", "-26 + | 26"},
+		{"both windows are exhausted", five(0, hour), week(0, 26*hour), "Codex 三 12:30 恢复", "-26 + | 26"},
+		{"one reset is unknown", five(0, hour), unknown, "现在都用不了 · 恢复时间未知", "-"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			makeProjection := func(windows ...rows.WindowInput) rows.Projection {
@@ -410,7 +412,7 @@ func TestHeldWindowDoesNotHidePlanRunOut(t *testing.T) {
 			if row.Label != initialRow.Label || row.Value != initialRow.Value {
 				t.Errorf("held display changed: %v %v, previously %v %v", row.Label, row.Value, initialRow.Label, initialRow.Value)
 			}
-			if got := surfaces.Glance.Sentence.ZH; got != "Codex 周额约 28分后用完" {
+			if got := surfaces.Glance.Sentence.ZH; got != "Codex 周额约 11:00 用完" {
 				t.Errorf("sentence = %q, want the weekly forecast", got)
 			}
 			if row.Mark != wire.SurfaceMarkWarning || surfaces.Widget.Rows[0].Mark != wire.SurfaceMarkInverted {
@@ -462,7 +464,7 @@ func TestRetainedWindowAvailabilityFollowsEngine(t *testing.T) {
 		sentence  string
 		lane      string
 	}{
-		{45 * time.Minute, true, "No known changes in the next 7 days", "+ | 26"},
+		{45 * time.Minute, true, "No current reading", "+ | 26"},
 		{70 * time.Minute, false, "Readings are out of date", "- | 26"},
 	} {
 		t.Run(tc.age.String(), func(t *testing.T) {
@@ -519,7 +521,7 @@ func TestD791SurfacesDrawTheEngineAvailabilityNotice(t *testing.T) {
 				t.Errorf("widget notice = %+v / %+v, want %+v / %+v", got.Widget.Sentence, got.Widget.Note, c.widget, wantDetail)
 			}
 			if c.forecast {
-				if got.Glance.Note.EN != "Estimate at the current pace" {
+				if got.Glance.Note.EN != "(at current pace)" {
 					t.Errorf("Glance lost its forecast: %+v / %+v", got.Glance.Sentence, got.Glance.Note)
 				}
 			} else if got.Glance.Sentence != c.heading || got.Glance.Note != wantDetail {
@@ -560,7 +562,7 @@ func TestD791TheExpiryNoticeNamesTheOldReadingsBesideAUsableOne(t *testing.T) {
 func TestD791AReturnComesBeforeTheExpiryNotice(t *testing.T) {
 	expired := sub{tool: "claude", windows: []rows.WindowInput{five(42, -time.Minute)}}
 	got := at(project(codexOut, expired), now).Glance
-	if got.Sentence != text("Codex 周额 1天2时后恢复", "Codex weekly back in 1d 2h") || got.Note != (rows.Text{}) {
+	if got.Sentence != text("Codex 三 12:30 恢复", "Codex back Wed 12:30") || got.Note != (rows.Text{}) {
 		t.Errorf("sentence = %+v / %+v, want the return ahead of the expiry notice", got.Sentence, got.Note)
 	}
 }
@@ -787,7 +789,7 @@ func TestP234WidgetAndGlanceWords(t *testing.T) {
 		t.Errorf("no balance: %+v", row)
 	}
 	// The Glance: the plan side says pay as you go, the value side says balance, never both twice.
-	if row := at(project(wallet), now).Glance.Rows[0]; row.Plan.ZH != "按量付费" || row.Plan.EN != "Pay as you go" || row.Detail.ZH != "余额" || row.Detail.EN != "Balance" || row.Value.ZH != "$18.46" {
+	if row := at(project(wallet), now).Glance.Rows[0]; row.Plan.ZH != "按量付费" || row.Plan.EN != "Pay as you go" || row.Detail.ZH != "余额" || row.Detail.EN != "balance" || row.Value.ZH != "$18.46" {
 		t.Errorf("glance payg: %+v", row)
 	}
 
