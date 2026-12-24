@@ -1939,30 +1939,148 @@ test("train-ok.yml may mint only the pinned gates App token (merge-gates environ
   assert.ok(reviewerCredentialProblems(text, ".github/workflows/other.yml").length > 0);
 });
 
-test("release dispatch rejects a mismatched candidate before the Mac build", { skip: !HAVE_YAML }, () => {
+// #3059: main as merges of pull requests, each with a commit of its own on the second parent; the newest merge is the head.
+function releaseWorld(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-candidate-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
+  const git = (...a) => { const r = spawnSync("git", a, { cwd: dir, env, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  const script = path.join(dir, "desktop/native/tools/distribution/developer_id.py");
+  git("init", "-q", "-b", "main");
+  fs.mkdirSync(path.dirname(script), { recursive: true });
+  fs.writeFileSync(script, "'sourceCommit': env.get('GITHUB_SHA')\n");
+  git("add", "."); git("commit", "-qm", "old");
+  const old = git("rev-parse", "HEAD");
+  fs.writeFileSync(script, "parser.add_argument('--source-commit')\n");
+  git("commit", "-qam", "supported");
+  const pr = (n) => {
+    git("checkout", "-qb", "pr" + n); git("commit", "-q", "--allow-empty", "-m", "change " + n);
+    const own = git("rev-parse", "HEAD");
+    git("checkout", "-q", "main"); git("merge", "-q", "--no-ff", "-m", "merge " + n, "pr" + n);
+    return { own, merge: git("rev-parse", "HEAD") };
+  };
+  const [one, two, three] = [pr(1), pr(2), pr(3)];
+  git("checkout", "-qb", "open"); git("commit", "-q", "--allow-empty", "-m", "never merged");
+  const open = git("rev-parse", "HEAD");
+  git("checkout", "-q", "main");
+  // node and python3 stand in for train.mjs verify (tested in train-gui-fallback) and update_publish.py check-build
+  // (tested in test_update_publish.py): they record their arguments and answer as told.
+  const bin = path.join(dir, "bin"), log = path.join(dir, "calls"), out = path.join(dir, "out");
+  fs.mkdirSync(bin);
+  for (const tool of ["node", "python3"]) fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> "${log}"\nexit "$${tool.toUpperCase()}_STATUS"\n`, { mode: 0o755 });
   const { doc } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8"));
-  assert.deepEqual(doc.on.workflow_dispatch.inputs.expected_sha, {
-    description: "Full main commit SHA of the approved release candidate",
-    required: true,
-    type: "string",
-  });
-  const { candidate, build } = doc.jobs;
-  assert.equal(candidate["runs-on"], "ubuntu-latest");
-  assert.equal(candidate.if, build.if);
-  assert.equal(build.needs, "candidate");
-  assert.equal(candidate.steps.length, 4);
-  assert.match(candidate.steps.at(-1).run, /train\.mjs verify --sha/);
-  const step = candidate.steps[0];
-  assert.equal(step.env.EXPECTED_SHA, "${{ inputs.expected_sha }}");
-  const sha = "a".repeat(40);
-  for (const [expected, status] of [[sha, 0], ["b".repeat(40), 1], ["", 1], [sha.slice(0, 12), 1], [sha.toUpperCase(), 1]]) {
-    const result = spawnSync("bash", ["-e", "-c", step.run], {
-      encoding: "utf8",
-      env: { ...process.env, EXPECTED_SHA: expected, GITHUB_SHA: sha },
-    });
-    assert.equal(result.status, status, result.stdout + result.stderr);
+  // The candidate job's run steps in order, with their own env bindings, until one fails, as the runner does.
+  const candidate = (sha, { head = three.merge, proof = 0, higher = 0, ownerTest = false, channel = "beta" } = {}) => {
+    const value = { "${{ inputs.expected_sha }}": sha, "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
+    fs.writeFileSync(log, ""); fs.writeFileSync(out, "");
+    let result = null, text = "";
+    for (const step of doc.jobs.candidate.steps.filter((s) => s.run)) {
+      const bound = Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => { assert.ok(v in value, v); return [k, value[v]]; }));
+      result = spawnSync("bash", ["-e", "-c", step.run], { cwd: dir, encoding: "utf8", env: { ...env, PATH: bin + ":" + env.PATH, NODE_STATUS: String(proof), PYTHON3_STATUS: String(higher), GITHUB_SHA: head, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: path.join(dir, "summary"), ...bound } });
+      text += result.stdout + result.stderr;
+      if (result.status !== 0) break;
+    }
+    return { ok: result.status === 0, text, calls: fs.readFileSync(log, "utf8").split("\n").filter(Boolean), output: fs.readFileSync(out, "utf8") };
+  };
+  return { candidate, git, old, one, two, three, open, doc };
+}
+
+test("#3059: a proven main commit behind the head is accepted and handed on; so is the head", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, git, one, three, doc } = releaseWorld(t);
+  assert.equal(doc.on.workflow_dispatch.inputs.expected_sha.required, true);
+  assert.equal(doc.jobs.candidate["runs-on"], "ubuntu-latest");
+  assert.equal(doc.jobs.candidate.if, doc.jobs.build.if);
+  for (const { merge } of [one, three]) {
+    const r = candidate(merge);
+    assert.ok(r.ok, r.text);
+    assert.equal(r.output, `sha=${merge}\n`);
+    // The proof and the build number are those of the accepted commit, not of the head.
+    assert.deepEqual(r.calls, [`node scripts/train/train.mjs verify --sha ${merge}`,
+      `python3 desktop/native/tools/distribution/update_publish.py check-build --build ${git("rev-list", "--count", merge)} --channel beta`]);
   }
-  assert.equal(build.steps[0].with.ref, "${{ github.sha }}");
+  assert.ok(Number(git("rev-list", "--count", one.merge)) < Number(git("rev-list", "--count", three.merge)));
+});
+
+test("#3059: a short, malformed or missing SHA is refused before anything else", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, one } = releaseWorld(t);
+  for (const sha of [one.merge.slice(0, 12), one.merge.slice(0, 39), one.merge + "0", "F".repeat(40), "main", "", `${one.merge}\n${one.merge}`]) {
+    const r = candidate(sha);
+    assert.ok(!r.ok, JSON.stringify(sha));
+    assert.match(r.text, /::error::expected_sha must be the full 40-character lowercase commit SHA/);
+    assert.deepEqual([r.calls, r.output], [[], ""]);
+  }
+});
+
+test("#3059: a commit that is not on main's first-parent history is refused, merged pull request commits included", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, open, one, two, three } = releaseWorld(t);
+  // An open branch, a merged pull request's own commit (an ancestor of main), an unknown commit, and one newer than the head.
+  for (const [sha, head] of [[open], [one.own], ["0".repeat(40)], [three.merge, two.merge]]) {
+    const r = candidate(sha, { head });
+    assert.ok(!r.ok, sha);
+    assert.match(r.text, /::error::[0-9a-f]{40} is not on main's first-parent history/);
+    assert.deepEqual([r.calls, r.output], [[], ""]);
+  }
+});
+
+test("#3059: a main commit without full train proof is refused", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, one, three } = releaseWorld(t);
+  for (const { merge } of [one, three]) {
+    const r = candidate(merge, { proof: 1 });
+    assert.ok(!r.ok);
+    assert.match(r.text, new RegExp(`::error::${merge} has no full train proof`));
+    assert.deepEqual([r.calls.length, r.output], [1, ""]);
+  }
+});
+
+test("#3059: a publishable build must be higher than the published one; an owner test build has no such order", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, one } = releaseWorld(t);
+  for (const channel of ["beta", "stable"]) {
+    const r = candidate(one.merge, { higher: 1, channel });
+    assert.ok(!r.ok);
+    assert.match(r.text, new RegExp(`::error::build [0-9]+ of ${one.merge} may not be published on the ${channel} channel`));
+    assert.match(r.calls.at(-1), new RegExp(`--channel ${channel}$`));
+    assert.equal(r.output, "");
+  }
+  const owner = candidate(one.merge, { higher: 1, ownerTest: true });
+  assert.ok(owner.ok, owner.text);
+  assert.deepEqual([owner.calls.length, owner.output], [1, `sha=${one.merge}\n`]);
+});
+
+test("#3059: a main commit whose signing script cannot name its source commit is refused", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, old } = releaseWorld(t);
+  const r = candidate(old);
+  assert.ok(!r.ok);
+  assert.match(r.text, /predates --source-commit/);
+  assert.deepEqual([r.calls, r.output], [[], ""]);
+  // The marker the workflow looks for is really in the signing script.
+  assert.ok(fs.readFileSync("desktop/native/tools/distribution/developer_id.py", "utf8").includes("'--source-commit'"));
+});
+
+test("#3059: only the candidate job may run or name another commit than the accepted one", { skip: !HAVE_YAML }, () => {
+  const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
+  assert.deepEqual(macosReleaseProblems(real, MACOS_RELEASE_PATH), []);
+  const { jobs } = parseWorkflowYaml(real).doc;
+  for (const id of ["build", "sign", "feed"]) assert.equal(jobs[id].steps[0].with.ref, "${{ needs.candidate.outputs.sha }}", id);
+  const job = (id, from, to) => {
+    const at = real.indexOf(`\n  ${id}:\n`), text = real.slice(at);
+    assert.ok(at > 0 && text.includes(from), id + ": " + from);
+    return real.slice(0, at) + text.replace(from, () => to);
+  };
+  const ref = "          ref: ${{ needs.candidate.outputs.sha }}\n";
+  for (const [why, text, want] of [
+    ...["build", "sign", "feed"].flatMap((id) => [
+      ["no ref in " + id, job(id, ref, ""), /must check out exactly the accepted commit/],
+      ["the head in " + id, job(id, ref, "          ref: ${{ github.sha }}\n"), /must check out exactly the accepted commit/],
+      ["the raw input in " + id, job(id, ref, "          ref: ${{ inputs.expected_sha }}\n"), /must check out exactly the accepted commit/],
+      ["another repository in " + id, job(id, ref, ref + "          repository: example/other\n"), /must check out exactly the accepted commit/],
+    ]),
+    ["the draft tag at the head", real.replace('--target "$SOURCE_COMMIT"', '--target "$GITHUB_SHA"'), /may name no commit but the accepted one/],
+    ["the workflow commit in the draft notes", real.replace("modelplan/modelplan $SOURCE_COMMIT, run", "modelplan/modelplan $GITHUB_WORKFLOW_SHA, run"), /may name no commit but the accepted one/],
+    ["sign without the candidate", real.replace("needs: [candidate, build]\n", "needs: build\n"), /must need the candidate job/],
+    ["the raw input as the output", real.replace("sha: ${{ steps.accept.outputs.sha }}", "sha: ${{ inputs.expected_sha }}"), /only the commit its last step accepted/],
+    ["a check that may fail", real.replace("      - name: Require full train proof at the release commit\n", "      - name: Require full train proof at the release commit\n        continue-on-error: true\n"), /run every check and fail on each/],
+    ["a check that may be skipped", real.replace("      - name: Require full train proof at the release commit\n", "      - name: Require full train proof at the release commit\n        if: ${{ !inputs.owner_test }}\n"), /run every check and fail on each/],
+  ]) { assert.notEqual(text, real, why); assert.ok(macosReleaseProblems(text, MACOS_RELEASE_PATH).some((p) => want.test(p)), why); }
 });
 
 test("D594: only the sign job of macos-release.yml names the macos-release environment or a secret", () => {
