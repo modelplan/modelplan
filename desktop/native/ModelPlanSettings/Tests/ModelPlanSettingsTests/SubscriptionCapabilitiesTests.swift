@@ -46,6 +46,19 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         XCTAssertEqual(keychain.fix?.target, .allowKeychain)
     }
 
+    /// P2-54: the pasted key's own Keychain item is unreadable: the row asks for a new paste, never for ZCode's saved login.
+    @MainActor func testAnUnreadablePastedKeyAsksForANewPaste() throws {
+        for tool in ["zai", "opencodego"] {
+            let card = try XCTUnwrap(ReaderCauseTable.entry(code: "keychain_not_found", tool: tool))
+            XCTAssertEqual(card.reason, .init("Keychain access needed", "需要允许读取钥匙串"))
+            XCTAssertEqual(card.action, .init("Paste the key again in Settings", "在设置中重新粘贴密钥"))
+            XCTAssertEqual(ReaderCauseTable.rowEntry(code: "keychain_not_found", tool: tool, keyEntryAvailable: true)?.target, .addKey)
+            XCTAssertEqual(status(tool, scopes: [], code: "keychain_not_found").fix?.target, .openSettings, "no key entry in this host")
+        }
+        XCTAssertEqual(status("claude", scopes: [], code: "keychain_not_found").fix?.target, .allowKeychain)
+        XCTAssertFalse(ScopeConsentController.savedLoginWaitingCodes.contains("keychain_not_found"))
+    }
+
     func testChangedFormatChecksForUpdatesAndNotProvidedPartsSayWhy() throws {
         let s = status("kiro", scopes: ["kiro.runtime_usage"], code: "schema_changed")
         XCTAssertEqual(words(s), ["读不到", "不提供", "不提供"])

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 const (
@@ -64,6 +65,12 @@ func recordAdviceSaveError(cache, code string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
+	// Taken for `modelplan reset`, which holds it while it removes this record (cleanreset/datalocks.go).
+	unlock, ok := consent.TryCacheLock(filepath.Join(dir, "advice-save-error.lock"))
+	if !ok {
+		return errors.New("advice save record busy")
+	}
+	defer unlock()
 	f, err := os.CreateTemp(dir, ".advice-error-*")
 	if err != nil {
 		return err

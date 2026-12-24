@@ -69,6 +69,41 @@ final class TEShellRedrawTests: XCTestCase {
     XCTAssertNil(redraw.dropped(redraw.submitted(), .covered))
     XCTAssertTrue(redraw.cameOnScreen())
   }
+
+  /// Draws and drops visible pictures until no further try is asked for.
+  private func useUpDropTries(_ redraw: inout TEShellRedraw) {
+    redraw.stateChanged()
+    for _ in 0..<TEShellRedraw.dropTries { XCTAssertNotNil(redraw.dropped(redraw.submitted(), .visible)) }
+  }
+
+  /// #2898: retries used up, covered, visible again, first picture dropped: the next try is asked for.
+  func testAWindowUncoveredAfterItsDropTriesWereUsedUpGetsNewOnes() {
+    var redraw = TEShellRedraw()
+    useUpDropTries(&redraw)
+    XCTAssertNil(redraw.dropped(redraw.submitted(), .covered))
+    XCTAssertTrue(redraw.cameOnScreen())
+    XCTAssertEqual(redraw.dropped(redraw.submitted(), .visible) ?? 0, 1.0 / 60, accuracy: 0.0001)
+  }
+
+  /// The same when the last picture was dropped before the window was covered, so only the notice tells of the cover.
+  func testAWindowCoveredAfterItsLastDropGetsNewTriesOnceVisible() {
+    var redraw = TEShellRedraw()
+    useUpDropTries(&redraw)
+    XCTAssertNil(redraw.dropped(redraw.submitted(), .visible))
+    redraw.wentOutOfSight()
+    XCTAssertTrue(redraw.cameOnScreen())
+    var tries = 0
+    while redraw.dropped(redraw.submitted(), .visible) != nil, tries < 100 { tries += 1 }
+    XCTAssertEqual(tries, TEShellRedraw.dropTries, "new tries, still limited")
+  }
+
+  func testANoticeForAWindowThatStayedVisibleRenewsNoDropTries() {
+    var redraw = TEShellRedraw()
+    useUpDropTries(&redraw)
+    XCTAssertNil(redraw.dropped(redraw.submitted(), .visible))
+    XCTAssertTrue(redraw.cameOnScreen())
+    XCTAssertNil(redraw.dropped(redraw.submitted(), .visible))
+  }
 }
 
 #if canImport(AppKit)
@@ -103,6 +138,20 @@ import MetalKit
     spin(0.3)
     XCTAssertEqual(view.retryCount, 0)
     XCTAssertTrue(view.redraw.isOwed, "the debt stays for the reopen")
+  }
+
+  /// #2898: the view tells the redraw state when it is hidden, also when no pass runs meanwhile.
+  func testAHiddenViewIsRememberedUntilItIsVisibleAgain() throws {
+    let view = try shell()
+    view.visibilityOverride = .visible
+    view.drawIfOwed()
+    XCTAssertFalse(view.redraw.wasHidden)
+    view.visibilityOverride = .offScreen
+    view.viewDidHide()
+    XCTAssertTrue(view.redraw.wasHidden)
+    view.visibilityOverride = .visible
+    view.viewDidUnhide()
+    XCTAssertFalse(view.redraw.wasHidden)
   }
 }
 #endif

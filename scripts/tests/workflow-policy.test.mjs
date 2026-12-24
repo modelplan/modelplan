@@ -16,6 +16,7 @@ import { compileRunProblem, GATES_APP_BOT } from "../pr-review/sol.mjs";
 import { spawnSync } from "node:child_process";
 import { FALLBACK_LEGS } from "../train/fallback.mjs";
 import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
+import { WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
@@ -525,7 +526,7 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.match(text, /^  schedule:\n    - cron: "[0-9]+ [0-9]+ \* \* \*"\n/m, "a nightly schedule");
   assert.doesNotMatch(text, /gui-ci/, "no label starts a GUI leg on pull_request");
   const scope = job("gui-scope");
-  assert.match(scope, /if: \$\{\{ !cancelled\(\) && !inputs\.mac_ci_probe && !inputs\.perf && \(\(github\.event_name == 'workflow_dispatch' && \(inputs\.gui \|\| inputs\.sha != ''\)\) \|\| \(github\.event_name == 'merge_group' && needs\.queue-scope\.outputs\.gui == 'true'\) \|\| github\.event_name == 'schedule'\) \}\}/);
+  assert.match(scope, /if: \$\{\{ !cancelled\(\) && !inputs\.mac_ci_probe && !inputs\.perf && \(\(github\.event_name == 'workflow_dispatch' && \(inputs\.gui \|\| inputs\.sha != ''\)\) \|\| \(github\.event_name == 'merge_group' && \(needs\.queue-scope\.outputs\.gui == 'true' \|\| inputs\.queue_gui == 'true'\)\) \|\| github\.event_name == 'schedule'\) \}\}/);
   for (const name of ["native", "native-hosted", "native-owner-gui"]) {
     const body = job(name);
     assert.match(body, /needs: \[gui-scope, gui-defer, gui-pool\]\n/, name);
@@ -719,6 +720,9 @@ test("the compile runner is confined to main's mac-compile.yml trigger, dispatch
     ["          path: pr\n          persist-credentials: false\n", "          path: pr\n"],                                         // persisted credentials
     ["          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          T: ${{ secrets.X }}\n"], // a secret
     ["slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]", "slot: [modelplan-mac-gui]"],                                    // another runner
+    ["'modelplan-compile-slot-2') && 'modelplan-compile-slot-2'", "'modelplan-compile-slot-2') && 'none'"],                       // #2260: a current slot queues a job
+    ["        exclude:\n", "        include:\n"],                                                                                    // more legs
+    ["slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]", "slot: ${{ fromJSON(needs.plan.outputs.seed_slots) }}"],
     ['modelplan-compile, "${{ matrix.slot }}"]', '"${{ matrix.slot }}"]'],                                                        // outside the compile pool
     ["needs.plan.outputs.plan != '' && github.repository", "true && github.repository"],                                          // seed gate changed
     ["  compile:\n", "  compile2:\n    needs: plan\n    " + MAC_COMPILE_IF + "\n    " + MAC_COMPILE_ROUTE + "\n    steps: []\n  compile:\n"], // a second Mac job
@@ -1261,12 +1265,13 @@ test("2422: required heavy families skip draft scope, rerun on ready, and retain
     assert.equal(runTitle("merge_group", false), "", family);
     const scope = doc.jobs["queue-scope"];
     const condition = scope.if.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
-    const enabled = (event_name, draft) => new Function("github", "return " + condition)({
+    const enabled = (event_name, draft, inputs = {}) => new Function("github", "inputs", "return " + condition)({
       event_name, event: { pull_request: { draft } },
-    });
+    }, inputs);
     assert.equal(enabled("pull_request", true), false, family);
     assert.equal(enabled("pull_request", false), true, family);
     assert.equal(enabled("merge_group", false), true, family);
+    for (const queue_run of ["true", "false"]) assert.equal(enabled("merge_group", false, { queue_run }), false, `${family}: the shared decision replaces the local one`);
     assert.ok(doc.on.pull_request.types.includes("ready_for_review"), family);
     assert.ok(doc.on.pull_request.types.includes("synchronize"), family);
     const paths = scope.steps.find((step) => step.id === "scope").env.QUEUE_PATHS;
@@ -1276,7 +1281,8 @@ test("2422: required heavy families skip draft scope, rerun on ready, and retain
       assert.equal(matches.test("desktop/native/Sources/ModelPlanShell/Example.swift"), true, family);
     }
     assert.ok(doc.on.push.paths.length, family);
-    assert.deepEqual(doc.on.merge_group, { types: ["checks_requested"] }, family);
+    assert.equal(doc.on.merge_group, undefined, family);
+    assert.equal(doc.on.workflow_call.inputs.queue_run.type, "string", family);
   }
 });
 
@@ -1341,7 +1347,12 @@ test("U11 cockpit webkit: the suite is sharded and one aggregate job named webki
   const list = /^\s+shard: \[([\d, ]+)\]$/m.exec(shard)?.[1].split(",").map((n) => Number(n.trim()));
   assert.ok(list && list.length >= 4 && list.every((n, i) => n === i + 1), "matrix shard: [1..N] with N >= 4");
   assert.match(shard, /fail-fast: false/);
-  assert.ok(shard.includes(`--shard=${"$"}{{ matrix.shard }}/${list.length}`), "every shard passes --shard=<i>/<N> with the matrix size");
+  assert.deepEqual(list, [...WEBKIT_SHARDS], "the matrix and the merge gate (queue-mac.mjs WEBKIT_SHARDS) name the same shards");
+  // Both the test run and the evidence listing split by the matrix's own size: a copied number could differ between them.
+  const split = `--shard=${"$"}{{ matrix.shard }}/${"$"}{{ strategy.job-total }}`;
+  assert.equal(shard.split(split).length - 1, 2, "the run and the listing pass --shard=<i>/<matrix size>");
+  assert.equal(shard.split("--shard=").length - 1, 2, "no other --shard split");
+  assert.match(shard, /^      matrix:\n        shard: \[[\d, ]+\]\n {4}steps:$/m, "one matrix key, so strategy.job-total is the shard count");
   assert.match(shard, /^    name: webkit-shard \/ \$\{\{ matrix\.shard \}\}$/m, "shard jobs are named so the gate table matches them");
   assert.match(shard, /^    timeout-minutes: \d+$/m);
   assert.match(shard, /needs\.queue-scope\.outputs\.run == 'true'/);

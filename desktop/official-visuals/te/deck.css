@@ -17,7 +17,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-range-left:188px; --te-range-top:20px; --te-range-width:244px; --te-range-height:24px;
   --te-range-radius:5px; --te-range-inset:2px; --te-range-thumb-width:80px; --te-range-thumb-height:20px;
   --te-range-type:500 11px var(--te-font);
-  --te-range-label:#5f6061; --te-range-label-selected:#f2f2ee;
+  --te-range-label:#5f6061; --te-range-label-selected:#f2f2ee; --te-range-ink:#515254; --te-range-ink-lit:#fff;
   --te-range-track-shadow:inset 0 1px 1.5px rgba(0,0,0,.25),0 0 0 .5px rgba(0,0,0,.2);
   --te-range-thumb-shadow:inset 0 -1px 0 #525355,0 .5px 1px rgba(0,0,0,.25);
   --te-range-motion:150ms var(--te-key-ease);
@@ -71,7 +71,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 }
 #cockpit.te-deck[data-finish=black] {
   --te-focus-ink:var(--te-focus-light);
-  --te-range-label:#b9bbbe; --te-range-label-selected:var(--te-range-label);
+  --te-range-label:#b9bbbe; --te-range-label-selected:var(--te-range-label); --te-range-ink:#b9bbbe;
   --te-range-track-shadow:inset 0 1px 1.5px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.10);
   --te-range-thumb-shadow:inset 0 .5px 0 rgba(255,255,255,.12),0 .5px 1px rgba(0,0,0,.5);
   --te-plate:#2a2c2f; --te-plate-base:#232528; --te-plate-light:.06;
@@ -228,7 +228,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 @keyframes te-breathe { 0%,100% { opacity:1 } 60% { opacity:.35 } }
 @media (prefers-reduced-motion:no-preference) {
-  .te-deck[data-active=true][data-reduce-motion=false] :is(.te-sub[data-running=true][aria-pressed=false] .te-running-lamp, .te-glance-run-dot) {
+  .te-deck[data-active=true][data-reduce-motion=false]:not([data-steady-lamp=true]) :is(.te-sub[data-running=true][aria-pressed=false] .te-running-lamp, .te-glance-run-dot) {
     animation:te-breathe var(--te-lamp-breath-time) cubic-bezier(.45,0,.55,1) infinite;
   }
 }
@@ -244,7 +244,17 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-range .te-key { position:relative; flex:1; height:var(--te-range-height); padding:0;
   display:flex; align-items:center; justify-content:center; font:var(--te-range-type);
   background:none; color:var(--te-range-label); border-radius:0; box-shadow:none; transform:none }
+/* P2-60 (TE-D26-129): the real labels stay for hit-testing and assistive technology; two ink layers draw them, dark outside the thumb
+   and white (600) inside it, both clipped to the thumb's live position. */
+.te-deck .te-range .te-key { -webkit-text-fill-color:transparent }
 .te-deck .te-range .te-key[aria-pressed=true] { color:var(--te-range-label-selected) }
+.te-deck .te-range-ink { position:absolute; left:0; top:0; width:var(--te-range-width); height:var(--te-range-height); display:flex;
+  pointer-events:none; font:var(--te-range-type); color:var(--te-range-ink) }
+.te-deck .te-range-ink span { flex:1; display:flex; align-items:center; justify-content:center }
+.te-deck .te-range-lit { position:absolute; inset:0; overflow:hidden; border-radius:inherit }
+.te-deck .te-range-lit .te-range-ink { left:calc(-1 * var(--te-range-inset)); top:calc(-1 * var(--te-range-inset)); color:var(--te-range-ink-lit);
+  font-weight:600; transform:translateX(calc(var(--te-range-index,0) * -1 * var(--te-range-thumb-width))); transition:transform var(--te-range-motion) }
+.te-deck[data-reduce-motion=true] .te-range-lit .te-range-ink { transition:none }
 .te-deck .te-range-thumb { position:absolute; left:var(--te-range-inset); top:var(--te-range-inset);
   width:var(--te-range-thumb-width); height:var(--te-range-thumb-height); border-radius:var(--te-key-radius);
   background:var(--te-lever); box-shadow:var(--te-range-thumb-shadow); pointer-events:none;
@@ -397,12 +407,14 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row) .te-value { color:var(--te-ink) }
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row).stale .te-value { color:var(--te-muted) }
 .te-deck :is(.te-usage-chart,.te-snapshot-usage-chart) h2 { margin-top:4px; margin-bottom:10px; white-space:nowrap; font:700 14px/1.2 var(--te-font) }
-.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-peak=true] h2 { margin-bottom:4px }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart):is([data-peak=true],[data-foot]) h2 { margin-bottom:4px }
 .te-deck .te-usage-peak { position:absolute; right:5px; bottom:1px; color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
+/* #2709: a waiting tool on another page, on the peak note's line at the left; the note keeps the right end. */
+.te-deck .te-lower .te-usage-waiting { position:absolute; left:30px; bottom:1px; max-width:340px; margin:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font:500 11px/1.2 var(--te-font) }
 .te-deck .te-usage-bars { display:flex; white-space:nowrap }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) { position:relative; display:grid; grid-template-rows:66px 18px; justify-items:center;
   flex:1 1 0; min-width:0; color:var(--te-muted); font:500 11px/18px var(--te-font) }
-.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-peak=true] :is(.te-usage-slot,.te-snapshot-usage-slot) { grid-template-rows:52px 18px }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart):is([data-peak=true],[data-foot]) :is(.te-usage-slot,.te-snapshot-usage-slot) { grid-template-rows:52px 18px }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot)[data-peak=true]::before { content:''; position:absolute; inset:0 0 18px;
   background:repeating-linear-gradient(135deg,transparent 0 2.8px,var(--te-rule) 2.8px 4px) }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) :is([data-role=te-usage-bar],[data-snapshot-role=te-usage-bar]) { align-self:end; position:relative; width:62%;
@@ -432,6 +444,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-tape-track > span, .te-deck .te-tape-overlay > i { position:absolute; display:block }
 .te-deck .te-tape-track > .te-tape-retained { height:7px; background:#6a6a66 }
 .te-deck .te-tape-track > .te-tape-retained-reset { width:1px; height:11px; top:-2px; background:var(--te-muted) }
+.te-deck .te-tape-track > .te-tape-unread { left:4px; top:50%; transform:translateY(-50%); line-height:1; color:var(--te-muted); white-space:nowrap }
 .te-deck .te-tape-track > .te-tape-metered { top:2px; height:3px; background:var(--te-ink) }
 .te-deck .te-tape-track .te-tape-available { height:7px; background:var(--te-ink) }
 .te-deck .te-tape-track .te-tape-unavailable { height:7px; border:1px dashed var(--te-rule) }
@@ -498,7 +511,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   top:-3px; width:3px; height:13px; margin-left:-1.5px; border:0; border-inline:1px solid var(--te-glass);
   background-clip:padding-box; background-color:var(--te-ink);
 }
-.te-deck .te-time[data-strip] .te-tape-track > .te-tape-retained-reset { background-color:var(--te-muted) }
+/* An old reading's peaks lie over its grey band and under its reset marks. */
+.te-deck .te-time[data-strip] .te-tape-track > .te-tape-retained-reset { z-index:1; background-color:var(--te-muted) }
 .te-deck .te-time[data-strip] .te-tape-cursor[data-hover=false]::before {
   content:''; position:absolute; inset:8px -1px 0;
   background:repeating-linear-gradient(to bottom,var(--te-glass) 0 7px,transparent 7px 12px);
@@ -514,6 +528,11 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   z-index:1; background:repeating-linear-gradient(135deg,transparent 0 1.9px,var(--te-glass) 1.9px 3px); opacity:1;
 }
 .te-deck .te-time[data-strip] .te-tape-reset[data-measured=false] { stroke-dasharray:1 1 }
+/* #2710: one line in the fourth row, whatever the number of lanes: from 220 pt, baseline 400 pt. The cursor passes behind it. */
+.te-deck .te-lower .te-time[data-strip] .te-tape-peaks-note {
+  position:absolute; z-index:3; top:69.5px; left:106px; max-width:calc(100% - 106px); margin:0; overflow:hidden;
+  color:var(--te-muted); background:var(--te-glass); font-size:11px; line-height:13px; white-space:nowrap; text-overflow:ellipsis;
+}
 .te-deck .te-time[data-strip] button.te-tape-announced { z-index:2 }
 .te-deck .te-time[data-strip] .te-tape-announced[data-confirmed=true] { background:var(--te-ink) }
 .te-deck .te-time[data-strip][data-range="30d"] .te-tape-announced { background:none }
@@ -603,7 +622,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-reminder-action:focus-visible span { visibility:visible }
 .te-deck .te-screen[data-consent=true] :is(.te-top,.te-snapshot-top)[data-single=true] { height:96px }
 .te-deck .te-screen[data-consent=true] :is(.te-top,.te-snapshot-top)[data-single=true] + :is(.te-lower,.te-snapshot-lower) { height:256px; padding-top:10px }
-.te-deck .te-focused-consent { display:flex; align-items:center; min-height:48px; white-space:nowrap }
+.te-deck .te-focused-consent { display:flex; align-items:center; gap:8px; min-height:48px; white-space:nowrap }
+.te-deck .te-focused-consent button.te-outline { margin:0; border:1px solid var(--te-ink); border-radius:0; padding:3px 6px; color:var(--te-ink);
+  background:transparent; font:700 11px/1 var(--te-font); cursor:pointer }
 .te-deck .te-first-row { display:grid; grid-template-columns:18px 100px 1fr; align-items:center; gap:8px; min-height:44px }
 .te-deck .te-first-row button, .te-deck button[data-act^="extra:"] { min-width:0; max-width:100%; white-space:nowrap }
 .te-deck .te-first-row button, .te-deck .te-consent-link { justify-self:start; padding:3px 0; color:inherit; font-size:14px; font-weight:700; text-align:left }
@@ -658,9 +679,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-dot .preview .off { fill:#cfcfca }
 .te-deck .te-dot .preview .slot { stroke:#b9b9b4 }
 .te-deck .te-dot .preview circle.star { fill:#111 }
-.te-reading-progress { display:flex; gap:4px; padding:8px }
-.te-reading-progress i { width:4px; height:4px; background:#959592 }
-.te-deck[data-reduce-motion=false] .te-reading-progress i { animation:te-reading-cell 240ms step-end both }
+/* P2-60 (TE-D26-082): three 3 x 3 squares 2 apart; the first is lit at once, one more every 240 ms, all lit stays; reduced motion shows three static grey squares. */
+.te-reading-progress { display:flex; gap:2px; padding:8px }
+.te-reading-progress i { width:3px; height:3px; background:#959592 }
+.te-deck[data-reduce-motion=false] .te-reading-progress i { background:#3c3c3a; animation:te-reading-cell 1ms step-end both }
 .te-deck[data-reduce-motion=false] .te-reading-progress i:nth-child(2) { animation-delay:240ms }
 .te-deck[data-reduce-motion=false] .te-reading-progress i:nth-child(3) { animation-delay:480ms }
 @keyframes te-reading-cell { to { background:#f0f0ec } }
@@ -766,6 +788,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) { height:41px }
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:700 11px/1.2 var(--te-font) }
+.te-deck :is(.te-top,.te-snapshot-top) .te-map-waiting { position:absolute; right:5px; bottom:0; max-width:190px; margin:0;
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:13px }
 .te-deck .te-effort-map { display:block; width:100%; height:192px; color:var(--te-muted) }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
 /* Ruling 1216 A5 (prototype map19 / map3d19): quiet grid so the data lines lead; the vertical axis of the 3D view is the brightest of them. */
@@ -887,7 +911,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   font:500 11px/14px var(--te-font); color:var(--te-print) }
 
 .te-tour-shade, .te-tour-border { position:absolute; border-radius:6px; pointer-events:none }
-.te-tour-shade { z-index:15; box-shadow:0 0 0 800px rgb(4 7 8 / .54) }
+.te-tour-shade { z-index:15; box-shadow:0 0 0 800px rgb(4 7 8 / .28) }
 .te-tour-border { z-index:17; border:1px solid var(--te-accent) }
 .te-deck[data-tour-step] .te-screen { z-index:16 }
 .te-deck[data-tour-step] :is(.te-lower,.te-snapshot-lower) > * { visibility:hidden }
@@ -911,6 +935,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-tour-step] .te-first-row { min-height:48px; border-bottom:1px solid var(--te-empty) }
 .te-deck .te-tour-add { margin:8px 0 0; padding:6px 8px; border:1px dashed var(--te-rule); color:var(--te-muted) }
 .te-tour-controls button { appearance:none; padding:0; border:0; font:inherit; color:inherit; background:none; cursor:pointer }
+#cockpit.te-deck[data-kbd-nav] .te-tour-controls button:focus { outline:1px solid var(--te-focus-light); outline-offset:1px }
 .te-tour-controls button:hover { color:var(--te-ink); text-decoration:underline }
 .te-panel[data-panel="settings"] .te-panel-rows { overflow: auto; }
 .te-deck .te-gap-reading { background:none; border:0; padding:0; color:inherit; font:inherit; cursor:pointer }
@@ -971,7 +996,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-tape-available { background:var(--te-month-band-fill,#e9e9e5) }
 /* The strip's dark peak pattern: the grey one is nearly invisible on this light band. Reset marks stay on top. */
 .te-deck[data-form=glance] .te-tape-track .te-tape-peak { background:repeating-linear-gradient(135deg,transparent 0 1.9px,var(--te-glass) 1.9px 3px); opacity:1 }
-.te-deck[data-form=glance] .te-tape-retained { background:var(--te-rule) }
 .te-deck[data-form=glance] .te-tape-metered { top:1px; height:3px; background:var(--te-ink) }
 .te-deck .te-tape-empty-rail { top:2px; height:1px; background:var(--te-rule) }
 .te-deck .te-tape-forecast { top:2px; height:1px;

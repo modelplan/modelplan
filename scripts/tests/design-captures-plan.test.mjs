@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { parseDeclaration, plan, registryProblems } from "../design-captures-plan.mjs";
+import { missingDeclaration, parseDeclaration, plan, registryProblems } from "../design-captures-plan.mjs";
 
 const registry = JSON.parse(fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
 
@@ -42,6 +42,29 @@ test("an unknown id or empty declaration is rejected", () => {
   assert.match(parseDeclaration("Design-captures: x", { default: "x", scenarios: {} }).error, /registry is invalid/);
 });
 
+const SETTINGS = "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsGrid.swift";
+
+test("a change to a captured surface without a declaration fails and names what to declare", () => {
+  for (const body of ["", null, "Visual-change: deck", "Visual-change: none\nVisual-change: deck", "Visual-change:", "see Design-captures: below"]) {
+    const { error } = plan(body, registry, ["docs/x.md", SETTINGS]);
+    assert.match(error ?? "", /changes desktop\/native\/ModelPlanSettings\/Sources\/.*Design-captures: <id>.*settings-general, 2487-te-settings.*Visual-change: none/, String(body));
+  }
+  for (const body of ["Design-captures: 2487-te-settings", "Visual-change: none", "**Visual-change:** `none`; order only"]) {
+    assert.equal(plan(body, registry, [SETTINGS]).error, undefined, body);
+  }
+  for (const path of ["desktop/native/ModelPlanSettings/Tests/X.swift", "desktop/cockpit/src/deck.ts", "docs/x.md"]) {
+    assert.equal(missingDeclaration("Visual-change: deck", [path], registry), null, path);
+  }
+});
+
+test("registered surfaces are directories that exist and name registered scenarios", () => {
+  assert.ok(registry.surfaces.length);
+  for (const s of registry.surfaces) assert.ok(fs.statSync(new URL(`../../${s.path}`, import.meta.url)).isDirectory(), s.path);
+  for (const bad of [{ path: "a", scenarios: ["settings-general"] }, { path: "../a/", scenarios: ["settings-general"] }, { path: "a/", scenarios: [] }, { path: "a/", scenarios: ["nope"] }]) {
+    assert.notDeepEqual(registryProblems({ ...registry, surfaces: [bad] }), [], JSON.stringify(bad));
+  }
+});
+
 test("the plan carries the registry entry and whether npm is needed", () => {
   const p = plan("Design-captures: 2417-settings-alerts", registry);
   assert.equal(p.npm, true);
@@ -71,6 +94,63 @@ test("the 2404 scenarios run both opt-in captures from a trusted harness and req
   assert.deepEqual(pages.outputs, ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`)));
   assert.deepEqual(frames.outputs, ["silver-light", "silver-dark", "black-light", "black-dark", "pressed", "keyboard-focus", "disabled"]
     .map((name) => `${name}.png`));
+});
+
+test("the widget scenarios name tests of their trusted harness, and every picture those tests write", () => {
+  const p = plan("Design-captures: 2592-te-widget-timeout, 2776-te-widget-lamp, 2794-te-widget-float", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const [timeout, lamp, float] = p.scenarios;
+  for (const s of p.scenarios) {
+    assert.equal(s.harnessFiles.length, 1);
+    const harness = fs.readFileSync(new URL(`../../${s.harnessFiles[0]}`, import.meta.url), "utf8");
+    const [type, method] = s.filter.split("/");
+    assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+    for (const flag of s.swiftFlags) assert.ok(harness.includes(`#if ${flag.slice(2)}\n`), flag);
+  }
+  const of = (...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), ["widget"]).map((name) => `${name}.png`);
+  const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
+  same(timeout.outputs, of(["timeout"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]));
+  same(lamp.outputs, of(["lamp"], ["off", "unread", "deck-open"], ["silver", "black"], ["1x", "3x"]));
+  same(float.outputs, [...of(["docked", "floating"], ["silver", "black"], ["display", "2x"]), "position-line.txt"]);
+  // The unread state exists only in #2776, so only that scenario may ask for it.
+  assert.deepEqual([timeout, lamp, float].map((s) => s.swiftFlags), [[], ["-DMODELPLAN_WIDGET_UNREAD"], []]);
+});
+
+test("the strip and face scenarios name tests of their trusted harness, and every picture those tests write", () => {
+  const p = plan("Design-captures: 2848-te-widget-strip, 2088-te-widget-face", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift";
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  for (const s of p.scenarios) {
+    assert.deepEqual(s.harnessFiles, [file]);
+    // Neither captured pull request needs a call main lacks.
+    assert.deepEqual(s.swiftFlags, []);
+    const [type, method] = s.filter.split("/");
+    assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+  }
+  const [strip, face] = p.scenarios;
+  const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
+  const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
+  same(strip.outputs, of("strip", ["rest", "hover", "open"], ["silver", "black"], ["display", "2x"]));
+  same(face.outputs, of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]));
+});
+
+test("the Glance fallback plate scenario names a test of its trusted harness, and every picture that test writes", () => {
+  const p = plan("Design-captures: 2365-te-glance-fallback-plate", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const [s] = p.scenarios;
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture2365.swift";
+  assert.deepEqual(s.harnessFiles, [file]);
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const [type, method] = s.filter.split("/");
+  assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+  // The switch to the plate without the material exists only in #2780, so this scenario asks for it.
+  assert.deepEqual(s.swiftFlags, ["-DMODELPLAN_GLANCE_FALLBACK_KEYS"]);
+  assert.ok(harness.includes(`#if ${s.swiftFlags[0].slice(2)}\n`));
+  assert.deepEqual(s.outputs, ["silver", "black"].flatMap((finish) => ["1x", "keys-8x"].map((size) => `glance-fallback-plate-${finish}-${size}.png`)));
 });
 
 // Runs the workflow's capture step with stubbed tools for a non-2417 PR that lists both scenarios.
@@ -217,4 +297,24 @@ test("the images of scenarios that passed survive a later failure, and nothing o
   assert.equal(upload.if, "failure()");
   assert.match(upload.with.name, /^design-captures-partial-pr-/);
   assert.equal(upload.with.path, "${{ runner.temp }}/design-captures-passed/");
+});
+
+test("the workflow's declaration step fails before the build on a missing declaration", { skip: !HAVE_YAML }, (t) => {
+  const workflow = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/design-captures.yml", import.meta.url), "utf8"));
+  const step = workflow.doc.jobs["design-captures"].steps.find((item) => item.id === "plan");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-plan-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const file of ["scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json"]) {
+    fs.cpSync(new URL(`../../${file}`, import.meta.url), path.join(dir, "trusted", file));
+  }
+  const output = path.join(dir, "output");
+  for (const [body, status] of [["Visual-change: deck", 1], ["Visual-change: none", 0], ["Design-captures: 2487-te-settings", 0]]) {
+    fs.writeFileSync(output, "");
+    fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\ncase "$*" in *"/pulls/7/files"*) echo ${SETTINGS};; *) echo '${body}';; esac\n`, { mode: 0o755 });
+    const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], { cwd: dir, encoding: "utf8",
+      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", PR: "7" } });
+    assert.equal(r.status, status, body + r.stdout + r.stderr);
+    assert.equal(/^::error::This PR changes .*Design-captures: <id>/m.test(r.stdout), status === 1, r.stdout);
+    assert.equal(fs.readFileSync(output, "utf8").includes("plan="), status === 0);
+  }
 });
