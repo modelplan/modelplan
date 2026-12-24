@@ -89,6 +89,8 @@ export const CLAUDE_LANE = "(ghclaude)";   // #2802: counts only as an App revie
 export const APP_REVIEW_LANES = Object.freeze(["(ghsol)", "(ghglm)", CLAUDE_LANE]);
 // First line of the App's review body (scripts/pr-review/app.mjs writes it): "REVIEWER-APP: merge|block @ <40 hex> (<lane>)".
 export const APP_REVIEW_RE = /^REVIEWER-APP: (merge|block) @ ([0-9a-f]{40}) \(([a-z0-9]+(?:-[a-z0-9]+)*)\)$/;
+// #3036: first line of a review that scripts/pr-review/app.mjs submitDecision wrote, with the digest of the reviewer evidence it judged.
+export const APP_DECISION_RE = /^REVIEW-DECISION: (approve|changes) @ ([0-9a-f]{40}) ([0-9a-f]{64})$/;
 // A native review from the App counts as that lane's VERDICT at the reviewed commit only when everything agrees: the
 // review state (APPROVED = merge, CHANGES_REQUESTED = block; COMMENTED, DISMISSED and PENDING never count), the commit the
 // review is bound to (commit_id) and the first body line, which names the same verdict, the same commit and a lane in
@@ -97,7 +99,10 @@ export function appReviewVerdict(r) {
   if (!r?.submitted_at || !isReviewerApp(r.user)) return null;
   const want = r.state === "APPROVED" ? "merge" : r.state === "CHANGES_REQUESTED" ? "block" : null;
   if (!want || !SHA.test(String(r.commit_id ?? ""))) return null;
-  const m = APP_REVIEW_RE.exec(String(r.body ?? "").split("\n")[0].replace(/\r$/, ""));
+  const [first, record] = lines(String(r.body ?? ""));
+  const d = APP_DECISION_RE.exec(first), m = APP_REVIEW_RE.exec(d ? record ?? "" : first);
+  // #3036: a decision carries the Claude lane's verdict on its second line. Its own word must agree with the state and the commit.
+  if (d) return d[1] === (want === "merge" ? "approve" : "changes") && d[2] === r.commit_id && m?.[2] === d[2] && `(${m[3]})` === CLAUDE_LANE ? { verdict: m[1], sha: d[2], lane: CLAUDE_LANE } : null;
   if (!m || m[1] !== want || m[2] !== r.commit_id || !APP_REVIEW_LANES.includes(`(${m[3]})`)) return null;
   return { verdict: want, sha: r.commit_id, lane: `(${m[3]})` };
 }
@@ -107,9 +112,12 @@ export function appReviewVerdict(r) {
 // comment leaves it in place. The trusted account's request stays across pushes until it approves or the request is
 // dismissed, as GitHub does it. The reviewer App judges one commit, so only its reviews of the current head count.
 const OPINIONS = ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"];
+const opinions = (reviews) => reviews.filter((x) => x?.submitted_at && OPINIONS.includes(x.state)).sort((a, b) => (a.submitted_at < b.submitted_at ? -1 : a.submitted_at > b.submitted_at ? 1 : 0));
+// #3036: the reviewer App's standing review of this exact head, or null. Nobody else's approval is one.
+export const appOpinion = (reviews = [], head) => opinions(reviews).findLast((r) => isReviewerApp(r.user) && r.commit_id === head) ?? null;
 export function changesRequestedBy(reviews = [], head) {
   const latest = new Map();
-  for (const r of reviews.filter((x) => x?.submitted_at && OPINIONS.includes(x.state)).sort((a, b) => (a.submitted_at < b.submitted_at ? -1 : a.submitted_at > b.submitted_at ? 1 : 0))) {
+  for (const r of opinions(reviews)) {
     if (isReviewerApp(r.user) ? r.commit_id === head : isTrusted(r.user)) latest.set(r.user.id, r);
   }
   return [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED").map((r) => r.user.login);
@@ -1500,7 +1508,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   }
   const reviewGap = codex?.state === "unreadable" || (codexCounts || rv.connectorFallback) && codex?.state === "incomplete" ? codex.why
     : missing.length ? claudeHead && !claude && claudeWait || `tier ${tier}: needs ${missing.join(", ")}` : null;
-  if (reviewOnly) return res(reviewGap ? PENDING : SUCCESS, say(reviewGap ?? `tier ${tier}: review passes`), extra);   // #3036, scripts/pr-review/result.mjs
+  if (reviewOnly) return res(reviewGap ? PENDING : SUCCESS, say(reviewGap ?? `tier ${tier}: review passes`), extra);   // #3036, scripts/pr-review/app.mjs
   // A PR opened with the workflow token starts no pull_request run, so data-sync.yml dispatches ci.yml and
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are
   // required before an admitted PR can pass.

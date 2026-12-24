@@ -7936,6 +7936,75 @@ test("#2425: a failed workflow, an old list and an unreadable list still evaluat
   });
 });
 
+// #3036 takes these cases over from the stopped repair of #2925 (PR #2992): PR 7 outside the queue, where CI and desktop are separate
+// runs. CI still runs unless open is false; desktop.yml's second attempt just failed and wakes the gate. lists: what the run lists show in
+// its place, one after the other, the last one from then on; read: what a read by its id answers.
+const redWakeReplay = (change, check) => stackReplay(async ({ go, heads, runs, start, endAll, end, state, posts, statuses, setRefs }) => {
+  setRefs([]);
+  const [ci, desktop] = [R.ANCHOR_WORKFLOW, ".github/workflows/desktop.yml"], head = heads[0];
+  start(head, 9, { event: "pull_request", head_branch: "feature/7", pull_requests: [{ number: 7 }] });
+  endAll(head, ci);
+  end(head, desktop, "failure");
+  const failed = Object.assign(runs.get(head).find((run) => run.path === desktop), { run_attempt: 2 });
+  const { wr = failed, lists = [[wr]], read = wr, open = true } = change(failed);
+  if (!open) end(head, ci);
+  let n = 0;
+  state.also = (path, query) => {
+    if (path === `/actions/runs/${wr.id}`) return read;
+    if (path === "/actions/runs" && query.get("head_sha") === head)
+      return { workflow_runs: [...runs.get(head).filter((run) => run !== failed), ...lists[Math.min(n++, lists.length - 1)]] };
+  };
+  const result = await go(100, { name: "workflow_run", wr });
+  assert.equal(result.code, 0, result.out);
+  check({ result, state: statuses.get(head)?.state, posts });
+});
+
+test("#2925: a failed run that the list shows blocks the head at once, also while another required workflow still runs", async () => {
+  await redWakeReplay(() => ({}), ({ result, state }) => assert.equal(state, R.FAILURE, result.out));
+  await redWakeReplay(() => ({ open: false }), ({ result, state }) => assert.equal(state, R.FAILURE, result.out));
+  // The way back: the same head passes once the newer attempt is green.
+  await redWakeReplay((failed) => { const wr = { ...failed, run_attempt: 3, conclusion: "success" }; return { wr, open: false }; },
+    ({ result, state }) => assert.equal(state, R.SUCCESS, result.out));
+});
+
+test("#2925: a failure that the list does not show, or that no longer counts, never turns the head green while a required workflow runs", async () => {
+  const newer = (failed) => ({ ...failed, id: failed.id + 500, run_attempt: 1, conclusion: "success" });
+  const before = (failed) => ({ ...failed, run_attempt: 1, conclusion: "success" });
+  for (const [why, change] of Object.entries({
+    "list shows it running": (failed) => ({ lists: [[{ ...failed, status: "in_progress", conclusion: null }]] }),
+    "list shows the green attempt before": (failed) => ({ lists: [[before(failed)]] }),
+    "unreadable by id": (failed) => ({ lists: [[before(failed)]], read: null }),
+    "old read by id": (failed) => ({ lists: [[before(failed)]], read: before(failed) }),
+    "replaced by a newer run": (failed) => ({ lists: [[failed, newer(failed)]] }),
+    "active re-run": (failed) => ({ lists: [[{ ...failed, run_attempt: 3, status: "in_progress", conclusion: null }]], read: { ...failed, run_attempt: 3, status: "in_progress", conclusion: null } }),
+    "cancelled duplicate": (failed) => ({ wr: { ...failed, conclusion: "cancelled" }, lists: [[{ ...failed, conclusion: "cancelled" }, newer(failed)]] }),
+    "not required": (failed) => {
+      const wr = { ...failed, id: failed.id + 500, path: R.REPORT_ONLY_WORKFLOWS[0], workflow_id: "report", name: "report" };
+      return { wr, lists: [[{ ...failed, conclusion: "success" }, wr]] };
+    },
+  })) await redWakeReplay(change, ({ result, state }) => assert.notEqual(state, R.SUCCESS, `${why}\n${result.out}`));
+});
+
+// The gate leaves a pull request's desktop run to GitHub's own required "desktop result" (prPolicyRuns), so this green alone merges nothing.
+test("#2925: a failure seen once holds the head when every later read shows only the older success", { todo: "the gate forgets a failure that the run list took back; #3036 decides whether it still judges these runs" }, async () => {
+  const before = (failed) => ({ ...failed, run_attempt: 1, conclusion: "success" });
+  await redWakeReplay((failed) => ({ lists: [[failed], [before(failed)]], read: before(failed) }), ({ result, state }) => assert.notEqual(state, R.SUCCESS, result.out));
+});
+
+test("#2925: a failed desktop job inside the CI run of the first of four groups fails that group and leaves the later ones alone", async () => {
+  await stackReplay(async ({ go, groups, runs, end, wake, state, posts, statuses }) => {
+    const ci = R.ANCHOR_WORKFLOW;
+    for (const sha of groups) runs.set(sha, runs.get(sha).filter((run) => run.path === ci));
+    end(groups[0], ci, "failure");
+    const [failed] = runs.get(groups[0]);
+    state.also = (path) => path.startsWith(`/actions/runs/${failed.id}/`) ? { jobs: [{ name: "desktop / native-partition", status: "completed", conclusion: "failure", steps: [] }] } : undefined;
+    const result = await go(100, wake(groups[0], ci));
+    assert.equal(result.code, 0, result.out);
+    assert.equal(statuses.get(groups[0])?.state, R.FAILURE, result.out);
+    assert.deepEqual([...posts.keys()], [groups[0]], result.out);
+  });
+});
+
 test("#2425: the last completion decides although every run list of the evaluation is still old", async () => {
   const desktop = ".github/workflows/desktop.yml", repoChecks = R.DATA_SYNC.repoChecks;
   // The lists never catch up while the gate runs; a read by id knows the end. Two runs ended together, and this run serves both wakes.

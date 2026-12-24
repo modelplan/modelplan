@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
 import { appReviewVerdict, isReviewerApp, REVIEWER_APP } from "../merge-gates/rules.mjs";
 import { translate } from "./translator.mjs";
-import { appJobProblem, appReviewRequest, appReviewSelected } from "./app.mjs";
+import { appJobProblem, appReviewRequest, appReviewSelected, countingJob, decides, submitDecision } from "./app.mjs";
 
 const env = process.env;
 const dir = join(env.RUNNER_TEMP ?? "", "pr-review-sol");
@@ -23,9 +23,12 @@ if (env.TRANSLATE_CONNECTOR === "true") {
   const gh = client({ token: env.GH_TOKEN, repo, api });
   const open = await gh.all("/pulls?state=open", null, 3000);
   for (const pr of open.filter((p) => !p.draft && appReviewSelected(env.CODEX_TRANSLATOR_PRS, p.number))) {
-    say(`#${pr.number}: ${await translate({ gh, repo, number: pr.number })}`);
+    if (!decides(env)) say(`#${pr.number}: ${await translate({ gh, repo, number: pr.number })}`);
+    // #3036: one pull request that cannot be read does not keep the others from their decision.
+    else try { say(`#${pr.number}: ${await submitDecision({ gh, repo, number: pr.number })}`); }
+    catch (e) { say(`#${pr.number}: not decided: ${String(e?.message || e).slice(0, 200)}`); process.exitCode = 1; }
   }
-  process.exit(0);
+  process.exit();
 }
 
 const jobFile = join(dir, "app-review.json");
@@ -38,6 +41,10 @@ if (job.head !== env.HEAD_SHA) fail("the job's head is not the reviewed head");
 if (!env.GH_TOKEN) fail("no App token (the mint step did not run or failed)");
 
 const gh = client({ token: env.GH_TOKEN, repo: env.GITHUB_REPOSITORY, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
+if (decides(env) && countingJob(job)) {
+  say(`#${job.pr}: ${await submitDecision({ gh, repo: env.GITHUB_REPOSITORY, number: job.pr, job, runUrl: env.RUN_URL ?? "" })}`);
+  process.exit();
+}
 const req = appReviewRequest(job, env.RUN_URL ?? "");
 async function checkHead() {
   const pr = await gh.get(`/pulls/${job.pr}`);

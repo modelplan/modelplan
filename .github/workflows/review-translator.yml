@@ -45,4 +45,9 @@ jobs:
           TRANSLATE_CONNECTOR: 'true'
           CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
           CODEX_TRANSLATOR_PRS: ${{ vars.CODEX_TRANSLATOR_PRS }}
+          CODEX_AUTO_REVIEW: ${{ vars.CODEX_AUTO_REVIEW }}
+          CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
+          LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
+          REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}
+          REVIEW_RESULT_MODE: ${{ vars.REVIEW_RESULT_MODE }}
           GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}
