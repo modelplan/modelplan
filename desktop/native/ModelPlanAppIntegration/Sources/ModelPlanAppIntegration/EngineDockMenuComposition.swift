@@ -233,6 +233,15 @@ public struct EngineMenuRefreshResult {
         settingsDidChange?(value)
         menuDidChange?()
     }
+    /// The engine's winner while it still ranks first (the reply can be older than the seven-day window allows),
+    /// and whether the ranking covered only part of that window.
+    nonisolated static func primaryModel(_ model: WireCockpitMainModel, now: Date) -> (value: String, partial: Bool)? {
+        guard let until = EngineResetTimestampContract.date(model.validUntil), now <= until else { return nil }
+        let marks = ["low": "L", "medium": "M", "high": "H", "xhigh": "XH", "max": "MAX"]
+        var value = model.name
+        if let effort = model.effort, let mark = marks[effort] { value += " " + (model.recommended ? "★" : "") + mark }
+        return (value, model.coverage != "complete")
+    }
     public init(configuration: EngineClientConfiguration, createsNativePanels: Bool = true,
                 dockEnvironment: (@MainActor () -> DockEdgeEnvironment)? = nil, edition: ProductionEdition = .current,
                 deadlineNow: @escaping @MainActor () -> Date = { Date() },
@@ -264,12 +273,10 @@ public struct EngineMenuRefreshResult {
             guard let sum = CockpitCostTotals.subscription(store?.snapshot.cockpit, ref: ref, range: .today, now: clock.now()) else { return nil }
             return (sum.tokens, sum.estimatedUSD.flatMap(CockpitCostTotals.text))
         }
-        dock.tePrimaryModel = { [weak store] ref, _ in
+        dock.tePrimaryModel = { [weak store] ref, now in
             guard let data = store?.snapshot.cockpit, data.subscriptions.contains(where: { $0.subscriptionRef == ref }),
                   let model = data.details?.subscriptions.first(where: { $0.subscriptionRef == ref })?.mainModel else { return nil }
-            let marks = ["low": "L", "medium": "M", "high": "H", "xhigh": "XH", "max": "MAX"]
-            guard let effort = model.effort, let mark = marks[effort] else { return model.name }
-            return model.name + " " + (model.recommended ? "★" : "") + mark
+            return Self.primaryModel(model, now: now)
         }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection

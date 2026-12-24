@@ -3731,6 +3731,7 @@ public struct WireCockpitMainModel: Codable, Sendable {
     public let `tokenSessionCount`: Int
     public let `basis`: String
     public let `coverage`: String
+    public let `validUntil`: WireTimestamp
     private enum CodingKeys: String, CodingKey {
         case `model`
         case `name`
@@ -3742,8 +3743,9 @@ public struct WireCockpitMainModel: Codable, Sendable {
         case `tokenSessionCount`
         case `basis`
         case `coverage`
+        case `validUntil`
     }
-    public init(`model`: String, `name`: String, `effort`: String? = nil, `recommended`: Bool, `sessionCount`: Int, `totalTokens`: Int64, `windowSessionCount`: Int, `tokenSessionCount`: Int, `basis`: String, `coverage`: String) throws {
+    public init(`model`: String, `name`: String, `effort`: String? = nil, `recommended`: Bool, `sessionCount`: Int, `totalTokens`: Int64, `windowSessionCount`: Int, `tokenSessionCount`: Int, `basis`: String, `coverage`: String, `validUntil`: WireTimestamp) throws {
         self.`model` = `model`
         self.`name` = `name`
         self.`effort` = `effort`
@@ -3754,6 +3756,7 @@ public struct WireCockpitMainModel: Codable, Sendable {
         self.`tokenSessionCount` = `tokenSessionCount`
         self.`basis` = `basis`
         self.`coverage` = `coverage`
+        self.`validUntil` = `validUntil`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -3768,6 +3771,7 @@ public struct WireCockpitMainModel: Codable, Sendable {
         self.`tokenSessionCount` = try c.decode(Int.self, forKey: .`tokenSessionCount`)
         self.`basis` = try c.decode(String.self, forKey: .`basis`)
         self.`coverage` = try c.decode(String.self, forKey: .`coverage`)
+        self.`validUntil` = try c.decode(WireTimestamp.self, forKey: .`validUntil`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -3783,6 +3787,7 @@ public struct WireCockpitMainModel: Codable, Sendable {
         try c.encode(`tokenSessionCount`, forKey: .`tokenSessionCount`)
         try c.encode(`basis`, forKey: .`basis`)
         try c.encode(`coverage`, forKey: .`coverage`)
+        try c.encode(`validUntil`, forKey: .`validUntil`)
     }
     private func validate() throws {
         guard `sessionCount` >= 1 else { throw WireDecodeError.invalidBound }

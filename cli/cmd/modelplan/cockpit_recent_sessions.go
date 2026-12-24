@@ -127,6 +127,7 @@ func cockpitMainModels(sessions []wire.CockpitRecentSession, verified map[string
 		windowCount, tokenCount int
 		models                  map[string]*wire.CockpitMainModel
 		seen                    map[string]bool
+		counted                 []rankedSession
 	}
 	rankings := map[string]*ranking{}
 	for _, session := range sessions {
@@ -163,21 +164,56 @@ func cockpitMainModels(sessions []wire.CockpitRecentSession, verified map[string
 		r.tokenCount++
 		m.SessionCount++
 		m.TotalTokens += min(*session.TotalTokens, math.MaxInt64-m.TotalTokens)
+		r.counted = append(r.counted, rankedSession{model: model.ID, tokens: *session.TotalTokens, lastAt: session.LastObservedAt})
 	}
 	for ref, r := range rankings {
-		var main *wire.CockpitMainModel
-		for _, m := range r.models {
-			if m.TotalTokens > 0 && (main == nil || m.TotalTokens > main.TotalTokens || m.TotalTokens == main.TotalTokens && m.Model < main.Model) {
-				main = m
-			}
+		totals := make(map[string]int64, len(r.models))
+		for id, m := range r.models {
+			totals[id] = m.TotalTokens
 		}
+		main := r.models[mainModelID(totals)]
 		if main != nil {
 			main.WindowSessionCount, main.TokenSessionCount = r.windowCount, r.tokenCount
 			main.Coverage = "partial"
 			if r.windowCount == r.tokenCount {
 				main.Coverage = "complete"
 			}
+			main.ValidUntil = mainModelValidUntil(main.Model, totals, r.counted)
 			verified[ref].MainModel = main
 		}
 	}
+}
+
+// rankedSession is one session's part in the ranking: the tokens it adds until it leaves the window.
+type rankedSession struct {
+	model  string
+	tokens int64
+	lastAt time.Time
+}
+
+// mainModelID is the model with the most tokens, the lower id on a tie; empty when none has any.
+func mainModelID(totals map[string]int64) string {
+	main := ""
+	for id, tokens := range totals {
+		if tokens > 0 && (main == "" || tokens > totals[main] || tokens == totals[main] && id < main) {
+			main = id
+		}
+	}
+	return main
+}
+
+// mainModelValidUntil is the last instant at which main still ranks first with no new readings: sessions leave
+// the seven-day window oldest first, and those last seen at the same instant leave together. It consumes totals.
+func mainModelValidUntil(main string, totals map[string]int64, counted []rankedSession) time.Time {
+	sort.Slice(counted, func(i, j int) bool { return counted[i].lastAt.Before(counted[j].lastAt) })
+	for i, session := range counted {
+		totals[session.model] -= session.tokens
+		if i+1 < len(counted) && counted[i+1].lastAt.Equal(session.lastAt) {
+			continue
+		}
+		if mainModelID(totals) != main {
+			return session.lastAt.Add(cockpitRecentSessionDays * 24 * time.Hour).UTC()
+		}
+	}
+	return time.Time{} // unreachable: with every session gone there is no winner
 }

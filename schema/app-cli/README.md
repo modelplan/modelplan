@@ -296,6 +296,9 @@ the sessions eligible for ranking respectively. Coverage is `complete` when
 all recorded sessions in that window qualify, and `partial` otherwise.
 The result carries the winner's public name and newest recorded effort with
 its recommendation flag. The 200-row tape limit does not affect this result.
+`validUntil` is the last instant at which this winner still ranks first as
+recorded sessions age past seven days; a consumer holding an older reply stops
+showing the winner after it.
 
 A live session in `details.sessions` carries `fast: true` when the engine recorded its speed
 mode as the harness's Fast mode, so the comparison measures it as Fast. The field is absent

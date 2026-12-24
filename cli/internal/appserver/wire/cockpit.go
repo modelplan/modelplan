@@ -323,6 +323,8 @@ type CockpitMainModel struct {
 	TokenSessionCount  int     `json:"tokenSessionCount" schema:"minimum=1"`
 	Basis              string  `json:"basis"`
 	Coverage           string  `json:"coverage"`
+	// ValidUntil is the last instant the winner still ranks first as sessions age out of the window.
+	ValidUntil time.Time `json:"validUntil"`
 }
 
 type CockpitSubscriptionDetails struct {

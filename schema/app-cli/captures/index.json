@@ -1605,7 +1605,8 @@
         "windowSessionCount",
         "tokenSessionCount",
         "basis",
-        "coverage"
+        "coverage",
+        "validUntil"
       ]
     },
     {
