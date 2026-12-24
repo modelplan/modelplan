@@ -2808,6 +2808,72 @@
       ]
     },
     {
+      "file": "WireDesktopNotice.json",
+      "type": "WireDesktopNotice",
+      "optional": [
+        {
+          "field": "windowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "expiresAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "usedPercent",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "daysBegun",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "runsOutAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "id",
+        "kind",
+        "subscriptionRef",
+        "textKey",
+        "text",
+        "form"
+      ]
+    },
+    {
+      "file": "WireDesktopNoticeSettings.json",
+      "type": "WireDesktopNoticeSettings",
+      "optional": [],
+      "required": [
+        "enabled",
+        "forecast",
+        "expiring",
+        "stale",
+        "hiddenSubscriptions"
+      ]
+    },
+    {
       "file": "WireDiagnostics.json",
       "type": "WireDiagnostics",
       "optional": [
@@ -3444,6 +3510,14 @@
       "file": "WireRowsProjection.json",
       "type": "WireRowsProjection",
       "optional": [
+        {
+          "field": "desktopNotices",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "publicationState",
           "omission": true,

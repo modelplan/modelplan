@@ -1,0 +1,1 @@
+The TE Alerts list now words a run-out, a used-up quota, a failed read, an expiring reserve and an announced reset as the design does, quotes an announced time as published and marks a rounded one, dates a failed read by the failure, no longer lists an old reading that has no cause to report, and no longer repeats the banked-reset count under a quota row.

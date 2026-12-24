@@ -1,0 +1,9 @@
+{
+  "enabled": true,
+  "forecast": true,
+  "expiring": true,
+  "stale": false,
+  "hiddenSubscriptions": [
+    "0123456789abcdef"
+  ]
+}
