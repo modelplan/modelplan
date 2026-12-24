@@ -26,6 +26,8 @@ public struct CapabilityCell: Equatable, Sendable {
     public let word: SettingsText
     /// A cell that names a problem is drawn a little brighter (never red or amber in Settings, D516).
     public let isProblem: Bool
+    /// #2991: the whole sentence behind a short word, for the hover text and for VoiceOver.
+    public var detail: SettingsText? = nil
 }
 
 /// What a reader says about one capability when the host knows more than the tool-level row (all optional).
@@ -79,13 +81,19 @@ public enum SubscriptionCapabilities {
 
     /// #2991: words for a local usage state that is no problem to fix. They match the cockpit's Usage page (teUsageWords).
     static let noRecords = SettingsText("No record", "没有记录")
+    /// The engine looks at the last 30 days only, so an older record can exist.
+    static let noRecentRecords = SettingsText("No local records in the last 30 days", "近 30 天本机没有记录")
     static let notCounted = SettingsText("Not counted", "未计入")
     static let incomplete = SettingsText("Incomplete", "不完整")
 
     /// The cell of one engine local usage state, or nil for `consent_required` and unknown codes, which the reason code words.
     private static func localUsageCell(_ state: String) -> CapabilityCell? {
         switch state {
-        case "empty", "not_detected": return cell(.history, .ok(noRecords))
+        case "empty":
+            var read = cell(.history, .ok(noRecords))
+            read.detail = noRecentRecords
+            return read
+        case "not_detected": return cell(.history, .ok(noRecords))
         case "not_counted": return cell(.history, .ok(notCounted))
         case "partial": return .init(capability: .history, mark: .half, word: incomplete, isProblem: false)
         case "stale": return cell(.history, .waiting)

@@ -541,7 +541,7 @@ for (const locale of ['en', 'zh-CN']) {
     const tool = data.projection.rows[3].id;
     const cell = page.locator('[data-role=quota-home-usage]').nth(3);
     const seen = new Set();
-    for (const availability of ['consent_required', 'empty', 'not_counted', 'not_offered', 'not_detected', 'not_supported_yet', 'partial', 'stale', 'denied']) {
+    for (const availability of ['consent_required', 'empty', 'not_counted', 'not_offered', 'not_detected', 'not_supported_yet', 'partial', 'stale', 'denied', 'off', 'privacy_blocked']) {
       data.history.providerHistory = [{ tool, availability }];
       expect(await receive('display', { data })).toBe(true);
       const lines = cell.locator('small');
@@ -549,7 +549,8 @@ for (const locale of ['en', 'zh-CN']) {
       seen.add(await cell.textContent());
       expect(await lines.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)), availability).toBe(true);
     }
-    expect(seen.size).toBe(9);
+    // The last two are one state for the reader: off.
+    expect(seen.size).toBe(10);
   });
 }
 

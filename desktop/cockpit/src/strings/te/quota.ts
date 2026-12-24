@@ -286,7 +286,7 @@ export const teHomeQuotaWords = {
   en: {
     noUsageSource: 'Not reported', unusedRange: 'None on this Mac', unusedRangeTitle: 'No use on this Mac in this range',
     unassignedHistory: 'Unassigned history',
-    allowInSettings: 'See Settings', readEmpty: 'Read, empty', recordsExist: 'Has records', historyNotFound: 'No history found', formatUnknown: 'Unknown format', historyIncomplete: 'Incomplete',
+    allowInSettings: 'See Settings', readEmpty: 'None in 30 days', recordsExist: 'Has records', historyNotFound: 'No history found', formatUnknown: 'Unknown format',
     mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
     seeUsage: 'See {page}',
     reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
@@ -294,7 +294,7 @@ export const teHomeQuotaWords = {
   'zh-CN': {
     noUsageSource: '这家不给用量', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
     unassignedHistory: '历史未归属',
-    allowInSettings: '在设置里允许', readEmpty: '已读取，为空', recordsExist: '本机有记录', historyNotFound: '没找到历史', formatUnknown: '格式不支持', historyIncomplete: '历史不完整',
+    allowInSettings: '在设置里允许', readEmpty: '近 30 天没有', recordsExist: '本机有记录', historyNotFound: '没找到历史', formatUnknown: '格式不支持',
     mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
     reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
   },

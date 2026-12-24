@@ -124,4 +124,36 @@ for (const [locale, text] of Object.entries(words)) {
       } finally { await page.close(); }
     }
   });
+
+  test('#2991 the line under the Usage chart names the tools left out of the total and never cuts a name: ' + locale, async ({ browser }) => {
+    const en = locale === 'en', name = id => en ? 'Not counted: ' + id : '未计入：' + id;
+    for (const [states, want] of [
+      [{ antigravity: 'not_counted' }, name('antigravity')],
+      [{ antigravity: 'not_counted', grok: 'not_counted' }, name(en ? 'grok, antigravity' : 'grok、antigravity')],
+      // Two long names do not fit beside each other; their number does.
+      [{ antigravity: 'not_counted', grok: 'not_counted', long: true }, en ? 'Not counted: 2 tools' : '未计入：2 个工具'],
+      [{ antigravity: 'consent_required', grok: 'not_counted' }, (en ? 'Allow history: antigravity' : '历史待授权：antigravity') + ' · ' + name('grok')],
+    ]) for (const peak of [true, false]) {
+      const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 580, height: 528 } });
+      try {
+        const data = sixData(peak), { long, ...tools } = states;
+        data.history.providerHistory = Object.entries(tools).map(([tool, availability]) => ({ tool, availability }));
+        // A tool that the totals leave out has no figure.
+        data.history.subscriptions = data.history.subscriptions.filter(entry => !tools[entry.sources[0].source]);
+        if (long) for (const row of data.projection.rows) if (tools[row.id]) row.name = { en: row.id + ' with a very long name', zh: row.id + ' with a very long name' };
+        await open(page, data, { locale });
+        await page.keyboard.press('Meta+2');
+        await page.locator('[data-role=te-range-key]').nth(2).click();
+        const line = page.locator('[data-role=te-usage-waiting]');
+        await expect(line).toHaveText(want);
+        const at = await line.evaluate(node => {
+          const box = node.getBoundingClientRect(), glass = document.querySelector('[data-role=te-screen]').getBoundingClientRect();
+          const meets = other => { const b = other.getBoundingClientRect(); return b.width && b.height && b.left < box.right && b.right > box.left && b.top < box.bottom && b.bottom > box.top; };
+          return { cut: node.scrollWidth - node.clientWidth, inside: box.top >= glass.top && box.bottom <= glass.bottom && box.right <= glass.right,
+            covers: [...document.querySelectorAll('[data-role=te-usage-bar], .te-usage-slot > span, .te-usage-peak, [data-role=te-usage-rows] [role=row]')].filter(meets).length };
+        });
+        expect(at, want).toEqual({ cut: 0, inside: true, covers: 0 });
+      } finally { await page.close(); }
+    }
+  });
 }

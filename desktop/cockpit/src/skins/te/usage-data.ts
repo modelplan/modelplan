@@ -85,19 +85,36 @@ export function historyWaiting(data: WireCockpitData | undefined, rows: readonly
   ]);
   const names = [...tools].map(id => rows.find(row => row.row.id === id)?.row.name[locale === 'en' ? 'en' : 'zh'] ??
     detected.find(tool => tool.id === id)?.name ?? id);
-  const notice = names.length ? teUsageWords[locale].historyNotAllowedFor.replace('{tools}', names.join(teUsageWords[locale].listSeparator)) : '';
-  // More names than fit give way to their number (fitHistoryNotices); the title keeps every name.
-  const short = names.length > 1 ? ` data-compact="${html(teUsageWords[locale].historyNotAllowedCount.replace('{n}', String(names.length)))}"` : '';
-  const markup = notice && `<span data-role="te-history-waiting"${short} title="${html(notice)}">${html(notice)}</span>`;
-  return { tools, notice, markup };
+  return { tools, ...toolsNotice('te-history-waiting', names, teUsageWords[locale].historyNotAllowedFor, teUsageWords[locale].historyNotAllowedCount, locale) };
 }
 
-/** A line that cannot hold the names of all waiting tools says how many they are, never half a name. */
+/** #2991: the tools of these rows whose records exist but are left out of the totals. */
+export function historyNotCounted(data: WireCockpitData | undefined, rows: readonly QuotaRow[], locale: keyof typeof teUsageWords) {
+  const names = new Map(rows.filter(row => !row.consent && historyState(data, row) === 'not_counted')
+    .map(row => [row.row.id, row.row.name[locale === 'en' ? 'en' : 'zh']]));
+  return toolsNotice('te-usage-not-counted', [...names.values()], teUsageWords[locale].notCountedFor, teUsageWords[locale].notCountedCount, locale);
+}
+
+function toolsNotice(role: string, names: readonly string[], named: string, counted: string, locale: keyof typeof teUsageWords) {
+  const notice = names.length ? named.replace('{tools}', names.join(teUsageWords[locale].listSeparator)) : '';
+  // More names than fit give way to their number (fitHistoryNotices); the title keeps every name.
+  const short = names.length > 1 ? ` data-compact="${html(counted.replace('{n}', String(names.length)))}"` : '';
+  const markup = notice && `<span data-role="${role}"${short} title="${html(notice)}">${html(notice)}</span>`;
+  return { notice, markup };
+}
+
+/** A line that cannot hold the names of all its tools says how many they are, never half a name. */
 export function fitHistoryNotices(root: HTMLElement) {
-  for (const names of root.querySelectorAll<HTMLElement>('[data-role=te-history-waiting][data-compact]')) {
-    names.textContent = names.title;
-    // Widths with fractions: a line as wide as its text would round to one less.
-    if (names.getBoundingClientRect().width > names.parentElement!.getBoundingClientRect().width + .5) names.textContent = names.dataset.compact!;
+  const notices = [...root.querySelectorAll<HTMLElement>('[data-role=te-history-waiting], [data-role=te-usage-not-counted]')];
+  for (const line of new Set(notices.map(names => names.parentElement!))) {
+    // The line under the Usage chart can hold two of them, so they are measured together.
+    const parts = notices.filter(names => names.parentElement === line);
+    for (const names of parts) if (names.dataset.compact) names.textContent = names.title;
+    for (const names of parts) {
+      const width = parts.at(-1)!.getBoundingClientRect().right - parts[0]!.getBoundingClientRect().left;
+      // Widths with fractions: a line as wide as its text would round to one less.
+      if (names.dataset.compact && width > line.getBoundingClientRect().width + .5) names.textContent = names.dataset.compact;
+    }
   }
 }
 
@@ -139,10 +156,12 @@ export function missingUsageWords(data: WireCockpitData | undefined, row: QuotaR
     case 'consent_required': return lines(words.notAllowed, home.allowInSettings);
     case 'empty': return lines(words.noRecord, home.readEmpty);
     case 'not_counted': return lines(words.notCounted, home.recordsExist);
-    case 'not_offered': return lines(words.noRecord, home.noUsageSource);
+    case 'not_offered': return lines(words.notProvided, home.noUsageSource);
     case 'not_detected': return lines(words.noRecord, home.historyNotFound);
     case 'not_supported_yet': return lines(words.cannotRead, home.formatUnknown);
-    case 'partial': return lines(words.noRecord, home.historyIncomplete);
+    // An incomplete read is no proof that there is no record.
+    case 'partial': return lines(words.incomplete, '');
+    case 'off': case 'privacy_blocked': return lines(words.off, '');
     case 'stale': return lines(words.pending, '');
     default: return lines(words.cannotRead, '');
   }
