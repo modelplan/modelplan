@@ -59,7 +59,8 @@ import ModelPlanTEShell
         }
     }
 
-    /// #2082: the page drops its own key cast shadows, so the plate without the Deck material casts them.
+    /// #2082: the page drops its own key cast shadows, so the plate without the Deck material casts them. Since #2981 the
+    /// page draws no key face either, so this plate draws it, in the approved key colour.
     func testTheFallbackPlateCastsTheFunctionKeyShadows() throws {
         let size = TEGlanceGeometry.size
         let bounds = CGRect(origin: .zero, size: size)
@@ -82,13 +83,20 @@ import ModelPlanTEShell
             body.finish = finish
             let actual = try bitmap { _ in body.draw(bounds) }
             let hull = try bitmap { TEGlancePlate.draw(in: $0, size: size, finish: finish) }
-            // The keys are x 180...256 and 264...340, y 12...36: row 36 is the first one under them.
-            for x in [218, 302] {
-                let shade = 1 - (try red(actual, x, 36) / red(hull, x, 36))
-                XCTAssertGreaterThan(shade, 0.08, "\(finish), under the key at x \(x)")
-                XCTAssertEqual(try red(actual, x, 24), try red(hull, x, 24), accuracy: 2.0 / 255, "\(finish), the page draws the key")
+            // `uCol[2]` of the approved scene is the function key's colour: three values per colour, so red is at 6.
+            let colors = try XCTUnwrap(TEShellScene.bundled(finish == .black ? "black" : "silver").uniforms["uCol"])
+            let face = try bitmap {
+                $0.setFillColor(CGColor(srgbRed: colors[6], green: colors[7], blue: colors[8], alpha: 1))
+                $0.fill(bounds)
             }
-            XCTAssertEqual(try red(actual, 100, 36), try red(hull, 100, 36), accuracy: 2.0 / 255, "\(finish), away from the keys")
+            // The keys are x 196...272 and 280...356, y 20...44: row 44 is the first one under them.
+            for x in [236, 320] {
+                let shade = 1 - (try red(actual, x, 44) / red(hull, x, 44))
+                XCTAssertGreaterThan(shade, 0.08, "\(finish), under the key at x \(x)")
+                XCTAssertEqual(try red(actual, x, 24), try red(face, x, 24), accuracy: 2.0 / 255, "\(finish), the plate draws the key face")
+                XCTAssertEqual(try red(actual, x, 12), try red(hull, x, 12), accuracy: 2.0 / 255, "\(finish), nothing above the key")
+            }
+            XCTAssertEqual(try red(actual, 100, 44), try red(hull, 100, 44), accuracy: 2.0 / 255, "\(finish), away from the keys")
         }
     }
 

@@ -55,7 +55,11 @@ import QuartzCore
             image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         } else if let context = NSGraphicsContext.current?.cgContext {
             TEGlancePlate.draw(in: context, size: bounds.size, finish: finish, keys: keys)
-            NSColor(white: finish == .black ? 0.27 : 0.35, alpha: 1).setFill()
+            // The page draws no key face here (`TEGlancePage`), it writes only the words. The face is the key colour of
+            // the approved material of #2981, `uCol[2]` of each scene.
+            let face = finish == .black ? NSColor(srgbRed: 67 / 255, green: 68 / 255, blue: 72 / 255, alpha: 1)
+                : NSColor(srgbRed: 87 / 255, green: 88 / 255, blue: 89 / 255, alpha: 1)
+            face.setFill()
             for key in keys {
                 let cap = CGRect(x: key.minX, y: bounds.height - key.maxY, width: key.width, height: key.height)
                 NSBezierPath(roundedRect: cap, xRadius: 4, yRadius: 4).fill()
