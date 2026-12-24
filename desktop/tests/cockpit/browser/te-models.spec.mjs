@@ -3847,3 +3847,68 @@ for (const locale of ['en', 'zh-CN']) {
     })).toEqual([]);
   });
 }
+
+// #2855, the design check at b07ffe53: the lower area never scrolls, whatever the head has to say.
+for (const locale of ['en', 'zh-CN']) {
+  test(`#2855 the lower area never scrolls with the longest name, under scroll bars that take room (${locale})`, async ({ page }) => {
+    test.setTimeout(120000);
+    // macOS can draw scroll bars that take room, and one that came with a measurement then stays. Linux draws none unless told.
+    await page.addInitScript(() => addEventListener('DOMContentLoaded', () => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync('::-webkit-scrollbar { width:15px; height:15px }');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }));
+    // Longer than the plate has room for in either language.
+    const named = data => {
+      for (const model of data.details.publishedModels) model.name = model.name.replace('Model', 'Aurora Frontier Research Preview Extended Model');
+      return data;
+    };
+    const published = (change = () => {}) => () => named(publishedFive(change));
+    const plans = change => () => named(plansUpTo(5, change));
+    const words = (en, zh) => locale === 'en' ? en : zh;
+    for (const [state, { entry = 'all-subscriptions', data, showAll = false, lit, note = false, rows = 3 }, said] of [
+      ['cost more', { data: published() }, words('Stronger ones all cost more', '更强的都更贵')],
+      ['costs less', { data: published(models => { models[1].efforts[1].cost = .5; }) },
+        words('A stronger one costs less', '有更强的还更便宜')],
+      ['costs the same', { data: published(models => { models[1].efforts[1].cost = 1; }) },
+        words('A stronger one costs the same', '有更强的，成本一样')],
+      ['nothing stronger', { data: published(models => { models[0].efforts[1].ability = 90; }) }, words('Nothing stronger', '没有更强的')],
+      ['plans, nothing stronger', { data: plans(), showAll: true, lit: 4 },
+        words('In your plans: nothing stronger', '订阅内没有更强的')],
+      ['plans, cost more, provisional', { data: plans(models => {
+        models[5].efforts[1].cost = .5;
+        Object.assign(models[10].efforts[1], { ability: 95, provisional: true });
+      }), showAll: true, note: true }, words('In your plans: stronger ones all cost more', '订阅内更强的都更贵')],
+      ['levels', { entry: 'subscription-one', data: () => named(entryNamed('subscription-one').data()) },
+        words('Stronger levels all cost more', '更强的档位都更贵')],
+    ]) {
+      const receive = await openEntry(page, entryNamed(entry), locale, data());
+      if (showAll) expect(await receive('appearance', { ...appearance, locale, theme: 'day', reduceMotion: true, showAllModels: true })).toBe(true);
+      if (lit !== undefined) await chooseModel(page, lit);
+      await still(page);
+      expect(await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement('div'));
+        probe.style.width = '100px';
+        probe.style.overflow = 'scroll';
+        const taken = probe.offsetWidth - probe.clientWidth;
+        probe.remove();
+        return taken;
+      }), 'the scroll bars of this test take room').toBe(15);
+      await expect(page.locator('[data-role=te-verdict]'), state).toHaveText(said);
+      await expect(page.locator('[data-role=te-verdict-note]'), state).toHaveCount(note ? 1 : 0);
+      await expect(page.locator('[data-role=te-base]'), state).toHaveAttribute('title', /Preview Extended Model/);
+      await expect(page.locator('.te-entry-row'), state).toHaveCount(rows);
+      expect(await page.locator('.te-lower').evaluate(lower => {
+        const area = lower.getBoundingClientRect();
+        return {
+          wider: Math.max(0, lower.scrollWidth - lower.clientWidth), taller: Math.max(0, lower.scrollHeight - lower.clientHeight),
+          cut: [...lower.querySelectorAll('h2 > :not([hidden]), .te-entry-name, .te-entry-figure')].filter(node => {
+            const box = node.getBoundingClientRect();
+            return box.right > area.left + lower.clientWidth || box.bottom > area.top + lower.clientHeight ||
+              node.matches('[data-role^=te-verdict]') && node.scrollWidth > node.clientWidth + 1;
+          }).map(node => node.textContent.trim()),
+        };
+      }), state).toEqual({ wider: 0, taller: 0, cut: [] });
+    }
+  });
+}

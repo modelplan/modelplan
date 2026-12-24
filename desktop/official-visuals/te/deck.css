@@ -608,6 +608,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-compare-head [data-role=te-verdict-note] { position:absolute; left:0; top:16px; color:var(--te-muted); font:500 11px/12px var(--te-font) }
 .te-deck .te-lower:has([data-role=te-verdict-note]) .te-entry-columns span { top:38px }
 /* #2098: the entry view stands on the Deck's grid: names at 30, columns 150 / 246 / 342, last line 344 (lower area y + 232). */
+/* It never scrolls. Measuring a name widens the head for one layout, and a scroll bar that takes room (macOS) then stays: the room
+   it takes is what keeps the table overflowing. */
+.te-deck .te-lower:has([data-role=te-base]) { overflow:hidden }
 .te-deck .te-lower h2.te-compare-head:has([data-role=te-base]) { position:absolute; left:30px; right:6px; top:9px; height:16px; margin:0; align-items:center; gap:0; line-height:16px; white-space:nowrap }
 .te-deck .te-compare-head .te-entry-plate { flex:0 1 auto; min-width:0; height:16px; margin-right:9px; padding:0 5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:#f0f0ec; color:#000; font:700 11px/16px var(--te-font) }
 .te-deck .te-entry-plate i.star { color:var(--te-accent); font-style:normal }
