@@ -4,7 +4,7 @@ import { COCKPIT_RANGES } from '../../range.js';
 import { keepTape } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { effortMark } from './dot.js';
-import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, showLockedKeyHint } from './input.js';
+import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, modelsWaiting, showLockedKeyHint } from './input.js';
 import type { TE } from './state.js';
 import { leverPosition } from './tape-push.js';
 
@@ -89,7 +89,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
 
   function disabled(): HardwareDisabledPart[] {
     const words = teHardwareWords[c.appearance.locale];
-    const waiting = !c.models.length && c.rows.some(row => row.consent);
+    const waiting = modelsWaiting(c);
     const list: HardwareDisabledPart[] = [];
     for (const [partId, button] of parts) {
       if (!button.disabled) continue;

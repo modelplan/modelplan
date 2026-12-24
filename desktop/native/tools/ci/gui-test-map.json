@@ -32,6 +32,7 @@
           "DockPulseDragPersistenceTests",
           "DockRingReadoutFadeTests",
           "HostVerifiedWindowAdapterTests",
+          "KiroBonusExpiryTests",
           "MENU04MenuBarDisplayTests",
           "NormalEntryActivityTests",
           "P1ExactPlacementTests",

@@ -52,7 +52,7 @@ func forkUsage(t *testing.T, parent, child []string) (day, parentUsage, childUsa
 var forkAt = time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 
 func forkLine(offset time.Duration, kind, payload string) string {
-	return fmt.Sprintf(`{"timestamp":%q,"type":%q,"payload":%s}`, forkAt.Add(offset).Format(time.RFC3339Nano), kind, payload)
+	return fmt.Sprintf(`{"timestamp":%q,"type":%q,"payload":%s}`, forkAt.Add(offset).Format("2006-01-02T15:04:05.000Z"), kind, payload) // as Codex writes it
 }
 func forkMeta(offset time.Duration, id, parent string) string {
 	return forkLine(offset, "session_meta", fmt.Sprintf(`{"id":%q,"forked_from_id":%q}`, id, parent))
@@ -91,9 +91,17 @@ func TestAccountingForkReplay(t *testing.T) {
 		parent, child              []string
 		day, parentUsed, childUsed [2]int64
 	}{
-		{"independent later response with the counters of the parent's first record",
+		// Known cost of having no time window, as in ccusage: without a marker nothing tells this
+		// response from a copy.
+		{"later response with the counters of the parent's first record is taken for its copy",
 			parent, []string{fork, forkCount(5*time.Minute, 10)},
-			[2]int64{3, 43}, [2]int64{2, 32}, [2]int64{1, 11}},
+			[2]int64{2, 32}, [2]int64{2, 32}, [2]int64{0, 0}},
+		{"own responses within a second of the fork, no parent match",
+			parent, []string{fork, forkCount(10*ms, 40), forkCount(20*ms, 50)},
+			[2]int64{4, 124}, [2]int64{2, 32}, [2]int64{2, 92}},
+		{"parent's prefix up to the fork only",
+			append(slices.Clone(parent), forkCount(time.Minute, 30)), []string{fork, forkCount(10*ms, 10), forkCount(20*ms, 20), forkCount(2*time.Minute, 30)},
+			[2]int64{4, 94}, [2]int64{3, 63}, [2]int64{1, 31}},
 		{"single replayed record from the parent's suffix",
 			parent, []string{fork, forkCount(10*ms, 20), forkCount(time.Minute, 40)},
 			[2]int64{3, 73}, [2]int64{2, 32}, [2]int64{1, 41}},
@@ -133,9 +141,9 @@ func TestAccountingForkReplay(t *testing.T) {
 		{"own burst after the marker, no parent match",
 			parent, []string{fork, forkOwner(10*ms, "child"), forkCount(20*ms, 40), forkCount(30*ms, 50)},
 			[2]int64{4, 124}, [2]int64{2, 32}, [2]int64{2, 92}},
-		{"copied burst without a parent match ends at the own marker",
+		{"burst before the own marker without a parent match stays counted",
 			parent, []string{fork, forkCount(10*ms, 40), forkCount(20*ms, 50), forkOwner(30*ms, "child"), forkCount(40*ms, 60)},
-			[2]int64{3, 93}, [2]int64{2, 32}, [2]int64{1, 61}},
+			[2]int64{5, 185}, [2]int64{2, 32}, [2]int64{3, 153}},
 		{"parent's header copied into the fork",
 			parent, []string{fork, forkMeta(5*ms, "parent", "grandparent"), forkCount(10*ms, 10), forkCount(20*ms, 20), forkOwner(30*ms, "child"), forkCount(40*ms, 10)},
 			[2]int64{3, 43}, [2]int64{2, 32}, [2]int64{1, 11}},
@@ -146,9 +154,9 @@ func TestAccountingForkReplay(t *testing.T) {
 			parent, []string{fork, forkOwner(5*ms, "parent"), forkCount(10*ms, 10), forkOwner(2*time.Second, "parent"), forkCount(2010*ms, 20),
 				forkOwner(3*time.Second, "child"), forkCount(4*time.Second, 20), forkOwner(5*time.Second, "child"), forkCount(6*time.Second, 10)},
 			[2]int64{4, 64}, [2]int64{2, 32}, [2]int64{2, 32}},
-		{"slow replay without markers keeps the time bound",
+		{"slow replay without markers",
 			parent, []string{fork, forkCount(10*ms, 10), forkCount(2010*ms, 20), forkCount(4*time.Second, 40)},
-			[2]int64{4, 94}, [2]int64{2, 32}, [2]int64{2, 62}},
+			[2]int64{3, 73}, [2]int64{2, 32}, [2]int64{1, 41}},
 		{"slow replay, own marker, no own response yet",
 			parent, []string{fork, forkCount(10*ms, 10), forkCount(2010*ms, 20), forkOwner(3*time.Second, "child")},
 			[2]int64{2, 32}, [2]int64{2, 32}, [2]int64{0, 0}},
@@ -252,9 +260,6 @@ func TestAccountingForkMatchesLongestReplay(t *testing.T) {
 			if slices.Equal(child[:n], parent[:n]) || slices.Equal(child[:n], parent[len(parent)-n:]) {
 				want = n
 			}
-		}
-		if want == 0 {
-			continue // the leading-burst rule decides
 		}
 		f := usageFile{Source: "codex", Session: "child", Parent: "parent", Started: forkAt, Ownership: ownershipRead, Records: replay}
 		l := accountingLedger{Files: map[string]usageFile{"p": {Source: "codex", Session: "parent", Records: history}}}

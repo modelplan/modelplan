@@ -52,6 +52,7 @@ const OPEN=new Set([
  // The key cap prints 7d / 30d; the long form is its accessible name, which the Mac walkthrough selects by.
  'te/common.teRangeNames.7d:en','te/common.teRangeNames.30d:en',
  'te/quota.teTapeWords.sevenDays:en', // a word inside "No known changes in the next 7 days"
+ 'te/quota.teQuotaWords.unknownAfterLabel:en', // "mo · unknown", the approved line after the month's prefix (#2733)
  'te/consent.teConsentWords.neverHint:zh', // 令牌 is the sign-in credential here, not a usage token count
  'te/quota.teGlanceConclusion.forecast:zh','te/quota.teGlanceConclusion.forecast:en', // the D759 run-out sentence
  'te/quota.teGlanceConclusion.reset:en', // {t} stands for a clock time here: the "resets {at}" form

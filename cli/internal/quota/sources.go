@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/klauspost/compress/zstd"
 	"github.com/modelplan/modelplan/cli/internal/confine"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
@@ -86,6 +87,10 @@ type ccSnapshot struct {
 	// other endpoints in use; Windows, Recent, Evidence and Conflict are the latest writer's.
 	WindowsRef string   `json:"windowsRef,omitempty"`
 	Pools      []ccPool `json:"pools,omitempty"`
+	// Elsewhere: shortened one-way keys, separated by spaces, of the sessions last seen on a custom
+	// endpoint whose reading is no longer in Readings. ElsewhereFull: some no longer fit here either.
+	Elsewhere     string `json:"elsewhere,omitempty"`
+	ElsewhereFull bool   `json:"elsewhereFull,omitempty"`
 	// Unbound: the windows are Claude's own, but were recorded before the account in Identity was
 	// known. Without it, Claude's windows that name no subscription belong to Identity.
 	Unbound bool `json:"windowsUnbound,omitempty"`
@@ -1230,7 +1235,16 @@ func ThreadOrigin(path string) string {
 	defer fh.Close()
 	idlework.Open()
 	idlework.Decode()
-	first, _ := bufio.NewReaderSize(idlework.Reader(io.LimitReader(fh, codexHead)), 64<<10).ReadBytes('\n')
+	var src io.Reader = fh
+	if strings.HasSuffix(path, ".jsonl.zst") {
+		dec, err := zstd.NewReader(fh, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(256<<20))
+		if err != nil {
+			return ""
+		}
+		defer dec.Close()
+		src = dec
+	}
+	first, _ := bufio.NewReaderSize(idlework.Reader(io.LimitReader(src, codexHead)), 64<<10).ReadBytes('\n')
 	var l rolloutLine
 	var meta struct {
 		Source json.RawMessage `json:"source"`

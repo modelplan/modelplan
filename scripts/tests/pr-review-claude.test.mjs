@@ -266,7 +266,7 @@ test("gate: a Claude merge or a connector pass at the exact head admits; a block
   }
   // Without a connector review here the merge admits. Where the connector's findings cannot be read it does not.
   for (const codex of [connector({ sha: OLD }), connector({ status: "in_progress" }), connector({ status: "queued" }), connector({ sha: null, findings: [connectorFinding("[P2]")] })]) assert.equal(gate({ ...merge, codex }).state, R.SUCCESS, codex.why);
-  for (const codex of [null, connector({ findings: [connectorFinding("no severity")] }), connector({ unresolved: true }), connector({ unresolved: "?" }), { state: "pending", why: "Codex findings unreadable" }, { state: "incomplete", why: "incomplete" },
+  for (const codex of [null, connector({ findings: [connectorFinding("no severity")] }), connector({ unresolved: true }), connector({ unresolved: "?" }), { state: "unreadable", why: "Codex findings unreadable" }, { state: "incomplete", why: "incomplete" },
     X.codexReview({ head: H, rule: "any", threads: null, reviewComments: [connectorFinding("[P1]")], comments: [] })]) assert.equal(gate({ ...merge, codex }).state, R.PENDING, codex?.why);
   assert.equal(gate({ ...merge, comments: [trusted(`VERDICT: block @ ${H} (macrevb)`)] }).state, R.FAILURE, "another binding block still stops");
   // At a connector fallback marked earlier the Claude review still counts, both ways.

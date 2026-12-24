@@ -56,6 +56,7 @@ enum HostHeldContent {
                 windowObservations: row.windowObservations.map { $0.filter { shown.contains($0.key) } },
                 cardReadingState: shown.isEmpty ? .error : .stale,
                 fullWindowIDs: row.fullWindowIDs.intersection(shown))
+            next.expiryTimes = row.expiryTimes.filter { shown.contains($0.key) && $0.value > now }
             next.officialResets = row.officialResets
             rows[input.id] = next
         }

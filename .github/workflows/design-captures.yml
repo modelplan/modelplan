@@ -89,6 +89,9 @@ jobs:
             echo 'npm=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # The changed files show whether a declaration is missing. Only their names are read.
+          export CHANGED_FILES="$RUNNER_TEMP/design-capture-files.txt"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$CHANGED_FILES"
           node trusted/scripts/design-captures-plan.mjs trusted/desktop/native/tools/ci/design-capture-registry.json
       # The key is repository, PR, head and scenario set (#2525). A failed lookup captures.
       - name: Skip a set that is already captured
