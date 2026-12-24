@@ -331,12 +331,13 @@ jobs:
       - id: scope
         run: |
           set -eu
-          # A pull_request checkout is the merge commit, so its first parent is the base. Markdown never needs a Mac.
+          # A pull_request checkout is the merge commit, so its first parent is the base. Markdown never needs a Mac, and
+          # neither does an approved picture (#3052): no Mac job reads it.
           # A failed diff must not read as "no Mac path": capture it first (set -e stops the step), then filter.
           # NUL-separated (-z) so Git never quotes a path (tab, quote, newline, non-ASCII); a quoted path would miss the
           # anchored pattern and skip the Macs. Anything unreadable or odd falls through to mac=true (fail closed).
           git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.z"
-          if [ ! -s "$RUNNER_TEMP/changed.z" ] || grep -zvE '\.md$' "$RUNNER_TEMP/changed.z" | grep -qzE "$MAC_PATHS"; then
+          if [ ! -s "$RUNNER_TEMP/changed.z" ] || grep -zvE '\.md$|^desktop/official-visuals/cockpit-baselines/.*\.png$' "$RUNNER_TEMP/changed.z" | grep -qzE "$MAC_PATHS"; then
             echo "mac=true" >> "$GITHUB_OUTPUT"; echo "PR changes paths the macOS jobs test"
           else
             echo "mac=false" >> "$GITHUB_OUTPUT"; echo "PR changes no path the macOS jobs test: macOS jobs skipped"
