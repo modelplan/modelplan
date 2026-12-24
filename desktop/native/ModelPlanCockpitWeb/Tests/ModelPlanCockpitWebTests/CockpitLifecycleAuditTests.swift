@@ -669,7 +669,7 @@ import ModelPlanWire
         "disabled": [[String: Any]](), "legends": [["partId": "key-all", "text": label]], "currentTier": "H", "sliderPosition": 1, "a11ySummary": label]])
     }
   }
-  private func deckRig(reduceMotion: Bool = true, session: CockpitShellSession = CockpitShellSession()) throws -> DeckRig {
+  private func deckRig(reduceMotion: Bool = true, session: CockpitShellSession? = nil) throws -> DeckRig {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-deck-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -683,7 +683,7 @@ import ModelPlanWire
     let icon = try menuBarIcon()
     _ = NSApplication.shared
     let page = CockpitWindowController(bundle: bundle, context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
-      appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: reduceMotion, skin: .teBlack), shellSession: session,
+      appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: reduceMotion, skin: .teBlack), shellSession: session ?? CockpitShellSession(),
       anchor: { icon })
     page.onFailure = { [weak self] in self?.failures.append($0) }
     return DeckRig(page, try Deck())
