@@ -129,6 +129,8 @@ const (
 	RefreshReadOnly      RefreshDisabledReason = "read_only"
 	RefreshOffline       RefreshDisabledReason = "offline"
 	RefreshPolicyPending RefreshDisabledReason = "policy_pending"
+	// RefreshWithheld: every account of the scope is on the app's do-not-read list.
+	RefreshWithheld RefreshDisabledReason = "withheld"
 )
 
 type PluginTool string
@@ -190,6 +192,7 @@ const (
 	DecisionInFlight    RefreshDecisionReason = "in_flight"
 	DecisionUnavailable RefreshDecisionReason = "unavailable"
 	DecisionCompleted   RefreshDecisionReason = "completed"
+	DecisionWithheld    RefreshDecisionReason = "withheld"
 )
 
 type SystemSignalKind string
@@ -276,6 +279,8 @@ const (
 	ReaderKeyFailed      ReaderKeyOutcome = "failed"
 	ReaderKeyNotAccepted ReaderKeyOutcome = "not_accepted"
 	ReaderKeyFileUnsafe  ReaderKeyOutcome = "file_unsafe"
+	ReaderKeyNotAllowed  ReaderKeyOutcome = "not_allowed"
+	ReaderKeyKeychain    ReaderKeyOutcome = "keychain_unavailable"
 )
 
 // HistoryImportPhase is the importer's state as the app shows it.

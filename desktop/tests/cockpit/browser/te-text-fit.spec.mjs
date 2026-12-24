@@ -14,7 +14,7 @@ const provider = id => {
 };
 
 async function open(page, { data, load = {} }, { locale = 'en', form = 'deck' } = {}) {
-  await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+  await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
   await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
   await page.goto('/?skin=te' + (form === 'glance' ? '&form=glance' : '') + '&pageId=' + pageId);
   const send = commands();
@@ -106,12 +106,13 @@ test('Glance keeps the return time whole and shortens only the name when nothing
   await open(page, provider('provider-zcode-login-fresh'), { locale: 'zh-CN', form: 'glance' });
   const conclusion = page.locator('[data-role=glance-conclusion]');
   await expect(conclusion).toHaveText(/^现在都用不了 · 最早 ZCode \/ GLM 11月11日 12:00 恢复$/);
-  const back = conclusion.locator('.te-glance-return');
-  expect(await back.evaluate(node => {
-    const own = node.getBoundingClientRect(), line = node.parentElement.getBoundingClientRect();
-    return node.scrollWidth <= node.clientWidth && own.right <= line.right + 0.5;
-  })).toBe(true);
-  expect(await whole(conclusion.locator('b'))).toBe(false);
+  const line = conclusion.locator('.te-name');
+  await expect(line).toHaveAttribute('title', '现在都用不了 · 最早 ZCode / GLM 11月11日 12:00 恢复');
+  expect(await whole(line)).toBe(true);
+  const back = line.locator(':scope > span').last();
+  await expect(back).toHaveText(' 11月11日 12:00 恢复');
+  expect(await back.evaluate(node => node.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right + 0.5)).toBe(true);
+  expect(await whole(line.locator('b'))).toBe(false);
 });
 
 test('both ways of connecting fit on the Add card', async ({ page }) => {

@@ -298,7 +298,7 @@ private func resourceSample(at t: TimeInterval = 0, cpu: Double = 22, pressure: 
         XCTAssertEqual(card.cockpitTarget, "资源占用")
         XCTAssertEqual(card.actionLabel, "", "the old pill button is gone")
         let english = ResourceCard(sample: sample(), shown: .init(key: .memory, percent: 47, tone: .normal), cpuPeak: 22, interval: 10, language: .english)
-        XCTAssertEqual(ResourceDockBridge.card(english).action, "View in full panel")
+        XCTAssertEqual(ResourceDockBridge.card(english).action, "View in Deck")
         let paths = DockPluginIcon.paths(in: CGRect(x: 0, y: 0, width: 16, height: 16))
         XCTAssertEqual(paths.count, 1, "D371: the heartbeat line alone, no square frame")
         XCTAssertEqual(paths[0].boundingBox.width, 14, accuracy: 0.01, "from x = 1 to x = 15")

@@ -185,6 +185,9 @@ public struct SettingsCapabilities: Sendable {
     /// The system's reason when switching on did not leave the login item enabled (shown with the Login Items fallback row).
     public var loginFailureReason: String?
     public var appCacheClearAvailable = false
+    /// True only when the widget host can keep the Quota Bar free of every edge: `CommunityPlacementBinding` sets it for
+    /// the TE widget, and the native Position row then offers Free float. The ring dock stays on an edge.
+    public var dockFloatingAvailable = false
     public var updateServiceAvailable = false
     /// True when the host can write a diagnostics file (Settings → Diagnostics → Export diagnostics…).
     public var diagnosticsExportAvailable = false

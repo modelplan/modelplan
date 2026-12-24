@@ -9,6 +9,8 @@ Decided questions are not re-derived. Read the index in [docs/adr/README.md](doc
 - Design and visual work takes maker colours from `desktop/cockpit/src/livery-table.ts` only ([ADR 0007](docs/adr/0007-maker-colours-one-table.md)); a test fails on hard-coded maker colours elsewhere.
 - Reader, detection and metric work follows a reference app and names it in the PR's `Reference:` line ([ADR 0008](docs/adr/0008-reference-apps-for-readers.md)).
 
+Dependencies between issues are GitHub issue dependencies ("blocked by"), with sub-issues for breakdown. A stack of pull requests uses the real PR base. Do not record a dependency as a line in an issue or PR body: no workflow reads it.
+
 ## Source, data, visual and license changes
 
 PR-body rules (Reference:, Ported from:, Deviations:, Decisions:/Supersedes:, Scenarios:) have one source, the code the merge gate runs. Write the PR body to `.pr-body.md` (gitignored) or set `PR_BODY_FILE`, then `node scripts/check-pr-body.mjs --body-file <file> [--base origin/main]` prints each problem with the exact fix.
@@ -20,7 +22,9 @@ Public clients render published verdicts. Method explanations and source weights
 
 ## Implementation and verification
 
-Before every push, commit your work and run `node scripts/preflight.mjs` (D481). It runs, one at a time, only the cheap checks relevant to your diff against `origin/main` (source policy, changelog fragments, the cockpit language audit and related cockpit unit tests, related script tests, Go vet/test when Go is installed) and refuses to run with uncommitted changes. On success it writes `preflight/<HEAD sha>.ok` under `git rev-parse --git-common-dir`; a push guard requires that stamp, so a new commit needs a new run. Swift is not checked on Linux. TE visual PRs can add the opt-in `--te-proto-diff` step (prototype vs build report, [desktop/cockpit/README.md](desktop/cockpit/README.md)).
+Before every push, commit your work and run `node scripts/preflight.mjs` (D481). It runs, one at a time, only the cheap checks relevant to your diff against `origin/main` (source policy, changelog fragments, the cockpit language audit and related cockpit unit tests, related script tests, Go vet/test when Go is installed, and, when their inputs change, the provider literal inventory, the native test partition check, the workflow policy tests and the label rules; a missing local tool is a recorded skip) and refuses to run with uncommitted changes. On success it writes `preflight/<HEAD sha>.ok` under `git rev-parse --git-common-dir`; a push guard requires that stamp, so a new commit needs a new run. Swift is not checked on Linux. TE visual PRs can add the opt-in `--te-proto-diff` step (prototype vs build report, [desktop/cockpit/README.md](desktop/cockpit/README.md)).
+
+When window behaviour changes, the affected test classes run at the head of the pull request with the existing `desktop.yml` dispatch before `hold` comes off, and the run shows that they really ran. An assertion about words or rules only moves to a test that runs without a Mac.
 
 Keep the community build complete without private files, credentials or a sibling private checkout. Run the applicable checks documented in CONTRIBUTING.md, plus `npm ci --prefix reader && npm test --prefix reader` for reader changes. Preserve generated plugin runtime bundles and dependency locks. Hosted runners are the default; owner-only Mac checks may use the pinned reusable workflow under [the Mac CI admission contract](docs/mac-ci.md). Public PR code never uses private publishing runners.
 

@@ -44,6 +44,9 @@ type GrantReceipt struct {
 type GrantHooks struct {
 	Admit   func(ScopeDefinition) (Record, error)
 	Cleanup func(scope string, forget bool) error
+	// HistoryOnly reports a tool detected for its local history alone (#2893); its other
+	// scopes were not offered.
+	HistoryOnly func(tool string) bool
 }
 
 // EnsureStore establishes an epoch before a client takes its first floor. The
@@ -152,6 +155,20 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 				if _, ok := admitted[id]; !ok {
 					return errors.New("invalid_request")
 				}
+			}
+		}
+		// The tool record a local-log grant writes would admit an undecided runtime reader
+		// (#924). Where it was not offered and not yet admitted, record it as off.
+		closed := []string{}
+		for id := range admitted {
+			d, _ := Definition(id)
+			if hooks.HistoryOnly != nil && !s.RequireConsent && !s.Tools[d.Tool].Allowed && hooks.HistoryOnly(d.Tool) {
+				closed = append(closed, AutoLaterClosedScopes(*s, []string{id})...)
+			}
+		}
+		for _, id := range closed {
+			if !seen[id] {
+				s.Scopes[id] = Record{ConsentTextVersion: TextVersion, At: time.Now().UTC()}
 			}
 		}
 		for id, r := range admitted {

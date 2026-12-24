@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -359,7 +360,8 @@ func TestKiroRejectedAuthMethodIsNamed(t *testing.T) {
 }
 
 // Overage and bonus credits (CodexBar KiroUsageLimitsAPI.swift): the plan window shows the plan alone, the
-// overage its own capped window, a bonus grant its own window with its expiry.
+// overage its own capped window, a bonus grant its own one-time window. #2866: this test used to expect the
+// grant's expiry as its reset; the credits do not come back on that date, so it is ExpiresAt and never ResetsAt.
 func TestParseKiroOverageAndBonus(t *testing.T) {
 	now := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	raw := `{"overageConfiguration":{"overageStatus":"ENABLED"},"nextDateReset":1798761600,"usageBreakdownList":[
@@ -379,12 +381,92 @@ func TestParseKiroOverageAndBonus(t *testing.T) {
 	if got["Credits"] != 100 || got["Overage"] != 10 || got["Welcome"] != 20 {
 		t.Fatalf("windows = %v", got)
 	}
-	if e.Windows[2].ResetsAt == nil || e.Windows[2].ResetsAt.Unix() != 1799366400 {
-		t.Fatalf("bonus reset = %v", e.Windows[2].ResetsAt)
+	bonus := e.Windows[2]
+	if bonus.ResetsAt != nil || !bonus.OneTime() || bonus.ExpiresAt == nil || bonus.ExpiresAt.Unix() != 1799366400 {
+		t.Fatalf("a bonus expires and never resets: %+v", bonus)
+	}
+	for _, w := range e.Windows[:2] {
+		if w.OneTime() || w.ExpiresAt != nil || w.ResetsAt == nil || w.ResetsAt.Unix() != 1798761600 {
+			t.Fatalf("a plan window resets and never expires: %+v", w)
+		}
 	}
 	// Overage DISABLED: no overage window; plan usage alone is not inflated by the overage counters.
 	off := parseKiro(json.RawMessage(strings.Replace(raw, "ENABLED", "DISABLED", 1)), now)
 	if len(off.Windows) != 2 {
 		t.Fatalf("%+v", off.Windows)
+	}
+}
+
+// The grant's fields follow CodexBar@10a4c0bbc KiroUsageLimitsAPI.swift BonusEntry: the precise counters win over
+// currentUsage/usageLimit, and the name is displayName, then bonusCode, then description, then "Bonus".
+func TestParseKiroBonusFields(t *testing.T) {
+	now := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		bonus, limit string
+		used         float64
+		expires      bool
+	}{
+		"plain counters":   {`{"bonusCode":"WELCOME","description":"Trial","currentUsage":25,"usageLimit":100,"expiresAt":1799366400}`, "WELCOME", 25, true},
+		"precise wins":     {`{"displayName":"Gift","bonusCode":"X","currentUsage":1,"currentUsageWithPrecision":1.5,"usageLimit":9,"usageLimitWithPrecision":10}`, "Gift", 15, false},
+		"description":      {`{"description":"Trial","currentUsage":0,"usageLimit":100}`, "Trial", 0, false},
+		"no name":          {`{"currentUsage":0,"usageLimit":100}`, "Bonus", 0, false},
+		"acp names":        {`{"displayName":"Welcome","used":1,"limit":2,"expiryDate":"2026-12-20"}`, "Welcome", 50, true},
+		"already expired":  {`{"displayName":"Old","currentUsage":1,"usageLimit":2,"expiresAt":1780000000}`, "", 0, false},
+		"negative usage":   {`{"displayName":"Bad","currentUsage":-1,"usageLimit":2}`, "", 0, false},
+		"no positive size": {`{"displayName":"Bad","currentUsage":0,"usageLimit":0}`, "", 0, false},
+	} {
+		e := parseKiro(json.RawMessage(`{"nextDateReset":1798761600,"usageBreakdownList":[{"resourceType":"CREDIT","used":1,"limit":10,"bonuses":[`+c.bonus+`]}]}`), now)
+		if c.limit == "" {
+			if len(e.Windows) != 1 {
+				t.Errorf("%s: %+v", name, e.Windows)
+			}
+			continue
+		}
+		if len(e.Windows) != 2 {
+			t.Errorf("%s: %+v", name, e.Windows)
+			continue
+		}
+		if w := e.Windows[1]; w.Limit != c.limit || *w.UsedPercent != c.used || !w.OneTime() || w.ResetsAt != nil || (w.ExpiresAt != nil) != c.expires {
+			t.Errorf("%s: %+v", name, w)
+		}
+	}
+}
+
+// A grant has no cycle: no pace, projection, run-out or reset comes from its expiry, it never decides the account's
+// headroom, and at the expiry the reading is withdrawn without a "reset passed".
+func TestKiroBonusExpiryIsNoReset(t *testing.T) {
+	now := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	expires, reset := now.Add(48*time.Hour), now.Add(20*24*time.Hour)
+	used, spent := 20.0, 95.0
+	account := func() *Account {
+		return &Account{Source: "native:kiro", ObservedAt: now, Windows: []Window{
+			{Kind: "monthly", Limit: "Credits", UsedPercent: &used, ResetsAt: &reset, ResetMode: "fixed", ObservedAt: now},
+			{Kind: "monthly", Limit: "Welcome", UsedPercent: &spent, ExpiresAt: &expires, ResetMode: resetModeNone, DurationUnreported: true, ObservedAt: now,
+				recent: []Sample{{At: now.Add(-40 * time.Minute), Used: 10}}},
+		}}
+	}
+	a := account()
+	Evaluate(a, now)
+	w := a.Windows[1]
+	if w.Pace != "unknown" || w.ResetsInMinutes != nil || w.ProjectedPercent != nil || w.RunsOutInMinutes != nil || w.RunOutForecast() != nil ||
+		w.ExpiresInMinutes == nil || *w.ExpiresInMinutes != 48*60 || a.InPool(&w) || a.Headroom == "conserve" {
+		t.Fatalf("grant judged like a cycle: %+v, headroom %s", w, a.Headroom)
+	}
+	if !slices.ContainsFunc(Boundaries(a), expires.Equal) {
+		t.Fatal("the expiry is not an evaluation boundary")
+	}
+	Evaluate(a, expires)
+	if w := a.Windows[1]; w.UsedPercent != nil || w.ExpiresInMinutes != nil || w.UnknownReason != "expired" || w.Pace != "unknown" {
+		t.Fatalf("expired grant still shown: %+v", w)
+	}
+	if got := visibleQuotaWindows(account().Windows, now, expires); len(got) != 0 && slices.ContainsFunc(got, func(w Window) bool { return w.OneTime() }) {
+		t.Fatalf("expired grant kept: %+v", got)
+	}
+	// An older cached reading of the same grant, which still carried the expiry as its reset, is replaced by the next read.
+	old := account().Windows[1]
+	old.ResetMode, old.ResetsAt, old.ExpiresAt, old.DurationUnreported = "fixed", &expires, nil, false
+	next := decideDisplay(displayReading{windows: []Window{old}, lastGoodAt: now}, displayAttempt{ok: true, windows: account().Windows[1:], observedAt: now.Add(time.Minute)}, now.Add(time.Minute), displayBoundary{})
+	if len(next.windows) != 1 || next.windows[0].ResetsAt != nil || !next.windows[0].OneTime() {
+		t.Fatalf("legacy grant kept beside the new one: %+v", next.windows)
 	}
 }

@@ -349,6 +349,7 @@ func revision(in Input) string {
 		Minutes                 int
 		DurationUnreported      bool `json:"durationUnreported,omitempty"`
 		ResetsAt                *time.Time
+		ExpiresAt               *time.Time `json:",omitempty"`
 		ObservedAt              time.Time
 	}
 	type account struct {
@@ -413,7 +414,7 @@ func revision(in Input) string {
 		for _, w := range windows {
 			used, usd := w.ObservedUsage()
 			x.Windows = append(x.Windows, window{Kind: w.Kind, Limit: w.Limit, ResetMode: w.ResetMode, Used: used, UsedUSD: usd, LimitUSD: w.LimitUSD,
-				Minutes: w.WindowMinutes, DurationUnreported: w.DurationUnreported, ResetsAt: w.ResetsAt, ObservedAt: w.ObservedAt.UTC()})
+				Minutes: w.WindowMinutes, DurationUnreported: w.DurationUnreported, ResetsAt: w.ResetsAt, ExpiresAt: w.ExpiresAt, ObservedAt: w.ObservedAt.UTC()})
 		}
 		v.Accounts = append(v.Accounts, x)
 	}

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { cadence, MISSED_MS } from "../train/cadence.mjs";
+import { cadence, MISSED_MS, WINDOW_MS } from "../train/cadence.mjs";
 import { reserveCandidate } from "../train/requeue.mjs";
 import { awaitTrain, LIMIT_MS, POLL_MS } from "../train/await-train.mjs";
 import { MAX_STARTS, startPublisher } from "../train/start-publisher.mjs";
@@ -35,7 +35,8 @@ function world({ head = B, runs = [], changedAt = now - MISSED_MS, jobsByRun = {
       const match = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs$/.exec(path);
       return match ? jobsByRun[match[1]] ?? [{ name: "plan", conclusion: "success" }] : runs;
     },
-    pages: async (path) => ({ complete: true, items: path.includes("head_sha=") ? runs.filter((r) => path.includes("head_sha=" + r.head_sha)) : runs.filter((r) => path.includes("status=" + r.status)) }),
+    pages: async (path) => ({ complete: true, items: path.includes("head_sha=") ? runs.filter((r) => path.includes("head_sha=" + r.head_sha))
+      : path.includes("status=") ? runs.filter((r) => path.includes("status=" + r.status)) : runs }),
     post: async (path, body) => posts.push([path, body]),
   };
   return { gh, posts };
@@ -271,7 +272,8 @@ test("#2619: an older train rerun within four hours still satisfies the watchdog
 
 test("#2619: an unreadable older rerun keeps the finding and does not stop the dispatch", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
-  const rerun = { ...run(A), run_attempt: 2, run_started_at: new Date(now - 60_000).toISOString() };
+  // Inside the four hours of the finding, outside the three of the admission rule (#2804).
+  const rerun = { ...run(A), run_attempt: 2, run_started_at: new Date(now - WINDOW_MS - 60_000).toISOString() };
   const { gh, posts } = world({ runs: [{ ...run(A), id: 2 }, rerun] });
   jobReads(gh, [1]);
   assert.deepEqual(await cadence({ gh, now, dispatch: true }), { sha: B, changed: true, missed: true, dispatched: true });
@@ -391,6 +393,26 @@ test("#2756: a publisher that begins early waits for its attempt, and a timeout 
   await assert.rejects(wait([{ path: ".github/workflows/other.yml" }]), /not a main train/);
   for (const bad of [{ attempt: "" }, { run: "" }, { run: "10/x" }, { attempt: "0" }]) await assert.rejects(wait([{}], bad), /must be a positive number/);
 });
+test("#2795: a read that ends at or after the deadline is not accepted", async () => {
+  const read = async (took, over = {}) => {
+    let clock = now;
+    return awaitTrain({ gh: { get: async () => { clock += took; return finished(over); } }, run: "10", attempt: "1", now: () => clock, sleep: async (ms) => { clock += ms; } });
+  };
+  assert.equal((await read(LIMIT_MS - 1)).status, "completed");
+  for (const took of [LIMIT_MS, LIMIT_MS + 1]) for (const over of [{}, { run_attempt: 2 }])
+    await assert.rejects(read(took, over), /attempt 1 is not completed after 5 minutes/, took + " " + JSON.stringify(over));
+});
+test("#2795: a slow read is given only the time that is left", async (t) => {
+  // The second read starts 30 ms before the deadline and takes three seconds.
+  let clock = now, reads = 0, slow;
+  t.after(() => clearTimeout(slow));
+  const gh = { get: () => (++reads === 1 ? Promise.resolve(finished({ status: "in_progress", conclusion: null })) : new Promise((ok) => { slow = setTimeout(ok, 3_000, finished()); })) };
+  const started = Date.now();
+  await assert.rejects(awaitTrain({ gh, run: "10", attempt: "1", now: () => clock, sleep: async () => { clock = now + LIMIT_MS - 30; } }), /attempt 1 is not completed after 5 minutes/);
+  assert.equal(reads, 2);
+  assert.ok(Date.now() - started < 3_000);
+});
+
 test("#2756: nothing in train-ok.yml runs before the wait ended, and without the inputs nothing waits", () => {
   const { jobs, on } = workflow("train-ok.yml");
   assert.deepEqual(Object.entries(on.workflow_dispatch.inputs).map(([name, input]) => [name, input.required]), [["candidate_sha", false], ["train_run_id", false], ["train_attempt", false]]);
@@ -449,4 +471,177 @@ test("#2756: only the scheduled owner-evidence job runs the backstop, and its ev
   assert.deepEqual(steps.find((step) => step.run === command).env, { GITHUB_TOKEN: "${{ github.token }}" });
   assert.equal(steps.at(-1).run, "node scripts/train/owner-evidence.mjs");
   assert.equal(steps.at(-1).if, "${{ !cancelled() }}");
+});
+
+// #2804: merges start the cadence too, and one admission rule allows at most one train in three hours.
+const HOUR = 60 * 60_000;
+const iso = (at) => new Date(at).toISOString();
+const request = (at, over = {}) => ({ ...run(A), id: 7, created_at: iso(at), run_started_at: iso(at), ...over });
+
+// Main moves with every merge and each dispatch is listed as a queued train.
+function mainLine(runs = [request(now - 10 * HOUR)]) {
+  const state = { at: now, head: B };
+  // The merged commits are new, so no missed tick is found.
+  const { gh, posts } = world({ runs, changedAt: now });
+  const { get, post } = gh;
+  gh.get = async (path) => path === "/git/ref/heads/main" ? { object: { sha: state.head } } : get(path);
+  gh.post = async (path, body, ...rest) => {
+    runs.unshift(request(state.at, { id: 100 + runs.length, head_sha: body.inputs?.expected_sha ?? state.head, status: "queued", conclusion: null }));
+    return post(path, body, ...rest);
+  };
+  const merge = (head, after) => {
+    Object.assign(state, { head, at: now + after });
+    return cadence({ gh, dispatch: true, now: state.at });
+  };
+  return { gh, posts, merge, runs };
+}
+
+const mergeEvent = (over = {}) => ({ conclusion: "success", event: "push", head_branch: "main", head_repository: { full_name: "modelplan/modelplan" }, ...over });
+function starts({ event_name = "workflow_run", schedule, workflow_run = mergeEvent(), ...context } = {}, vars = { MAIN_TRAIN: "on" }) {
+  const github = { repository: "modelplan/modelplan", ref: "refs/heads/main", ref_protected: true, event_name,
+    event: event_name === "workflow_run" ? { workflow_run } : { schedule }, ...context };
+  return expression(workflow("train-cadence.yml").jobs.dispatch.if, { github, vars });
+}
+
+test("#2804: a successful ci run of a push to main, the three-hour schedule and a manual start run the one job", () => {
+  const { on, jobs, permissions, concurrency } = workflow("train-cadence.yml");
+  assert.deepEqual(Object.keys(on), ["schedule", "workflow_run", "workflow_dispatch"]);
+  assert.deepEqual(on.schedule, [{ cron: "17 */3 * * *" }]);
+  assert.deepEqual(on.workflow_run, { workflows: ["ci"], types: ["completed"], branches: ["main"] });
+  assert.equal(workflow("ci.yml").name, "ci");
+  assert.deepEqual(Object.keys(jobs), ["dispatch"]);
+  assert.deepEqual(permissions, { contents: "read" });
+  assert.deepEqual(jobs.dispatch.permissions, { contents: "read", actions: "write" });
+  // A workflow-level group would let a run with a skipped job replace a waiting start.
+  assert.equal(concurrency, undefined);
+  assert.deepEqual(jobs.dispatch.concurrency, { group: "train-cadence", "cancel-in-progress": false });
+  assert.equal(jobs.dispatch.steps[0].with.ref, "${{ github.sha }}");
+  assert.equal(starts(), true);
+  assert.equal(starts({ event_name: "schedule", schedule: "17 */3 * * *" }), true);
+  assert.equal(starts({ event_name: "workflow_dispatch" }), true);
+});
+
+test("#2804: another repository, branch or event is refused", () => {
+  assert.equal(starts(), true, "control: this repository's green push run on main");
+  for (const workflow_run of [mergeEvent({ head_repository: { full_name: "fork/modelplan" } }), mergeEvent({ head_branch: "topic" }),
+    mergeEvent({ event: "pull_request" }), mergeEvent({ event: "merge_group" }), mergeEvent({ event: "workflow_dispatch" }),
+    mergeEvent({ conclusion: "failure" }), mergeEvent({ conclusion: "cancelled" })]) assert.equal(starts({ workflow_run }), false, JSON.stringify(workflow_run));
+  for (const context of [{ repository: "fork/modelplan" }, { ref: "refs/heads/topic" }, { ref_protected: false }, { event_name: "push" }, { event_name: "schedule", schedule: "47 * * * *" }])
+    assert.equal(starts(context), false, JSON.stringify(context));
+  assert.equal(starts({}, {}), false, "MAIN_TRAIN off");
+});
+
+test("#2804: two merges within three hours start one train", async () => {
+  assert.equal(starts(), true);
+  const { posts, merge, runs } = mainLine();
+  assert.equal((await merge(B, 0)).dispatched, true);
+  const train = runs[0].id;
+  for (const after of [1, HOUR, WINDOW_MS - 1])
+    assert.deepEqual(await merge(C, after), { sha: C, changed: true, missed: false, dispatched: false, held: train });
+  assert.deepEqual(posts, [dispatchOf(B)]);
+});
+
+test("#2804: a merge after three hours without a schedule tick starts one", async () => {
+  assert.equal(starts(), true);
+  const { posts, merge } = mainLine();
+  await merge(B, 0);
+  assert.equal((await merge(C, WINDOW_MS)).dispatched, true);
+  assert.deepEqual(posts, [dispatchOf(B), dispatchOf(C)]);
+});
+
+test("#2804: a queued, running or finished train counts, and a rerun counts from its own start", async () => {
+  const recent = now - HOUR;
+  const held = [...["queued", "pending", "waiting", "requested", "in_progress"].map((status) => request(recent, { status, conclusion: null })),
+    request(recent), request(recent, { conclusion: "failure" }), request(now - 10 * HOUR, { run_attempt: 2, run_started_at: iso(recent) })];
+  for (const train of held) {
+    const { posts, merge } = mainLine([train]);
+    assert.equal((await merge(B, 0)).held, train.id, train.status + " attempt " + train.run_attempt);
+    assert.deepEqual(posts, []);
+  }
+});
+
+test("#2804: a train cancelled without jobs, a skipped plan and a dispatch that main had left do not count", async () => {
+  const cancelled = request(now - HOUR, { conclusion: "cancelled" });
+  for (const [train, jobsByRun, dispatched] of [
+    [cancelled, {}, true],
+    [cancelled, { 7: [{ name: "plan", conclusion: "success" }] }, false],
+    [request(now - HOUR), { 7: [{ name: "plan", conclusion: "skipped" }] }, true],
+    [request(now - HOUR, { display_title: "main train " + B, conclusion: "failure" }), {}, true],
+  ]) {
+    const { gh, posts } = world({ runs: [train, request(now - 10 * HOUR, { id: 1 })], jobsByRun });
+    assert.equal((await cadence({ gh, now, dispatch: true })).dispatched, dispatched);
+    assert.equal(posts.length, dispatched ? 1 : 0);
+  }
+});
+
+test("#2804: a train requested for another head during the selection holds the dispatch", async () => {
+  const runs = [request(now - 10 * HOUR)];
+  const { gh, posts } = world({ runs });
+  const get = gh.get;
+  gh.get = async (path) => {
+    if (path.startsWith("/commits/") && runs.length === 1) runs.unshift(request(now, { id: 8, head_sha: C, status: "queued", conclusion: null }));
+    return get(path);
+  };
+  assert.equal((await cadence({ gh, now, dispatch: true })).held, 8);
+  assert.deepEqual(posts, []);
+});
+
+test("#2804: trains that cannot be read start none", async () => {
+  const old = request(now - 10 * HOUR);
+  const broken = [
+    [(gh) => { gh.pages = async () => { throw new Error("HTTP 502"); }; }, /HTTP 502/],
+    [(gh) => { jobReads(gh, [8]); }, /HTTP 502/],
+    [(gh, runs) => { delete runs[0].created_at; delete runs[0].run_started_at; }, /cannot establish when train 8/],
+  ];
+  for (const [breaks, message] of broken) {
+    // Attempt 2 of an older train, started an hour ago: only the admission rule reads its jobs.
+    const runs = [request(now - 10 * HOUR, { id: 9 }), request(now - 10 * HOUR, { id: 8, run_attempt: 2, run_started_at: iso(now - HOUR) })];
+    const { gh, posts } = world({ runs });
+    runs.reverse();
+    breaks(gh, runs);
+    await assert.rejects(cadence({ gh, now, dispatch: true }), message);
+    assert.deepEqual(posts, []);
+  }
+  const { gh, posts } = world({ runs: [old] });
+  assert.equal((await cadence({ gh, now, dispatch: true })).dispatched, true, "control: the same read without a fault");
+  assert.equal(posts.length, 1);
+});
+
+test("#2804: a candidate reservation uses the same rule, for a new train and for a rerun", async () => {
+  const candidate = request(now - 10 * HOUR, { id: 6, head_sha: C, conclusion: "failure" });
+  for (const [sha, post] of [[B, dispatchOf(B)[0]], [C, "/actions/runs/6/rerun"]]) {
+    for (const [age, allowed] of [[WINDOW_MS - 1, false], [WINDOW_MS, true]]) {
+      const { gh, posts } = world({ runs: [request(now - age, { status: "in_progress", conclusion: null }), candidate] });
+      const result = await reserveCandidate({ gh, sha, now });
+      assert.deepEqual(posts.map(([path]) => path), allowed ? [post] : [], sha + " " + age);
+      if (!allowed) assert.match(result.why, /train 7 was requested within the last three hours/);
+    }
+    const { gh, posts } = world({ runs: [candidate] });
+    const pages = gh.pages;
+    gh.pages = async (path, ...rest) => { if (path.endsWith("?branch=main")) throw new Error("HTTP 502"); return pages(path, ...rest); };
+    await assert.rejects(reserveCandidate({ gh, sha, now }), /HTTP 502/);
+    assert.deepEqual(posts, []);
+  }
+});
+
+// The two scripts import each other: each has to run as the entry point too.
+test("#2804: cadence.mjs and requeue.mjs both dispatch when run as scripts", () => {
+  const stub = `globalThis.fetch = async (url, { method }) => {
+    const reply = (body) => new Response(body === null ? null : JSON.stringify(body), { status: body === null ? 204 : 200 });
+    if (method === "POST") { console.log("POSTED " + new URL(url).pathname); return reply(null); }
+    if (url.includes("/git/ref/heads/main")) return reply({ object: { sha: "${B}" } });
+    if (url.includes("/commits/")) return reply({ commit: { committer: { date: new Date().toISOString() } }, parents: [] });
+    return reply({ workflow_runs: [] });
+  };`;
+  const repo = "modelplan/modelplan";
+  const env = { PATH: process.env.PATH, GITHUB_TOKEN: "x", GITHUB_REPOSITORY: repo, GITHUB_REF: "refs/heads/main" };
+  for (const [script, args, more] of [
+    ["cadence.mjs", ["dispatch"], { GITHUB_WORKFLOW_REF: repo + "/.github/workflows/train-cadence.yml@refs/heads/main" }],
+    ["requeue.mjs", [], { GITHUB_EVENT_NAME: "workflow_dispatch", TRAIN_CANDIDATE_SHA: B, GITHUB_ACTOR_ID: "11829005", GITHUB_ACTOR: "guanbear", GITHUB_TRIGGERING_ACTOR: "guanbear" }],
+  ]) {
+    const out = spawnSync(process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(stub),
+      new URL("../train/" + script, import.meta.url).pathname, ...args], { env: { ...env, ...more }, encoding: "utf8" });
+    assert.equal(out.status, 0, script + ": " + out.stderr);
+    assert.match(out.stdout, /POSTED \/repos\/modelplan\/modelplan\/actions\/workflows\/train\.yml\/dispatches/, script);
+  }
 });

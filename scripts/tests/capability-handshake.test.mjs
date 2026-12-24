@@ -19,6 +19,7 @@ const NOT_DECLARED = new Map([
   ["refreshDecisionsV1", "opt-in refresh decisions payload; no app surface consumes it yet"],
   ["forecastProducerV1", "server-side fact read by the app through supportsCapability; not a client opt-in"],
   ["resetEventFallbackV1", "staged engine-only producer (D559, modelplan #1484): the app renders no aihot-fallback event until its UI follow-up declares it; undeclared clients never receive one"],
+  ["cockpitVisibleScopeV1", "staged engine and page half (#1894 slice L3): the Swift part sends the hidden subscriptions and declares it; an undeclared client cannot send the parameter and keeps the page's own ranking"],
 ]);
 
 // Declared by the Swift client, not advertised by SharedBackend.Capabilities(): the plain names gate the client's
@@ -34,6 +35,7 @@ const CLIENT_ONLY = new Map([
   ["history_import_v1", "plain capability name gating the history/import_* methods on the client side"],
   ["reader_key", "plain capability name gating the readerkey/* methods on the client side"],
   ["memberRefreshV1", "client opt-in the server reads from clientCapabilities, not an advertised feature"],
+  ["readerKeyVaultV1", "client opt-in (P2-54): declared only by an app with a Keychain vault for the pasted keys; gates readerkey/handoff, moved and kept"],
   ["unreadRecordsV1", "client opt-in (P2-29): the server echoes it only to a client that declares it and then adds projection.unread, which feeds the menu-bar dot (P2-38)"],
 ]);
 

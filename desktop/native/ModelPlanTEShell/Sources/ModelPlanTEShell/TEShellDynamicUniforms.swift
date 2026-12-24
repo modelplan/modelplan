@@ -109,7 +109,7 @@ struct TEShellDynamicUniforms {
       let start = 8 + index * 8
       overlay.replaceSubrange(start..<start+8, with: [
         Float(rect.x + rect.w / 2), Float(rect.y + rect.h / 2), Float(min(rect.w, rect.h) / 2), style,
-        Self.color(lamp?.core), Self.color(lamp?.glowColor), Float(lamp?.glowOpacity ?? 0), Float(opacity),
+        Self.color(lamp?.core), Self.color(lamp?.glowColor), Float(lamp?.glowOpacity ?? 0), Float(opacity * (lamp?.opacity ?? 1)),
       ])
     }
   }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // D516 + D519 glossary guard (ui-standard-1130 STANDARD.md section 1, Fable rules C1 C4 C5 C7 E6): no source string of the cockpit
-// tables may use a banned variant of a glossary term. Every registered string (zh and en) is scanned, comments are not.
+// tables may use a banned variant of a glossary term. Every registered string and every TE table string (zh and en) is scanned,
+// comments are not.
 // Known open items are listed in OPEN with the reason, so the list only ever shrinks.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -47,16 +48,54 @@ const BANNED=[
 // Known open items (term kept on purpose, with the reason).
 const OPEN=new Set([
  'mfd.pSub:en', // the "Plans" key legend is a V1-FINAL 14 width decision; the glossary says Subscription
+ 'te/common.teCopy.fiveHours:zh', // compact column header beside 周; the Glance window column (D695) prints the same 5时
+ // The key cap prints 7d / 30d; the long form is its accessible name, which the Mac walkthrough selects by.
+ 'te/common.teRangeNames.7d:en','te/common.teRangeNames.30d:en',
+ 'te/quota.teTapeWords.sevenDays:en', // a word inside "No known changes in the next 7 days"
+ 'te/quota.teQuotaWords.unknownAfterLabel:en', // "mo · unknown", the approved line after the month's prefix (#2733)
+ 'te/consent.teConsentWords.neverHint:zh', // 令牌 is the sign-in credential here, not a usage token count
+ 'te/quota.teGlanceConclusion.forecast:zh','te/quota.teGlanceConclusion.forecast:en', // the D759 run-out sentence
+ 'te/quota.teGlanceConclusion.reset:en', // {t} stands for a clock time here: the "resets {at}" form
 ]);
+const banned=(key,short,s)=>OPEN.has(key+':'+short)?[]:
+ BANNED.filter(([,l,rx])=>(l===short||l==='any')&&rx.test(s)).map(([name])=>name+' | '+key+' ('+short+') | '+s);
+const LANGS=[['zh-CN','zh'],['en','en']];
 test('D516 glossary: no registered cockpit string uses a banned variant',()=>{
  const hits=[];
- for(const [lang,short] of [['zh-CN','zh'],['en','en']])for(const [key,v] of Object.entries(tables[lang])){
+ for(const [lang,short] of LANGS)for(const [key,v] of Object.entries(tables[lang])){
   const values=typeof v==='object'&&v!==null?Object.values(v):[v];
-  for(const s of values){ if(typeof s!=='string')continue;
-   for(const [name,l,rx] of BANNED)if((l===short||l==='any')&&rx.test(s)&&!OPEN.has(key+':'+short))hits.push(name+' | '+key+' ('+short+') | '+s);
-  }
+  for(const s of values)if(typeof s==='string')hits.push(...banned(key,short,s));
  }
  assert.deepEqual(hits,[]);
+});
+
+// CKP-09 (#2512): the TE skin keeps its words in cockpit/src/strings/te/, outside the registered tables. Every source file there
+// is read from the tsc output (npm test compiles first). A word builder inside a table is called with a stand-in that prints as
+// {t} and also serves as the date of the month-day builders. Exported functions that take a locale are not tables.
+const stand=Object.assign(new Date(2026,0,2),{toString:()=>'{t}'});
+function* words(value,path){
+ if(typeof value==='string')yield [path,value];
+ else if(typeof value==='function')for(const last of [stand,false])yield* words(value(stand,last),path);
+ else for(const [k,v] of Object.entries(value))yield* words(v,path+'.'+k);
+}
+test('CKP-09 D516 glossary: no TE table string uses a banned variant',async()=>{
+ const files=readdirSync(new URL('../../../cockpit/src/strings/te/',import.meta.url)).filter(f=>f.endsWith('.ts'));
+ assert.ok(files.includes('where.ts')&&files.includes('usage.ts'));
+ const hits=new Set();
+ for(const file of files){
+  const base=file.slice(0,-3);
+  const module=await import(new URL('../../../cockpit/.tmp/compiled/src/strings/te/'+base+'.js',import.meta.url));
+  for(const [name,value] of Object.entries(module)){
+   if(typeof value==='function')continue;
+   // The keyboard help list is [keys, en, zh] rows; every other table is keyed by language.
+   const table=Array.isArray(value)?{en:value.map(row=>row[1]),'zh-CN':value.map(row=>row[2])}:value;
+   for(const [lang,short] of LANGS){
+    assert.ok(table[lang],file+': '+name+' has no '+lang+' words');
+    for(const [key,s] of words(table[lang],'te/'+base+'.'+name))for(const hit of banned(key,short,s))hits.add(hit);
+   }
+  }
+ }
+ assert.deepEqual([...hits],[]);
 });
 test('D638 the renamed user-visible names are the ones the cockpit tables use',()=>{
  const z=tables['zh-CN'],e=tables.en;

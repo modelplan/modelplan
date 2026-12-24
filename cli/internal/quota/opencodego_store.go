@@ -215,11 +215,15 @@ func openCodeGoSource(p Paths, keyEnv string) string {
 // openCodeGoKeyScopeAllowed: the key scope admits the entered key or the configured key variable (or the
 // legacy undecided connections.json admission). Granting only the store scope never does.
 func openCodeGoKeyScopeAllowed(state consent.State, mode string) bool {
-	if state.Allows("opencodego", consent.ExplicitKey, mode) {
+	return pastedKeyScopeAllowed("opencodego", state, mode)
+}
+
+func pastedKeyScopeAllowed(provider string, state consent.State, mode string) bool {
+	if state.Allows(provider, consent.ExplicitKey, mode) {
 		return true
 	}
-	_, decided := state.Tools["opencodego"]
-	return !decided && !state.ScopeDecided("opencodego", consent.ExplicitKey) && !state.RequireConsent && mode == consent.Automatic
+	_, decided := state.Tools[provider]
+	return !decided && !state.ScopeDecided(provider, consent.ExplicitKey) && !state.RequireConsent && mode == consent.Automatic
 }
 
 // openCodeGoKeyEnv: the key variable of the configured OpenCode Go selection (OPENCODE_API_KEY by default).

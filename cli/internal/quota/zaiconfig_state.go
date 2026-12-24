@@ -438,6 +438,9 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	decision := decideNativeWindows(old, e, now, displayBoundary{
 		accountChanged: !sameAccount || !oldAllowed,
 	})
+	if e.Withheld {
+		decision = e // nothing of an earlier reading stays with a hidden account
+	}
 	switch {
 	case e.Status == "ok":
 		s.Good, s.GoodGeneration = &decision, access.LoginGeneration

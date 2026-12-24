@@ -40,7 +40,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   c.screen.insertAdjacentHTML('afterend', '<output class="te-tape-voice" data-role="te-tape-voice"></output>');
   c.tour = mountTETour(c.root, c.screen, () => {
     const { page, screenPage, scope, range, modelID, preview, tapeHome, tapeHover,
-      alerts, openedAlertIDs, more, gap, widgetTapeMinute } = c;
+      alerts, openedAlertIDs, more, gap, widgetTapeMinute, monthRange } = c;
     const tapeInstant = c.tapeOffset && c.model ? c.model.now + c.tapeOffset : 0;
     const wireframe = c.pages.models.wireframe;
     return () => {
@@ -50,7 +50,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.tapeTimer?.cancel();
       const tapeOffset = c.model && tapeInstant ? Math.max(0, tapeInstant - c.model.now) : 0;
       Object.assign(c, { page, screenPage, scope, range, modelID, preview, tapeHome, tapeHover, tapeOffset,
-        alerts, openedAlertIDs, more, gap, widgetTapeMinute });
+        alerts, openedAlertIDs, more, gap, widgetTapeMinute, monthRange });
       if (c.pages.models.wireframe !== wireframe) c.pages.models.onReselect();
       restoreTapeReading(c);
       keepTape(c);
@@ -79,7 +79,14 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   }
   const { signal } = c.abort;
   c.root.addEventListener('te-input-owner-changed', () => c.refresh(), { signal });
-  window.addEventListener('blur', () => { resetHeldInput(); c.refresh(); }, { signal });
+  window.addEventListener('blur', () => {
+    // The gap is a view the user opened, not held input. Closing Alerts from the glass gives the focus back to a hull key,
+    // and on a Mac that takes it from the page (#2911).
+    const { gap } = c;
+    resetHeldInput();
+    c.gap = gap;
+    c.refresh();
+  }, { signal });
   if (!c.glance) wireTape(c);
   wireKeyPress(c);
   if (port) c.hardware = mountHardware(c, port);
@@ -127,7 +134,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       if (c.root.dataset.tourStep === undefined) {
         if (nextScope !== c.scope) c.gap = null;
         // A range the tape widened for its preview is not the host's: only a new choice there replaces it (D875).
-        const chosen = nextRange !== (c.tapeHome ?? c.range);
+        // Nor is the 30 days a page of monthly quotas stands on (#2607).
+        const chosen = nextRange !== (c.monthRange?.home ?? c.tapeHome ?? c.range);
         if (nextScope !== c.scope || chosen) {
           resetDial();
           c.preview = null;
@@ -199,7 +207,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       forgetSeenSubscriptions();
       c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'reset' }));
       resetHeldInput();
-      c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = '';
+      c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = null;
       c.openedAlertIDs = null;
       c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = ''; c.clearModelComparison?.();
       c.refresh();

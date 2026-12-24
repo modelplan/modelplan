@@ -4,6 +4,7 @@ import { teQuotaWords, teTapeSpoken } from '../../strings/te/quota.js';
 import { COCKPIT_RANGES, type CockpitRange } from '../../range.js';
 import { inputOwner } from './input.js';
 import { firstQuotaEvent, quotaEvents } from './glance.js';
+import { monthlyOnly } from './quota.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
 import { HOUR, tapeSpan, tapeStep, type TapeView } from './tape.js';
@@ -131,6 +132,7 @@ export function keepTape(c: TE) {
 export function pickRange(c: TE, range: CockpitRange) {
   const { span } = tapeView(c), before = c.range, previewing = !!c.tapeOffset;
   c.gap = null;
+  if (c.monthRange) c.monthRange.home = undefined;
   choose(c, range);
   c.releaseTapeCapture?.();
   updateReadings(c);
@@ -139,10 +141,27 @@ export function pickRange(c: TE, range: CockpitRange) {
   keepTape(c);
 }
 
+/** #2607: a quota page with monthly quotas only stands on 30 days. The lever goes along and comes back when the page is left,
+ *  unless the user moved it there. The host is not told: its range is still the user's own. */
+export function followMonth(c: TE) {
+  if (c.glance || !c.model || c.root.dataset.tourStep !== undefined) return;
+  const selected = c.rows.find(row => row.id === c.scope);
+  const scope = c.screenPage !== 0 ? undefined : selected ? (monthlyOnly(selected) ? selected.id : undefined) :
+    c.scope === 'all' && c.rows.length && c.rows.every(monthlyOnly) ? 'all' : undefined;
+  if (scope === c.monthRange?.scope) return;
+  const home = c.monthRange?.home;
+  c.monthRange = undefined;
+  if (home) choose(c, home);
+  if (!scope) return;
+  const own = c.tapeHome ?? c.range;
+  c.monthRange = { scope, home: own === '30d' ? undefined : own };
+  choose(c, '30d');
+}
+
 function speak(c: TE) {
   const voice = c.get('te-tape-voice');
   if (!c.tapeOffset) { voice.textContent = ''; return; }
-  const at = new Date((c.model?.now ?? Date.now()) + c.tapeOffset), { locale } = c.appearance;
+  const at = new Date((c.model?.now ?? Date.now()) + quotedOffset(c)), { locale } = c.appearance;
   voice.textContent = teTapeSpoken(locale, teRangeNames[locale][c.range], at.toLocaleString(locale,
     { weekday: 'long', hour: '2-digit', minute: '2-digit', hour12: false }));
 }
@@ -317,9 +336,23 @@ const roundOffset = (offset: number, range: CockpitRange) => {
   return Math.round(offset / unit) * unit;
 };
 
+/** A row countdown starts at the time the preview shows for a forecast, so that the two add up; the readings stay on its instant. */
+export function countdownOffset(c: TE, now: number) {
+  const quoted = c.tapeOffset ? quotedOffset(c) : 0;
+  return quoted === c.tapeOffset ? readingOffset(c, now) : quoted;
+}
+
 export function plateOffset(c: TE) {
   const held = c.tapeDrag;
-  return held && held.snapped === undefined && !held.end && !c.tapeZoom ? roundOffset(c.tapeOffset, c.range) : c.tapeOffset;
+  return held && held.snapped === undefined && !held.end && !c.tapeZoom ? roundOffset(c.tapeOffset, c.range) : quotedOffset(c);
+}
+
+/** D759: the preview stays on the forecast's own instant, but reads it rounded down to the quarter hour while that is still ahead. */
+function quotedOffset(c: TE) {
+  if (eventNeighbours(c).current?.kind !== 'forecast') return c.tapeOffset;
+  const now = c.model?.now ?? Date.now(), quarter = HOUR / 4;
+  const rounded = Math.floor((now + c.tapeOffset) / quarter) * quarter - now;
+  return rounded > 0 ? rounded : c.tapeOffset;
 }
 
 export function insideTape(c: TE, event: Event) {

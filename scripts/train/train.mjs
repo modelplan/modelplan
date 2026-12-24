@@ -28,7 +28,7 @@ import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
-import { onlyPublisherJobFailed, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
+import { admissionRefused, onlyPublisherJobFailed, PUBLISHER_JOB, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 export { stem };
 export const DEFERRED_CONTEXT = "train-deferred";
 
@@ -106,6 +106,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   if (run.status !== "completed") { v.state = "pending"; v.reasons.push("train run " + run.id + " is " + run.status); return v; }
   // #2756: the job that starts train-ok.yml is no part of the proof.
   const onlyStartFailed = onlyPublisherJobFailed(jobs);
+  const allJobs = jobs;
   const rawJobs = withoutPublisherJob(jobs);
   jobs = sharedMacJobs(rawJobs);
   carried = sharedMacJobs(withoutPublisherJob(carried));
@@ -122,6 +123,10 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   }
   const attempt = (j) => j.run_attempt === undefined || j.run_attempt === run.run_attempt;
   const current = jobs.filter(attempt);
+  // #2795: a rerun of the publisher job alone touches no leg, so cancelling it voids nothing: the legs are judged on the
+  // earlier attempts, as when that rerun ends. An attempt that lists any other job, or none at all, is not such a rerun.
+  const rerunJobs = (allJobs ?? []).filter(attempt);
+  const onlyPublisherRerun = run.run_attempt > 1 && rerunJobs.length > 0 && rerunJobs.every((j) => j.name === PUBLISHER_JOB);
   const legJobs = current.filter((j) => legs.some((l) => l.match(j)));
   // A leg started only if GitHub assigned it a runner: skipped and never-assigned jobs carry timestamps too.
   const started = legJobs.some((j) => !!j.runner_name || isCapacityMiss(j, capacity.notes));
@@ -135,12 +140,14 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     return retainFailure && earlier.run_id === run.id && earlier.runner_name
       && ["failure", "cancelled", "timed_out"].includes(earlier.conclusion) ? earlier : null;
   };
+  // #2751: an owner Mac that refused the job at admission measured nothing. With the switch on it counts as an unavailable pool.
+  const refused = (j) => switchOn && admissionRefused(j);
   // The owner fallback of an earlier attempt, only while it is the newest result of its leg that ran: a later hosted run
   // of the leg, above all a failed one, is never hidden behind it.
   const earlierOwner = (leg) => {
     if (!switchOn || !leg.fallback || current.some((x) => x.name === fallbackName(leg.fallback) && x.conclusion !== "skipped")) return null;
     const ran = carried.filter((x) => (leg.match(x) || x.name === fallbackName(leg.fallback)) && x.head_sha === sha && x.run_attempt < run.run_attempt
-      && x.conclusion !== "skipped" && x.runner_name).sort((a, b) => b.run_attempt - a.run_attempt);
+      && x.conclusion !== "skipped" && x.runner_name && !refused(x)).sort((a, b) => b.run_attempt - a.run_attempt);
     return ran[0]?.name === fallbackName(leg.fallback) && ran[1]?.run_attempt !== ran[0].run_attempt ? ran[0] : null;
   };
   const plan = current.find((j) => j.name === policy.planJob) ?? carry((j) => j.name === policy.planJob);
@@ -152,7 +159,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     v.reasons.push("historical reduced train requires a full run");
     return v;
   }
-  if (run.conclusion === "cancelled" && !started) {
+  if (run.conclusion === "cancelled" && !started && !onlyPublisherRerun) {
     v.reasons.push("cancelled before any leg started");
     return v;
   }
@@ -190,10 +197,10 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       v.deferred.push(leg.key);
       // A test that failed on owner hardware stays failed: a hosted rerun does not run every check that leg ran. A job
       // whose runner disappeared records no failed step, so it can be replaced. Only the newest owner result counts: a
-      // pass on owner hardware in a later attempt clears an earlier failure (#2732).
+      // pass on owner hardware in a later attempt clears an earlier failure (#2732). A refusal at admission is no result.
       const at = (x) => x.run_attempt ?? run.run_attempt;
       const results = [...jobs, ...carried].filter((x) => x.name === leg.job && x.head_sha === sha && x.runner_name).sort((a, b) => at(b) - at(a));
-      const newest = results.find((x) => x.conclusion === "failure" && (!Array.isArray(x.steps) || x.steps.some((s) => s.conclusion === "failure")));
+      const newest = results.find((x) => x.conclusion === "failure" && !refused(x) && (!Array.isArray(x.steps) || x.steps.some((s) => s.conclusion === "failure")));
       const cleared = newest && results.some((x) => x.conclusion === "success" && runnerOk(x, leg.runner) && at(x) > at(newest));
       const real = cleared ? null : newest;
       if (real && j.conclusion === "success") {
@@ -232,6 +239,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     if (j.head_sha && j.head_sha !== sha) { v.failed.push({ key: leg.key, cls: "infrastructure", why: "ran at " + j.head_sha }); continue; }
     if (j.status !== "completed") { v.failed.push({ key: leg.key, cls: "infrastructure", why: "job " + j.status + " in a completed run" }); continue; }
     if (j.conclusion === "skipped") { v.failed.push({ key: leg.key, cls: "missing", why: "skipped" }); continue; }
+    if (refused(j)) { v.failed.push({ key: leg.key, cls: "infrastructure", why: "refused at admission by " + where(j) + " before checkout" }); continue; }
     const admitted = runnerOk(j, runner);
     if (j.conclusion === "success") {
       if (!admitted) v.failed.push({ key: leg.key, cls: "infrastructure", why: "passed on " + where(j) + ", not " + runner });
@@ -541,8 +549,14 @@ export async function buildCheck({ gh, git, sha, walkthroughRun }) {
       if (missing.length) problems.push("walkthrough run " + walkthroughRun + " did not walk the app: " + missing.join(", "));
     }
   }
-  // The last read before authorizing: the judged train run is still the newest at this commit, at that attempt.
-  if (!problems.length && !(await confirmNewest(gh, e))) problems.push("no passing train at exactly " + sha + " (a newer run or attempt appeared after it was read)");
+  // The last reads before authorizing, issued together: the judged train run is still the newest at this commit, at that attempt,
+  // and the walkthrough is still green at the attempt read above (#2818).
+  if (!problems.length) {
+    const [newest, again] = await Promise.all([confirmNewest(gh, e), gh.get("/actions/runs/" + walkthroughRun)]);
+    if (!newest) problems.push("no passing train at exactly " + sha + " (a newer run or attempt appeared after it was read)");
+    if (again.run_attempt !== walk.run_attempt || again.status !== "completed" || again.conclusion !== "success")
+      problems.push("walkthrough run " + walkthroughRun + " changed after it was read (attempt " + again.run_attempt + ", " + again.status + ", " + again.conclusion + ")");
+  }
   return { ok: !problems.length, problems, train: e, green, walkthrough: walk && { id: walk.id, title: walk.display_title, conclusion: walk.conclusion } };
 }
 

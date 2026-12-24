@@ -4,7 +4,7 @@ export const teConsentWords = {
     allowRead: 'Allow and read ⏎',
     historyNotAllowed: 'History not allowed yet',
     allowHistory: 'Allow history…',
-    allowInDeck: 'Allow in the Full Panel ⏎',
+    allowInDeck: 'Allow in the Deck ⏎',
     reviewFirst: (name: string) => `See what ${name} reads ⏎`,
     chooseDeck: 'Press 1 to see what ModelPlan reads',
     chooseGlance: 'Select a row to see what ModelPlan reads',

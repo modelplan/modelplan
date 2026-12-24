@@ -37,15 +37,15 @@ test("a burst of failed runs shares one pending slot and dispatches at reset wit
   // Actions retains at most one pending run per group, replacing it on arrival.
   const group = /^    concurrency:\n      group: \$\{\{ (.+) \}\}\n      cancel-in-progress: false$/m.exec(workflow)?.[1];
   assert.ok(group);
-  const key = new Function("github", "startsWith", "format", `return (${group});`);
-  const slot = (display_title, conclusion = "failure", id = 9) => key({ event: { workflow_run: { display_title, conclusion, id } } },
+  const key = new Function("inputs", "startsWith", "format", `return (${group});`);
+  const slot = (title, conclusion = "failure", run_id = "9") => key({ title, conclusion, run_id },
     (value, prefix) => value.startsWith(prefix), (pattern, value) => pattern.replace("{0}", value));
   assert.equal(slot("merge-gates batch"), slot(`merge-gates group ${SHA}`));
-  assert.notEqual(slot(`merge-gates PR head ${SHA}`), slot(`merge-gates PR head ${SHA}`, "failure", 10));
+  assert.notEqual(slot(`merge-gates PR head ${SHA}`), slot(`merge-gates PR head ${SHA}`, "failure", "10"));
   const recovery = "merge-gates recovery 2026-12-05T01:54:22.000Z with PR batch";
   assert.notEqual(slot("merge-gates batch"), slot(recovery));
   assert.notEqual(slot(recovery, "success"), slot(recovery));
-  assert.notEqual(slot(recovery, "success"), slot(recovery, "success", 10));
+  assert.notEqual(slot(recovery, "success"), slot(recovery, "success", "10"));
   assert.match(workflow, /timeout-minutes: 90$/m);
   let now = Date.parse("2026-12-05T01:37:07Z");
   const resetAt = "2026-12-05T01:54:22.000Z";
@@ -61,6 +61,31 @@ test("a burst of failed runs shares one pending slot and dispatches at reset wit
   assert.equal(now, Date.parse(resetAt) + WAKE_SLACK_MS);
   for (let id = 10; id < 30; id++) assert.deepEqual(await main({ ...env, RUN_ID: String(id) }, { ...io, event: { ...WR, id } }), []);
   assert.equal(gh.posts.length, 1);
+});
+
+test("#2425: a later queue-only wake does not replace the pending wake that hands on the PR batch", async () => {
+  const { group, "cancel-in-progress": cancel } = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc.jobs.wake.concurrency;
+  assert.equal(cancel, false);
+  const key = new Function("inputs", "startsWith", "format", `return (${group.replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
+  const slot = (wake) => key({ conclusion: "failure", ...wake }, (value, prefix) => value.startsWith(prefix), (pattern, value) => pattern.replace("{0}", value));
+  const at = (hour) => `2026-12-05T0${hour}:54:22.000Z`;
+  const wakes = [
+    { run_id: "20", title: `merge-gates recovery ${at(1)}`, targets: [{ group_sha: SHA }] },
+    { run_id: "21", title: `merge-gates recovery ${at(1)} with PR batch`, targets: [{ group_sha: SHA }, { batch: true }] },
+    { run_id: "22", title: `merge-gates recovery ${at(2)}`, targets: [{ group_sha: SHA }] },
+  ];
+  // GitHub: one run of a concurrency group runs, one waits, and a newer one replaces the waiting one.
+  const running = new Map(), pending = new Map();
+  for (const wake of wakes) (running.has(slot(wake)) ? pending : running).set(slot(wake), wake);
+  const posts = [];
+  for (const wake of [...running.values(), ...pending.values()]) {
+    const gh = fakeGh([{ message: noteMsg(wake.targets) }]);
+    await main({ ...env, RUN_ID: wake.run_id }, { gh, now: () => Date.parse(at(1)) + WAKE_SLACK_MS, wait: async () => {},
+      event: { ...WR, id: Number(wake.run_id), event: "workflow_dispatch", display_title: wake.title } });
+    posts.push(...gh.posts.map(([, body]) => ({ from: wake.run_id, recover_pr: body.inputs.recover_pr === true })));
+  }
+  assert.ok(posts.some(({ from, recover_pr }) => from === "21" && recover_pr), "the PR batch recovery is still dispatched");
+  assert.equal(posts.length, 3, JSON.stringify(posts));
 });
 
 test("main: after reset, dispatches one queue recovery with optional PR work one hop deeper", async () => {
@@ -183,7 +208,7 @@ test("admitSource: only the canonical main gate's failed attempt (macrevc-1509-3
 test("main: a source that is not admitted, or whose event is another run, reads and dispatches nothing", async () => {
   for (const event of [{ ...WR, head_branch: "feature" }, { ...WR, id: 10 }, null]) {
     const gh = fakeGh([{ message: noteMsg([{ pr: "3" }]) }]);
-    assert.deepEqual(await main({ ...env, GITHUB_EVENT_PATH: "/nonexistent" }, { gh, event }), []);
+    assert.deepEqual(await main({ ...env, SOURCE_RUN: "/nonexistent" }, { gh, event }), []);
     assert.deepEqual([gh.urls, gh.posts], [[], []]);
   }
 });
@@ -214,53 +239,11 @@ test("evaluate.mjs: a rate-limited merge group names its own SHA and reset", asy
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("#2598: cancelled lifecycle evaluations retry their original event at most twice", async () => {
-  const title = `merge-gates PR head ${SHA} lifecycle`;
-  const event = { ...WR, event: "workflow_run", conclusion: "cancelled", display_title: title, run_attempt: 1 };
-  for (const attempt of [1, 2, 3]) {
-    const wr = { ...event, run_attempt: attempt };
-    const gh = fakeGh([]);
-    gh.get = async (path) => { gh.urls.push(path); return wr; };
-    const delays = [];
-    await main(env, { gh, event: wr, wait: async (delay) => delays.push(delay) });
-    assert.deepEqual(gh.posts, attempt < 3 ? [["/actions/runs/9/rerun", undefined]] : []);
-    assert.deepEqual(delays, attempt < 3 ? [60_000 * attempt] : []);
-  }
-  for (const overrides of [{ display_title: `merge-gates PR head ${SHA}` }, { display_title: "merge-gates batch" },
-    { display_title: `merge-gates group ${SHA}` }, { event: "workflow_dispatch" }, { head_branch: "feature" },
-    { path: ".github/workflows/ci.yml" }, { head_repository: { full_name: "fork/modelplan" } }]) {
-    const gh = fakeGh([]);
-    await main(env, { gh, event: { ...event, ...overrides }, wait: async () => assert.fail("unrelated cancellation") });
-    assert.deepEqual([gh.urls, gh.posts], [[], []]);
-  }
-  const gh = fakeGh([]);
-  gh.get = async () => ({ ...event, run_attempt: 2 });
-  await main(env, { gh, event, wait: async () => {} });
-  assert.deepEqual(gh.posts, [], "a delayed wake cannot rerun an already retried evaluation");
-
-  const gate = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates.yml", root), "utf8")).doc;
-  const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
-  const startsWith = (value, prefix) => String(value ?? "").startsWith(prefix);
-  const name = new Function("github", "inputs", "format", "startsWith", `return (${gate["run-name"].replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
-  const github = { event_name: "workflow_run", event: { action: "completed", issue: {}, workflow_run: { event: "pull_request", path: ".github/workflows/merge-gates-probe.yml", head_sha: SHA }, repository: { default_branch: "main" } } };
-  assert.equal(name(github, {}, format, startsWith), title);
-  github.event.workflow_run.path = ".github/workflows/repo-checks.yml";
-  assert.notEqual(name(github, {}, format, startsWith), title);
-  const wake = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc.jobs.wake;
-  const condition = new Function("github", "startsWith", "endsWith", `return (${wake.if});`);
-  const context = { repository: env.GITHUB_REPOSITORY, ref: "refs/heads/main", event: { workflow_run: event } };
-  assert.equal(condition(context, startsWith, (value, suffix) => String(value ?? "").endsWith(suffix)), true);
-  assert.equal(condition({ ...context, event: { workflow_run: { ...event, run_attempt: 3 } } }, startsWith, (value, suffix) => String(value ?? "").endsWith(suffix)), false);
-});
-
 test("#2638, #2737: replaced ordinary runs cannot start a wake retry", async () => {
   const gate = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates.yml", root), "utf8")).doc;
-  const wake = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc.jobs.wake;
   const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id]);
   const startsWith = (value, prefix) => String(value ?? "").startsWith(prefix);
-  const endsWith = (value, suffix) => String(value ?? "").endsWith(suffix);
   const name = new Function("github", "inputs", "format", "startsWith", `return (${gate["run-name"].replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`);
-  const condition = new Function("github", "startsWith", "endsWith", `return (${wake.if});`);
   const branch = "gh-readonly-queue/main/pr-7-fixture", probe = ".github/workflows/merge-gates-probe.yml";
   // The next publisher run finds these in the run list and serves them; a rerun would only wait in line again.
   for (const [event, workflow_run, title] of [
@@ -268,53 +251,19 @@ test("#2638, #2737: replaced ordinary runs cannot start a wake retry", async () 
     ["workflow_run", { event: "merge_group", head_sha: SHA, head_branch: branch }, `merge-gates group ${SHA} ${branch}`],
     ["workflow_run", { event: "pull_request", path: ".github/workflows/ci.yml", head_sha: SHA }, `merge-gates PR head ${SHA}`],
     ["workflow_run", { event: "pull_request_review", path: probe, head_sha: SHA }, `merge-gates PR head ${SHA}`],
+    ["workflow_run", { event: "pull_request", path: probe, head_sha: SHA }, `merge-gates PR head ${SHA} lifecycle`],
     ["workflow_run", { event: "workflow_dispatch", path: ".github/workflows/desktop.yml", head_sha: SHA, display_title: `desktop PR GUI #7 @ ${SHA}` }, `merge-gates desktop ${SHA} desktop PR GUI #7 @ ${SHA}`],
   ]) {
     const issue = event === "issue_comment" ? { pull_request: {}, number: 7 } : {};
     const display_title = name({ event_name: event, event: { issue, workflow_run } }, {}, format, startsWith);
     assert.equal(display_title, title);
     const wr = { ...WR, event, display_title, conclusion: "cancelled", run_attempt: 1 };
-    const context = { repository: env.GITHUB_REPOSITORY, ref: "refs/heads/main", event: { workflow_run: wr } };
-    assert.equal(condition(context, startsWith, endsWith), false, display_title);
+    for (const result of ["cancelled", "skipped"]) assert.equal(recovers(result), false, display_title);
     assert.equal(admitSource(wr, env.GITHUB_REPOSITORY), false, display_title);
     const gh = fakeGh([]);
     assert.deepEqual(await main(env, { event: wr, gh, wait: async () => assert.fail("replaced wake must not retry") }), []);
     assert.deepEqual([gh.urls, gh.posts], [[], []]);
   }
-});
-
-test("#2696: a run whose gates job was filtered is no failure or interrupted run to the wake workflow", async () => {
-  // GitHub concludes it success: the decision succeeded and gates was skipped.
-  const wake = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc.jobs.wake;
-  const condition = new Function("github", "startsWith", "endsWith", `return (${wake.if});`);
-  for (const display_title of [`merge-gates PR head ${SHA}`, "merge-gates batch"]) {
-    const event = { ...WR, event: "workflow_run", conclusion: "success", display_title, run_attempt: 1 };
-    assert.equal(condition({ repository: env.GITHUB_REPOSITORY, ref: "refs/heads/main", event: { workflow_run: event } },
-      (value, prefix) => value.startsWith(prefix), (value, suffix) => value.endsWith(suffix)), false);
-    const gh = fakeGh([]);
-    assert.deepEqual(await main(env, { event, gh, wait: async () => assert.fail("nothing to retry") }), []);
-    assert.deepEqual([gh.urls, gh.posts], [[], []]);
-  }
-});
-
-test("#2598: lifecycle rerun accepts GitHub's empty 201 response", async () => {
-  const event = { ...WR, event: "workflow_run", conclusion: "cancelled", display_title: `merge-gates PR head ${SHA} lifecycle`, run_attempt: 1 };
-  const requests = [];
-  const server = createServer((req, res) => {
-    requests.push([req.method, req.url]);
-    if (req.method === "GET") {
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify(event));
-    } else {
-      res.writeHead(201);
-      res.end();
-    }
-  });
-  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-  try {
-    await main({ ...env, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}` }, { event, wait: async () => {} });
-    assert.deepEqual(requests, [["GET", "/repos/modelplan/modelplan/actions/runs/9"], ["POST", "/repos/modelplan/modelplan/actions/runs/9/rerun"]]);
-  } finally { server.close(); }
 });
 
 test("cancelled and timed-out groups do not trigger wake API calls", async () => {
@@ -324,6 +273,87 @@ test("cancelled and timed-out groups do not trigger wake API calls", async () =>
     assert.deepEqual(await main(env, { gh, event }), []);
     assert.deepEqual([gh.urls, gh.posts], [[], []]);
   }
+});
+
+// The condition under which a merge-gates run starts its wake.
+function recovers(result, inputs = {}, github = {}, cancelled = false) {
+  const { recover } = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates.yml", root), "utf8")).doc.jobs;
+  return Boolean(new Function("needs", "inputs", "github", "cancelled", `return (${recover.if.trim().replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`)(
+    { gates: { result } }, { queue_recovery: "", recover_pr: false, ...inputs }, { repository: env.GITHUB_REPOSITORY, ref: "refs/heads/main", ...github }, () => cancelled));
+}
+
+test("#2425: only a gate run that needs a retry starts a wake run, and the wake never holds the caller's slot", () => {
+  const doc = (file) => parseWorkflowYaml(readFileSync(new URL(`.github/workflows/${file}`, root), "utf8")).doc;
+  const gates = doc("merge-gates.yml"), wake = doc("merge-gates-wake.yml");
+  assert.deepEqual(Object.keys(wake.on), ["workflow_call", "workflow_dispatch"], "a workflow_run trigger creates a run for every gate run");
+  assert.equal(recovers("failure"), true);
+  assert.equal(recovers("success"), false);
+  assert.equal(recovers("success", { queue_recovery: "start", recover_pr: true }), true, "the PR batch is handed on");
+  assert.equal(recovers("success", { queue_recovery: "start" }), false);
+  assert.equal(recovers("failure", {}, { ref: "refs/heads/feature" }), false);
+  assert.equal(recovers("failure", {}, { repository: "fork/modelplan" }), false);
+  assert.equal(recovers("failure", {}, {}, true), false);
+  const { recover } = gates.jobs;
+  assert.deepEqual([recover.needs, recover.uses, recover.with], ["gates", "./.github/workflows/merge-gates-wake.yml", { run_id: "${{ github.run_id }}" }]);
+  // GitHub refuses the whole run when a called workflow asks for more than its caller grants. The evaluator's job gains nothing.
+  assert.deepEqual(recover.permissions, wake.permissions);
+  assert.equal(gates.jobs.gates.permissions, undefined);
+  assert.equal(gates.permissions.actions, "read");
+  // The call runs only the short hand-over; the job that waits for the reset runs in the dispatched run.
+  const runs = (job, inputs, event_name) => Boolean(new Function("inputs", "github", `return (${wake.jobs[job].if.replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`)(
+    inputs, { event_name, repository: env.GITHUB_REPOSITORY, ref: "refs/heads/main" }));
+  const called = [{ run_id: "9" }, "workflow_run"], dispatched = [{ run_id: "9", title: "merge-gates batch", conclusion: "failure" }, "workflow_dispatch"];
+  assert.deepEqual(["hand-over", "wake"].map((job) => runs(job, ...called)), [true, false]);
+  assert.deepEqual(["hand-over", "wake"].map((job) => runs(job, ...dispatched)), [false, true]);
+  assert.ok(wake.jobs["hand-over"]["timeout-minutes"] <= 5);
+});
+
+test("#2425: the hand-over names the source run, and the wake waits until that run has ended", () => {
+  if (spawnSync("jq", ["--version"]).status !== 0) return;
+  const { jobs } = parseWorkflowYaml(readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8")).doc;
+  const dir = mkdtempSync(join(tmpdir(), "gate-hand-over-"));
+  try {
+    const log = join(dir, "gh.log"), output = join(dir, "output"), source = join(dir, "source.json"), count = join(dir, "count");
+    writeFileSync(join(dir, "gh"), `#!/bin/bash
+case "$*" in
+  *dispatches*) printf '%s\\n' "$@" >> "$LOG" ;;
+  */jobs*) echo "$JOBS" ;;
+  *display_title*) echo "$TITLE" ;;
+  *) echo x >> "$COUNT"; [ "$(wc -l < "$COUNT")" -ge 3 ] && echo "$RUN" || echo '{"status":"in_progress"}' ;;
+esac
+`, { mode: 0o755 });
+    const bash = (step, extra) => spawnSync("bash", ["-e", "-c", step.run], { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`,
+      GH_REPO: env.GITHUB_REPOSITORY, RUN_ID: "123", LOG: log, COUNT: count, GITHUB_OUTPUT: output, SOURCE_RUN: source, POLL_SECONDS: "0", ...extra } });
+    const handOver = jobs["hand-over"].steps[0];
+    const title = `merge-gates desktop ${SHA} a "quoted" $(title)`;
+    for (const conclusion of ["failure", "success"]) {
+      writeFileSync(log, "");
+      const result = bash(handOver, { TITLE: title, JOBS: JSON.stringify({ jobs: [{ name: "gates (event)", conclusion }, { name: "recover / hand-over", conclusion: null }] }) });
+      assert.equal(result.status, 0, result.stderr);
+      const sent = readFileSync(log, "utf8").split("\n");
+      for (const input of ["inputs[run_id]=123", `inputs[title]=${title}`, `inputs[conclusion]=${conclusion}`]) assert.ok(sent.includes(input), input);
+    }
+    writeFileSync(log, "");
+    assert.notEqual(bash(handOver, { TITLE: "", JOBS: '{"jobs":[]}' }).status, 0, "no title, no endless hand-over");
+    assert.equal(readFileSync(log, "utf8"), "");
+    const ended = { ...WR, id: 123, status: "completed" };
+    const read = bash(jobs.wake.steps.find((step) => step.id === "source"), { RUN: JSON.stringify(ended) });
+    assert.equal(read.status, 0, read.stderr);
+    assert.equal(readFileSync(count, "utf8").split("\n").length - 1, 3, "it asks again while the run is not finished");
+    assert.deepEqual(JSON.parse(readFileSync(source, "utf8")), ended);
+    assert.equal(readFileSync(output, "utf8"), `conclusion=failure\nattempt=2\npath=${WR.path}\n`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("#2425: main reads the source run that the workflow stored", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gate-source-"));
+  try {
+    const SOURCE_RUN = join(dir, "run.json");
+    writeFileSync(SOURCE_RUN, JSON.stringify(WR));
+    const gh = fakeGh([{ message: noteMsg([{ group_sha: SHA }]) }]);
+    assert.deepEqual(await main({ ...env, SOURCE_RUN }, { gh, now: () => Date.parse("2026-12-05T02:00:00Z") }), [{ group_sha: SHA }]);
+    assert.equal(gh.posts.length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 async function replay(name, event, handler, repoDir) {
@@ -362,7 +392,7 @@ test("1946: a rate-limited manual repo-check completion still refreshes the grou
     const gh = fakeGh([{ message: noteMsg([{ queue_head: head }]) }]);
     assert.deepEqual(await main(env, { gh, event: WR, now: () => Date.parse("2026-12-05T02:00:00Z") }), [{ queue_head: head }]);
     const [[, dispatch]] = gh.posts;
-    assert.deepEqual(dispatch, { ref: "main", inputs: { queue_recovery: "start", queue_reset: "2026-12-05T01:54:22.000Z", wake: "1" } });
+    assert.deepEqual(dispatch, { ref: "main", inputs: { queue_recovery: "start", queue_reset: "2026-12-05T01:54:22.000Z", wake: "1", recover_pr: true } }, "the PR of the head need not be queued");
 
     const requests = [];
     const wake = await replay("workflow_dispatch", dispatch, (req, res) => {
@@ -453,11 +483,7 @@ test("workflow: main-only gate failures and successful recovery handoffs use a h
   const text = readFileSync(new URL(p, root), "utf8");
   assert.ok(isWorkflowFile(p));
   assert.deepEqual(workflowProblems(text, p), []);
-  assert.match(text, /head_branch == 'main'/);
-  assert.match(text, /workflows: \[merge-gates\]/);
-  assert.match(text, /github\.event\.workflow_run\.conclusion == 'failure'/);
-  assert.match(text, /conclusion == 'success' && github\.event\.workflow_run\.event == 'workflow_dispatch'/);
-  assert.match(text, /endsWith\(github\.event\.workflow_run\.display_title, ' with PR batch'\)/);
+  // Which source run counts is decided by admitSource, and which one starts a wake by the recover job (both tested above).
   assert.match(text, /github\.ref == 'refs\/heads\/main'/);
   assert.match(text, /runs-on: ubuntu-24\.04/);
   assert.match(text, /ref: main/);
@@ -509,8 +535,8 @@ test("no workflow value is cut inside an expression by a YAML comment", async ()
 test("#2564: only a failed App mint retries the original run, with a bounded attempt count", () => {
   const text = readFileSync(new URL(".github/workflows/merge-gates-wake.yml", root), "utf8");
   const step = parseWorkflowYaml(text).doc.jobs.wake.steps.find((s) => s.id === "app_retry");
-  assert.match(step.if, /run_attempt < 3/);
-  assert.match(step.if, /workflow_run.conclusion == 'failure'/);
+  assert.match(step.if, /source\.outputs\.attempt < 3/);
+  assert.match(step.if, /source\.outputs\.conclusion == 'failure'/);
   assert.match(step.if, /merge-gates\.yml/);
   if (spawnSync("jq", ["--version"]).status !== 0) return;
   const dir = mkdtempSync(join(tmpdir(), "gate-app-retry-"));
