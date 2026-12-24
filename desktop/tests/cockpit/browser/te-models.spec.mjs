@@ -3464,10 +3464,10 @@ test('#2855 second review 5: with the knob turned no answer stays lit, and the r
   }
 });
 
-// The states the second design review asked about lie one action past the resting entry view: their pictures.
+// Pictures for the second design review: the states one action past rest, and those it had no picture of.
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {
-    test(`TE display visual evidence: Models entry after one action ${finish} ${locale}`, async ({ page }) => {
+    test(`TE display visual evidence: Models entry further states ${finish} ${locale}`, async ({ page }) => {
       test.setTimeout(120000);
       const out = process.env.COCKPIT_TE_VISUAL_OUT;
       if (out) await mkdir(out, { recursive: true });
@@ -3511,6 +3511,29 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
         await expect(chart.locator('g.focus')).toHaveCount(1);
         await capture(`knob-${level}`);
         await endPreview(page);
+      }
+      // At rest again, with published values the entry cases do not carry.
+      const published = change => {
+        const data = comparisonFixture(5);
+        change(data.details.publishedModels);
+        return withEffortComparisons(data);
+      };
+      const verdict = page.locator('[data-role=te-verdict]');
+      for (const [name, change, shows] of [
+        ['provisional', models => { models[0].efforts[1].provisional = true; },
+          () => expect(page.locator('.te-lower')).toContainText(locale === 'en' ? 'not compared' : '不做比较')],
+        ['no-speed', models => { for (const model of models) for (const level of model.efforts) level.time = null; },
+          () => expect(page.locator('.te-entry-columns > span')).toHaveCount(2)],
+        ['costs-less', models => { models[1].efforts[1].cost = .5; },
+          () => expect(verdict).toHaveAttribute('data-verdict', 'stronger-cost-less')],
+        ['costs-same', models => { models[1].efforts[1].cost = 1; },
+          () => expect(verdict).toHaveAttribute('data-verdict', 'stronger-at-same-cost')],
+        ['long-names', models => { for (const model of models) model.name = model.name.replace('Model', 'Aurora Frontier Model'); },
+          () => expect(lit).toContainText('Aurora')],
+      ]) {
+        await open('all-subscriptions', published(change));
+        await shows();
+        await capture(name);
       }
     });
   }
