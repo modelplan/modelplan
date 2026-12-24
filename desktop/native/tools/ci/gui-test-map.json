@@ -558,6 +558,17 @@
           "TEGlanceWindowTests"
         ]
       }
+    },
+    {
+      "area": "te-glance-face",
+      "paths": [
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceFace,TEQuotaInk}.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "TEGlanceFaceTests"
+        ]
+      }
     }
   ]
 }
