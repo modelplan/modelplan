@@ -247,3 +247,33 @@ func TestReaderKeyConcurrentSavesKeepEveryProvider(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// #2986: status says that the provider refused the key saved now, and stops saying it once the key is replaced or removed.
+func TestReaderKeyStatusNamesARefusedSavedKey(t *testing.T) {
+	dir := t.TempDir()
+	h := ReaderKeyHandlers(ReaderKeyConfig{Dir: dir})
+	status := func() (bool, string) {
+		r, out, _ := callReaderKey(t, h, "readerkey/status", `{"provider":"zai","region":"none","key":""}`)
+		return r.Refused, out
+	}
+	callReaderKey(t, h, "readerkey/set", `{"provider":"zai","region":"global","key":"`+readerKeyFake+`"}`)
+	if refused, out := status(); refused || strings.Contains(out, "refused") {
+		t.Fatalf("an unread key is not refused: %s", out)
+	}
+	if err := os.MkdirAll(dir+"/observed", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	verdict := `{"schemaVersion":1,"routes":{"zai.manual_key":{"revision":"generation:1","code":"http_401","at":"2026-12-24T00:00:00Z"}}}`
+	if err := os.WriteFile(dir+"/observed/zai-refused-keys.json", []byte(verdict), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if refused, out := status(); !refused || strings.Contains(out, readerKeyFake) {
+		t.Fatalf("the refused key is not named: %s", out)
+	}
+	if r, out, _ := callReaderKey(t, h, "readerkey/set", `{"provider":"zai","region":"global","key":"`+readerKeyFake+`-2"}`); r.Refused {
+		t.Fatalf("a replaced key is not refused: %s", out)
+	}
+	if r, out, _ := callReaderKey(t, h, "readerkey/remove", `{"provider":"zai","region":"none","key":""}`); r.Refused || r.Present {
+		t.Fatalf("a removed key is not refused: %s", out)
+	}
+}

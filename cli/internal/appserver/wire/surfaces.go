@@ -21,7 +21,7 @@ type SurfacesQueryParams struct {
 	Basis   SurfaceBasis   `json:"basis"`
 	// TimeZone is the IANA name the clock times are written in.
 	TimeZone string `json:"timeZone" schema:"minLength=1,maxLength=64"`
-	// GlanceSlots is how many rows the display has room for: floor((usable height - 174) / 48), from 4 to 8 (D880).
+	// GlanceSlots is how many rows the client draws, from 4 to 8 (D880). The 368 x 424 Glance (D925) draws eight.
 	GlanceSlots int `json:"glanceSlots" schema:"minimum=4,maximum=8"`
 }
 
@@ -42,25 +42,54 @@ type Surfaces struct {
 type Surface struct {
 	State SurfaceState `json:"state"`
 	Title rows.Text    `json:"title"`
-	// Range is the Glance's fixed range, right of the title.
+	// Range is the Glance's range, right of the title: seven days, or thirty while every plan has monthly quotas only.
 	Range rows.Text `json:"range"`
+	// RangeDays is the same in days, the width of the time strip. Absent on the widget; an engine without it means seven.
+	RangeDays *int `json:"rangeDays,omitempty" null:"forbidden" schema:"minimum=7,maximum=30"`
+	// Columns are the titles over the two quota columns of the Glance. Absent on the widget.
+	Columns *SurfaceColumns `json:"columns,omitempty" null:"forbidden"`
 	// Sentence and Note are the Glance's conclusion and its second line. On the widget Sentence is what VoiceOver says
 	// of the tucked-away strip, empty when nothing is remarkable. While a reading is out of date the sentence says so after
 	// the strip's marks, and Note is that notice's second line.
 	Sentence rows.Text `json:"sentence"`
 	Note     rows.Text `json:"note"`
-	// Rows is the first view, RestRows the view behind "+N" (empty while everything fits).
+	// Rows is all there is to draw. The Glance has no page turning (D925), so RestRows is always empty; it stays for clients
+	// of surfacesV1 that expect it.
 	Rows     []SurfaceRow `json:"rows" schema:"maxItems=8"`
 	RestRows []SurfaceRow `json:"restRows" schema:"maxItems=8"`
-	// Days label the Glance's time strip, left to right. The strip runs from now to seven days later; every instant on it
-	// is at (at - now) / 7 days of its width. Empty on the widget.
+	// Days label the Glance's time strip, left to right. The strip runs from now to RangeDays later; every instant on it
+	// is at (at - now) / RangeDays of its width. Empty on the widget.
 	Days []SurfaceDay `json:"days" schema:"maxItems=8"`
+}
+
+// SurfaceColumns name what stands in each column of the Glance: "5h", and "Week", "Month" or "Week / Month" (#2607). A title
+// is empty when no drawn row has such a window.
+type SurfaceColumns struct {
+	Short rows.Text `json:"short"`
+	Long  rows.Text `json:"long"`
+}
+
+// SurfaceCell is one quota of a Glance row, under its column title. A window the title does not name, and a month beside
+// weeks, begin their small text with their own name.
+type SurfaceCell struct {
+	// Value with a unit is a number; without one it is "used up".
+	Value rows.Text `json:"value"`
+	Unit  rows.Text `json:"unit"`
+	// Detail is the small text, DetailShort what to write when it does not fit. Up to four subscriptions every cell says
+	// what comes next; from five on only the main number and a used-up quota do, in one rounded-up unit.
+	Detail      rows.Text   `json:"detail"`
+	DetailShort rows.Text   `json:"detailShort"`
+	Mark        SurfaceMark `json:"mark"`
+	// Emphasis is "none" for the cell that is not the main number, and for an old value.
+	Emphasis SurfaceEmphasis `json:"emphasis"`
+	Bar      *SurfaceBar     `json:"bar,omitempty" null:"forbidden"`
 }
 
 // SurfaceRow is one Glance row or one widget tile.
 type SurfaceRow struct {
 	Kind SurfaceRowKind `json:"kind"`
-	// MemberID opens the Deck on this subscription; empty on "+N", "add" and a tool that has no member yet.
+	// MemberID opens the Deck on this subscription; empty on "rest", "add" and a tool that has no member yet. "rest" opens
+	// the Deck on all of them; on the Glance its Name says how many and its Plan names them.
 	MemberID string `json:"memberId"`
 	// RowID and VendorKey choose the brand mark, as on the Deck.
 	RowID     string  `json:"rowId"`
@@ -72,7 +101,8 @@ type SurfaceRow struct {
 	// Label is the window column of the Glance and the caption of a widget tile; LabelLong the caption of size L.
 	Label     rows.Text `json:"label"`
 	LabelLong rows.Text `json:"labelLong"`
-	// Value with a unit is a number; without one it is a word or an amount and is set smaller.
+	// Value to Bar are the main number: the plan's quota that stops the user first, never ZCode's MCP call count. Value with
+	// a unit is a number; without one it is a word or an amount and is set smaller.
 	Value  rows.Text   `json:"value"`
 	Unit   rows.Text   `json:"unit"`
 	Detail rows.Text   `json:"detail"`
@@ -80,6 +110,10 @@ type SurfaceRow struct {
 	// Emphasis is the one part drawn white; the others are grey. "none" greys the whole reading (an old value).
 	Emphasis SurfaceEmphasis `json:"emphasis"`
 	Bar      *SurfaceBar     `json:"bar,omitempty" null:"forbidden"`
+	// Short and Long are the two quota columns of the Glance: five hours, and the week or the month, whichever blocks first.
+	// Absent without such a quota, on a row that shows no quota, and on the widget.
+	Short *SurfaceCell `json:"short,omitempty" null:"forbidden"`
+	Long  *SurfaceCell `json:"long,omitempty" null:"forbidden"`
 	// SecondBar is the thin second bar of widget size L: the lit segments of the next plan-wide window.
 	SecondBar *int `json:"secondBar,omitempty" null:"forbidden" schema:"minimum=0,maximum=12"`
 	// RunningUntil lights the running lamp; it goes out at that instant.
@@ -96,7 +130,7 @@ type SurfaceDay struct {
 	Label rows.Text  `json:"label"`
 }
 
-// SurfaceLane is when the subscription can be used in the next seven days, and when its longer windows reset.
+// SurfaceLane is when the subscription can be used in the range of the strip, and when its longer windows reset.
 type SurfaceLane struct {
 	// Bands follow each other from now on without a gap; the last one has no end and runs to the right edge.
 	Bands  []SurfaceBand `json:"bands"`

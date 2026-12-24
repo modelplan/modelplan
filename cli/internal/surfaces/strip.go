@@ -16,9 +16,9 @@ func (b *builder) inRange(at *time.Time) bool {
 	if at == nil || !at.After(b.in.Now) {
 		return false
 	}
-	b.wake(at.Add(-horizon))
+	b.wake(at.Add(-b.reach()))
 	b.wake(*at)
-	return at.Sub(b.in.Now) <= horizon
+	return at.Sub(b.in.Now) <= b.reach()
 }
 
 // lane is one subscription on the time strip. It reads the same run-out and return as the row and the sentence.
@@ -46,7 +46,7 @@ func (b *builder) lane(m member) *wire.SurfaceLane {
 	for _, w := range m.account.Windows {
 		shown := slices.ContainsFunc(m.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID })
 		long := w.DurationSeconds != nil && *w.DurationSeconds > 86_400
-		if shown && long && rows.PlanWide(w) && b.inRange(w.ResetsAt) && !slices.ContainsFunc(out.Resets, w.ResetsAt.Equal) {
+		if shown && long && planWindow(w) && b.inRange(w.ResetsAt) && !slices.ContainsFunc(out.Resets, w.ResetsAt.Equal) {
 			out.Resets = append(out.Resets, w.ResetsAt.UTC())
 		}
 	}
@@ -73,7 +73,7 @@ func (b *builder) outages(m member) []outage {
 	}
 	for _, d := range m.Windows {
 		i := slices.IndexFunc(m.account.Windows, func(w rows.Window) bool { return w.ID == d.ID })
-		if d.State != rows.QuotaStateRunsOut || d.RunsOutAt == nil || i < 0 || !rows.PlanWide(m.account.Windows[i]) {
+		if d.State != rows.QuotaStateRunsOut || d.RunsOutAt == nil || i < 0 || !planWindow(m.account.Windows[i]) {
 			continue
 		}
 		// Nothing is spent while another limit blocks the subscription, so a run-out inside that time does not happen.
@@ -101,15 +101,22 @@ func (b *builder) outages(m member) []outage {
 	return apart
 }
 
-// days label the strip: "Now" at its left edge, then each following day at its local noon.
+// days label the strip: "Now" at its left edge, then each following day at its local noon. Thirty days name their Mondays.
 func (b *builder) days() []wire.SurfaceDay {
 	out := []wire.SurfaceDay{{Label: text("现在", "Now")}}
 	y, m, d := b.in.Now.In(b.in.Zone).Date()
 	b.wake(time.Date(y, m, d+1, 0, 0, 0, 0, b.in.Zone))
-	for i := 1; i <= 7; i++ {
+	for i := 1; i <= int(b.reach()/(24*time.Hour)); i++ {
 		noon := time.Date(y, m, d+i, 12, 0, 0, 0, b.in.Zone)
+		if b.monthly && noon.Weekday() != time.Monday {
+			continue
+		}
 		if b.inRange(&noon) {
 			at, name := noon.UTC(), noon.Weekday()
+			if b.monthly {
+				out = append(out, wire.SurfaceDay{At: &at, Label: text(noon.Format("1/2"), noon.Format("Jan 2"))})
+				continue
+			}
 			out = append(out, wire.SurfaceDay{At: &at, Label: text([]string{"日", "一", "二", "三", "四", "五", "六"}[name], name.String()[:3])})
 		}
 	}

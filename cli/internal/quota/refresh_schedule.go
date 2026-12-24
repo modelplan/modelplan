@@ -215,6 +215,9 @@ func zaiRefreshDeadlines(p Paths, previous codexbarEntry) (auto, manual time.Tim
 			local = at
 		}
 	}
+	if at, ok := zaiPassedKeyRetryAt(p, budget); ok {
+		local = at
+	}
 	return budget.deadline(local, last, code, false), budget.deadline(local, last, code, true), nil
 }
 

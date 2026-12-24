@@ -853,6 +853,28 @@ queue. The queue's full GUI leg and the nightly stay as they are.
   in the CI check, and a `desktop` dispatch run with that title re-evaluates the PR it names (`merge-gates.yml`). PRs
   with no mapped class are unaffected.
 
+## Pull request Mac lanes (#3032)
+
+Three hosted Mac jobs of pull requests share three lanes, so at most three of those run at once. Merge groups,
+the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lane
+follows the last digit of the pull request number:
+
+| Last digit | Concurrency group |
+|---|---|
+| 0, 1, 2, 3 | `mac-pr-lane-0-3` |
+| 4, 5, 6 | `mac-pr-lane-4-6` |
+| 7, 8, 9 | `mac-pr-lane-7-9` |
+
+The jobs are `compile-hosted` (`mac-compile.yml`), `design-captures` (`design-captures.yml`) and the hosted
+pull request run of `native-headless` (`desktop.yml`, also a dispatch with `pr=`). Each uses `queue: max`
+without `cancel-in-progress`: GitHub keeps up to 100 waiting jobs in a group and cancels further ones, and it
+does not guarantee their order. Every other run of these jobs gets its own group. A lane cancels nothing:
+`desktop` and `design-captures` cancel an outdated head with the workflow-level group of its pull request.
+`mac-compile` cancels none, so the compile of an outdated head finishes in its lane first.
+
+A draft starts no `design-captures` job unless it carries the label `pictures`
+([design-captures.md](design-captures.md#pictures-of-a-draft), #3044).
+
 ## Mac compile pools
 
 `mac-compile.yml` builds a native PR head and runs the touched packages' test classes. The hosted report
@@ -932,7 +954,8 @@ list is the record of what waits: the running one lists the cancelled, failed an
 `drain` in `evaluate.mjs`), reads all open PRs in one request per 100 and evaluates each subject once: first heads whose success must be withdrawn,
 then the head of the merge queue, then oldest first. A head that belongs only to draft, closed or replaced PRs and has no success needs no
 evaluation. A group that contains a subject's live head is evaluated with it. Each drain leaves a `merge-gates drain` notice on its job: the
-time up to which every wake is served, and the exceptions (#2823). The next drain starts there; without a readable notice it evaluates all
+time up to which every wake is served, and the exceptions (#2823). The next drain starts there. It searches the listed successful and failed
+runs, newest first, for the last notice, at most 50 job reads, and logs how far it went (#2889). Without a readable notice it evaluates all
 of the two hours, and without a readable run list every open PR and live group. A cancelled run is therefore normal. Group creation
 probes, dispatches, recovery and the schedule keep a run of their own.
 

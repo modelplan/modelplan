@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/providerdesc"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"math"
 	"net/http"
 	"sort"
@@ -30,6 +32,84 @@ var zaiHosts = map[string]string{
 }
 
 var zaiReader = &nativeReader{Regions: []string{"global", "bigmodel-cn"}, KeyEnv: "Z_AI_API_KEY", Fetch: fetchZai}
+
+// The five Z.ai / GLM routes (D825): one vendor, one row, one request budget. Ids and config sources are
+// those of routes.registry.json; the order is its selection order.
+const (
+	routeZaiManualKey      = "zai.manual_key"
+	routeZCodeProviderFile = "zcode.provider_file_key"
+	routeZaiEnvKey         = "zai.env_key"
+	routeZaiClaudeSettings = "zai.claude_code_settings_key"
+	routeZCodeSignIn       = "zcode.signin"
+)
+
+type zaiAdapter struct{}
+
+// zaiVendor is the provider that owns the GLM key scope in the provider descriptor.
+var zaiVendor = func() string { d, _ := consent.Definition(consent.ScopeZaiAccountUsageAPIKey); return d.Tool }()
+
+// zaiRouteSources: the config source of each route, as the provider descriptor lists it.
+var zaiRouteSources = func() map[string]string {
+	sources := map[string]string{}
+	for _, route := range providerdesc.All().Routes {
+		if route.Owner == zaiVendor {
+			sources[route.ID] = route.ConfigSource
+		}
+	}
+	return sources
+}()
+
+// zcodeFileTool is the ZaiConfigSource.Tool of ZCode's own provider file.
+var zcodeFileTool = zaiRouteSources[routeZCodeProviderFile]
+
+func init() { registerReaderAdapter(zaiAdapter{}) }
+
+func (zaiAdapter) Vendor() string { return zaiVendor }
+
+func (zaiAdapter) Routes() []contract.Route {
+	route := func(priority int, id, permission string) contract.Route {
+		return contract.Route{Owner: zaiVendor, ID: id, Permission: permission, ConfigSource: zaiRouteSources[id], Priority: priority,
+			BudgetGroup: "zai.account", FallbackOn: []string{"missing_credential", "unauthorized", "forbidden"}}
+	}
+	return []contract.Route{
+		route(1, routeZaiManualKey, consent.ScopeZaiAccountUsageAPIKey),
+		route(2, routeZCodeProviderFile, consent.ScopeZaiAccountUsageAPIKey),
+		route(3, routeZaiEnvKey, consent.ScopeZaiAccountUsageAPIKey),
+		route(4, routeZaiClaudeSettings, consent.ScopeZaiAccountUsageAPIKey),
+		route(5, routeZCodeSignIn, consent.ScopeZaiAccountUsageSavedLogin),
+	}
+}
+
+// Detect finds nothing by itself: the host projects the selected source (ProductionPaths) and opens it
+// only at read time, under that route's own consent.
+func (zaiAdapter) Detect(context.Context) adapterTarget { return adapterTarget{} }
+func (zaiAdapter) DiagnosticRoute() string              { return zaiDetectedKey }
+func (zaiAdapter) Read() *nativeReader                  { return zaiReader }
+
+func (zaiAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	var r zaiResponse
+	if json.Unmarshal(raw, &r) != nil {
+		return codexbarEntry{Status: "error", ErrorCode: "schema_changed", Error: "schema_changed", ObservedAt: now.UTC()}
+	}
+	return parseZai(r, now)
+}
+
+// SelectedRoute names the one route this projection reads. Nothing is opened.
+func (zaiAdapter) SelectedRoute(p Paths) string {
+	if zcodeLoginRoute(p, zaiVendor) {
+		return routeZCodeSignIn
+	}
+	if _, pasted, err := p.pastedKey(zaiVendor); pasted || err != nil {
+		return routeZaiManualKey
+	}
+	if g, ok := p.ReaderAccessGrant(zaiVendor); ok && g.ConfigSource != nil {
+		if g.ConfigSource.Tool == zcodeFileTool {
+			return routeZCodeProviderFile
+		}
+		return routeZaiClaudeSettings
+	}
+	return routeZaiEnvKey
+}
 
 type zaiLimit struct {
 	Type          string `json:"type"`

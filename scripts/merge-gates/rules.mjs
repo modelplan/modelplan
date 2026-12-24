@@ -350,7 +350,7 @@ const REQUIRED_CHECK_PATHS = new Set([
   ".github/workflows/review-label.yml",
   ".github/workflows/mac-compile-trigger.yml",
   "scripts/changelog.mjs", // repo-checks runs its validation mode.
-  // repo-checks runs these from its detached PR-head checkout.
+  // repo-checks runs the checker from the merge checkout and its tests from the detached PR-head checkout.
   "desktop/native/tools/distribution/check_cli_pin_consistency.py",
   "desktop/native/tools/distribution/test_cli_pin_consistency.py",
   // Other required workflows: scripts whose result can leave a wrong change green or ship a wrong artifact.

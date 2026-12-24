@@ -23,7 +23,7 @@ extension CockpitWindowController {
   /// D88: the app's own right-click menu: one item that detaches or puts back. No Reload.
   func contextMenu() -> NSMenu? {
     guard window != nil, !ending, closeTask == nil, !deckInputOwned else { return nil }
-    let zh = appearance.locale == .zhCN, detached = shellSession.detached
+    let zh = appearance.locale == .zhCN, detached = isAwayFromMark
     // The host's menu (Settings, Reset Position, size, Help) with the detach / put-back item on top.
     let menu = contextMenuProvider?() ?? NSMenu(); menu.autoenablesItems = false
     let item = NSMenuItem(title: detached ? (zh ? "贴在菜单栏" : "Attach to menu bar") : (zh ? "独立窗口" : "Float as window"),
@@ -76,6 +76,7 @@ extension CockpitWindowController {
       guard shellSession.detached else { return }
       if inCatchZone(window.frame), let home = attachedHome() {
         // The catch zone acts on the release only: straight home along the rack, then latched.
+        forgetPlace(window.frame) // P2-50 rule 5: a put back clears the record of the display it leaves
         dragCatching = false
         guard !appearance.reduceMotion else { latch(); return }
         let start = window.frame
@@ -91,6 +92,7 @@ extension CockpitWindowController {
         })
       } else {
         if dragCatching { dragCatching = false; retractRack(); ignite(false) }
+        shellSession.glanceGrown = nil // the user's own place now
         // macrev2-845-1: a drop on a shorter display refits there; the drag kept the old size, which can overhang it.
         fitToDropDisplay(window); onShellChanged?()
         // Spec item 4: applied once at the drop, never mid-drag (a policy flip changes the app menu and can drop key).

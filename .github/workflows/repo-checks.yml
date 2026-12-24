@@ -286,7 +286,7 @@ jobs:
         run: node --test scripts/tests/queue-parity.test.mjs
       - name: "source-policy: Mac CI routing table (D512)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
-        run: node --test scripts/tests/mac-ci-routing.test.mjs
+        run: node --test scripts/tests/mac-ci-routing.test.mjs scripts/tests/mac-pr-lanes.test.mjs
       - name: "source-policy: Mac pool selector and runner inventory (#2430)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/pool-select.test.mjs
@@ -325,6 +325,12 @@ jobs:
       - name: "source-policy: adapter levels inventory (D540)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/adapter-levels.test.mjs
+      # #2933: every pull request runs the whole cockpit unit suite here, and the WebKit job does not. Many of these tests read
+      # files outside desktop/cockpit (native Swift text among them), which that job's watched paths miss. No browser.
+      - name: "source-policy: cockpit unit tests (#2933)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        timeout-minutes: 10
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix desktop/cockpit && npm test --prefix desktop/cockpit
       - name: "source-policy: reader tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix reader && npm test --prefix reader
@@ -381,7 +387,8 @@ jobs:
           JS
       - name: "CLI candidate pin: compare candidate or changed native pin to its release tag"
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        run: python3 "$RUNNER_TEMP/pr-head/desktop/native/tools/distribution/check_cli_pin_consistency.py" --repo "$RUNNER_TEMP/pr-head" --event "$RUNNER_TEMP/pr-event.json"
+        # The merge commit's script, so an older head is judged by main's rule; the tree it judges is still the head's.
+        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --repo "$RUNNER_TEMP/pr-head" --merge "$GITHUB_SHA" --event "$RUNNER_TEMP/pr-event.json"
 
       - name: "PR-open gate lint: warn on missing design IDs or unlisted staging"
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}

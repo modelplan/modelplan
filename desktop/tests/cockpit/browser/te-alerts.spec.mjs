@@ -153,7 +153,8 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   account.observedAt = '2026-11-04T12:25:00Z';
   expect(await receive('display', { data })).toBe(true);
   await expect(list.locator('li[data-forecast=true] i')).toHaveText('!');
-  await expect(list.locator('li[data-forecast=true]')).toContainText('1时30分后用完');
+  // #2068: the approved run-out sentence gives the clock time, not the time left.
+  await expect(list.locator('li[data-forecast=true]')).toContainText('Codex 周额约 14:00 用完');
   const name = page.getByRole('row').filter({ hasText: 'Claude Code' }).locator('.te-reading-name');
   await expect(name).toHaveText('Claude Code');
   await expect(name).toHaveCSS('white-space', 'nowrap');
@@ -201,9 +202,9 @@ test('Alerts keeps the weekly column and its tighter long window when only the f
 
   for (const open of [false, true]) {
     await expect(key).toHaveAttribute('aria-pressed', String(open));
-    // Signed redesign: the Week column shows the tighter long window under its own name; the 5-hour column stays blank.
+    // #2607: the second column holds the tighter long window, a month marked as one; the 5-hour column stays blank.
     await expect(readings).toHaveCount(1);
-    await expect(readings.first()).toContainText('Month');
+    await expect(readings.first().locator('small')).toContainText(/^mo · /);
     for (const [index, text] of ['64%'].entries()) {
       const reading = readings.nth(index);
       await expect(reading.locator('[data-role=reading-number]')).toHaveText(text);

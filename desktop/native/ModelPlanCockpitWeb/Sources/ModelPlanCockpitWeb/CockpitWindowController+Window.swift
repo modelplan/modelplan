@@ -68,7 +68,8 @@ extension CockpitWindowController {
     build()
   }
   public func open() {
-    if freezeInProgress { reopenAfterFreeze = true; return }
+    // P2-50 rule 3: an open that waits for the kept page's clear keeps Glance's frame for then.
+    if freezeInProgress { reopenAfterFreeze = true; reopenGlance = shellSession.nextGlance; return }
     // G3-123: an open during a running entrance (rack-first or fade) continues that transition's clock.
     if closeTask != nil || !(entering || fadeEntranceTiming != nil) {
       transitionTiming.beginOpen(requestedAt: CockpitTimingLog.clickAt)
@@ -80,6 +81,16 @@ extension CockpitWindowController {
     if openedAt == nil { openedAt = ProcessInfo.processInfo.systemUptime }
     if web == nil, !bridge.disposed, !ending { build() }
     guard let panel = window else { return }
+    // P2-50: a closed panel's place is decided once, here (records per display, Glance's growth); an open one only comes
+    // forward. One taken back from its close by Glance's expand still grows from Glance (rule 3); the place it was leaving
+    // stays its record.
+    let regrown = shown && wasClosing && shellSession.nextGlance != nil
+    // Asked for on another display while its close still runs, it opens at that display's place: the record there, else
+    // under the mark. The place it was leaving stays its record.
+    let moved = shown && wasClosing && !regrown
+      && windowLayout.clickDisplay().map { windowLayout.recordKey(of: $0) != windowLayout.recordKey(placed: panel.frame) } == true
+    if regrown || moved, shellSession.detached { rememberPlace(panel.frame) }
+    if !shown || regrown || moved { prepareOpenPlacement() } else { shellSession.nextGlance = nil }
     // G3-102: a page built or warmed while the shared session had another attachment opens at the session's level.
     panel.level = Self.level(detached: shellSession.detached, te: usesTE)
     panel.collectionBehavior = Self.collectionBehavior(detached: shellSession.detached, te: usesTE)
@@ -97,8 +108,8 @@ extension CockpitWindowController {
         }
         else { root.addSubview(web, positioned: .below, relativeTo: dragRegion) }
       }
-      pullBackMostlyOffScreenOrigin()
       applyLayout()
+      shellSession.openingDisplay = nil
       // The catalogue may have arrived between a hidden load and the first open.
       if deck != nil && !freshnessHasRendered { publishShellStatus() }
       publishPluginState()
@@ -197,6 +208,8 @@ extension CockpitWindowController {
       }
       rackExtension = rackIcon() != nil && !shellSession.detached ? 1 : 0; rackTarget = rackExtension
       applyLayout()
+      shellSession.openingDisplay = nil
+      if regrown || moved { onShellChanged?() }
     }
     // D204: an open brings the cockpit in front (a detached one where it is); an unseen attached one is laid out again.
     if !wasVisible, !wasClosing, !shellSession.detached { applyLayout() }
@@ -209,7 +222,8 @@ extension CockpitWindowController {
     fadeEntranceTiming = nil
     timing(transitionTiming.openStage("animation-complete"))
     applyPresentationTraits()
-    if shellSession.detached { onPresenceChanged?(true) }
+    // A panel grown from Glance may have left a detached place: the Dock presence follows it back.
+    if shellSession.detached || regrown || moved { onPresenceChanged?(shellSession.detached) }
     lastVisibility = nil; visibilityChanged()
   }
   /// CKP-SHELL-33: true while the rack-first entrance of this open runs (the page is shown once the rack is out).
@@ -681,9 +695,9 @@ extension CockpitWindowController {
   /// size is the same on every display (`sizeBasis`), so this only clamps the place inside the drop display's visible
   /// frame; it never shrinks or grows the cockpit.
   func fitToDropDisplay(_ window: NSWindow) {
-    shellSession.remember(window.frame.origin, arrangement: arrangement)
+    rememberPlace(window.frame)
     applyLayout()
-    shellSession.remember(window.frame.origin, arrangement: arrangement)
+    rememberPlace(window.frame)
   }
   /// The cockpit window's frame while it is on screen (the field opens on its display), else nil.
   public var cockpitFrame: CGRect? {
@@ -784,7 +798,8 @@ extension CockpitWindowController {
     lastVisibility = nil; occlusionReported = false
     dismissal.disarm(); menuTrackingHold = nil; menuTrackingDepth = 0; endWidgetPress()
     cancelDrag(); putBackActivation.retire(); stopRack()
-    if shellSession.detached { shellSession.remember(window.frame.origin, arrangement: arrangement) }
+    if shellSession.detached { rememberPlace(window.frame) }
+    shellSession.glanceGrown = nil
     input.removeOutsideMonitors()
     removePassThroughMonitors()
     window.orderOut(nil)
@@ -800,7 +815,9 @@ extension CockpitWindowController {
       self.freezeInProgress = false
       if self.reopenAfterFreeze {
         self.reopenAfterFreeze = false
+        self.shellSession.nextGlance = self.reopenGlance; self.reopenGlance = nil
         self.open()
+        self.shellSession.nextGlance = nil
       } else {
         self.onFrozenClose?()
       }

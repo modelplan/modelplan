@@ -297,7 +297,8 @@ extension CockpitWindowController {
     closeTask?.cancel(); closeTask = nil; cancelDrag(); putBackActivation.retire()
     stopRack()
     settlePendingShutter(); shutterMoving = false
-    if shellSession.detached, let window { shellSession.remember(window.frame.origin, arrangement: arrangement) }
+    if shellSession.detached, let window { rememberPlace(window.frame) }
+    shellSession.glanceGrown = nil
     input.removeOutsideMonitors()
     removePassThroughMonitors()
     dragRegion?.event = nil; dragRegion = nil

@@ -549,9 +549,13 @@ func TestStoredManualKey(ctx context.Context, c *http.Client, dir, provider stri
 	default:
 		return ManualKeyFailed
 	}
+	generation := manualKeyGenerations(dir)[provider]
 	outcome := TestManualKey(readers.WithLiveAdmission(ctx, allowed), c, provider, k.Key, k.Region, now)
 	if outcome != ManualKeyOK && !allowed() {
 		return ManualKeyNotAllowed
+	}
+	if outcome == ManualKeyOK {
+		acceptStoredManualKey(dir, provider, generation)
 	}
 	return outcome
 }

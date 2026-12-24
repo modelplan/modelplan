@@ -98,7 +98,6 @@ export function snapshot() {
     cards: shown('[data-role=glance-row-open]', screen).map(el => ({
       member: el.dataset.member,
       quota: readings('[data-role=quota-value]', el).length,
-      usage: shown('[data-role=glance-usage] b', el).some(amount => Number(amount.textContent) > 0),
     })),
   };
   out.providerNames = [
@@ -145,7 +144,8 @@ export const INVARIANTS = [
 const USABLE = ['te-tape-available', 'te-tape-metered', 'te-tape-forecast'];
 const RECOVERY = ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-gap', 'te-tape-peak', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed', ...USABLE];
 // #2837: what a failed lane may keep beside the grey band of its last value. Without that band these are violations too.
-const RETAINED_MARKS = ['te-tape-retained-reset', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed'];
+// #2926: published peak hours do not come from the failed read, so their hatching stays on that band.
+const RETAINED_MARKS = ['te-tape-retained-reset', 'te-tape-peak', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed'];
 const has = (classes, wanted) => classes.filter(c => wanted.includes(c));
 
 /**
@@ -276,7 +276,6 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       if (historyOnly) return;
       const card = facts.cards.find(card => card.member === ref);
       if (!card || (!scopedOnly && !card.quota)) missing('Widget card');
-      if (!card?.usage) regression('Local-count Glance usage');
       return;
     }
     if (page === 0 && !historyOnly && (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
@@ -359,7 +358,6 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
   if (kind === 'glance') {
     const card = facts.cards.find(card => card.member === ref);
     if (!card || (!wallet && !scopedOnly && !card.quota)) missing('Widget card');
-    else if (usage && !card.usage) missing('Widget card usage');
     return;
   }
   if (page === 0 && (wallet ? scope === 'all' && !facts.wallet.some(text => text.includes(String(wallet))) : (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':')))) missing('Quota');

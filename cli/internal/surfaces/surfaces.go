@@ -15,13 +15,28 @@ import (
 const (
 	// MaxSlots (D880): eight subscriptions at most; from the ninth on the last slot is "+N".
 	MaxSlots = 8
-	// horizon is the Glance's fixed range.
-	horizon = 7 * 24 * time.Hour
+	// denseFrom: from five subscriptions on a Glance row has one line, and its small text is the time its quota is back.
+	denseFrom = 5
+	// horizon is the Glance's range, whatever the Deck shows (D887); monthHorizon while every plan has monthly quotas only.
+	horizon      = 7 * 24 * time.Hour
+	monthHorizon = 30 * 24 * time.Hour
 )
 
 type builder struct {
 	in   Input
 	next *time.Time
+	// monthly: every listed plan has monthly quotas only. dense: five subscriptions or more.
+	monthly, dense bool
+	// mixed: weeks and months stand in the second column, so a month says that it is one.
+	mixed bool
+}
+
+// reach is how far ahead the strip and the sentence look.
+func (b *builder) reach() time.Duration {
+	if b.monthly {
+		return monthHorizon
+	}
+	return horizon
 }
 
 // wake records an instant at which something drawn changes by the clock alone.
@@ -36,15 +51,23 @@ func (b *builder) wake(at time.Time) {
 func Build(in Input) wire.Surfaces {
 	b := &builder{in: in}
 	list := b.members()
+	b.dense = len(list) >= denseFrom
 	state := stateOf(list)
 	expired, updates := expiredNotice(list)
 	sentence, note := b.conclusion(list, state, expired, updates)
 	glance := wire.Surface{State: state, Title: text("额度 · 全部", "Quota · All"), Range: text("7天", "7d"), Sentence: sentence, Note: note}
-	glance.Days = b.days()
-	glance.Rows, glance.RestRows = b.views(list, min(max(in.Params.GlanceSlots, 4), MaxSlots), b.glanceRow, b.glanceRest)
+	if b.monthly {
+		glance.Range = text("30天", "30d")
+	}
+	days := int(b.reach() / (24 * time.Hour))
+	glance.Days, glance.RangeDays = b.days(), &days
+	slots := min(max(in.Params.GlanceSlots, 4), MaxSlots)
+	glance.Columns = b.columns(list[:front(list, slots)])
+	glance.Rows = b.view(list, slots, b.glanceRow, b.glanceRest)
+	glance.RestRows = []wire.SurfaceRow{} // no page turning (D925): the last row names the others and opens the Deck
 	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: b.tucked(list, expired), Note: updates, Days: []wire.SurfaceDay{}}
-	widget.Rows, _ = b.views(list, MaxSlots, b.widgetRow, b.widgetRest)
-	widget.RestRows = []wire.SurfaceRow{} // the widget's "+N" opens the Glance at the rest
+	widget.Rows = b.view(list, MaxSlots, b.widgetRow, b.widgetRest)
+	widget.RestRows = []wire.SurfaceRow{}
 	if len(list) == 0 {
 		glance.Rows = []wire.SurfaceRow{addRow(text("接入订阅", "Add a subscription"), text("在设置 › 订阅 里加", "Settings › Subscriptions"), rows.Text{})}
 		widget.Rows = []wire.SurfaceRow{addRow(rows.Text{}, rows.Text{}, text("接入", "add"))}
@@ -68,22 +91,23 @@ func stateOf(list []member) wire.SurfaceState {
 	return wire.SurfaceEmpty
 }
 
-// views lays the members out in the slots there are. The rest view is the last members behind a "+N" that leads back, so
-// both views fill every slot. Between 15 and more members the ones in the middle are in neither; "+N" still counts them.
-func (b *builder) views(list []member, slots int, draw func(member) wire.SurfaceRow, more func([]member, bool) wire.SurfaceRow) (front, rest []wire.SurfaceRow) {
-	drawAll := func(members []member) []wire.SurfaceRow {
-		out := []wire.SurfaceRow{}
-		for _, m := range members {
-			out = append(out, draw(m))
-		}
-		return out
-	}
+// front is how many members have a row of their own. When they do not all fit, the last slot stands for the others.
+func front(list []member, slots int) int {
 	if len(list) <= slots {
-		return drawAll(list), []wire.SurfaceRow{}
+		return len(list)
 	}
-	hidden := len(list) - (slots - 1)
-	front = append(drawAll(list[:slots-1]), more(list[slots-1:], false))
-	return front, append([]wire.SurfaceRow{more(list[:hidden], true)}, drawAll(list[hidden:])...)
+	return slots - 1
+}
+
+func (b *builder) view(list []member, slots int, draw func(member) wire.SurfaceRow, more func([]member) wire.SurfaceRow) []wire.SurfaceRow {
+	out, own := []wire.SurfaceRow{}, front(list, slots)
+	for _, m := range list[:own] {
+		out = append(out, draw(m))
+	}
+	if own < len(list) {
+		out = append(out, more(list[own:]))
+	}
+	return out
 }
 
 func (b *builder) base(m member) wire.SurfaceRow {
@@ -96,8 +120,8 @@ func (b *builder) base(m member) wire.SurfaceRow {
 }
 
 // number is the percentage of the chosen basis. A window at its limit that may run over reads 0 %, never "used up" (D507).
-func (b *builder) number(m member) (value, unit rows.Text) {
-	return same(strconv.Itoa(int(math.Floor(b.amount(*m.left) + 0.5)))), same("%")
+func (b *builder) number(w *rows.Window) (value, unit rows.Text) {
+	return same(strconv.Itoa(int(math.Floor(b.amount(*w.RemainingPercent) + 0.5)))), same("%")
 }
 
 func (b *builder) amount(left float64) float64 {
@@ -111,11 +135,126 @@ func lit(percent float64) int {
 	return min(max(int(math.Ceil(percent/100*12-1e-9)), 0), 12)
 }
 
-func (b *builder) bar(m member) *wire.SurfaceBar {
-	out := &wire.SurfaceBar{Lit: lit(b.amount(*m.left))}
-	if at, length := m.window.ResetsAt, m.window.DurationSeconds; at != nil && at.After(b.in.Now) && length != nil && *length > 0 {
+func (b *builder) bar(w *rows.Window) *wire.SurfaceBar {
+	out := &wire.SurfaceBar{Lit: lit(b.amount(*w.RemainingPercent))}
+	if at, length := w.ResetsAt, w.DurationSeconds; at != nil && at.After(b.in.Now) && length != nil && *length > 0 {
 		share := math.Round(min(float64(b.minutesLeft(*at)*60)/float64(*length), 1)*1e4) / 1e4
 		out.Needle = &share
+	}
+	return out
+}
+
+// reading is one window in words: its number or "used up", and what happens to it next.
+func (b *builder) reading(w *rows.Window) (value, unit, detail rows.Text) {
+	spent := *w.RemainingPercent <= 0
+	if spent && !w.Full && b.in.Params.Basis != wire.SurfaceBasisUsed {
+		return text("用完", "Used"), rows.Text{}, b.back(w.ResetsAt)
+	}
+	value, unit = b.number(w)
+	switch {
+	case w.OneTime:
+		detail = b.expires(w.ExpiresAt)
+	case spent && w.Full:
+		detail = wordf("超额按量 · %s", "Overage · %s", b.back(w.ResetsAt))
+	case spent:
+		detail = b.back(w.ResetsAt)
+	default:
+		detail = b.after(w.ResetsAt)
+	}
+	return value, unit, detail
+}
+
+// quotas: the Glance row shows quota numbers, not a wallet, a word or a wait for consent.
+func (m member) quotas() bool {
+	return m.left != nil && m.State != rows.QuotaStateConsent && !(m.api() && m.balance())
+}
+
+// titled: a column title can name this window: the plan's five hours, its week or its month.
+func titled(w rows.Window) bool {
+	if !planWindow(w) {
+		return false
+	}
+	if shortWindow(w) {
+		return w.DurationSeconds == nil && w.Role == rows.RoleSession || w.DurationSeconds != nil && *w.DurationSeconds == 18_000
+	}
+	return w.Role == rows.RoleWeekly || monthlyQuota(w)
+}
+
+// columns are the two column titles, read from the rows that are drawn (#2607): 周, 月 or 周 / 月 over the second one. A
+// title stands only over a window it names; any other window says its own name in its small text.
+func (b *builder) columns(list []member) *wire.SurfaceColumns {
+	out := &wire.SurfaceColumns{}
+	weeks, months := false, false
+	for _, m := range list {
+		if !m.quotas() {
+			continue
+		}
+		if m.short != nil && titled(*m.short) {
+			out.Short = text("5时", "5h")
+		}
+		if m.long != nil && titled(*m.long) {
+			months = months || monthlyQuota(*m.long)
+			weeks = weeks || !monthlyQuota(*m.long)
+		}
+	}
+	b.mixed = weeks && months
+	switch {
+	case b.mixed:
+		out.Long = text("周 / 月", "Week / Month")
+	case months:
+		out.Long = text("月", "Month")
+	case weeks:
+		out.Long = text("周", "Week")
+	}
+	return out
+}
+
+// cell is one column of a Glance row.
+func (b *builder) cell(m member, w *rows.Window) *wire.SurfaceCell {
+	if w == nil {
+		return nil
+	}
+	out := &wire.SurfaceCell{Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisNone, Bar: b.bar(w)}
+	out.Value, out.Unit, out.Detail = b.reading(w)
+	shown, main, spent := m.display(w), w == m.window, *w.RemainingPercent <= 0
+	if shown.State == rows.QuotaStateRunsOut {
+		out.Mark = wire.SurfaceMarkWarning
+	}
+	if main && !m.old() {
+		out.Emphasis = wire.SurfaceEmphasisValue
+		if out.Unit == (rows.Text{}) {
+			out.Emphasis = wire.SurfaceEmphasisDetail
+		}
+	}
+	name := rows.Text{}
+	if !titled(*w) || b.mixed && monthlyQuota(*w) {
+		name, _ = windowWords(*w)
+	}
+	until, wait, brief, metered := w.ResetsAt, unknownTime, same("?"), rows.Text{}
+	if w.OneTime {
+		until = w.ExpiresAt
+	}
+	if until != nil && until.After(b.in.Now) {
+		value, unit := b.whole(*until)
+		brief = plus(value, unit)
+		wait = wordf("%s后", "in %s", brief)
+		if w.OneTime {
+			wait = wordf("%s后到期", "expires in %s", brief)
+		}
+	}
+	if w.Full && spent {
+		metered = text("按量", "PAYG")
+	}
+	if b.dense {
+		if !main && !spent {
+			out.Detail, out.DetailShort = name, name
+			return out
+		}
+		out.Detail = joined(" · ", metered, wait)
+	}
+	out.Detail, out.DetailShort = joined(" · ", name, out.Detail), joined(" ", name, metered, brief)
+	if w.OneTime {
+		out.DetailShort = wait
 	}
 	return out
 }
@@ -130,7 +269,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	row := b.base(m)
 	row.Plan, row.Lane = planLine(m), b.lane(m)
 	if m.window != nil {
-		row.Label, _ = windowWords(*m.window)
+		row.Label, _ = m.words(*m.window)
 	}
 	row.Spoken = plus(row.Spoken, text("，按回车打开完整面板并选中", ", Return opens the Deck on it"))
 	switch {
@@ -148,22 +287,15 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		}
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
-	case m.displayUsedUp() && b.in.Params.Basis != wire.SurfaceBasisUsed:
-		row.Value, row.Bar = text("用完", "Used"), b.bar(m)
-		row.Detail, row.Emphasis = b.back(m.returnsAt), wire.SurfaceEmphasisDetail
 	default:
-		row.Value, row.Unit = b.number(m)
-		row.Bar, row.Detail = b.bar(m), b.after(m.window.ResetsAt)
-		if m.window.OneTime {
-			row.Detail = b.expires(m.window.ExpiresAt)
-		}
+		row.Value, row.Unit, row.Detail = b.reading(m.window)
+		row.Bar, row.Short, row.Long = b.bar(m.window), b.cell(m, m.short), b.cell(m, m.long)
 		if m.displayUsedUp() {
 			row.Detail = b.back(m.returnsAt)
 		}
-		if m.overage() {
-			row.Detail = wordf("超额按量 · %s", "Overage · %s", b.back(m.window.ResetsAt))
-		}
-		if m.risk() {
+		if row.Unit == (rows.Text{}) {
+			row.Emphasis = wire.SurfaceEmphasisDetail
+		} else if m.risk() {
 			row.Mark = wire.SurfaceMarkWarning
 		}
 	}
@@ -172,6 +304,11 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Emphasis = wire.SurfaceEmphasisNone
 	}
 	return row
+}
+
+// keptAfterFailure: the verdict keeps the reading as old although the last read failed (#2592).
+func (m member) keptAfterFailure() bool {
+	return m.State == rows.QuotaStateStale && m.account.LastFailure != nil && m.account.LastFailure.Code != rows.CodeOK
 }
 
 // old: the number is a kept one, from before a failure or from too long ago.
@@ -229,7 +366,7 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 		short := widgetWords(*m.blocker)
 		row.Label, row.LabelLong = text("恢复", "back"), wordf("%s 恢复", "%s back", short)
 		row.Value, row.Unit = b.compact(m.returnsAt)
-		row.Bar, row.MarkDimmed = b.bar(m), true
+		row.Bar, row.MarkDimmed = b.bar(m.window), true
 	default:
 		short := widgetWords(*m.window)
 		row.Label, row.LabelLong = wordf("%s余", "%s", short), short
@@ -240,8 +377,8 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 			value, unit := b.whole(*at)
 			row.LabelLong = plus(short, same(" "), value, unit)
 		}
-		row.Value, row.Unit = b.number(m)
-		row.Bar = b.bar(m)
+		row.Value, row.Unit = b.number(m.window)
+		row.Bar = b.bar(m.window)
 		if m.risk() {
 			row.Mark = wire.SurfaceMarkInverted
 		}
@@ -280,31 +417,48 @@ func lowestText(m *member) (value, unit rows.Text) {
 	return same(strconv.Itoa(int(math.Floor(*m.left + 0.5)))), same("%")
 }
 
-func (b *builder) glanceRest(list []member, back bool) wire.SurfaceRow {
-	lowest, risk := behind(list)
-	row := wire.SurfaceRow{Kind: wire.SurfaceRowRest, Name: same("+" + strconv.Itoa(len(list))), Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue}
-	names, label := list, text("其余", "more")
-	if back {
-		row.Kind, label = wire.SurfaceRowFront, text("前面", "before")
+// remark is the one thing worth saying beside a name: what cannot be read, what runs out early, what is used up.
+func (m member) remark() rows.Text {
+	switch {
+	case m.State == rows.QuotaStateFailed, m.tool == toolUnreadable:
+		return text(" 读不到", " unreadable")
+	case m.risk():
+		return text(" 会提前用完", " runs out early")
+	case m.known() && m.blocker != nil:
+		return text(" 已用完", " used up")
 	}
-	if len(names) > 2 {
-		row.Plan = plus(joinNames(names[:2], "、", ", "), text(" 等", " …"))
-	} else {
-		row.Plan = joinNames(names, "、", ", ")
-	}
-	row.LabelLong, row.Label = label, text("最低", "lowest")
-	row.Value, row.Unit = lowestText(lowest)
-	if lowest != nil {
-		row.Detail = lowest.name
-	}
-	if risk {
-		row.Mark = wire.SurfaceMarkWarning
-	}
-	row.Spoken = plus(b.restSpoken(list, back), text("，按回车在这里换到它们", ", Return shows them here"))
-	return row
+	return rows.Text{}
 }
 
-func (b *builder) widgetRest(list []member, _ bool) wire.SurfaceRow {
+// glanceRest is the last Glance row from nine subscriptions on (#2607): it names the others, those used up first, then
+// those that run out early, and opens the Deck. A failed or old reading ranks nothing.
+func (b *builder) glanceRest(list []member) wire.SurfaceRow {
+	rank := func(m member) int {
+		switch m.State {
+		case rows.QuotaStateUsedUp:
+			return 0
+		case rows.QuotaStateRunsOut:
+			return 1
+		}
+		return 2
+	}
+	list = slices.Clone(list)
+	slices.SortStableFunc(list, func(x, y member) int { return rank(x) - rank(y) })
+	names, said := []rows.Text{}, []rows.Text{}
+	for _, m := range list {
+		mark := []rows.Text{text(" 用完", " used"), same(" !"), {}}[rank(m)]
+		if m.State == rows.QuotaStateFailed || m.tool == toolUnreadable {
+			mark = same(" ?")
+		}
+		names, said = append(names, plus(m.name, mark)), append(said, plus(m.name, m.remark()))
+	}
+	count := same(strconv.Itoa(len(list)))
+	return wire.SurfaceRow{Kind: wire.SurfaceRowRest, Name: wordf("另外 %s 个", "%s more", count), Plan: joinTexts(names, "、", ", "),
+		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisNone,
+		Spoken: wordf("另外 %s 个：%s，按回车打开完整面板", "%s more: %s, Return opens the Deck", count, joinTexts(said, "、", ", "))}
+}
+
+func (b *builder) widgetRest(list []member) wire.SurfaceRow {
 	lowest, risk := behind(list)
 	value, unit := lowestText(lowest)
 	row := wire.SurfaceRow{Kind: wire.SurfaceRowRest, Name: text("其余", "more"), Label: text("其余", "more"), LabelLong: text("其余", "more"),
@@ -312,17 +466,14 @@ func (b *builder) widgetRest(list []member, _ bool) wire.SurfaceRow {
 	if risk {
 		row.Mark = wire.SurfaceMarkInverted
 	}
-	row.Spoken = plus(b.restSpoken(list, false), text("，打开速览看它们", ", opens the Glance at them"))
+	row.Spoken = plus(restSpoken(list), text("，打开完整面板看它们", ", opens the Deck"))
 	return row
 }
 
-func (b *builder) restSpoken(list []member, back bool) rows.Text {
+func restSpoken(list []member) rows.Text {
 	lowest, risk := behind(list)
 	count := same(strconv.Itoa(len(list)))
 	out := wordf("其余 %s 个", "%s more", count)
-	if back {
-		out = wordf("前面 %s 个", "%s before these", count)
-	}
 	if lowest != nil {
 		value, unit := lowestText(lowest)
 		if lowest.displayUsedUp() {
@@ -361,16 +512,16 @@ func (b *builder) spoken(m member) rows.Text {
 	case m.left == nil:
 		return plus(out, text("，还没有读数", ", no reading yet"), running)
 	default:
-		_, window := windowWords(*m.window)
+		_, window := m.words(*m.window)
 		until := m.window.ResetsAt
 		switch {
 		case m.displayUsedUp():
-			_, blocker := windowWords(*m.blocker)
+			_, blocker := m.words(*m.blocker)
 			out = plus(out, wordf("，%s额度用完，%s", ", %s quota used up, %s", blocker, b.back(m.returnsAt)))
 		case m.overage():
 			out = plus(out, wordf("，%s额度用完，超额按量，%s", ", %s quota used up, pay as you go now, %s", window, b.back(until)))
 		default:
-			value, unit := b.number(m)
+			value, unit := b.number(m.window)
 			pattern := [2]string{"，%s额度剩 %s", ", %s quota %s left"}
 			if b.in.Params.Basis == wire.SurfaceBasisUsed {
 				pattern = [2]string{"，%s额度已用 %s", ", %s quota %s used"}
@@ -378,7 +529,7 @@ func (b *builder) spoken(m member) rows.Text {
 			out = plus(out, wordf(pattern[0], pattern[1], window, plus(value, unit)))
 			switch {
 			case m.risk() && m.forecast != m.window:
-				_, forecast := windowWords(*m.forecast)
+				_, forecast := m.words(*m.forecast)
 				out = plus(out, wordf("，%s额度预计 %s后用完", ", %s quota runs out in %s", forecast, b.span(m.runsOutAt)))
 			case m.risk():
 				out = plus(out, wordf("，预计 %s后用完", ", runs out in %s", b.span(m.runsOutAt)))
@@ -431,8 +582,8 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		if at == nil || !at.After(b.in.Now) {
 			return false
 		}
-		b.wake(at.Add(-horizon))
-		return at.Sub(b.in.Now) <= horizon
+		b.wake(at.Add(-b.reach()))
+		return at.Sub(b.in.Now) <= b.reach()
 	}
 	var runOut, back, farBack *member
 	for i := range list {
@@ -450,7 +601,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 			farBack = m
 		}
 	}
-	long := func(w *rows.Window) rows.Text { _, words := windowWords(*w); return words }
+	long := func(m *member, w *rows.Window) rows.Text { _, words := m.words(*w); return words }
 	waiting := slices.IndexFunc(list, func(m member) bool { return m.State == rows.QuotaStateConsent })
 	metered := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.api() || !m.Available })
 	room := slices.ContainsFunc(list, func(m member) bool { return !m.api() && m.Available })
@@ -463,14 +614,23 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	}
 	switch {
 	case runOut != nil:
-		return wordf("%s %s额约 %s后用完", "%s %s runs out in %s", runOut.name, long(runOut.forecast), b.span(runOut.runsOutAt)), text("按当前速度估算", "Estimate at the current pace")
+		return wordf("%s %s额约 %s后用完", "%s %s runs out in %s", runOut.name, long(runOut, runOut.forecast), b.span(runOut.runsOutAt)), text("按当前速度估算", "Estimate at the current pace")
 	case back != nil:
-		return wordf("%s %s额 %s", "%s %s %s", back.name, long(back.blocker), b.back(back.returnsAt)), rows.Text{}
+		return wordf("%s %s额 %s", "%s %s %s", back.name, long(back, back.blocker), b.back(back.returnsAt)), rows.Text{}
 	case expired != (rows.Text{}):
 		return expired, updates
 	case spent && !room && len(metered) > 0:
 		return plus(text("额度都用完了 · 按量可用：", "Quotas used up · pay-as-you-go: "), joinNames(metered, "、", ", ")), earliest()
-	case room || len(metered) > 0:
+	case slices.ContainsFunc(list, member.keptAfterFailure) && !slices.ContainsFunc(list, func(m member) bool {
+		return m.State != rows.QuotaStateFailed && m.State != rows.QuotaStateConsent && !m.keptAfterFailure()
+	}):
+		// #2592: a kept reading after a failed read is no calm state either, also beside one that waits for consent and
+		// is read by nobody. Failed readings alone fall through below.
+		return text("现在都读不到", "Nothing can be read right now"), text("点它那一行看原因", "click its row for the reason")
+	case room || len(metered) > 0 || slices.ContainsFunc(list, func(m member) bool { return m.countOnly }):
+		if b.monthly {
+			return text("30天内没有已知变化", "No known changes in the next 30 days"), rows.Text{}
+		}
 		return text("7天内没有已知变化", "No known changes in the next 7 days"), rows.Text{}
 	case state == wire.SurfaceLoading:
 		return text("正在读取", "Still reading"), rows.Text{}
@@ -498,15 +658,8 @@ func (b *builder) tucked(list []member, expired rows.Text) rows.Text {
 		out = plus(out, said)
 	}
 	for _, m := range list {
-		say := rows.Text{}
-		switch {
-		case m.State == rows.QuotaStateFailed, m.tool == toolUnreadable:
-			say = text(" 读不到", " unreadable")
-		case m.risk():
-			say = text(" 会提前用完", " runs out early")
-		case m.known() && m.blocker != nil:
-			say = text(" 已用完", " used up")
-		default:
+		say := m.remark()
+		if say == (rows.Text{}) {
 			continue
 		}
 		add(plus(m.name, say))

@@ -57,6 +57,7 @@ var outcomes = map[Code]Outcome{
 	CodeFileUnreadable:                 {State: StateFailed, Code: CodeFileUnreadable, Action: ActionRefresh, Text: Text{EN: "The saved reading input is unreadable", ZH: "无法读取已保存的输入"}},
 	CodeParseError:                     {State: StateFailed, Code: CodeParseError, Action: ActionRefresh, Text: Text{EN: "The reader could not parse the response", ZH: "读取器无法解析响应"}},
 	CodeSchemaChanged:                  {State: StateFailed, Code: CodeSchemaChanged, Action: ActionRefresh, Text: Text{EN: "The reader input format has changed", ZH: "读取输入格式已更改"}},
+	CodeSavedKeyRefused:                {State: StateNeedsAction, Code: CodeSavedKeyRefused, Action: ActionOpenSettingsConsent, Text: Text{EN: "The saved key no longer works", ZH: "保存的密钥已失效"}},
 	CodeHTTP403:                        {State: StateFailed, Code: CodeHTTP403, Action: ActionRefresh, Text: Text{EN: "The provider denied the request", ZH: "服务商拒绝了请求"}},
 	CodeHTTP429:                        {State: StateFailed, Code: CodeHTTP429, Action: ActionRefresh, Text: Text{EN: "The provider is limiting requests", ZH: "服务商正在限制请求"}},
 	CodeHTTP5xx:                        {State: StateFailed, Code: CodeHTTP5xx, Action: ActionRefresh, Text: Text{EN: "The provider is temporarily unavailable", ZH: "服务商暂时不可用"}},
@@ -136,6 +137,7 @@ var signalCodes = map[signalKey]Code{
 	{SignalBlocked, "policy_pending"}:  CodePolicyPending,
 	{SignalError, "runtime_missing"}:   CodeRuntimeMissing,
 	{SignalError, "http_401"}:          CodeHTTP401,
+	{SignalError, "saved_key_refused"}: CodeSavedKeyRefused,
 	{SignalError, "unsupported_login"}: CodeUnsupportedLogin,
 	// D380: ZCode's Keychain-bound sign-in reports its Keychain state through the error channel.
 	{SignalError, "keychain_unset"}:                     CodeKeychainUnset,

@@ -238,6 +238,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public var onFrozenClose: (() -> Void)?
   var freezeInProgress = false
   var reopenAfterFreeze = false
+  /// P2-50: Glance's frame of the open waiting for that clear (`shellSession.nextGlance` then).
+  var reopenGlance: CGRect?
   /// Once per open, when the page is first confirmed visible. It replaces the hidden-display refresh then.
   public var onShown: (() -> Void)?
   var shown = false, awaitingShown = false

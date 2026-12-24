@@ -1,0 +1,1 @@
+The Glance is larger and shows up to eight subscriptions on one page, each with its 5-hour and its weekly or monthly quota. From five on, every row says when its quota is back; from nine on, the last line names the others.
