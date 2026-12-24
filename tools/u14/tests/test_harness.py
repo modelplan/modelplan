@@ -255,5 +255,9 @@ class CandidateTests(unittest.TestCase):
         self.assertFalse((self.root / 'bundle').exists())
 
 
+    def test_deliberate_draft_proof_3080(self):
+        self.assertEqual(1, 2, 'deliberate contracts error for the #3080 draft proof')
+
+
 if __name__ == '__main__':
     unittest.main()
