@@ -179,7 +179,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             var controller = application.scopeConsentEntry.controller
             // ZCode's sign-in is a choice of its own beside the tool's row, not one of the row's scopes.
             let separateChoice = ScopeConsentController.separateOptInScopes.contains(route.scope)
-            try await wait(route, "consent controls") {
+            try await wait(route, "consent controls", in: application) {
                 controller.canMutate && controller.firstRunTools.contains {
                     $0.tool == route.tool && (separateChoice
                         ? $0.canRead && controller.firstRunOptIn(forTool: route.tool)?.scope == route.scope
@@ -199,7 +199,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             if separateChoice { controller.chooseFirstRunOptIn(route.scope, chosen: true) }
             let accepted = await controller.commitFirstRunChoices()
             XCTAssertTrue(accepted, route.id + " first-run choice")
-            try await wait(route, "route grant") {
+            try await wait(route, "route grant", in: application) {
                 controller.canMutate && controller.facts?.scopes.first { $0.scope == route.scope }?.state == .allowed
             }
             if route.id == "claude-statusline" {
@@ -208,7 +208,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
                     let removed = await controller.confirm(remote.id)
                     XCTAssertEqual(removed, .sent, "switch to the local statusline route")
                 }
-                try await wait(route, "saved-login scope revoked") {
+                try await wait(route, "saved-login scope revoked", in: application) {
                     controller.facts?.scopes.first { $0.scope == savedLogin }?.state == .denied
                 }
                 try await captureStatusline(launcher: launcher, environment: environment)
@@ -218,7 +218,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             if route.id != "zcode-signin" {
                 _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
             }
-            try await wait(route, "rendered quota card") {
+            try await wait(route, "rendered quota card", in: application) {
                 self.shownCard(route, in: application).map { self.shows(route.quota, in: $0) } ?? false
             }
             if let agent {
@@ -244,7 +244,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             let confirmation = try XCTUnwrap(controller.requestRevoke(route.scope), route.id + " revoke control")
             let revoked = await controller.confirm(confirmation.id)
             XCTAssertEqual(revoked, .sent, route.id + " revoke was submitted")
-            try await wait(route, "quota windows removed on revocation") {
+            try await wait(route, "quota windows removed on revocation", in: application) {
                 controller.facts?.scopes.first { $0.scope == route.scope }?.state == .denied
                     && !application.composition.accountMembers.members.contains { $0.rowID == route.tool && !$0.account.windows.isEmpty }
             }
@@ -291,11 +291,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let controller = application.scopeConsentEntry.controller
         let name = step.answer + " (" + step.state + ")"
         let requests = try fixtureRequestCount(in: root)
-        try await wait(route, name + ": permission kept") {
+        try await wait(route, name + ": permission kept", in: application, after: before) {
             controller.canMutate && controller.facts?.scopes.first { $0.scope == route.scope }?.state == .allowed
         }
         _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
-        try await wait(route, name + ": card") {
+        try await wait(route, name + ": card", in: application, after: before) {
             guard let shown = self.shownCard(route, in: application), self.shows(step.quota, in: shown),
                   shown.member.account.lastFailure?.code.rawValue == step.lastFailure else { return false }
             return shown.member.account.valueState == (step.lastFailure == nil ? .current : .retained)
@@ -360,15 +360,38 @@ private actor JourneyCredentialAgent: CredentialAgent {
         }
     }
 
-    private func wait(_ route: Route, _ stage: String, until predicate: () -> Bool) async throws {
+    private func wait(_ route: Route, _ stage: String, in application: EngineDockMenuApplication,
+                      after before: ShownCard? = nil, until predicate: () -> Bool) async throws {
         let end = ContinuousClock.now + .seconds(20)
         while !predicate() && ContinuousClock.now < end {
             try await Task.sleep(for: .milliseconds(25))
         }
         if !predicate() {
-            XCTFail("\(route.id) timed out waiting for \(stage)")
+            XCTFail("\(route.id) timed out waiting for \(stage). Last seen: \(lastSeen(route, in: application, after: before))")
             throw CancellationError()
         }
+    }
+
+    /// What the route showed when a wait gave up. Every reading in a journey is the fixture's invented one.
+    private func lastSeen(_ route: Route, in application: EngineDockMenuApplication, after before: ShownCard?) -> String {
+        let members = application.composition.accountMembers.members.filter { $0.rowID == route.tool }
+        guard !members.isEmpty else { return "no member" }
+        return members.map { member -> String in
+            let account = member.account
+            let age = account.observedAt.map { stamp -> String in
+                let format = ISO8601DateFormatter()
+                format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                guard let date = format.date(from: stamp.rawValue) ?? ISO8601DateFormatter().date(from: stamp.rawValue) else {
+                    return "of " + stamp.rawValue
+                }
+                return "\(Int(Date().timeIntervalSince(date))) s"
+            } ?? "none"
+            let changed = before.map { String($0.member.subscriptionRef != member.subscriptionRef) } ?? "no earlier reading"
+            let card = (try? application.composition.dock.cardContent(for: member.id))
+                .map { content in content.rows.map { row in "\(row.id)=\(row.value)" }.joined(separator: "; ") } ?? "no card"
+            return "valueState \(account.valueState), lastFailure \(account.lastFailure?.code.rawValue ?? "none"), "
+                + "observedAt age \(age), subscriptionRef changed \(changed), card rows [\(card)]"
+        }.joined(separator: " | ")
     }
 
     private func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
