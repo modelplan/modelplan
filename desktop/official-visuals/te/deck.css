@@ -1234,6 +1234,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-effort-map .lit { color:var(--te-ink) }
 .te-deck .te-effort-map .lit circle.lit-model { fill:currentColor; opacity:1 }
 .te-deck .te-effort-map .lit text.model-name { fill:#f0f0ec }
+/* #2098: the lit model's name is larger than the others, at rest and with the knob turned (models.ts places it so). */
+.te-deck .te-effort-map .lit text.model-name,
+.te-deck .te-effort-map[data-view=ladder] .focus text.model-name { font-size:14px }
 /* #2098: a lit model that was not used is a ring like the other unused ones, only larger. */
 .te-deck .te-effort-map .lit circle.lit-model.unused-model { fill:var(--te-glass); stroke:#f0f0ec; stroke-width:1.6; opacity:1 }
 /* The points the lower half names are white, with their names. */

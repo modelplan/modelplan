@@ -52,7 +52,7 @@ export function createModelsPage(): ModelsPage {
       const comparison = key && other && !unscored ? compareModels(c, key, other, read) : undefined;
       const marker = key?.unlisted ? teWhereWords[v.appearance.locale].unlistedModel : '';
       const entry = key && !map.wireframe && !facts.unfolded ?
-        entryLower(keys, key, c.showAllModels, { ...facts, chartOnly: !v.modelKey }, v.appearance.locale) : undefined;
+        entryLower(keys, key, c.showAllModels, { ...facts, chartOnly: !v.modelKey, threeD: map.threeD }, v.appearance.locale) : undefined;
       // What hollow and solid say, beside the title, for as long as the flat chart draws rings, also with the knob
       // turned. With no local history, whether a model was used is not known.
       const usage = key && !map.wireframe ? comparisonOf(keys, key.model.id, c.showAllModels, facts) : undefined;
@@ -66,11 +66,14 @@ export function createModelsPage(): ModelsPage {
       const lower = comparison ?? (!key ? '' : !unscored ? entry ?? compare(c, key, true, map.hint) :
         `<h2>${marker ? unlistedNameHTML(key.model.name, marker) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2>${marker ? `<p>${unlistedHTML(marker)}</p>` : ''}<p>${html(words.noScores)}</p>`);
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
+      // The number counts used models: with an unused one drawn as a ring it says so, as the points no longer add up to it.
+      const ringed = map.wireframe ? !!key?.unused : rings;
+      const counted = ringed ? words.usedCount(count) : words.modelCount(count);
       return {
         top: settingsOffer || map.html + beside, lower, labels: '', showsFailed: true,
         overridesEffortPreview: comparison !== undefined,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
-        header: marker => `${note ? `<small class="te-entry-note" data-role="te-entry-note">${html(note)}</small>` : ''}<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${map.legend && count > 8 ? `<small data-role="te-model-count">${words.modelCount(count)}</small>` : ''}</span>${marker}`,
+        header: marker => `${note ? `<small class="te-entry-note" data-role="te-entry-note">${html(note)}</small>` : ''}<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${map.legend && count > 8 ? `<small data-role="te-model-count">${counted}</small>` : ''}</span>${marker}`,
       };
     },
     onReselect() { wireframe = !wireframe; },

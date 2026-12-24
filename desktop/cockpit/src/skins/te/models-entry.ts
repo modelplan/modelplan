@@ -29,6 +29,8 @@ export type ModelFacts = {
   pressable?: readonly string[];
   /** False when no local history was read for the scope: a model with no record is then not known to be unused. */
   read?: boolean;
+  /** A press on Models would now give a 3D view: only then does the hint offer one. */
+  threeD?: boolean;
 };
 
 /** Whether local history was read for the subscriptions in scope, so that "not used" can be said of them. */
@@ -125,8 +127,12 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
   // The base is on a plate: every figure below is relative to it.
   const reference = words.vs + shortModelName(base.name, peers) + ' ' + spokenTier(base.modelId, base.effort);
   const plate = `<b class="te-entry-plate" data-role="te-base">${html(words.vs + shortModelName(base.name, peers) + ' ')}${tier(base.modelId, base.effort)}</b>`;
-  // The hint says what the knob does, in the longest of its forms that has room. With no knob only 3D is left to say.
-  const hint = (forms: readonly string[]) => `<small data-role="te-entry-hint" data-forms="${html(JSON.stringify(forms))}">${html(forms[0]!)}</small>`;
+  // The hint says what the knob does, in the longest of its forms that has room. With no knob only 3D is left to say,
+  // and where Models would give no 3D view nothing names it.
+  const hint = (all: readonly string[]) => {
+    const forms = facts.threeD ? all : all.filter(form => !form.includes(words.threeDHint));
+    return forms.length ? `<small data-role="te-entry-hint" data-forms="${html(JSON.stringify(forms))}">${html(forms[0]!)}</small>` : '';
+  };
   const hints: readonly string[] = facts.chartOnly ? [words.threeDHint] : words.entryHints;
   const head = (said: string, forms = hints) => `<h2 class="te-compare-head">${plate}<span data-role="te-verdict"${verdict ? ` data-verdict="${verdict}"` : ''}>${
     said}</span>${hint(forms)}</h2>`;
@@ -177,7 +183,7 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
   return `${head(html((levels ? words.levelVerdict : words.verdict)[verdict as keyof typeof words.verdict]))}<div class="te-verdict-answers" data-columns="${columns.length}" role="group" aria-label="${html(reference)}">${titles}${table}</div>`;
 }
 
-/** The hint takes its longest form that leaves 14 px before it, else goes; a reason stays only where it fits. */
+/** The hint takes its longest form that leaves 14 px before it, else goes; a reason stands only where it fits. */
 export function fitEntry(lower: HTMLElement) {
   const hint = lower.querySelector<HTMLElement>('[data-role=te-entry-hint]');
   const verdict = lower.querySelector<HTMLElement>('[data-role=te-verdict]');
@@ -191,8 +197,15 @@ export function fitEntry(lower: HTMLElement) {
   // The page forbids style attributes, so the bars take their length here.
   for (const bar of lower.querySelectorAll<HTMLElement>('[data-width]')) bar.style.width = bar.dataset.width + 'px';
   for (const why of lower.querySelectorAll<HTMLElement>('[data-role=te-answer-why]')) {
-    const cell = why.parentElement!;
+    const row = why.closest<HTMLElement>('.te-entry-row')!;
+    const [ability, cost] = row.querySelectorAll<HTMLElement>('.te-entry-figure');
+    // "cheapest" is what names its row: with no room beside the ability it stands beside that row's cost.
+    const cells = [row.querySelector<HTMLElement>('[data-deciding]')!,
+      ...row.dataset.answer === 'cheapestStronger' && !row.dataset.nearest && ability && cost ? [cost] : []];
     why.hidden = false;
-    why.hidden = cell.scrollWidth > cell.clientWidth;
+    why.hidden = !cells.some(cell => {
+      cell.append(why);
+      return cell.scrollWidth <= cell.clientWidth;
+    });
   }
 }

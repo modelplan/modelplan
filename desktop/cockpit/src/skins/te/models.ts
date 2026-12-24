@@ -45,10 +45,13 @@ function distanceToSegment([x, y]: Position, [[u, v], [a, b]]: Segment) {
 }
 
 let labelMeasure: CanvasRenderingContext2D | null | undefined;
-function labelMetrics(text: string, name: boolean) {
+/** #2098 (third design review): the lit model's name is 14 px bold, every other label 11 (deck.css says the same). */
+const LIT_NAME = 14;
+const drop = (size: number) => size > 11 ? 5 : 4;
+function labelMetrics(text: string, name: boolean, size = 11) {
   labelMeasure ??= document.createElement('canvas').getContext('2d');
-  if (!labelMeasure) return { width: [...text].length * 11, ascent: 11, descent: 4 };
-  labelMeasure.font = `${name ? 700 : 500} 11px "DM Sans", system-ui, sans-serif`;
+  if (!labelMeasure) return { width: [...text].length * size, ascent: size, descent: drop(size) };
+  labelMeasure.font = `${name ? 700 : 500} ${size}px "DM Sans", system-ui, sans-serif`;
   const metrics = labelMeasure.measureText(text);
   return { width: metrics.width, ascent: Math.ceil(metrics.actualBoundingBoxAscent) + .75,
     descent: Math.ceil(metrics.actualBoundingBoxDescent) + .75 };
@@ -87,9 +90,8 @@ export function comparisonPoints(models: ModelKey[], chosen?: ModelKey, showAll 
     count: models.filter(key => !key.unused && !key.chartExcluded).length };
 }
 
-export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string, showAll = false, facts?: ModelFacts) {
-  const words = teModelWords[locale];
-  const peerNames = models.map(key => key.model.name);
+/** What the flat or the 3D view would plot, and whether 3D, when asked for, can be drawn. */
+function ladderPlan(models: ModelKey[], chosen: ModelKey | undefined, wantWireframe: boolean) {
   const ladders = models.filter(key => !key.chartExcluded && (!wantWireframe || !key.unused || key === chosen)).map(key => {
     const points = modelPoints(key);
     const catalogueEffort = key.unused ? displayEffort(key.model.efforts, key.model.recommended).effort?.effort : null;
@@ -105,13 +107,24 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const allPlottedHaveTips = ladders.every(({ points, tip }) => points.length === 0 || tip !== undefined);
   const wireframe = wantWireframe && withSpeed.length > 0 && allPlottedHaveTips &&
     (!focused || (focusedSpeeds > 0 && focusedSpeeds === focused.points.length));
+  return { ladders, available, focused, withSpeed, focusedSpeeds, wireframe };
+}
+
+export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string, showAll = false, facts?: ModelFacts) {
+  const words = teModelWords[locale];
+  const peerNames = models.map(key => key.model.name);
+  const { ladders, available, focused, withSpeed, focusedSpeeds, wireframe } = ladderPlan(models, chosen, wantWireframe);
+  // Whether a press on Models would now give a 3D view: from 3D, or from its flat fallback, it gives the flat one.
+  // The press lights no key, so a point the chart only marks is not there to keep.
+  const threeD = !wantWireframe && !emptyNotice && ladderPlan(models, facts?.chartOnly ? undefined : chosen, true).wireframe;
   const view = wireframe ? 'wireframe' : 'ladder';
   const fallback = wantWireframe && !wireframe;
   const metadata = {
     wireframe,
     fallback,
+    threeD,
     legend: fallback ? (focusedSpeeds ? words.partialSpeed : words.noSpeed) : wireframe ? words.wireframeLegend : words.ladderLegend,
-    hint: fallback ? words.compareHint : wireframe ? words.seeFlat : words.see3D,
+    hint: wireframe ? words.seeFlat : threeD ? words.see3D : words.compareHint,
   };
   // A legend or hint explains something drawn; with no point to draw (no subscription, or nothing scored) there is none (#1850).
   if (!available.length || emptyNotice) {
@@ -255,13 +268,13 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   }
   const joins: Segment[] = [];
   function place(text: string, point: Point, key: ModelKey, name: boolean, tight = false, reach = 0,
-    accept?: (box: Bounds) => boolean): Annotation | undefined {
+    accept?: (box: Bounds) => boolean, font = 11): Annotation | undefined {
     const origin = at(point);
     const [x, y] = origin;
-    const metrics = labelMetrics(text, name);
+    const metrics = labelMetrics(text, name, font);
     const { width } = metrics;
-    const ascent = tight ? metrics.ascent : 11;
-    const descent = tight ? metrics.descent : 4;
+    const ascent = tight ? metrics.ascent : font;
+    const descent = tight ? metrics.descent : drop(font);
     const focus = key === chosen;
     const radius = entry && point === lit?.point || focus && (point.effort === (key.current ?? unusedEffort(key)) || point.effort === preview) ? 7 : 5;
     const own = tracks.get(key) ?? [];
@@ -286,7 +299,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const anchor = dx < 0 ? 'end' : dx > 0 ? 'start' : 'middle';
       const left = labelX - (dx < 0 ? width : dx === 0 ? width / 2 : 0);
       const box = { left: left - .5, right: left + width + .5, top: labelY - ascent, bottom: labelY + descent };
-      const reservation = { ...box, top: labelY - 11, bottom: labelY + 4 };
+      const reservation = { ...box, top: labelY - font, bottom: labelY + drop(font) };
       const attachment = nearest(box, origin);
       const gap = distance(origin, attachment);
       if (accept && !accept(box) || gap > 12 + reach * 1.5 || box.left < (wireframe ? 4 : 32) || box.right > 409 ||
@@ -315,11 +328,11 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   type Candidate = readonly [number, number, 'start' | 'middle' | 'end'];
   /** D26 LB.best: take the first free candidate. The flat selected name may cross lines while respecting text and chart bounds. */
   function placeBox(text: string, candidates: readonly Candidate[], name: boolean, fallback: 'omit' | 'spare' | 'clear' | 'first' = 'omit',
-    accept?: (box: Bounds) => boolean): Annotation | undefined {
-    const { width } = labelMetrics(text, name);
+    accept?: (box: Bounds) => boolean, font = 11): Annotation | undefined {
+    const { width } = labelMetrics(text, name, font);
     const rects = candidates.map(([x, y, anchor]) => {
       const left = anchor === 'end' ? x - width : anchor === 'middle' ? x - width / 2 : x;
-      return { x, y, anchor, box: { left: left - .5, right: left + width + .5, top: y - 11, bottom: y + 4 } };
+      return { x, y, anchor, box: { left: left - .5, right: left + width + .5, top: y - font, bottom: y + drop(font) } };
     }).filter(({ box }) => !accept || accept(box));
     const free = ({ box }: typeof rects[number]) => box.left >= (wireframe ? 4 : 32) && box.right <= 409 && box.top >= 3 && box.bottom <= (wireframe ? 189 : 158) &&
       !occupied.some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top) &&
@@ -380,14 +393,16 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const selectedShown = selectedSeries?.shown;
   if (!wireframe && chosen && selectedShown?.length) {
     const fallbackPoint = selectedShown.find(point => point.effort === unusedEffort(chosen));
-    if (fallbackPoint) selectedName = place(selectedLabel, fallbackPoint, chosen, true);
-    for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(selectedLabel, selectedShown[index], chosen, true);
+    const named = (point: Point) => place(selectedLabel, point, chosen, true, false, 0, undefined, LIT_NAME);
+    const boxed = (places: readonly Candidate[]) => placeBox(selectedLabel, places, true, 'clear', undefined, LIT_NAME);
+    if (fallbackPoint) selectedName = named(fallbackPoint);
+    for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = named(selectedShown[index]!);
     if (!selectedName) {
       const forcedPlaces = [...selectedShown].reverse().flatMap((point): Candidate[] => {
         const [x, y] = at(point);
         return [[x + 9, y - 8, 'start'], [x - 9, y - 8, 'end'], [x, y - 14, 'middle'], [x + 9, y + 14, 'start'], [x - 9, y + 14, 'end'], [x, y + 20, 'middle']];
       });
-      selectedName = placeBox(selectedLabel, forcedPlaces, true, 'clear');
+      selectedName = boxed(forcedPlaces);
       if (!selectedName) {
         const graphemes = Array.from(new Intl.Segmenter(locale).segment(selectedLabel), part => part.segment);
         // At this stage only two priority tier labels can occupy this row. Give the shortened name
@@ -396,7 +411,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
         do {
           graphemes.pop();
           selectedLabel = graphemes.join('').trimEnd() + '…';
-          selectedName = placeBox(selectedLabel, shortenedPlaces, true, 'clear');
+          selectedName = boxed(shortenedPlaces);
         } while (!selectedName && graphemes.length);
       }
     }
@@ -462,8 +477,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const { key, point } = marker;
     if (!marker.named) continue;
     const [x, y] = at(point);
+    const font = entry && marker.lit ? LIT_NAME : 11;
     const captionAt = (width: number) => {
-      const short = fitName(shortModelName(key.model.name, peerNames), '', text => labelMetrics(text, true).width <= width);
+      const short = fitName(shortModelName(key.model.name, peerNames), '', text => labelMetrics(text, true, font).width <= width);
       return !levels || key !== chosen ? short : marker.lit ? short + ' ' + tierCaption(marker) : tierCaption(marker);
     };
     let caption = captionAt(labelWidth);
@@ -478,27 +494,29 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     // With 2 to spare: the box here is an estimate of the drawn text.
     const mine = (box: Bounds) => drawnAt.every(other => distance(other, own) < .5 || away(box, own) + 2 < away(box, other));
     const whole = !caption.includes('…');
-    let layout = whole ? place(caption, point, key, true, false, 0, mine) ?? placeBox(caption, candidates, true, 'spare', mine) : undefined;
+    let layout = whole ? place(caption, point, key, true, false, 0, mine, font) ??
+      placeBox(caption, candidates, true, 'spare', mine, font) : undefined;
     // Crowded rings reach further out, on a leader line.
-    for (const reach of [10, 22]) if (whole) layout ??= place(caption, point, key, true, false, reach, mine);
+    for (const reach of [10, 22]) if (whole) layout ??= place(caption, point, key, true, false, reach, mine, font);
     if (marker.lit || answered(marker)) {
       // A shorter name beside the point is better than a whole one across another point.
       for (const width of [labelWidth, 120, 90]) {
         if (layout) break;
         const shorter = captionAt(width);
-        layout = place(shorter, point, key, true) ?? placeBox(shorter, candidates, true, 'spare');
+        layout = place(shorter, point, key, true, false, 0, undefined, font) ??
+          placeBox(shorter, candidates, true, 'spare', undefined, font);
         if (layout) caption = shorter;
       }
-      for (const reach of [10, 22]) layout ??= place(caption, point, key, true, false, reach);
+      for (const reach of [10, 22]) layout ??= place(caption, point, key, true, false, reach, undefined, font);
       // They are always named, at the foot of the chart when their own neighbourhood is full.
       candidates.push([48, 148, 'middle'], [220, 148, 'middle'], [393, 148, 'middle']);
       // Only these names may sit on a point when nothing else is left; no name ever covers another.
-      layout ??= placeBox(caption, candidates, true, 'clear');
+      layout ??= placeBox(caption, candidates, true, 'clear', undefined, font);
       const graphemes = Array.from(new Intl.Segmenter(locale).segment(caption), part => part.segment);
       while (!layout && graphemes.length > 1) {
         graphemes.pop();
         caption = graphemes.join('').trimEnd() + '…';
-        layout = placeBox(caption, candidates, true, 'clear');
+        layout = placeBox(caption, candidates, true, 'clear', undefined, font);
       }
     }
     if (layout) markerNames.set(marker, { caption, layout });

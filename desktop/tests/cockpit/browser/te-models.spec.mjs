@@ -1776,7 +1776,7 @@ test('ruling-1216-A4: the selected model is named on the line chart, also on the
   const name = page.locator('[data-role=te-effort-map] .lit text.model-name');
   await expect(name).toHaveAttribute('aria-label', models[0].name);
   await expect(name).toHaveText('Luna 6' + models[0].name);
-  expect(await name.evaluate(node => { const s = getComputedStyle(node); return [s.fontSize, s.fontWeight, s.fill]; })).toEqual(['11px', '700', 'rgb(240, 240, 236)']);
+  expect(await name.evaluate(node => { const s = getComputedStyle(node); return [s.fontSize, s.fontWeight, s.fill]; })).toEqual(['14px', '700', 'rgb(240, 240, 236)']);
 });
 
 test('ruling-1216-A5: grid and axis colours of the line chart and the 3D view', async ({ page }) => {
@@ -2291,12 +2291,13 @@ test('model comparison: nine used and six unused cap the reference points and ke
   // Model 8 is the strongest cheaper beside the ninth: an answer keeps its name, and a less used one gives it up.
   await expect(chart.locator('g.answer .model-name').filter({ hasText: 'Model 8' })).toHaveCount(1);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true })).toBe(true);
-  await expect(page.locator('[data-role=te-model-count]')).toHaveText('9 个型号');
+  // With the ninth lit, its stronger answer is a ring beside the nine: the count says what it counts.
+  await expect(page.locator('[data-role=te-model-count]')).toHaveText('用过 9 个');
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true, showAllModels: true })).toBe(true);
   await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(9);
   await expect(chart.locator('.unused-model')).toHaveCount(6);
   await expect(chart.locator('[data-role=te-model-point]').filter({ hasText: outsideRoster.name })).toHaveCount(1);
-  await expect(page.locator('[data-role=te-model-count]')).toHaveText('9 个型号');
+  await expect(page.locator('[data-role=te-model-count]')).toHaveText('用过 9 个');
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true, showAllModels: false })).toBe(true);
   await expect(chart.locator('.used-model')).toHaveCount(9);
   // The one ring is the answer "cheapest stronger", drawn although the used ones leave no place (#2855).
@@ -2959,7 +2960,10 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
           if (entry.key === null) {
             await expect(page.locator('[data-role=te-model-key]:enabled').filter({ hasText: /\S/ })).toHaveCount(0);
             await expect(page.locator('[data-role=te-dial]')).toBeDisabled();
-            await expect(page.locator('[data-role=te-entry-hint]')).toHaveText(locale === 'en' ? 'Models again = 3D' : '再按「模型」看立体');
+            await expect(page.locator('[data-role=te-entry-hint]')).toHaveCount(0);
+            await page.locator('[data-act=page3]').press('Enter');
+            await expect(chart).toHaveAttribute('data-view', 'ladder');
+            await page.locator('[data-act=page3]').press('Enter');
           }
           if (entry.absent) await expect(chart.locator(`[data-model-id="${entry.absent}"]`)).toHaveCount(0);
           const verdict = page.locator('[data-role=te-verdict]');
@@ -3278,7 +3282,9 @@ for (const locale of ['en', 'zh-CN']) {
       }
     }
     await openEntry(page, entryNamed('quota-only'), locale);
-    await expect(page.locator('[data-role=te-entry-hint]')).toHaveText(zh ? '再按「模型」看立体' : 'Models again = 3D');
+    await expect(page.locator('[data-role=te-entry-hint]')).toHaveCount(0);
+    await page.locator('[data-act=page3]').press('Enter');
+    await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'ladder');
     await openEntry(page, entryNamed('all-subscriptions'), locale);
     await expect(page.locator('[data-role=te-entry-hint]')).toHaveText(zh ? /^转旋钮看/ : /^turn = /);
   });
@@ -3512,6 +3518,9 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
         await capture(`knob-${level}`);
         await endPreview(page);
       }
+      // A gain too wide for "cheapest" beside it, in either language.
+      await open('subscription-own', ownAt(30));
+      await capture('subscription-own-200');
       // At rest again, with published values the entry cases do not carry.
       const published = change => {
         const data = comparisonFixture(5);
@@ -3538,3 +3547,140 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
     });
   }
 }
+
+// #2855, the third design review: its four required changes.
+/** The one-subscription comparison with its cheapest stronger model at this ability (the lit one is at 10). */
+function ownAt(ability) {
+  const data = entryNamed('subscription-own').data();
+  data.details.publishedModels[2].efforts[1].ability = ability;
+  delete data.details.effortComparisons;
+  return withEffortComparisons(data);
+}
+const publishedFive = change => {
+  const data = comparisonFixture(5);
+  change(data.details.publishedModels);
+  return withEffortComparisons(data);
+};
+
+test('#2855 third review R1: the lit model\'s name is 14 px bold, also with the knob turned, and covers nothing', async ({ page }) => {
+  test.setTimeout(120000);
+  const chart = page.locator('[data-role=te-effort-map]');
+  const font = locator => locator.evaluate(node => [getComputedStyle(node).fontSize, getComputedStyle(node).fontWeight]);
+  const long = () => publishedFive(models => { for (const model of models) model.name = model.name.replace('Model', 'Aurora Frontier Model'); });
+  for (const locale of ['en', 'zh-CN']) {
+    for (const [state, name, data, model] of [['all-subscriptions', 'all-subscriptions'],
+      ['nine-used-model-9', 'nine-used', undefined, 8], ['long-names', 'all-subscriptions', long()]]) {
+      await openEntry(page, entryNamed(name), locale, data);
+      if (model !== undefined) await chooseModel(page, model);
+      const lit = chart.locator('g.lit text.model-name');
+      await expect(lit, state).toHaveCSS('font-size', '14px');
+      expect(await font(lit), state).toEqual(['14px', '700']);
+      expect(await font(chart.locator('g.secondary text.model-name').first()), state).toEqual(['11px', '700']);
+      // No label covers another label or a point. A name as long as these has no 14 px place that is also well apart
+      // from the next point, so only the shorter ones are held to that.
+      expect(await chart.evaluate(svg => {
+        // A name's ink: its box without the line's spare leading.
+        const box = node => { const { x, y, width, height } = node.getBBox(); return { x, y: y + 1.5, width, height: height - 3 }; };
+        const touch = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+        const names = [...svg.querySelectorAll('.model-name')];
+        return names.flatMap((name, i) => [
+          ...names.slice(i + 1).filter(other => touch(box(name), box(other))).map(other => `${name.textContent} over ${other.textContent}`),
+          ...[...svg.querySelectorAll('circle')].filter(point => touch(box(name), point.getBBox())).map(() => `${name.textContent} over a point`),
+        ]);
+      }), state).toEqual([]);
+      if (state !== 'long-names') await expectEntryLabelsClear(chart);
+      await detentKey(page, 'high').click();
+      const turned = chart.locator('g.focus > text.model-name');
+      await expect(turned, state).toHaveCount(1);
+      expect(await font(turned), state).toEqual(['14px', '700']);
+      expect(await chart.evaluate(svg => {
+        const name = svg.querySelector('g.focus > text.model-name').getBBox();
+        return [...svg.querySelectorAll('text:not(.model-name)'), ...svg.querySelectorAll('g.secondary text.model-name')].filter(node => {
+          const other = node.getBBox();
+          // Without the line's spare leading.
+          return name.x < other.x + other.width && other.x < name.x + name.width &&
+            name.y + 1.5 < other.y + other.height - 1.5 && other.y + 1.5 < name.y + name.height - 1.5;
+        }).map(node => node.textContent);
+      }), state + ' turned').toEqual([]);
+      await endPreview(page);
+    }
+  }
+});
+
+test('#2855 third review R2: the hint offers 3D if and only if a press on Models gives it', async ({ page }) => {
+  test.setTimeout(120000);
+  const chart = page.locator('[data-role=te-effort-map]');
+  const hint = page.locator('.te-lower .te-compare-head small');
+  const threeD = /3D|立体/;
+  const noSpeed = () => publishedFive(models => { for (const model of models) for (const level of model.efforts) level.time = null; });
+  for (const locale of ['en', 'zh-CN']) {
+    for (const [state, name, data, choose, gives] of [['all-subscriptions', 'all-subscriptions', undefined, undefined, true],
+      ['no-speed', 'all-subscriptions', noSpeed, undefined, false], ['quota-only', 'quota-only', undefined, undefined, false],
+      ['quota-only-chosen', 'quota-only', undefined, 7, true]]) {
+      const open = async () => {
+        await openEntry(page, entryNamed(name), locale, data?.());
+        if (choose !== undefined) await chooseModel(page, choose);
+      };
+      await open();
+      // The forms the hint may take; which of them is printed depends on the room.
+      const forms = (await hint.count()) ? await hint.getAttribute('data-forms') : '';
+      expect(threeD.test(forms), `${locale} ${state} offers`).toBe(gives);
+      if (!gives) expect(await page.locator('.te-lower').textContent(), `${locale} ${state}`).not.toMatch(threeD);
+      await page.locator('[data-act=page3]').press('Enter');
+      await still(page);
+      expect(await chart.getAttribute('data-view') === 'wireframe', `${locale} ${state} draws`).toBe(gives);
+      // The flat view that stands in for 3D does not offer it again.
+      if (!gives) expect(await page.locator('.te-lower').textContent(), `${locale} ${state} after`).not.toMatch(threeD);
+      // The knob's own hint follows the same rule.
+      if (name === 'all-subscriptions') {
+        await open();
+        const release = await holdCurrentLevel(page);
+        if (gives) await expect(hint).toHaveText(threeD);
+        else await expect(hint).toHaveText(locale === 'en' ? 'Turn to compare' : '转旋钮比较');
+        await release();
+      }
+    }
+  }
+});
+
+test('#2855 third review R3: "cheapest" stays, beside the cost where the ability has no room for it', async ({ page }) => {
+  const row = page.locator('[data-role=te-answer][data-answer=cheapestStronger]');
+  const why = row.locator('[data-role=te-answer-why]');
+  const place = () => why.evaluate(node => {
+    const cells = [...node.closest('.te-entry-row').querySelectorAll('.te-entry-figure')];
+    const at = cells.indexOf(node.parentElement);
+    return { at, clear: node.getBoundingClientRect().right < cells[at + 1].getBoundingClientRect().left };
+  });
+  for (const [ability, gain] of [[20, '+100%'], [30, '+200%']]) {
+    for (const [locale, word] of [['en', 'cheapest'], ['zh-CN', '其中最省']]) {
+      await openEntry(page, entryNamed('subscription-own'), locale, ownAt(ability));
+      await expect(row.locator('strong').first()).toHaveText(gain);
+      await expect(why, `${locale} ${gain}`).toBeVisible();
+      await expect(why).toHaveText(word);
+      const { at, clear } = await place();
+      expect(clear, `${locale} ${gain}`).toBe(true);
+      if (locale === 'en') expect(at, gain).toBe(1);
+    }
+  }
+  // With room it stays beside the ability, the figure it is about.
+  await openEntry(page, entryNamed('all-subscriptions'));
+  await expect(why).toHaveText('cheapest');
+  expect((await place()).at).toBe(0);
+});
+
+test('#2855 third review R4: with a ring drawn the count over the chart says that it counts the used', async ({ page }) => {
+  const count = page.locator('[data-role=te-model-count]'), chart = page.locator('[data-role=te-effort-map]');
+  const used = chart.locator('.used-model, [data-role=te-selected-used-point]'), rings = chart.locator('.unused-model');
+  for (const [locale, models, counted] of [['en', '9 models', '9 used'], ['zh-CN', '9 个型号', '用过 9 个']]) {
+    const receive = await openEntry(page, entryNamed('nine-used'), locale);
+    await expect(rings).toHaveCount(0);
+    await expect(count).toHaveText(models);
+    await chooseModel(page, 8);
+    await expect(used).toHaveCount(9);
+    await expect(rings).toHaveCount(1);
+    await expect(count).toHaveText(counted);
+    expect(await receive('appearance', { ...appearance, locale, theme: 'day', reduceMotion: true, showAllModels: true })).toBe(true);
+    await expect(rings).not.toHaveCount(1);
+    await expect(count).toHaveText(counted);
+  }
+});
