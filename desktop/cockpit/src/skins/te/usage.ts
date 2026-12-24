@@ -279,7 +279,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <div role="cell">${reading}</div><div class="te-usage-price" role="cell">${price ? `<b>${html(price)}</b>${rangeText}` : ''}</div></div>`;
   };
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
-  const localEntries = currentDay ? localCountWindows(data, rows, selected, range) : [];
+  const localEntries = currentDay || retained ? localCountWindows(data, rows, selected, range) : [];
   const countRefs = new Set(localEntries.flatMap(entry => entry.source.subscriptionRef ? [entry.source.subscriptionRef] : []));
   const entries = selected ? single.map(([id, value]) =>
     line(selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id) ?? id, selected, value, !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
@@ -364,7 +364,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     pagedAll ? words.tokens : unit;
   // The engine decides whether the publication behind these prices is stale (cost.publicationStale); this page only says so.
   const staleLabel = price && cost?.publicationStale ? ` · <span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
-  const retainedLabel = retained && (totals.size || hasTotals || single.length) ? ` · <span data-role="te-usage-retained">${html(words.asOf.replace('{date}',
+  const retainedLabel = retained && (totals.size || hasTotals || single.length || localEntries.length) ? ` · <span data-role="te-usage-retained">${html(words.asOf.replace('{date}',
     delivery.toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })))}</span>` : '';
   const notice = providerHistoryNotice(data, selected, locale);
   return {

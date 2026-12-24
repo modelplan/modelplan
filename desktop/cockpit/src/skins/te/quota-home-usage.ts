@@ -27,7 +27,7 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
   // D895 B2: this narrow column leaves out the year ("As of Nov 4"); the hover text keeps it.
   const stamped = !currentDay && committedRange !== 'today' && Number.isFinite(countedAt);
   const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, committedRange, stamped);
-  if (currentDay) addLocalCounts(values, c.model?.data, c.rows, committedRange);
+  if (currentDay || stamped) addLocalCounts(values, c.model?.data, c.rows, committedRange);
   const asOf = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
   const asOfTitle = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })) : '';
 
@@ -67,7 +67,8 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
     // A local count names its measure there too, and says on the second line that it was observed.
     const title = usage.localObserved ? ' title="' + html([amount, suffix, localCountUnit(usage.unit === 'total' ? 'reader-total' : usage.unit, locale)].filter(Boolean).join(' ') + ' · ' + usageWords.localObserved) + '"' : output ? ' title="' + html([amount, suffix, usageWords.output].filter(Boolean).join(' ')) + '"' : '';
     const estimate = usage.usd === null ? '' : estCostText(usage.usd);
-    const observed = usage.localObserved ? '<small class="te-home-line-two">' + html(usageWords.localObserved) + '</small>' : '';
+    // A kept figure shows its date on the second line; a local count still says it was observed in the hover text.
+    const observed = usage.localObserved && !asOf ? '<small class="te-home-line-two">' + html(usageWords.localObserved) + '</small>' : '';
     return '<b class="te-home-line-one' + (usage.tokens === 0 ? ' te-muted' : '') + '"' + title + '>' + amount +
       ' <sup>' + [suffix, unit].filter(Boolean).join(' ') + '</sup></b>' +
       (observed || (asOf ? '<small class="te-home-line-two" data-role="quota-home-as-of" title="' + html(asOfTitle) + '">' + html(asOf) + '</small>' :

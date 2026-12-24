@@ -156,6 +156,32 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   assert.match(home(true).column(row), /No record/);
 });
 
+test('after local midnight Usage and Quota keep 7 and 30 day local counts under their date, and clear today', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+  const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+  const now = Date.parse('2026-11-04T12:00:00Z'), yesterday = now - 86_400_000, blank = () => '';
+  const data = engineProviders()['kimi-local-counts'].display;
+  const rows = quotaRows(data, now);
+  for (const range of ['today', '7d', '30d']) {
+    const usage = usageHTML(data, rows, rows, undefined, [], now, yesterday, range, 'en', blank, blank, blank);
+    const cell = renderHomeUsage({ appearance: { locale: 'en' }, range, rows, models: [], model: { data }, text: key => key },
+      false, yesterday).column(rows[0]);
+    if (range === 'today') {
+      assert.doesNotMatch(usage.top, /9\.3/);
+      assert.doesNotMatch(cell, /9\.3|As of/);
+      continue;
+    }
+    assert.match(usage.top, /9\.3<sup>K/, range);
+    assert.doesNotMatch(usage.top, /data-reading-value/, range);
+    assert.match(usage.lower, /te-usage-retained">As of Nov 3, 2026/, range);
+    assert.match(cell, /9\.3 <sup>K tokens/, range);
+    assert.match(cell, /title="9\.3 K input \+ output tokens · Observed locally"/, range);
+    assert.match(cell, /quota-home-as-of" title="As of Nov 3, 2026">As of Nov 3</, range);
+  }
+});
+
 test('TE All names a waiting tool and the local counts together, neither hiding the other', () => {
   const now = Date.parse('2026-12-18T12:00:00Z');
   const window = { measure: 'reader-total', tokens: 42, models: [] };
