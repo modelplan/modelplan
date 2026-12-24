@@ -31,6 +31,9 @@ public struct DockQuotaWindowInput: Sendable {
     public var runOutAt: Date?
     /// D544: false for an API account's balance ring, whose card shows the balance row instead of a quota row.
     public var showsCardRow = true
+    /// Where the card lists this window, as the engine ordered it (#2066). `windows` itself may be ordered tightest first
+    /// for the ring and the shared pin. Nil keeps the window's place in `windows`.
+    public var cardOrder: Int?
     public init(id: String, period: DockQuotaPeriod, label: String, remainingPercent: Double?, resetsAt: Date?, durationSeconds: TimeInterval?) {
         self.id=id;self.period=period;self.label=label;self.remainingPercent=remainingPercent
         self.resetsAt=resetsAt;self.durationSeconds=durationSeconds
@@ -242,6 +245,12 @@ public enum TEWidgetTime {
     public static func after(until reset: Date?, now: Date, chinese: Bool, compact: Bool = false) -> String? {
         guard let duration = duration(until: reset, now: now, chinese: chinese, compact: compact) else { return nil }
         return chinese ? "\(duration)后" : "in \(duration)"
+    }
+
+    /// A one-time grant's end: "5天2时后到期" / "Expires in 5d 2h". It is not a reset, so nothing comes back.
+    public static func expires(until expiry: Date?, now: Date, chinese: Bool) -> String? {
+        guard let duration = duration(until: expiry, now: now, chinese: chinese) else { return nil }
+        return chinese ? "\(duration)后到期" : "Expires in \(duration)"
     }
 
     public static func earlyRunOut(until runOut: Date?, now: Date, chinese: Bool) -> String? {

@@ -16,6 +16,8 @@ Assistant ChatRecords' `usageMetadata`: prompt, candidates/output, cached-conten
 - [Pulse@78eddaaf](https://github.com/qunqin24/Pulse/blob/78eddaaf9f19bc17c5a5446aee8d98724961b8f9/Sources/Pulse/Usage/Readers/QwenSessionReader.swift): local assistant records with additional accounting/partition checks. Its disjoint or priced rollups are not assumed by this native-bucket reader.
 - [tokscale@669fdaee](https://github.com/junhoyeo/tokscale/blob/669fdaeec54502a30468adbfa97789bb7ee2b762/crates/tokscale-core/src/sessions/qwen.rs): project ChatRecord JSONL parser; its timestamp fallbacks and other aggregation choices are not authority to fill missing native fields here.
 
+A record without a `uuid` is identified by session, time, model and counts, the identity ccusage uses for every Qwen record. An exact copy counts once. A record that also lacks its time or model, or reports no usage, is not counted.
+
 ## Candidate paths
 
 | Path | Carrier | Auth | Endpoint status | Side effects | Red-line check |

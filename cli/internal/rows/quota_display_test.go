@@ -31,6 +31,28 @@ func q2Forecast(at time.Duration) *WindowForecast {
 	return &WindowForecast{Pace: "over", Basis: "recent-rate", RunsOutAt: q2In(at)}
 }
 
+// keptReading is a subscription whose last reading is kept after a failed refresh.
+func keptReading(id string, route Route, code Code) func(*Row, *Account) {
+	return func(r *Row, a *Account) {
+		r.ID, r.State, r.Reason.Code = id, StateStale, CodeStaleReading
+		a.Route, a.SubscriptionRef, a.ValueState = route, ptr(id+"-subscription"), ValueStateRetained
+		a.LastFailure = &Failure{Code: code}
+		for i := range a.Windows {
+			a.Windows[i].Current = false
+		}
+	}
+}
+
+func zaiKept(code Code) func(*Row, *Account) { return keptReading("zai", RouteAPIKeyAPI, code) }
+
+// claudeKeptTimeout is a non-ZCode subscription in the same state, on a saved sign-in.
+func claudeKeptTimeout(change func(*Row, *Account)) func(*Row, *Account) {
+	return func(r *Row, a *Account) {
+		keptReading("claude", RouteSavedLoginAPI, CodeTimeout)(r, a)
+		change(r, a)
+	}
+}
+
 type q2Case struct {
 	name   string
 	change func(*Row, *Account)
@@ -119,6 +141,16 @@ func q2Cases() []q2Case {
 			func(d QuotaDisplay) bool { return d.Cells[1] == QuotaCell{} }},
 		{"an unnamed window of a day is short", func(_ *Row, a *Account) { a.Windows[0] = q2Window("d", RoleOther, 86_400, 50, 2*time.Hour) },
 			func(d QuotaDisplay) bool { return d.Cells[0].WindowID == "d" }},
+		{"a ZCode key's reading kept through a timeout reads as old", zaiKept(CodeTimeout),
+			func(d QuotaDisplay) bool { return d.State == QuotaStateStale && d.Available && len(d.Windows) == 2 }},
+		{"after another failure the same reading reads as failed", zaiKept(CodeNetwork), state(QuotaStateFailed)},
+		{"a Claude sign-in's reading kept through a timeout reads as old", claudeKeptTimeout(func(*Row, *Account) {}),
+			func(d QuotaDisplay) bool { return d.State == QuotaStateStale && d.Available && len(d.Windows) == 2 }},
+		{"a kept reading with no subscription reference reads as failed",
+			claudeKeptTimeout(func(_ *Row, a *Account) { a.SubscriptionRef = nil }), state(QuotaStateFailed)},
+		{"a kept reading on a row that needs the Keychain reads as failed",
+			claudeKeptTimeout(func(r *Row, _ *Account) { r.State, r.Reason.Code = StateNeedsKeychain, CodeKeychainUnset }),
+			state(QuotaStateFailed)},
 	}...)
 }
 

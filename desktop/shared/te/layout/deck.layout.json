@@ -8,7 +8,7 @@
       "height": 528,
       "parts": [
         {"id": "wordmark-logo", "kind": "label", "rect": {"x": 20, "y": 16, "w": 32, "h": 32}, "section": "header", "focusIndex": null, "a11yKey": null},
-        {"id": "wordmark", "kind": "label", "rect": {"x": 60, "y": 28, "w": 65.16, "h": 24}, "section": "header", "focusIndex": null, "a11yKey": null, "inkRect": {"x": 60, "y": 33, "w": 64, "h": 11}},
+        {"id": "wordmark", "kind": "label", "rect": {"x": 60, "y": 28, "w": 64, "h": 24}, "section": "header", "focusIndex": null, "a11yKey": null, "inkRect": {"x": 60, "y": 33, "w": 64, "h": 11}},
         {"id": "key-close", "kind": "key", "rect": {"x": 484, "y": 20, "w": 76, "h": 24}, "section": "header", "focusIndex": 0, "a11yKey": "key-close"},
         {"id": "key-all", "kind": "key", "rect": {"x": 20, "y": 52, "w": 76, "h": 40}, "section": "subscriptions", "focusIndex": 1, "a11yKey": "key-all"},
         {"id": "key-sub-1", "kind": "key", "rect": {"x": 20, "y": 100, "w": 76, "h": 40}, "section": "subscriptions", "focusIndex": 2, "a11yKey": "key-sub-1"},
@@ -57,7 +57,7 @@
       "height": 528,
       "parts": [
         {"id": "wordmark-logo", "kind": "label", "rect": {"x": 20, "y": 16, "w": 32, "h": 32}, "section": "header", "focusIndex": null, "a11yKey": null},
-        {"id": "wordmark", "kind": "label", "rect": {"x": 60, "y": 28, "w": 65.16, "h": 24}, "section": "header", "focusIndex": null, "a11yKey": null, "inkRect": {"x": 60, "y": 33, "w": 64, "h": 11}},
+        {"id": "wordmark", "kind": "label", "rect": {"x": 60, "y": 28, "w": 64, "h": 24}, "section": "header", "focusIndex": null, "a11yKey": null, "inkRect": {"x": 60, "y": 33, "w": 64, "h": 11}},
         {"id": "key-close", "kind": "key", "rect": {"x": 484, "y": 20, "w": 76, "h": 24}, "section": "header", "focusIndex": 3, "a11yKey": "key-close"},
         {"id": "key-all", "kind": "key", "rect": {"x": 20, "y": 52, "w": 76, "h": 40}, "section": "subscriptions", "focusIndex": 4, "a11yKey": "key-all"},
         {"id": "key-sub-1", "kind": "key", "rect": {"x": 20, "y": 100, "w": 76, "h": 40}, "section": "subscriptions", "focusIndex": 5, "a11yKey": "key-sub-1"},

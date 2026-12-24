@@ -52,14 +52,24 @@ const OPEN=new Set([
  // The key cap prints 7d / 30d; the long form is its accessible name, which the Mac walkthrough selects by.
  'te/common.teRangeNames.7d:en','te/common.teRangeNames.30d:en',
  'te/quota.teTapeWords.sevenDays:en', // a word inside "No known changes in the next 7 days"
+ 'te/quota.teQuotaWords.unknownAfterLabel:en', // "mo · unknown", the approved line after the month's prefix (#2733)
  'te/consent.teConsentWords.neverHint:zh', // 令牌 is the sign-in credential here, not a usage token count
  'te/quota.teGlanceConclusion.forecast:zh','te/quota.teGlanceConclusion.forecast:en', // the D759 run-out sentence
  'te/quota.teGlanceConclusion.reset:en', // {t} stands for a clock time here: the "resets {at}" form
- // #2068: the Alerts sentences keep the approved design's words (ruled on #2072): 5时 / 5-hour and "runs out ~".
- 'te/reminders.teReminderWords.windows.5 小时:zh','te/reminders.teReminderWords.windows.5 hours:en',
- 'te/reminders.teReminderWords.runOut:en',
 ]);
-const banned=(key,short,s)=>OPEN.has(key+':'+short)?[]:
+// Approved forms of the TE Alerts rows (#2068, ruled on #2072): part of the glossary, not open items. Each allows one exact
+// string in one row; any other banned variant there, and the same words anywhere else, still fail. The Chinese run-out,
+// {window}额约 {time} 用完, needs no entry.
+const APPROVED=[
+ // Not "{window} {time} est. run-out": "weekly Fri 17:30" reads as every Friday.
+ ['te/reminders.teReminderWords.runOut','en','{window} runs out ~{time}'],
+ // The window has the name of the 5时 column heading on the same screen (5时额) ...
+ ['te/reminders.teReminderWords.windows.5 小时','zh','5时'],
+ // ... and "5h used up" reads as five hours used.
+ ['te/reminders.teReminderWords.windows.5 hours','en','5-hour'],
+];
+const approved=(key,short,s)=>APPROVED.some(([k,l,form])=>k===key&&l===short&&form===s);
+const banned=(key,short,s)=>OPEN.has(key+':'+short)||approved(key,short,s)?[]:
  BANNED.filter(([,l,rx])=>(l===short||l==='any')&&rx.test(s)).map(([name])=>name+' | '+key+' ('+short+') | '+s);
 const LANGS=[['zh-CN','zh'],['en','en']];
 test('D516 glossary: no registered cockpit string uses a banned variant',()=>{
@@ -83,7 +93,7 @@ function* words(value,path){
 test('CKP-09 D516 glossary: no TE table string uses a banned variant',async()=>{
  const files=readdirSync(new URL('../../../cockpit/src/strings/te/',import.meta.url)).filter(f=>f.endsWith('.ts'));
  assert.ok(files.includes('where.ts')&&files.includes('usage.ts'));
- const hits=new Set();
+ const hits=new Set(),used=new Set();
  for(const file of files){
   const base=file.slice(0,-3);
   const module=await import(new URL('../../../cockpit/.tmp/compiled/src/strings/te/'+base+'.js',import.meta.url));
@@ -93,11 +103,26 @@ test('CKP-09 D516 glossary: no TE table string uses a banned variant',async()=>{
    const table=Array.isArray(value)?{en:value.map(row=>row[1]),'zh-CN':value.map(row=>row[2])}:value;
    for(const [lang,short] of LANGS){
     assert.ok(table[lang],file+': '+name+' has no '+lang+' words');
-    for(const [key,s] of words(table[lang],'te/'+base+'.'+name))for(const hit of banned(key,short,s))hits.add(hit);
+    for(const [key,s] of words(table[lang],'te/'+base+'.'+name)){
+     if(approved(key,short,s))used.add(key);
+     for(const hit of banned(key,short,s))hits.add(hit);
+    }
    }
   }
  }
  assert.deepEqual([...hits],[]);
+ assert.deepEqual(APPROVED.map(([key])=>key).filter(key=>!used.has(key)),[],'each approved form is the one its row says');
+});
+test('D516 glossary: an approved Alerts form covers that exact string in that row and nothing else',()=>{
+ for(const [key,short,form] of APPROVED){
+  assert.deepEqual(banned(key,short,form),[],key);
+  assert.equal(banned('te/quota.anotherRow',short,form).length,1,'another row: '+form);
+ }
+ for(const [key,short,variant] of [
+  ['te/reminders.teReminderWords.runOut','en','{window} out ~{time}'],
+  ['te/reminders.teReminderWords.windows.5 小时','zh','5 小时'],
+  ['te/reminders.teReminderWords.windows.5 hours','en','five-hour'],
+ ])assert.equal(banned(key,short,variant).length,1,'another variant: '+variant);
 });
 test('D638 the renamed user-visible names are the ones the cockpit tables use',()=>{
  const z=tables['zh-CN'],e=tables.en;

@@ -351,7 +351,7 @@ struct StatusNoticePresentation {
     public var openPublicURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Injection point for the cache action; the normal entry clears the app's own folder.
     public var clearAppCache: () -> Void = { EngineAppCache.clearCurrentApp() }
-    var confirmClearAppCache: @MainActor (SettingsLanguage) -> Bool = { language in
+    var confirmClearAppCache: @MainActor (SettingsLanguage, NSWindow?, @escaping @MainActor (Bool) -> Void) -> Void = { language, window, reply in
         let english = language == .english
         let alert = NSAlert()
         alert.icon = NSApplication.shared.applicationIconImage
@@ -361,12 +361,15 @@ struct StatusNoticePresentation {
             : "删掉读数缓存和图标，下次读取时重建。订阅、同意、设置和 CLI 的数据都不动。"
         alert.addButton(withTitle: english ? "Clear" : "清除")
         alert.addButton(withTitle: english ? "Cancel" : "取消").keyEquivalent = "\u{1b}"
-        return alert.runModal() == .alertFirstButtonReturn
+        AppDialog.show(alert, for: window) { reply($0 == .alertFirstButtonReturn) }
     }
 
     /// Settings → Diagnostics → Export diagnostics…. The normal entry (a real .app) shows what is included, a save
     /// panel, and writes the zip; nil hides the row (v1 shows no dead control). Tests inject a recorder.
-    public var exportDiagnostics: (@MainActor (SettingsLanguage, SettingsAbout) -> Void)?
+    /// The window is the one the export was started from (nil: none).
+    public var exportDiagnostics: (@MainActor (SettingsLanguage, SettingsAbout, NSWindow?) -> Void)?
+    /// "Show in Finder" for a saved diagnostics file; tests read the URL instead.
+    var revealInFinder: @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     /// D531: the app updater. nil (the default build, D5) hides every update row; the normal entry supplies Sparkle
     /// only when the build compiled it in and the bundle carries a valid feed and key. Tests inject a recorder.
     public var updateService: (any AppUpdateServing)?
@@ -424,6 +427,7 @@ struct StatusNoticePresentation {
             case .readOnly: why = ("read-only mode", "只读模式")
             case .offline: why = ("offline", "离线")
             case .policyPending: why = ("waiting for update rules", "等待更新规则")
+            case .withheld: why = ("hidden", "已隐藏")
             case .unknown: why = ("not available", "暂不可用")
             }
             english.append("Skipped (\(why.0)): \(reasons.count)"); chinese.append("\(why.1)，跳过 \(reasons.count) 项")
@@ -565,7 +569,10 @@ struct StatusNoticePresentation {
             guard let self else { return }
             let supported = await self.composition.client.supportsCapability("memberRefreshV1")
             guard !self.terminating, self.composition.client.isCurrent(delivery), self.memberRefreshAdapter == nil else { return }
-            if supported { self.memberRefreshAdapter = AppServerMemberRefreshAdapter(client: self.composition.client, store: self.composition.store) }
+            guard supported else { return }
+            let adapter = AppServerMemberRefreshAdapter(client: self.composition.client, store: self.composition.store)
+            adapter.isHidden = { [weak self] id in self?.composition.isHidden(id) ?? true }
+            self.memberRefreshAdapter = adapter
         }
     }
     /// D90: the manual key area shows only while the connected engine negotiated `reader_key`.
@@ -1034,13 +1041,13 @@ struct StatusNoticePresentation {
         if exportDiagnostics == nil, let bundle = Bundle(url: appBundleURL),
            bundle.bundleURL.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL, bundle.bundleURL.pathExtension == "app" {
             let helper = engineConfiguration.executableURL, environment = engineConfiguration.allowedEnvironment
-            exportDiagnostics = { [weak self] language, about in
+            exportDiagnostics = { [weak self] language, about, window in
                 let summary = about.diagnosticText
                 let size = CockpitSize(self?.settings.editor.snapshot?.preferences.cockpitSize ?? .automatic)
                 let cockpitLine = CockpitShellLayout.diagnosticLine(size: size, screens: CockpitScreenSelection.system()) ?? ""
-                DiagnosticsExportFlow.present(language: language) {
+                DiagnosticsExportFlow.present(language: language, window: window, inputs: {
                     DiagnosticsBundleInputs.live(helper: helper, helperEnvironment: environment, summary: summary, cockpitLine: cockpitLine)
-                }
+                }, saved: { [weak self] file in self?.diagnosticsExportSaved(file, from: window) })
             }
         }
         if updateService == nil, let bundle = Bundle(url: appBundleURL),
@@ -1235,6 +1242,7 @@ struct StatusNoticePresentation {
             guard let self, !self.lifecyclePaused else { return }
             self.composition.resumeDeadlines()
         }
+        coordinator.beforeStart = { [weak self] in await self?.announceReadExclusions() }
         composition.heldReadingDidChange = { [weak self] in self?.heldReadingChanged() }
         coordinator.setActivityPaused(activityPaused)
         coordinator.observeSystem(workspace: workspace, local: local, lockEvents: lockEvents, displayIDs: displayIDs,
@@ -1243,6 +1251,15 @@ struct StatusNoticePresentation {
         }
         withdrawForLifecycle()
         if !preparing { coordinator.finishPreparation() }
+    }
+
+    /// The engine may start while preparation still runs, before Settings has loaded: read the saved choice then.
+    private func announceReadExclusions() async {
+        if !composition.hasReadExclusions {
+            let saved = await foundationStore.snapshot().preferences.subscriptions.hiddenIDs
+            if !composition.hasReadExclusions { composition.updateReadExclusions(saved) }
+        }
+        await composition.sendReadExclusions()
     }
 
     private func applyLifecycle(previous: AppLifecycleState, current: AppLifecycleState) {
@@ -1353,6 +1370,15 @@ struct StatusNoticePresentation {
         case .toggleDock: findQuotaWidget()
         }
     }
+    /// #2997: "Saved" is a line in Settings with "Show in Finder"; there is nothing to answer. Started without a window
+    /// (the question after an unexpected quit), Settings opens on Diagnostics so the line is seen.
+    func diagnosticsExportSaved(_ file: URL, from window: NSWindow?) {
+        guard !terminating else { return }
+        var context = settings.editor.context
+        context.diagnosticsExportFile = file
+        settings.update(context: context)
+        if window == nil { Task { await settingsHost.present(paneID: "diagnostics", origin: .userInitiated) } }
+    }
     private func dispatchHostRequest(_ request: SettingsHostRequest) {
         guard !terminating, let current = settings.editor.snapshot, request.revision == current.revision else { return }
         if let adapter = loginServiceAdapter {
@@ -1377,14 +1403,19 @@ struct StatusNoticePresentation {
                     self.settings.update(context: context)
                 }
             }
-        case .openPublicLink(let link): if link == .feedback { openFeedback() } else { openPublicURL(link.url) }
+        case .openPublicLink(let link): if link == .feedback { openFeedback(from: settingsHost.window) } else { openPublicURL(link.url) }
         case .openSystemSettings(let pane): openSystemSettings(pane.url)
         case .action(.clearAppCache):
-            if confirmClearAppCache(current.preferences.language), !terminating { clearAppCache() }
+            confirmClearAppCache(current.preferences.language, settingsHost.window) { [weak self] confirmed in
+                guard let self, confirmed, !self.terminating else { return }
+                self.clearAppCache()
+            }
         case .checkForUpdates: updateService?.checkNow()
         case .exportDiagnostics:
             guard let exportDiagnostics, let preferences = settings.editor.snapshot?.preferences else { return }
-            exportDiagnostics(preferences.language, settings.editor.context.about)
+            exportDiagnostics(preferences.language, settings.editor.context.about, settingsHost.window)
+        case .showExportedDiagnostics:
+            if let file = settings.editor.context.diagnosticsExportFile { revealInFinder(file) }
         case .shortcutPreferencesChanged(let openCockpit, let toggleDock):
             registerShortcuts(openCockpit: openCockpit, toggleDock: toggleDock)
         case .firstRunCompleted(let effects, _):
@@ -1467,6 +1498,7 @@ struct StatusNoticePresentation {
     }
     public func applicationDidFinishLaunching(_ notification: Notification) {
         LaunchTimingLog.shared.mark("did-finish-launching")
+        AppDialog.watchClicks() // #2997: a dialog with no window opens on the display last clicked
         // Spec 5.3 D: off unless MODELPLAN_MAIN_THREAD_HANG_WATCHDOG=1 (or the debug default); never in test runs.
         MainThreadHangWatchdog.shared.startIfEnabled()
         NSApp.setActivationPolicy(.accessory)
@@ -1730,6 +1762,8 @@ struct StatusNoticePresentation {
     /// right-click, control-click, keyboard and accessibility presses show it natively, and so does
     /// a left click while the cockpit cannot open. Command stays free for dragging the icon.
     func handleStatusClick(_ event: NSEvent) -> Bool {
+        // A handled status click is consumed here, so another monitor may never see it.
+        if event.type == .leftMouseDown { AppDialog.noteClick() }
         let onStatusItem = status?.button?.window.map { $0.windowNumber == event.windowNumber } ?? false
         if event.type == .leftMouseUp {
             guard statusPressPending else { return false }
@@ -2158,6 +2192,7 @@ struct StatusNoticePresentation {
         if let button = status?.button {
             let unread = teUpdateReminder != nil || (!cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread,
                 hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? []))
+            composition.dock.teUnread = unread
             configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }
@@ -2514,19 +2549,20 @@ struct StatusNoticePresentation {
     }
     /// D534 option A: the browser opens a new public issue with the Copy diagnostics fields filled in. The confirm dialog
     /// shows the exact text the link carries, in the app language; nothing reaches GitHub before Open Form.
-    public var confirmFeedback: @MainActor (SettingsFeedbackIssue.Confirmation) -> Bool = { confirmation in
+    public var confirmFeedback: @MainActor (SettingsFeedbackIssue.Confirmation, NSWindow?, @escaping @MainActor (Bool) -> Void) -> Void = { confirmation, window, reply in
         NSApplication.shared.activate()
         let alert = NSAlert()
         alert.messageText = confirmation.message
         alert.informativeText = confirmation.detail + "\n\n" + confirmation.shownText
         for title in confirmation.buttons { alert.addButton(withTitle: title) }
-        return alert.runModal() == .alertFirstButtonReturn
+        AppDialog.show(alert, for: window) { reply($0 == .alertFirstButtonReturn) }
     }
-    func openFeedback(afterUnexpectedQuit: Bool = false) {
+    func openFeedback(afterUnexpectedQuit: Bool = false, from window: NSWindow? = nil) {
         let language = settings.editor.snapshot?.preferences.language ?? .english
         let draft = SettingsFeedbackIssue.draft(about: settings.editor.context.about, language: language, afterUnexpectedQuit: afterUnexpectedQuit)
-        guard confirmFeedback(SettingsFeedbackIssue.confirmation(draft, language: language)) else { return }
-        openPublicURL(draft.url)
+        confirmFeedback(SettingsFeedbackIssue.confirmation(draft, language: language), window) { [weak self] confirmed in
+            if confirmed { self?.openPublicURL(draft.url) }
+        }
     }
     /// D534: after an unexpected quit, ask once. Real app launches only; tests never show the alert.
     public var crashPrompt: @MainActor (SettingsLanguage) -> CrashPromptChoice = { FeedbackCopy.presentCrashPrompt(language: $0) }
@@ -2554,7 +2590,7 @@ struct StatusNoticePresentation {
         switch crashPrompt(language) {
         case .send: openFeedback(afterUnexpectedQuit: true)
         case .exportDiagnostics:
-            if let exportDiagnostics { exportDiagnostics(language, settings.editor.context.about) }
+            if let exportDiagnostics { exportDiagnostics(language, settings.editor.context.about, nil) }
         case .dismiss: break
         }
     }

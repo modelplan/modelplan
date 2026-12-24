@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Run through the project heavy lock. The frozen prototype stays outside the checkout.
-import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { assertApproved } from '../../../tests/cockpit/fidelity/reference.mjs';
 const {webkit} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || '../../../cockpit/node_modules/playwright');
 const [prototype,out]=process.argv.slice(2);
-if (!prototype || !out) throw new Error('usage: capture-lamps.mjs <frozen d26-final-v2.html> <output directory>');
-if (createHash('md5').update(await readFile(prototype)).digest('hex') !== 'b10598611fbb983b5faf05d6ac28ab88') {
-  throw new Error('Expected the P2-14 frozen D26 material snapshot');
-}
+if (!prototype || !out) throw new Error('usage: capture-lamps.mjs <approved reference file> <output directory>');
+const reference=assertApproved(prototype); // only the approved reference is captured (#2640)
 await mkdir(out,{recursive:true});
 const browser=await webkit.launch();
 const result=[];
@@ -21,7 +18,7 @@ try {
     try {
       await page.addInitScript(()=>localStorage.setItem('d26zoom','1'));
       await page.clock.install();
-      await page.goto(pathToFileURL(prototype).href);
+      await page.goto(pathToFileURL(reference).href);
       await page.waitForFunction(()=>window.D26?.stats().draws>0);
       await page.evaluate(theme=>{
         document.querySelector('#fit').style.transform='none';

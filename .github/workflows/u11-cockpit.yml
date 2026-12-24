@@ -30,6 +30,7 @@ on:
       - 'desktop/cockpit/**'
       - 'desktop/tests/cockpit/**'
       - 'desktop/official-visuals/**'
+      - 'desktop/shared/te/params/**'
       - 'desktop/third-party/fonts/**'
       - 'schema/app-cli/**'
       - 'source-policy.json'
@@ -79,7 +80,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
-          QUEUE_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|scripts/workflow-policy\.mjs$|scripts/check-porthole-pack\.mjs$|scripts/check-font-pack\.mjs$|scripts/visual-pack-format\.mjs$|scripts/merge-gates/visual\.mjs$|\.github/workflows/u11-cockpit\.yml$)
+          QUEUE_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/shared/te/params/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|scripts/workflow-policy\.mjs$|scripts/check-porthole-pack\.mjs$|scripts/check-font-pack\.mjs$|scripts/visual-pack-format\.mjs$|scripts/merge-gates/visual\.mjs$|\.github/workflows/u11-cockpit\.yml$)
           # The visual job's own scope: exactly the gate's list (scripts/merge-gates/visual.mjs VISUAL_PATHS), which decides when a
           # group needs a visual report. QUEUE_PATHS above adds the shared scripts the checks import (WP3.1).
           VISUAL_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|\.github/workflows/u11-cockpit\.yml$)
@@ -148,9 +149,11 @@ jobs:
         run: echo "scope decision visual=false - the jobs behind it skip on this group commit"
 
   # Sharded (todo webkit-long-pole): the suite ran 38 minutes on one arm runner (2026-12-06: 37.8 min of 41), the long pole of
-  # every merge group. Playwright --shard splits it by spec file across four runners (about 10 min each plus 3 of setup). The
-  # per-run checks that need one place (types, unit tests, source policy) run on shard 1; the evidence checks run on the shard
-  # whose own spec list holds the spec that writes the evidence, so every spec and every check still runs exactly once.
+  # every merge group. Playwright --shard splits it by spec file across the matrix runners below, balanced by test count, not by
+  # time (#2930: four took 14.5 to 17.5 min each, so eight). The per-run checks that need one place (types, unit tests, source
+  # policy) run on shard 1; the evidence checks run on the shard whose own spec list holds the spec that writes the evidence, so
+  # every spec and every check still runs exactly once. The matrix is the one place for the count here (strategy.job-total);
+  # the merge gate names the same shards in scripts/merge-gates/queue-mac.mjs WEBKIT_SHARDS (a test keeps them equal).
   webkit-shard:
     needs: queue-scope
     if: ${{ !cancelled() && (needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') }}
@@ -167,7 +170,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - name: Fetch the trusted Rocket manifest commit
@@ -199,17 +202,17 @@ jobs:
           git rev-parse HEAD > .tmp/u11/subject.txt
           node --version >> .tmp/u11/subject.txt
           node desktop/cockpit/node_modules/@playwright/test/cli.js --version >> .tmp/u11/subject.txt
-          echo "shard ${{ matrix.shard }}/4" >> .tmp/u11/subject.txt
-      - name: WebKit behaviour and callback counts (shard ${{ matrix.shard }}/4)
+          echo "shard ${{ matrix.shard }}/${{ strategy.job-total }}" >> .tmp/u11/subject.txt
+      - name: WebKit behaviour and callback counts (shard ${{ matrix.shard }}/${{ strategy.job-total }})
         timeout-minutes: 25
-        run: npm run test:webkit --prefix desktop/cockpit -- --shard=${{ matrix.shard }}/4
+        run: npm run test:webkit --prefix desktop/cockpit -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Find the evidence specs in this shard
         id: where
         working-directory: desktop/cockpit
         timeout-minutes: 3
         run: |
           set -eu
-          npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour --list --shard=${{ matrix.shard }}/4 > .tmp/shard-list.txt
+          npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour --list --shard=${{ matrix.shard }}/${{ strategy.job-total }} > .tmp/shard-list.txt
           for spec in cockpit click-walk; do
             if grep -q "› \(browser/\)\?$spec\.spec\.mjs" .tmp/shard-list.txt; then echo "has_${spec//-/_}=true" >> "$GITHUB_OUTPUT"; else echo "has_${spec//-/_}=false" >> "$GITHUB_OUTPUT"; fi
           done

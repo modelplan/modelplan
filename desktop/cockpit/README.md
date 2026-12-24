@@ -43,36 +43,36 @@ identities fail closed. The renderer uses verified subscription references from 
 
 ## TE prototype fidelity harness (D815)
 
-Checks the TE skin against the D26 prototype automatically. It reuses the D766 part map and scene fixtures (`tools/te-proto-diff-parts.json`, `tools/te-proto-diff-scenes.mjs`) and lives in `desktop/tests/cockpit/fidelity/`. It is opt-in: not part of `npm test`, not a required check.
+Checks the TE skin against the approved design reference automatically ([docs/design-reference.md](../../docs/design-reference.md)). It reuses the D766 part map and scene fixtures (`tools/te-proto-diff-parts.json`, `tools/te-proto-diff-scenes.mjs`) and lives in `desktop/tests/cockpit/fidelity/`. It is opt-in: not part of `npm test`, not a required check.
 
-The prototype is an unreleased design, so its snapshot HTML is gitignored (only `snapshot/source.json`, with the sha256, is tracked). One command re-snapshots it; then re-extract the tokens:
+The prototype is an unreleased design, so its snapshot HTML is gitignored. `snapshot/source.json` names the only approved file (version, file name, sha256, approving issue; no path); every tool looks it up in the directory you give and refuses another hash. One command snapshots it; then re-extract the tokens, which records the new hashes in `source.json`:
 
 ```
-npm run fidelity:snapshot --prefix desktop/cockpit [-- <d26-proto.html>]   # default: $TE_PROTO_HTML or the exchange copy
+npm run fidelity:snapshot --prefix desktop/cockpit [-- <directory>]   # default: $TE_PROTO_DIR
 /home/dev/.local/bin/heavy --exclusive npm run fidelity:tokens --prefix desktop/cockpit
 ```
 
-- **Tokens** (the measured part of the parameter table `desktop/shared/te/params/params.json`; see `desktop/shared/te/params/README.md`): per finish (silver, black) the box, colours, radii, shadows and press/release durations and curves of every mapped part, plus the thresholds and timings that live in code (press hold, knob px per detent and hysteresis, hold-compare delay, time-slider snap and return). `npm run test:fidelity` measures the built skin and fails on a difference that is not in `known-mismatches.json`, on a listed one whose prototype or skin value changed (each entry records both exact values), and on a listed one that is gone. The list changes only by seeding (`FIDELITY_SEED_KNOWN=1`), which is refused unless the list is missing or belongs to another prototype snapshot. `FIDELITY_STRICT=1` fails on any difference. The skin does not import the tokens yet.
+- **Tokens** (the measured part of the parameter table `desktop/shared/te/params/params.json`; see `desktop/shared/te/params/README.md`): per finish (silver, black) the box, text styles and colours and the key press/release durations of every mapped part in the look the reference opens with (`d26`; surfaces it draws on a canvas are left out), plus the thresholds and timings that live in code (press hold, knob px per detent and hysteresis, hold-compare delay, time-slider snap and return). `npm run test:fidelity` measures the built skin and fails on a difference that is not in `known-mismatches.json`, on a listed one whose prototype or skin value changed (each entry records both exact values), and on a listed one that is gone. The list changes only by seeding (`FIDELITY_SEED_KNOWN=1`), which is refused unless the list is missing or belongs to another prototype snapshot. `FIDELITY_STRICT=1` fails on any difference. The skin does not import the tokens yet.
 - **Fixtures** (`fixtures.mjs`): normal, pending consent, read failed, stale, warning, exhausted, multi-page; the default run has a scenario for each (rest state compared, then the first plan selected), and stale is listed as a prototype gap; each names the prototype's `D14.set({scen})` hook and the skin test-host scene. A fixture the prototype cannot show (stale) is reported as a prototype gap.
 - **Scenarios** (`scenarios.mjs`): press + release, press + pointercancel, right-click, page turn, knob drag across two detents + hold-compare + release, time-slider drag to half a detent + release. Both sides run the same script; the state trace records lit lamps, pressed keys, the effort detent, the small-LCD text and the time-slider position. Frames are taken at 0/40/80/160 ms of virtual time (Playwright clock for timers, hand-stepped Web Animations for CSS transitions and the skin's `after()` timers) and pixel-diffed per interacting part.
-- **Report**: `npm run fidelity:run --prefix desktop/cockpit` writes `.tmp/te-fidelity/report.md` and `report.html` with every difference and the frame images. The opt-in workflow `te-fidelity-report.yml` (dispatch only) runs it when given a `prototype_url`.
+- **Report**: `npm run fidelity:run --prefix desktop/cockpit` writes `.tmp/te-fidelity/report.md` and `report.html` with every difference and the frame images. It exits 1 when a comparison could not be made, and with `--strict` also on a difference that `planned-differences.json` does not name (an entry gives the issue that brings it and the exact values).
 
 All browser work goes through `/home/dev/.local/bin/heavy --exclusive` (D811/D812).
 
 ## TE prototype diff (D766)
 
-`tools/te-proto-diff.mjs` renders the same named states in the D24 prototype page (`d14-proto.html`) and in the built TE cockpit (Playwright WebKit, silver and black, one language, default zh) and writes `.tmp/te-proto-diff/report.md` (+ `report.json`, images under `states/`):
+`tools/te-proto-diff.mjs` renders the same named states in the approved prototype page and in the built TE cockpit (Playwright WebKit, silver and black, one language, default zh) and writes `.tmp/te-proto-diff/report.md` (+ `report.json`, images under `states/`):
 
-- boxes and computed styles (colour, border, shadow, radius, font, opacity, outline) of every part in `tools/te-proto-diff-parts.json`, matched by selector on each side (the prototype has no stable ids, so each part names its prototype selector and its `data-role` on the build side);
+- boxes and computed styles (colour, border, shadow, radius, font, opacity, outline) of every part in `tools/te-proto-diff-parts.json`, matched by selector on each side, without the fill, border, corner and shadow of the keys, the knob and the screen, which the reference draws on a canvas (the prototype has no stable ids, so each part names its prototype selector and its `data-role` on the build side);
 - the same styles under hover, press, focus (keys, knob, time slider) and for the selected key of each state;
 - a pixel diff per state and per interaction crop, with a diff image. Fixtures differ between the two sides (vendors, numbers), so pixel shares are context; the box and style tables are the contract;
 - a verdict: `ZERO-DIFF`, `EXPLAINED` (every difference has a reason in `tools/te-proto-diff-explained.json`: a decision row or audit item) or `DIFFERENT`.
 
 ```
-node tools/te-proto-diff.mjs [--proto <d14-proto.html>] [--lang zh|en] [--themes silver,black] [--states quota-4plans,...] [--out <dir>] [--strict] [--no-build] [--dsf 1|2] [--trace]
+node tools/te-proto-diff.mjs [--proto <directory or file>] [--lang zh|en] [--themes silver,black] [--states quota-4plans,...] [--out <dir>] [--strict] [--no-build] [--dsf 1|2] [--trace]
 ```
 
-The prototype page comes from `--proto` or `$TE_PROTO_HTML` (default: the exchange copy on the dev box); without it the tool exits 3 with a SKIP line. `--strict` exits 1 on `DIFFERENT`. A loaded dev box needs several minutes for the full set; `--states` and `--themes` narrow it.
+The prototype page is the approved reference, found in `--proto` or `$TE_PROTO_DIR`; without it the tool exits 3 with a SKIP line, and a file with another hash fails. `--strict` exits 1 on `DIFFERENT`. A loaded dev box needs several minutes for the full set; `--states` and `--themes` narrow it.
 
 To add a part, add an entry to `te-proto-diff-parts.json` (`proto` and `impl` selectors, `states`, optional `interact` and `selected`). To add a state, add it to `STATES` in the tool. An unexplained difference is either a build defect to fix or a decision to record in `te-proto-diff-explained.json`; never delete a part to silence it.
 
@@ -86,7 +86,7 @@ Renders the real TE web LCD in every state and asserts rules, instead of looking
 - Invariants: `audit/invariants.mjs` (`INVARIANTS`). `snapshot()` reads the page, `judge()` is pure and unit-tested (`unit/te-audit-invariants.test.mjs`).
 - Known bugs: `audit/known-bugs.json` marks a violation as expected, with a reference. The suite stays green; when a bug is fixed its entry must be deleted (a full run fails on an entry that no longer reproduces).
 - Per PR: `browser/te-audit-fast.spec.mjs` (silver, zh, eight scenarios) runs inside the WebKit shard with the rest of `browser/`. A new violation fails it.
-- Nightly: `node audit/nightly.mjs` (cron 11:00Z on the Linux box, no GitHub-hosted minutes) skips when main has no UI-path change, otherwise runs `run.mjs --full` under `heavy` and writes `nightly-sweep/<date>.md`, with the `D815 fidelity summary against `d26-final-v2.html` when that file is present.
+- Nightly: `node audit/nightly.mjs` (cron 11:00Z on the Linux box, no GitHub-hosted minutes) skips when main has no UI-path change, otherwise runs `run.mjs --full` under `heavy` and writes `nightly-sweep/<date>.md`, followed by the fidelity comparison with the approved reference (`TE_PROTO_DIR`): planned differences (each with its issue), new differences, and missing or failed comparisons. A missing comparison makes the run incomplete and the audited marker does not move.
 - By hand: `heavy node desktop/tests/cockpit/audit/run.mjs [--fast|--full] [--scenarios a,b] [--out dir]`.
 
 
@@ -209,7 +209,9 @@ page. The page has no timers; the host samples. Messages, all with the common he
 
 - host → page `{"type":"plugins","plugins":{"version":1,"entries":[{"id","enabled","pinned"}],"settings":{id:{key:int}}}}`:
   the saved choices (Settings, `CockpitPluginPreferences.swift`). Sending it also tells the page the host accepts the
-  two actions below; without it the page posts neither and keeps page edits to itself.
+  two actions below; without it the page posts neither and keeps page edits to itself. A page without plugin columns
+  (the TE Deck and Glance) takes the message and does nothing with it. A state of the wrong shape is refused as
+  `plugins.fields.<field>`, naming the first field that failed (`entries.pinned`, `settings.value`, …).
 - host → page `{"type":"pluginData","id":…,"data":…}`: a reading for a running plugin; refused otherwise.
 - host → page `{"type":"pluginScreen","id":…}`: open that enabled plugin's big screen (a native action such as the
   widget card's); an open one stays open. Refused before `plugins` or for a plugin that is off.
