@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { decide, hostedGuiDisabled, hostedShortage, hostedSlot, HOSTED_MAC_LIMIT, main, ownerDeferral, ownerGuiNeeded, INVENTORY_MAX_AGE_MS, parseInventory, poolUnavailable } from "../ci-pool/select.mjs";
+import { decide, hostedGuiDisabled, hostedShortage, hostedSlot, HOSTED_MAC_LIMIT, main, ownerDeferral, ownerGuiNeeded, INVENTORY_MAX_AGE_MS, parseInventory, poolState, poolUnavailable } from "../ci-pool/select.mjs";
 import { compileRunProblem } from "../pr-review/sol.mjs";
 import { POOLS, readInventory } from "../ci-pool/inventory.mjs";
 import { parseWorkflowYaml, runnerInventoryProblems, workflowProblems } from "../workflow-policy.mjs";
@@ -332,6 +332,30 @@ test("a pool that looks down is flagged so the summary can warn", () => {
   assert.equal(decide({ ...base, jobs: [job("queued", 20)] }).down, true);
   assert.equal(decide({ ...base, inventory: inventory(0, 0) }).down, true);
   assert.notEqual(decide({ ...base, jobs: [job("in_progress"), job("in_progress")] }).down, true, "saturated, not down");
+});
+
+test("#2751: an occupied pool with an old queue is not down; an offline pool is", () => {
+  const old = job("queued", 20);
+  for (const label of LABELS) {
+    const at = (value, jobs) => decide({ ...base, label, inventory: value, jobs: jobs.map((j) => ({ ...j, labels: ["self-hosted", label] })) });
+    const busy = at(inventory(0, 2), [old]);
+    assert.deepEqual([busy.pool, busy.down], ["hosted", false], label + ": every online runner has work");
+    assert.match(busy.reason, /occupied, not offline \(0 of 2 online runner\(s\) idle/);
+    assert.equal(at(inventory(1, 2), [old, job("in_progress")]).down, false, label + ": a Mac just came free, the pool works");
+    const offline = at(inventory(0, 0), [old]);
+    assert.deepEqual([offline.pool, offline.down], ["hosted", true], label);
+    assert.match(offline.reason, /no .* runner is online/);
+    const stalled = at(inventory(2, 2), [old]);
+    assert.deepEqual([stalled.pool, stalled.down], ["hosted", true], label + ": idle runners that take no job");
+    assert.match(stalled.reason, /takes no work/);
+  }
+});
+
+test("#2751: poolState names an outage only when a fresh inventory proves it", () => {
+  const state = (value) => poolState({ label: L, inventory: value, now });
+  assert.deepEqual([state(inventory(0, 2)), state(inventory(1, 2)), state(inventory(0, 0))], ["online", "online", "offline"]);
+  for (const [value, name] of unavailable.filter(([, n]) => n !== "offline")) assert.equal(state(value), "unknown", name);
+  assert.equal(state(inventory(0, 0, now - 91_000)), "unknown", "an old reading proves no outage");
 });
 
 const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
@@ -845,6 +869,43 @@ for (const [workflow, key, event] of pooledMacFamilies) {
     assert.doesNotMatch(caller, /modelplan-mac|self-hosted/);
   });
 }
+
+test("#2284: with the non-GUI runner offline and nothing queued or running, a dispatch keeps transport and sequences hosted", async (t) => {
+  t.mock.method(Date, "now", () => now);
+  let hosted = [];
+  // The only Actions jobs are hosted ones: the owner pool has no queued or running job.
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const u = new URL(url);
+    return { ok: true, json: async () => (u.pathname.endsWith("/jobs") ? { jobs: hosted } : { workflow_runs: hosted.length && u.searchParams.get("status") === "in_progress" ? [{ id: 1 }] : [] }) };
+  });
+  // What inventory.mjs makes of GitHub's runner list with this one non-GUI runner.
+  const listed = async (status) => JSON.stringify(await readInventory({ token: "synthetic-token", now: () => now, fetch: async (url) => {
+    const runners = url.includes("/runner-groups/3/") ? [{ status, busy: false, labels: POOLS[macPoolLabel].labels.map((name) => ({ name })) }] : [];
+    return { ok: true, json: async () => ({ total_count: runners.length, runners }) };
+  } }));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-2284-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // The runner label each caller then passes to trusted-mac.yml: its own os expression over the selector's output.
+  const callerOs = (workflow, key, pool) => {
+    const expression = /^      os: \$\{\{ (.+) \}\}$/m.exec(job_(read(".github/workflows/" + workflow), key))[1];
+    return new Function("needs", "github", `return (${expression.replaceAll("needs.nongui-pool", 'needs["nongui-pool"]')});`)({ "nongui-pool": { outputs: { pool, attempt: "1" } } }, { run_attempt: 1 });
+  };
+  const route = async (RUNNER_INVENTORY) => {
+    const output = path.join(dir, "output");
+    fs.writeFileSync(output, "");
+    await main({ LABEL: macPoolLabel, OWNER_NONGUI_RUNNER_MODE: "self-hosted", RUNNER_INVENTORY, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_OUTPUT: output });
+    const pool = /^pool=(.*)$/m.exec(fs.readFileSync(output, "utf8"))[1];
+    return [pool, callerOs("u4b-engine-client.yml", "transport", pool), callerOs("u6-engine-store-core.yml", "sequences", pool)];
+  };
+  const stayHosted = ["hosted", "macos-15", "macos-15"];
+  // Quiet repository, then all hosted Mac slots full: the one case that may choose the owner Mac at all.
+  for (const load of [[], hostedLoad(HOSTED_MAC_LIMIT)]) {
+    hosted = load;
+    assert.deepEqual(await route(await listed("offline")), stayHosted, `offline, ${load.length} hosted job(s)`);
+    assert.deepEqual(await route(""), stayHosted, `no runner list (a branch dispatch), ${load.length} hosted job(s)`);
+  }
+  assert.deepEqual(await route(await listed("online")), ["owner", "macos-latest", "macos-latest"], "control: only the runner's status differs");
+});
 
 test("#2459: train native-headless selects idle owner capacity and falls back on offline or saturated evidence", async (t) => {
   t.mock.method(Date, "now", () => now);

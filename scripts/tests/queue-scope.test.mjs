@@ -262,7 +262,7 @@ test("#2312 the replayed merge group is green for an unrelated, a desktop and a 
   for (const [label, scope, ran, idle] of [
     ["unrelated", UNRELATED, ["repo-checks / checks"], ["desktop / native-partition", "desktop / native-smoke", "transport-fuzz / linux", "u11-cockpit / visual"]],
     ["desktop", DESKTOP_CHANGE, ["desktop / native-partition", "desktop / cockpit-pins", "desktop / native-smoke"], ["transport-fuzz / linux"]],
-    ["producer", PRODUCER, ["desktop / native-partition", "transport-fuzz / linux", "u11-cockpit / webkit-shard / 1", "u11-cockpit / webkit-shard / 4", "u11-cockpit / visual", "u4b-engine-client / transport (ubuntu-latest) / transport"], ["desktop / native-smoke"]],
+    ["producer", PRODUCER, ["desktop / native-partition", "transport-fuzz / linux", "u11-cockpit / webkit-shard / 1", `u11-cockpit / webkit-shard / ${Q.WEBKIT_SHARDS.at(-1)}`, "u11-cockpit / visual", "u4b-engine-client / transport (ubuntu-latest) / transport"], ["desktop / native-smoke"]],
   ]) {
     const run = groupRun(replay(scope));
     const at = (name) => run.jobs.filter((j) => j.name === name);

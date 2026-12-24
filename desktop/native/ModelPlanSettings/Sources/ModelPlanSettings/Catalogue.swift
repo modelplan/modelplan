@@ -22,7 +22,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case loginSystemSettings, notificationSystemSettings
 }
 public enum SettingAvailability: Equatable, Sendable {
-    case available, readOnly, unsupportedCaptureHiding, cliOwned, serviceUnavailable, cacheUnavailable
+    case available, readOnly, unsupportedCaptureHiding, cliOwned, serviceUnavailable, cacheUnavailable, unavailableWhileFloating
 }
 public enum SubscriptionSourceState: String, Sendable {
     case fresh, stale, unavailable, denied, readerDisabled
@@ -209,6 +209,8 @@ public struct SettingsPageContext: Sendable {
         else if v1NormalEntry { unavailableControls[.forecast] = SettingsText("Unavailable until forecasts are available.", "预测可用前不可用。") }
     }
     public var dockPlacementObservation: SettingsDockPlacementObservation?
+    /// #2997: the diagnostics file saved in this run; the export rows say where it is and offer Show in Finder.
+    public var diagnosticsExportFile: URL?
     /// G3-22: the menu-bar icon is covered (full menu bar); Settings shows how to bring it back.
     public var statusItemNotice: SettingsText?
     public var displays: [SettingsDisplayChoice] = []
@@ -391,8 +393,13 @@ public enum SettingsCatalogue {
                     }
                     guard baseMatches || (perSubscription && !subs.isEmpty) else { return nil }
                     let subtitle: SettingsText
+                    let rowAvailability = availability(key, c)
                     if let reason = c.unavailableControls[key] {
                         subtitle = reason
+                    } else if [.exportDiagnostics, .exportDiagnosticsAbout].contains(key), let file = c.diagnosticsExportFile {
+                        subtitle = savedDiagnosticsLine(file)
+                    } else if rowAvailability == .unavailableWhileFloating {
+                        subtitle = SettingsDockPlacementText.unavailableWhileFloating
                     } else if isTE && key == .fullscreen {
                         subtitle = .init("Hide the Quota Bar while an app is in full screen.", "应用全屏时隐藏额度条。")
                     } else if isTE && key == .dockEdge {
@@ -406,10 +413,17 @@ public enum SettingsCatalogue {
                     } else { subtitle = d.subtitle }
                     return .init(key: key, paneID: pane.id, groupID: group.id,
                                  groupTitle: group.title, title: title, subtitle: subtitle,
-                                 availability: availability(key, c), value: value(key, p, c, subs, isTE: isTE))
+                                 availability: rowAvailability, value: value(key, p, c, subs, isTE: isTE))
                 }
             }
         }
+    }
+    /// One line, in the words Finder uses for the folder.
+    private static func savedDiagnosticsLine(_ file: URL) -> SettingsText {
+        let folder = file.deletingLastPathComponent()
+        let folderName = (try? folder.resourceValues(forKeys: [.localizedNameKey]))?.localizedName ?? folder.lastPathComponent
+        let name = file.lastPathComponent
+        return SettingsText("Diagnostics file saved: \(name), in the “\(folderName)” folder.", "诊断包已存好：“\(folderName)”文件夹里的 \(name)。")
     }
     private static func normalized(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
@@ -418,6 +432,8 @@ public enum SettingsCatalogue {
         if c.unavailableControls[k] != nil { return .serviceUnavailable }
         switch k {
         case .captureHiding: return .unsupportedCaptureHiding
+        // A floating widget never auto-collapses; the saved choice returns when it docks.
+        case .autoHide: return c.dockPlacementObservation?.floating == true ? .unavailableWhileFloating : .available
         case .retention, .clearCLI: return .cliOwned
         case .exportDiagnostics, .updateChannelSummary, .source, .detectedReaders, .privacyStatement, .appVersion, .cliStatus, .architecture, .diagnostics, .readerDetails, .refreshHistory, .licenses: return .readOnly
         case .login: return .available // The local choice stays editable even when service actions are unavailable.

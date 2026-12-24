@@ -154,6 +154,7 @@ containers and failure ID retain their required-key checks.
 | rows.Window.DurationSeconds | coalesced | [values.go:160](../rows/values.go#L160), `buildWindows`; `RowsWindow` absent/null both have no duration. |
 | rows.Window.RemainingPercent | coalesced | Same projection/decoder: absent/null both are unavailable, not zero percent. |
 | rows.Window.ResetsAt | coalesced | Same projection/decoder: absent/null both have no reset timestamp. |
+| rows.Window.ExpiresAt | forbidden | [values.go](../rows/values.go), `buildWindows`: when a one-time grant lapses; sent only with `windowExpiryV1` (wire.project). Absent for every window that refills and for a grant without a known date; explicit null is rejected. |
 | rows.Window.ObservedAt | coalesced | Same projection/decoder: absent/null both have no observation timestamp. |
 | rows.Window.ValidUntil | coalesced | Same projection/decoder: absent/null both have no validity deadline. |
 | rows.Window.DisplayUntil | forbidden | [deadlines.go](../rows/deadlines.go), `windowDisplayEnd` (Q1): the earlier of the reset and the producer's retention ceiling for this window's own observation; sent only with `windowDeadlinesV1` (wire.project). Absent means no deadline is known; null is refused. |
@@ -186,6 +187,7 @@ containers and failure ID retain their required-key checks.
 | SurfaceBar.Needle | forbidden | Same producer, `bar`: absent when the reset is unknown. |
 | rows.RowsSummary.NextStep | coalesced | [build.go:435](../rows/build.go#L435), `summary`; `RowsRowsSummary` absent/null both have no summary action. |
 | InitializeParams.Signals | forbidden | [types.go](../appserver/wire/types.go), client to engine only: omission means the app saw no wake or network loss before this engine started. The engine refuses an invalid signal with `invalid_params`. |
+| InitializeParams.DoNotRead | forbidden | [types.go](../appserver/wire/types.go), client to engine only: omission means nothing is hidden in the app, so everything is read. The engine refuses an invalid list with `invalid_params`. |
 | RowsProjection.ResetEvents | forbidden | Omission means the source is unavailable; an empty array is known empty. Explicit null or a malformed array is rejected. |
 
 The output DTO implementations are generated together in

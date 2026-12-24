@@ -35,11 +35,11 @@ import ModelPlanTEShell
             for (x, y) in [(100, 0), (0, 75), (100, 25)] {
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
-            // The wells end at y=38. The sample at y=39 measures the cast shadow on the hull.
+            // The wells end at y=46. The sample at y=47 measures the cast shadow on the hull.
             let samples: [((Int, Int), (Int, Int), CGFloat)] = [
-                ((220, 37), (304, 37), 0.08),
-                ((257, 24), (341, 24), 0.08),
-                ((220, 39), (304, 39), 0.03),
+                ((236, 45), (320, 45), 0.08),
+                ((273, 32), (357, 32), 0.08),
+                ((236, 47), (320, 47), 0.03),
             ]
             for (alert, expand, minimumShade) in samples {
                 func relativeShade(_ sample: (Int, Int)) throws -> CGFloat {

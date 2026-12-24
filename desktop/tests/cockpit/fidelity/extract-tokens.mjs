@@ -7,6 +7,7 @@ import { refreshDeclared } from './proto-params.mjs';
 import * as H from './harness.mjs';
 import { FIXTURES } from './fixtures.mjs';
 import { TOKENS_FILE, measureParts, readConstants, sha256, PROPS } from './tokens-lib.mjs';
+import { recordTable } from './reference.mjs';
 
 const env = await H.start({ build: false });
 try {
@@ -28,5 +29,6 @@ try {
   };
   // declared sections are re-read from the same snapshot in the same write: a new source sha never sits over stale declarations
   writeFileSync(TOKENS_FILE, refreshDeclared(tokens, readFileSync(H.SNAPSHOT, 'utf8')));
+  if (!process.exitCode) recordTable(JSON.parse(readFileSync(TOKENS_FILE, 'utf8'))); // a part that was not found leaves source.json as it was
   console.log('te-fidelity tokens: wrote ' + TOKENS_FILE + ' (' + Object.keys(themes.silver).length + ' parts x ' + Object.keys(themes).length + ' themes, ' + Object.keys(tokens.constants).length + ' constants)');
 } finally { await env.close(); }

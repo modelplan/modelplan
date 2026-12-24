@@ -19,6 +19,8 @@ import AppKit
     var order: SettingsOrderControl?
     var resetHints: SettingsActionControl?
     var surfaceAction: SettingsActionControl?
+    /// #2997: "Show in Finder" under the About export button.
+    var revealAction: SettingsActionControl?
     private var licenseView: SettingsLicenseView?
     private var aliasLines: [String: NSStackView] = [:]
     private var aliasLabels: [String: NSTextField] = [:]
@@ -106,18 +108,18 @@ import AppKit
         diagram?.stop()
         for popup in choices.values { popup.retire() }
         for field in aliases.values { field.retire() }
-        shortcut?.retire(); order?.retire(); resetHints?.retire(); surfaceAction?.retire()
+        shortcut?.retire(); order?.retire(); resetHints?.retire(); surfaceAction?.retire(); revealAction?.retire()
         for view in controls.arrangedSubviews { controls.removeArrangedSubview(view); view.removeFromSuperview() }
         for view in subList.arrangedSubviews { subList.removeArrangedSubview(view); view.removeFromSuperview() }
         subList.isHidden = true
         choices = [:]; subscriptionLabels = [:]; controlIDs = []
         aliases = [:]; aliasLines = [:]; aliasLabels = [:]; shortcut = nil; order = nil; resetHints = nil
-        surfaceAction = nil; licenseView = nil
+        surfaceAction = nil; revealAction = nil; licenseView = nil
     }
 
     func owns(_ view: NSView) -> Bool {
         choices.values.contains { $0 === view } || aliases.values.contains { $0 === view }
-            || shortcut === view || order === view || resetHints === view || surfaceAction === view
+            || shortcut === view || order === view || resetHints === view || surfaceAction === view || revealAction === view
     }
 
     func apply(_ row: SettingsRow, language: SettingsLanguage, saving: Bool, input: SettingsDiagramInput?,
@@ -170,7 +172,9 @@ import AppKit
         case .privacyLink: action = .request(.openLink(.privacy))
         case .repositoryLink: action = .request(.openLink(.repository))
         case .updateStatus: action = .request(.checkForUpdates)
-        case .exportDiagnostics where row.availability == .readOnly: action = nil
+        // #2997: the Diagnostics row is a pointer to About until a file is saved, then "Show in Finder".
+        case .exportDiagnostics where row.availability == .readOnly:
+            action = context.diagnosticsExportFile == nil ? nil : .request(.showExportedDiagnostics)
         case .exportDiagnostics, .exportDiagnosticsAbout: action = .request(.exportDiagnostics)
         case .consentHelp, .diskAccessHelp, .keychainHelp: action = hasHost ? .request(.openLink(.consentHelp)) : nil
         case .loginSystemSettings: action = .request(.openSystemSettings(.loginItems))
@@ -182,12 +186,25 @@ import AppKit
                 retireControls(); let button = SettingsActionControl(key: key); surfaceAction = button
                 button.onInvoke = { onSurfaceAction($0, action) }; controls.addArrangedSubview(button)
             }
+            let reveals = key == .exportDiagnostics && context.diagnosticsExportFile != nil
+            let showInFinder = SettingsWords.text("Show in Finder", "在访达中显示", language)
             surfaceAction?.title = key == .diagnostics ? SettingsWords.text("Copy diagnostics", "复制诊断信息", language)
-                : key == .updateStatus ? SettingsWords.text("Check for updates", "检查更新", language) : row.title.value(language)
-            surfaceAction?.isEnabled = !saving && (key == .diagnostics || (hasHost && row.availability == .available))
+                : key == .updateStatus ? SettingsWords.text("Check for updates", "检查更新", language)
+                : reveals ? showInFinder : row.title.value(language)
+            surfaceAction?.isEnabled = !saving && (key == .diagnostics || (hasHost && (reveals || row.availability == .available)))
                 && (key != .clearAppCache || context.capabilities.appCacheClearAvailable)
                 && (key != .updateStatus || (context.capabilities.updateServiceAvailable && context.updateState != .checking))
-                && (![.exportDiagnostics, .exportDiagnosticsAbout].contains(key) || context.capabilities.diagnosticsExportAvailable)
+                && (![.exportDiagnostics, .exportDiagnosticsAbout].contains(key) || reveals || context.capabilities.diagnosticsExportAvailable)
+            if key == .exportDiagnosticsAbout && context.diagnosticsExportFile != nil {
+                if revealAction == nil {
+                    let button = SettingsActionControl(key: key); revealAction = button
+                    button.setAccessibilityIdentifier("settings.diagnostics.showInFinder")
+                    button.onInvoke = { onSurfaceAction($0, .request(.showExportedDiagnostics)) }
+                    controls.addArrangedSubview(button)
+                }
+                revealAction?.title = showInFinder
+                revealAction?.isEnabled = !saving && hasHost
+            }
             if key == .updateStatus {
                 let words: (String, String)
                 switch context.updateState {
@@ -278,7 +295,7 @@ import AppKit
             if key == .countdown { popup.isEnabled = popup.isEnabled && holdAvailable && p.opening == .hold }
             if key == .opening { popup.itemArray.first { $0.representedObject as? String == "hold" }?.isEnabled = holdAvailable }
             popup.setAccessibilityLabel([row.title.value(language), label].filter { !$0.isEmpty }.joined(separator: " · "))
-            popup.setAccessibilityHelp(unstableReason ?? (enabled ? row.subtitle.value(language) : SettingsWords.text("Not editable in this build.", "此版本暂不提供编辑。", language)))
+            popup.setAccessibilityHelp(unstableReason ?? (enabled || row.availability == .unavailableWhileFloating ? row.subtitle.value(language) : SettingsWords.text("Not editable in this build.", "此版本暂不提供编辑。", language)))
             popup.toolTip = unstableReason
         }
         if case .readers(let readers) = row.value, !readers.isEmpty {

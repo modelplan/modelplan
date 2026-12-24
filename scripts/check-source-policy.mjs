@@ -1,5 +1,6 @@
 import { guiGuardProblems, isWorkflowFile, parseWorkflowYaml, stepTimeoutProblems, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems, workflowProblems } from "./workflow-policy.mjs";
 import assert from "node:assert/strict";
+import { bareModalCalls, modalScanned } from "./dialog-policy.mjs";
 import { verifyPortholePack } from "./check-porthole-pack.mjs";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -223,6 +224,13 @@ assert.ok(
     .includes("kit('kit/tokens.css')"),
   "community build must not silently load official visual kit",
 );
+// #2997: a dialog opens through AppDialog, as a sheet on its window or on the clicked display.
+{
+  const sources = [];
+  for (const p of tracked.filter(modalScanned)) sources.push([p, (await read(p)).toString()]);
+  const problems = bareModalCalls(sources);
+  assert.deepEqual(problems, [], "bare modal dialog, use AppDialog (scripts/dialog-policy.mjs): " + problems.join("; "));
+}
 console.log(
   "source, license, public-reader integrity and community-build policy verified",
 );

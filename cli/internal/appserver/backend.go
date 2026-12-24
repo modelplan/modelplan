@@ -58,6 +58,8 @@ type CredentialNeed struct {
 
 	// The engine records the refresh trigger on the operation before opening it.
 	manualRefresh bool
+	// member: the user asked for this one subscription, so the do-not-read list does not apply.
+	member bool
 }
 
 // Backend is U3's seam to the shared U2 consent/read-state implementation. Get
@@ -213,6 +215,16 @@ func WindowDeadlinesEnabled(ctx context.Context) bool {
 const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
 
 const CapabilityWidgetRefillV1 = "widgetRefillV1"
+
+// CapabilityWindowExpiryV1 opts in to rows.Window.ExpiresAt, the end of a one-time grant that never resets.
+const CapabilityWindowExpiryV1 = "windowExpiryV1"
+
+type windowExpiryContextKey struct{}
+
+func WindowExpiryEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(windowExpiryContextKey{}).(bool)
+	return enabled
+}
 
 type quotaDisplayContextKey struct{}
 

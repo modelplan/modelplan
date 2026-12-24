@@ -235,6 +235,9 @@ jobs:
       - name: "source-policy: plugin version tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/plugin-versions.test.mjs
+      - name: "source-policy: CLI pin command tests"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/pin-cli.test.mjs
       - name: "source-policy: mac-scope tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/mac-scope.test.mjs
@@ -378,7 +381,8 @@ jobs:
           JS
       - name: "CLI candidate pin: compare candidate or changed native pin to its release tag"
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        run: python3 "$RUNNER_TEMP/pr-head/desktop/native/tools/distribution/check_cli_pin_consistency.py" --repo "$RUNNER_TEMP/pr-head" --event "$RUNNER_TEMP/pr-event.json"
+        # The merge commit's script, so an older head is judged by main's rule; the tree it judges is still the head's.
+        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --repo "$RUNNER_TEMP/pr-head" --merge "$GITHUB_SHA" --event "$RUNNER_TEMP/pr-event.json"
 
       - name: "PR-open gate lint: warn on missing design IDs or unlisted staging"
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}

@@ -172,3 +172,17 @@ test('the All lane of a failed subscription with only model-scoped windows agree
  // Selected, each model's window has its own lane and keeps the value read.
  assert.deepEqual(deck(data,'7d',true).map(classes),[['retained','retained-reset'],['retained','retained-reset']]);
 });
+
+test('D926: with several subscriptions a retained lane gains no 5-hour mark a current lane would not have',()=>{
+ const two=observed=>reading(observed,(value,row)=>{
+  const other=structuredClone(row);
+  other.id='other';
+  other.accounts[0].subscriptionRef='other';
+  value.projection.rows.push(other);
+ });
+ // Current lanes mark the weekly reset only; going stale must not add the ordinary 5-hour one.
+ assert.deepEqual(lanes(two(-1)).map(lane=>lane.kinds.filter(kind=>kind.endsWith('reset'))),[['reset'],['reset']]);
+ const kept=lanes(two(-25));
+ assert.deepEqual(kept.map(lane=>lane.kinds),[['retained','retained-reset'],['retained','retained-reset']]);
+ assert.deepEqual(kept.map(lane=>lane.pins),[[left(weeklyReset)],[left(weeklyReset)]]);
+});

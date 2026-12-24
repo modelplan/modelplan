@@ -42,6 +42,12 @@ extension ProcessEngineClient {
     /// Whether the request names one of those keys under its own scope. The app's vault asks the same question.
     public static func isOwnKey(_ request: WireCredentialRequest) -> Bool { ownKeyScopes[request.provider] == request.scope }
 
+    /// The other tools' saved logins the app may read from the Keychain, one fixed scope each (issue #2984). A grant's
+    /// Keychain allow and an engine request are both checked against this one list.
+    static let savedLoginScopes = ["claude": "claude.account_usage.saved_login", "zai": "zai.account_usage.saved_login"]
+    /// Whether the request names one of those logins by its own provider and scope together.
+    static func isSavedLogin(_ request: WireCredentialRequest) -> Bool { savedLoginScopes[request.provider] == request.scope }
+
     /// Whether the accepted consent lets the app answer the request. ModelPlan's own item needs the consent of its
     /// own scope alone: that scope carries no Keychain choice. Any other tool's login needs its Keychain choice too.
     static func permits(_ request: WireCredentialRequest, by fact: WireConsentScope) -> Bool {
@@ -50,24 +56,26 @@ extension ProcessEngineClient {
 
     func registerIntent(_ grant: WireConsentGrantParams, action: EngineUserAction) throws {
         let scopes = (grant.keychain ?? [:]).filter { $0.value.rawValue == "allow" }.map(\.key)
-        guard scopes.isEmpty || (scopes.count == 1 && scopes[0] == "claude.account_usage.saved_login" && grant.allow.contains(scopes[0])) else { throw EngineClientError.invalidConfiguration }
-        guard let scope = scopes.first else { return }
+        guard scopes.allSatisfy({ Self.savedLoginScopes.values.contains($0) && grant.allow.contains($0) }) else { throw EngineClientError.invalidConfiguration }
+        guard !scopes.isEmpty else { return }
         let now = runtime.now()
         usedActions = usedActions.filter { $0.value > now }
         interactiveRequestIDs = interactiveRequestIDs.filter { $0.value > now }
         guard usedActions[action.id] == nil, usedActions.count < 256,
               grant.requestId.utf8.count <= 128, interactiveRequestIDs[grant.requestId] == nil, interactiveRequestIDs.count < 256,
               grant.expectGeneration == floor?.generation,
-              intents[scope] == nil, grant.expectStoreEpoch == floor?.storeEpoch else { throw EngineClientError.localBusy }
+              scopes.allSatisfy({ intents[$0] == nil }), grant.expectStoreEpoch == floor?.storeEpoch else { throw EngineClientError.localBusy }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let payload = try encoder.encode(grant)
         usedActions[action.id] = now + 600
         interactiveRequestIDs[grant.requestId] = now + 600
-        intents[scope] = CredentialIntent(action: action, grant: grant, payload: payload, session: sessionID, expires: now + 30)
         let session = sessionID
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(30))
-            await self?.expireIntent(scope, action: action.id, session: session)
+        for scope in scopes {
+            intents[scope] = CredentialIntent(action: action, grant: grant, payload: payload, session: session, expires: now + 30)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(30))
+                await self?.expireIntent(scope, action: action.id, session: session)
+            }
         }
     }
     func expireIntent(_ scope: String, action: UUID, session: String) {
@@ -129,8 +137,7 @@ extension ProcessEngineClient {
         }
         seenCredentialOperations.insert(request.operationId)
         // An own key is never read interactively: no grant of it carries a Keychain choice.
-        guard request.provider == "claude" && request.scope == "claude.account_usage.saved_login"
-                || Self.isOwnKey(request) && !request.interactive else {
+        guard Self.isSavedLogin(request) || Self.isOwnKey(request) && !request.interactive else {
             sendCredentialOutcome(request.operationId, outcome: "error"); return
         }
         guard credentialRequests[request.provider] == nil else {
