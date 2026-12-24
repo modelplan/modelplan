@@ -215,9 +215,9 @@ export function fitQuotaConclusion(c: TE) {
   if (more) more.style.display = 'none';
   if (detail) {
     detail.textContent = detail.title;
-    if (heading.scrollWidth > heading.clientWidth || name && name.scrollWidth > name.clientWidth) {
-      detail.textContent = detail.dataset.compact!;
-    }
+    const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
+    if (cut()) detail.textContent = detail.dataset.compact!;
+    if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
   }
   const excess = heading.scrollWidth - heading.clientWidth;
   // One point more than measured: both widths are whole numbers, the text is not.

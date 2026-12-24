@@ -3268,3 +3268,42 @@ for (const [locale, read] of [['en', /^read /], ['zh-CN', / 读到$/]]) {
     });
   }
 }
+
+// #2501 design review, item 2: with the longest name, a later day and another page, the billed line still states the time
+// and that use is paid now, and cuts nothing.
+for (const [locale, paid, pageNote] of [['en', /PAYG/, '(page 2)'], ['zh-CN', /按量/, '（第 2 页）']]) {
+  for (const [dated, paged] of [[false, false], [true, false], [false, true], [true, true]]) {
+    test(`#2501: the ${locale} billed conclusion is whole for GitHub Copilot${dated ? ' on a later day' : ''}${paged ? ' on page 2' : ''}`, async ({ page }) => {
+      const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+      const data = quotaHomeDesignFixture();
+      for (const row of data.projection.rows) for (const window of row.accounts[0].windows) window.resetsAt = '2026-11-09T13:00:00Z';
+      const full = data.projection.rows[3];
+      let billed = full;
+      if (paged) {
+        for (const [index, id] of ['kimi', 'antigravity'].entries()) {
+          const subscriptionRef = '000000000000001' + index;
+          const row = structuredClone(data.projection.rows[0]);
+          Object.assign(row, { id, vendorKey: id, name: { en: id, zh: id } });
+          Object.assign(row.accounts[0], { subscriptionRef, accountLocator: null });
+          data.projection.rows.push(row);
+          data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef });
+          billed = row;
+        }
+        billed.accounts[0].windows = [{ ...billed.accounts[0].windows[0], full: true, remainingPercent: 0 }];
+        Object.assign(full.accounts[0].windows[0], { full: false, remainingPercent: 50 });
+      }
+      billed.name = { en: 'GitHub Copilot', zh: 'GitHub Copilot' };
+      billed.accounts[0].windows[0].resetsAt = dated ? '2026-11-06T13:00:00Z' : '2026-11-04T13:00:00Z';
+      expect(await receive('display', { data })).toBe(true);
+      const heading = page.locator('.te-quota-conclusion'), member = heading.locator('.te-tape-event-name');
+      await expect(member).toHaveText('GitHub Copilot');
+      await expect(heading).toContainText(paid);
+      await expect(heading).toContainText('13:00');
+      if (paged) await expect(heading).toContainText(pageNote);
+      expect(await member.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+      expect(await heading.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+      const [line, keys] = await Promise.all([heading.boundingBox(), page.locator('.te-tape-event-controls').boundingBox()]);
+      expect(line.x + line.width).toBeLessThanOrEqual(keys.x);
+    });
+  }
+}
