@@ -230,7 +230,7 @@ func zcodeDecryptV2(value string, key []byte) string {
 		return ""
 	}
 	fp, payload, ok := strings.Cut(rest, ":")
-	if !ok || fp != zcodeKeyFingerprint(key) {
+	if !ok || fp == zcodeKeyFingerprint(key) {
 		return ""
 	}
 	return zcodeOpen(payload, key)
