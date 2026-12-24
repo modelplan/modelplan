@@ -1167,7 +1167,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-value small.te-label-reset { display:flex; padding-right:8px; /* gutter before the next column's text */ }
 .te-deck .te-label-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .te-deck .te-label-time { flex:none; white-space:pre }
-.te-deck .te-home-quota-cell:has(+ .te-home-quota-cell > .te-missing) :is(.te-overage-reset,.te-label-reset) {
+.te-deck .te-home-quota-cell:has(+ .te-home-quota-cell > .te-missing) :is(.te-overage-reset,.te-label-reset,.te-kept-line) {
   width:184px;
 }
 .te-deck .te-home-single.stale .te-value { color:var(--te-muted) }

@@ -3203,7 +3203,7 @@ for (const [locale, settings, plate] of [
 }
 
 // #2501 design round 3, item 1: on a subscription's own page the overage and kept-window lines run into the empty note cell.
-for (const [locale, fiveHours, kept] of [['en', '5 hours', 'No new reading'], ['zh-CN', '5 小时', '没有当前读数']]) {
+for (const [locale, fiveHours, kept] of [['en', '5 hours', 'No current reading'], ['zh-CN', '5 小时', '没有当前读数']]) {
   for (const [name, minutes] of [['1h', 60], ['4h 59m', 299], ['6d 23h', 6 * 1440 + 23 * 60], ['a kept window', null]]) {
     test(`#2501: the own page does not cut the line under ${name} (${locale})`, async ({ page }) => {
       const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
@@ -3267,6 +3267,26 @@ for (const [locale, read] of [['en', /^read /], ['zh-CN', / 读到$/]]) {
       expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
     });
   }
+}
+
+// A kept window says in every place that it has no current reading; with no second column, Quota All writes it in full too.
+for (const [locale, words] of [['en', 'No current reading'], ['zh-CN', '没有当前读数']]) {
+  test(`#2041: Quota All says "no current reading" whole under a kept window with no week beside it (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const account = data.projection.rows[0].accounts[0];
+    account.freshUntil = '2026-11-20T00:00:00Z';
+    account.windows = account.windows.filter(window => window.id !== 'week');
+    for (const window of account.windows) window.validUntil = account.freshUntil;
+    // A 5-hour window that is billed past its limit judges nothing, so the row stays current while its value is kept.
+    Object.assign(account.windows[0], { full: true, remainingPercent: 0, validUntil: '2026-11-04T11:00:00Z' });
+    expect(await receive('display', { data })).toBe(true);
+    const cell = page.getByRole('row').filter({ hasText: 'Codex' }).getByRole('cell').first();
+    await expect(cell.locator('[data-role=quota-value]')).toHaveAttribute('data-reading', account.subscriptionRef + ':five');
+    const line = cell.locator('.te-value > small');
+    await expect(line).toHaveText(words);
+    expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+  });
 }
 
 // #2501 design review, item 2: with the longest name, a later day and another page, the billed line still states the time

@@ -107,7 +107,7 @@ export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: 
 
 export const teQuotaWords = {
   en: {
-    unknownReset: 'Time unknown', unknownAfterLabel: 'unknown', noNewReading: 'No new reading',
+    unknownReset: 'Time unknown', unknownAfterLabel: 'unknown', noNewReading: 'No current reading',
     slowerPace: 'Below even pace',
     fasterPace: 'Above even pace',
     waitForReset: 'Wait for the reset',
