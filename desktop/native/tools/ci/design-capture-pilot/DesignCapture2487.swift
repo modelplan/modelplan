@@ -44,14 +44,14 @@ for (const [role, ids] of Object.entries(roles)) {
 return lamps;
 """
 
-/// Whether the page shows this state of the count-only fixtures. A figure on Quota or Glance can only come from the local
-/// counts, because those fixtures hold no other usage. It reads names and figures, not the wording or the layout under
+/// Whether the page shows this state of the count-only fixtures. A usage figure on Quota can only come from the local
+/// counts, because those fixtures hold no other usage. Glance shows quota alone (#2607), so there it is four quota readings. It reads names and figures, not the wording or the layout under
 /// review. `names` is `countTools` in te-edge-fixture.mjs. te-hardware.spec.mjs runs this too.
 private let edgeCountsShown = """
 const all = selector => [...document.querySelectorAll(selector)];
 const text = selector => document.querySelector(selector)?.textContent ?? '';
 switch (state) {
-  case 'glance': return all('[data-role=glance-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
+  case 'glance': return all('[data-role=glance-row-open]').filter(row => /[0-9]/.test(row.querySelector('[data-role=reading-number]')?.textContent ?? '')).length === 4;
   case 'quota-all': return all('[data-role=quota-home-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
   case 'quota-single': return text('.te-screen-title').includes(names.first)
     && /[0-9]/.test(text('[data-role=quota-home-single-usage] .te-home-usage-value b'));

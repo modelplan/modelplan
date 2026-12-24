@@ -128,10 +128,9 @@ test('a model seen only in local counts is a used model on the comparison page, 
   }
 });
 
-test('TE Quota and Glance show the same local count, labelled as observed and outside the shares', async () => {
+test('TE Quota shows the local count, labelled as observed and outside the shares', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-  const { subscriptionUsageTotals } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
   const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
   const now = Date.parse('2026-11-04T12:00:00Z');
   const data = engineProviders()['kimi-local-counts'].display;
@@ -144,7 +143,6 @@ test('TE Quota and Glance show the same local count, labelled as observed and ou
   const home = currentDay => renderHomeUsage({ appearance: { locale: 'en' }, range: 'today', rows, models: [],
     model: { data }, text: key => key }, currentDay, now);
 
-  assert.equal(subscriptionUsageTotals(data, rows, 'today', now, 'en', true).get(row.id).tokens, 9300);
   const cell = home(true).column(row);
   assert.match(cell, /9\.3 <sup>K tokens<\/sup>/);
   assert.match(cell, /title="9\.3 K input \+ output tokens · Observed locally"/);

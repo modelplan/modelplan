@@ -2,11 +2,11 @@
 import CoreGraphics
 import Foundation
 
-/// Spec 1.3 (速览 352 × 396, corner 12) and spec 4 / D696 (速览 grows from under the mark, or beside the widget, 90% to
+/// #2607 (速览 368 × 424, corner 12) and spec 4 / D696 (速览 grows from under the mark, or beside the widget, 90% to
 /// 100% with a fade in 180 ms; closes in 160 ms back to the same point; Reduce Motion = a 150 ms fade). Prototype
 /// d14-app.js placeCompact (where it opens) and growFrom23 (from where it grows, curves and durations).
 enum TEGlanceGeometry {
-    static let size = CGSize(width: 352, height: 396)
+    static let size = CGSize(width: 368, height: 424)
     static let cornerRadius: CGFloat = 12
     /// placeCompact: the prototype's menu bar is 24 tall and Glance's top edge sits at 30.
     static let menuBarGap: CGFloat = 6

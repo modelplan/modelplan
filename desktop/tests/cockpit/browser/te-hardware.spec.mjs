@@ -1212,7 +1212,7 @@ test('the design captures read the same lamps from the page as the native frame 
   await settled({ 'key-all-lamp': 'off', 'key-sub-1-lamp': 'orange', 'key-page-usage-lamp': 'orange' });
 });
 
-test('the count-only design captures wait for each page to show its local counts, on the Deck and on Glance (#2400)', async ({ page }) => {
+test('the count-only design captures wait for each page to show its local counts, and for the quota on Glance (#2400)', async ({ page }) => {
   const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
   const script = harness.match(/edgeCountsShown = """\n([\s\S]*?)\n"""/)[1];
   const states = ['glance', 'quota-all', 'quota-single', 'usage', 'where', 'models'];
@@ -1242,16 +1242,14 @@ test('the count-only design captures wait for each page to show its local counts
   expect(await receive('display', { data: teEdgeFixture('local-counts-unsubscribed') })).toBe(true);
   await shown(['models']);
 
-  // Glance draws the same data on its own page.
-  await page.setViewportSize({ width: 352, height: 396 });
+  // Glance draws the quota of the same data on its own page, and no usage (#2607).
+  await page.setViewportSize({ width: 368, height: 424 });
   await page.addInitScript(() => { window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } }; });
   await page.goto('/?skin=te&form=glance&pageId=' + pageId);
   const send = commands();
   const glance = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await glance('load', { appearance: { ...appearance, theme: 'day' }, shell })).toBe(true);
   expect(await glance('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  expect(await glance('display', { data: uncounted })).toBe(true);
-  await expect(page.locator('[data-role=glance-usage]')).toHaveCount(4);
   await shown([]);
   expect(await glance('display', { data })).toBe(true);
   await shown(['glance']);

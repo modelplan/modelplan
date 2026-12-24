@@ -87,7 +87,7 @@ export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly
   return { values, todaySpend };
 }
 
-/** Adds each subscription's one local count observation where the ledger measured nothing. Quota and Glance share it. */
+/** Adds each subscription's one local count observation where the ledger measured nothing. */
 export function addLocalCounts(values: Map<string, QuotaUsage>, data: WireCockpitData | undefined, rows: readonly QuotaRow[], range: CockpitRange) {
   const windows = localCountWindows(data, rows, undefined, range);
   for (const { source, window } of windows) {
