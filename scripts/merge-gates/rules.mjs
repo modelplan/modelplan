@@ -1376,7 +1376,7 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviewOnly = false }) {
   const head = pr.head.sha;
   const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
@@ -1498,6 +1498,9 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     const choices = tier === 1 ? [...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES] : eligible;
     missing.push(`VERDICT ${choices.join(" or ")} merge`);
   }
+  const reviewGap = codex?.state === "unreadable" || (codexCounts || rv.connectorFallback) && codex?.state === "incomplete" ? codex.why
+    : missing.length ? claudeHead && !claude && claudeWait || `tier ${tier}: needs ${missing.join(", ")}` : null;
+  if (reviewOnly) return res(reviewGap ? PENDING : SUCCESS, say(reviewGap ?? `tier ${tier}: review passes`), extra);   // #3036, scripts/pr-review/result.mjs
   // A PR opened with the workflow token starts no pull_request run, so data-sync.yml dispatches ci.yml and
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are
   // required before an admitted PR can pass.
@@ -1536,8 +1539,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // 140-character cut drops other notes before it.
   if (gui?.state === FAILURE) notes.unshift(gui.why);
   if (guiMapError) notes.unshift(guiMapError);
-  if (codex?.state === "unreadable" || (codexCounts || rv.connectorFallback) && codex?.state === "incomplete") return res(PENDING, say(codex.why), extra);
-  if (missing.length) return res(PENDING, say(claudeHead && !claude && claudeWait || `tier ${tier}: needs ${missing.join(", ")}`), extra);
+  if (reviewGap) return res(PENDING, say(reviewGap), extra);
   // D374: a native head (or one whose file list was cut off) needs mac-compile at this head. ciState already
   // judges a recorded status. A missing status must still block group admission when other checks are running.
   if (!dataSync && (needsCompile(paths) || files.length >= FILE_LIST_LIMIT) && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT))

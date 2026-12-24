@@ -267,7 +267,17 @@ export function prReviewProblems(text) {
   if (!/^permissions: \{\}$/m.test(text)) problems.push("pr-review.yml needs top-level permissions: {}");
   if (!/^\s+persist-credentials: false$/m.test(text)) problems.push("pr-review.yml checkout must not persist credentials");
   if (text.split("\n").filter((l) => l.trim() === PR_REVIEW_ROUTE).length !== 1) problems.push("pr-review.yml has exactly one review-runner job");
-  return problems;
+  return [...problems, ...reviewResultProblems(text)];
+}
+
+// #3036: only pr-review.yml's publish job holds the gates App key. Its lines that name a credential, environment or command are fixed.
+export function reviewResultProblems(text) {
+  const named = (t) => [t, decodedVariant(t)].map((v) => v.split("\n").map((l) => l.trim()).filter((l) => !l.startsWith("#") && /GATES_APP|create-github-app-token|merge-gates|\bsecrets\b|\b(run|ref)\b.*:/i.test(l)).join("\n"));
+  const lines = jobBlocks(text).find((j) => j.name === "publish")?.lines ?? [], cond = topConjuncts(jobIfText(lines)) ?? [];
+  const want = ["environment: merge-gates", "ref: main", "- id: gates_app", APP_TOKEN_USES, ...Object.entries(GATES_APP_SECRETS).map(([k, v]) => `${k}: ${v}`),
+    "- run: node scripts/pr-review/result.mjs", "GITHUB_TOKEN: ${{ steps.gates_app.outputs.token }}"].join("\n");
+  return named(lines.join("\n")).every((t) => t === want) && [...MAIN_GATE.split(" && "), "vars.REVIEW_RESULT_MODE == 'on'"].every((c) => cond.includes(c))
+    && !named(withoutJob(text, "publish")).some((t) => /GATES_APP|create-github-app-token|merge-gates/i.test(t)) ? [] : ["pr-review.yml uses the gates App only in its main-only publish job, for scripts/pr-review/result.mjs"];
 }
 
 // The Sol workflow reviewer (owner D352). Hosted runners only; it may start only from events that run main's
@@ -469,7 +479,7 @@ export function reviewerCredentialProblems(text, path = "") {
   // merge-gates.yml mints its own gates App token (pinned and constrained by gatesWorkflowProblems); only the reviewer App is barred.
   // train-ok.yml (D587 WP2) mints the same gates App token to write the publisher-only branch green, under trainOkAppProblems.
   // mac-compile.yml's report job mints the same gates App token (1507; pinned and constrained by macCompileAppProblems).
-  const credRe = path === MERGE_GATES_PATH || path === TRAIN_OK_WORKFLOW_PATH || path === MAC_COMPILE_PATH ? /REVIEWER_APP_/i : /REVIEWER_APP_|create-github-app-token/i;
+  const credRe = path === MERGE_GATES_PATH || path === TRAIN_OK_WORKFLOW_PATH || path === MAC_COMPILE_PATH || path === PR_REVIEW_PATH ? /REVIEWER_APP_/i : /REVIEWER_APP_|create-github-app-token/i;
   if (path === TRAIN_OK_WORKFLOW_PATH) for (const p of trainOkAppProblems(text)) problems.add(p);
   if (path === CODEX_LOOP_PATH) for (const p of codexLoopProblems(text)) problems.add(p);
   // pr-review-sol.yml and codex-loop.yml's worker-on job (checked above) are the only places the reviewer App is named.
