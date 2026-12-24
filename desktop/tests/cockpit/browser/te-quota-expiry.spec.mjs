@@ -10,19 +10,22 @@ const deadline = Date.parse(captured.quotaDisplay.find(entry => entry.availabili
 const now = new Date(deadline - 1);
 
 test.use({ viewport: { width: 580, height: 528 }, deviceScaleFactor: 2 });
-/** Design review #2479 B2: one conclusion line above the divider, never a second line across it. */
+/** Design review #2479 B2: one conclusion line above the divider, never a second line across it. Design review #2785: the
+ *  grey part after the heading is drawn whole or left out with its " · ", never cut; the hover title keeps it. */
 async function expectOneLine(page, detail) {
   await expect(page.locator('.te-tape-note')).toHaveCount(0);
   const boxes = () => page.locator('.te-quota-conclusion').evaluate((heading, text) => {
     const box = element => element.getBoundingClientRect();
-    const part = [...heading.querySelectorAll('span')].find(span => span.textContent === text);
-    // The container is what clips: a detail too long for the line ends in "…" there and stays whole in the title.
-    const head = box(heading), own = part && box(part.parentElement);
+    const more = heading.querySelector('.te-conclusion-more');
+    const head = box(heading);
+    const drawn = !!more && getComputedStyle(more).display !== 'none';
     return { aboveDivider: head.bottom <= box(document.querySelector('[data-role=quota-tape]')).top,
       oneLine: heading.clientHeight < 2 * parseFloat(getComputedStyle(heading).lineHeight),
-      detailInside: !!own && own.top >= head.top - 1 && own.bottom <= head.bottom + 1 && own.right <= head.right + 1 };
-  }, detail);
-  await expect.poll(boxes).toEqual({ aboveDivider: true, oneLine: true, detailInside: true });
+      detail: !drawn ? 'absent' : more.textContent.includes(text) && more.scrollWidth <= more.clientWidth &&
+        box(more).right <= head.right + 1 ? 'whole' : 'cut',
+      titled: heading.title.includes(text) };
+  }, detail.text);
+  await expect.poll(boxes).toEqual({ aboveDivider: true, oneLine: true, detail: detail.shown, titled: true });
 }
 
 for (const [theme, reduceMotion] of ['night', 'day'].flatMap(theme => [false, true].map(reduceMotion => [theme, reduceMotion]))) {
@@ -85,8 +88,10 @@ for (const [theme, reduceMotion] of ['night', 'day'].flatMap(theme => [false, tr
         expect(await receive('tick', { nowUnixMs: String(deadline), reason: 'deadline' })).toBe(true);
         await expect(headline).toHaveText(named);
         await expect(headline).toHaveAttribute('title', named);
-        await expect(nextRead).toBeVisible();
-        await expectOneLine(page, updates);
+        // The English detail does not fit beside the heading; the Chinese one does.
+        const detail = { text: updates, shown: zh ? 'whole' : 'absent' };
+        await expectOneLine(page, detail);
+        await expect(nextRead).toBeVisible({ visible: zh });
         await screenshot('one-expired');
 
         for (const account of [codexAccount, claudeAccount]) {
@@ -95,8 +100,8 @@ for (const [theme, reduceMotion] of ['night', 'day'].flatMap(theme => [false, tr
         claude.state = 'stale';
         expect(await receive('display', { data })).toBe(true);
         await expect(headline).toHaveText(line);
-        await expect(nextRead).toBeVisible();
-        await expectOneLine(page, updates);
+        await expectOneLine(page, detail);
+        await expect(nextRead).toBeVisible({ visible: zh });
         expect(await headline.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
         await screenshot('expired');
       });
@@ -137,14 +142,17 @@ test('D791 D887 TE Deck explains rebuilt quota expiry alone and beside a current
   expect(await receive('display', { data })).toBe(true);
   await expect(headline).toHaveText(/resets/);
 
+  const second = structuredClone(expired);
+  Object.assign(second, { id: 'codex', name: { en: 'Codex', zh: 'Codex' } });
+  second.accounts[0].subscriptionRef = null;
   for (const [name, rows, heading] of [['sole expired subscription', [expired], 'Readings are out of date'],
-    ['expired beside current', [expired, current], 'Kimi Code reading is out of date']]) {
+    ['expired beside current', [expired, current], 'Kimi Code reading is out of date'],
+    ['two expired beside current', [expired, second, current], 'Kimi Code, Codex readings are out of date']]) {
     await test.step(name, async () => {
       data.projection.rows = rows;
       expect(await receive('display', { data })).toBe(true);
       await expect.soft(headline).toHaveText(`${heading} · Updates after the next successful read.`, { timeout: 1500 });
-      await expect.soft(page.getByText('Updates after the next successful read.', { exact: true })).toBeVisible({ timeout: 1500 });
-      await expectOneLine(page, 'Updates after the next successful read.');
+      await expectOneLine(page, { text: 'Updates after the next successful read.', shown: 'absent' });
     });
   }
 });

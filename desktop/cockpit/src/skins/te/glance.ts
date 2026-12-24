@@ -120,6 +120,12 @@ const teGlanceUsed = (c: TE, prefix: string, until: number) =>
 function denseTagHTML(c: TE, row: QuotaRow, now: number) {
   if (row.consent) return '';
   const twin = twinPlan(c, row), plan = twin ? nameHTML(twin, 'small') : '';
+  // #2708: an expired row has the bare time or date behind its name too, and the words for a screen reader.
+  const expired = expiredStatus(c, row, now);
+  if (expired) {
+    const shown = Number.isFinite(row.observed) ? readAt(c, row.observed, now) : expired;
+    return `${plan}<small class="te-glance-read" title="${html([twin, expired].filter(Boolean).join(' · '))}" aria-hidden="true">${html(shown)}</small><span class="te-glance-spoken">${html(expired)}</span>`;
+  }
   const kept = row.stale ? [] : denseCells(row).cells.flatMap(({ window }) => window?.stale && window.remaining !== null ? [window] : []);
   const at = row.stale ? row.observed : Math.min(...kept.map(window => Date.parse(window.wire.observedAt ?? '') || row.observed));
   // Never read: the cells say "? Can't read". A wallet row has no such cell, so the words stay here.
@@ -289,7 +295,15 @@ export const expiredRows = (rows: readonly QuotaRow[]) =>
 
 /** #2708: the expiry notice's sentence with the old subscriptions named. */
 export const expiredHeading = (c: TE, old: readonly QuotaRow[]) => teGlanceConclusion[c.appearance.locale]
-  .expired(old.map(row => c.local(row.row.name)).join(c.text('listSeparator')), old.length);
+  .expired(old.map(row => memberName(c, row)).join(c.text('listSeparator')), old.length);
+
+/** #2708: what an expired row of an All list says where its plan stood, so that it reads as old whatever leads the line:
+ *  when it was last read, else that it is out of date. Empty for any other row. */
+export function expiredStatus(c: TE, row: QuotaRow, now: number): string {
+  if (!expiredRows([row]).length) return '';
+  const words = teGlanceWords[c.appearance.locale];
+  return Number.isFinite(row.observed) ? words.lastRead(readAt(c, row.observed, now)) : words.outOfDate;
+}
 
 /** #2708: what still goes ahead of the expiry notice on the Deck: a run-out or a return in the engine's seven days. */
 export const expiryLead = (ordered: readonly QuotaEvent[], now: number) => firstQuotaEvent(ordered.filter(event =>
