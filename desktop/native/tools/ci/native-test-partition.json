@@ -75,6 +75,7 @@
         "DockPointerObservationTests",
         "DockRasterDragTests",
         "DockStripJourneyTests",
+        "DockTEStripTests",
         "DockWakePolicyTests",
         "EngineDesignConformanceTests",
         "EngineDockInteractionBindingTests",
@@ -266,6 +267,14 @@
           "leg": "gui",
           "reason": "needs both canonical cockpit editions built and their generated pins compiled in (check-bundle-pins.py), which U11 native supplies",
           "ownMacSkipsToo": true
+        },
+        "DockWidgetStripJourneyTests/testKeyboardFocusOnTheStripMovesToTheTopKeyAndHoldsTheWidget": {
+          "leg": "gui",
+          "reason": "requires a window server that grants the nonactivating widget panel key status"
+        },
+        "DockWidgetStripJourneyTests/testEscapeGivesTheKeyboardBackFromTheStripAndFromTheTopKey": {
+          "leg": "gui",
+          "reason": "requires a window server that grants the nonactivating widget panel key status"
         },
         "G1SettingsJourneys/testG1_SET_9_04_NativeLoginItemOperation": {
           "leg": "gui",

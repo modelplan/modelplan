@@ -80,7 +80,7 @@
     },
     {
       "path": "desktop/native/Sources/ModelPlanShell/Pulse/PulseDockPanel.swift",
-      "sha256": "2da27db375f4f4b601eaebab8a66dc8f91c4e67989f04b53ddf1052c69422a60",
+      "sha256": "4fab0497610c91ce3b518e8c51387a355e80deced69481d0d1ff8bdacaf0eee3",
       "upstreamCommit": "7668384cbcf357bba7dee4af85b4052a59c6e35d",
       "upstreamPath": "Sources/Pulse/Panel/FloatingPanelController.swift",
       "upstreamBlob": "4fbb40df47ad604618df355cbc59ccdb00c4a719",
@@ -93,7 +93,9 @@
         "finish first show by ordering front and applying the requested frame again after the host places and installs content",
         "expose PanelScreen identifier to the ModelPlan display topology sample",
         "Recompute the ordered-in frame from the AppKit-granted rectangle",
-        "Drive drag with current display-space pointer; a transient nonactivating key target routes Escape during a background drag"
+        "Drive drag with current display-space pointer; a transient nonactivating key target routes Escape during a background drag",
+        "Hold keyboard focus for the auto-hide strip only from an explicit keyboard request until key status is lost; non-key otherwise",
+        "Escape that nothing on the panel used releases that keyboard focus by ordering the panel out and straight back"
       ]
     },
     {
