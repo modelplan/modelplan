@@ -10,6 +10,8 @@ import AppKit
     let peakIDs: Set<String>
     let failedIDs: Set<String>
     let retainedFailureReadAt: [String: Date]
+    /// Members whose failure the user has to act on: a kept reading of one says "old" and carries the "?" (D943).
+    var needsUserIDs: Set<String> = []
     let returnTimes: [String: TEWidgetReturnTime]
     let consentIDs: Set<String>
     let waitingIDs: Set<String>
@@ -149,12 +151,16 @@ import AppKit
         case .waiting: return TEWidgetCaption.text(.reading, period: nil, chinese: chinese)
         case .failed: return TEWidgetCaption.text(.unreadable, period: nil, chinese: chinese)
         case .stale: return TEWidgetCaption.text(.stale, period: nil, chinese: chinese)
-        case .retainedFailure: return nil
+        case .retainedFailure: return mustActOnKept(row) ? TEWidgetCaption.text(.stale, period: nil, chinese: chinese) : nil
         case .ready:
             if isUsedUp(row) { return TEWidgetCaption.text(.usedUp, period: nil, chinese: chinese) }
             if paidToday[row.subscriptionID] != nil { return TEWidgetCaption.text(.paidToday, period: nil, chinese: chinese) }
             return TEWidgetCaption.text(.ready, period: row.selectedWindowPeriod, chinese: chinese)
         }
+    }
+
+    private func mustActOnKept(_ row: DockInstrumentReading) -> Bool {
+        state(row) == .retainedFailure && needsUserIDs.contains(row.subscriptionID)
     }
 
     private func isUsedUp(_ row: DockInstrumentReading) -> Bool {
@@ -177,7 +183,7 @@ import AppKit
             words = TEWidgetCaption.text(.stale, period: nil, chinese: chinese)
         }
         if words == nil, side > 48 {
-            // A kept reading names when it was read; another window keeps its own label.
+            // A kept reading with nothing to do names when it was read; another window keeps its own label.
             if state == .retainedFailure {
                 words = retainedFailureReadAt[row.subscriptionID].map { TEWidgetTime.lastRead($0, now: now, chinese: chinese) }
             } else if state == .ready {
@@ -209,14 +215,15 @@ import AppKit
     }
 
     /// The collapsed strip's mark for this cell, from the state the cell draws, so the two never disagree.
-    /// `unreadable` is the "?" badge; the caller keeps it only where the user has to act.
+    /// `unreadable` is the "?" badge, on a tile without a reading or with a kept one; the caller keeps it only where
+    /// the user has to act.
     func stripMark(_ row: DockInstrumentReading) -> DockTEStrip.Kind? {
         switch state(row) {
-        case .failed: return .unreadable
+        case .failed, .retainedFailure: return .unreadable
         case .ready:
             if row.widgetHardLimit?.isExhausted == true || DockRestoreText.isUsedUp(row) { return .usedUp }
             return row.widgetRunOutAt != nil ? .runsOut : nil
-        case .consent, .waiting, .retainedFailure, .stale: return nil
+        case .consent, .waiting, .stale: return nil
         }
     }
 
@@ -375,8 +382,8 @@ import AppKit
                                             unitSize: max(unitSize, 11), ink: ink)
                 }
             }
-            if runsOut {
-                drawBadge("!", at: TEWidgetLayout.warningBadge(side: side, numberWidth: numberWidth)
+            if runsOut || mustActOnKept(row) {
+                drawBadge(runsOut ? "!" : "?", at: TEWidgetLayout.warningBadge(side: side, numberWidth: numberWidth)
                     .offsetBy(dx: tile.minX, dy: tile.minY + drop))
             }
         }

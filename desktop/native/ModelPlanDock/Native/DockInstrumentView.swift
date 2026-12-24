@@ -484,7 +484,7 @@ enum DockGripInk {
                               tapeTime: Date? = nil, hoveredID: String? = nil,
                               font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil,
                               notices: [String: DockNotice] = [:],
-                              retainedFailureReadAt: [String: Date] = [:],
+                              retainedFailureReadAt: [String: Date] = [:], needsUserIDs: Set<String> = [],
                               paidToday: [String: String] = [:], planWords: [String: String] = [:],
                               refills: [String: TEWidgetRefillFact] = [:], playsRefills: Bool = false,
                               returnTimes: [String: TEWidgetReturnTime] = [:],
@@ -501,6 +501,7 @@ enum DockGripInk {
         face.deckSubscriptionID = teDeckSubscriptionID
         face.pointedID = tePointedID
         face.paidToday = paidToday
+        face.needsUserIDs = needsUserIDs
         face.planWords = planWords
         face.empty = empty
         let running = teRefill // applyCommunity resets every motion

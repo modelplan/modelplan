@@ -1884,6 +1884,7 @@ struct DockHelpInteraction: Equatable {
                                    steadyLamp: oriented.te.runLamp == .steady,
                                    tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
                                    retainedFailureReadAt: retainedFailureReadAt,
+                                   needsUserIDs: Set(next.presentationRows.values.filter(\.needsUser).map { $0.input.id }),
                                    paidToday: Dictionary(uniqueKeysWithValues: samples.compactMap { row in
                                        next.presentationRows[row.subscriptionID]?.paidToday.map { (row.subscriptionID, $0) }
                                    }),

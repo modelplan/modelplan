@@ -242,6 +242,24 @@ import ModelPlanSettings
         }
     }
 
+    /// D943: a kept reading whose failure the user has to act on says "old" at every size, and the strip marks it.
+    func testAKeptReadingTheUserMustActOnSaysOldAtEverySizeAndIsMarkedOnTheStrip() throws {
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        for chinese in [true, false] {
+            for side in sides {
+                try view.applyTEWidget([reading("kept")], layout: TEWidgetLayout(side: side, count: 1), dark: true,
+                                       locale: chinese ? "zh" : "en", marks: [:], topMark: nil, peakIDs: [],
+                                       failedIDs: ["kept"], consentIDs: [], now: now, deckOpen: false,
+                                       retainedFailureReadAt: ["kept": now.addingTimeInterval(-3900)],
+                                       needsUserIDs: ["kept"])
+                XCTAssertEqual(view.teTileWordsForChecks("kept"), [chinese ? "旧" : "old"], "\(side)")
+            }
+        }
+        XCTAssertEqual(view.teStripMarks(mustAct: ["kept"]).map(\.kind), [.unreadable])
+        XCTAssertEqual(view.teStripMarks(mustAct: []), [], "a failure with nothing to do has no mark")
+    }
+
     /// The widget with no subscription: only "no subscriptions" offers to add one.
     func testAnEmptyWidgetOffersToAddOnlyWithoutSubscriptions() throws {
         let cases: [(SettingsText, TEWidgetEmpty)] = [
