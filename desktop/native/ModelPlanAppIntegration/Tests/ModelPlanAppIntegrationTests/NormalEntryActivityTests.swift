@@ -608,6 +608,13 @@ private actor ActivityJourneyEngine: EngineClient {
 
     func testClaudeAndZCodeActivityUseVerifiedMembersAndSystemReduceMotion() async throws {
         _ = NSApplication.shared
+        // Hosted images have Reduce Motion on, and the host reads the workspace directly: fix the value here.
+        let method = try XCTUnwrap(class_getInstanceMethod(type(of: NSWorkspace.shared),
+            #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion)))
+        let motionAllowed: @convention(block) (NSWorkspace) -> Bool = { _ in false }
+        let original = method_setImplementation(method, imp_implementationWithBlock(motionAllowed))
+        defer { method_setImplementation(method, original) }
+        XCTAssertFalse(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         for tool in ["claude","zai"] {
             let root=FileManager.default.temporaryDirectory.appendingPathComponent("activity-"+tool+"-"+UUID().uuidString)
             defer { try? FileManager.default.removeItem(at:root) }
