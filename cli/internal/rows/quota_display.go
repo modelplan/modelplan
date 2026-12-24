@@ -8,8 +8,6 @@ import (
 	"reflect"
 	"slices"
 	"time"
-
-	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Q2: the one display object of a quota row (D26 §7.4, D791, D794). Go decides it once; the cell, the card, the row, the
@@ -197,8 +195,9 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 
 func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDisplay {
 	consent, failed := waitsForConsent(row), readFailed(row, a)
-	// A timed-out ZCode refresh still has a reading when the engine kept it for this API-key subscription.
-	retainedTimeout := row.ID == toolid.Zai && a.Route == RouteAPIKeyAPI && a.SubscriptionRef != nil &&
+	// A timed-out refresh still has a reading when the engine kept it for this subscription. Any vendor and route can
+	// reach that. The row must be only stale: one that needs the Keychain or an action has a different failure.
+	retainedTimeout := row.State == StateStale && a.SubscriptionRef != nil &&
 		a.ValueState == ValueStateRetained && a.LastFailure != nil && a.LastFailure.Code == CodeTimeout
 	failed = failed && !retainedTimeout
 	old := func(observed *time.Time) bool { return observed != nil && !at.Before(observed.Add(StaleHintAfter)) }

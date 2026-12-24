@@ -8,8 +8,8 @@ const before=(at,value)=>!(ms(value)<=at); // an absent clock never passes
 
 function decide(row,account,forecasts,at){
  const consent=row.state==='needs_consent'||['denied','unset'].includes(row.consent)||row.reason?.code==='consent_changed';
- // A ZCode API-key reading kept through a timeout is old, not failed.
- const timedOut=row.id==='zai'&&account.route==='api_key_api'&&!!account.subscriptionRef&&account.valueState==='retained'&&account.lastFailure?.code==='timeout';
+ // A subscription's reading kept through a timeout is old, not failed, while the row is only stale.
+ const timedOut=row.state==='stale'&&!!account.subscriptionRef&&account.valueState==='retained'&&account.lastFailure?.code==='timeout';
  const failed=!timedOut&&(['failed','needs_keychain','needs_action'].includes(row.state)||!!account.lastFailure&&account.lastFailure.code!=='ok');
  const old=observed=>ms(observed)+STALE<=at,current=account.valueState==='current';
  const admitted=account.valueState==='retained'||!failed&&(row.state==='fresh'||row.state==='stale');
