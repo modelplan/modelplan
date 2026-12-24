@@ -473,13 +473,17 @@ class DogfoodSeed(unittest.TestCase):
 
     def test_retarget_uses_the_te_page_and_tour_labels(self):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
+        heading = {"within": "window:ModelPlan", "match": "role:AXHeading"}
         self.assertEqual(chosen["j-page-breakdown"]["checks"],
                          [{"on": "label:去向"}, {"opened": "label^:去向 · "},
                           {"nonblank": {"target": "label^:去向 · ",
                                         "orText": {"within": "window:ModelPlan", "match": "value:没有项目记录"}}},
-                          {"opened": {"within": "window:ModelPlan", "match": "title^:项目"}}])
-        self.assertEqual(chosen["j-page-subscription"]["checks"][-1],
-                         {"opened": {"within": "window:ModelPlan", "match": "title^:7天 · 每天"}})
+                          {"anyOf": [{"opened": {"within": heading, "match": "value~:个会话"}},
+                                     {"opened": {"within": "window:ModelPlan", "match": "value:没有项目记录"}}]}])
+        self.assertEqual(chosen["j-page-subscription"]["checks"][-2:],
+                         [{"opened": {"within": heading, "match": "title^:7天"}},
+                          {"anyOf": [{"opened": {"within": heading, "match": "value~: token"}},
+                                     {"opened": {"within": "window:ModelPlan", "match": "value:没有用量记录"}}]}])
         self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"],
                          {"within": w.DECK_WINDOW, "match": ["ax:key-alert", "label:提醒", "label^:提醒 · "]})
         self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "settings-window"})
@@ -1194,9 +1198,11 @@ class RecordedPageTrees(unittest.TestCase):
         strings = ROOT.parents[2] / "cockpit/src/strings/te"
         zh = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))["walk"]["targets"]["zh-Hans"]
         source = {name: (strings / (name + ".ts")).read_text(encoding="utf-8") for name in ("usage", "where", "common")}
-        wanted = {  # witness target: (file, English entry, zh entry, the zh text the target starts or equals)
-            "title^:7 days · daily": ("usage", '"7d": "7 days · daily"', '"7d": "7天 · 每天"', "7天 · 每天"),
-            "title^:Projects": ("where", 'projects: "Projects"', 'projects: "项目"', "项目"),
+        wanted = {  # witness target: (file, English entry, zh entry, the zh text the target starts, contains or equals)
+            "title^:7 days": ("common", "'7d': '7 days'", "'7d': '7天'", "7天"),
+            "value~: tokens": ("usage", 'tokens: "tokens"', 'tokens: "token"', " token"),
+            "value:No recorded usage": ("usage", 'empty: "No recorded usage"', 'empty: "没有用量记录"', "没有用量记录"),
+            "value~: session": ("where", 'count: "{n} sessions"', 'count: "{n} 个会话"', "个会话"),
             "value:No projects recorded": ("where", 'noProjects: "No projects recorded"', 'noProjects: "没有项目记录"', "没有项目记录"),
             "value~:Compare only, nothing changes": ("common", 'compare: "Compare only, nothing changes', 'compare: "只是比较，不改任何设置', "只是比较，不改任何设置"),
         }
@@ -1207,7 +1213,7 @@ class RecordedPageTrees(unittest.TestCase):
         # The zh legs ask for Chinese words: no English witness text is left in the retargeted page steps.
         for step_id in PAGE_STEPS.values():
             retargeted = json.dumps(d.retarget(self.STEPS[step_id]["checks"], zh), ensure_ascii=False)
-            for english in ("daily", "Projects", "Compare only", "No projects recorded"):
+            for english in ("7 days", "tokens", "No recorded usage", "session", "Compare only", "No projects recorded"):
                 self.assertNotIn(english, retargeted, step_id)
 
 
