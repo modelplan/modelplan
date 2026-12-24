@@ -159,7 +159,11 @@ compositing, font and Retina judgments still need V1 (#2460).
 
 ## Adding a scenario
 
-Add an entry to the registry in its own PR: `filter` (`Class/testName`), `harnessFiles` (`.swift` files under the
+The workflow reads the registry, the harness and the verifier from `main`, so a change cannot capture with a scenario
+that only its own branch has: the run ends in `Unknown design-capture scenario`. Land the harness first. Add the
+scenario in a PR of its own, merge it, and declare the id in the change's PR after that.
+
+Add an entry to the registry in that PR: `filter` (`Class/testName`), `harnessFiles` (`.swift` files under the
 integration tests or `desktop/native/tools/ci/`, copied from `main` into the subject's test target), `swiftFlags`
 (`-DNAME`), `npmBuild`, `outputs` (files that must be non-empty) and `verifier` (`null` or a `.py` under
 `desktop/native/tools/ci/`). `node --test scripts/tests/design-captures-plan.test.mjs` checks the shape.
