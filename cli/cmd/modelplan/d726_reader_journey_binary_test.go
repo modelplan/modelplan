@@ -29,6 +29,7 @@ type journeyCase struct {
 	Scope   string
 	journeyQuota
 	Steps []journeyStep
+	journeyRoute
 }
 
 // journeyQuota is what a reading must show. A case with one quota window names its number; a case with
@@ -81,6 +82,51 @@ type journeyStep struct {
 	journeyQuota
 	LastFailure string
 	NewSignIn   bool
+	// Fallback: this step's answer must hand the read to the route the case otherwise bypasses (#3099).
+	Fallback bool
+}
+
+// showsNoNumber: no reading of this route is still valid, so the row names the cause and no number is
+// left (#3099: the runtime a refused saved sign-in hands over to is another permission, and it does
+// not inherit that sign-in's reading, #1725).
+func (s journeyStep) showsNoNumber() bool { return s.State == "failed-no-valid-reading-must-act" }
+
+// journeyRow is the reader's row, nil when there is none.
+func journeyRow(all []rows.Row, reader string) *rows.Row {
+	for i := range all {
+		if all[i].ID == reader {
+			return &all[i]
+		}
+	}
+	return nil
+}
+
+// journeyRoute is how a route differs (#3099). Local: the reading comes from local files, so there is
+// no provider request and no sign-in to tell apart. RefusedFirst: the permission was refused before, so
+// only the grant can start the first read. Omitted: the steps the route does not have, each with why.
+type journeyRoute struct {
+	Local        bool
+	RefusedFirst bool
+	Omitted      map[string]string
+}
+
+func (r journeyRoute) explains() bool {
+	for step, reason := range r.Omitted {
+		if !slices.Contains([]string{"keychain", "failure", "recovery", "change-of-sign-in"}, step) || strings.TrimSpace(reason) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// journeyLines counts what a fixture recorded in one of its logs; none written yet is none.
+func journeyLines(t *testing.T, home, name string) int {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(home, name))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return bytes.Count(data, []byte("\n"))
 }
 
 // journeyCredentials: what the app would hand over for a route that needs the Keychain.
@@ -149,13 +195,16 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 	seen, states := make(map[string]bool), journeyTableStates(t)
 	for _, fixture := range cases {
 		for _, step := range fixture.Steps {
-			if step.Answer == "" || !step.valid() || !step.sameWindows(fixture.journeyQuota) || !states[step.State] ||
-				(step.LastFailure == "") != (step.State == "current-one") {
+			numbered := step.valid() && step.sameWindows(fixture.journeyQuota)
+			if step.showsNoNumber() {
+				numbered = step.RemainingPercent == nil && step.Remaining == nil
+			}
+			if step.Answer == "" || !numbered || !states[step.State] || (step.LastFailure == "") != (step.State == "current-one") {
 				t.Fatalf("%s: invalid journey step: %+v", fixture.Fixture, step)
 			}
 		}
 		if fixture.Fixture == "" || fixture.Reader == "" || fixture.Scope == "" ||
-			!fixture.valid() || seen[fixture.Fixture] {
+			!fixture.valid() || !fixture.explains() || seen[fixture.Fixture] {
 			t.Fatalf("invalid or duplicate journey fixture: %+v", fixture)
 		}
 		seen[fixture.Fixture] = true
@@ -228,7 +277,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			if tc.Fixture == "claude-statusline" {
 				grant.Deny = []string{consent.ScopeClaudeAccountUsageSavedLogin}
 			}
-			if tc.Fixture == "claude-file" {
+			if tc.Fixture == "claude-file" || tc.RefusedFirst {
 				denied := false
 				for _, scope := range facts.Data.Scopes {
 					if scope.Scope == tc.Scope && scope.State == "denied" {
@@ -236,7 +285,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 					}
 				}
 				if !denied {
-					t.Fatal("file journey must begin with saved-login access refused")
+					t.Fatalf("%s must begin with %s refused", tc.Fixture, tc.Scope)
 				}
 			}
 			credential, needsKeychain := journeyCredentials[tc.Fixture]
@@ -302,11 +351,14 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				t.Fatalf("%s: no published quota and reset. Request: %s. Rows: %+v", tc.Fixture, refresh, lastRows)
 			}
 			// The native journey uses this same log to detect requests after revocation.
-			if tc.Fixture != "claude-statusline" {
+			if tc.Fixture != "claude-statusline" && !tc.Local {
 				data, err := os.ReadFile(filepath.Join(home, "journey-requests.log"))
 				if err != nil || bytes.Count(data, []byte("request\n")) == 0 {
 					t.Fatalf("%s: fixture request counter did not record the granted read: %v", tc.Fixture, err)
 				}
+			}
+			if journeyLines(t, home, "journey-fallback.log") != 0 {
+				t.Fatalf("%s: the first reading asked the route it has to bypass", tc.Fixture)
 			}
 			if needsKeychain && len(credentials.answered) == 0 {
 				t.Fatal("Keychain journey produced quota without a credential request")
@@ -380,14 +432,9 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, step j
 	if err := os.WriteFile(filepath.Join(home, "journey-next"), []byte(step.Answer), 0600); err != nil {
 		t.Fatal(err)
 	}
-	requests := func() int {
-		data, err := os.ReadFile(filepath.Join(home, "journey-requests.log"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return bytes.Count(data, []byte("request\n"))
-	}
-	before := requests()
+	requests := func() int { return journeyLines(t, home, "journey-requests.log") }
+	fallbacks := func() int { return journeyLines(t, home, "journey-fallback.log") }
+	before, fallbacksBefore := requests(), fallbacks()
 	p := startQueryBinaryCaps(t, binary, []string{"rows", "consent", "publication", "diagnostics", "refresh", "credentials"})
 	refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
 	credentials := journeyCredentialReplies{value: journeyCredentials[tc.Fixture]}
@@ -401,6 +448,16 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, step j
 		}
 		credentials.answer(t, p)
 		account := journeyReading(t, result.Data.Projection.Rows, tc.Reader)
+		if step.showsNoNumber() {
+			row := journeyRow(result.Data.Projection.Rows, tc.Reader)
+			if account == nil && row != nil && row.State == rows.StateNeedsAction && string(row.Reason.Code) == step.LastFailure &&
+				requests() > before && (fallbacks() > fallbacksBefore) == step.Fallback {
+				p.stop(t)
+				return &previous // the next step still continues from the last reading
+			}
+			problem = "the row must name the cause and keep no number"
+			continue
+		}
 		if account == nil {
 			problem = "no quota shown"
 			continue
@@ -423,10 +480,14 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, step j
 			problem = "a kept reading must say that it is old and when it was read"
 		case !kept && account.ValueState != rows.ValueStateCurrent:
 			problem = "the new reading is not current"
-		case sameSignIn == step.NewSignIn:
+		case !tc.Local && sameSignIn == step.NewSignIn:
 			problem = "wrong sign-in"
-		case requests() == before:
+		case tc.Local && account.SubscriptionRef != nil:
+			problem = "a local reading must name no account"
+		case !tc.Local && requests() == before:
 			problem = "the reader sent no request"
+		case (fallbacks() > fallbacksBefore) != step.Fallback:
+			problem = "the bypassed route was asked, or a hand-off to it did not happen"
 		case len(credentials.answered) == 0 && credentials.value != "":
 			problem = "no credential request"
 		default:

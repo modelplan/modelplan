@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
@@ -24,6 +25,11 @@ import (
 // (`codex-app-server`) and the session logs (`codex-session-logs`). The sign-in file, the runtime
 // program, the logs and every answer are invented. Route choice, consent, pacing, storage, parsing
 // and projection are the production reader's.
+//
+// The two live routes begin with the runtime permission refused, so that the first read is the one the
+// native grant starts. Codex is read by default; on a fresh profile the engine's own read at start
+// is under way when the grant arrives, its reading is dropped and the next one waits five minutes.
+// That is not covered here.
 //
 // The scripted runtime stands in for every journey, so that no installed Codex is ever found. On the
 // saved sign-in route it also tells the tests when it was asked for the quota: that line goes to
@@ -87,16 +93,43 @@ func init() {
 	}
 	switch route {
 	case "codex-oauth":
+		seedCodexJourneyRefusal()
 		writeCodexJourneySignIn(home, reply.account)
 		// Numbers of its own: a read that used the runtime instead would show them.
 		writeCodexJourneyRuntime(reply.account, reply.runtimeError, 95, 96, "journey-fallback.log")
 		nativeClient = &http.Client{Transport: journeyCodexTransport{reply}, Timeout: nativeTimeout}
 	case "codex-app-server":
+		seedCodexJourneyRefusal()
 		writeCodexJourneyRuntime(reply.account, reply.runtimeError, reply.session, reply.weekly, "journey-requests.log")
 	case "codex-session-logs":
 		// No live runtime reading: the runtime is there and nobody is signed in to it.
 		writeCodexJourneyRuntime("", "codex account authentication required to read rate limits", 0, 0, "")
 		writeCodexJourneyLog(home, answer, reply)
+	}
+}
+
+// seedCodexJourneyRefusal records an earlier "no" for the runtime, once.
+func seedCodexJourneyRefusal() {
+	file := consent.Path()
+	rel, err := filepath.Rel(testenv.JourneyHome(), file)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		panic("journey consent file is outside the fixture home")
+	}
+	state, err := consent.EnsureStore(file)
+	if err != nil {
+		panic("open journey consent store")
+	}
+	scope := consent.ScopeCodexRuntimeUsage
+	if _, decided := state.Scopes[scope]; decided {
+		return
+	}
+	receipt, err := consent.ApplyGrant(file, consent.Grant{
+		RequestID: "d726-codex-prior-refusal", ExpectStoreEpoch: state.StoreEpoch,
+		ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion,
+		Deny: []string{scope},
+	}, consent.GrantHooks{Cleanup: func(string, bool) error { return nil }}) // The fresh profile has no readings.
+	if err != nil || !receipt.Committed || len(receipt.CleanupPending) > 0 {
+		panic("seed journey consent refusal")
 	}
 }
 
