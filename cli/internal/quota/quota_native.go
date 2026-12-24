@@ -885,6 +885,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			next = now.Add(nativeRetryAfter)
 			if emptyLimits {
 				next = now.Add(zaiEmptyRetry) // b10-owner-146
+			} else if at, ok := zaiConfiguredRetryAt(p, x.Provider, hasManual, e.ErrorCode, now); ok {
+				next = at
 			}
 			if x.Provider == "antigravity" && e.ErrorCode == "runtime_missing" {
 				next = now.Add(antigravityRecheck) // not running is not a failure
@@ -1503,6 +1505,21 @@ func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key, s
 		return old.SubscriptionRef != "" && !IdentityOff() && lookupSubscription(p.Cache, nativeKeyBasis(x, scope), key) == old.SubscriptionRef
 	}
 	return true
+}
+
+// zaiConfiguredRetryAt: after a transient failure, the wait of a configured route (ZCode's provider file or
+// sign-in, a Claude Code key) is the one its own state recorded for this very attempt (10, 20, 40, then 60
+// minutes; docs/readers/zai.md), not a second flat 30 minutes on top (#2592). It is never shorter than the
+// normal cadence; a refusal or a rate limit keeps the longer wait.
+func zaiConfiguredRetryAt(p Paths, provider string, pasted bool, code string, now time.Time) (time.Time, bool) {
+	if provider != "zai" || pasted || !legacyConfigRoute(p, provider) || !zaiTransientFailure(code) || code == "http_429" {
+		return time.Time{}, false
+	}
+	s := loadZaiConfigState(p.Cache)
+	if !s.AttemptAt.Equal(now) || s.NextAt.Before(now.Add(NativeEvery)) {
+		return time.Time{}, false
+	}
+	return s.NextAt, true
 }
 
 // glmEntryOfPastedKey: e is reference-only, or was read with the pasted GLM key saved now.
