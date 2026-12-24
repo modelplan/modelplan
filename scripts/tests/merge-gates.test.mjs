@@ -2196,6 +2196,37 @@ test("#2802: a rebuilt list of 300 files classifies CI files from their patches,
   }, { firstPaths: [".github/actions/x/action.yml", "scripts/mac-compile/tool.mjs", ...Array.from({ length: 300 }, (_, i) => `docs/${i}.md`)] });
 });
 
+test("#2966: a head that merged main is judged by its own files, not by the older base.sha", async () => {
+  const gate = "scripts/mac-compile/tool.mjs";
+  for (const [restored, state] of [[false, R.SUCCESS], [true, R.PENDING]]) await gateReplay(async ({ replay, git, dir, base, pulls, refs, setRefs, intercept, posts }) => {
+    pulls.splice(1);
+    const commit = (path, text, ...parents) => {
+      mkdirSync(join(dir, dirname(path)), { recursive: true });
+      writeFileSync(join(dir, path), text);
+      git("add", path);
+      return git("commit-tree", git("write-tree"), "-m", path, ...parents.flatMap((p) => ["-p", p]));
+    };
+    git("read-tree", base);
+    const old = pulls[0].base.sha = commit(gate, "old", base);
+    const main = commit(gate, "new", old);
+    git("update-ref", "refs/heads/main", main);
+    let head = commit("docs/a.md", "own", old, main);
+    if (restored) head = commit(gate, "old", head);
+    pulls[0].head.sha = head;
+    const group = git("commit-tree", `${head}^{tree}`, "-m", "group 7", "-p", main, "-p", head);
+    setRefs([{ ...refs[0], object: { sha: group } }]);
+    intercept((path, query) => {
+      if (path === "/issues/7/comments") return [];
+      if (path.startsWith("/compare/")) return { files: git("diff", "--name-only", path.slice(9)).split("\n").filter(Boolean).map((name) => file(name)) };
+      if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: R.QUEUE_WORKFLOWS.map((name, i) => qrun(name, "success", 100 + i, "completed", { head_sha: group, head_branch: refs[0].ref.slice(11) })) };
+    });
+    const r = await replay(undefined, "workflow_dispatch", { wake: "1" });
+    assert.equal(posts.get(head), state, r.out);
+    const queued = await replay(undefined, "workflow_dispatch", { group_sha: group });
+    assert.equal(posts.get(group) === R.SUCCESS, !restored, queued.out);
+  });
+});
+
 test("2311: an unreadable PR head cannot cache a green result that bypasses D493", async () => {
   await gateReplay(async ({ replay, headRun, statuses, posts, pulls, first, setRefs, intercept, evaluationFile, dir }) => {
     setRefs([]);
@@ -2253,6 +2284,7 @@ test("2323: an unreadable carry proof withdraws green and recovery counts the ca
       intercept((path) => {
         if (path === "/issues/7/comments") return comments;
         if (path === "/actions/runs") return { workflow_runs: [anchor] };
+        if (path === `/compare/${main}...${head}`) return { files: [file("scripts/tool.mjs")] };
         if (path === "/pulls/7/comments") return [];
         if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: {
           totalCount: 0, nodes: [], pageInfo: { hasNextPage: false },

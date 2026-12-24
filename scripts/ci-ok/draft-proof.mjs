@@ -76,8 +76,7 @@ export function findDraftProof({ api, repo, pr, base, routeBase, head, tree, rev
     if (refs?.length !== 1) return null;
     const merge = refs[0].sha;
     const commit = api(`git/commits/${merge}`);
-    // The synthetic merge parent can differ from the PR payload base used by
-    // the CLI route tests. Both must match their counterparts in the ready run.
+    // The merge parent, the base of the CLI route tests, can differ from the PR payload base. Both must match.
     if (commit.sha !== merge || commit.tree?.sha !== tree || commit.parents?.length !== 2
       || commit.parents[0].sha !== base || commit.parents[1].sha !== head) return null;
 
