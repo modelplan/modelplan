@@ -520,7 +520,7 @@ import ModelPlanWire
         var sameRow = false
     }
 
-    private struct Scene {
+    @MainActor private struct Scene {
         let app: EngineDockMenuApplication
         var view: DockInstrumentView { app.composition.dock.dockView }
     }
