@@ -112,6 +112,24 @@ import XCTest
         }
     }
 
+    /// Every cause the shared fixture gives the user a step for is marked: a refused saved key was once left out.
+    func testEverySharedCauseWithAUserStepCounts() throws {
+        struct Fixture: Decodable {
+            struct Case: Decodable {
+                struct Settings: Decodable { let action: [String: String] }
+                let tool: String, rowCode: String, settings: Settings
+            }
+            let cases: [Case]
+        }
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../tests/shared/reader-causes.json").standardizedFileURL
+        let cases = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url)).cases
+        XCTAssertTrue(cases.contains { $0.rowCode == "saved_key_refused" }, "the fixture no longer holds the case")
+        for item in cases where item.settings.action["en"]?.isEmpty == false {
+            XCTAssertTrue(DockCellMustAct.needsUser(codes: [item.rowCode], tool: item.tool), "\(item.tool) \(item.rowCode)")
+        }
+    }
+
     /// The marks come from the state each cell draws: a "?" only where the user must act, nothing while reading.
     func testCellsGiveTheirOwnMarks() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)

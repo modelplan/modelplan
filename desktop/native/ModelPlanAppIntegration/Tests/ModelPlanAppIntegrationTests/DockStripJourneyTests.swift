@@ -310,6 +310,13 @@ private actor DockStripEngine: EngineClient {
         XCTAssertEqual(fixture.host.dockView.presentedReadingsForChecks.count, 4, "the cell is still there")
         XCTAssertEqual(view.teStrip?.marks, [])
         XCTAssertFalse(view.accessibilityLabel()?.contains("unreadable") == true)
+
+        // A refused saved key: only the user can replace it.
+        fixture.setPlaceholder(state: "needs_action", code: "saved_key_refused")
+        try await fixture.publish()
+        _ = try fixture.host.prepareSliver(size: size)
+        XCTAssertEqual(view.teStrip?.marks.map(\.kind), [.unreadable])
+        XCTAssertTrue(view.accessibilityLabel()?.contains("unreadable") == true, view.accessibilityLabel() ?? "no label")
     }
 
     /// The collapsed strip with a low member and a public reset announcement: since #2859 neither colours it. A 9 %

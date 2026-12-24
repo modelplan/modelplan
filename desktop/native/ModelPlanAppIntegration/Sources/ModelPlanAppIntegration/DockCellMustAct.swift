@@ -5,12 +5,14 @@ import ModelPlanSettings
 /// The causes are those the engine counts as needing the user (cli/internal/appserver/read_schedule.go, actionCauses)
 /// that have a step to take. A cause that clears by itself (timeout, network, a busy provider), a tool that is not open
 /// and one with nothing to do (a relay address, a key with no plan) are not listed: an unknown cause gets no mark.
+/// Every cause that desktop/tests/shared/reader-causes.json gives a step for counts (DockTEStripTests).
 enum DockCellMustAct {
     private static let causes: Set<String> = [
         "consent_required", "consent_denied", "consent_outdated",
         "keychain_unset", "keychain_denied", "keychain_not_found", "keychain_unavailable",
         "login_expired", "http_401", "http_403", "unsupported_login", "unknown_store_format",
         "key_missing", "not_found", "runtime_missing", "update_required", "option_rejected",
+        "saved_key_refused", "not_signed_in", "unsupported_client",
     ]
 
     static func needsUser(codes: [String], tool: String) -> Bool {
