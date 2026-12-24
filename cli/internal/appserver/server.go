@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
 // Handler is the extension seam for refresh/plugin and cockpit/history units.
@@ -431,6 +432,7 @@ func (s *Server) dispatch(r wire.Request) {
 		})
 		return
 	}
+	quota.Diag("request %s", r.Method)
 	switch r.Method {
 	case "unread/acknowledge":
 		s.dispatchUnreadAcknowledgement(r)

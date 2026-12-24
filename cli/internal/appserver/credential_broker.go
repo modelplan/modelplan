@@ -72,6 +72,7 @@ func (b *CredentialBroker) Paths(a consent.Admission) quota.Paths {
 			return nil, "app_required"
 		}
 		result, err := b.Request(ctx, CredentialNeed{Provider: "zai", Scope: consent.ScopeZaiAccountUsageSavedLogin})
+		quota.Diag("background zcode credential outcome=%s err=%v", result.Outcome, err)
 		defer func() { result.AccessToken = nil }()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -166,7 +167,9 @@ func credentialCurrent(a consent.Admission) bool {
 
 // acceptZCode: the foreground read right after the user's Keychain Allow for ZCode (D380). The
 // operation's value is used for this one read only; the shared budget still applies.
-func (b *CredentialBroker) acceptZCode(ctx context.Context, stamp Stamp, need CredentialNeed, result wire.CredentialResult) error {
+func (b *CredentialBroker) acceptZCode(ctx context.Context, stamp Stamp, need CredentialNeed, result wire.CredentialResult) (err error) {
+	quota.Diag("acceptZCode start outcome=%s offline=%v readOnly=%v interactive=%v", result.Outcome, b.Offline, b.ReadOnly, need.Interactive)
+	defer func() { quota.Diag("acceptZCode end err=%v", err) }()
 	if !validCredential(result) || need.Scope != consent.ScopeZaiAccountUsageSavedLogin || !need.Interactive || b.PathsFor == nil || b.UserRead == nil {
 		return ProtocolError{wire.CodeCredentialRejected}
 	}

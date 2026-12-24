@@ -241,6 +241,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 }
                 let files = FileManager.default.enumerator(atPath: root.path)?.compactMap { $0 as? String } ?? []
                 print("DIAG files", files.sorted())
+                print("DIAG log", (try? String(contentsOf: root.appendingPathComponent("diag.log"), encoding: .utf8)) ?? "none")
                 for name in files where name.hasSuffix(".json") && name.contains("observed") {
                     print("DIAG", name, (try? String(contentsOf: root.appendingPathComponent(name), encoding: .utf8)) ?? "")
                 }

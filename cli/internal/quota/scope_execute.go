@@ -34,7 +34,9 @@ func SelectedZaiAccountScope(p Paths) string {
 
 // ExecuteScopeRefresh narrows existing production collectors, never duplicates
 // their request implementation or bypasses their locked admission/budget gates.
-func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Time) error {
+func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Time) (err error) {
+	Diag("scope refresh start %s", scope)
+	defer func() { Diag("scope refresh end %s err=%v", scope, err) }()
 	definition, known := consent.Definition(scope)
 	if !known {
 		return errors.New("scope unavailable")

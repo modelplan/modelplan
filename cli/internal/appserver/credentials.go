@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
 // credentialQuiet keeps automatic reads off a provider just after an explicit read.
@@ -232,6 +233,7 @@ func (s *Server) openCredentialLocked(need CredentialNeed, explicit bool, reply 
 		busy = s.credentialOpenLocked(need.Provider)
 	}
 	if busy {
+		quota.Diag("credential request busy provider=%s explicit=%v", need.Provider, explicit)
 		return "", ProtocolError{wire.CodeBusy}
 	}
 	// The app shows one macOS prompt at a time. A second one waits here, so the time of its
@@ -257,6 +259,7 @@ func (s *Server) openCredentialLocked(need CredentialNeed, explicit bool, reply 
 		op.reject()
 	})
 	s.credentials[id] = op
+	quota.Diag("credential request sent provider=%s interactive=%v explicit=%v op=%s", need.Provider, need.Interactive, explicit, id)
 	if !s.out.controlMessage(notification(session, "credentials/request", stamp, nil, wire.CredentialRequest{OperationID: id, Provider: need.Provider, Scope: need.Scope, Interactive: need.Interactive})) {
 		op.timer.Stop()
 		delete(s.credentials, id)
@@ -266,6 +269,7 @@ func (s *Server) openCredentialLocked(need CredentialNeed, explicit bool, reply 
 }
 
 func (s *Server) deferCredentialLocked(grant deferredCredentialGrant) {
+	quota.Diag("credential request deferred provider=%s", grant.need.Provider)
 	if s.deferredCredentialGrants == nil {
 		s.deferredCredentialGrants = make(map[string]deferredCredentialGrant)
 	}
@@ -392,6 +396,7 @@ func (s *Server) acceptCredential(ctx context.Context, p wire.CredentialResult) 
 	}
 	recovery := s.clientCapabilities[CapabilityCredentialRecoveryV1]
 	valid := ok && op.session == s.session && op.stamp == s.view.Stamp && time.Now().Before(op.expires)
+	quota.Diag("credential answer op=%s outcome=%s token=%v known=%v valid=%v waitingReader=%v", p.OperationID, p.Outcome, p.AccessToken != nil, ok, valid, ok && op.reply != nil)
 	s.mu.Unlock()
 	if !valid {
 		return ProtocolError{wire.CodeCredentialRejected}

@@ -393,6 +393,17 @@ func zcodeSelect(settings zcodeSettings, providers map[string]zcodeProvider) (zc
 // readZCodeLogin resolves what one read may send and where, from ZCode's own files, read-only.
 // The code on failure is a reader error code; nothing of the files appears in it.
 func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, now time.Time) (zcodeLogin, string) {
+	choice, hasKey := "nil", false
+	if keychain != nil {
+		choice, hasKey = keychain.Consent, keychain.Key != nil
+	}
+	Diag("zcode read start keychain=%s keyFunc=%v", choice, hasKey)
+	login, code := readZCodeLoginDiag(ctx, dir, keychain, now)
+	Diag("zcode read end code=%q credential=%v", code, login.credential != "")
+	return login, code
+}
+
+func readZCodeLoginDiag(ctx context.Context, dir string, keychain *ZCodeKeychain, now time.Time) (zcodeLogin, string) {
 	// D380 (macrev2-1162-1): nothing in ZCode's folder is opened before the scope's own Keychain
 	// choice is Allow, for any store: a markerless store may be Keychain-bound too.
 	if keychain == nil || keychain.Consent == "" || keychain.Consent == "unset" {
@@ -462,6 +473,7 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 		}
 		encoded, status := keychain.Key(ctx)
 		key := zcodeKeychainKey(encoded)
+		Diag("zcode key status=%q got=%v", status, key != nil)
 		clear(encoded)
 		if status != "" && status != "ok" {
 			clear(key)
@@ -478,6 +490,7 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 				matched = true
 			}
 		}
+		Diag("zcode store entries=%d openableByKey=%v", len(store), matched)
 		if !matched && len(store) > 0 {
 			return zcodeLogin{}, "keychain_unavailable" // the item's key opens none of this store
 		}
