@@ -44,11 +44,12 @@ export function deckClickFixture(state, clock = edgeClock) {
     for (const window of account.windows) Object.assign(window, { current: false, observedAt: at(-120), validUntil: at(-60) });
   }
   if (state === 'format') {
-    // The tool answered in a form this version does not know. It has its own state so that `failed` keeps Alerts short.
+    // The tool answered in a form this version does not know and needs an update. It has its own state so that `failed`
+    // keeps Alerts short. (D943: a changed vendor format offers only the retry, which `failed` already shows.)
     const row = data.projection.rows[0];
     row.state = 'failed';
-    row.reason = { ...row.reason, code: 'schema_changed' };
-    Object.assign(row.accounts[0], { valueState: 'retained', lastFailure: { code: 'schema_changed', at: at(-1) } });
+    row.reason = { ...row.reason, code: 'update_required' };
+    Object.assign(row.accounts[0], { valueState: 'retained', lastFailure: { code: 'update_required', at: at(-1) } });
   }
   let detected = [];
   if (state === 'failed') {
@@ -61,8 +62,13 @@ export function deckClickFixture(state, clock = edgeClock) {
     }
     // Enough quota everywhere else, so that the failures are all that Alerts list and every action is in view.
     for (const row of data.projection.rows) for (const window of row.accounts[0].windows) Object.assign(window, { remainingPercent: 90, full: false });
-    // The first one has no earlier reading either, so Alerts offer to read it again.
-    Object.assign(data.projection.rows[0].accounts[0], { valueState: 'none', windows: [] });
+    // The first one's earlier reading is over too and it needs the user, so it keeps its place with "?" (D943: the engine's
+    // placeholder) and Alerts offer to read it again.
+    const [first] = data.projection.rows;
+    first.state = 'needs_action';
+    first.reason = { ...first.reason, code: 'login_expired' };
+    Object.assign(first.accounts[0], { route: 'unknown', valueState: 'none', windows: [], freshUntil: null,
+      lastFailure: { code: 'login_expired', at: at(-1) } });
     const { id, name } = data.projection.rows[2];
     detected = [{ id, name: name.en, detected: true, quotaSources: [], historyConsentPending: true }];
   }
