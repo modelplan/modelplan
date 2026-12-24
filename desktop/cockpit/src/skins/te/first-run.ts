@@ -42,9 +42,12 @@ export function firstRunPanel(post: (message: string) => void) {
   /** What the tool's sign-in is read from, as the host names it. */
   function source(words: Words, tool: Tool) {
     const location = tool.localLocation || tool.location;
-    const keychain = keychainSignIn(tool.tool ?? tool.id) && tool.routes.includes('local') &&
+    const named = keychainSignIn(tool.tool ?? tool.id) && tool.routes.includes('local') &&
       (!location || Object.values(teFirstRunWords).some(table => location.toLowerCase().includes(table.keychain.toLowerCase())));
-    return { keychain, text: keychain ? words.keychainSource : location || fill(words.localSettings, { name: tool.name }) };
+    // The host may name the credential file beside the Keychain; then neither is the only source and its words stay.
+    const either = named && !!location?.includes('.credentials.json');
+    const keychain = named && !either;
+    return { keychain, either, text: keychain ? words.keychainSource : location || fill(words.localSettings, { name: tool.name }) };
   }
 
   function state(words: Words, locale: Locale, tool: Tool) {
@@ -86,12 +89,12 @@ export function firstRunPanel(post: (message: string) => void) {
 
   function consent(words: Words, locale: Locale, tool: Tool) {
     const subscription = teSubscriptionWords[locale];
-    const { keychain } = source(words, tool);
+    const { keychain, either } = source(words, tool);
     const location = tool.localLocation || tool.location;
     const line = (term: string, text: string) => `<p><i>${term}</i>${html(text)}</p>`;
     return `<div class="te-first-consent" data-first-consent="${html(tool.id)}"><h2>${html(fill(words.consentTitle, { name: tool.name }))}</h2>
       <div class="te-first-detail">
-      ${line(words.detailReads, keychain ? words.quotaToken : subscription.quotaEndpoint)}
+      ${line(words.detailReads, keychain ? words.quotaToken : either ? words.quotaTokenEither : subscription.quotaEndpoint)}
       ${line(keychain ? words.keychain : words.detailWhere, keychain ? words.keychainNote : location || subscription.signIn)}
       ${line(words.detailKeeps, words.detailStorage)}
       ${line(words.detailNever, fill(words.detailLimits, { name: tool.name }))}</div>

@@ -16,10 +16,11 @@ const tools = [
   })),
 ];
 
-async function firstRun(page, locale = 'zh-CN', consent = 'claude') {
+async function firstRun(page, locale = 'zh-CN', consent = 'claude', claudeLocation = '') {
   await page.setViewportSize({ width: 512, height: 352 });
   await page.goto('/?skin=te&panel=first-run&pageId=' + pageId);
-  const list = tools.map(tool => tool.id === 'codex' ? { ...tool, status: 'waiting', attached: false, actions: ['allow'] } : tool);
+  const list = tools.map(tool => tool.id === 'codex' ? { ...tool, status: 'waiting', attached: false, actions: ['allow'] } :
+    tool.id === 'claude' && claudeLocation ? { ...tool, location: claudeLocation } : tool);
   const state = { version: 1, locale, theme: 'night', reduceMotion: true, appearance: 'system', motion: 'system',
     contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true,
     appVersion: '1.2.3', systemWindowControls: true, subscriptionTools: list };
@@ -248,3 +249,25 @@ test('P2-44 "Subscriptions › Connect…" opens the general screen, not the fir
     expect(await sent()).toEqual([{ action: 'openSettingsRow', key: 'codex' }]);
   }
 });
+
+// The host's own words for a Claude sign-in that may sit in either place (TEManagedSubscriptions.localSource).
+for (const [locale, location, reads] of [
+  ['en', 'Claude login in the macOS Keychain or .credentials.json in the Claude profile',
+    'ReadsQuota token (Keychain item Claude Code-credentials, or .credentials.json)'],
+  ['zh-CN', 'macOS 钥匙串中的 Claude 登录，或 Claude 配置目录中的 .credentials.json',
+    '要读额度读取凭据（钥匙串条目 Claude Code-credentials，或 .credentials.json）'],
+]) {
+  test(`P2-44 the Claude consent keeps both places the host names for the sign-in (${locale})`, async ({ page }) => {
+    await firstRun(page, locale, '', location);
+    const source = page.locator('[data-first-row=claude] small').last();
+    await expect(source).toHaveText(location);
+    expect(await source.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
+    await page.locator('[data-first-row=claude] button.te-first-open').click();
+    const detail = page.locator('.te-first-detail p');
+    await expect(detail.nth(0)).toHaveText(reads);
+    await expect(detail.nth(1)).toContainText(location);
+    // No promise of a Keychain prompt: the sign-in may be the file.
+    await expect(page.locator('.te-first-consent')).not.toContainText(/Always Allow|始终允许/);
+    await expect(page.getByRole('button', { name: /Claude Code/ })).toBeInViewport({ ratio: 1 });
+  });
+}
