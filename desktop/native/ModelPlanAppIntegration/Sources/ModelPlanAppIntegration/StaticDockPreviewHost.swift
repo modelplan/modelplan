@@ -15,6 +15,7 @@ import ModelPlanOfficialDock
 import ModelPlanDockResources
 import ModelPlanCommunityHost
 import ModelPlanEngineClient
+import ModelPlanWire
 
 /// Geometry returned by an injected appearance, already scaled in view-local points.
 struct DockHoverStation {
@@ -1254,13 +1255,8 @@ struct DockHelpInteraction: Equatable {
         return NSImage(cgImage: glyph, size: NSSize(width: CGFloat(glyph.width) * k, height: CGFloat(glyph.height) * k))
     }
     static func teVendorMark(_ vendor: String, zaiMarkEnabled: Bool) -> NSImage? {
-        let resource: String
-        switch vendor {
-        case "glm", "zai", "zhipu": resource = zaiMarkEnabled ? "logo-zai-white" : "logo-zhipu"
-        case "opencode": resource = "logo-opencode-outline"
-        default: resource = "logo-\(vendor)"
-        }
-        return cardMark(resource, zaiMarkEnabled: zaiMarkEnabled)
+        // The provider table (#2987); a maker mark no provider row declares (x, xiaomi) is named by its own key.
+        cardMark(ProviderMarks.resource(vendor, zaiMarkEnabled: zaiMarkEnabled) ?? "logo-\(vendor)", zaiMarkEnabled: zaiMarkEnabled)
     }
     /// The visible mark's longest side: the card title's line height.
     static var cardMarkSize: CGFloat { DockCardStyle.titleMarkSize(nameFontSize: QuotaWidgetCardMaterial.nameFontSize) }
@@ -2074,7 +2070,7 @@ struct DockHelpInteraction: Equatable {
         // The gate samples current geometry and can synchronously switch the displayed edge.
         return !createsNativePanels || view.superview === container
     }
-    var tePrimaryModel: ((String, Date) -> String?)?
+    var tePrimaryModel: ((String, Date) -> (value: String, partial: Bool)?)?
     func activateTETile(_ id: String) -> Bool {
         let anchor = interactionView.interactionAnchor(id)
         guard usesTEWidget, cockpitEntryEnabled, permitted, !retired, !retiring,
@@ -2998,7 +2994,8 @@ struct DockHelpInteraction: Equatable {
             footer.append(band)
         }
         if !loading, !failed, let model = tePrimaryModel?(shown.id, now) {
-            footer.append(.init(id: "te.primaryModel", kind: .statistic, label: english ? "Main model" : "主力型号", value: model))
+            let label = model.partial ? (english ? "Main model (partial)" : "主力型号（部分数据）") : (english ? "Main model" : "主力型号")
+            footer.append(.init(id: "te.primaryModel", kind: .statistic, label: label, value: model.value))
         }
         let readAgain = WidgetCardText.readAgain.value(preferences.language)
         let action = failed && row.actionLabel.isEmpty ? readAgain : row.actionLabel

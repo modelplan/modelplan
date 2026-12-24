@@ -1,0 +1,111 @@
+{
+ "about": "Two Claude subscriptions the user wrote down in local.json, each with its own weekly reading.",
+ "files": {
+  "config/consent.json": {
+   "schemaVersion": 2,
+   "storeEpoch": "5eed0000000000000000000000000001",
+   "generation": 1,
+   "privacy": "automatic",
+   "scopes": {},
+   "tools": {}
+  },
+  "cache/observed/subscriptions.json": {
+   "schemaVersion": 1,
+   "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+   "refs": {}
+  },
+  "config/local.json": {
+   "schemaVersion": 1,
+   "plans": [
+    {
+     "planId": "claude-max-20x",
+     "name": "Work Max"
+    },
+    {
+     "planId": "claude-pro",
+     "name": "Home Pro"
+    }
+   ],
+   "windows": [
+    {
+     "planId": "claude-max-20x",
+     "kind": "weekly",
+     "remainingPercent": 80,
+     "resetAt": "{{time:72h}}",
+     "observedAt": "{{time:-3m}}"
+    },
+    {
+     "planId": "claude-pro",
+     "kind": "weekly",
+     "remainingPercent": 35,
+     "resetAt": "{{time:48h}}",
+     "observedAt": "{{time:-3m}}"
+    }
+   ]
+  }
+ },
+ "expect": [
+  {
+   "surface": "glance",
+   "row": "declared:claude-max-20x",
+   "table": "widget:widget-twins",
+   "want": {
+    "shown": "yes",
+    "name": "Work Max",
+    "value": "80",
+    "mark": "none"
+   }
+  },
+  {
+   "surface": "glance",
+   "row": "declared:claude-pro",
+   "table": "widget:widget-twins",
+   "want": {
+    "shown": "yes",
+    "name": "Home Pro",
+    "value": "35",
+    "mark": "none"
+   }
+  },
+  {
+   "surface": "widget",
+   "row": "declared:claude-max-20x",
+   "table": "widget:widget-twins",
+   "want": {
+    "shown": "yes",
+    "name": "Work Max",
+    "value": "80"
+   }
+  },
+  {
+   "surface": "widget",
+   "row": "declared:claude-pro",
+   "table": "widget:widget-twins",
+   "want": {
+    "shown": "yes",
+    "name": "Home Pro",
+    "value": "35"
+   }
+  },
+  {
+   "surface": "deck",
+   "row": "declared:claude-max-20x",
+   "table": "quota:rows-2-4",
+   "want": {
+    "shown": "yes",
+    "state": "normal",
+    "valueState": "current"
+   }
+  },
+  {
+   "surface": "deck",
+   "row": "declared:claude-pro",
+   "table": "quota:rows-2-4",
+   "want": {
+    "shown": "yes",
+    "state": "normal",
+    "valueState": "current"
+   }
+  }
+ ]
+}

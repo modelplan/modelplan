@@ -211,7 +211,7 @@
     {
       "id": "time-slider",
       "fixture": "normal",
-      "title": "drag the time slider to half a detent and release",
+      "title": "drag the time tape between its events and release",
       "frameCrop": "time-slider",
       "range": "7d",
       "steps": [
@@ -226,7 +226,7 @@
         },
         {
           "op": "tapeTo",
-          "at": 0.36607142857142855
+          "at": 0.36547619047619045
         },
         {
           "op": "trace",

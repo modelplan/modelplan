@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 1dca265d89ea9065383ace58fe7273bc2288f96b31344928d9fe6efe5c3d8208
+// Schema SHA-256: 4079e8dab9e4c9db9b5eb82b8bd7463c78c3d6625b6ef8cb0539170f194d2106
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -260,6 +260,20 @@ export type WireCockpitLadderBaseline = {
   readonly "effort": string;
 };
 
+export type WireCockpitMainModel = {
+  readonly "basis": string;
+  readonly "coverage": string;
+  readonly "effort": string | null;
+  readonly "model": string;
+  readonly "name": string;
+  readonly "recommended": boolean;
+  readonly "sessionCount": number;
+  readonly "tokenSessionCount": number;
+  readonly "totalTokens": number;
+  readonly "validUntil": string;
+  readonly "windowSessionCount": number;
+};
+
 export type WireCockpitModelCost = {
   readonly "approximate"?: boolean;
   readonly "estimatedUsd": number | null;
@@ -451,6 +465,7 @@ export type WireCockpitSubscription = {
 
 export type WireCockpitSubscriptionDetails = {
   readonly "credits": WireCockpitCredits | null;
+  readonly "mainModel"?: WireCockpitMainModel;
   readonly "reportedModels"?: ReadonlyArray<string>;
   readonly "resetCards"?: WireResetCards;
   readonly "resetCounts": ReadonlyArray<WireCockpitResetCount>;
@@ -605,6 +620,20 @@ export type WireCredits = {
   readonly "unit": string;
 };
 
+export type WireDesktopNotice = {
+  readonly "daysBegun"?: number;
+  readonly "expiresAt"?: string;
+  readonly "form": "deck" | "glance" | "diagnostics";
+  readonly "id": string;
+  readonly "kind": "forecast" | "expiring" | "stale";
+  readonly "runsOutAt"?: string;
+  readonly "subscriptionRef": string;
+  readonly "text": WireText;
+  readonly "textKey": "quotaTooFast" | "quotaNearlyOut" | "quotaFiveHourRunOut" | "extraResetExpiring" | "dataStale";
+  readonly "usedPercent"?: number;
+  readonly "windowId"?: string;
+};
+
 export type WireExpiryState = {
   readonly "nextStep": WireNextStep | null;
   readonly "reason": WireReason;
@@ -613,7 +642,7 @@ export type WireExpiryState = {
 
 export type WireFailure = {
   readonly "at": string;
-  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_temporarily_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
+  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_temporarily_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "saved_key_refused" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
 };
 
 export type WireHint = {
@@ -697,7 +726,7 @@ export type WireQuotaWindowDisplay = {
 };
 
 export type WireReason = {
-  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_temporarily_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
+  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_temporarily_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "saved_key_refused" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
   readonly "text": WireText;
 };
 
@@ -756,6 +785,7 @@ export type WireRow = {
 };
 
 export type WireRowsProjection = {
+  readonly "desktopNotices"?: ReadonlyArray<WireDesktopNotice>;
   readonly "forecasts"?: ReadonlyArray<WireCockpitForecast>;
   readonly "publicationState"?: "absent" | "stale" | "rejected" | "current";
   readonly "resetEvents"?: ReadonlyArray<WireResetEvent>;
@@ -2221,6 +2251,70 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitMainModel": {
+    "additionalProperties": false,
+    "properties": {
+      "basis": {
+        "type": "string"
+      },
+      "coverage": {
+        "type": "string"
+      },
+      "effort": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "model": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "recommended": {
+        "type": "boolean"
+      },
+      "sessionCount": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "tokenSessionCount": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "totalTokens": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "validUntil": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "windowSessionCount": {
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "model",
+      "name",
+      "effort",
+      "recommended",
+      "sessionCount",
+      "totalTokens",
+      "windowSessionCount",
+      "tokenSessionCount",
+      "basis",
+      "coverage",
+      "validUntil"
+    ],
+    "type": "object"
+  },
   "CockpitModelCost": {
     "additionalProperties": false,
     "properties": {
@@ -3168,6 +3262,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
           }
         ]
       },
+      "mainModel": {
+        "$ref": "#/$defs/CockpitMainModel"
+      },
       "reportedModels": {
         "items": {
           "type": "string"
@@ -4006,6 +4103,80 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "DesktopNotice": {
+    "additionalProperties": false,
+    "properties": {
+      "daysBegun": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "expiresAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "form": {
+        "enum": [
+          "deck",
+          "glance",
+          "diagnostics"
+        ],
+        "type": "string"
+      },
+      "id": {
+        "maxLength": 32,
+        "pattern": "^[a-f0-9]{32}$",
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "forecast",
+          "expiring",
+          "stale"
+        ],
+        "type": "string"
+      },
+      "runsOutAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "subscriptionRef": {
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$",
+        "type": "string"
+      },
+      "text": {
+        "$ref": "#/$defs/Text"
+      },
+      "textKey": {
+        "enum": [
+          "quotaTooFast",
+          "quotaNearlyOut",
+          "quotaFiveHourRunOut",
+          "extraResetExpiring",
+          "dataStale"
+        ],
+        "type": "string"
+      },
+      "usedPercent": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "number"
+      },
+      "windowId": {
+        "maxLength": 128,
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "kind",
+      "subscriptionRef",
+      "textKey",
+      "text",
+      "form"
+    ],
+    "type": "object"
+  },
   "ExpiryState": {
     "additionalProperties": false,
     "properties": {
@@ -4081,6 +4252,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "tool_not_found",
           "catalogue_retired",
           "http_401",
+          "saved_key_refused",
           "unsupported_login",
           "not_signed_in",
           "privacy_blocked",
@@ -4520,6 +4692,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "tool_not_found",
           "catalogue_retired",
           "http_401",
+          "saved_key_refused",
           "unsupported_login",
           "not_signed_in",
           "privacy_blocked",
@@ -4900,6 +5073,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "RowsProjection": {
     "additionalProperties": false,
     "properties": {
+      "desktopNotices": {
+        "items": {
+          "$ref": "#/$defs/DesktopNotice"
+        },
+        "maxItems": 128,
+        "type": "array"
+      },
       "forecasts": {
         "items": {
           "$ref": "#/$defs/CockpitForecast"

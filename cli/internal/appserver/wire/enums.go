@@ -338,6 +338,32 @@ const (
 	ProjectNone    CockpitProjectState = "none"
 )
 
+type DesktopNoticeKind string
+
+const (
+	DesktopNoticeForecast DesktopNoticeKind = "forecast"
+	DesktopNoticeExpiring DesktopNoticeKind = "expiring"
+	DesktopNoticeStale    DesktopNoticeKind = "stale"
+)
+
+type DesktopNoticeKey string
+
+const (
+	DesktopPaceTooFast      DesktopNoticeKey = "quotaTooFast"
+	DesktopPaceNearlyOut    DesktopNoticeKey = "quotaNearlyOut"
+	DesktopPaceFiveHour     DesktopNoticeKey = "quotaFiveHourRunOut"
+	DesktopExtraResetExpiry DesktopNoticeKey = "extraResetExpiring"
+	DesktopDataStale        DesktopNoticeKey = "dataStale"
+)
+
+type DesktopNoticeForm string
+
+const (
+	DesktopFormDeck        DesktopNoticeForm = "deck"
+	DesktopFormGlance      DesktopNoticeForm = "glance"
+	DesktopFormDiagnostics DesktopNoticeForm = "diagnostics"
+)
+
 // CockpitBindingState identifies whether a session can be attributed to one account.
 type CockpitBindingState string
 
@@ -372,8 +398,8 @@ type SurfaceRowKind string
 const (
 	SurfaceRowSubscription SurfaceRowKind = "subscription"
 	SurfaceRowReading      SurfaceRowKind = "reading" // three grey squares in the number's place
-	SurfaceRowRest         SurfaceRowKind = "rest"    // "+N": shows the rest
-	SurfaceRowFront        SurfaceRowKind = "front"   // "+N" of the second view: back to the first
+	SurfaceRowRest         SurfaceRowKind = "rest"    // the others: opens the Deck
+	SurfaceRowFront        SurfaceRowKind = "front"   // no longer sent: there is no second view (D925)
 	SurfaceRowAdd          SurfaceRowKind = "add"
 )
 

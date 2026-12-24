@@ -91,6 +91,7 @@
         "M5CreditsDisplayFormatTests",
         "MenuHostDispatchJourneyTests",
         "MenuRangeSummaryTests",
+        "MovementStateTableTests",
         "NativeAccountDockProjectionTests",
         "NormalEntrySettingsJourneyTests",
         "ObservedPlacementAdapterTests",
@@ -115,11 +116,13 @@
         "SubscriptionCatalogueOwnershipTests",
         "T2MaterialSeamTests",
         "TEDetentGateTests",
+        "TEEngineSurfacesTests",
         "TEEntryRouterTests",
         "TEGlanceGeometryTests",
         "TEWidgetLayoutTests",
         "U8ConsentJourneyTests",
-        "WP15WidgetCardStateTests"
+        "WP15WidgetCardStateTests",
+        "WidgetStateTableTests"
       ],
       "ownerGui": [
         "D41KeychainJourneyTests",

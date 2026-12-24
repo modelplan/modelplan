@@ -41,7 +41,8 @@ type credentialOperation struct {
 	timer   *time.Timer
 }
 
-// A committed explicit action waiting for cleanup in the same consent generation.
+// A committed explicit action waiting, in the same consent generation, for cleanup or for the
+// answer to another provider's prompt.
 type deferredCredentialGrant struct {
 	need    CredentialNeed
 	stamp   Stamp
@@ -215,10 +216,7 @@ func (s *Server) openCredentialLocked(need CredentialNeed, explicit bool, reply 
 			continue
 		}
 		if scope.CleanupPending && grant != nil && need.Interactive {
-			if s.deferredCredentialGrants == nil {
-				s.deferredCredentialGrants = make(map[string]deferredCredentialGrant)
-			}
-			s.deferredCredentialGrants[need.Provider] = *grant
+			s.deferCredentialLocked(*grant)
 			return "", nil
 		}
 		allowed = !scope.CleanupPending
@@ -235,6 +233,12 @@ func (s *Server) openCredentialLocked(need CredentialNeed, explicit bool, reply 
 	}
 	if busy {
 		return "", ProtocolError{wire.CodeBusy}
+	}
+	// The app shows one macOS prompt at a time. A second one waits here, so the time of its
+	// operation starts, on both sides, when its prompt can open (#3006).
+	if grant != nil && need.Interactive && s.credentialPromptOpenLocked() {
+		s.deferCredentialLocked(*grant)
+		return "", nil
 	}
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
@@ -261,11 +265,24 @@ func (s *Server) openCredentialLocked(need CredentialNeed, explicit bool, reply 
 	return id, nil
 }
 
+func (s *Server) deferCredentialLocked(grant deferredCredentialGrant) {
+	if s.deferredCredentialGrants == nil {
+		s.deferredCredentialGrants = make(map[string]deferredCredentialGrant)
+	}
+	s.deferredCredentialGrants[grant.need.Provider] = grant
+}
+
 // Called after the refreshed consent facts are queued. Retrying against that
 // view keeps the original generation and expiry, and drops superseded grants.
 func (s *Server) resumeDeferredCredentials() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.resumeDeferredCredentialsLocked()
+}
+
+// An answer to a prompt resumes the next one here too. A prompt that ends without an answer has
+// outlived every action that waited for it: they are of one grant, whose time began first.
+func (s *Server) resumeDeferredCredentialsLocked() {
 	for provider, grant := range s.deferredCredentialGrants {
 		if _, err := s.openCredentialLocked(grant.need, true, nil, &grant); err != nil {
 			delete(s.deferredCredentialGrants, provider)
@@ -321,6 +338,15 @@ func (s *Server) credentialOpenLocked(provider string) bool {
 	return false
 }
 
+func (s *Server) credentialPromptOpenLocked() bool {
+	for _, op := range s.credentials {
+		if op.need.Interactive {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) acceptCredential(ctx context.Context, p wire.CredentialResult) error {
 	// Refresh before matching: an external CLI revoke need not have reached the
 	// watcher yet. The receiver repeats the atomic U2 admission/fence before use.
@@ -358,6 +384,10 @@ func (s *Server) acceptCredential(ctx context.Context, p wire.CredentialResult) 
 				}
 				s.credentialReadEnded[op.need.Provider] = time.Now()
 			}()
+		}
+		if op.need.Interactive {
+			// Any answer, a refusal too, lets the next prompt open. The consent was refreshed above.
+			s.resumeDeferredCredentialsLocked()
 		}
 	}
 	recovery := s.clientCapabilities[CapabilityCredentialRecoveryV1]
