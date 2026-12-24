@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import XCTest
+import ModelPlanEngineClient
 import ModelPlanWire
 @testable import ModelPlanCockpitWeb
 
@@ -37,6 +38,30 @@ import ModelPlanWire
     XCTAssertTrue(bounded.submit(1, isCurrent: { true }, completed: { _ in }))
     XCTAssertTrue(bounded.submit(2, isCurrent: { true }, completed: { _ in }))
     XCTAssertFalse(bounded.submit(3, isCurrent: { true }, completed: { _ in }))
+  }
+
+  /// #2273: an admitted message ends once, in `completed` or `lapsed`; a refused one is never admitted.
+  func testAdmittedMessagesEndOnceAndRefusedOnesAreNeverAdmitted() {
+    var log: [String] = [], completions: [(CockpitDeliveryResult) -> Void] = [], stale = Set<String>()
+    let queue = CockpitOrderedDelivery<String>(capacity: 2, deliver: { raw, done in log.append("deliver " + raw); completions.append(done) })
+    func submit(_ name: String, coalesce: String? = nil) -> Bool {
+      queue.submit(name, coalesce: coalesce, isCurrent: { !stale.contains(name) }, admitted: { log.append("admit " + name) },
+                   lapsed: { log.append("lapse \(name) " + ($0.map { "\($0)" } ?? "undelivered")) },
+                   completed: { log.append("complete \(name) \($0)") })
+    }
+    XCTAssertTrue(submit("a"))
+    XCTAssertTrue(submit("b1", coalesce: "b"))
+    XCTAssertTrue(submit("b2", coalesce: "b"))
+    XCTAssertFalse(submit("c"))
+    XCTAssertEqual(log, ["admit a", "deliver a", "admit b1", "lapse b1 undelivered", "admit b2"])
+    log = []; stale = ["a", "b2"]
+    completions[0](.rejected)
+    XCTAssertEqual(log, ["lapse a rejected", "lapse b2 undelivered"])
+    log = []
+    XCTAssertTrue(submit("d")); XCTAssertTrue(submit("e"))
+    queue.invalidate()
+    completions[1](.accepted)
+    XCTAssertEqual(log, ["admit d", "deliver d", "admit e", "lapse e undelivered", "lapse d accepted"])
   }
 
   // MARK: encoding
@@ -190,6 +215,61 @@ import ModelPlanWire
     XCTAssertEqual(h.sent.count, 5); XCTAssertEqual(type(h.sent[4].0), "display", "The refreshed display is delivered")
     h.sent[4].1(.accepted)
     XCTAssertEqual(h.box.failures, [])
+    h.page.discard()
+  }
+
+  @MainActor private final class TraceLog {
+    var lines: [String] = []
+    private(set) var trace: DeliveryTrace!
+    private let context = EngineDeliveryContext(sessionID: "s-synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
+    init() {
+      trace = DeliveryTrace(log: nil, sink: { [weak self] event in
+        guard [.projectionInstalled, .projectionAbandoned, .pageRendered].contains(event.stage) else { return }
+        self?.lines.append(event.stage.rawValue + " " + event.outcome.rawValue)
+      })
+      trace.intent(.running)
+      trace.observe(.connection(.ready(context)))
+    }
+    func receipt() throws -> DeliveryTrace.DisplayReceipt {
+      try XCTUnwrap(trace.displayReceipt(trace.queryStarted(for: context, surface: .deck), surface: .deck))
+    }
+  }
+
+  /// #2273: a display the delivery queue refuses was recorded as installed, which hid the delivery failure.
+  func testARefusedDisplayIsTracedAsDroppedAndNeverAsInstalled() throws {
+    let h = try renderedPage(), log = TraceLog()
+    h.page.verificationRefuseSubmissions = 1
+    h.page.display(try fixture(), ticket: try XCTUnwrap(h.page.queryTicket), trace: try log.receipt())
+    XCTAssertEqual(h.sent.count, 2, "The refused display was not delivered")
+    XCTAssertEqual(log.lines, ["projectionAbandoned dropped"])
+    h.page.discard()
+  }
+
+  func testAnAdmittedDisplayThatDoesNotGetThroughIsTracedAsAbandoned() throws {
+    for (result, outcome) in [(CockpitDeliveryResult.rejected, "rejected"), (.failed, "failed"), (.missing, "failed")] {
+      let h = try renderedPage(), log = TraceLog()
+      h.page.display(try fixture(), ticket: try XCTUnwrap(h.page.queryTicket), trace: try log.receipt())
+      XCTAssertEqual(type(try XCTUnwrap(h.sent.last).0), "display")
+      XCTAssertEqual(log.lines, ["projectionInstalled installed"], "\(result)")
+      try XCTUnwrap(h.sent.last).1(result)
+      XCTAssertEqual(log.lines, ["projectionInstalled installed", "projectionAbandoned " + outcome], "\(result)")
+      h.page.discard()
+    }
+  }
+
+  func testAQueuedDisplayThatIsReplacedIsTracedAsDroppedAndTheNewOneRenders() throws {
+    let h = try renderedPage(), log = TraceLog()
+    // The appearance holds the page call, so both displays wait in the queue.
+    h.page.updateAppearance(.init(theme: .night, locale: .zhCN, profile: .full))
+    h.page.display(try fixture(), ticket: try XCTUnwrap(h.page.queryTicket), trace: try log.receipt())
+    h.page.display(try fixture(), ticket: try XCTUnwrap(h.page.queryTicket), trace: try log.receipt())
+    XCTAssertEqual(log.lines, ["projectionInstalled installed", "projectionAbandoned dropped", "projectionInstalled installed"])
+    var index = 2
+    while index < h.sent.count, type(h.sent[index].0) != "display" { h.sent[index].1(.accepted); index += 1 }
+    let display = try XCTUnwrap(h.sent.last); XCTAssertEqual(type(display.0), "display")
+    display.1(.accepted)
+    h.page.verificationReceive(try reply(display.0, type: "rendered", sequence: 4), source: source)
+    XCTAssertEqual(log.lines.dropFirst(3), ["pageRendered rendered"])
     h.page.discard()
   }
 

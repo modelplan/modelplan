@@ -5764,16 +5764,20 @@ test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; code
 });
 
 
-test("macrev2-1483-4: a failed optional Codex read stays pending and never stops the gate result (routine pending, IMPORTANT Sol decides)", async () => {
+test("macrev2-1483-4: a failed Codex findings read never throws and holds the gate pending on every head (#2519)", async () => {
   const fail = { pages: async () => { throw new Error("GET /pulls/7/comments: HTTP 502"); }, graphql: async () => { throw new Error("no"); } };
   const logs = [];
   const codex = await C.readCodex({ gh: fail, repo: "modelplan/modelplan", number: 7, comments: [], head: H, log: (x) => logs.push(x) });
-  assert.deepEqual(codex, { state: "pending", why: "Codex findings unreadable" });
+  assert.equal(codex.state, "unreadable");
+  assert.match(codex.why, /^Codex findings unreadable/);
   assert.ok(logs.some((x) => /HTTP 502/.test(x.codexComments)));
   const ev = (files, comments) => R.evaluatePr({ pr: pr(), items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex });
   assert.equal(ev([file("cli/main.go")], []).state, R.PENDING, "routine head without another counting verdict stays pending for Codex");
-  assert.equal(ev([file("cli/internal/setup/oauth_flow.go")], [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS, "IMPORTANT head: its local Sol verdict still decides");
-  assert.equal(ev([file("cli/main.go")], [comment(v("merge", H, "ghglm"))]).state, R.SUCCESS, "routine head with a GLM verdict still lands");
+  assert.equal(ev([file("cli/internal/setup/oauth_flow.go")], [comment(v("merge", H, "macrevb"))]).state, R.PENDING, "IMPORTANT head: its local Sol verdict waits for the findings");
+  const held = ev([file("cli/main.go")], [comment(v("merge", H, "ghglm"))]);
+  assert.equal(held.state, R.PENDING, "routine head: its GLM verdict waits for the findings");
+  assert.match(held.why, /^Codex findings unreadable/, "the status names the cause");
+  assert.equal(ev([file("cli/main.go")], [comment(v("block", H, "macrevb"))]).state, R.FAILURE, "a block still fails the gate");
   // Thread read failing alone: findings present -> pending; none -> the summary decides.
   const half = { pages: async () => ({ items: [], complete: true }), graphql: async () => { throw new Error("graphql down"); } };
   assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
@@ -5836,12 +5840,45 @@ test("a failed later Codex comment page holds fallback dispatch and admission", 
   assert.equal((await read()).state, "block", "the complete read sees the open P1");
 });
 
+test("#2519: a failed first Codex comment page holds admission and keeps the timeout fallback eligible", async (t) => {
+  const request = { ...comment(C.requestBody(H)), created_at: "2026-12-04T00:20:00Z" };
+  const comments = [
+    request,
+    { ...comment(C.fallbackBody("timeout", H)), created_at: "2026-12-04T01:00:00Z" },
+    { ...comment(v("merge", H, "ghglm")), created_at: "2026-12-04T01:10:00Z" },
+  ];
+  let findings = null;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.match(url, /\/pulls\/7\/comments\?per_page=100$/);
+    return findings ? new Response(JSON.stringify(findings)) : new Response("rate limit exceeded", { status: 429 });
+  });
+  const gh = client({ repo: "modelplan/modelplan" });
+  gh.graphql = async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [] } } } });
+  const read = () => C.readCodexForLoop({ gh, repo: "modelplan/modelplan", number: 7, comments, head: H });
+  const evaluate = (codex, scope) => R.evaluatePr({ pr: pr(), files: NORMAL_T1, items: R.feed(comments),
+    runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, codexDecides: !scope, localScope: scope });
+  const unread = await read();
+  for (const scope of [null, "off"]) {
+    const held = evaluate(unread, scope);
+    assert.equal(held.state, R.PENDING, held.why);
+    assert.match(held.why, /^Codex findings unreadable/);
+  }
+  const next = C.codexNext({ pr: pr(), comments: [request], routine: true, ciGreen: true,
+    codex: unread, now: Date.parse("2026-12-04T01:00:00Z") });
+  assert.deepEqual([next.action, next.reason], ["fallback", "timeout"]);
+  findings = [cxFinding("P1")];
+  assert.equal(evaluate(await read(), null).state, R.FAILURE, "the open P1 blocks once it can be read");
+  findings = [];
+  for (const scope of [null, "off"]) assert.equal(evaluate(await read(), scope).state, R.SUCCESS, "the fallback verdict counts once the findings are read");
+});
+
 test("a malformed Codex findings list cannot be read as a clean review", async () => {
   const read = (reviewComments) => C.readCodex({
     gh: { pages: async () => ({ items: reviewComments, complete: true }), graphql: async () => { throw new Error("graphql down"); } },
     repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H,
   });
-  assert.deepEqual(await read(null), { state: "pending", why: "Codex findings unreadable" });
+  assert.equal((await read(null)).state, "unreadable");
+  assert.equal((await read([null])).state, "unreadable", "a malformed record");
   assert.equal((await read([])).state, "pass");
 });
 
@@ -7123,25 +7160,33 @@ test("#2823: a wake whose run timed out is served by the next drain, once", asyn
   });
 });
 
-test("#2823: a drain looks for the last notice in three earlier runs, so one or two lost runners do not start the window again", async () => {
+test("#2889: a drain searches the earlier runs for the last notice, up to 50 job reads", async () => {
   const now = Date.parse("2026-12-23T07:00:00Z"), iso = (minutes) => new Date(now - minutes * 60_000).toISOString();
   // Run 9 left a notice; `lost` newer runs left none. `through`: minutes before now that the notice names, `ended`: run 9's end.
-  const progress = async (lost, { through = 40, ended = 35 } = {}) => {
+  const progress = async (lost, { through = 40, ended = 35, message } = {}) => {
     const run = (id, minutes) => ({ id, event: "workflow_run", conclusion: "failure", updated_at: iso(minutes) });
-    const runs = [run(9, ended), ...Array.from({ length: lost }, (_, i) => run(10 + i, 30 - i))], read = [], logs = [];
+    const runs = [run(9, ended), ...Array.from({ length: lost }, (_, i) => run(10 + i, 30 - i / 10))], read = [], logs = [];
     const { progress } = await W.waitingRuns({
       pages: async (path) => ({ complete: true, items: path.includes("status=failure") ? runs : [] }),
       runJobs: async ({ id }) => { read.push(id); return [{ id, name: "gates (event)" }]; },
-      all: async (path) => (path === "/check-runs/9/annotations" ? [{ title: W.PROGRESS_TITLE, message: `served through ${iso(through)}, tries: 5.1=1` }] : []),
+      all: async (path) => (path === "/check-runs/9/annotations" ? [{ title: W.PROGRESS_TITLE, message: message ?? `served through ${iso(through)}, tries: 5.1=1` }] : []),
     }, (line) => logs.push(line), now);
-    return { ...progress, read, unknown: logs.length > 0 };
+    assert.equal(logs.length, 1, "one line says how far the search went");
+    assert.deepEqual([logs[0].jobReads, logs[0].listed], [read.length, lost + 1]);
+    return { ...progress, read, unknown: logs[0].warning === "served wakes unknown" };
   };
-  for (const lost of [0, 1, 2]) {
-    const { through, tries, unknown } = await progress(lost);
-    assert.deepEqual([through, [...tries], unknown], [now - 40 * 60_000, [["5.1", 1]], false], `${lost} lost`);
+  for (const lost of [0, 1, 2, 3, 4, 10, 33, 49]) {
+    const { through, tries, read, unknown } = await progress(lost);
+    assert.deepEqual([through, [...tries], read.length, unknown], [now - 40 * 60_000, [["5.1", 1]], lost + 1, false], `${lost} lost`);
   }
-  const { through, read, unknown } = await progress(3);
-  assert.deepEqual([through, read, unknown], [0, [12, 11, 10], true]);
+  // Past the limit nothing counts as served.
+  for (const lost of [50, 60]) {
+    const { through, tries, read, unknown } = await progress(lost);
+    assert.deepEqual([through, tries.size, read.length, unknown], [0, 0, 50, true], `${lost} lost`);
+  }
+  // A notice that cannot be read means the same, however far back it is.
+  const broken = await progress(5, { message: "served through now, tries:" });
+  assert.deepEqual([broken.through, broken.tries.size, broken.read.length, broken.unknown], [0, 0, 6, true]);
   // A notice cannot know what was served after its run had ended.
   assert.equal((await progress(0, { through: 35 })).through, now - 35 * 60_000);
   const late = await progress(0, { through: 34.9 });

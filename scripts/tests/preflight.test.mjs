@@ -405,6 +405,16 @@ test("pr-format: a visual path change without a Visual-change line fails; with i
   assert.deepEqual(prFormatReport("no line at all", ["docs/readme.md"]).fails, []);
 });
 
+test("pr-format: a captured native surface needs a Design-captures line, or Visual-change: none", () => {
+  const paths = ["desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/TEShellView.swift"];
+  assert.match(prFormatReport("## What\nrestyle", paths).fails.join("\n"), /Design-captures: <id>.*2487-te-deck/);
+  assert.deepEqual(prFormatReport("Design-captures: 2487-te-deck", paths).fails, []);
+  assert.deepEqual(prFormatReport("Visual-change: none", paths).fails, []);
+  const draftless = prFormatReport(null, paths);
+  assert.deepEqual(draftless.fails, []);
+  assert.match(draftless.needs.join("\n"), /Design-captures:/);
+});
+
 test("pr-format: reader paths list Reference, Ported from and Deviations in what the body must contain", () => {
   const needs = prFormatReport(null, ["cli/internal/quota/codex.go"]).needs.join("\n");
   assert.match(needs, /Reference:/);
@@ -524,7 +534,7 @@ function routeRepo(t) {
   t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
   const source = fileURLToPath(new URL("../../", import.meta.url));
   const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
-  for (const path of ["scripts/preflight.mjs", "scripts/outside-cockpit-tests.mjs", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
+  for (const path of ["scripts/preflight.mjs", "scripts/outside-cockpit-tests.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
     ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
   for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
   writeFileSync(join(bin, "go"), `#!/usr/bin/env node

@@ -13,6 +13,7 @@
 //     removed, and a folder that holds anything else refuses the reset.
 //   - The consent store goes first, under the reader lock, so no reader can save a reading into a
 //     half-reset profile, and an interrupted reset leaves no permission behind.
+//   - A lock file that a client can hold without the reader lock is held and stays (datalocks.go).
 package cleanreset
 
 import (
@@ -120,15 +121,21 @@ func lockClients() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(2 * time.Second) // as long as a consent transaction waits
+	_, unlockConsent, err := lockFileWait(consent.Path() + ".lock")
+	if err != nil {
+		unlockReaders()
+		return nil, err
+	}
+	return func() { unlockConsent(); unlockReaders() }, nil
+}
+
+// lockFileWait waits as long as a consent transaction does.
+func lockFileWait(path string) (*os.File, func(), error) {
+	deadline := time.Now().Add(2 * time.Second)
 	for {
-		unlockConsent, err := lockFile(consent.Path() + ".lock")
-		if err == nil {
-			return func() { unlockConsent(); unlockReaders() }, nil
-		}
-		if !errors.Is(err, consent.ErrBusy) || time.Now().After(deadline) {
-			unlockReaders()
-			return nil, err
+		f, unlock, err := lockFile(path)
+		if err == nil || !errors.Is(err, consent.ErrBusy) || time.Now().After(deadline) {
+			return f, unlock, err
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -247,9 +254,12 @@ func (i *Item) inspect() (bool, error) {
 		return false, err
 	}
 	var foreign []string
+	kept := false
 	for _, e := range entries {
 		switch {
 		case i.Kind == Settings && keptLock(i.Path, e.Name()):
+		case i.Kind == LocalData && onlyDataLocks(i.Path, e.Name()):
+			kept = true
 		case !i.shared || knownCacheEntry(e.Name()):
 			i.Contents = append(i.Contents, e.Name())
 		case e.Name() != ".DS_Store": // Finder's own file: neither ours nor a sign of someone's data
@@ -261,8 +271,8 @@ func (i *Item) inspect() (bool, error) {
 	}
 	for _, name := range i.Contents {
 		// WalkDir never follows a link.
-		_ = filepath.WalkDir(filepath.Join(i.Path, name), func(_ string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+		_ = filepath.WalkDir(filepath.Join(i.Path, name), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || i.Kind == LocalData && filepath.Dir(path) == observedDir(i.Path) && keptDataLock(filepath.Dir(path), d.Name()) {
 				return nil
 			}
 			i.Files++
@@ -272,7 +282,7 @@ func (i *Item) inspect() (bool, error) {
 			return nil
 		})
 	}
-	return !i.shared && i.Kind != Settings || len(i.Contents) > 0, nil
+	return !i.shared && i.Kind != Settings && !kept || len(i.Contents) > 0, nil
 }
 
 // HasSavedKeys: the plan removes the file of API keys the user pasted into ModelPlan. On macOS the
@@ -332,7 +342,8 @@ func (p Plan) KeychainRecord() KeychainRecord {
 type clearDefaults func(plist string) error
 
 // Apply removes the plan's items and nothing else. It returns the paths that were cleared; the
-// settings folder itself stays, with consent's lock files. On an error the rest is still there and
+// settings folder itself stays, with consent's lock files, and so does the data folder with the lock
+// files of datalocks.go. On an error the rest is still there and
 // the reset can be run again.
 func (p Plan) Apply(clear clearDefaults) (removed []string, err error) {
 	items := slices.Clone(p.Items)
@@ -350,9 +361,9 @@ func (p Plan) Apply(clear clearDefaults) (removed []string, err error) {
 		}
 		removed = append(removed, item.Path)
 	}
-	// Held until the last removal, so a waiting reader or permission change finds the finished
-	// first-run profile.
-	unlock, err := lockClients()
+	// Held until the last removal, so a waiting reader, permission change or notice finds the
+	// finished first-run profile.
+	unlock, err := p.lockAll()
 	if err != nil {
 		return nil, err
 	}
@@ -378,12 +389,8 @@ func (p Plan) Apply(clear clearDefaults) (removed []string, err error) {
 			continue
 		}
 		switch {
-		case item.shared:
-			err := removeEntries(item.Path, knownCacheEntry)
-			if err == nil {
-				_ = os.Remove(item.Path) // only when empty
-			}
-			done(item, err)
+		case item.Kind == LocalData:
+			done(item, item.clearData())
 		case item.Kind == AppDefaults && clear != nil:
 			if err := clear(item.Path); err != nil {
 				done(item, err)
@@ -392,6 +399,11 @@ func (p Plan) Apply(clear clearDefaults) (removed []string, err error) {
 			done(item, remove(item.Path))
 		default:
 			done(item, remove(item.Path))
+		}
+	}
+	if n := slices.IndexFunc(items, func(i Item) bool { return i.Kind == LocalData }); n >= 0 {
+		if err := items[n].clearData(); err != nil { // again: a publication sync takes none of the locks
+			failed = append(failed, fmt.Errorf("%s: %w", items[n].Path, err))
 		}
 	}
 	if settings >= 0 {

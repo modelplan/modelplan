@@ -56,6 +56,7 @@ export const OUTSIDE_TESTS = {
   "te-audit-invariants": PROVIDERS,
   "estimated-cost-v16": ["testdata/client-v1.6/"],
   "independent-cost": ["testdata/cost-fixture/"],
+  "te-zcode-timeout": ["cli/internal/rows/testdata/"],
   "q2-quota-display": ["cli/internal/rows/testdata/", "schema/app-cli/captures/", "testdata/cost-fixture/"],
   // The CLI wire contract and its captures.
   "announced-exact-moment": [CAPTURE],

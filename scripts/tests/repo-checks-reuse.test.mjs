@@ -293,10 +293,12 @@ test("#2740: metadata checks judge the current PR; stale events and unreadable m
 test("#2740: the candidate check follows label addition and removal through the refreshed event", async (t) => {
   const f = fixture(t);
   const checker = new URL("../../desktop/native/tools/distribution/check_cli_pin_consistency.py", import.meta.url).pathname;
+  const merge = f.git("rev-parse", "HEAD");
+  f.git("checkout", "-q", "--detach", f.head); // the checker's repository is the PR head, as in the workflow
   const verdict = async (event, current) => {
     const result = await runStep(f, METADATA, { event: { pull_request: event }, routes: { "/pulls/7": current } });
     assert.equal(result.status, 0, result.log);
-    try { return execFileSync("python3", [checker, "--repo", f.dir, "--event", join(f.dir, "pr-event.json")], { encoding: "utf8", stdio: "pipe" }); }
+    try { return execFileSync("python3", [checker, "--repo", f.dir, "--merge", merge, "--event", join(f.dir, "pr-event.json")], { encoding: "utf8", stdio: "pipe" }); }
     catch (error) { return error.status; }
   };
   const labelled = f.pr({ labels: [{ name: "release-candidate" }] });

@@ -28,7 +28,7 @@ import ModelPlanWire
         let app = try makeApp(); defer { app.composition.dock.close() }
         var opened: [URL] = []
         app.openPublicURL = { opened.append($0) }
-        app.confirmFeedback = { _ in true }
+        app.confirmFeedback = { _, _, reply in reply(true) }
         await app.prepare()
         app.renderMenu()
         // MENU-50 (WP-09): the public links left the status menu; Settings still reaches them through the host opener.
@@ -51,7 +51,7 @@ import ModelPlanWire
             var confirmations = 0
             var confirmed = false
             app.openPublicURL = { opened.append($0) }
-            app.confirmFeedback = { _ in confirmations += 1; return confirmed }
+            app.confirmFeedback = { _, _, reply in confirmations += 1; reply(confirmed) }
             await app.prepare()
             app.usesPackagedTEDeck = true
             app.renderMenu()
@@ -78,10 +78,10 @@ import ModelPlanWire
         var opened: [URL] = [], shown: [SettingsFeedbackIssue.Confirmation] = []
         app.openPublicURL = { opened.append($0) }
         await app.prepare()
-        app.confirmFeedback = { shown.append($0); return false }
+        app.confirmFeedback = { confirmation, _, reply in shown.append(confirmation); reply(false) }
         app.openFeedback()
         XCTAssertEqual(shown.count, 1); XCTAssertTrue(opened.isEmpty, "cancel opens nothing")
-        app.confirmFeedback = { shown.append($0); return true }
+        app.confirmFeedback = { confirmation, _, reply in shown.append(confirmation); reply(true) }
         app.openFeedback()
         let url = try XCTUnwrap(opened.first); XCTAssertEqual(opened.count, 1)
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -98,7 +98,7 @@ import ModelPlanWire
             let app = try makeApp(languages: languages); defer { app.composition.dock.close() }
             var shown: [SettingsFeedbackIssue.Confirmation] = []
             app.openPublicURL = { _ in }
-            app.confirmFeedback = { shown.append($0); return false }
+            app.confirmFeedback = { confirmation, _, reply in shown.append(confirmation); reply(false) }
             await app.prepare()
             try app.settingsHost.application.editor.request(.openLink(.feedback))
             let confirmation = try XCTUnwrap(shown.first, "\(languages)")
@@ -120,7 +120,7 @@ import ModelPlanWire
         func run(boot: Date, cleanQuit: Bool, expectPrompt: Bool = false) async throws {
             let app = try makeApp(); defer { app.composition.dock.close() }
             app.openPublicURL = { opened.append($0) }
-            app.confirmFeedback = { _ in true }
+            app.confirmFeedback = { _, _, reply in reply(true) }
             app.crashPrompt = { _ in prompts += 1; return .dismiss }
             app.crashCheckLaunch = { EngineDockMenuApplication.CrashCheckLaunch(marker: marker, bootTime: boot, delay: .milliseconds(1)) }
             app.setActivityPaused(true)
@@ -149,7 +149,7 @@ import ModelPlanWire
         let app = try makeApp(); defer { app.composition.dock.close() }
         var opened: [URL] = [], prompts = 0
         app.openPublicURL = { opened.append($0) }
-        app.confirmFeedback = { _ in true }
+        app.confirmFeedback = { _, _, reply in reply(true) }
         var choice = CrashPromptChoice.dismiss
         app.crashPrompt = { _ in prompts += 1; return choice }
         await app.prepare()
