@@ -620,7 +620,7 @@ function sharedCommit(sha = G, pr = 7, decisions = {}) {
   for (const run of c.queueRuns) {
     run.jobs = run.jobs.filter((j) => !["queue-scope", "queue-reuse"].includes(j.name));
     // Match the actual names returned by the jobs API for matrix and reusable calls.
-    run.jobs = run.jobs.flatMap((j) => j.name === "webkit-shard" ? [1, 2, 3, 4].map((n) => job(`webkit-shard / ${n}`))
+    run.jobs = run.jobs.flatMap((j) => j.name === "webkit-shard" ? Q.WEBKIT_SHARDS.map((n) => job(`webkit-shard / ${n}`))
       : j.name === "transport (ubuntu-latest)" ? [job(`${j.name} / transport`), job(`${j.name} / sequences`, "skipped")]
       : j.name === "sequences (ubuntu-latest)" ? [job(`${j.name} / sequences`), job(`${j.name} / transport`, "skipped")] : [j]);
     if (run.jobs.length === 0) run.jobs.push(job("mac-tail / defer"));
@@ -654,9 +654,14 @@ test("#2331 legacy shared distribution scope requires a real build or verified c
 // The job list GitHub recorded for merge group 7291445f (#2844, ci.yml run 51335768374): the first group in the shared layout,
 // built in train mode and changing workflows. Every job was green, neutral-build skipped, and the gate failed it.
 const TRAIN_GROUP = readFileSync(join(root, "scripts/tests/fixtures/queue-shared-train-group.json"), "utf8");
+const WEB_SHARD = (n) => `u11-cockpit / webkit-shard / ${n}`;
 function trainGroup({ mode = "train", exempt = false, damage = () => {} } = {}) {
   const { run, jobs, paths } = JSON.parse(TRAIN_GROUP);
   const named = (name) => jobs.find((j) => j.name === name) ?? assert.fail(`${name} is not in the recorded group`);
+  // Recorded with four web shards (#2930): the later ones are copies of a recorded one, so the record fits today's layout.
+  const shard = named(WEB_SHARD(4));
+  jobs.push(...Q.WEBKIT_SHARDS.filter((n) => !jobs.some((j) => j.name === WEB_SHARD(n)))
+    .map((n) => ({ ...shard, id: shard.id * 100 + n, name: WEB_SHARD(n) })));
   damage({ jobs, named });
   const red = jobs.some((j) => !["success", "skipped"].includes(j.conclusion));
   const ci = { ...run, jobs, conclusion: red ? "failure" : run.conclusion };
@@ -687,6 +692,7 @@ test("#2312 the recorded train-mode group still fails when a due job is missing 
     ["neutral-build ran and failed", end(BUILD, "failure"), /macos-distribution/],
     ["neutral-build was cancelled", end(BUILD, "cancelled"), /macos-distribution/],
     ["the cli job was skipped", end("cli", "skipped"), /cli must succeed/],
+    ["the last web shard is missing", drop(WEB_SHARD(Q.WEBKIT_SHARDS.at(-1))), /webkit-shard \/ 8 must succeed/],
   ]) {
     const r = trainGroup({ damage });
     assert.notEqual(r.state, R.SUCCESS, label);
@@ -730,7 +736,7 @@ test("#2296 missing, malformed and mixed scope evidence never turns the candidat
     ["neutral always-required job", (c) => mutateFamily(c, REPO_CHECKS, (r) => { r.jobs.find((j) => j.name === "checks").conclusion = "neutral"; })],
     ["missing expected job", (c) => mutateFamily(c, CI, (r) => { r.jobs = r.jobs.filter((j) => j.name !== "cli"); })],
     ["required job unexpectedly skipped", (c) => mutateFamily(c, CI, (r) => { r.jobs.find((j) => j.name === "cli").conclusion = "skipped"; })],
-    ["missing matrix shard", (c) => mutateFamily(c, ".github/workflows/u11-cockpit.yml", (r) => { r.jobs = r.jobs.filter((j) => j.name !== "webkit-shard / 4"); })],
+    ["missing matrix shard", (c) => mutateFamily(c, ".github/workflows/u11-cockpit.yml", (r) => { r.jobs = r.jobs.filter((j) => j.name !== `webkit-shard / ${Q.WEBKIT_SHARDS.at(-1)}`); })],
     ["mixed old and new", (c) => mutateFamily(c, TF, (r) => r.jobs.push(job("queue-scope", "success", LINUX, "completed", { steps: decided({ run: true }) })))],
     ["missing job list", (c) => mutateFamily(c, TF, (r) => { delete r.jobs; })],
   ];
@@ -810,7 +816,7 @@ const U11_WEB = ".github/workflows/u11-cockpit.yml";
 function localCompatibilityGroup(opts) {
   const c = commit(opts);
   mutateFamily(c, U11_WEB, (run) => {
-    run.jobs = run.jobs.flatMap((j) => j.name === "webkit-shard" ? [1, 2, 3, 4].map((n) => job(`webkit-shard / ${n}`)) : [j]);
+    run.jobs = run.jobs.flatMap((j) => j.name === "webkit-shard" ? Q.WEBKIT_SHARDS.map((n) => job(`webkit-shard / ${n}`)) : [j]);
   });
   for (const [key, task] of [["transport-linux", "transport"], ["sequences-linux", "sequences"]]) {
     const entry = Q.TRAIN_REQUIRED.find((e) => e.key === key);
@@ -889,7 +895,7 @@ test("#2312 the native smoke fast path and independent producer check accept loc
 test("#2312 only exact-attempt jobs and complete in-scope shards count in either layout", () => {
   for (const make of scopeLayouts) {
     const c = bindJobs(make());
-    const shard = familyJob(c, U11_WEB, "webkit-shard / 4");
+    const shard = familyJob(c, U11_WEB, `webkit-shard / ${Q.WEBKIT_SHARDS.at(-1)}`);
     const run = c.queueRuns.find((r) => r.id === shard.run_id);
     const first = structuredClone(run);
     run.run_attempt = 2;

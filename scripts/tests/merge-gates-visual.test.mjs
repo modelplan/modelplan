@@ -529,3 +529,12 @@ test("D681 evaluateGroup: report-only for ordinary PRs, zero pixels when one PR 
   assert.equal(group([step(1, decl({ strict: true }))], record()).state, R.SUCCESS, "split with zero change");
   assert.equal(group([step(1, decl({ strict: true }))], [meta({ base: OLD }), ...record().slice(1)]).state, R.FAILURE, "split: a report for another comparison never binds");
 });
+
+test("#2526: whether a picture changed comes from the head's own readable report, else it is unknown", () => {
+  const visual = (annotations, over = {}) => ({ run: { head_sha: H }, job: { conclusion: "success" }, annotations, ...over });
+  assert.equal(V.pictureChanged(visual(record({ "full-night-en": [box(0, 0, 4, 4, { grip: 3 })] })), H), true);
+  assert.equal(V.pictureChanged(visual(record()), H), false);
+  for (const [why, unknown] of [["no run", null], ["another head's run", visual(record(), { run: { head_sha: OLD } })],
+    ["skipped job", visual(record(), { job: { conclusion: "skipped" } })], ["unreadable", visual(undefined)],
+    ["another head's report", visual([meta({ head: OLD }), ...record().slice(1)])]]) assert.equal(V.pictureChanged(unknown, H), null, why);
+});
