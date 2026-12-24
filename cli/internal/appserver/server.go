@@ -101,6 +101,7 @@ type Server struct {
 	credentials                                     map[string]*credentialOperation
 	credentialReads                                 map[string]int
 	credentialReadEnded                             map[string]time.Time
+	credentialSettling                              map[string]int // results whose answer to the app is not queued yet
 	credentialGrants                                map[string]int
 	deferredCredentialGrants                        map[string]deferredCredentialGrant
 }

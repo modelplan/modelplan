@@ -682,8 +682,9 @@ private func deckColor(_ rgb: [Double]) -> CGColor {
     init?(_ id: String, bundle: VerifiedCockpitBundle) {
         guard id.range(of: "^[a-z0-9-]+$", options: .regularExpression) != nil else { return nil }
         let names = ["openai": "openai-white", "zai": "zai-white", "kimi": "kimi-white"]
-        let file = (names[id] ?? id) + (id == "antigravity" ? ".png" : ".svg")
-        guard let data = try? bundle.resource(path: "assets/brands/" + file),
+        let file = "assets/brands/" + (names[id] ?? id)
+        // A mark ships as vector or raster; the legend names the artwork, not its file type.
+        guard let data = (try? bundle.resource(path: file + ".svg")) ?? (try? bundle.resource(path: file + ".png")),
               let image = NSImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
         let scale = 256 / max(image.size.width, image.size.height)
         let w = Int(ceil(image.size.width * scale)), h = Int(ceil(image.size.height * scale))

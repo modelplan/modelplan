@@ -67,6 +67,13 @@
       "rights": "Vendor trademark; identification only; not covered by the ModelPlan visual license",
       "betaOnly": false
     },
+    "logo-droid-glyph": {
+      "path": "Marks/droid-glyph.png",
+      "sha256": "560e504d59079f1c668386ed02c4e436c859dcad96655bdac6b017036a4cf6ed",
+      "bytes": 9639,
+      "rights": "Vendor trademark; identification only; not covered by the ModelPlan visual license",
+      "betaOnly": false
+    },
     "logo-gemini": {
       "path": "Marks/gemini.svg",
       "sha256": "402d59dd6f18f85d8cd914ec73fddfe7074c43456acb59e557ecd3bf0fa0f5fa",
@@ -92,6 +99,13 @@
       "path": "Marks/kiro.svg",
       "sha256": "774cbc1c7ecec8c935a6091595583d7a92fc8289d6f1db3f071c0f50c61c369f",
       "bytes": 1527,
+      "rights": "Vendor trademark; identification only; not covered by the ModelPlan visual license",
+      "betaOnly": false
+    },
+    "logo-kiro-glyph": {
+      "path": "Marks/kiro-glyph.svg",
+      "sha256": "023d52477257da1c1368afea8149b0dc6bbabcddc5e808b2a604a2d3d8aea3dc",
+      "bytes": 1165,
       "rights": "Vendor trademark; identification only; not covered by the ModelPlan visual license",
       "betaOnly": false
     },
@@ -172,8 +186,8 @@
     },
     "notice-vendors": {
       "path": "Marks/SOURCES.md",
-      "sha256": "2175ba43d5d8fc489331aff78b7afa22c8daaff4159fe5dc1bcbe161550bab4f",
-      "bytes": 4231,
+      "sha256": "f1e72b040090882d34b7de8197c4bab8388a7bf58e64f8bf2834c025d03972b1",
+      "bytes": 4731,
       "rights": "Source attribution; original third-party rights retained"
     }
   }

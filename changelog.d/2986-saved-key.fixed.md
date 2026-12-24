@@ -1,0 +1,1 @@
+A saved GLM key that Z.ai refuses is now named the same way everywhere: "The saved key no longer works", with Replace and Remove, instead of a sign-in problem or a retry. Settings also says so while ZCode's own key or sign-in supplies the reading.

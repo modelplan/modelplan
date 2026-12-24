@@ -57,6 +57,6 @@ import ModelPlanSettings
         alert.addButton(withTitle: message.retry)
         alert.addButton(withTitle: message.quit)
         NSApplication.shared.activate()
-        return alert.runModal() == .alertFirstButtonReturn ? .retry : .quit
+        return AppDialog.run(alert) == .alertFirstButtonReturn ? .retry : .quit
     }
 }
