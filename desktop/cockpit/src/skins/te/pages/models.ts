@@ -6,7 +6,7 @@ import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
 import { historySettingsOffer, historyWaiting, providerHistoryNotice } from '../usage-data.js';
 import { modelMap } from '../models.js';
-import { comparisonOf, entryLower, historyRead, modelUsage } from '../models-entry.js';
+import { comparisonOf, entryLower, historyRead, modelUsage, unscoredCount } from '../models-entry.js';
 import type { ModelsPage } from '../page.js';
 import { pageHeading } from '../page.js';
 import { escapeHTML as html } from '../tape.js';
@@ -68,7 +68,10 @@ export function createModelsPage(): ModelsPage {
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
       // The number counts used models: with an unused one drawn as a ring it says so, as the points no longer add up to it.
       const ringed = map.wireframe ? !!key?.unused : rings;
-      const counted = ringed ? words.usedCount(count) : words.modelCount(count);
+      // A used model with no published score has no point, so the count says how many the chart cannot draw.
+      const unplotted = unscoredCount(v.models);
+      const counted = unplotted ? words.usedCount(count - unplotted) + ' · ' + words.notScored(unplotted) :
+        ringed ? words.usedCount(count) : words.modelCount(count);
       return {
         top: settingsOffer || map.html + beside, lower, labels: '', showsFailed: true,
         overridesEffortPreview: comparison !== undefined,

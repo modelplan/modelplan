@@ -6,7 +6,7 @@ import { hasHiddenMembers } from '../../members.js';
 import type { CockpitRange } from '../../range.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
-import { escapeHTML as html } from './label.js';
+import { fitName, escapeHTML as html } from './label.js';
 import { buildModelsComparison } from './models-comparison.js';
 import { abilityChange, multiplier } from './overlays/comparison.js';
 import type { ModelKey, QuotaRow } from './quota.js';
@@ -91,12 +91,20 @@ export function modelUsage(data: WireCockpitData | undefined, rows: readonly Quo
 const plottable = (level: ModelKey['model']['efforts'][number]) =>
   tiers.includes(level.effort) && level.ability !== null && level.cost !== null && level.cost > 0;
 
+/** The level a key's one point stands at; none when nothing published can place the model on the chart. */
+const pointEffort = (key: ModelKey) =>
+  displayEffort(key.model.efforts.filter(plottable), key.model.recommended).effort?.effort;
+
+/** The used models the chart cannot draw: unlisted, or without a published score to place them by. */
+export const unscoredCount = (keys: readonly ModelKey[]) =>
+  keys.filter(key => !key.unused && !key.chartExcluded && !pointEffort(key)).length;
+
 /** The keys keep the order slice 1 expects: used in usage order, then each subscription's strongest ★, then the rest. */
 export function comparisonOf(keys: readonly ModelKey[], selectedModelId: string | undefined, showAll: boolean,
   facts: ModelFacts = {}) {
   const models = keys.filter(key => !key.chartExcluded).flatMap(key => {
     const efforts = key.model.efforts.filter(plottable);
-    const recommended = displayEffort(efforts, key.model.recommended).effort?.effort;
+    const recommended = pointEffort(key);
     if (!recommended) return [];
     const usedEfforts = new Set(facts.usedEfforts?.get(key.model.id));
     if (key.current) usedEfforts.add(key.current);
@@ -113,7 +121,8 @@ export function comparisonOf(keys: readonly ModelKey[], selectedModelId: string 
  * when the lit model has no point to compare from (no published score): the caller keeps the lower area it had.
  */
 export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: boolean, facts: ModelFacts, locale: Locale) {
-  const { mode, base, verdict, rows, points, models } = comparisonOf(keys, lit.model.id, showAll, facts);
+  const { mode, base, verdict, beyondPlans, provisionalStronger, rows, points } =
+    comparisonOf(keys, lit.model.id, showAll, facts);
   if (!base || base.modelId !== lit.model.id) return;
   const words = teModelWords[locale];
   const levels = mode === 'levels';
@@ -126,7 +135,8 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
   const spokenTier = (modelId: string, effort: string) => (star(modelId, effort) ? '★' : '') + effortMark(effort);
   // The base is on a plate: every figure below is relative to it.
   const reference = words.vs + shortModelName(base.name, peers) + ' ' + spokenTier(base.modelId, base.effort);
-  const plate = `<b class="te-entry-plate" data-role="te-base">${html(words.vs + shortModelName(base.name, peers) + ' ')}${tier(base.modelId, base.effort)}</b>`;
+  const plate = `<b class="te-entry-plate" data-name="${html(shortModelName(base.name, peers))}" data-before="${html(words.vs)}" title="${
+    html(base.name)}" data-role="te-base">${html(words.vs + shortModelName(base.name, peers) + ' ')}<span>${tier(base.modelId, base.effort)}</span></b>`;
   // The hint says what the knob does, in the longest of its forms that has room. With no knob only 3D is left to say,
   // and where Models would give no 3D view nothing names it.
   const hint = (all: readonly string[]) => {
@@ -134,8 +144,10 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
     return forms.length ? `<small data-role="te-entry-hint" data-forms="${html(JSON.stringify(forms))}">${html(forms[0]!)}</small>` : '';
   };
   const hints: readonly string[] = facts.chartOnly ? [words.threeDHint] : words.entryHints;
+  // The qualifier stands on its own line under the head, which has no room for it beside a verdict.
+  const note = provisionalStronger ? `<span data-role="te-verdict-note">${html(words.provisionalNote)}</span>` : '';
   const head = (said: string, forms = hints) => `<h2 class="te-compare-head">${plate}<span data-role="te-verdict"${verdict ? ` data-verdict="${verdict}"` : ''}>${
-    said}</span>${hint(forms)}</h2>`;
+    said}</span>${note}${hint(forms)}</h2>`;
   // A tentative ability is not compared with another model, so there is no answer to give, and none to invent.
   if (!verdict) return head(html(words.notCompared));
   // Without a published time on both sides there is no speed column and no "fastest" row at all (#2098 slice 1).
@@ -149,20 +161,23 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
   const titles = `<div class="te-entry-columns" aria-hidden="true">${columns.map(column => `<span>${column}</span>`).join('')}</div>`;
   // Two models and no more: the pair itself, each figure with its two bars.
   const others = points.filter(point => !(point.modelId === base.modelId && point.effort === base.effort));
-  if (!levels && others.length === 1) {
-    const other = others[0]!, row = rows.cheapestStronger!;
+  if (!levels && others.length === 1 && rows.cheapestStronger) {
+    const other = others[0]!, row = rows.cheapestStronger;
     const speed = (time: number | null) => time === null ? 0 : 1 / time;
     const pair = [[other.ability, base.ability], [other.cost, base.cost], [speed(other.time), speed(base.time)]];
     const name = shortModelName(other.name, peers);
+    const pairName = (tag: 'b' | 'small', full: string, short: string) =>
+      `<${tag} data-name="${html(short)}" title="${html(full)}">${html(short)}</${tag}>`;
     const cells = figures(row).map((figure, index) => {
       const [mine, theirs] = pair[index]!, most = Math.max(mine!, theirs!) || 1;
       const bar = (value: number, kind: string) => `<i class="${kind}" data-width="${Math.max(2, 80 * value / most).toFixed(1)}"></i>`;
       return `<div data-role="te-pair-figure" role="group" aria-label="${html(columns[index] + ' ' + figure)}"><b>${figure}</b>${
         bar(mine!, 'other')}${bar(theirs!, 'base')}<small>${words.captions[index]}</small></div>`;
     }).join('');
-    return `${head(html(name + ' ') + tier(other.modelId, other.effort), words.pairHints)}<div class="te-entry-pair" data-role="te-answer" data-answer="pair" data-model-id="${
-      html(other.modelId)}" role="group" aria-label="${html(reference)}">${titles}<span class="te-entry-names"><b>${html(name)}</b><small>${
-      html(shortModelName(base.name, peers))}</small></span>${cells}</div>`;
+    const headName = `<span data-name="${html(name)}" title="${html(other.name)}">${html(name)}</span> `;
+    return `${head(headName + tier(other.modelId, other.effort), words.pairHints)}<div class="te-entry-pair" data-role="te-answer" data-answer="pair" data-model-id="${
+      html(other.modelId)}" role="group" aria-label="${html(reference)}">${titles}<span class="te-entry-names">${
+      pairName('b', other.name, name)}${pairName('small', base.name, shortModelName(base.name, peers))}</span>${cells}</div>`;
   }
   const table = (['cheapestStronger', 'strongestCheaper', 'fastest'] as const).slice(0, timed ? 3 : 2).flatMap((id, index) => {
     const row = rows[id];
@@ -171,7 +186,7 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
     const why = row.nearest ? words.nearest : words.reasons[index]!;
     const full = name + ' ' + spokenTier(modelId, effort);
     // One model's levels are told apart by their level alone.
-    const who = levels ? `<i class="te-answer-tier">${tier(modelId, effort)}</i>` : `<span class="te-name">${html(shortModelName(name, peers))}</span>`;
+    const who = levels ? `<i class="te-answer-tier">${tier(modelId, effort)}</i>` : `<span class="te-name" data-name="${html(shortModelName(name, peers))}">${html(shortModelName(name, peers))}</span>`;
     const values = figures(row);
     const spoken = [words.answers[index], full, ...values.map((value, column) => columns[column] + ' ' + value),
       ...used ? [words.used] : facts.read === false ? [] : [words.unused]].join(' · ');
@@ -180,12 +195,51 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
         `<span class="te-entry-figure" data-deciding="true"><strong data-role="te-answer-gain">${value}</strong><em data-role="te-answer-why">${why}</em></span>` :
         `<span class="te-entry-figure"><strong>${value}</strong></span>`).join('')}</div>`];
   }).join('');
-  return `${head(html((levels ? words.levelVerdict : words.verdict)[verdict as keyof typeof words.verdict]))}<div class="te-verdict-answers" data-columns="${columns.length}" role="group" aria-label="${html(reference)}">${titles}${table}</div>`;
+  const said = (beyondPlans ? words.planVerdict[verdict as keyof typeof words.planVerdict] : undefined) ??
+    (levels ? words.levelVerdict : words.verdict)[verdict as keyof typeof words.verdict];
+  return `${head(html(said))}<div class="te-verdict-answers" data-columns="${columns.length}" role="group" aria-label="${html(reference)}">${titles}${table}</div>`;
 }
 
-/** The hint takes its longest form that leaves 14 px before it, else goes; a reason stands only where it fits. */
+/** The middle cut of the model keys: the family is shortened, and the version with its size word stays. */
+function cutName(name: string, fits: (text: string) => boolean) {
+  const tail = name.match(/[- ][A-Za-z]{0,2}\d+(?:\.\d+)*(?:[- ][A-Za-z]+)*$/)?.[0] ?? '';
+  const short = fitName(name.slice(0, name.length - tail.length), tail, fits);
+  return fits(short) ? short : fitName(name, '', fits);
+}
+
+/** An element's width with nothing squeezing it, in fractions: under a point too wide already draws "…" (#2919). */
+function natural(element: HTMLElement) {
+  Object.assign(element.style, { width: 'max-content', maxWidth: 'none', flexShrink: '0' });
+  const { width } = element.getBoundingClientRect();
+  Object.assign(element.style, { width: '', maxWidth: '', flexShrink: '' });
+  return width;
+}
+
+/** Names too wide for their place are cut in the middle. The hint takes its longest form that leaves 14 px before it,
+ * else goes; a reason stands only where it fits. */
 export function fitEntry(lower: HTMLElement) {
+  const names = [...lower.querySelectorAll<HTMLElement>('[data-name]')];
+  // The plate names its model between "vs " and the level; elsewhere the name is all the element says.
+  const write = (node: HTMLElement, text: string) => {
+    if (node.dataset.before === undefined) node.textContent = text;
+    else node.firstChild!.textContent = node.dataset.before + text + ' ';
+  };
+  for (const node of names) write(node, node.dataset.name!);
+  // The hint is fitted after the names: while they are measured it takes no room.
   const hint = lower.querySelector<HTMLElement>('[data-role=te-entry-hint]');
+  if (hint) hint.hidden = true;
+  // The plate takes what the head leaves it, so it is cut last.
+  for (const node of names.sort((a, b) => Number(a.dataset.before !== undefined) - Number(b.dataset.before !== undefined))) {
+    // In the head, the other model of a pair shares the line with the plate: it keeps at least half of it.
+    const said = node.closest<HTMLElement>('[data-role=te-verdict]');
+    const plate = said?.parentElement!.querySelector<HTMLElement>('[data-role=te-base]');
+    const room = said && Math.max(said.parentElement!.clientWidth - natural(plate!) - 9, (said.parentElement!.clientWidth - 9) / 2);
+    const column = node.closest<HTMLElement>('.te-entry-name') ?? node;
+    write(node, cutName(node.dataset.name!, text => {
+      write(node, text);
+      return said ? natural(said) <= room! : natural(node) <= column.getBoundingClientRect().width + .05;
+    }));
+  }
   const verdict = lower.querySelector<HTMLElement>('[data-role=te-verdict]');
   if (hint && verdict) {
     hint.hidden = false;

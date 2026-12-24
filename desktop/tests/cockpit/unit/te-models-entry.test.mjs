@@ -6,7 +6,7 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
-const { modelUsage, comparisonOf, entryLower, historyRead } = await import(src + 'skins/te/models-entry.js');
+const { modelUsage, comparisonOf, entryLower, historyRead, unscoredCount } = await import(src + 'skins/te/models-entry.js');
 const { setHiddenMembers } = await import(src + 'members.js');
 const { allowsAction } = await import(src + 'skins/te/input.js');
 
@@ -99,6 +99,44 @@ test('local history counts as read only with a binding for a subscription in sco
   assert.equal(historyRead(history('local-history'), [row(second)]), false);
   assert.equal(historyRead(history('unavailable'), [row(first)]), false);
   assert.equal(historyRead({}, [row(first)]), false);
+});
+
+test('a drawn extra model that would change the answer makes the verdict name the plans', () => {
+  for (const [locale, plain, scoped] of [['en', 'Stronger ones all cost more', 'In your plans: stronger ones all cost more'],
+    ['zh-CN', '更强的都更贵', '订阅内更强的都更贵']]) {
+    const models = keys();
+    const said = list => entryLower(list, list[0], true, {}, locale).match(/data-verdict="[^"]*">([^<]*)</)[1];
+    const extra = (ability, cost) => key('Delta', [level('medium', ability, cost)], { unused: true, extra: true });
+    assert.equal(said(models), plain);
+    assert.equal(said([...models, extra(40, 3)]), plain);
+    assert.equal(said([...models, extra(40, 1)]), scoped);
+  }
+  for (const [locale, scoped] of [['en', 'In your plans: nothing stronger'], ['zh-CN', '订阅内没有更强的']]) {
+    // One offered model and one extra: two points, yet no pair to draw, the extra is in no answer.
+    const models = [key('Alpha', [level('medium', 20, 1)]), key('Delta', [level('medium', 40, 3)], { unused: true, extra: true })];
+    const lower = entryLower(models, models[0], true, {}, locale);
+    assert.ok(lower.includes('>' + scoped + '<'), lower);
+    assert.doesNotMatch(lower, /te-answer/);
+  }
+});
+
+test('a stronger provisional model is said not to be compared', () => {
+  for (const [locale, words] of [['en', '(provisional not compared)'], ['zh-CN', '（暂定的未比较）']]) {
+    const models = keys();
+    const said = () => entryLower(models, models[0], false, {}, locale).includes(`<span data-role="te-verdict-note">${words}</span>`);
+    assert.equal(said(), false);
+    models[1].model.efforts[0].provisional = true;
+    assert.equal(said(), true);
+    models[1].model.efforts[0].ability = 15;
+    assert.equal(said(), false);
+  }
+});
+
+test('a used model with no score to place it by is counted apart', () => {
+  const unscored = key('Delta', []), noCost = key('Echo', [level('medium', 20, null)]);
+  assert.equal(unscoredCount([...keys(), unscored, noCost]), 2);
+  // An unused one is not counted at all, and neither is one its subscription no longer offers.
+  assert.equal(unscoredCount([...keys(), { ...unscored, unused: true }, { ...noCost, chartExcluded: true }]), 0);
 });
 
 test('without a published time there is no fastest column', () => {

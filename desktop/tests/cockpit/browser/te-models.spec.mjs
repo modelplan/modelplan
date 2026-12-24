@@ -3544,6 +3544,26 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
         await shows();
         await capture(name);
       }
+      // The four states of the coordinator ruling on 2213b9b3.
+      for (const [name, entry, data, showAll, model, shows] of [
+        ['plans-nothing-stronger', 'all-subscriptions', plansUpTo(5), true, 4, () => expect(verdict).toHaveText(/plans|订阅内/)],
+        ['plans-cost-more', 'all-subscriptions', cheaperOutside(), true, undefined, () => expect(verdict).toHaveText(/plans|订阅内/)],
+        ['provisional-stronger', 'all-subscriptions', strongerLast(true), false, undefined,
+          () => expect(page.locator('[data-role=te-verdict-note]')).toBeVisible()],
+        ['not-scored', 'nine-used', oneUnscored(), false, undefined,
+          () => expect(page.locator('[data-role=te-model-count]')).toHaveText(/not scored|没有评分/)],
+        ['long-names-rows', 'all-subscriptions', longNames(publishedFive(() => {})), false, 4,
+          () => expect(page.locator('.te-entry-name').first()).toContainText('…')],
+        ['long-names-pair', 'subscription-two', longNames(entryNamed('subscription-two').data()), false, undefined,
+          () => expect(page.locator('.te-entry-names b')).toContainText('…')],
+      ]) {
+        const receive = await openEntry(page, entryNamed(entry), locale, data);
+        expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true, showAllModels: showAll })).toBe(true);
+        if (model !== undefined) await chooseModel(page, model);
+        await still(page);
+        await shows();
+        await capture(name);
+      }
     });
   }
 }
@@ -3684,3 +3704,146 @@ test('#2855 third review R4: with a ring drawn the count over the chart says tha
     await expect(count).toHaveText(counted);
   }
 });
+
+// The fixtures of the four states the coordinator ruled on, also captured by the further states above.
+/** No subscription offers Model `from`+1 and up: only "show all models" draws them. */
+function plansUpTo(from, change = () => {}) {
+  const data = publishedFive(change);
+  for (const subscription of data.details.subscriptions) {
+    subscription.reportedModels = subscription.reportedModels.filter(id => Number(id.split('-')[1]) < from);
+  }
+  return data;
+}
+/** Every stronger model in the plans costs more than Model 1; Model 6, outside them, costs half. */
+const cheaperOutside = () => plansUpTo(5, models => { models[5].efforts[1].cost = .5; });
+/** The lit Model 1 is the strongest of all but Model 11, whose ability may be tentative. */
+const strongerLast = provisional => publishedFive(models => {
+  models[0].efforts[1].ability = 90;
+  Object.assign(models[10].efforts[1], { ability: 95, provisional });
+});
+/** Ten models ran; the last has no published score. */
+function oneUnscored() {
+  const data = comparisonFixture(10);
+  for (const level of data.details.publishedModels[9].efforts) level.ability = null;
+  delete data.details.effortComparisons;
+  return withEffortComparisons(data);
+}
+/** Long names; two share a long beginning, one ends in a version and a size word. */
+const longNames = data => {
+  for (const model of data.details.publishedModels) model.name = model.name.replace('Model', 'Aurora Frontier Research Model');
+  data.details.publishedModels[3].name = 'DeepSeek Frontier Preview V4.1 Flash';
+  return data;
+};
+
+// #2855, the coordinator ruling on the design check at 2213b9b3: its four required changes.
+// Nothing of the head leaves the glass, is cut, or reaches the column titles under it.
+const expectHeadClear = async (page, step) => expect(await page.locator('.te-lower').evaluate(lower => {
+  const glass = document.querySelector('[data-role=te-screen]').getBoundingClientRect();
+  const parts = [...lower.querySelectorAll('[data-role=te-base], [data-role=te-verdict], [data-role=te-verdict-note], [data-role=te-entry-hint]:not([hidden])')];
+  const titles = lower.querySelector('.te-entry-columns > span').getBoundingClientRect();
+  return parts.filter(node => {
+    const box = node.getBoundingClientRect();
+    return node.scrollWidth > node.clientWidth + 1 || box.left < glass.left || box.right > glass.right || box.bottom > titles.top;
+  }).map(node => node.textContent);
+}), step).toEqual([]);
+
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN';
+
+  test(`#2855 ruling 1: long names are cut in the middle, so the answers and the pair stay apart (${locale})`, async ({ page }) => {
+    // The name's own ink, in fractions, against the box that would cut it: under a point too wide already draws "…".
+    const fits = async (locator, step) => expect(await locator.evaluate(node => {
+      const ink = document.createRange();
+      ink.selectNodeContents(node);
+      const style = getComputedStyle(node);
+      const room = (node.closest('.te-entry-name') ?? node).getBoundingClientRect().width -
+        parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return ink.getBoundingClientRect().width - room;
+    }), step).toBeLessThanOrEqual(.1);
+    // Model 5 lit, the three rows name three models.
+    await openEntry(page, entryNamed('all-subscriptions'), locale, longNames(publishedFive(() => {})));
+    await chooseModel(page, 4);
+    const names = page.locator('.te-entry-row .te-entry-name .te-name');
+    await expect(names).toHaveText([/^Aurora.*… 6$/, /^Dee.*… V4\.1 Flash$/, /^Aurora.*… 1$/]);
+    for (const name of await names.all()) await fits(name, await name.textContent());
+    await expect(page.locator('.te-entry-row .te-entry-name').first()).toHaveAttribute('title', /^Aurora Frontier Research Model 6 /);
+    // Two models and no more: the pair's two names, and the plate where the head leaves it less than its name.
+    await openEntry(page, entryNamed('subscription-two'), locale, longNames(entryNamed('subscription-two').data()));
+    for (const [selector, ends] of [['.te-entry-names b', /^Aurora.*… 3$/], ['.te-entry-names small', /^Aurora.*… 1$/]]) {
+      await expect(page.locator(selector)).toHaveText(ends);
+      await fits(page.locator(selector), selector);
+    }
+    // In the head the other model's name leaves the plate its half of the line.
+    const plate = page.locator('[data-role=te-base]');
+    await expect(page.locator('[data-role=te-verdict]')).toHaveText(/^Aurora.*… 3 ★M$/);
+    await expect(plate).toHaveText(zh ? /^比 Aurora.*… 1 ★M$/ : /^vs Aurora.*… 1 ★M$/);
+    await fits(plate, 'plate');
+    await expectHeadClear(page, 'pair');
+    // A name with room stays whole.
+    await openEntry(page, entryNamed('all-subscriptions'), locale);
+    await expect(names.first()).toHaveText('Model 2');
+    await expect(plate).toHaveText(zh ? '比 Model 1 ★M' : 'vs Model 1 ★M');
+  });
+
+  test(`#2855 ruling 2: a drawn extra model that would change the answer makes the head name its scope (${locale})`, async ({ page }) => {
+    const verdict = page.locator('[data-role=te-verdict]');
+    const showAll = receive => receive('appearance', { ...appearance, locale, theme: 'day', reduceMotion: true, showAllModels: true });
+    for (const [state, data, choose, plain, scoped] of [
+      // Model 5 is the strongest the plans offer; the drawn extra ones are stronger.
+      ['nothing stronger', plansUpTo(5), 4, zh ? '没有更强的' : 'Nothing stronger',
+        zh ? '订阅内没有更强的' : 'In your plans: nothing stronger'],
+      ['all cost more', cheaperOutside(), undefined, zh ? '更强的都更贵' : 'Stronger ones all cost more',
+        zh ? '订阅内更强的都更贵' : 'In your plans: stronger ones all cost more'],
+    ]) {
+      const receive = await openEntry(page, entryNamed('all-subscriptions'), locale, data);
+      if (choose !== undefined) await chooseModel(page, choose);
+      await expect(verdict, state).toHaveText(plain);
+      expect(await showAll(receive)).toBe(true);
+      await expect(verdict, state).toHaveText(scoped);
+      await still(page);
+      await expectHeadClear(page, state);
+    }
+    // Drawn extra models that are stronger and dearer leave "all cost more" true as it stands.
+    const receive = await openEntry(page, entryNamed('all-subscriptions'), locale, plansUpTo(5));
+    expect(await showAll(receive)).toBe(true);
+    await expect(page.locator('[data-role=te-effort-map] g[data-model-id="comparison-10"]')).toHaveCount(1);
+    await expect(verdict).toHaveText(zh ? '更强的都更贵' : 'Stronger ones all cost more');
+  });
+
+  test(`#2855 ruling 3: a stronger provisional model is said not to be compared (${locale})`, async ({ page }) => {
+    const note = page.locator('[data-role=te-verdict-note]'), verdict = page.locator('[data-role=te-verdict]');
+    const words = zh ? '（暂定的未比较）' : '(provisional not compared)';
+    await openEntry(page, entryNamed('all-subscriptions'), locale, strongerLast(true));
+    await expect(verdict).toHaveText(zh ? '没有更强的' : 'Nothing stronger');
+    await expect(note).toHaveText(words);
+    await expect(note).toBeVisible();
+    await expectHeadClear(page, 'nothing stronger');
+    // No new mark on the chart.
+    await expect(page.locator('[data-role=te-effort-map]')).not.toContainText(zh ? '暂定' : /provisional/i);
+    await openEntry(page, entryNamed('all-subscriptions'), locale, publishedFive(models => { models[1].efforts[1].provisional = true; }));
+    await expect(verdict).toHaveText(zh ? '更强的都更贵' : 'Stronger ones all cost more');
+    await expect(note).toHaveText(words);
+    await expectHeadClear(page, 'all cost more');
+    // A tentative ability below the lit model's changes nothing that is said.
+    await openEntry(page, entryNamed('all-subscriptions'), locale, publishedFive(models => {
+      models[0].efforts[1].ability = 90;
+      models[10].efforts[1].provisional = true;
+    }));
+    await expect(verdict).toBeVisible();
+    await expect(note).toHaveCount(0);
+  });
+
+  test(`#2855 ruling 4: the count says how many used models have no score (${locale})`, async ({ page }) => {
+    await openEntry(page, entryNamed('nine-used'), locale, oneUnscored());
+    const count = page.locator('[data-role=te-model-count]');
+    await expect(page.locator('[data-role=te-effort-map] :is(.used-model, [data-role=te-selected-used-point])')).toHaveCount(9);
+    await expect(count).toHaveText(zh ? '用过 9 个 · 1 个没有评分' : '9 used · 1 not scored');
+    // The title line holds it beside the legend.
+    expect(await page.locator('.te-screen-title').evaluate(title => {
+      const glass = document.querySelector('[data-role=te-screen]').getBoundingClientRect();
+      return [...title.querySelectorAll('h1, h2, small, b, span')].filter(node => node.getClientRects().length &&
+        (node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).overflow !== 'visible' ||
+          node.getBoundingClientRect().right > glass.right + .5)).map(node => node.textContent);
+    })).toEqual([]);
+  });
+}

@@ -113,7 +113,8 @@ export function buildModelsComparison(models: readonly ComparisonModel[], option
       own.find(({ point }) => point.used) ?? recent ?? strongest;
   const base = chosen?.point;
   const none = { cheapestStronger: null, strongestCheaper: null, fastest: null };
-  if (!base) return { mode, points: [], base, usedCount, verdict: null, answers: none, rows: none };
+  if (!base) return { mode, points: [], base, usedCount, verdict: null, beyondPlans: false, provisionalStronger: false,
+    answers: none, rows: none };
 
   // The verdict and the answers are chosen from every offered model, drawn or not: a claim about "the cheapest" or
   // "none" that left models out would not be true. What they name is drawn below.
@@ -151,6 +152,15 @@ export function buildModelsComparison(models: readonly ComparisonModel[], option
     points = points.filter(point => point.used || point === base || places.has(point));
   }
 
+  // "Nothing stronger" and "all cost more" speak of the plans: where a drawn extra model says otherwise, the head says so.
+  const drawn = new Set(points);
+  const beyondPlans = !single && (verdict === 'no-stronger' || verdict === 'stronger-cost-more') &&
+    candidates.some(({ point, entry }) => entry.extra && drawn.has(point) && point !== base && !point.provisional &&
+      strongerThan(point, base) && (verdict === 'no-stronger' || point.cost <= base.cost));
+  // A stronger tentative ability was left out of the verdict, whether an offered model carries it or a drawn extra one.
+  const provisionalStronger = !single && verdict !== null && candidates.some(({ point, entry }) =>
+    (!entry.extra || drawn.has(point)) && point !== base && point.provisional && strongerThan(point, base));
+
   // Eight names: the lit point, the points the answers name, then the used models in usage order, then the unused ones.
   const peers = points.filter(point => point !== base);
   const names = new Set([base, ...new Set([...named, ...peers.filter(point => point.used), ...peers.filter(point => !point.used)])]
@@ -161,6 +171,8 @@ export function buildModelsComparison(models: readonly ComparisonModel[], option
     base,
     usedCount,
     verdict,
+    beyondPlans,
+    provisionalStronger,
     answers: { cheapestStronger: answer(cheapestStronger, base), strongestCheaper: answer(strongestCheaper, base),
       fastest: answer(fastest, base) },
     rows,
