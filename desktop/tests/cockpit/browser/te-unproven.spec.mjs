@@ -554,6 +554,9 @@ for (const theme of ['day', 'night']) {
         const range = document.createRange();
         range.selectNodeContents(node);
         const text = range.getBoundingClientRect();
+        // P2-60 draws the lever labels twice; the thumb's copy hides the labels it is not over. A label partly under it still counts.
+        const lit = node.closest('.te-range-lit')?.getBoundingClientRect();
+        if (lit && (text.right <= lit.left + 1 || text.left >= lit.right - 1)) continue;
         // The measured box is the font's content area, which is taller than a tight line; only the line itself is drawn text.
         const leading = Math.max(0, (range.getClientRects()[0].height - (parseFloat(style.lineHeight) || Infinity)) / 2);
         const top = text.top + leading, bottom = text.bottom - leading;
@@ -573,6 +576,7 @@ for (const theme of ['day', 'night']) {
     const names = /ModelPlan|Claude Code|Claude|Codex|Cursor|Gemini CLI|Alpha|Bravo|Workshop|API|token|XH|MAX|Esc|Enter|\bwork\b|codex|claude|cursor|gemini/g;
     for (const { words, cut } of found) {
       expect(words.replace(names, '').match(/(?<![A-Za-z])[A-Za-z]{2,}(?![A-Za-z])/g) ?? [], words).toEqual([]);
+      // The 120 point name column shows "Claude Code" whole on every page (#2032).
       expect(cut).toEqual([]);
     }
   });

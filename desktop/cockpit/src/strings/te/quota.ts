@@ -38,25 +38,81 @@ export function teGapSpan(locale: keyof typeof teCopy, milliseconds: number): st
   return locale === 'zh-CN' ? `${count} 小时` : `${count} ${count === 1 ? 'hour' : 'hours'}`;
 }
 
+/** A subscription's monthly quota has one name everywhere (#2607). "MCP" is only ZCode's call count. */
+export const teMonth = { en: 'Month', 'zh-CN': '月' } as const;
+/** The second column: its title, and what a month's small text starts with while weeks stand in the same column. */
+export const teLongColumn = {
+  en: { week: 'Week', month: 'Month', both: 'Week / Month', prefix: 'mo' },
+  'zh-CN': { week: '周', month: '月', both: '周 / 月', prefix: '月' },
+} as const;
+
+/** The Glance's own words (#2607). Nothing here says a quota lasts unless the engine judged it. */
+export const teGlanceWords = {
+  en: {
+    all: (count: number) => `Quota · All ${count}`, more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Deck`,
+    unread: 'not read yet · see what first', waiting: 'waiting for consent',
+    used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)', week: 'week', month: 'month', day: 'day', other: 'other', tighterHidden: (name: string) => `${name} is tighter, not shown here`, read: (time: string) => `read ${time}`,
+    nothingNow: 'Nothing can be read now', noCurrent: 'No current reading', noRunOut: 'No early run-out known',
+    noneCurrent: (count: number) => `None of the ${count} has a current reading`,
+    lastsNamed: (names: string[]) => {
+      const all = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)} last to their reset` : `${names[0]} lasts to its reset`;
+      return all[0]!.toUpperCase() + all.slice(1);
+    },
+    restLasts: (count: number) => `The other ${count} last to their reset`,
+    restSome: (good: number, count: number) => `${good} of the other ${count} last to their reset`,
+    restChanges: (count: number, days: number) => `${count} more ${count === 1 ? 'change' : 'changes'} in these ${days} days, see the rows`,
+    restNone: (count: number) => `No early run-out known for the other ${count}`,
+    restNoneWithin: (count: number, days: number) => `No early run-out known in ${days} days for the other ${count}`,
+  },
+  'zh-CN': {
+    all: (count: number) => `额度 · 全部 ${count} 个`, more: (count: number) => `另外 ${count} 个`, moreLabel: (count: number) => `另外 ${count} 个，在完整面板里看`,
+    unread: '还没读 · 进去看要读什么', waiting: '等你同意',
+    used: '用完', payg: '按量', separator: '、', lastsOne: '够用到恢复', lastsAll: '都够用到恢复', pace: '（按当前速度）', week: '周', month: '月', day: '日', other: '其他', tighterHidden: (name: string) => `${name}更紧，这里没显示`, read: (time: string) => `${time} 读到`,
+    nothingNow: '现在都读不到', noCurrent: '没有当前读数', noRunOut: '没有已知的提前用完',
+    noneCurrent: (count: number) => `${count} 个都没有当前读数`,
+    lastsNamed: (names: string[]) => names.length > 1 ? `${names.slice(0, -1).join('、')}和${names.at(-1)}都够用到恢复` : `${names[0]}够用到恢复`,
+    restLasts: (count: number) => `其余 ${count} 个都够用到恢复`,
+    restSome: (good: number, count: number) => `其余 ${count} 个里，${good} 个够用到恢复`,
+    restChanges: (count: number, days: number) => `还有 ${count} 个这 ${days} 天里有变化，看上面的行`,
+    restNone: (count: number) => `其余 ${count} 个没有已知的提前用完`,
+    restNoneWithin: (count: number, days: number) => `其余 ${count} 个 ${days} 天内没有已知的提前用完`,
+  },
+} as const;
+
+/** When a quota is back, in one unit for the narrow rows: the whole form, and the one without "后" / "in". Each unit
+ *  rounds up, as teCountdown does (Q12: time still to wait is never written earlier than the truth). An unknown time is
+ *  said, never left out. */
+export function teBackIn(locale: keyof typeof teCopy, milliseconds: number, long: boolean): [string, string] {
+  const zh = locale === 'zh-CN';
+  const minutes = Math.max(1, Math.ceil(milliseconds / 60_000)), hours = Math.ceil(milliseconds / 3_600_000);
+  const time = !Number.isFinite(milliseconds) ? (zh && long ? '?天' : '?') : minutes < 60 ? minutes + (zh ? '分' : 'm') :
+    hours < 24 ? hours + (zh ? '时' : 'h') : Math.ceil(milliseconds / 86_400_000) + (zh ? '天' : 'd');
+  return zh ? [time + '后', time] : ['in ' + time, time];
+}
+
+/** A duration of days and hours without its hours, for a column too narrow for both: "20d 20h" reads "20d". */
+export const teWithoutHours = (duration: string) => duration.replace(/(\d+(?:d|天)) ?\d+(?:h|时)/, '$1');
+
 /** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. */
 export function teWindowWord(locale: keyof typeof teCopy, window: { role: string; durationSeconds: number | null; label: { en: string; zh: string } }): string {
-  if (locale === 'zh-CN') return window.label.zh;
+  if (locale === 'zh-CN') return window.role === 'weekly' && window.label.zh === '每周' ? '周' : window.label.zh;
   if (window.durationSeconds === 18_000) return '5-hour';
-  return window.role === 'weekly' ? 'weekly' : window.label.en;
+  return window.role === 'weekly' ? 'weekly' : window.label.en === teMonth.en ? 'monthly' : window.label.en;
 }
 
 /** Q15: a trusted early run-out, written on the window's own line. The time is the same number as the conclusion line. */
-export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: { text: string; dated: boolean }): string {
-  return locale === 'zh-CN' ? `约 ${time} 用完（按当前速度）` : `${dated ? 'Out' : 'Runs out'} ~${time} (at current pace)`;
+export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: { text: string; dated: boolean }, basis = true): string {
+  return locale === 'zh-CN' ? `约 ${time} 用完${basis ? '（按当前速度）' : ''}` : `${dated ? 'Out' : 'Runs out'} ~${time}${basis ? ' (at current pace)' : ''}`;
 }
 
 export const teQuotaWords = {
   en: {
-    unknownReset: 'Time unknown',
+    unknownReset: 'Time unknown', unknownAfterLabel: 'unknown', noNewReading: 'No new reading',
     slowerPace: 'Below even pace',
     fasterPace: 'Above even pace',
     waitForReset: 'Wait for the reset',
     failedAll: "Can't read the latest quota · the greyed numbers below are the last read",
+    unreadNow: 'Nothing can be read right now',
     backToNow: 'Back to now',
     dragHelp: 'Drag or press ▶ to look ahead',
     previousEvent: 'Previous event',
@@ -70,14 +126,17 @@ export const teQuotaWords = {
     networkHint: 'Check the connection and retry now.',
     lastSuccessful: 'Last successful read ',
     noPrevious: 'There is no previous reading for this subscription.',
+    lastOk: 'last ok ',
+    greyedUntilRead: 'Greyed numbers are from then; a new read replaces them',
     openSystemSettings: 'Open System Settings',
   },
   'zh-CN': {
-    unknownReset: '时间未知',
+    unknownReset: '时间未知', unknownAfterLabel: '时间未知', noNewReading: '没有当前读数',
     slowerPace: '用得比时间慢',
     fasterPace: '用得比时间快',
     waitForReset: '等它恢复',
     failedAll: '读不到最新额度 · 下面是上次读到的数（已变灰）',
+    unreadNow: '现在都读不到',
     backToNow: '回到现在',
     dragHelp: '拖动或按 ▶ 看以后',
     previousEvent: '上一件',
@@ -91,6 +150,8 @@ export const teQuotaWords = {
     networkHint: '检查网络连接后重试',
     lastSuccessful: '上次成功 ',
     noPrevious: '这项订阅还没有成功读取的额度',
+    lastOk: '上次成功 ',
+    greyedUntilRead: '上面是那时读到的数，已经变灰；读到新的会自动换掉',
     openSystemSettings: '打开系统设置',
   },
 } as const;
@@ -105,11 +166,15 @@ export const teEventMonthDay = {
 export const teGlanceConclusion = {
   en: {
     unavailable: 'Nothing available now · return time unknown',
-    earliest: (name: string, time: string) => `Nothing available now · earliest: ${name} back ${time}`,
-    none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range}`,
+    // The whole form, then the one a long name or date leaves room for: the time is never cut.
+    earliest: (name: string, time: string) => [`None available · ${name} back ${time}`, `${name} back ${time}`],
+    // A sentence writes the days out; the bare "30d" is the label of a key (D516 #6).
+    none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range === '30d' ? '30 days' : range}`,
     // An empty time is the preview's form: the plate before the text already says when (spec section 5).
     restore: (time: string) => ['back', time].filter(Boolean).join(' '),
     overage: (time: string) => ['back within quota', time, '(pay-as-you-go now)'].filter(Boolean).join(' '),
+    overageShort: (time: string) => ['back within quota', time, '(PAYG now)'].filter(Boolean).join(' '),
+    overageTight: (time: string) => time ? `PAYG until ${time}` : 'PAYG now',
     forecast: (window: string, time: string) => [window, 'runs out', time && `~${time}`, '(at current pace)'].filter(Boolean).join(' '),
     reset: (window: string, time: string) => [window, 'resets', time].filter(Boolean).join(' '),
     announced: (time: string) => ['announced reset', time, '(unconfirmed)'].filter(Boolean).join(' '),
@@ -118,10 +183,12 @@ export const teGlanceConclusion = {
   },
   'zh-CN': {
     unavailable: '现在都用不了 · 恢复时间未知',
-    earliest: (name: string, time: string) => `现在都用不了 · 最早 ${name} ${time} 恢复`,
+    earliest: (name: string, time: string) => [`现在都用不了 · 最早 ${name} ${time} 恢复`],
     none: (range: string) => `${range}内没有已知变化`,
     restore: (time: string) => [time, '恢复'].filter(Boolean).join(' '),
     overage: (time: string) => [time, '回到额度内（现在按量）'].filter(Boolean).join(' '),
+    overageShort: (time: string) => `${[time, '回到额度内'].filter(Boolean).join(' ')}（现在按量）`,
+    overageTight: (time: string) => time ? `按量中，${time} 恢复` : '现在按量',
     forecast: (window: string, time: string) => `${window ? window + '额' : ''}${time ? `约 ${time} ` : ''}用完（按当前速度）`,
     reset: (window: string, time: string) => `${window ? window + '额' : ''}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
     announced: (time: string) => time ? `官宣 ${time} 重置（待确认）` : '官宣重置（待确认）',
@@ -176,6 +243,11 @@ export function teResetText(locale: keyof typeof teCopy, duration: string, deple
     (depleted ? 'Resets in ' : 'In ') + duration;
 }
 
+/** A one-time grant's end. It lapses then; nothing resets or comes back. */
+export function teExpiryText(locale: keyof typeof teCopy, duration: string) {
+  return locale === 'zh-CN' ? duration + '后到期' : 'Expires in ' + duration;
+}
+
 /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; null without a duration. */
 export function teShortWindow(locale: keyof typeof teCopy, seconds: number | null): string | null {
   if (!seconds) return null;
@@ -220,13 +292,13 @@ export const teHomeQuotaWords = {
     unassignedHistory: 'Unassigned history',
     mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
     seeUsage: 'See {page}',
-    reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
+    reserve: 'Reserve', reserveUnit: '×', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },
   'zh-CN': {
     noUsageSource: '这家不给用量', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
     unassignedHistory: '历史未归属',
     mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
-    reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
+    reserve: '储备', reserveUnit: '次', reserveExpires: '{when}后到期', windows: '额度窗口',
   },
 } as const;
 

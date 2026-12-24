@@ -89,7 +89,7 @@ test('#2095 Destination preserves the session cap notice for older snapshots', (
   delete usage.subscriptionProjects;
   usage.otherSessions.count = 1;
   const { top } = where(data);
-  assert.match(top, /More sessions fall outside this list/);
+  assert.match(top, /More not listed/);
   assert.doesNotMatch(top, /ZCode history can’t be linked to an account/);
 });
 
@@ -123,24 +123,31 @@ test('#2609 Quota never calls a subscription unused while its tool has unassigne
     ['zh-CN', '本机未用', '本机在此范围内未用', '历史未归属', /历史无法归到账号/],
   ]) {
     const readings = () => {
-      const home = renderHomeUsage({ appearance: { locale }, range: '30d', model: { data }, rows: [row], models: [] }, true, now);
-      // The All column and the selected account's own row.
-      return [home.column(row), home.detailRow(row)];
+      const home = renderHomeUsage({ appearance: { locale }, range: '30d', model: { data }, rows: [row], models: [] }, true, now, now);
+      // The All column and the selected account's own Today and 7 days rows.
+      return [home.column(row), ...home.detailRows(row)];
     };
-    data.history.usage.recent30d.bindings = [unboundEntry('zcode')];
+    // Each reading looks at its own range, so the three ranges get the same history.
+    const history = bindings => {
+      for (const window of ['today', 'recent7d', 'recent30d']) data.history.usage[window].bindings = bindings;
+    };
+    history([unboundEntry('zcode')]);
     for (const html of readings()) {
       assert.ok(html.includes(label), locale + ' says the history is unassigned');
       assert.match(html, title);
       assert.ok(!html.includes(none) && !html.includes(noneTitle), locale + ' does not claim there was no use');
     }
     // Sessions without a token count are still use.
-    data.history.usage.recent30d.bindings = [unboundEntry('zcode', { tokens: { total: 0, output: 0, complete: false } })];
+    history([unboundEntry('zcode', { tokens: { total: 0, output: 0, complete: false } })]);
     for (const html of readings()) assert.ok(html.includes(label));
     // Another tool's history, or none at all in this range, leaves the measured zero as it was.
     for (const bindings of [[unboundEntry('claude-code')], []]) {
-      data.history.usage.recent30d.bindings = bindings;
+      history(bindings);
       for (const html of readings()) assert.ok(html.includes(none) && !html.includes(label));
     }
+    // Unassigned history in the 7 days alone marks that row only.
+    data.history.usage.recent7d.bindings = [unboundEntry('zcode')];
+    assert.deepEqual(readings().map(html => html.includes(label)), [false, false, true]);
   }
 });
 
@@ -184,5 +191,27 @@ test('#2095 Quota describes measured zero usage as local in both languages', () 
   for (const [locale, label] of [['en', 'None on this Mac'], ['zh-CN', '本机未用']]) {
     const { column } = renderHomeUsage({ appearance: { locale }, range: 'today', model: { data }, rows: [row] }, true, now);
     assert.ok(column(row).includes(label));
+  }
+});
+
+test('#2592 the usage column describes usage only: a failed ZCode read is neither named there nor called unreported', () => {
+  const timedOut = { ...row, account: { ...row.account, lastFailure: { code: 'timeout' } } };
+  const firstFailure = { ...row, account: undefined, failed: true };
+  for (const [locale, noRecord, notReported, cannotRead] of [
+    ['en', 'No record', 'Not reported', "Can't read"], ['zh-CN', '没有记录', '这家不给用量', '读不到'],
+  ]) {
+    const { column, detailRows } = renderHomeUsage({ appearance: { locale }, range: 'today', rows: [row] }, true, now, now);
+    const detailRow = item => detailRows(item).join('');
+    for (const draw of [column, detailRow]) {
+      // #2501: only a vendor with neither local history nor model usage is called unreported; ZCode keeps local history.
+      const walletOnly = { ...row, row: { id: 'deepseek', kind: 'tool', name: { en: 'DeepSeek', zh: 'DeepSeek' } } };
+      assert.ok(draw(walletOnly).includes(notReported), locale + ' keeps the usual missing-usage label');
+      assert.ok(draw(row).includes(noRecord) && !draw(row).includes(notReported), locale + ' does not call ZCode unreported');
+      for (const failed of [timedOut, firstFailure]) {
+        const html = draw(failed).replaceAll('&#39;', "'");
+        assert.ok(html.includes(noRecord), locale + ' says there is no usage record');
+        assert.ok(!html.includes(notReported) && !html.includes(cannotRead), locale + ' says nothing about the quota read');
+      }
+    }
   }
 });

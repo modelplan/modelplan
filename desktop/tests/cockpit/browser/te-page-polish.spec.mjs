@@ -49,24 +49,28 @@ test('#2029: unavailable model keys are blank opaque grey slots in both finishes
   }
 });
 
-test('#2032: Usage shows Claude Code in full and truncates GitHub Copilot in both languages and finishes', async ({ page }) => {
+test('#2032: Usage shows Claude Code and GitHub Copilot in full and truncates a longer name, in both languages and finishes', async ({ page }) => {
   for (const locale of ['en', 'zh-CN']) {
     for (const theme of ['day', 'night']) {
       await test.step(locale + ' ' + theme, async () => {
         const fixture = acceptanceFixture();
+        const longName = 'A very long synthetic subscription name';
         fixture.data.projection.rows[2].name = { en: 'GitHub Copilot', zh: 'GitHub Copilot' };
+        fixture.data.projection.rows[3].name = { en: longName, zh: longName };
         await openDeck(page, fixture, theme, locale);
         await page.locator('[data-act=page1]').click();
         const name = full => page.locator('[data-role=te-usage-rows] .te-usage-name > b').filter({ hasText: full });
         const measure = node => ({ column: node.parentElement.offsetWidth, content: node.scrollWidth, available: node.clientWidth });
-        await expect(name('Claude Code')).toBeVisible();
-        const claude = await name('Claude Code').evaluate(measure);
-        expect.soft(claude.column).toBeGreaterThanOrEqual(100);
-        expect.soft(claude.content).toBeLessThanOrEqual(claude.available);
-        await expect(name('GitHub Copilot')).toHaveAttribute('title', 'GitHub Copilot');
-        await expect(name('GitHub Copilot')).toHaveCSS('text-overflow', 'ellipsis');
-        const copilot = await name('GitHub Copilot').evaluate(measure);
-        expect.soft(copilot.content).toBeGreaterThan(copilot.available);
+        for (const whole of ['Claude Code', 'GitHub Copilot']) {
+          await expect(name(whole)).toBeVisible();
+          const size = await name(whole).evaluate(measure);
+          expect.soft(size.column).toBeGreaterThanOrEqual(100);
+          expect.soft(size.content).toBeLessThanOrEqual(size.available);
+        }
+        await expect(name(longName)).toHaveAttribute('title', longName);
+        await expect(name(longName)).toHaveCSS('text-overflow', 'ellipsis');
+        const cut = await name(longName).evaluate(measure);
+        expect.soft(cut.content).toBeGreaterThan(cut.available);
       });
     }
   }

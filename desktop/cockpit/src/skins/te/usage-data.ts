@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { WireCockpitData } from '../../../generated/wire.js';
+import { providerCatalogue } from '../../../generated/providers.js';
 import { teCommonWords } from '../../strings/te/common.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import type { CockpitRange } from '../../range.js';
@@ -106,6 +107,13 @@ export function providerHistoryNotice(data: WireCockpitData | undefined, selecte
     case 'partial': return words.historyPartial;
     default: return undefined;
   }
+}
+
+// Only integrations with neither local history nor model usage get the quota-only explanation.
+export function quotaOnlyUsage(row: QuotaRow): boolean {
+  return row.row.kind === 'tool' && providerCatalogue.providers.some(provider =>
+    provider.id === row.row.id && provider.capabilities.localHistory.support === 'unsupported' &&
+    provider.capabilities.modelUsage.support === 'unsupported');
 }
 
 /** "Allow local history in Settings" with the key that goes there; other notices stay plain sentences. */

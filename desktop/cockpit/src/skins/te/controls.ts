@@ -4,7 +4,7 @@ import { keyEffort, shortModelName } from '../../../shared/runtime/model-display
 import { teParams } from '../../../generated/te-params.js';
 import { COCKPIT_RANGES } from '../../range.js';
 import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
-import { teHardwareWords } from '../../strings/te/hardware.js';
+import { lockedKeyReason } from './input.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend } from './brand.js';
 import { dotMatrix, effortMark } from './dot.js';
@@ -68,7 +68,7 @@ export function buildControls(c: TE) {
   c.root.innerHTML = `<div class="te-chassis" aria-hidden="true"></div><div class="te-face" aria-hidden="true"></div>
     <i class="te-brand" data-grid aria-hidden="true"></i>
     <svg class="te-wordmark" width="120" height="24" aria-label="ModelPlan"><text data-role="wordmark" x="0" y="20">ModelPlan</text></svg>
-    <div class="te-range" data-grid role="group"><i class="te-range-thumb" aria-hidden="true"></i>${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}<i class="te-range-ghost" aria-hidden="true"></i></div>
+    <div class="te-range" data-grid role="group">${rangeInk()}<i class="te-range-thumb" aria-hidden="true"><i class="te-range-lit">${rangeInk()}</i></i>${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}<i class="te-range-ghost" aria-hidden="true"></i></div>
     ${c.button('te-close', 'close')}${c.button('te-all', 'all')}
     ${c.glance ? '' : Array.from({length: PAGE_SIZE}, (_, index) => c.button('te-subscription', String(index), 'te-sub')).join('')}
     ${c.button('te-next', 'next')}${c.button('te-alert', 'alerts')}
@@ -118,6 +118,7 @@ export function paintFinish(c: TE) {
   c.root.dataset.contrast = String(!!c.appearance.teContrast || matchMedia('(prefers-contrast: more)').matches);
   document.documentElement.lang = c.appearance.locale;
   c.root.dataset.reduceMotion = String(c.appearance.reduceMotion || (!c.appearance.teMotionOff && c.reduced.matches));
+  c.root.dataset.steadyLamp = String(c.appearance.teSteadyLamp === true);
 }
 
 export function synchronizeActivityLamps(c: TE) {
@@ -135,6 +136,9 @@ export function synchronizeActivityLamps(c: TE) {
 
 /** Writes a key's content only when it changed. A press held across a repaint ends on the node it began on; replacing the children takes its click away. */
 const written = new WeakMap<Element, string>();
+/** P2-60 (TE-D26-129): the lever's printed ink is two copies of the labels, one outside the thumb and one clipped to it. */
+const rangeInk = () => '<i class="te-range-ink" aria-hidden="true">' + COCKPIT_RANGES.map(() => '<span></span>').join('') + '</i>';
+
 export function writeKey(element: Element, html: string, text = false) {
   const next = (text ? 'text:' : 'html:') + html;
   if (written.get(element) === next) return;
@@ -152,7 +156,8 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
   const close = c.get<HTMLButtonElement>('te-close'), all = c.get<HTMLButtonElement>('te-all');
   writeKey(close, icon(4) + print(c, close, { text: c.text('close'), icon: 'close' }).text);
   writeKey(all, print(c, all, { text: c.text('all') }).text, true);
-  all.setAttribute('aria-pressed', String(!selected));
+  // #2501: a managed subscription waiting for consent has no row, and its open review is not All.
+  all.setAttribute('aria-pressed', String(!selected && !pendingTools(c).some(tool => c.scope === 'consent:' + tool.id)));
   const pageKey = c.get<HTMLButtonElement>('te-next');
   pageKey.disabled = maxPage === 0;
   writeKey(pageKey, icon(5) + print(c, pageKey, { text: teShellKeyWords[c.appearance.locale].next, icon: 'next' }).text);
@@ -168,6 +173,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     writeKey(button, print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text, true);
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(value === c.range));
+    for (const ink of c.root.querySelectorAll('.te-range-ink')) ink.children[index].textContent = button.textContent;
   });
   c.subKeys.forEach((button, index) => {
     const row = detectionList ? undefined : visible[index];
@@ -223,10 +229,8 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     // A blank key prints nothing, so its name and its disabled reason live in the accessibility metadata only:
     // aria-label names it and the title (also the tooltip, as More has always had) gives the reason.
     if (button.disabled) {
-      const waiting = !c.models.length && c.rows.some(row => row.consent);
-      const words = teHardwareWords[c.appearance.locale];
       button.setAttribute('aria-label', index === 3 ? c.text('moreModels') : `${tePageNames[c.appearance.locale][3]} ${index + 1}`);
-      button.title = waiting ? words.locked : words.noMoreModels;
+      button.title = lockedKeyReason(c, button);
     } else {
       if (index !== 3 && entry) {
         // The name replaces the printed content for a screen reader, so it also says the effort and the ★ the key prints.

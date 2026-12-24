@@ -31,7 +31,7 @@ function crossesKnobCentre(from: KnobPoint, to: KnobPoint) {
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
 
 function glanceRows(c: TE) {
-  return [...c.top.querySelectorAll<HTMLButtonElement>('button[data-role="glance-row-open"], button[data-act^="consent-review:"]')];
+  return [...c.top.querySelectorAll<HTMLButtonElement>('button[data-role="glance-row-open"], button[data-role="glance-rest"], button[data-act^="consent-review:"]')];
 }
 
 export function select(c: TE, index: number) {
@@ -45,9 +45,8 @@ export function select(c: TE, index: number) {
   const position = c.page * PAGE_SIZE + index;
   if (c.root.dataset.tourStep !== undefined && c.rows[position]?.consent) return;
   if (c.rows.every(row => row.consent)) {
-    if (c.managedSubscriptions) return;
     const tool = pendingTools(c)[position];
-    if (tool) c.act('consent-review:' + tool.id);
+    if (tool) c.act('consent-disclosure:' + tool.id);
     return;
   }
   const row = c.rows[position];
@@ -96,13 +95,15 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
   return !owner || owner === 'alerts' &&
     (action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings' ||
       !c.glance && action !== undefined &&
-        (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-model:\d+)$/.test(action) || action.startsWith('consent-review:')));
+        (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-model:\d+)$/.test(action) ||
+          action.startsWith('consent-review:') || action.startsWith('consent-disclosure:')));
 }
 
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (!allowsAction(c, action, button)) return;
   const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
-    /^[0-3]$/.test(action) ? c.subKeys[Number(action)] : undefined);
+    /^[0-3]$/.test(action) ? c.subKeys[Number(action)] :
+    /^model[0-3]$/.test(action) ? c.modelButtons[Number(action.slice(5))] : undefined);
   if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
   c.clearModelComparison?.();
   if (action.startsWith('effort:')) {
@@ -119,6 +120,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (c.screenPage !== 0 && c.scope !== previous && !c.scope.startsWith('consent:')) wipePage(c, before);
     return;
   }
+  const disclosure = action.startsWith('consent-disclosure:');
   const previousPage = c.screenPage, previousScope = c.scope, previousRange = c.range, previousWireframe = c.pages.models.wireframe;
   if (action === 'close') {
     if (c.root.dataset.tourStep === undefined) moveForm(c, false);
@@ -178,15 +180,12 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
     else c.actions.action('openSettingsSubscriptions');
   }
-  else if (action.startsWith('consent-settings:')) {
-    const id = action.slice('consent-settings:'.length);
-    if (!c.glance && c.scope === 'all' && pendingTools(c).some(tool => tool.id === id)) c.actions.action('openSettingsRow', id);
-  }
-  else if (action.startsWith('consent-review:')) {
-    const id = action.slice('consent-review:'.length);
+  else if (disclosure || action.startsWith('consent-review:')) {
+    const id = action.slice(action.indexOf(':') + 1);
     if (!pendingTools(c).some(tool => tool.id === id)) return;
-    if (c.managedSubscriptions) { c.actions.action('openSettingsRow', id); return; }
+    if (c.managedSubscriptions && !disclosure) { c.actions.action('openSettingsRow', id); return; }
     c.scope = 'consent:' + id;
+    c.consentFromKey = disclosure;
     // Entering a disclosure puts focus on its heading below.
     c.alertsOpener = undefined;
     resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
@@ -199,7 +198,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     const tool = consentTool(c);
     if (tool && tool.id === button?.dataset.tool) c.actions.action('glanceConsent', tool.id);
   }
-  else if (action === 'consent' && !c.glance) {
+  else if (action === 'consent' && !c.glance && !c.managedSubscriptions) {
     const tool = consentTool(c);
     const sources = button?.dataset.sources;
     if (tool && tool.id === button?.dataset.tool && sources && sources === consentSources(c, tool.id).join(',')) {
@@ -249,11 +248,14 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.screen.dataset.consent !== 'true'))) wipePage(c, before, action === 'next');
   if (action === 'alerts' && !c.alerts) {
     focusElement(c, c.get('te-alert'));
-  } else if (action.startsWith('consent-review:')) {
+  } else if (disclosure || action.startsWith('consent-review:')) {
     focusElement(c, c.lower.querySelector<HTMLElement>('[data-role=consent-title]'));
   } else if (dismissed) {
-    const link = '[data-act="consent-review:' + CSS.escape(dismissed.id) + '"]';
-    focusElement(c, c.top.querySelector<HTMLElement>(link) ?? c.get('te-all'));
+    const id = CSS.escape(dismissed.id);
+    const link = `[data-act="consent-review:${id}"], [data-act="consent-disclosure:${id}"]`;
+    // Back to the control that opened it: a row link opens Settings for managed subscriptions, so it must not inherit a key's focus.
+    const key = c.consentFromKey ? c.lower.querySelector<HTMLElement>('[data-act^="consent-disclosure:"]') : null;
+    focusElement(c, key ?? c.top.querySelector<HTMLElement>(link) ?? c.get('te-all'));
   }
 }
 
@@ -356,7 +358,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
       const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]');
       if (!primary?.dataset.act) return;
       if (!c.alerts && c.screen.dataset.consent === 'true' &&
-        primary.dataset.act !== 'subscriptions' && !primary.dataset.act.startsWith('consent-settings:')) return;
+        primary.dataset.act !== 'subscriptions' && !primary.dataset.act.startsWith('consent-disclosure:')) return;
       c.act(primary.dataset.act);
     }
   } else if (target.closest('[data-role=te-dial],[data-role=te-detent-key]') &&
@@ -418,21 +420,26 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   event.preventDefault();
 }
 
-export type LockReason = 'onePage' | 'emptySlot' | 'noTier';
+export type LockReason = 'onePage' | 'emptySlot' | 'noTier' | 'emptyModelSlot' | 'noMoreModels' | 'locked';
 
-function lockedKeyCause(button: HTMLButtonElement): LockReason | '' {
+/** No model has been read because reading is not yet allowed. */
+export const modelsWaiting = (c: TE) => !c.models.length && c.rows.some(row => row.consent);
+
+/** The one reason of a disabled key: its hint, its title and the native help all come from here. */
+function lockedKeyCause(c: TE, button: HTMLButtonElement): LockReason | '' {
   if (!button.disabled) return '';
   return button.dataset.role === 'te-next' ? 'onePage' : button.dataset.role === 'te-subscription' ? 'emptySlot' :
-    button.dataset.role === 'te-detent-key' ? 'noTier' : '';
+    button.dataset.role === 'te-detent-key' ? 'noTier' :
+    button.dataset.role === 'te-model-key' ? (modelsWaiting(c) ? 'locked' : button.dataset.act === 'model3' ? 'noMoreModels' : 'emptyModelSlot') : '';
 }
 
 export function lockedKeyReason(c: TE, button: HTMLButtonElement): string {
-  const cause = lockedKeyCause(button);
+  const cause = lockedKeyCause(c, button);
   return cause && teHardwareWords[c.appearance.locale][cause];
 }
 
 export function showLockedKeyHint(c: TE, button: HTMLButtonElement) {
-  const reason = lockedKeyCause(button);
+  const reason = lockedKeyCause(c, button);
   if (!reason || !c.active || c.glance || c.root.dataset.tourStep !== undefined) return;
   c.lockHintTimer?.cancel();
   c.lockHint = reason;
@@ -458,7 +465,7 @@ export function wireInput(c: TE) {
   // Disabled buttons may swallow pointer events in WebKit. The Deck receives them through the chassis.
   const keyAt = (event: PointerEvent) => {
     if (c.glance || c.root.dataset.hardware === 'native' || !(event.target instanceof Node) || !c.root.contains(event.target)) return;
-    return [c.get<HTMLButtonElement>('te-next'), ...c.subKeys, ...c.buttons('te-detent-key')].find(key => {
+    return [c.get<HTMLButtonElement>('te-next'), ...c.subKeys, ...c.modelButtons, ...c.buttons('te-detent-key')].find(key => {
       if (!key.disabled) return false;
       const { left, right, top, bottom } = key.getBoundingClientRect();
       return event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom;

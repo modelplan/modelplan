@@ -35,8 +35,7 @@ export const teCopy = {
     preview: "Effort preview",
     close: "Close",
     expand: "Expand",
-    toDeck: "Deck",
-    toDeckLabel: "Deck — bring the Deck forward (⌘↩)",
+    toDeckLabel: "Expand — bring the Deck forward (⌘↩)",
     expandLabel: "Expand to the Deck (⌘↩)",
     all: "All",
     next: "Next",
@@ -94,8 +93,7 @@ export const teCopy = {
     preview: "档位预演",
     close: "收起",
     expand: "展开",
-    toDeck: "到面板",
-    toDeckLabel: "到面板，切换到完整面板（⌘↩）",
+    toDeckLabel: "展开，切换到完整面板（⌘↩）",
     expandLabel: "展开为完整面板（⌘↩）",
     all: "全部",
     next: "翻页",
@@ -130,6 +128,12 @@ export const teShellKeyWords = {
   en: { next: 'Page', where: 'Where' },
   'zh-CN': { next: '翻页', where: '去向' },
 } as const;
+/** #2086: the period in a column heading, where "7 days" does not fit beside the column's name. */
+export const teRangeShort = {
+  en: { today: 'Today', '7d': '7d', '30d': '30d' },
+  'zh-CN': { today: '今天', '7d': '7天', '30d': '30天' },
+} as const;
+
 export const teRangeNames = {
   en: { today: 'Today', '7d': '7 days', '30d': '30 days' },
   'zh-CN': { today: '今天', '7d': '7天', '30d': '30天' },

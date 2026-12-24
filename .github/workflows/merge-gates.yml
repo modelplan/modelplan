@@ -110,8 +110,7 @@ concurrency:
     || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'REVIEWER:')
     || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'GLMREV')
     || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'DESIGN:')
-    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'DESIGN (sonnet):')
-    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'DESIGN-ACCEPTED')
+    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'Design-conformance review')
     || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'REVIEW-TIER:')
     || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'VERIFIED:')
     || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'EVIDENCE-DEFERRED:')
@@ -146,8 +145,8 @@ jobs:
     # Decided before a runner is taken; an event that cannot change a gate starts no job.
     # - issue_comment: a trusted comment that carries (or, edited or deleted, carried) a gate marker. rules.mjs
     #   reads markers on any line of a comment (VERDICT, VERDICT-CARRY, VERIFIED, EVIDENCE-DEFERRED), AUTO-VERIFIED (D97,
-    #   first line; 'VERIFIED:' below matches it) and DESIGN
-    #   under a "Design-conformance review" first line, so this matches the marker anywhere, not only at the start.
+    #   first line; 'VERIFIED:' below matches it) and the designer's "Design-conformance review" header, so this matches
+    #   the marker anywhere, not only at the start.
     #   VISUAL-ACCEPT (D489, visual.mjs) is a line anywhere in the comment as well. MAC-PIN-ALLOWED binds approval to a workflow SHA.
     #   WP4b: the official Codex app's summary comment (its codex-review-state line, edited in place when a review completes)
     #   re-evaluates too; codex.mjs checks the author's login, id and type itself.
@@ -164,8 +163,7 @@ jobs:
       || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'REVIEWER:')
       || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'GLMREV')
       || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'DESIGN:')
-      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'DESIGN (sonnet):')
-      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'DESIGN-ACCEPTED')
+      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'Design-conformance review')
       || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'REVIEW-TIER:')
       || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'VERIFIED:')
       || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'EVIDENCE-DEFERRED:')
@@ -259,7 +257,9 @@ jobs:
           GATE_TOKEN_SOURCE: ${{ steps.gates_app.outcome == 'success' && 'app' || 'fallback' }}
           GATE_ISSUES_TOKEN: ${{ github.token }}
           GATE_PR_EVALUATIONS_FILE: ${{ github.ref == 'refs/heads/main' && '.merge-gates-pr-evaluations.json' || '' }}
-          # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) DESIGN/GLMREV markers never pass.
+          # Shadow records designer decisions; enforce requires exact-head approval. Manual holds remain active.
+          DESIGN_VERDICT_MODE: ${{ vars.DESIGN_VERDICT_MODE }}
+          # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) GLMREV markers never pass.
           GLM_FALLBACK_UNTIL: ${{ vars.GLM_FALLBACK_UNTIL }}
           REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}
           # WP4b: "on" lets the official Codex review decide routine (NORMAL) heads (scripts/merge-gates/codex.mjs).

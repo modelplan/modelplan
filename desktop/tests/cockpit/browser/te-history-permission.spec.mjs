@@ -63,8 +63,8 @@ async function open(page, data, look) {
   await page.evaluate(() => document.fonts.ready.then(() => 0));
 }
 const words = {
-  en: { one: 'Allow history: Claude Code', two: 'Allow history: Codex, Claude Code', three: 'Allow history: 3 tools', six: 'Allow history: antigravity' },
-  'zh-CN': { one: '历史待授权：Claude Code', two: '历史待授权：Codex、Claude Code', three: '历史待授权：3 个工具', six: '历史待授权：antigravity' },
+  en: { one: 'Allow history: Claude Code', two: 'Allow history: Codex, Claude Code', three: 'Allow history: 3 tools', threeWide: 'Allow history: Claude Code, antigravity, copilot', six: 'Allow history: antigravity' },
+  'zh-CN': { one: '历史待授权：Claude Code', two: '历史待授权：Codex、Claude Code', three: '历史待授权：3 个工具', threeWide: '历史待授权：Claude Code、antigravity、copilot', six: '历史待授权：antigravity' },
 };
 /** The names as drawn: their own width, the room of their line, and what covers their middle. */
 const drawn = names => names.evaluate(node => {
@@ -89,12 +89,16 @@ for (const [locale, text] of Object.entries(words)) {
           expect(await drawn(names), label).toMatchObject({ seen: true });
         }
         await page.keyboard.press('Meta+3');
-        const more = page.locator('[data-role=te-where-more]');
-        await expect(more).toHaveClass(/te-where-more-narrow/);
-        await expect(more.locator('[data-role=te-history-waiting]')).toHaveText(want);
-        const where = await drawn(more.locator('[data-role=te-history-waiting]'));
+        // #2501: four rows leave the list no room for a name, so the waiting tools stand under the projects, inside the glass.
+        const line = page.locator('[data-role=te-where-waiting]');
+        // The line is the glass wide, so three names that Models has to count are still written whole here.
+        await expect(line.locator('[data-role=te-history-waiting]')).toHaveText(want === text.three ? text.threeWide : want);
+        const where = await drawn(line.locator('[data-role=te-history-waiting]'));
         expect(where.cut, want + ' Where').toBeLessThanOrEqual(0);
         expect(where.seen, want + ' Where').toBe(true);
+        const [own, glass, last] = await Promise.all([line, page.locator('[data-role=te-screen]'), page.locator('.te-where-projects li').last()].map(part => part.boundingBox()));
+        expect(own.y, want + ' Where below the projects').toBeGreaterThanOrEqual(last.y + last.height);
+        expect(own.y + own.height, want + ' Where inside the glass').toBeLessThanOrEqual(glass.y + glass.height);
       } finally { await page.close(); }
     }
   });

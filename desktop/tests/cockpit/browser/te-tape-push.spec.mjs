@@ -566,7 +566,9 @@ test('TS-16 overage shows a thin band and the reset says back within quota', asy
   const lane = page.locator('[data-role=tape-lane]').filter({ hasText: 'Gemini CLI' });
   await expect(lane.locator('.te-tape-metered')).toHaveCount(1);
   await expect(lane.locator('.te-tape-available')).toHaveCount(1);
-  await expect(page.locator('.te-quota-conclusion')).toHaveText('Gemini CLI back within quota 13:00 (pay-as-you-go now)');
+    // #2501: the whole sentence is wider than the line, so the short form stands and the hover keeps the rest.
+  await expect(page.locator('.te-quota-conclusion')).toHaveText('Gemini CLI back within quota 13:00 (PAYG now)');
+  await expect(page.locator('.te-quota-conclusion')).toHaveAttribute('title', 'Gemini CLI back within quota 13:00 (pay-as-you-go now)');
 });
 
 test('TS-01 the divider sits at glass y 264.5 and four lanes share the ruler origin', async ({ page }) => {
@@ -727,7 +729,7 @@ test('TS-20 the tour opens on numbered keys and teaches the push on step four', 
   for (let i = 0; i < 3; i++) await tour.locator('[data-tour=next]').click();
   await expect(tour.getByRole('img')).toHaveAccessibleName('第 4 步，共 5 步');
   await expect(tour.getByRole('heading')).toHaveText(/时间带/);
-  await expect(tour).toContainText('到头再推一把，看得更远');
+  await expect(tour).toContainText('到右端再往右推一下，看得更远');
   await tour.locator('[data-tour=next]').click();
   await expect(tour.getByRole('img')).toHaveAccessibleName('第 5 步，共 5 步');
   await expect(tour.getByRole('heading')).toHaveText(/速览/);
@@ -864,3 +866,37 @@ test('P2-49 the strip paints forecasts dotted and distinguishes open announcemen
   await expect.poll(deck.moment).toContain('16:00');
   await expect(page.locator('.te-quota-conclusion')).toContainText('(unconfirmed)');
 });
+
+// #2501 design review, item 1: the fourth column counts the home range, and its heading keeps naming it while the ruler is wider.
+test('#2501: after a push widens the ruler, the Usage heading and its figures still name the home range', async ({ page }) => {
+  const deck = await open(page);
+  const header = page.locator('[data-role=quota-home-usage-header]'), cells = page.locator('[data-role=quota-home-usage]');
+  await expect(header).toHaveText('用量 · 今天');
+  // The rows without an extra window hold usage before and after; the push may only add one back to the column.
+  const figure = await cells.first().textContent();
+  await deck.reachEnd();
+  await page.mouse.move(deck.band.x + deck.band.width + 28, deck.y);
+  await expect(deck.tape).toHaveAttribute('data-range', '7d');
+  await expect(header).toHaveText('用量 · 今天');
+  expect(await cells.first().textContent()).toBe(figure);
+});
+
+// #2501 design review: the conclusion states the time and that use is paid now, in both languages, with the longest names.
+for (const [locale, line_] of [['en', name => name + ' back within quota 13:00 (PAYG now)'], ['zh-CN', name => name + ' 13:00 回到额度内（现在按量）']]) {
+  for (const name of ['Gemini CLI', 'Claude Code', 'GitHub Copilot']) {
+    test(`#2501: the ${locale} overage conclusion keeps "${name}" whole and clear of the arrow keys`, async ({ page }) => {
+      await open(page, { locale }, data => {
+        for (const [index, row] of data.projection.rows.entries()) {
+          if (index === 3) row.name = { en: name, zh: name };
+          for (const window of row.accounts[0].windows) window.resetsAt = index === 3 ? '2026-11-04T13:00:00Z' : '2026-11-06T13:00:00Z';
+        }
+      });
+      const heading = page.locator('.te-quota-conclusion'), member = heading.locator('.te-tape-event-name');
+      await expect(heading).toHaveText(line_(name));
+      expect(await member.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+      expect(await heading.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+      const [line, keys] = await Promise.all([heading.boundingBox(), page.locator('.te-tape-event-controls').boundingBox()]);
+      expect(line.x + line.width).toBeLessThanOrEqual(keys.x);
+    });
+  }
+}

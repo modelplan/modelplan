@@ -57,8 +57,8 @@ gap cancels.
 In debug builds only, the test defaults key `ModelPlanDockDragMode` selects mode 1
 (follow with edge hold and strong snap) or mode 2 (always attached).
 `ModelPlanDockSnapDistance` and `ModelPlanDockBreakDistance` are in points. Release
-builds ignore all three and use mode 1, 96 and 120. The break distance is at least
-the snap distance.
+builds ignore all three and use mode 1, with 96 and 120 for the ring dock and 12 and
+18 for the TE widget. The break distance is at least the snap distance.
 
 The failing-first commit is `a398985f`. The two detached controls cover carry,
 release, all three edges and their along-edge endpoints, held topology samples

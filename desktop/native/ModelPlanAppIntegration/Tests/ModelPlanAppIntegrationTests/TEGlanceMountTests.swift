@@ -96,7 +96,7 @@ import ModelPlanWire
         XCTAssertEqual(console.shows, 0, "a plain click on the packaged beta mark opens Glance first")
         let panel = try XCTUnwrap(glance.panel)
         XCTAssertTrue(panel.isVisible)
-        XCTAssertEqual(panel.frame.size, CGSize(width: 352, height: 396))
+        XCTAssertEqual(panel.frame.size, CGSize(width: 368, height: 424))
         XCTAssertTrue(glance.contentHost.subviews.contains(content.page), "the panel's content host holds the page's web view")
         XCTAssertEqual(content.shows, 1)
         XCTAssertEqual(glance.currentProgress(), 0, accuracy: 0.001, "no empty plate before the page drew")
@@ -186,7 +186,7 @@ import ModelPlanWire
         XCTAssertFalse(console.isShowing)
     }
 
-    /// Six subscriptions, read now: one Glance bank of four and a second page.
+    /// Six subscriptions, read now: more than four, so each has a row of its own and there is no second page.
     private func sixSubscriptions() throws -> WireCockpitData {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "te-glance-cockpit", withExtension: "json"))
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -230,8 +230,8 @@ import ModelPlanWire
     }
 
     /// F01, the WebKit check through the entry path: the official page (Glance form) in the real panel, the real
-    /// coordinator fed one engine reply, opened by the mark's click through the entry state machine. A quota row and the
-    /// bank pager (1/2 ›) render; closing empties the page (nothing private stays in a hidden Glance).
+    /// coordinator fed one engine reply, opened by the mark's click through the entry state machine. Every quota row
+    /// renders without a pager (#2607); closing empties the page (nothing private stays in a hidden Glance).
     func testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply() async throws {
         guard NSScreen.main != nil else { throw XCTSkip("needs a display for the Glance panel") }
         guard CommunityCockpitApplicationFactory.manifestPins["official"] != nil else {
@@ -316,11 +316,10 @@ import ModelPlanWire
         let deadline = ContinuousClock.now + .seconds(20)
         while ContinuousClock.now < deadline {
             seen = (try? await web.callAsyncJavaScript(drawn, arguments: [:], in: nil, contentWorld: .page)) as? String ?? ""
-            if seen.hasPrefix("4|4|"), seen.contains("1/2") { break }
+            if seen == "6|6|" { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        XCTAssertTrue(seen.hasPrefix("4|4|"), "one bank of four quota rows showing the engine's 61% (saw \(seen))")
-        XCTAssertTrue(seen.contains("1/2"), "the bank pager reads 1/2 › (saw \(seen))")
+        XCTAssertEqual(seen, "6|6|", "six quota rows showing the engine's 61%, and no pager")
         try await waitForPage(web, "!document.querySelector('[data-act=\"consent-review:zai\"]')")
         await waitFor(.open, glance)
         XCTAssertEqual(glance.currentProgress(), 1, accuracy: 0.01)

@@ -11,7 +11,7 @@ async function open(page, { name = 'normal', locale = 'en', theme = 'day', form 
   const { scene, mut } = FIXTURES[name].skin;
   const made = scenes[scene]();
   const data = mut ? mut(made.data) : made.data;
-  await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+  await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.goto('/?skin=te' + (form === 'glance' ? '&form=glance' : '') + '&pageId=' + pageId);
   await page.waitForFunction(() => typeof window.modelPlanCockpit?.receive === 'function');
@@ -47,7 +47,9 @@ for (const theme of ['day', 'night']) {
     expect((await box(page, '.te-screen-title > b')).x).toBeCloseTo(138, 0);
     await open(page, { form: 'glance', theme });
     await expect(page.locator('[data-role=te-deck]')).toHaveCSS('-webkit-font-smoothing', 'antialiased');
-    await expect(page.locator('.te-screen-title > b')).toHaveCSS('font-size', '14px');
+    // #2607: one glass, one title size.
+    await expect(page.locator('.te-screen-title > b')).toHaveCSS('font-size', '11px');
+    await expect(page.locator('.te-screen-title > b')).toHaveCSS('font-weight', '700');
   });
 
   test('LCD C/D/E/F/G: used-up, baselines, marks, bar cells and the lines (' + theme + ')', async ({ page }) => {
@@ -72,23 +74,29 @@ for (const theme of ['day', 'night']) {
     await expect(used).toHaveCSS('font-weight', '700');
     await expect(used).toHaveCSS('color', 'rgb(149, 149, 146)');
     expect(await page.locator('.te-value[data-remaining="0"] > small').first().evaluate(node => getComputedStyle(node).color)).toBe('rgb(240, 240, 236)');
-    // D: two baselines per row, at +20 and +41 (the "Used" reading is the 14 pt one)
+    // D: two baselines per row, at +20 and +42 (the "Used" reading is the 14 pt one)
     expect(Math.abs(m.reading19 - row.y - 20)).toBeLessThanOrEqual(.5);
     expect(Math.abs(m.name - row.y - 20)).toBeLessThanOrEqual(.5);
-    expect(Math.abs(m.small - row.y - 41)).toBeLessThanOrEqual(.5);
-    expect(Math.abs(m.planName - row.y - 41)).toBeLessThanOrEqual(.5);
-    // E: the mark box is 14, centred at x 127, row top + 14
+    expect(Math.abs(m.small - row.y - 42)).toBeLessThanOrEqual(.5);
+    expect(Math.abs(m.planName - row.y - 42)).toBeLessThanOrEqual(.5);
+    // E: the mark box is 14 from glass x 8 and row top + 7
     expect(m.mark.w).toBeCloseTo(14, 0); expect(m.mark.h).toBeCloseTo(14, 0);
-    expect(Math.abs(m.mark.cx - 127)).toBeLessThanOrEqual(.5);
-    expect(Math.abs(m.mark.cy - row.y - 15)).toBeLessThanOrEqual(.5); // box centre; the ink centre of the scaled marks is row top + 14
-    // The row name and the plan name both start at x 142 (the gap before them is 8).
-    expect(Math.abs((await box(page, '.te-quota-home-row .te-reading-name', 0)).x - 142)).toBeLessThanOrEqual(.5);
-    expect(Math.abs((await box(page, '.te-quota-home-row > strong small', 0)).x - 142)).toBeLessThanOrEqual(.5);
-    // G: title line y 96-97 and x 114-550, time line 320.5 (signed strip layout), weekdays +3.5, first bar 345 and 7 high
+    expect(Math.abs(m.mark.cx - 123)).toBeLessThanOrEqual(.5);
+    expect(Math.abs(m.mark.cy - row.y - 14)).toBeLessThanOrEqual(.5);
+    // The row name and the plan name both start at glass x 30.
+    expect(Math.abs((await box(page, '.te-quota-home-row .te-reading-name', 0)).x - 138)).toBeLessThanOrEqual(.5);
+    expect(Math.abs((await box(page, '.te-quota-home-row > strong small', 0)).x - 138)).toBeLessThanOrEqual(.5);
+    // G: title line y 96-97 and time line 320.5, both x 138-550 (glass 30-442) (signed strip layout), weekdays +3.5, first bar 345 and 7 high
     await expect(page.locator('[data-role=quota-tape]')).toHaveAttribute('data-range', '7d');
     expect([m.title.x, m.title.y + m.title.h - 1, m.title.x + m.title.w, m.title.y + m.title.h]).toEqual([114, 96, 550, 97]);
     expect(m.time.y).toBeCloseTo(320.5, 0);
-    expect([m.time.x, m.time.x + m.time.w]).toEqual([114, 550]); // the time line
+    expect([m.time.x, m.time.x + m.time.w]).toEqual([114, 550]); // the time line's box; its rule starts 24 in
+    const rule = (selector, pseudo) => page.locator(selector).evaluate((node, pseudo) => {
+      const own = node.getBoundingClientRect(), style = getComputedStyle(node, pseudo);
+      return [own.x + parseFloat(style.left), own.y + parseFloat(style.top), own.right - parseFloat(style.right), style.height, style.backgroundColor];
+    }, pseudo);
+    expect(await rule('.te-screen > .te-top .te-screen-title', '::after')).toEqual([138, 96, 550, '1px', 'rgb(34, 34, 33)']);
+    expect(await rule('.te-time', '::before')).toEqual([138, 320.5, 550, '1px', 'rgb(34, 34, 33)']);
     expect(m.track.x + m.track.w).toBeCloseTo(550, 0); // the white bar's right end
     expect((await box(page, '.te-tape-now', 0)).y).toBeCloseTo(340.5, 0); // the orange now line
     expect(m.days.y).toBeCloseTo(324, 0);
@@ -104,12 +112,15 @@ for (const theme of ['day', 'night']) {
   test('LCD E: the ink of the four marks follows the key set (' + theme + ')', async ({ page }) => {
     await open(page, { name: 'exhausted', theme });
     await page.evaluate(() => document.querySelectorAll('.te-quota-home-row, .te-quota-home-row *').forEach(node => { if (node.tagName !== 'IMG') node.style.setProperty('color', 'transparent', 'important'); }));
+    // The row rules and the key ticks now stand within the picture around a mark.
+    await page.evaluate(() => { const sheet = [...document.styleSheets].at(-1);
+      sheet.insertRule('.te-deck .te-quota-home-row::after, .te-deck .te-screen-title::after, .te-deck .te-home-tick { visibility:hidden!important }', sheet.cssRules.length); });
     const marks = await page.locator('.te-quota-home-row img.te-vendor').count();
     const found = [];
     for (let index = 0; index < marks; index++) {
       const mark = await box(page, '.te-quota-home-row img.te-vendor', index);
       const source = await page.locator('.te-quota-home-row img.te-vendor').nth(index).getAttribute('src');
-      const shot = await page.screenshot({ clip: { x: Math.round(mark.cx) - 20, y: Math.round(mark.cy) - 20, width: 40, height: 40 } });
+      const shot = await page.screenshot({ clip: { x: Math.round(mark.cx) - 14, y: Math.round(mark.cy) - 14, width: 28, height: 28 } });
       const ink = await page.evaluate(async base64 => {
         const image = new Image(); image.src = 'data:image/png;base64,' + base64; await image.decode();
         const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;

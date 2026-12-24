@@ -189,6 +189,15 @@ const SCRIPTS = {
   }]])),
 };
 
+test('#2608 line 3: the steady activity lamp choice reaches the native lamps', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { receive } = await open(page, { native: true });
+  const breathing = async () => (await lastFrame(page)).lamps.filter(lamp => lamp.breathing).length;
+  await expect.poll(breathing).toBeGreaterThan(0);
+  expect(await receive('appearance', { ...appearance, theme: 'day', teSteadyLamp: true })).toBe(true);
+  await expect.poll(breathing).toBe(0);
+});
+
 for (const [title, [name, script]] of Object.entries(SCRIPTS)) {
   test('same states on the web body and the native shell: ' + title, async ({ page }) => {
     const run = async native => {
@@ -619,6 +628,11 @@ test('the keyboard help opens from a native key and Escape closes it and does no
   expect(await helpIsOpen()).toBe(true);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('button')).toBeFocused();
+  const top = await page.locator('.te-top').boundingBox();
+  const lower = await page.locator('.te-lower').boundingBox();
+  const help = await dialog.boundingBox();
+  expect(help.y - top.y).toBeGreaterThanOrEqual(8);
+  expect(lower.y + lower.height - help.y - help.height).toBeGreaterThanOrEqual(8);
   const before = await page.evaluate(() => window.sent.length);
   const shown = await lastFrame(page);
   await input({ kind: 'commit', partId: 'key-page-usage', pointerGen: 1 });
