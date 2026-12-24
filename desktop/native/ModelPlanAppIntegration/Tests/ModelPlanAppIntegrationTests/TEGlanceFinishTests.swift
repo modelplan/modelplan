@@ -35,11 +35,11 @@ import ModelPlanTEShell
             for (x, y) in [(100, 0), (0, 75), (100, 25)] {
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
-            // The wells end at y=38. The sample at y=39 measures the cast shadow on the hull.
+            // The wells end at y=46. The sample at y=47 measures the cast shadow on the hull.
             let samples: [((Int, Int), (Int, Int), CGFloat)] = [
-                ((220, 37), (304, 37), 0.08),
-                ((257, 24), (341, 24), 0.08),
-                ((220, 39), (304, 39), 0.03),
+                ((236, 45), (320, 45), 0.08),
+                ((273, 32), (357, 32), 0.08),
+                ((236, 47), (320, 47), 0.03),
             ]
             for (alert, expand, minimumShade) in samples {
                 func relativeShade(_ sample: (Int, Int)) throws -> CGFloat {
@@ -52,6 +52,39 @@ import ModelPlanTEShell
                 XCTAssertGreaterThan(expandShade, minimumShade, "\(finish), \(expand)")
                 XCTAssertEqual(alertShade, expandShade, accuracy: 0.06, "\(finish)")
             }
+        }
+    }
+
+    /// #2082: the page drops its own key cast shadows, so the plate without the Deck material casts them.
+    func testTheFallbackPlateCastsTheFunctionKeyShadows() throws {
+        let size = TEGlanceGeometry.size
+        let bounds = CGRect(origin: .zero, size: size)
+        let body = TEGlanceBodyView(frame: bounds)
+        body.usesMaterial = false
+        func bitmap(_ draw: (CGContext) -> Void) throws -> NSBitmapImageRep {
+            let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width), height: Int(size.height),
+                bitsPerComponent: 8, bytesPerRow: 0, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            draw(context)
+            return NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+        }
+        func red(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> CGFloat {
+            try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
+        }
+        for finish in [TEGlanceFinish.silver, .black] {
+            body.finish = finish
+            let actual = try bitmap { _ in body.draw(bounds) }
+            let hull = try bitmap { TEGlancePlate.draw(in: $0, size: size, finish: finish) }
+            // The keys are x 180...256 and 264...340, y 12...36: row 36 is the first one under them.
+            for x in [218, 302] {
+                let shade = 1 - (try red(actual, x, 36) / red(hull, x, 36))
+                XCTAssertGreaterThan(shade, 0.08, "\(finish), under the key at x \(x)")
+                XCTAssertEqual(try red(actual, x, 24), try red(hull, x, 24), accuracy: 2.0 / 255, "\(finish), the page draws the key")
+            }
+            XCTAssertEqual(try red(actual, 100, 36), try red(hull, 100, 36), accuracy: 2.0 / 255, "\(finish), away from the keys")
         }
     }
 

@@ -18,7 +18,7 @@ import ModelPlanSettings
         var clears = 0
         app.clearAppCache = { clears += 1 }
         var approves = false
-        app.confirmClearAppCache = { _ in approves }
+        app.confirmClearAppCache = { _, _, reply in reply(approves) }
         await app.prepare()
         let editor = app.settingsHost.application.editor
         let rows = try SettingsCatalogue.rows(preferences: try XCTUnwrap(editor.snapshot).preferences, context: editor.context)

@@ -86,7 +86,7 @@ public extension CockpitGlancePage {
 /// verified bundle, bridge contract (v2) and engine replies as the Deck page (`CockpitWindowController`), without the
 /// Deck's window, shell motion, plugins or freshness ticks: Glance is brief, and it is fed again at every open.
 @MainActor public final class TEGlancePage: NSObject, CockpitGlancePage, WKNavigationDelegate, WKUIDelegate {
-  public static let size = CGSize(width: 352, height: 396)
+  public static let size = CGSize(width: 368, height: 424)
   public let bridge: CockpitBridgeState
   private let bundle: VerifiedCockpitBundle
   private var appearance: CockpitAppearance

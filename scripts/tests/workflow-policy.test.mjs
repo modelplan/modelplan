@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
+import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems, DESIGN_CAPTURES_IF, DESIGN_CAPTURES_PATH } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
@@ -253,8 +253,86 @@ test("every macOS workflow in this repository draft-guards its jobs and keeps a 
   for (const f of fs.readdirSync(dir)) {
     if (!/\.(ya?ml)$/.test(f)) continue;
     const text = fs.readFileSync(new URL(f, dir), "utf8");
-    assert.deepEqual(draftGuardProblems(text), [], f);
+    assert.deepEqual(draftGuardProblems(text, `.github/workflows/${f}`), [], f);
   }
+});
+
+// #3044: design-captures' own `if:` and concurrency group, evaluated as GitHub evaluates them.
+function captureRun(doc, { action, label, draft = true, labels = [], head = "modelplan/modelplan", number = 3044, event = "pull_request" }) {
+  const contains = (list, item) => list.some((entry) => entry.toLowerCase() === item.toLowerCase());
+  const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, i) => values[i]);
+  const run = (expression, github) => new Function("github", "contains", "format", `return (${expression
+    .replaceAll("labels.*.name", "labels.map((l) => l.name)").replace(/\.(?=[a-z_])/g, "?.")
+    .replaceAll("labels?.map((l) => l?.name)", "labels?.map((l) => l.name)")});`)(github, contains, format);
+  const pull_request = event === "pull_request"
+    ? { number, draft, labels: labels.map((name) => ({ name })), head: { repo: { full_name: head } } } : undefined;
+  const github = { event_name: event, run_id: 90, repository: "modelplan/modelplan",
+    event: { action, label: label ? { name: label } : undefined, pull_request } };
+  return {
+    starts: Boolean(run(doc.jobs["design-captures"].if, github)),
+    group: doc.concurrency.group.replace(/\$\{\{(.+?)\}\}(?!')/g, (_, e) => run(e.trim(), github)),
+    cancels: run(doc.concurrency["cancel-in-progress"].slice(3, -2).trim(), github),
+  };
+}
+
+const captureDoc = () => parseWorkflowYaml(fs.readFileSync(new URL(`../../${DESIGN_CAPTURES_PATH}`, import.meta.url), "utf8")).doc;
+
+test("#3044: a draft starts the capture only with the label pictures and a head of this repository", { skip: !HAVE_YAML }, () => {
+  const doc = captureDoc();
+  assert.deepEqual(doc.on.pull_request.types, ["ready_for_review", "synchronize", "labeled"]);
+  const starts = (context) => captureRun(doc, context).starts;
+
+  // Without the label: neither a push nor another label starts a Mac.
+  assert.equal(starts({ action: "synchronize" }), false);
+  assert.equal(starts({ action: "synchronize", labels: ["priority:P1"] }), false);
+  assert.equal(starts({ action: "labeled", label: "priority:P1", labels: ["priority:P1"] }), false);
+
+  // With the label: setting it, and every push after that.
+  assert.equal(starts({ action: "labeled", label: "pictures", labels: ["pictures"] }), true);
+  assert.equal(starts({ action: "synchronize", labels: ["priority:P1", "pictures"] }), true);
+  // Another label on a labelled draft is not a second request.
+  assert.equal(starts({ action: "labeled", label: "priority:P1", labels: ["priority:P1", "pictures"] }), false);
+  // The label does not take fork code to a Mac through a draft.
+  assert.equal(starts({ action: "labeled", label: "pictures", labels: ["pictures"], head: "someone/modelplan" }), false);
+  assert.equal(starts({ action: "synchronize", labels: ["pictures"], head: "someone/modelplan" }), false);
+
+  // A ready pull request is captured as before, and another label adds no capture.
+  for (const action of ["ready_for_review", "synchronize"]) assert.equal(starts({ action, draft: false }), true, action);
+  assert.equal(starts({ action: "labeled", label: "priority:P1", draft: false, labels: ["priority:P1"] }), false);
+  assert.equal(starts({ action: "synchronize", draft: false, number: 2466 }), false);
+  assert.equal(starts({ event: "workflow_dispatch" }), true);
+});
+
+test("#3044: another label cancels no capture of the pull request; a push still cancels the old one", { skip: !HAVE_YAML }, () => {
+  const doc = captureDoc();
+  const running = captureRun(doc, { action: "synchronize", labels: ["pictures"] });
+  assert.equal(running.group, "design-captures-pr-3044");
+  assert.equal(running.cancels, true);
+  const other = captureRun(doc, { action: "labeled", label: "priority:P1", labels: ["priority:P1", "pictures"] });
+  assert.equal(other.group, "design-captures-label-90", "a group of its own run, so there is nothing to cancel");
+  for (const context of [{ action: "labeled", label: "pictures", labels: ["pictures"] }, { action: "synchronize" }]) {
+    assert.deepEqual([captureRun(doc, context).group, captureRun(doc, context).cancels], [running.group, true], context.action);
+  }
+  const dispatched = captureRun(doc, { event: "workflow_dispatch" });
+  assert.deepEqual([dispatched.group, dispatched.cancels], ["design-captures-90", false]);
+});
+
+test("#3044: the draft guard accepts design-captures' condition only as reviewed, and only there", () => {
+  const text = fs.readFileSync(new URL(`../../${DESIGN_CAPTURES_PATH}`, import.meta.url), "utf8");
+  assert.ok(text.includes(DESIGN_CAPTURES_IF + "\n"));
+  assert.deepEqual(draftGuardProblems(text, DESIGN_CAPTURES_PATH), []);
+  for (const [why, from, to] of [
+    ["no label needed", "contains(github.event.pull_request.labels.*.name, 'pictures'))))", "true)))"],
+    ["a fork's head", "github.event.pull_request.head.repo.full_name == github.repository &&", "true &&"],
+    ["any label starts it", "github.event.label.name == 'pictures') &&", "true) &&"],
+    ["a wider alternative", "'pictures'))))\n", "'pictures'))))\n      || github.event.pull_request.draft\n"],
+    ["the plain guard with an alternative", DESIGN_CAPTURES_IF, "    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || true"],
+  ]) {
+    const changed = text.replace(from, to);
+    assert.notEqual(changed, text, why);
+    assert.equal(draftGuardProblems(changed, DESIGN_CAPTURES_PATH).length, 1, why);
+  }
+  assert.equal(draftGuardProblems(text, ".github/workflows/other.yml").length, 1, "no other workflow may use it");
 });
 
 test("macrev2-579-3 regressions: quoted on-keys, dynamic fromJSON matrices and reversed draft guards", () => {
@@ -462,7 +540,9 @@ test("desktop.yml pr=<N> dispatch builds refs/pull/<N>/merge in every job it own
     assert.match(body, /- uses: actions\/checkout@v4\n        with:\n(?:          .*\n)*?          ref: \$\{\{ inputs\.pr && needs\.pr-ref\.outputs\.sha \|\| /, `${name} checks out the merge`);
   }
   // trusted-mac.yml is SHA-pinned and takes no ref: its callers stay unchanged and test the dispatched commit.
-  for (const name of ["native", "native-hosted", "native-owner-gui", "native-headless"]) assert.doesNotMatch(job(name), /pr-ref|inputs\.pr/, name);
+  // The lane group of #3032 reads inputs.pr to pick a queue; it hands the job nothing to test.
+  const lane = /^    concurrency:\n      group: .*\n      queue: max\n      cancel-in-progress: false\n/m;
+  for (const name of ["native", "native-hosted", "native-owner-gui", "native-headless"]) assert.doesNotMatch(job(name).replace(lane, ""), /pr-ref|inputs\.pr/, name);
 });
 
 // D169 (owner 2026-11-11): a branch dispatch runs only the GUI classes related to its change; the merge queue and the

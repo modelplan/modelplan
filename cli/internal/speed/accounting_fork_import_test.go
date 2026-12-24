@@ -19,6 +19,9 @@ func TestAccountingForkLiveAndImported(t *testing.T) {
 	parent := []string{forkMeta(-time.Hour, "parent", ""), a, b}
 	compacted := append(append([]string{forkMeta(-time.Hour, "parent", ""), a}, forkCompaction(-2*time.Minute, "resp_compaction", 20)...), c)
 	fork, own := forkMeta(0, "child", "parent"), forkCount(5*time.Minute, 40)
+	const parentID, childID = "019a0000-0000-7000-8000-00000000000a", "019a0000-0000-7000-8000-00000000000c"
+	named := []string{forkMeta(-time.Hour, parentID, ""), a, b}
+	rotated := "rollout-2026-11-16T12-00-00-" + childID + "_019a0000-0000-7000-8000-000000000003.jsonl"
 	both, nextDay := forkAt.Add(time.Hour), forkAt.AddDate(0, 0, 1)
 	for _, tc := range []struct {
 		name                       string
@@ -35,7 +38,9 @@ func TestAccountingForkLiveAndImported(t *testing.T) {
 		{"slow replay, then the own marker", parent, []string{fork, forkCount(10*ms, 10), forkCount(2010*ms, 20), forkOwner(3*time.Second, "child"), own}, both,
 			[2]int64{3, 73}, [2]int64{2, 32}, [2]int64{1, 41}},
 		{"burst without a parent match", parent, []string{fork, forkCount(10*ms, 50), forkCount(20*ms, 60), own}, both,
-			[2]int64{3, 73}, [2]int64{2, 32}, [2]int64{1, 41}},
+			[2]int64{5, 185}, [2]int64{2, 32}, [2]int64{3, 153}},
+		{rotated, named, []string{forkMeta(0, childID, parentID), forkCount(10*ms, 10), forkCount(20*ms, 20), own}, both,
+			[2]int64{5, 105}, [2]int64{2, 32}, [2]int64{3, 73}},
 		{"the parent, read twice, does not match an own response as its second copy", parent,
 			[]string{fork, forkCount(10*ms, 10), forkCount(20*ms, 20), forkCount(30*ms, 10)}, both,
 			[2]int64{3, 43}, [2]int64{2, 32}, [2]int64{1, 11}},
@@ -44,9 +49,9 @@ func TestAccountingForkLiveAndImported(t *testing.T) {
 		{"parent on both sides of the first live day", []string{parent[0], a, forkCount(23*time.Hour, 20)},
 			[]string{forkMeta(24*time.Hour, "child", "parent"), forkCount(24*time.Hour+10*ms, 10), forkCount(24*time.Hour+20*ms, 20), forkCount(25*time.Hour, 40)}, nextDay.Add(2 * time.Hour),
 			[2]int64{3, 73}, [2]int64{2, 32}, [2]int64{1, 41}},
-		// The three cases of #2658.
-		{"independent later response with the counters of the parent's first record", parent, []string{fork, forkCount(5*time.Minute, 10)}, both,
-			[2]int64{3, 43}, [2]int64{2, 32}, [2]int64{1, 11}},
+		// The three cases of #2658; the first is a known cost since #2741.
+		{"later response with the counters of the parent's first record is taken for its copy", parent, []string{fork, forkCount(5*time.Minute, 10)}, both,
+			[2]int64{2, 32}, [2]int64{2, 32}, [2]int64{0, 0}},
 		{"single replayed record from the parent's suffix", parent, []string{fork, forkCount(10*ms, 20), own}, both,
 			[2]int64{3, 73}, [2]int64{2, 32}, [2]int64{1, 41}},
 		{"replay across a compaction", compacted,
@@ -65,6 +70,9 @@ func TestAccountingForkLiveAndImported(t *testing.T) {
 					t.Fatal(err)
 				}
 				parentPath, childPath := filepath.Join(dir, "rollout-parent.jsonl"), filepath.Join(dir, "rollout-child.jsonl")
+				if tc.name == rotated {
+					childPath = filepath.Join(dir, rotated)
+				}
 				for path, lines := range map[string][]string{parentPath: tc.parent, childPath: tc.child} {
 					if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 						t.Fatal(err)
@@ -130,13 +138,14 @@ func TestAccountingForkLiveAndImported(t *testing.T) {
 }
 
 // Without proof of ownership a log's counted usage does not shrink: its two copies keep the rule
-// they were counted under until the log is read again.
+// they were counted under until the log is read again. Once it is read, a response with the
+// parent's counters and no marker of its own is taken for a copy.
 func TestAccountingForkLiveAndImportedOwnershipUnknown(t *testing.T) {
 	record := func(imported bool) usageRecord {
 		return usageRecord{Key: "own", At: forkAt.Add(5 * time.Minute), Imported: imported, usageBuckets: usageBuckets{Input: 10}}
 	}
 	parent := usageFile{Source: "codex", Session: "parent", Records: []usageRecord{{Key: "a", At: forkAt.Add(-time.Minute), usageBuckets: usageBuckets{Input: 10}}}}
-	for ownership, want := range map[int]int{ownershipUnread: 1, ownershipPartial: 1, ownershipRead: 1} {
+	for ownership, want := range map[int]int{ownershipUnread: 1, ownershipPartial: 1, ownershipRead: 0} {
 		f := usageFile{Source: "codex", Session: "child", Parent: "parent", Started: forkAt, Ownership: ownership, LiveObserved: true, Records: []usageRecord{record(true), record(false)}}
 		if got := len(withoutForkReplay(f, accountingLedger{Files: map[string]usageFile{"p": parent, "c": f}})); got != want {
 			t.Errorf("ownership %d: %d records kept, want %d", ownership, got, want)

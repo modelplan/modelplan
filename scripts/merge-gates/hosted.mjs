@@ -99,7 +99,7 @@ export const PR_MAC_EXCEPTIONS = Object.freeze([
   { workflow: ".github/workflows/macos-updater-compile.yml", key: "compile",
     why: "compiles the MODELPLAN_SPARKLE=1 updater path that no other workflow builds; only a PR touching those files starts it" },
   { workflow: ".github/workflows/design-captures.yml", key: "design-captures",
-    why: "captures the exact ready PR head through AppKit and ScreenCaptureKit on hosted macOS; the images support pre-merge design review" },
+    why: "captures the exact head of a ready PR, or of a draft labelled pictures (#3044), through AppKit and ScreenCaptureKit on hosted macOS; the images support pre-merge design review" },
 ]);
 
 // A path that can change job names, runner labels or needs: edges. Any workflow, not only the table's: reusable

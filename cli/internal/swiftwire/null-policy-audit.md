@@ -178,7 +178,12 @@ containers and failure ID retain their required-key checks.
 | rows.QuotaWindowDisplay.RunsOutAt | forbidden | Same projection (Q2): present only for a trusted early run-out. |
 | Surfaces.NextChangeAt | forbidden | [surfaces.go](../surfaces/surfaces.go), `Build` (P2-31): the first instant at which any drawn text, mark or lamp changes by the clock; absent when nothing is scheduled. |
 | SurfaceRow.VendorKey | forbidden | Same producer, `base`: absent for a tool without a vendor mark and on "+N" and "add". |
+| Surface.RangeDays | forbidden | Same producer, `Build` (#2967): 7 or 30, always present on the Glance; absent on the widget, on the offline rows and from an engine before it, which means seven. |
+| Surface.Columns | forbidden | Same producer, `columns` (#2967): the two column titles of the Glance; absent on the widget, on the offline rows and from an engine before it. |
 | SurfaceRow.Bar | forbidden | Same producer: absent when the row has no percentage (consent, failed, wallet, "+N"). |
+| SurfaceRow.Short | forbidden | Same producer, `cell` (#2967): absent when the subscription has no quota of a day or less, when the row shows no quota, and on the widget. |
+| SurfaceRow.Long | forbidden | Same producer, `cell` (#2967): absent when the subscription has no weekly, monthly or other longer quota, when the row shows no quota, and on the widget. |
+| SurfaceCell.Bar | forbidden | Same producer, `cell` (#2967): always sent with a quota; the client accepts its absence. |
 | SurfaceRow.SecondBar | forbidden | Same producer, `widgetRow`: absent on the Glance and when the plan has one window. |
 | SurfaceRow.RunningUntil | forbidden | Same producer, `running`: present only for verified activity of a fresh account. |
 | SurfaceRow.Lane | forbidden | [strip.go](../surfaces/strip.go), `lane`: present on every Glance row with a member; absent on the widget, "+N", "add" and a tool without a member. |
@@ -189,6 +194,7 @@ containers and failure ID retain their required-key checks.
 | InitializeParams.Signals | forbidden | [types.go](../appserver/wire/types.go), client to engine only: omission means the app saw no wake or network loss before this engine started. The engine refuses an invalid signal with `invalid_params`. |
 | InitializeParams.DoNotRead | forbidden | [types.go](../appserver/wire/types.go), client to engine only: omission means nothing is hidden in the app, so everything is read. The engine refuses an invalid list with `invalid_params`. |
 | RowsProjection.ResetEvents | forbidden | Omission means the source is unavailable; an empty array is known empty. Explicit null or a malformed array is rejected. |
+| ReaderKeyResult.Refused | forbidden | [readerkey.go](../appserver/readerkey.go), engine to client only: omission means the saved key is not known to be refused (or an engine that does not say), so the app shows no refusal. |
 
 The output DTO implementations are generated together in
 [Generated.swift](../../../clients/swift/ModelPlanWire/Sources/ModelPlanWire/Generated.swift).

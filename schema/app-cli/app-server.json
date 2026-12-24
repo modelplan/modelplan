@@ -3822,6 +3822,7 @@
             "tool_not_found",
             "catalogue_retired",
             "http_401",
+            "saved_key_refused",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -5466,6 +5467,9 @@
           ],
           "type": "string"
         },
+        "refused": {
+          "type": "boolean"
+        },
         "region": {
           "enum": [
             "none",
@@ -5592,6 +5596,7 @@
             "tool_not_found",
             "catalogue_retired",
             "http_401",
+            "saved_key_refused",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -7181,6 +7186,7 @@
             "tool_not_found",
             "catalogue_retired",
             "http_401",
+            "saved_key_refused",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -7271,6 +7277,9 @@
     "Surface": {
       "additionalProperties": false,
       "properties": {
+        "columns": {
+          "$ref": "#/$defs/SurfaceColumns"
+        },
         "days": {
           "items": {
             "$ref": "#/$defs/SurfaceDay"
@@ -7283,6 +7292,11 @@
         },
         "range": {
           "$ref": "#/$defs/Text"
+        },
+        "rangeDays": {
+          "maximum": 30,
+          "minimum": 7,
+          "type": "integer"
         },
         "restRows": {
           "items": {
@@ -7382,6 +7396,69 @@
       ],
       "type": "object"
     },
+    "SurfaceCell": {
+      "additionalProperties": false,
+      "properties": {
+        "bar": {
+          "$ref": "#/$defs/SurfaceBar"
+        },
+        "detail": {
+          "$ref": "#/$defs/Text"
+        },
+        "detailShort": {
+          "$ref": "#/$defs/Text"
+        },
+        "emphasis": {
+          "enum": [
+            "value",
+            "detail",
+            "plan",
+            "none"
+          ],
+          "type": "string"
+        },
+        "mark": {
+          "enum": [
+            "none",
+            "question",
+            "warning",
+            "inverted"
+          ],
+          "type": "string"
+        },
+        "unit": {
+          "$ref": "#/$defs/Text"
+        },
+        "value": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "value",
+        "unit",
+        "detail",
+        "detailShort",
+        "mark",
+        "emphasis"
+      ],
+      "type": "object"
+    },
+    "SurfaceColumns": {
+      "additionalProperties": false,
+      "properties": {
+        "long": {
+          "$ref": "#/$defs/Text"
+        },
+        "short": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "short",
+        "long"
+      ],
+      "type": "object"
+    },
     "SurfaceDay": {
       "additionalProperties": false,
       "properties": {
@@ -7458,6 +7535,9 @@
         "lane": {
           "$ref": "#/$defs/SurfaceLane"
         },
+        "long": {
+          "$ref": "#/$defs/SurfaceCell"
+        },
         "mark": {
           "enum": [
             "none",
@@ -7493,6 +7573,9 @@
           "maximum": 12,
           "minimum": 0,
           "type": "integer"
+        },
+        "short": {
+          "$ref": "#/$defs/SurfaceCell"
         },
         "spoken": {
           "$ref": "#/$defs/Text"

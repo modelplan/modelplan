@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+
+/// #2997: the one place ModelPlan shows an alert or a save panel.
+/// Started from a window: a sheet on that window, so it is on the window's display and blocks only what it is about.
+/// No window (a launch, a menu, the Quota Bar): app-modal, on the display the user last clicked, in front.
+/// scripts/dialog-policy.mjs refuses `runModal` anywhere else, apart from the start and quit files.
+@MainActor public enum AppDialog {
+    public typealias Reply = @MainActor (NSApplication.ModalResponse) -> Void
+
+    /// The window a sheet can hang from: the calling window, while it is on screen.
+    static func sheetParent(_ window: NSWindow?) -> NSWindow? {
+        guard let window, window.isVisible, !window.isMiniaturized else { return nil }
+        return window
+    }
+
+    /// With a window, `reply` comes when the sheet ends; without one, before this returns.
+    public static func show(_ alert: NSAlert, for window: NSWindow?, reply: @escaping Reply = { _ in }) {
+        guard let parent = sheetParent(window) else { reply(run(alert)); return }
+        alert.beginSheetModal(for: parent) { response in
+            alert.window.orderOut(nil) // so a follow-up sheet (the save panel) attaches at once
+            reply(response)
+        }
+    }
+
+    public static func show(_ panel: NSSavePanel, for window: NSWindow?, reply: @escaping Reply) {
+        guard let parent = sheetParent(window) else {
+            bringForward(panel)
+            reply(panel.runModal())
+            return
+        }
+        panel.beginSheetModal(for: parent) { response in
+            panel.orderOut(nil)
+            reply(response)
+        }
+    }
+
+    /// The same as `show`, for a caller that awaits the answer.
+    public static func response(to alert: NSAlert, for window: NSWindow?) async -> NSApplication.ModalResponse {
+        guard let parent = sheetParent(window) else { return run(alert) }
+        return await alert.beginSheetModal(for: parent)
+    }
+
+    /// A question with no window, answered before the caller goes on (a launch, before the run loop too).
+    @discardableResult public static func run(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        alert.layout()
+        bringForward(alert.window)
+        return alert.runModal()
+    }
+
+    private static func bringForward(_ window: NSWindow) {
+        NSApplication.shared.activate()
+        place(window)
+        // AppKit centres a modal window as its session starts, on a display of its own choosing; place it again inside it.
+        RunLoop.main.perform(inModes: [.modalPanel]) {
+            MainActor.assumeIsolated {
+                if NSApplication.shared.modalWindow === window { place(window) }
+            }
+        }
+    }
+
+    private static func place(_ window: NSWindow) {
+        let displays = NSScreen.screens.map { (frame: $0.frame, visible: $0.visibleFrame) }
+        if let origin = origin(of: window.frame.size, clickedAt: lastClick ?? NSEvent.mouseLocation, displays: displays) {
+            window.setFrameOrigin(origin)
+        }
+        window.orderFrontRegardless()
+    }
+
+    /// Across the middle of the clicked display, in its upper part, where macOS puts an alert.
+    static func origin(of size: CGSize, clickedAt point: CGPoint, displays: [(frame: CGRect, visible: CGRect)]) -> CGPoint? {
+        guard let display = displays.first(where: { NSMouseInRect(point, $0.frame, false) }) ?? displays.first else { return nil }
+        let area = display.visible
+        let x = max(area.minX, area.midX - size.width / 2)
+        // A dialog taller than the display keeps its top, with the title, on screen.
+        let y = size.height > area.height ? area.maxY - size.height : area.minY + (area.height - size.height) * 2 / 3
+        return CGPoint(x: x.rounded(), y: y.rounded())
+    }
+
+    /// Where the user last clicked, in this app or another: only the point, only in memory.
+    private(set) static var lastClick: CGPoint?
+    private static var clickWatch: [Any] = []
+
+    public static func noteClick(at point: CGPoint = NSEvent.mouseLocation) { lastClick = point }
+
+    /// Call once at launch. Mouse monitors need no permission. A menu choice is seen by neither monitor while the menu
+    /// tracks, so the menu's own notification records it.
+    public static func watchClicks() {
+        guard clickWatch.isEmpty else { return }
+        let presses: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let elsewhere = NSEvent.addGlobalMonitorForEvents(matching: presses) { _ in
+            MainActor.assumeIsolated { noteClick() }
+        }
+        let here = NSEvent.addLocalMonitorForEvents(matching: presses) { event in
+            MainActor.assumeIsolated { noteClick() }
+            return event
+        }
+        let menus = NotificationCenter.default.addObserver(forName: NSMenu.willSendActionNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { noteClick() }
+        }
+        clickWatch = [elsewhere, here].compactMap { $0 } + [menus]
+    }
+}
+
+/// The two dialogs a window's flow shows. Tests record the window each one is given.
+public struct DialogSurface {
+    public var alert: @MainActor (NSAlert, NSWindow?, @escaping AppDialog.Reply) -> Void
+    /// The reply is the chosen file, or nil when the user cancels.
+    public var save: @MainActor (NSSavePanel, NSWindow?, @escaping @MainActor (URL?) -> Void) -> Void
+
+    public init(alert: @escaping @MainActor (NSAlert, NSWindow?, @escaping AppDialog.Reply) -> Void,
+                save: @escaping @MainActor (NSSavePanel, NSWindow?, @escaping @MainActor (URL?) -> Void) -> Void) {
+        self.alert = alert; self.save = save
+    }
+
+    public static var live: DialogSurface {
+        DialogSurface(alert: { alert, window, reply in AppDialog.show(alert, for: window, reply: reply) },
+                      save: { panel, window, reply in
+            AppDialog.show(panel, for: window) { response in reply(response == .OK ? panel.url : nil) }
+        })
+    }
+}

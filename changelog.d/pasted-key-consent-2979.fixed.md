@@ -1,0 +1,1 @@
+"Use this key" for an API key found in the Keychain no longer fails when allowing it has just started an automatic read of the same provider. Replacing or moving a saved key now also checks with the engine, right before the earlier key is read, that reading is still allowed.

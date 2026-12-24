@@ -16,6 +16,7 @@ import ModelPlanTEShell
     private let sizeText: TEWindowValueText
     private var clearKey: NSButton?
     private var measurement = 0
+    private var sheetObserver: NSObjectProtocol?
 
     init(editor: SettingsEditor, finish: TEWindowFrame.Finish, measureCache: @escaping @Sendable () -> Int64? = { nil }) {
         self.editor = editor
@@ -32,6 +33,7 @@ import ModelPlanTEShell
     deinit {
         MainActor.assumeIsolated {
             if let observer { editor.removeChangeObserver(observer) }
+            if let sheetObserver { NotificationCenter.default.removeObserver(sheetObserver) }
         }
     }
 
@@ -113,11 +115,20 @@ import ModelPlanTEShell
         ])
     }
 
-    /// The host asks for confirmation and clears before the request returns, so what the folder holds now is the answer,
-    /// whether the user went on or cancelled.
+    /// The host asks for confirmation and clears on "Clear". Without a window the answer is in before the request returns;
+    /// #2997: asked as a sheet on this window, the folder is read again once the sheet ends.
     @objc private func clearCache() {
         try? editor.request(.clearAppCache)
         measure()
+        guard sheetObserver == nil, let window = page.window, window.attachedSheet != nil else { return }
+        sheetObserver = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window,
+                                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let ended = self.sheetObserver { NotificationCenter.default.removeObserver(ended); self.sheetObserver = nil }
+                self.measure() // its task runs after the sheet's answer, so after the clear
+            }
+        }
     }
 
     @objc private func openPrivacy() { try? editor.request(.openLink(.privacy)) }
