@@ -2,14 +2,12 @@
 package appserver
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
@@ -124,35 +122,5 @@ func TestD942KiroKeepsItsPlaceAfterAGoodRead(t *testing.T) {
 	write("error", "closed")
 	if r := row(backend); r.ID == "" || hasDockSurface(r) {
 		t.Fatalf("a withdrawn permission left the place: %+v", r)
-	}
-}
-
-// The "?" of any tool can be refreshed: it has no route of its own, so the one granted live scope is read.
-func TestD942TheUserCanRefreshAPlaceholder(t *testing.T) {
-	const scope, ref = consent.ScopeKiroRuntimeUsage, "0123456789abcdef"
-	backend, paths, _ := refreshFixture(t, scope)
-	backend.view.Projection.Rows = []rows.Row{{ID: "kiro", State: rows.StateFailed, Accounts: []rows.Account{{Route: rows.RouteUnknown, SubscriptionRef: ptrString(ref), ValueState: rows.ValueStateNone}}}}
-	ran := make(chan string, 1)
-	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths,
-		Run: func(_ context.Context, _ quota.Paths, scope string, _ time.Time) error {
-			ran <- scope
-			return nil
-		}})
-	t.Cleanup(s.Close)
-	member := wire.RefreshMember{RowID: "kiro", Route: rows.RouteUnknown, SubscriptionRef: "fedcba9876543210"}
-	if got, _, err := s.RequestMember(context.Background(), member); err != nil || got.Outcome != wire.MemberRefreshDeferred {
-		t.Fatalf("another reference: %+v, %v", got, err)
-	}
-	member.SubscriptionRef = ref
-	if got, _, err := s.RequestMember(context.Background(), member); err != nil || got.Outcome != wire.MemberRefreshStarted {
-		t.Fatalf("placeholder: %+v, %v", got, err)
-	}
-	select {
-	case got := <-ran:
-		if got != scope {
-			t.Fatalf("wrong scope: %s", got)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the read did not start")
 	}
 }

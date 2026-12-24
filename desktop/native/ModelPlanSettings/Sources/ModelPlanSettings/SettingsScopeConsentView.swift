@@ -748,8 +748,6 @@ import ModelPlanWire
             base = english.isEmpty ? .init("Reads its usage on this Mac.", "读取它在本机的用量。")
                 : .init("Reads " + english.joined(separator: " and ") + ".", "读取" + chinese.joined(separator: "和") + "。")
         }
-        // Signed out: the row says so, and there is no login a Keychain prompt would be about (#2990).
-        if tool.promptsKeychain, tool.block == .notSignedIn { return base }
         let keychain = tool.promptsKeychain ? mayAskKeychain : noKeychain
         return .init(base.english + keychain.english, base.chinese + keychain.chinese)
     }
