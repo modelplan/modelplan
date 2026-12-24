@@ -22,7 +22,9 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
       (c.appearance.teCanUpdate ? teQuotaWords[c.appearance.locale].updateHint : teEdgeWords[c.appearance.locale].formatSettings) :
     signedOut ? teQuotaWords[c.appearance.locale].signInHint : teQuotaWords[c.appearance.locale].networkHint;
   // #2592: a kept reading stays on top in grey, so the block says what those numbers are instead of that there are none.
-  const kept = keptAfterFailure(selected), words = teQuotaWords[c.appearance.locale];
+  // Only where the page draws one: a wallet has no window, and its balance is not on this page.
+  const kept = keptAfterFailure(selected) && selected.windows.some(window => window.remaining !== null);
+  const words = teQuotaWords[c.appearance.locale];
   const last = Number.isFinite(selected.observed) ? (kept ? words.lastOk : words.lastSuccessful) + readAt(c, selected.observed, now) : '';
   const note = kept ? words.greyedUntilRead : last ? '' : words.noPrevious;
   return `<h2><span class="te-badge">?</span> ${label}<small>${html(last)}</small></h2>

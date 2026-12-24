@@ -159,6 +159,21 @@ test('#2592 a reading kept through another failure draws no greyed numbers, so t
  }
 });
 
+// A prepaid balance has no window, so the page of one subscription draws no kept number.
+test('#2592 a wallet kept through a timeout gives the time of the last good read and speaks of no greyed numbers',()=>{
+ for(const locale of ['en','zh-CN']){
+  const seen=scene(account=>{Object.assign(account,{kind:'api',windows:[],credits:{balance:20,unit:'money',currency:'CNY',observedAt:account.observedAt}});});
+  const [row]=seen.data.projection.rows,[account]=row.accounts;
+  account.quotaDisplay=quotaTimeline(row,account,[],now);
+  const rows=quotaRows(seen.data,now),words=said[locale],[selected]=rows;
+  assert.ok(selected.stale&&!selected.failed&&!selected.windows.length&&account.valueState==='retained','the verdict keeps the wallet as old');
+  const html=lower({...seen,rows},locale,{selected});
+  assert.ok(html.includes(`${words.reason}<small>${words.lastRead}${clock(seen.observed)}</small></h2>`),locale+' '+html);
+  assert.ok(html.includes(`data-act="retry">${words.retry} ⏎</button>`),locale);
+  assert.ok(!html.includes(words.greyed),locale+' '+html);
+ }
+});
+
 test('#2592 an old reading with no failed read keeps the conclusion line and the strip',()=>{
  const seen=scene(account=>{delete account.lastFailure;});
  for(const options of [{selected:seen.rows[0]},{},{glance:true}]){
