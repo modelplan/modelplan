@@ -176,12 +176,12 @@ test.describe('Quota ranges in local time', () => {
     expect(await receive('display', { data: { ...data, calculatedOn: undefined } })).toBe(true);
     // D895 Q20 permits retained ranges with an as-of date. D794 still withholds undated figures.
     await expect(reading.locator('b')).toHaveCount(0);
-    await expect(reading).toContainText('Not reported');
+    await expect(reading).toContainText('No record');
     await expect(reading).not.toContainText('est.');
     await page.locator('[data-role=te-subscription]').first().press('Enter');
     const scopedReading = page.locator('[data-role=quota-home-single-usage] .te-home-usage-value');
     await expect(scopedReading.locator('b')).toHaveCount(0);
-    await expect(scopedReading).toContainText('Not reported');
+    await expect(scopedReading).toContainText('No record');
     expect(await receive('display', { data: { ...data, calculatedOn: '2026-11-04' } })).toBe(true);
     await expect(scopedReading.locator('b')).toHaveText('851 K tokens');
     await expect(scopedReading.locator('[data-role=quota-home-as-of]')).toHaveText('As of Nov 4');
@@ -448,7 +448,7 @@ test('F08: Deck share counts only subscriptions with measured usage', async ({ p
   const other = data.history.subscriptions[1].usage;
   other.recent7d = { state: 'not-reported', tokens: 0, unit: 'total' };
   expect(await receive('display', { data })).toBe(true);
-  await expect(page.locator('[data-role=quota-home-usage]').nth(1)).toContainText('Not reported');
+  await expect(page.locator('[data-role=quota-home-usage]').nth(1)).toContainText('No record');
   await page.locator('[data-role=te-subscription]').first().press('Enter');
   const detail = page.locator('[data-role=quota-home-single-usage]');
   await expect(detail).toContainText('100% of 1 subscription');
@@ -473,7 +473,7 @@ test('Signed Deck redesign: overview usage follows the range and distinguishes z
   await expect(cells.nth(0)).toContainText('≈$410 估算');
   await expect(cells.nth(2)).toContainText('0 token');
   await expect(cells.nth(2)).toContainText('本机未用');
-  await expect(cells.nth(3)).toContainText('这家不给用量');
+  await expect(cells.nth(3)).toContainText('没有记录');
   await expect(cells.locator('.te-bar')).toHaveCount(0);
   await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
   await expect(header).toHaveText('用量 · 今天');
@@ -501,7 +501,7 @@ test('macrevb-1775-1: Go-shaped history with a covered, unused, uniquely bound r
   await expect(emptyLabel).toHaveText('None on this Mac');
   await expect(emptyLabel).toHaveAttribute('title', 'No use on this Mac in this range');
   // A subscription Go does not report stays unavailable, and the page never turns it into a zero.
-  await expect(cells.nth(3)).toContainText('Not reported');
+  await expect(cells.nth(3)).toContainText('No record');
   await expect(cells.nth(3)).not.toContainText('0 token');
 });
 
@@ -531,6 +531,26 @@ for (const [locale, label, title] of [
     await check(page.locator('[data-role=quota-home-usage]').nth(1).locator('small'));
     expect(await receive('shell', { ...shell, scope: claude.subscriptionRef, scopeRevision: 1 })).toBe(true);
     await check(page.locator('[data-role=quota-home-single-usage] .te-home-usage-value small'));
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`#2991: every local usage state fits the narrow usage column (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const tool = data.projection.rows[3].id;
+    const cell = page.locator('[data-role=quota-home-usage]').nth(3);
+    const seen = new Set();
+    for (const availability of ['consent_required', 'empty', 'not_counted', 'not_offered', 'not_detected', 'not_supported_yet', 'partial', 'stale', 'denied', 'off', 'privacy_blocked']) {
+      data.history.providerHistory = [{ tool, availability }];
+      expect(await receive('display', { data })).toBe(true);
+      const lines = cell.locator('small');
+      await expect(lines.first()).toHaveAttribute('title', /.+/);
+      seen.add(await cell.textContent());
+      expect(await lines.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)), availability).toBe(true);
+    }
+    // The last two are one state for the reader: off.
+    expect(seen.size).toBe(10);
   });
 }
 

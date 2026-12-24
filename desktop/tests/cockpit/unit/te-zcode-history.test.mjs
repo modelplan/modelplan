@@ -195,7 +195,9 @@ test('#2592 the usage column describes usage only: a failed ZCode read is neithe
   ]) {
     const { column, detailRow } = renderHomeUsage({ appearance: { locale }, range: 'today', rows: [row] }, true, now);
     for (const draw of [column, detailRow]) {
-      assert.ok(draw(row).includes(notReported), locale + ' keeps the usual missing-usage label');
+      // #2590: ZCode has a history source, so a gap never says that the vendor reports none; Kiro has no source.
+      assert.ok(draw(row).includes(noRecord) && !draw(row).includes(notReported), locale + ' names the gap only');
+      assert.ok(draw({ ...row, row: { ...row.row, id: 'kiro' } }).includes(notReported), locale + ' keeps the vendor label');
       for (const failed of [timedOut, firstFailure]) {
         const html = draw(failed).replaceAll('&#39;', "'");
         assert.ok(html.includes(noRecord), locale + ' says there is no usage record');
@@ -203,4 +205,164 @@ test('#2592 the usage column describes usage only: a failed ZCode read is neithe
       }
     }
   }
+});
+
+test('#2590 Quota and Usage agree on covered zero and missing history, and Glance makes no usage claim', async () => {
+  const { glanceRowHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
+  const member = { ...row, windows: [], display: { cells: [] }, account: { ...row.account, plan: {} } };
+  const data = fixture();
+  const zero = { state: 'measured', tokens: 0, unit: 'total' };
+  const missing = { ...zero, state: 'not-reported' };
+  data.history.subscriptions[0].usage = { today: zero, recent7d: missing, recent30d: missing };
+  const blank = () => '';
+  for (const [range, expected] of [['today', /<b[^>]*>0/], ['7d', /No record/], ['30d', /No record/]]) {
+    const c = { appearance: { locale: 'en' }, local: name => name.en, text: key => key, range, model: { data }, rows: [member] };
+    const quota = renderHomeUsage(c, true, now).column(member);
+    const usage = usageHTML(data, [member], [member], undefined, [], now, now, range, 'en', blank, blank, blank).top;
+    // #2733 took the usage figure out of the Glance, so it can contradict neither page.
+    const glance = glanceRowHTML(c, member, '', now, blank);
+    assert.match(quota, expected);
+    assert.match(usage, range === 'today' ? /data-role="reading-number">0/ : expected);
+    assert.match(glance, /glance-row-open/);
+    assert.doesNotMatch(glance, /No record|Not reported|tokens|glance-usage/);
+    assert.doesNotMatch(usage, /Not reported/);
+    assert.doesNotMatch(quota, /Not reported/, 'a ZCode range gap does not establish vendor capability');
+  }
+});
+
+test('#2590 vendor caption is independent of range and quota read state', () => {
+  const data = fixture();
+  const blank = () => '';
+  for (const id of ['zai', 'kiro']) for (const failed of [false, true]) for (const range of ['today', '7d', '30d']) {
+    const member = { ...row, failed, row: { ...row.row, id }, account: { ...row.account, plan: {} } };
+    const c = { appearance: { locale: 'en' }, range, model: { data }, rows: [member] };
+    const quota = renderHomeUsage(c, true, now).column(member);
+    const usage = usageHTML(data, [member], [member], undefined, [], now, now, range, 'en', blank, blank, blank).top;
+    for (const surface of [quota, usage]) {
+      assert.match(surface, /No record/);
+      assert.equal(surface.includes('Not reported'), id === 'kiro');
+    }
+  }
+});
+
+// Usage · All: the lower half agrees with the rows above it. `today`, `recent7d` and `recent30d` share one reading.
+const allRows = ['ZCode', 'Cursor'].map((name, index) => ({ id: 'account-' + index, windows: [], display: {}, consent: false,
+  account: { subscriptionRef: 'account-' + index, plan: {} }, row: { id: ['zai', 'cursor'][index], name: { en: name, zh: name } } }));
+const reading = (tokens, state = 'measured', unit = 'total') => ({ state, tokens, unit });
+const binding = (subscriptionRef, tokens, source) => ({ subscriptionRef, source, state: subscriptionRef ? 'bound' : 'unbound',
+  tokens: { total: tokens, output: tokens, complete: true }, pricedTokens: 0, costUsd: null, sessions: 1, reason: 'no-account' });
+function allData(readings, bindings) {
+  const window = bindings && { sessions: [], projects: [], subscriptionProjects: [], otherSessions: { count: 0 },
+    otherProjects: { count: 0 }, bindings };
+  // As the engine does: a reading in total tokens means the reply has cost buckets.
+  const cost = readings.some(value => value.unit === 'total') ?
+    { basis: 'api-list-price', currency: 'USD', daily: [], hourly: [], models: { today: [], recent7d: [], recent30d: [] } } : undefined;
+  return { subscriptions: allRows.map(member => ({ subscriptionRef: member.id })), history: { coverage: 'local-history', cost,
+    subscriptions: readings.map((value, index) => ({ subscriptionRef: allRows[index].id, sources: [{ source: 'source-' + index }],
+      usage: { today: value, recent7d: value, recent30d: value } })),
+    ...(window ? { usage: { today: window, recent7d: window, recent30d: window } } : {}) } };
+}
+const allUsage = (data, range, locale = 'en', instant = now, deliveredAt = now) =>
+  usageHTML(data, allRows, allRows, undefined, [], instant, deliveredAt, range, locale, () => '', () => '', () => '');
+const heading = view => /<h2>[^<]*<small>(.*?)<\/small><\/h2>/s.exec(view.lower)[1];
+const rowSum = view => [...view.top.matchAll(/data-reading-value="(\d+)"/g)].reduce((sum, match) => sum + Number(match[1]), 0);
+const noRecorded = /No recorded usage|没有用量记录/;
+const noBreakdown = { en: /No time breakdown/, 'zh-CN': /没有时间明细/ };
+
+test('#2590 Usage All totals readings that have no time buckets', () => {
+  // Without bindings there is no unbound row; with them it counts as one more row.
+  for (const [bindings, sum, total] of [[undefined, 8000, '8K'],
+    [[binding('account-0', 8000, 'source-0'), binding(null, 1000, 'loose')], 9000, '9K']]) {
+    const data = allData([reading(8000), reading(0)], bindings);
+    for (const locale of ['en', 'zh-CN']) for (const range of ['today', '7d', '30d']) {
+      const view = allUsage(data, range, locale);
+      assert.equal(/usage:\w+:unbound:loose/.test(view.top), !!bindings);
+      assert.equal(rowSum(view), sum);
+      assert.equal(heading(view), total + (locale === 'en' ? ' tokens' : ' token'));
+      assert.match(view.lower, noBreakdown[locale]);
+      assert.doesNotMatch(view.lower, noRecorded);
+    }
+  }
+});
+
+test('#2590 Usage All shows a total of zero when every reading is a measured zero', () => {
+  for (const unit of ['total', 'output']) {
+    const data = allData([reading(0, 'measured', unit), reading(0, 'measured', unit)]);
+    for (const range of ['today', '7d', '30d']) {
+      const view = allUsage(data, range);
+      assert.equal(rowSum(view), 0);
+      assert.equal([...view.top.matchAll(/data-reading-value="0"/g)].length, 2);
+      assert.equal(heading(view), unit === 'total' ? '0 tokens' : '0 output tokens');
+      assert.match(view.labels, unit === 'total' ? />tokens</ : />output tokens</);
+      // #2512: a measured zero is a complete breakdown of nothing, so its zero bars are drawn.
+      assert.match(view.lower, /te-usage-bars/);
+      // Neither sentence stands in for the chart; a future slot's hover text may still say it has no record.
+      assert.doesNotMatch(view.lower, /<p class="te-muted">/);
+    }
+  }
+});
+
+test('#2590 Usage All leaves a missing row with bound observations out of its total', () => {
+  const data = allData([reading(0, 'not-reported'), reading(8000)],
+    [binding('account-0', 5000, 'source-0'), binding('account-1', 8000, 'source-1'), binding(null, 1000, 'loose')]);
+  for (const range of ['today', '7d', '30d']) {
+    const view = allUsage(data, range);
+    assert.match(view.top, /No record/);
+    assert.equal(rowSum(view), 9000);
+    assert.equal(heading(view), '9K tokens');
+    assert.doesNotMatch(view.lower, noRecorded);
+  }
+  // With no reading at all, and nothing unbound, the page has no usage to total.
+  const none = allUsage(allData([reading(0, 'not-reported'), reading(0, 'not-reported')],
+    [binding('account-0', 5000, 'source-0')]), '7d');
+  assert.equal(heading(none), 'tokens');
+  assert.match(none.lower, noRecorded);
+});
+
+test('#2590 retained Usage figures carry their delivery date', () => {
+  const delivered = new Date(2026, 10, 4, 12).getTime(), nextDay = new Date(2026, 10, 5, 12).getTime();
+  for (const tokens of [8000, 0]) for (const locale of ['en', 'zh-CN']) for (const range of ['7d', '30d']) {
+    const data = allData([reading(tokens), reading(0)]);
+    const date = new Date(delivered).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' });
+    const asOf = (locale === 'en' ? 'As of ' : '截至 ') + date;
+    const view = allUsage(data, range, locale, nextDay, delivered);
+    assert.match(view.top, /data-role="reading-number">0/);
+    assert.ok(heading(view).startsWith((tokens ? '8K ' : '0 ') + (locale === 'en' ? 'tokens' : 'token')));
+    assert.ok(heading(view).includes(`data-role="te-usage-retained">${asOf}<`));
+    const unknown = allUsage(data, range, locale, nextDay, NaN);
+    assert.doesNotMatch(unknown.top, /data-reading=/, 'no figure without a known delivery day');
+    assert.doesNotMatch(heading(unknown), /\d|te-usage-retained/);
+  }
+  // A selected account can list model figures without any total.
+  const view = usageHTML(fixture(), [row], [row], row, [], nextDay, delivered, '30d', 'en', () => '', () => '', () => '');
+  assert.match(view.top, /data-role="reading-number">1\.9/);
+  assert.match(heading(view), /data-role="te-usage-retained">As of /);
+});
+
+test('#2590 a bound zero-output observation never keeps a total-token figure under output tokens', async () => {
+  const { subscriptionUsageTotals } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+  const observed = (ref, total, output, complete = true) => ({ ...binding(ref, total, ref), tokens: { total, output, complete } });
+  const column = (data, locale, range) => renderHomeUsage({ appearance: { locale }, range, model: { data }, rows: allRows },
+    true, now).column(allRows[0]);
+  // The second subscription's incomplete counts switch the whole page to output tokens. The first had input only,
+  // whether or not its range summary counted it.
+  for (const summary of [1000, 0]) {
+    const data = allData([reading(summary), reading(500)],
+      [observed('account-0', 1000, 0), observed('account-1', 500, 500, false)]);
+    for (const [range, key] of [['today', 'today'], ['7d', '7d'], ['30d', '30d']]) {
+      const value = subscriptionUsageTotals(data, allRows, range, now, 'en', true).get('account-0');
+      assert.deepEqual([value.tokens, value.unit], [0, 'output']);
+      const view = allUsage(data, key);
+      assert.match(view.top, /data-reading-value="0" data-reading-unit="output:"/);
+      assert.equal(rowSum(view), 500);
+      assert.equal(heading(view), '500 output tokens');
+      for (const [locale, unit, unused] of [['en', 'output', /None on this Mac/], ['zh-CN', '输出', /本机未用/]]) {
+        assert.ok(column(data, locale, range).includes(`>0 <sup>${unit}</sup>`));
+        assert.doesNotMatch(column(data, locale, range), unused, 'input tokens were used');
+      }
+    }
+  }
+  // With nothing observed at all, the zero still says so.
+  const idle = allData([reading(0), reading(500)], [observed('account-0', 0, 0), observed('account-1', 500, 500, false)]);
+  assert.match(column(idle, 'en', '7d'), /None on this Mac/);
 });
