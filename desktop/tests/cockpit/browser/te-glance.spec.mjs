@@ -1632,7 +1632,8 @@ for (const locale of ['en', 'zh-CN']) {
     const account = id => data.projection.rows.find(row => row.id === id).accounts[0];
     failRead(account('claude'));
     data.projection.rows.find(row => row.id === 'antigravity').state = 'failed';
-    Object.assign(account('antigravity'), { valueState: 'none', windows: [], observedAt: null, lastFailure: { code: 'network', at: '2026-11-04T11:59:00Z' } });
+    // #2990: only a failure the user must act on keeps a place without a value; this is the engine's placeholder.
+    Object.assign(account('antigravity'), { route: 'unknown', valueState: 'none', windows: [], observedAt: null, lastFailure: { code: 'login_expired', at: '2026-11-04T11:59:00Z' } });
     expect(await receive('display', { data })).toBe(true);
     await settle(page);
     await page.screenshot({ path: testInfo.outputPath(`glance-failed-lanes-${name}.png`) });
