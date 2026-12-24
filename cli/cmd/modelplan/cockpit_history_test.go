@@ -18,6 +18,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
@@ -287,5 +288,53 @@ func TestCockpitProviderHistoryRequiresIndependentConsent(t *testing.T) {
 	statuses := cockpitProviderHistory(t.TempDir(), toolRows, []string{consent.ScopeAntigravityRuntimeUsage}, consent.Capture(), time.Now())
 	if len(statuses) != 1 || statuses[0].Tool != "antigravity" || statuses[0].Availability != "consent_required" {
 		t.Fatalf("history status: %+v", statuses)
+	}
+}
+
+// #2991: the cockpit says what the reader found: no reader, a read store without a record, or records that the usage
+// totals leave out, because those sum the history ledgers and this tool's records are not in one.
+func TestCockpitProviderHistoryNamesReadAndUncountedRecords(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	t.Setenv("GROK_HOME", "")
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		s.Scopes[consent.ScopeGrokLocalHistory] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now, cache := time.Now(), t.TempDir()
+	session := filepath.Join(home, ".grok", "sessions", "project", "session")
+	if err := os.MkdirAll(session, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stamp := now.Add(-time.Hour).UTC().Format(time.RFC3339)
+	for name, body := range map[string]string{
+		"summary.json": `{"info":{},"created_at":"` + stamp + `","num_messages":1}`,
+		"usage.json":   `{"turns":[{"turnNumber":1,"endedAt":"` + stamp + `","modelUsage":{"grok-test":{"inputTokens":10,"outputTokens":2}}}]}`,
+	} {
+		if err := os.WriteFile(filepath.Join(session, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := localusage.ProductionHistory(home, cache, "grok", false, now); r.Availability != "ok" || len(r.Rows) == 0 {
+		t.Fatalf("grok read: %+v", r)
+	}
+	toolRows := []rows.Row{{ID: "kiro"}, {ID: "grok"}, {ID: "codex"}}
+	statuses := func(at time.Time) []wire.CockpitProviderHistory {
+		return cockpitProviderHistory(cache, toolRows, []string{consent.ScopeGrokLocalHistory}, consent.Capture(), at)
+	}
+	want := []wire.CockpitProviderHistory{{Tool: "grok", Availability: "not_counted"}, {Tool: "kiro", Availability: "not_offered"}}
+	if got := statuses(now); !slices.Equal(got, want) {
+		t.Fatalf("records exist: %+v", got)
+	}
+	want[0].Availability = "empty"
+	if got := statuses(now.AddDate(0, 0, 32)); !slices.Equal(got, want) {
+		t.Fatalf("no record in the range: %+v", got)
 	}
 }

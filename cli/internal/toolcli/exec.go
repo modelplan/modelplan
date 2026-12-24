@@ -115,12 +115,18 @@ func codexAppAllowed(p string) bool {
 }
 
 // InsideOtherApp reports a path that is, as spelled or after following symlinks, inside an
-// application bundle other than ModelPlan's own. Such a program is never executed, except the
-// desktop apps' own Codex CLI at its exact place (CodexAppPaths, owner decision D487).
+// application bundle other than ModelPlan's own, or a #! wrapper that names such a path (#2985).
+// Such a program is never executed, except the desktop apps' own Codex CLI at its exact place
+// (CodexAppPaths, owner decision D487).
 func InsideOtherApp(p string) bool {
 	if p == "" || codexAppAllowed(p) {
 		return false
 	}
+	return pathInOtherBundle(p) || judgeScript(p) == scriptIntoBundle
+}
+
+// pathInOtherBundle judges the path alone, as spelled and after following symlinks.
+func pathInOtherBundle(p string) bool {
 	if otherBundle(p) {
 		return true
 	}
@@ -149,7 +155,8 @@ type runState struct {
 var runs sync.Map
 
 // Command is the one way ModelPlan starts a tool program. It refuses a program inside another
-// app's bundle (ErrInsideAppBundle). The child runs in its own process group and carries a
+// app's bundle (ErrInsideAppBundle) and, for an automatic read, a launch script it cannot judge
+// (ErrScriptNotJudged). The child runs in its own process group and carries a
 // per-run tag in its environment: a deadline or cancel stops the group and every tagged
 // descendant, so nothing the child spawned outlives the read. Start it with Start or Run, and end
 // it with Run or Finish.
@@ -163,6 +170,9 @@ func Command(ctx context.Context, bin string, args ...string) (*exec.Cmd, error)
 	}
 	if InsideOtherApp(resolved) {
 		return nil, ErrInsideAppBundle
+	}
+	if err := unjudgedRefusal(ctx, resolved); err != nil {
+		return nil, err
 	}
 	tag := make([]byte, 16)
 	if _, err := rand.Read(tag); err != nil {

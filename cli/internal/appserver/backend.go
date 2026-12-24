@@ -226,6 +226,16 @@ func WindowExpiryEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityLocalUsageV1 opts in to rows.Row.LocalUsage, what is known of a tool's local usage records (#2991).
+const CapabilityLocalUsageV1 = "localUsageV1"
+
+type localUsageContextKey struct{}
+
+func LocalUsageEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(localUsageContextKey{}).(bool)
+	return enabled
+}
+
 type quotaDisplayContextKey struct{}
 
 func QuotaDisplayEnabled(ctx context.Context) bool {

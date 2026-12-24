@@ -1,0 +1,756 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import PDFKit
+import XCTest
+@_spi(DockResourceChecks) import ModelPlanDock
+import ModelPlanSettings
+import ModelPlanEngineClient
+import ModelPlanEngineStore
+import ModelPlanWire
+@testable import ModelPlanAppIntegration
+
+/// Issue #3020: the native widget, its hover card and the auto-hide strip, put into states of
+/// desktop/tests/shared/states/widget.json through the normal entry (real store, real provider, real host). The words
+/// are read from the table. A row where main differs is a strict expected failure naming the change that repairs it.
+/// There is no native Glance face on main (the Glance window hosts the web page), so glance.json is covered by the
+/// browser spec te-glance-states.spec.mjs. Headless: no window.
+/// Reference: Pulse (qunqin24/Pulse) for the ring, the hover card and the auto-hide strip.
+@MainActor final class WidgetStateTableTests: XCTestCase {
+    /// Wednesday 2037-12-23 10:40 local time, so the table's clock texts and weekdays are true.
+    private let now: Date = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar.date(from: DateComponents(year: 2037, month: 12, day: 23, hour: 10, minute: 40))!
+    }()
+    private let languages: [SettingsLanguage] = [.english, .chinese]
+
+    // MARK: - Rows covered and rows left out
+
+    private static let covered: Set<String> = [
+        "tile-current-s-m", "tile-current-l", "tile-run-out", "tile-used-up", "tile-used-up-unknown", "tile-old",
+        "tile-failed-must-act-no-reading", "tile-failed-must-act-kept-reading", "tile-failed-nothing-to-show",
+        "tile-no-consent", "tile-overage", "tile-prepaid", "tile-monthly-only", "widget-one", "widget-many",
+        "widget-overflow", "widget-twins", "widget-none", "widget-reading", "card-current", "card-all-windows",
+        "card-reserve", "card-run-out", "card-used-up", "card-used-up-unknown", "card-old",
+        "card-failed-no-action-kept", "card-failed-must-act-kept", "card-failed-must-act-no-reading", "card-overage",
+        "card-monthly-only", "card-prepaid", "card-suppressed", "strip-keyboard-focus", "strip-run-out",
+        "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-label", "a11y-cell", "a11y-cell-states",
+    ]
+
+    private static let leftOut: [String: String] = [
+        "tile-paid-api": "no wire field brings today's spend to the native widget",
+        "card-paid-api": "no wire field brings today's spend to the native widget",
+        "tile-peak": "pixels only; the table gives no words",
+        "tile-announced-reset": "the row asks for no words",
+        "tile-refill": "motion only",
+        "tile-running": "lamp only",
+        "tile-orange-line": "pixels only, with the Deck open",
+        "key-unread": "lamp colour only",
+        "widget-all-hidden": "not covered: needs a hidden-subscription profile",
+        "card-peak": "peak facts come from a publication this fixture does not load",
+        "card-permission-system": "the sentence is the engine's reason text; a fixture would feed the words it checks",
+        "card-permission-keychain": "the sentence is the engine's reason text; a fixture would feed the words it checks",
+        "card-announced-reset": "needs a publication-backed reset event",
+        "card-confirmed-reset": "the table gives a time placeholder",
+        "card-long-names": "truncation is pixels; the table gives a name placeholder",
+        "strip-rest": "width and motion need a window",
+        "strip-hover": "pointer dwell needs a window",
+        "strip-refill": "motion only",
+        "a11y-key-and-add": "not covered: the key and add-cell elements need a window",
+    ]
+
+    func testEveryWidgetRowIsCoveredOrLeftOutWithAReason() throws {
+        let ids = try table().map(\.id)
+        XCTAssertEqual(Set(ids), Self.covered.union(Self.leftOut.keys))
+        XCTAssertTrue(Self.covered.isDisjoint(with: Self.leftOut.keys))
+    }
+
+    // MARK: - Widget cells
+
+    func testCurrentAndRunOutCells() async throws {
+        for language in languages {
+            let three = try await launch([
+                Sub(name: "Alpha", windows: [.init(.fiveHour, left: 62, resetIn: 7_200)]),
+                Sub(name: "Beta", windows: [.init(.week, left: 41, resetIn: 367_200)]),
+                Sub(name: "Gamma", windows: [.init(.month, left: 23, resetIn: 1_040_400)]),
+            ], language: language)
+            let cells = try painted(three)
+            XCTAssertTrue(cells.joined().contains("62"), "the widget painted its readings")
+            check("tile-current-s-m", language, repair: "#2864", try allLines(cells, "tile-current-s-m", language))
+
+            let large = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 62, resetIn: 349_200)])],
+                                         language: language, size: .large)
+            let largeCells = try painted(large)
+            XCTAssertTrue(largeCells.joined().contains("62"))
+            check("tile-current-l", language, repair: "#2864", try allLines(largeCells, "tile-current-l", language))
+
+            let early = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 30, resetIn: 259_200)],
+                                              runOutIn: 86_400)], language: language)
+            XCTAssertNotNil(try reading(early, 0).widgetRunOutAt, "the estimate reached the widget")
+            check("tile-run-out", language, repair: "#2864", try allLines(try painted(early), "tile-run-out", language))
+        }
+    }
+
+    func testUsedUpOldAndMonthlyCells() async throws {
+        for language in languages {
+            let used = try await launch([
+                Sub(name: "Alpha", windows: [.init(.week, left: 0, resetIn: 93_600)]),
+                Sub(name: "Beta", windows: [.init(.week, left: 0, resetIn: 509_760)]),
+            ], language: language)
+            XCTAssertEqual(try reading(used, 0).remainingPercent, 0)
+            check("tile-used-up", language, repair: "#2864", try allLines(try painted(used), "tile-used-up", language))
+
+            let unknown = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 0, resetIn: nil)])],
+                                           language: language)
+            XCTAssertEqual(try reading(unknown, 0).remainingPercent, 0)
+            check("tile-used-up-unknown", language, repair: "#2864",
+                  try allLines(try painted(unknown), "tile-used-up-unknown", language))
+
+            let old = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 34, resetIn: 367_200)],
+                                            state: "stale", value: "retained", age: 1_800)], language: language)
+            XCTAssertEqual(try reading(old, 0).remainingPercent, 34)
+            let oldWords = try painted(old)
+            if language == .english {
+                check("tile-old", language, repair: "#2864", try allLines(oldWords, "tile-old", language))
+            } else {
+                // Main already paints the Chinese word.
+                check("tile-old", language, repair: nil,
+                      try contains(oldWords.joined(separator: "\n"), "tile-old", language))
+            }
+
+            let monthly = try await launch([Sub(name: "Alpha", windows: [.init(.month, left: 60, resetIn: 1_040_400)])],
+                                           language: language, size: .large)
+            let cells = try painted(monthly)
+            XCTAssertTrue(cells.joined().contains("60"))
+            check("tile-monthly-only", language, repair: "#2864", try allLines(cells, "tile-monthly-only", language))
+        }
+    }
+
+    func testFailedAndUnallowedCells() async throws {
+        let healthy = Sub(name: "Alpha", windows: [.init(.week, left: 62, resetIn: 367_200)])
+        for language in languages {
+            let lost = try await launch([healthy, Sub(name: "Beta", windows: [.init(.week)], state: "failed",
+                                                      value: "none", failure: "login_expired")], language: language,
+                                        readBefore: [healthy, Sub(name: "Beta", windows: healthy.windows)])
+            XCTAssertNotNil(lost.view.presentedReadingsForChecks[ref(0)])
+            let shown = lost.view.presentedReadingsForChecks[ref(1)] != nil
+            let lostWords = try allLines(try painted(lost), "tile-failed-must-act-no-reading", language)
+            check("tile-failed-must-act-no-reading", language, repair: "follow-up of #3020", shown && lostWords)
+
+            let kept = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 34, resetIn: 367_200)],
+                                             state: "failed", value: "retained", age: 4_800,
+                                             failure: "login_expired")], language: language)
+            XCTAssertNotNil(kept.view.presentedReadingsForChecks[ref(0)])
+            check("tile-failed-must-act-kept-reading", language, repair: "#2864",
+                  try allLines(try painted(kept), "tile-failed-must-act-kept-reading", language))
+
+            let silent = try await launch([healthy, Sub(name: "Beta", windows: [.init(.week)], state: "failed",
+                                                        value: "none", failure: "network")], language: language)
+            XCTAssertNotNil(silent.view.presentedReadingsForChecks[ref(0)])
+            check("tile-failed-nothing-to-show", language, repair: nil,
+                  silent.view.presentedReadingsForChecks[ref(1)] == nil)
+
+            let unallowed = try await launch([healthy, Sub(name: "Beta", windows: [.init(.week)], state: "needs_consent",
+                                                           value: "none", consent: "unset")], language: language)
+            XCTAssertNotNil(unallowed.view.presentedReadingsForChecks[ref(0)])
+            // The tool has no account and so no ref of its own: the allowed tool's cell must be the only one.
+            check("tile-no-consent", language, repair: nil, Array(unallowed.view.presentedReadingsForChecks.keys) == [ref(0)])
+        }
+    }
+
+    func testOverageAndPrepaidCells() async throws {
+        for language in languages {
+            let over = try await launch([Sub(name: "Alpha", windows: [
+                .init(.fiveHour, left: 0, resetIn: 7_200, full: true), .init(.week, left: 42, resetIn: 367_200),
+            ])], language: language)
+            check("tile-overage", language, repair: nil,
+                  try contains(try painted(over).joined(separator: "\n"), "tile-overage", language))
+
+            let wallet = try await launch([Sub(name: "Wallet", windows: [], balance: 12.5)], language: language)
+            XCTAssertTrue(try reading(wallet, 0).readout.contains("12.50"))
+            check("tile-prepaid", language, repair: "#2864", try allLines(try painted(wallet), "tile-prepaid", language))
+        }
+    }
+
+    // MARK: - Widget as a whole
+
+    func testHowManyCellsTheWidgetShows() async throws {
+        for language in languages {
+            let one = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 62, resetIn: 367_200)])],
+                                       language: language)
+            XCTAssertEqual(one.view.presentedReadingsForChecks.count, 1)
+            let oneWords = try painted(one).joined()
+            check("widget-one", language, repair: nil, !oneWords.contains("—"))
+
+            let many = try await launch([62.0, 41, 23].enumerated().map { index, left in
+                Sub(name: "Sub\(index)", windows: [.init(.week, left: left, resetIn: 367_200)])
+            }, language: language)
+            check("widget-many", language, repair: nil, many.view.presentedReadingsForChecks.count == 3)
+
+            let crowd = try await launch((0..<9).map { index in
+                Sub(name: "Sub\(index)", windows: [.init(.week, left: 62, resetIn: 367_200)])
+            }, language: language)
+            let children = (crowd.view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            let more = try XCTUnwrap(children.first { $0.accessibilityIdentifier() == "dock.overflow" })
+            XCTAssertEqual(more.accessibilityValue() as? String, "2")
+            check("widget-overflow", language, repair: nil,
+                  try contains(try painted(crowd).joined(separator: "\n"), "widget-overflow", language))
+
+            let twins = try await launch([
+                Sub(name: "Codex", plan: "Max", windows: [.init(.week, left: 62, resetIn: 367_200)]),
+                Sub(name: "Codex", plan: "Pro", windows: [.init(.week, left: 41, resetIn: 367_200)], sameRow: true),
+            ], language: language)
+            XCTAssertEqual(twins.view.presentedReadingsForChecks.count, 2)
+            let words = try painted(twins)
+            let tagged = try parts("widget-twins", language).joined().contains { words.contains(plain($0)) }
+            check("widget-twins", language, repair: "#2864", tagged)
+        }
+    }
+
+    func testNothingConnectedAndStillReading() async throws {
+        for language in languages {
+            let none = try await launch([], language: language)
+            XCTAssertNotNil(try none.app.composition.dock.emptyCardContent(), "the widget is in its empty state")
+            check("widget-none", language, repair: "#2864", try allLines(try painted(none), "widget-none", language))
+            let emptyCard = try none.app.composition.dock.emptyCardContent()
+            check("card-suppressed", language, repair: "follow-up of #3020", emptyCard == nil)
+
+            let busy = try await launch([], language: language, delivers: false)
+            XCTAssertNotNil(try busy.app.composition.dock.emptyCardContent(), "the widget is in its empty state")
+            check("widget-reading", language, repair: "#2864",
+                  try allLines(try painted(busy), "widget-reading", language))
+        }
+    }
+
+    // MARK: - Hover card
+
+    func testCardsOfCurrentReadings() async throws {
+        for language in languages {
+            let current = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 367_200)])],
+                                           language: language)
+            let currentCard = try card(current, 0)
+            XCTAssertTrue(currentCard.rows.contains { $0.value == "34%" })
+            check("card-current", language, repair: "#2864",
+                  try contains(text(currentCard), "card-current", language))
+
+            let several = try await launch([Sub(name: "Codex", windows: [
+                .init(.fiveHour, left: 0, resetIn: 7_200), .init(.week, left: 40, resetIn: 367_200),
+                .init(.month, left: 50, resetIn: 1_040_400),
+            ])], language: language)
+            let severalCard = try card(several, 0)
+            XCTAssertEqual(severalCard.rows.filter { $0.id.hasPrefix("quota:") }.count, 3)
+            // Every window has its name, not just one of the three.
+            let fields = text(severalCard).components(separatedBy: "\n").map { plain($0) }
+            let names = try parts("card-all-windows", language)[0]
+            let rest = try contains(text(severalCard), "card-all-windows", language)
+            check("card-all-windows", language, repair: "#2864",
+                  names.allSatisfy { fields.contains(plain($0)) } && rest)
+
+            let held = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 367_200)],
+                                             reserveIn: 1_465_200)], language: language)
+            let heldCard = try card(held, 0)
+            XCTAssertTrue(heldCard.rows.contains { $0.id == "reserve" })
+            check("card-reserve", language, repair: "#2864", try contains(text(heldCard), "card-reserve", language))
+
+            let early = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 30, resetIn: 366_600)],
+                                              runOutIn: 190_200)], language: language)
+            XCTAssertNotNil(try reading(early, 0).widgetRunOutAt)
+            check("card-run-out", language, repair: "#2864",
+                  try contains(text(try card(early, 0)), "card-run-out", language))
+
+            let monthly = try await launch([Sub(name: "Codex", windows: [.init(.month, left: 60, resetIn: 1_036_800)])],
+                                           language: language)
+            check("card-monthly-only", language, repair: "#2864",
+                  try contains(text(try card(monthly, 0)), "card-monthly-only", language))
+        }
+    }
+
+    func testCardsOfUsedUpPaidAndWalletReadings() async throws {
+        for language in languages {
+            let used = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 0, resetIn: 93_720)])],
+                                        language: language)
+            let usedCard = try card(used, 0)
+            XCTAssertTrue(usedCard.rows.contains { $0.value == "0%" })
+            check("card-used-up", language, repair: "#2864", try contains(text(usedCard), "card-used-up", language))
+
+            let unknown = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 0, resetIn: nil)])],
+                                           language: language)
+            check("card-used-up-unknown", language, repair: "#2864",
+                  try contains(text(try card(unknown, 0)), "card-used-up-unknown", language))
+
+            let over = try await launch([Sub(name: "Codex", windows: [
+                .init(.fiveHour, left: 0, resetIn: 7_200, full: true), .init(.week, left: 42, resetIn: 367_200),
+            ])], language: language)
+            let overCard = try card(over, 0)
+            XCTAssertTrue(try contains(text(overCard), "card-overage", language))
+            // The design has no advice line; main's first line says what is available now.
+            let headline = overCard.rows.first?.value ?? ""
+            check("card-overage", language, repair: "follow-up of #3020",
+                  try parts("card-overage", language).joined().contains(headline))
+
+            let wallet = try await launch([Sub(name: "Wallet", windows: [], balance: 12.5)], language: language)
+            let walletCard = try card(wallet, 0)
+            XCTAssertTrue(text(walletCard).contains("12.50"))
+            check("card-prepaid", language, repair: "#2864", try contains(text(walletCard), "card-prepaid", language))
+        }
+    }
+
+    func testCardsOfOldAndFailedReadings() async throws {
+        let healthy = Sub(name: "Alpha", windows: [.init(.week, left: 62, resetIn: 367_200)])
+        for language in languages {
+            let week = Window(.week, left: 34, resetIn: 367_200)
+            let old = try await launch([Sub(name: "Codex", windows: [week], state: "stale", value: "retained",
+                                            age: 1_500)], language: language)
+            let oldCard = try card(old, 0)
+            XCTAssertTrue(oldCard.rows.contains { $0.value == "34%" })
+            check("card-old", language, repair: "#2864", try contains(text(oldCard), "card-old", language))
+
+            let network = try await launch([Sub(name: "Codex", windows: [week], state: "failed", value: "retained",
+                                                age: 4_800, failure: "network")], language: language)
+            check("card-failed-no-action-kept", language, repair: "#2864",
+                  try contains(text(try card(network, 0)), "card-failed-no-action-kept", language))
+
+            let expired = try await launch([Sub(name: "Gemini", windows: [week], state: "failed", value: "retained",
+                                                age: 4_800, failure: "login_expired")], language: language)
+            check("card-failed-must-act-kept", language, repair: "#2864",
+                  try contains(text(try card(expired, 0)), "card-failed-must-act-kept", language))
+
+            let gone = try await launch([healthy, Sub(name: "Gemini", windows: [.init(.week)], state: "failed",
+                                                      value: "none", failure: "login_expired")], language: language,
+                                        readBefore: [healthy, Sub(name: "Gemini", windows: healthy.windows)])
+            XCTAssertNotNil(try gone.app.composition.dock.cardContent(for: ref(0), at: now))
+            let missing = try gone.app.composition.dock.cardContent(for: ref(1), at: now)
+            check("card-failed-must-act-no-reading", language, repair: "follow-up of #3020", missing != nil)
+        }
+    }
+
+    // MARK: - Spoken labels
+
+    func testSpokenCellLabels() async throws {
+        for language in languages {
+            let running = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 396_000)],
+                                                running: 2)], language: language)
+            let cell = try spoken(running, 0)
+            XCTAssertTrue(cell.contains("34%"))
+            check("a11y-cell", language, repair: "follow-up of #3020", try contains(cell, "a11y-cell", language))
+
+            let states = try await launch([
+                Sub(name: "Codex", windows: [.init(.week, left: 30, resetIn: 259_200)], runOutIn: 93_600),
+                Sub(name: "Claude", windows: [.init(.week, left: 0, resetIn: 93_600)]),
+            ], language: language)
+            let both = try spoken(states, 0) + "\n" + spoken(states, 1)
+            // The table lists five examples; these two cells show the run-out and the used-up one.
+            let expected = try parts("a11y-cell-states", language).prefix(2).flatMap { $0 }
+            check("a11y-cell-states", language, repair: "follow-up of #3020",
+                  expected.allSatisfy { both.contains(plain($0)) })
+        }
+    }
+
+    // MARK: - Auto-hide strip
+
+    func testStripSpokenLabelsAndReveal() async throws {
+        let calm = Sub(name: "Alpha", windows: [.init(.week, left: 62, resetIn: 367_200)])
+        let early = Sub(name: "Codex", windows: [.init(.week, left: 30, resetIn: 259_200)], runOutIn: 86_400)
+        let used = Sub(name: "Claude", windows: [.init(.week, left: 0, resetIn: 93_600)])
+        let lost = Sub(name: "Gemini", windows: [.init(.week, left: 34, resetIn: 367_200)], state: "failed",
+                       value: "retained", age: 4_800, failure: "login_expired")
+        for language in languages {
+            let states: [(id: String, subs: [Sub], unread: Int)] = [
+                ("strip-keyboard-focus", [calm], 0), ("strip-run-out", [early], 0), ("strip-used-up", [used], 0),
+                ("strip-failed", [calm, lost], 0), ("strip-unread", [calm], 2), ("strip-label", [early, used], 2),
+            ]
+            for state in states {
+                let scene = try await launch(state.subs, language: language, autoHide: true, unread: state.unread)
+                let strip = try sliver(scene)
+                // #2859: the strip has monochrome marks only, so the state is in the mark's kind, not in a colour.
+                XCTAssertTrue(strip.quotaSegmentColorRolesForChecks.isEmpty, state.id)
+                if state.id == "strip-run-out" { XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.runsOut]) }
+                if state.id == "strip-used-up" { XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.usedUp]) }
+                let label = plain(strip.accessibilityLabel() ?? "")
+                XCTAssertFalse(label.isEmpty)
+                let holds = try contains(label, state.id, language)
+                // What still differs from the table. The strip is spoken as Quota Bar, the table says Widget (#3051). The
+                // unread count reaches the widget through the status item, which this setup does not install. A kept
+                // reading draws no "?" yet (#2864), so the strip does not mark it.
+                let repair: String?
+                switch state.id {
+                case "strip-keyboard-focus": repair = "#3051"
+                case "strip-failed": repair = "#2864"
+                case "strip-unread", "strip-label": repair = "follow-up of #3020"
+                default: repair = nil
+                }
+                check(state.id, language, repair: repair,
+                      holds && (state.id != "strip-keyboard-focus" || strip.acceptsFirstResponder))
+                XCTAssertTrue(strip.accessibilityPerformPress(), state.id)
+                XCTAssertEqual(scene.app.composition.dock.edgePresentation?.state, .expanded, state.id)
+            }
+            let old = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 34, resetIn: 367_200)],
+                                            state: "stale", value: "retained", age: 1_800)],
+                                       language: language, autoHide: true)
+            check("strip-old", language, repair: nil,
+                  try sliver(old).quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil })
+            XCTAssertEqual(try sliver(old).teStrip?.marks, [], "an old reading has no mark")
+        }
+    }
+
+    // MARK: - Table
+
+    private struct TableRow: Decodable { let id: String, zh: String, en: String }
+
+    private func table() throws -> [TableRow] {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../tests/shared/states/widget.json").standardizedFileURL
+        return try JSONDecoder().decode([TableRow].self, from: Data(contentsOf: url))
+    }
+
+    /// The row's words: parts split at ";", each part's alternatives at " / ". The size note "(L) " is not a word, and a
+    /// leading "! " is the badge, painted apart from the word beside it.
+    private func parts(_ id: String, _ language: SettingsLanguage) throws -> [[String]] {
+        let rows = try table()
+        let row = try XCTUnwrap(rows.first { $0.id == id }, id)
+        let words = language == .english ? row.en : row.zh
+        var result: [[String]] = []
+        for raw in words.components(separatedBy: CharacterSet(charactersIn: ";；")) {
+            var part = raw.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "(L) ", with: "")
+            if part.hasPrefix("! ") {
+                result.append(["!"])
+                part = String(part.dropFirst(2))
+            }
+            if !part.isEmpty { result.append(part.components(separatedBy: " / ")) }
+        }
+        XCTAssertFalse(result.isEmpty, id)
+        return result
+    }
+
+    private func plain(_ value: String) -> String {
+        String(value.precomposedStringWithCompatibilityMapping.lowercased().filter { !$0.isWhitespace })
+    }
+
+    /// Every alternative of every part is painted as one whole line.
+    private func allLines(_ lines: [String], _ id: String, _ language: SettingsLanguage) throws -> Bool {
+        try parts(id, language).joined().allSatisfy { lines.contains(plain($0)) }
+    }
+
+    /// Every part is in one line or field of the text, by one of its alternatives.
+    private func contains(_ haystack: String, _ id: String, _ language: SettingsLanguage) throws -> Bool {
+        let pieces = haystack.components(separatedBy: "\n").map { plain($0) }
+        return try parts(id, language).allSatisfy { alternatives in
+            alternatives.contains { word in pieces.contains { $0.contains(plain(word)) } }
+        }
+    }
+
+    private func check(_ id: String, _ language: SettingsLanguage, repair: String?, _ holds: Bool) {
+        let name = "\(id) [\(language.rawValue)]"
+        if let repair {
+            XCTExpectFailure("\(name): \(repair)") { XCTAssertTrue(holds, name) }
+        } else {
+            XCTAssertTrue(holds, name)
+        }
+    }
+
+    // MARK: - Reading the faces
+
+    /// The text the widget draws, one entry per painted line, read back from a PDF of the view.
+    private func painted(_ scene: Scene) throws -> [String] {
+        let view = scene.view
+        let data = NSMutableData()
+        let consumer = try XCTUnwrap(CGDataConsumer(data: data as CFMutableData))
+        var box = CGRect(x: 0, y: 0, width: max(view.bounds.width, 1), height: max(view.bounds.height, 1))
+        let context = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        context.translateBy(x: 0, y: box.height)
+        context.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        view.draw(view.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        context.endPDFPage()
+        context.closePDF()
+        let text = PDFDocument(data: data as Data)?.page(at: 0)?.string ?? ""
+        return text.components(separatedBy: .newlines).map { plain($0) }.filter { !$0.isEmpty }
+    }
+
+    private func reading(_ scene: Scene, _ index: Int) throws -> DockInstrumentReading {
+        try XCTUnwrap(scene.view.presentedReadingsForChecks[ref(index)], "subscription \(index) has a cell")
+    }
+
+    private func card(_ scene: Scene, _ index: Int) throws -> DockCardContent {
+        try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(index), at: now), "subscription \(index) has a card")
+    }
+
+    private func text(_ card: DockCardContent) -> String {
+        ([card.name, card.plan, card.sourceAndAge, card.stateLabel, card.actionLabel]
+            + card.rows.flatMap { [$0.label, $0.value, $0.detail] }).joined(separator: "\n")
+    }
+
+    private func spoken(_ scene: Scene, _ index: Int) throws -> String {
+        let children = (scene.view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+        let node = try XCTUnwrap(children.first { $0.accessibilityIdentifier() == "dock.subscription." + ref(index) })
+        return plain([node.accessibilityLabel() ?? "", node.accessibilityValue() as? String ?? "",
+                      node.accessibilityHelp() ?? ""].joined(separator: " "))
+    }
+
+    private func sliver(_ scene: Scene) throws -> DockSliverView {
+        let host = scene.app.composition.dock
+        XCTAssertEqual(host.edgePresentation?.state, .sliver)
+        let size = try XCTUnwrap(host.edgePresentation?.placement).sliverFrame.size
+        return try host.prepareSliver(size: size)
+    }
+
+    // MARK: - Scenes
+
+    private enum Period { case fiveHour, week, month }
+
+    private struct Window {
+        let period: Period
+        let left: Double?
+        let resetIn: TimeInterval?
+        let full: Bool
+        init(_ period: Period, left: Double? = nil, resetIn: TimeInterval? = nil, full: Bool = false) {
+            self.period = period; self.left = left; self.resetIn = resetIn; self.full = full
+        }
+    }
+
+    private struct Sub {
+        var name: String
+        var plan = "Pro"
+        var windows: [Window]
+        var state = "fresh"
+        var value = "current"
+        var age: TimeInterval = 120
+        var failure: String? = nil
+        var consent = "allowed"
+        /// The estimate for the first window.
+        var runOutIn: TimeInterval? = nil
+        var running = 0
+        var reserveIn: TimeInterval? = nil
+        /// A prepaid API account's wallet, in yuan.
+        var balance: Double? = nil
+        /// A second account of the row above.
+        var sameRow = false
+    }
+
+    @MainActor private struct Scene {
+        let app: EngineDockMenuApplication
+        var view: DockInstrumentView { app.composition.dock.dockView }
+    }
+
+    private func ref(_ index: Int) -> String { String(format: "%016x", index + 1) }
+
+    private func windowID(_ period: Period) -> String {
+        switch period {
+        case .fiveHour: return "session:18000:main:main"
+        case .week: return "weekly:604800:main:main"
+        case .month: return "monthly:2592000:main:main"
+        }
+    }
+
+    private func snapshot(_ subs: [Sub], unread: Int = 0, later: Int = 0) throws -> WireRowsSnapshot {
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+        var projection = try XCTUnwrap(root["projection"] as? [String: Any])
+        let rowTemplate = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        let accountTemplate = try XCTUnwrap((rowTemplate["accounts"] as? [[String: Any]])?.first)
+        let windowTemplate = try XCTUnwrap((accountTemplate["windows"] as? [[String: Any]])?.first)
+        let formatter = ISO8601DateFormatter()
+        func stamp(_ offset: TimeInterval) -> String { formatter.string(from: now.addingTimeInterval(offset)) }
+        let refresh: [String: Any] = ["action": "refresh", "text": ["en": "Refresh when permitted", "zh": "在允许时刷新"],
+                                      "availableAt": NSNull(), "disabledReason": NSNull()]
+        let stale: [String: Any] = ["code": "stale_reading",
+                                    "text": ["en": "A retained reading is shown", "zh": "正在显示保留的旧读数"]]
+        var rows: [[String: Any]] = [], forecasts: [[String: Any]] = [], records: [[String: Any]] = []
+        for (index, sub) in subs.enumerated() {
+            let observed = -sub.age
+            var account = accountTemplate
+            for key in ["quotaDisplay", "nextChangeAt", "activity", "resetCards", "today",
+                        "refreshNotBefore", "sourceDetail", "widgetRefill"] {
+                account.removeValue(forKey: key)
+            }
+            account["credits"] = NSNull()
+            account["subscriptionRef"] = ref(index); account["accountLocator"] = ref(index)
+            account["route"] = "runtime_rpc"; account["valueState"] = sub.value
+            account["plan"] = ["id": sub.plan.lowercased(), "name": ["en": sub.plan, "zh": sub.plan]]
+            account["lastFailure"] = NSNull()
+            if let failure = sub.failure { account["lastFailure"] = ["code": failure, "at": stamp(-60)] }
+            account["observedAt"] = NSNull()
+            if sub.value != "none" { account["observedAt"] = stamp(observed) }
+            let firstReset = sub.windows.first?.resetIn
+            switch sub.value {
+            case "current": account["freshUntil"] = "2099-01-01T00:00:00Z"
+            case "retained": account["freshUntil"] = stamp(firstReset ?? 3_600)
+            default: account["freshUntil"] = NSNull()
+            }
+            account["windows"] = sub.windows.map { spec -> [String: Any] in
+                var window = windowTemplate
+                for key in ["modelScope", "displayUntil", "displayEnds", "nextChangeAt", "expiresAt", "source"] {
+                    window.removeValue(forKey: key)
+                }
+                for key in ["remainingPercent", "resetsAt", "observedAt", "validUntil"] { window[key] = NSNull() }
+                window["id"] = windowID(spec.period); window["poolKey"] = "main"
+                switch spec.period {
+                case .fiveHour:
+                    window["role"] = "session"; window["durationSeconds"] = 18_000; window["limitKey"] = "five_hour"
+                    window["label"] = ["en": "5 hours", "zh": "5 小时"]
+                case .week:
+                    window["role"] = "weekly"; window["durationSeconds"] = 604_800; window["limitKey"] = "weekly"
+                    window["label"] = ["en": "Weekly", "zh": "每周"]
+                case .month:
+                    window["role"] = "monthly"; window["durationSeconds"] = 2_592_000; window["limitKey"] = "monthly"
+                    window["label"] = ["en": "Monthly", "zh": "每月"]
+                }
+                window["current"] = sub.value == "current"
+                if let left = spec.left {
+                    window["remainingPercent"] = left
+                    window["observedAt"] = stamp(observed)
+                    // Without a stated reset the reading is good while the account is fresh.
+                    window["validUntil"] = spec.resetIn.map { stamp($0) } ?? "2099-01-01T00:00:00Z"
+                }
+                if let resetIn = spec.resetIn { window["resetsAt"] = stamp(resetIn) }
+                if spec.full { window["full"] = true }
+                return window
+            }
+            if sub.running > 0 {
+                account["today"] = ["observedOutputTokens": 6_800_000, "runningSessions": sub.running,
+                                    "bindingBasis": "source-wide-current-binding"]
+            }
+            if let reserveIn = sub.reserveIn {
+                let expiry = stamp(reserveIn)
+                account["resetCards"] = ["state": "complete", "count": 1, "earliestExpiresAt": expiry,
+                                         "items": [["id": String(repeating: "a", count: 64), "expiresAt": expiry]],
+                                         "truncated": false,
+                                         "sources": [["source": "codex-account", "observedAt": stamp(observed)]]]
+            }
+            if let balance = sub.balance {
+                account["kind"] = "api"; account["route"] = "api_key_api"
+                account["credits"] = ["balance": balance, "unit": "money", "currency": "CNY"]
+            }
+            if sub.sameRow, var previous = rows.popLast() {
+                var accounts = previous["accounts"] as? [[String: Any]] ?? []
+                accounts.append(account)
+                previous["accounts"] = accounts
+                rows.append(previous)
+                continue
+            }
+            let rowID = "row\(index)"
+            var row = rowTemplate
+            row.removeValue(forKey: "quotaDisplay"); row.removeValue(forKey: "refreshNotBefore")
+            row["id"] = rowID; row["order"] = index + 1; row["vendorKey"] = "openai"
+            row["name"] = ["en": sub.name, "zh": sub.name]; row["consent"] = sub.consent
+            row["surfaces"] = ["dock", "menu", "settings"]; row["state"] = sub.state
+            if sub.state == "fresh" {
+                let code = sub.balance == nil ? "ok" : "usage_not_reported"
+                row["reason"] = ["code": code, "text": ["en": "Synthetic reading", "zh": "合成读数"]]
+                row["nextStep"] = NSNull(); row["expiresAt"] = "2099-01-01T00:00:00Z"
+                row["stateAfterExpiry"] = ["state": "stale", "reason": stale, "nextStep": NSNull()]
+            } else {
+                let code = sub.failure ?? (sub.state == "stale" ? "stale_reading" : "consent_required")
+                row["reason"] = ["code": code, "text": ["en": "Synthetic reason", "zh": "合成原因"]]
+                row["nextStep"] = refresh; row["expiresAt"] = NSNull(); row["stateAfterExpiry"] = NSNull()
+            }
+            // A denied or unset tool carries no account (the producer's and the decoder's rule). With one, the row is
+            // invalid and the host draws no cell at all.
+            row["accounts"] = sub.consent == "allowed" ? [account] : []
+            rows.append(row)
+            if let runOutIn = sub.runOutIn, let first = sub.windows.first {
+                forecasts.append(["source": rowID, "subscriptionRef": ref(index), "windowId": windowID(first.period),
+                                  "runsOutAt": stamp(runOutIn), "pace": "tight", "basis": "recent-rate",
+                                  "observedAt": stamp(observed)])
+            }
+        }
+        if unread > 0, let row = rows.first, let first = subs.first?.windows.first {
+            records = (0..<unread).map { number -> [String: Any] in
+                ["id": String(repeating: number == 0 ? "a" : "b", count: 32), "source": row["id"] ?? "row0",
+                 "subscriptionRef": ref(0), "windowId": windowID(first.period), "severity": "critical",
+                 "expiresAt": "2099-01-01T00:00:00Z"]
+            }
+        }
+        projection["rows"] = rows; projection["forecasts"] = forecasts; projection["resetEvents"] = []
+        projection["unread"] = ["records": records]
+        root["projection"] = projection
+        root["sequence"] = ((root["sequence"] as? Int) ?? 1) + later
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+    }
+
+    /// `readBefore` is delivered first, then `subs`: the states of a subscription that has been read on this Mac.
+    private func launch(_ subs: [Sub], language: SettingsLanguage, size: SettingsSize = .medium,
+                        autoHide: Bool = false, unread: Int = 0, delivers: Bool = true,
+                        readBefore: [Sub]? = nil) async throws -> Scene {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("state-table-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await settings.update { preferences in
+            preferences.autoHide = autoHide; preferences.showDock = true; preferences.language = language
+            preferences.size = size; preferences.motion = .on
+            for _ in 0..<16 { preferences.onboarding.next() }
+        }
+        let rows = try snapshot(readBefore ?? subs, unread: unread)
+        var engine: WP15Engine?, engineStore: EngineStore?
+        let clock = StateTableClock(wall: now), timer = StateTableTimer()
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: settings, createsNativePanels: false, cockpitEntryEnabled: false,
+            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { clock.wall },
+            deadlineElapsed: { clock.elapsed }, deadlineScheduling: timer,
+            makeClient: { _, store -> any EngineClient in
+                if !delivers { return SilentEngine(store: store) }
+                let made = WP15Engine(store: store, rows: rows)
+                engine = made; engineStore = store
+                return made
+            }, activateSettings: {})
+        addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        await app.prepare(); app.allowDockPresentation(); await app.composition.start()
+        if readBefore != nil {
+            let context = try XCTUnwrap(engine).context
+            let next = try snapshot(subs, unread: unread, later: 1)
+            let store = try XCTUnwrap(engineStore)
+            await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID,
+                storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: next), delivery: context), invalidRowCount: 0))
+        }
+        clock.elapsed += 0.5; clock.wall.addTimeInterval(0.5); timer.fireIfDue(clock.elapsed)
+        app.composition.dock.refreshPresence()
+        app.composition.dock.interactionControllerForChecks?.refresh()
+        return Scene(app: app)
+    }
+}
+
+@MainActor private final class StateTableClock {
+    var wall: Date
+    var elapsed = 10.0
+    init(wall: Date) { self.wall = wall }
+}
+
+@MainActor private final class StateTableTimer: DockEdgeScheduling {
+    var deadline: Double?, action: (@MainActor () -> Void)?
+    func arm(at deadline: TimeInterval, _ action: @escaping @MainActor () -> Void) {
+        self.deadline = deadline; self.action = action
+    }
+    func cancel() { deadline = nil; action = nil }
+    func fireIfDue(_ now: Double) {
+        if let deadline, now >= deadline { let saved = action; cancel(); saved?() }
+    }
+}
+
+/// An engine that is connected and has not delivered any rows yet.
+private actor SilentEngine: EngineClient {
+    nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
+    let store: EngineStore
+    let context = EngineDeliveryContext(sessionID: "silent", floor: .init(storeEpoch: "silent", generation: 1), revision: 1)
+    init(store: EngineStore) { self.store = store }
+    func start() async throws -> EngineDeliveryContext {
+        await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+        try await publishLifecycleConsent(store, for: context)
+        return context
+    }
+    func retry() async throws -> EngineDeliveryContext { try await start() }
+    func stop() async {}
+    func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("silent-rows")) }
+    func consent(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func publication(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+}

@@ -55,7 +55,8 @@ jobs:
   # Under ci.yml's shared scope this job is skipped, and its other name keeps it out of the gate's local scope records.
   queue-scope:
     name: ${{ inputs.queue_run && 'queue-scope (shared)' || 'queue-scope' }}
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.queue_run }}
+    # #3080: a draft of this repository runs the Linux checks too, a fork's draft does not. The result job still waits for ready.
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.head.repo.full_name == github.repository) && !inputs.queue_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -150,8 +151,8 @@ jobs:
 
   # Sharded (todo webkit-long-pole): the suite ran 38 minutes on one arm runner (2026-12-06: 37.8 min of 41), the long pole of
   # every merge group. Playwright --shard splits it by spec file across the matrix runners below, balanced by test count, not by
-  # time (#2930: four took 14.5 to 17.5 min each, so eight). The per-run checks that need one place (types, unit tests, source
-  # policy) run on shard 1; the evidence checks run on the shard whose own spec list holds the spec that writes the evidence, so
+  # time (#2930: four took 14.5 to 17.5 min each, so eight). The per-run checks that need one place (types, source policy) run on
+  # shard 1 (the unit tests run in repo-checks.yml on every pull request, #2933); the evidence checks run on the shard whose own spec list holds the spec that writes the evidence, so
   # every spec and every check still runs exactly once. The matrix is the one place for the count here (strategy.job-total);
   # the merge gate names the same shards in scripts/merge-gates/queue-mac.mjs WEBKIT_SHARDS (a test keeps them equal).
   webkit-shard:
@@ -187,9 +188,6 @@ jobs:
       - if: ${{ matrix.shard == 1 }}
         run: npm run check --prefix desktop/cockpit
         timeout-minutes: 5
-      - if: ${{ matrix.shard == 1 }}
-        run: npm test --prefix desktop/cockpit
-        timeout-minutes: 10
       - name: Install the pinned headless WebKit and system font fallback
         working-directory: desktop/cockpit
         timeout-minutes: 10

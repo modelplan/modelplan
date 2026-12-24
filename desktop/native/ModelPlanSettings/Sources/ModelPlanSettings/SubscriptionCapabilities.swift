@@ -26,6 +26,8 @@ public struct CapabilityCell: Equatable, Sendable {
     public let word: SettingsText
     /// A cell that names a problem is drawn a little brighter (never red or amber in Settings, D516).
     public let isProblem: Bool
+    /// #2991: the whole sentence behind a short word, for the hover text and for VoiceOver.
+    public var detail: SettingsText? = nil
 }
 
 /// What a reader says about one capability when the host knows more than the tool-level row (all optional).
@@ -33,7 +35,11 @@ public struct CapabilityFacts: Equatable, Sendable {
     public let state: RowsState?
     public let code: String?
     public let ageSeconds: Int?
-    public init(state: RowsState? = nil, code: String? = nil, ageSeconds: Int? = nil) { self.state = state; self.code = code; self.ageSeconds = ageSeconds }
+    /// #2991: the engine's state of the tool's local usage records (rows `localUsage`), the same code the cockpit words.
+    public let localUsage: String?
+    public init(state: RowsState? = nil, code: String? = nil, ageSeconds: Int? = nil, localUsage: String? = nil) {
+        self.state = state; self.code = code; self.ageSeconds = ageSeconds; self.localUsage = localUsage
+    }
 }
 
 /// The three cells of one row, and for a tool with a problem the one second line, its one button and the diagnosis.
@@ -71,6 +77,30 @@ public enum SubscriptionCapabilities {
         if minutes < 60 { return .init("\(minutes)m ago", "\(minutes)m 前") }
         if minutes < 48 * 60 { return .init("\(minutes / 60)h ago", "\(minutes / 60)h 前") }
         return .init("\(minutes / 1440)d ago", "\(minutes / 1440)d 前")
+    }
+
+    /// #2991: words for a local usage state that is no problem to fix. They match the cockpit's Usage page (teUsageWords).
+    static let noRecords = SettingsText("No record", "没有记录")
+    /// The engine looks at the last 30 days only, so an older record can exist.
+    static let noRecentRecords = SettingsText("No local records in the last 30 days", "近 30 天本机没有记录")
+    static let notCounted = SettingsText("Not counted", "未计入")
+    static let incomplete = SettingsText("Incomplete", "不完整")
+
+    /// The cell of one engine local usage state, or nil for `consent_required` and unknown codes, which the reason code words.
+    private static func localUsageCell(_ state: String) -> CapabilityCell? {
+        switch state {
+        case "empty":
+            var read = cell(.history, .ok(noRecords))
+            read.detail = noRecentRecords
+            return read
+        case "not_detected": return cell(.history, .ok(noRecords))
+        case "not_counted": return cell(.history, .ok(notCounted))
+        case "partial": return .init(capability: .history, mark: .half, word: incomplete, isProblem: false)
+        case "stale": return cell(.history, .waiting)
+        case "off", "privacy_blocked": return cell(.history, .off)
+        case "denied", "not_supported_yet": return cell(.history, .cannotRead)
+        default: return nil
+        }
     }
 
     private enum Kind { case ok(SettingsText), off, waiting, transient, cannotRead, permission, stale, unprovided, unknown }
@@ -188,9 +218,14 @@ public enum SubscriptionCapabilities {
         for capability in [ReaderCapability.history, .session] {
             // macrevb-1568-2: an engine fact about this part (an explicit refusal, even while its cleanup is pending and the
             // scope has dropped out of the tool's scope list) names the part as supported and wins over the support guard.
+            // #2991: no reader exists for this part, so there is nothing to be off or allowed either.
+            if extra[capability]?.localUsage == "not_offered" { cells.append(cell(capability, .unprovided)); continue }
             guard provides(capability, scopes: scopes) || extra[capability] != nil else { cells.append(cell(capability, .unprovided)); continue }
             // A reader that is off reads nothing: no part may claim "Synced" (b8-owner-56 blocker 1).
             if off { cells.append(cell(capability, .off)); continue }
+            if capability == .history, let state = extra[capability]?.localUsage, let known = localUsageCell(state) {
+                cells.append(known); continue
+            }
             if let facts = extra[capability] {
                 let k = kind(code: facts.code, stale: facts.state == .stale)
                 if case .ok = k { cells.append(cell(capability, .ok(facts.ageSeconds.map(age) ?? .init("Synced", "已同步")))) }

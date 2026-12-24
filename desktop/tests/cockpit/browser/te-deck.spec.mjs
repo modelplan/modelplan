@@ -176,12 +176,12 @@ test.describe('Quota ranges in local time', () => {
     expect(await receive('display', { data: { ...data, calculatedOn: undefined } })).toBe(true);
     // D895 Q20 permits retained ranges with an as-of date. D794 still withholds undated figures.
     await expect(reading.locator('b')).toHaveCount(0);
-    await expect(reading).toContainText('Not reported');
+    await expect(reading).toContainText('No record');
     await expect(reading).not.toContainText('est.');
     await page.locator('[data-role=te-subscription]').first().press('Enter');
     const scopedReading = page.locator('[data-role=quota-home-single-usage] .te-home-usage-value');
     await expect(scopedReading.locator('b')).toHaveCount(0);
-    await expect(scopedReading).toContainText('Not reported');
+    await expect(scopedReading).toContainText('No record');
     expect(await receive('display', { data: { ...data, calculatedOn: '2026-11-04' } })).toBe(true);
     await expect(scopedReading.locator('b')).toHaveText('851 K tokens');
     await expect(scopedReading.locator('[data-role=quota-home-as-of]')).toHaveText('As of Nov 4');
@@ -448,7 +448,7 @@ test('F08: Deck share counts only subscriptions with measured usage', async ({ p
   const other = data.history.subscriptions[1].usage;
   other.recent7d = { state: 'not-reported', tokens: 0, unit: 'total' };
   expect(await receive('display', { data })).toBe(true);
-  await expect(page.locator('[data-role=quota-home-usage]').nth(1)).toContainText('Not reported');
+  await expect(page.locator('[data-role=quota-home-usage]').nth(1)).toContainText('No record');
   await page.locator('[data-role=te-subscription]').first().press('Enter');
   const detail = page.locator('[data-role=quota-home-single-usage]');
   await expect(detail).toContainText('100% of 1 subscription');
@@ -473,7 +473,7 @@ test('Signed Deck redesign: overview usage follows the range and distinguishes z
   await expect(cells.nth(0)).toContainText('≈$410 估算');
   await expect(cells.nth(2)).toContainText('0 token');
   await expect(cells.nth(2)).toContainText('本机未用');
-  await expect(cells.nth(3)).toContainText('这家不给用量');
+  await expect(cells.nth(3)).toContainText('没有记录');
   await expect(cells.locator('.te-bar')).toHaveCount(0);
   await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
   await expect(header).toHaveText('用量 · 今天');
@@ -501,7 +501,7 @@ test('macrevb-1775-1: Go-shaped history with a covered, unused, uniquely bound r
   await expect(emptyLabel).toHaveText('None on this Mac');
   await expect(emptyLabel).toHaveAttribute('title', 'No use on this Mac in this range');
   // A subscription Go does not report stays unavailable, and the page never turns it into a zero.
-  await expect(cells.nth(3)).toContainText('Not reported');
+  await expect(cells.nth(3)).toContainText('No record');
   await expect(cells.nth(3)).not.toContainText('0 token');
 });
 
@@ -531,6 +531,26 @@ for (const [locale, label, title] of [
     await check(page.locator('[data-role=quota-home-usage]').nth(1).locator('small'));
     expect(await receive('shell', { ...shell, scope: claude.subscriptionRef, scopeRevision: 1 })).toBe(true);
     await check(page.locator('[data-role=quota-home-single-usage] .te-home-usage-value small'));
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`#2991: every local usage state fits the narrow usage column (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const tool = data.projection.rows[3].id;
+    const cell = page.locator('[data-role=quota-home-usage]').nth(3);
+    const seen = new Set();
+    for (const availability of ['consent_required', 'empty', 'not_counted', 'not_offered', 'not_detected', 'not_supported_yet', 'partial', 'stale', 'denied', 'off', 'privacy_blocked']) {
+      data.history.providerHistory = [{ tool, availability }];
+      expect(await receive('display', { data })).toBe(true);
+      const lines = cell.locator('small');
+      await expect(lines.first()).toHaveAttribute('title', /.+/);
+      seen.add(await cell.textContent());
+      expect(await lines.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)), availability).toBe(true);
+    }
+    // The last two are one state for the reader: off.
+    expect(seen.size).toBe(10);
   });
 }
 
@@ -577,7 +597,7 @@ const monthOf = (window, remainingPercent, resetsAt) => ({ ...window, id: 'month
   poolKey: 'main', label: { en: 'Monthly', zh: '每月' }, remainingPercent, resetsAt });
 
 for (const [locale, words] of Object.entries({
-  en: { both: 'Week / Month', month: 'Month', week: 'Week', short: '5 hours', small: 'mo · in 11d 20h', alone: 'In 11d 20h', unknown: 'mo · unknown' },
+  en: { both: 'Week / Month', month: 'Month', week: 'Week', short: '5h', small: 'mo · in 11d 20h', alone: 'In 11d 20h', unknown: 'mo · unknown' },
   'zh-CN': { both: '周 / 月', month: '月', week: '周', short: '5时', small: '月 · 11天20时后', alone: '11天20时后', unknown: '月 · 时间未知' },
 })) {
   test(`#2644: a monthly quota shares the second Deck column with the week (${locale})`, async ({ page }, testInfo) => {
@@ -2315,6 +2335,35 @@ test.describe('P2-58 Deck forecasts', () => {
       }
     }
   });
+
+  // #3026: the background row and the printed data-mark were both drawn, and read as "::::".
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const locale of ['en', 'zh-CN']) {
+      test(`#3026: the Deck run-out line draws its mark once (${finish}, ${locale})`, async ({ page }) => {
+        const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale },
+          shell: { ...shell, range: 'today' } });
+        expect(await receive('display', { data: runOutReadings() })).toBe(true);
+        const mark = page.locator('.te-lower h2.te-run-out-conclusion > i.te-tape-event-mark');
+        await expect(mark).toBeVisible();
+        const drawn = await mark.evaluate(node => {
+          const read = i => ({ background: getComputedStyle(i).backgroundImage, width: getComputedStyle(i).width,
+            text: getComputedStyle(i, '::before').content, data: i.dataset.mark });
+          // The page wipe shows the old lower panel as a clone under the snapshot class.
+          const panel = node.closest('.te-lower'), snapshot = panel.cloneNode(true);
+          snapshot.classList.replace('te-lower', 'te-snapshot-lower');
+          panel.after(snapshot);
+          const result = { live: read(node), snapshot: read(snapshot.querySelector('h2 > i.te-tape-event-mark')) };
+          snapshot.remove();
+          return result;
+        });
+        for (const panel of [drawn.live, drawn.snapshot]) {
+          expect(panel).toMatchObject({ background: 'none', width: '12px', data: '····' });
+          // Engines report the generated text either resolved or as the attr() it came from.
+          expect(['"····"', 'attr(data-mark)']).toContain(panel.text);
+        }
+      });
+    }
+  }
 
   for (const [locale, badge, runsOut, left] of [['en', 'Preview', 'runs out', 'Resets in 2h 22m'], ['zh-CN', '预演', '用完', '2时22分后恢复']]) {
   test(`D759 #2629: a preview on a forecast reads it down to the quarter hour; an exact reset keeps its minutes (${locale})`, async ({ page }) => {

@@ -1,0 +1,1 @@
+TE Glance: with everything used up, a long subscription name is now shortened instead of the return date; from five rows a subscription's own tighter daily window that is not shown is named in the tooltip and for screen readers; and a used-up month beside weeks keeps its "mo" mark whole.

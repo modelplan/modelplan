@@ -3,6 +3,8 @@
 // ModelPlan adaptation: reuse Pulse display identity and restore the requested frame after initial order-in.
 // ModelPlan adaptation: use the live pointer for carry and borrow keyboard focus only during a background drag.
 // ModelPlan adaptation: a carry started by a ring press (D244) is continued and released through the same route.
+// ModelPlan adaptation: the auto-hide strip can hold keyboard focus, only from an explicit keyboard request until key is lost.
+// ModelPlan adaptation: Escape, when nothing on the panel used it, gives that keyboard focus back.
 // No upstream private appearance selector, visual tether or provider logic is used.
 import AppKit
 
@@ -70,8 +72,40 @@ public extension PulsePanelMouseHandling {
 /// numeric-only arrival observer for later real-input evidence. Construction is
 /// deferred to the production host; importing this type creates no window.
 @MainActor public final class PulseDockPanel: NSPanel {
-    public override var canBecomeKey: Bool { false }
+    /// False except while a keyboard request holds focus, so AppKit never picks this panel as the next key window and a
+    /// click never takes the keyboard from the app in front.
+    public override var canBecomeKey: Bool { holdsKeyboard }
     public override var canBecomeMain: Bool { false }
+    public private(set) var holdsKeyboard = false
+    /// Keyboard focus ended: another window took it, or this panel was ordered out.
+    public var onKeyboardReleased: (() -> Void)?
+
+    /// Takes keyboard focus without activating the app. False when the window server refuses it.
+    @discardableResult public func takeKeyboard() -> Bool {
+        guard isVisible else { return false }
+        holdsKeyboard = true
+        if !isKeyWindow { makeKey() }
+        if !isKeyWindow { holdsKeyboard = false }
+        return holdsKeyboard
+    }
+    public override func resignKey() {
+        super.resignKey()
+        guard holdsKeyboard else { return }
+        holdsKeyboard = false
+        // A focused ring or key would otherwise keep the widget expanded with no keyboard on it.
+        makeFirstResponder(nil)
+        onKeyboardReleased?()
+    }
+    /// A key the focused strip, key or ring passed on. Escape gives the keyboard back to the app in front.
+    public override func keyDown(with event: NSEvent) {
+        guard holdsKeyboard, event.keyCode == 53,
+              event.modifierFlags.intersection([.option, .control, .command, .shift]).isEmpty else { return super.keyDown(with: event) }
+        holdsKeyboard = false
+        makeFirstResponder(nil)
+        // Ordering the key window out is what releases key status; it comes straight back, not key.
+        if isKeyWindow { super.orderOut(nil); orderFrontRegardless() }
+        onKeyboardReleased?()
+    }
 
     public static func displayIdentifier(for screen: NSScreen) -> String? {
         PanelScreen.identifier(of: screen)

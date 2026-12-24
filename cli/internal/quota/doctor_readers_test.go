@@ -184,6 +184,9 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 					if _, ok := row["codexCli"]; ok {
 						want++
 					}
+					if _, ok := row["runtimeKind"]; ok {
+						want++
+					}
 					if _, ok := row["zcodeLogin"]; ok {
 						want++
 					}
@@ -245,6 +248,11 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 								if _, ok := fact["admitted"].(bool); !ok {
 									t.Fatal("invalid admission", fact)
 								}
+							}
+						case "runtimeKind":
+							// #2985: one of three fixed words, never a path.
+							if value != "standalone" && value != "script" && value != "bundle" {
+								t.Fatal("unreviewed runtime kind", row)
 							}
 						case "refresh":
 							fact, ok := value.(map[string]any)

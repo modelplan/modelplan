@@ -176,6 +176,7 @@ enum HostVerifiedWindowError: Error, Equatable {
             rows[input.id]?.expiryTimes = row.expiryTimes.filter { shownIDs.contains($0.key) && $0.value > now }
             // b8-owner-65: an announced official reset is public, like the reset notice above: kept without quota proof.
             rows[input.id]?.officialResets = row.officialResets
+            rows[input.id]?.needsUser = row.needsUser
         }
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
             presentationRows: rows, unavailableReason: original.unavailableReason,

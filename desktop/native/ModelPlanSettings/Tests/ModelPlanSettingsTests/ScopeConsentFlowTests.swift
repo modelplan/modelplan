@@ -130,6 +130,40 @@ import ModelPlanWire
         denied.acceptedFacts(try ScopeConsentFixtures.facts(deniedLocal: true))
         XCTAssertEqual(denied.controller.capabilityFacts["gemini"]?[.history]?.code, "consent_denied")
     }
+    /// #2991: the accepted rows carry the engine's local usage state to Settings; a refusal of the scope still wins, and
+    /// clearing the private state forgets it.
+    func testRowsCarryTheLocalUsageStateToTheCapabilityFacts() throws {
+        func rows(_ states: [String: String]) throws -> WireRowsSnapshot {
+            var url = URL(fileURLWithPath: #filePath)
+            for _ in 0..<6 { url.deleteLastPathComponent() }
+            let file = url.appendingPathComponent("schema/app-cli/captures/WireRowsSnapshot.json")
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            var projection = try XCTUnwrap(json["projection"] as? [String: Any])
+            let base = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+            projection["rows"] = states.sorted { $0.key < $1.key }.map { id, state -> [String: Any] in
+                var row = base
+                row["id"] = id; row["kind"] = "tool"; row["localUsage"] = state
+                return row
+            }
+            json["projection"] = projection
+            return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let entry = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)
+        entry.acceptedFacts(try ScopeConsentFixtures.facts(deniedLocal: true))
+        entry.acceptedRows(try rows(["antigravity": "consent_required", "gemini": "empty", "grok": "not_counted"]))
+        let facts = entry.controller.capabilityFacts
+        XCTAssertEqual(facts["grok"]?[.history], CapabilityFacts(localUsage: "not_counted"))
+        XCTAssertEqual(facts["antigravity"]?[.history], CapabilityFacts(state: .needsConsent, code: "consent_required"))
+        XCTAssertEqual(facts["gemini"]?[.history]?.code, "consent_denied", "an explicit refusal keeps its own fact")
+        let sub = SettingsSubscription(id: "antigravity", name: .init("Antigravity", "Antigravity"), vendor: "antigravity", source: .fresh)
+        let tool = FirstRunTool(tool: "antigravity", scopes: ["antigravity.runtime_usage", "antigravity.local_history"], routes: [], block: nil, promptsKeychain: false)
+        let cells = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["antigravity"], hiddenIDs: [], tools: [tool],
+                                               facts: ["antigravity": ToolRowFacts(consent: .allowed, state: .fresh, code: nil)], isReading: { _ in true },
+                                               capabilityFacts: facts, name: { .init($0, $0) }).added[0].capability?.cells
+        XCTAssertEqual(cells?[1].word.chinese, "需要授权", "a quota permission is no usage permission")
+        entry.clearPrivateViews()
+        XCTAssertTrue(entry.controller.capabilityFacts.isEmpty)
+    }
     /// macrevb-1568-2: the Settings entry hands settingsTools and capabilityFacts together to the row model. A refused
     /// codex.local_history with cleanup pending drops out of the tool's scopes but both supported cells keep the refusal,
     /// before and after the cleanup clears; Kiro stays an unsupported control.

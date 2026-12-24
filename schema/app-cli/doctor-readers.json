@@ -72,6 +72,10 @@
             "description": "Machine value: seconds until the next automatic read of a reader waiting out a failure backoff or a deferred refresh; absent otherwise.",
             "pattern": "^[0-9]+s$"
           },
+          "runtimeKind": {
+            "description": "Machine value: what kind of file the reader's tool program is; bundle means it is, or leads into, a program inside another application. Never a path. Absent without a program.",
+            "enum": ["standalone", "script", "bundle"]
+          },
           "cause": {
             "type": "string",
             "pattern": "^[a-z0-9_]+$",
