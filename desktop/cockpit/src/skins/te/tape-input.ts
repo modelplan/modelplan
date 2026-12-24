@@ -228,8 +228,8 @@ export function paintTapeCursor(c: TE) {
   if (c.tapeHover !== null && !preview) {
     tip.hidden = false;
     const now = c.model?.now ?? Date.now(), at = now + c.tapeHover * tapeView(c).span;
-    // #2926: a clock alone names no day on thirty days.
-    tip.textContent = c.range === '30d' ? tapePlateTime(c.appearance.locale, at, now, c.shortTime(at)) : c.shortTime(at);
+    // #2926: the label can stand where a day name did, so a time that is not today names its day, as the plate does.
+    tip.textContent = tapePlateTime(c.appearance.locale, at, now, c.shortTime(at));
     const width = tip.offsetWidth;
     tip.style.left = `clamp(0px, calc(${c.tapeHover * 100}% - ${width / 2}px), calc(100% - ${width}px))`;
   } else {
@@ -247,6 +247,8 @@ export function paintTapeCursor(c: TE) {
   help.hidden = !c.tapeHoverHelp || preview;
   const helpText = teQuotaWords[c.appearance.locale].dragHelp;
   if (!help.hidden && help.textContent !== helpText) help.textContent = helpText;
+  // #2926: both stand on the ruler's line. The label wins where it would come within 8 pt of the help.
+  if (!help.hidden && !tip.hidden && tip.getBoundingClientRect().right + 8 > help.getBoundingClientRect().left) help.hidden = true;
   const helpLeft = help.hidden ? Infinity : help.getBoundingClientRect().left - 8;
   for (const tick of ticks) {
     tick.style.transition = 'opacity 120ms';

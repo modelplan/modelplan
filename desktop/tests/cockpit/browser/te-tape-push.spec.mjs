@@ -931,3 +931,65 @@ test('#2926 on thirty days the pointer label carries its date and stays on the r
     expect(box.x + box.width).toBeLessThanOrEqual(deck.band.x + deck.band.width + .5);
   }
 });
+
+// The pointer on every quarter of the band, both ends included.
+const QUARTERS = [0, .25, .5, .75, 1];
+const along = (deck, fraction) => deck.band.x + 1 + (deck.band.width - 2) * fraction;
+
+for (const [locale, thursday, friday] of [['en', 'Thu', 'Fri'], ['zh-CN', '四', '五']]) {
+  test(`#2926 the pointer label names the day of a time that is not today: ${locale}`, async ({ page }) => {
+    await helpSeen(page);
+    const deck = await open(page, { locale });
+    const tip = page.locator('.te-tape-tip');
+    // The middle of a day name is the midnight that begins its day.
+    const midnight = async name => {
+      const box = await page.locator('[data-role=tape-day]', { hasText: new RegExp(`^${name}$`) }).boundingBox();
+      return box.x + box.width / 2;
+    };
+    let at = await midnight(thursday);
+    await page.mouse.move(at - 8, deck.y);
+    await expect(tip).toHaveText(/^2[23]:\d\d$/);
+    await page.mouse.move(at + 8, deck.y);
+    await expect(tip).toHaveText(new RegExp(`^${thursday} 0[01]:\\d\\d$`));
+    await page.locator('[data-role=te-range-key][data-act="7d"]').click();
+    await expect(deck.tape).toHaveAttribute('data-range', '7d');
+    at = await midnight(friday);
+    await page.mouse.move(at - 3, deck.y);
+    await expect(tip).toHaveText(new RegExp(`^${thursday} 2[23]:\\d\\d$`));
+    await page.mouse.move(at + 3, deck.y);
+    await expect(tip).toHaveText(new RegExp(`^${friday} 0[01]:\\d\\d$`));
+    for (const fraction of QUARTERS) {
+      await page.mouse.move(along(deck, fraction), deck.y);
+      const found = await covered(page), box = await tip.boundingBox();
+      expect(found.hit, found.text).toEqual([]);
+      expect(box.x).toBeGreaterThanOrEqual(deck.band.x - .5);
+      expect(box.x + box.width).toBeLessThanOrEqual(deck.band.x + deck.band.width + .5);
+    }
+  });
+
+  for (const range of ['today', '7d', '30d']) {
+    test(`#2926 the first visit's help text gives way to the pointer label: ${locale}, ${range}`, async ({ page }) => {
+      const deck = await open(page, { locale });
+      await page.locator(`[data-role=te-range-key][data-act="${range}"]`).click();
+      await expect(deck.tape).toHaveAttribute('data-range', range);
+      for (const fraction of QUARTERS) {
+        await page.mouse.move(along(deck, fraction), deck.y);
+        const found = await page.evaluate(() => {
+          const tip = document.querySelector('.te-tape-tip'), help = document.querySelector('.te-tape-help');
+          return {
+            text: tip.textContent, shown: !tip.hidden, help: !help.hidden,
+            space: help.getBoundingClientRect().left - tip.getBoundingClientRect().right,
+            faded: [...document.querySelectorAll('[data-role=tape-day]')].filter(tick => tick.style.opacity === '0').length,
+          };
+        });
+        expect(found.shown).toBe(true);
+        // At the left end there is room for both, so the help is really on its first visit here.
+        if (fraction === 0) expect(found.help).toBe(true);
+        if (found.help) expect(found.space, found.text).toBeGreaterThanOrEqual(8);
+        else expect(found.faded, `ruler words left faded by a hidden help at ${found.text}`).toBe(0);
+        // At the right end the label stands where the help does.
+        if (fraction === 1) expect(found.help).toBe(false);
+      }
+    });
+  }
+}
