@@ -119,7 +119,8 @@
         "TEGlanceGeometryTests",
         "TEWidgetLayoutTests",
         "U8ConsentJourneyTests",
-        "WP15WidgetCardStateTests"
+        "WP15WidgetCardStateTests",
+        "WidgetStateTableTests"
       ],
       "ownerGui": [
         "D41KeychainJourneyTests",
