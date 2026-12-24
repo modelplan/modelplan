@@ -522,7 +522,19 @@
         "widget-face-8-black-medium-en-US.png",
         "widget-face-8-black-medium-zh-CN.png",
         "widget-face-8-black-large-en-US.png",
-        "widget-face-8-black-large-zh-CN.png"
+        "widget-face-8-black-large-zh-CN.png",
+        "widget-face-engine140h-black-small-en-US.png",
+        "widget-face-engine140h-black-small-zh-CN.png",
+        "widget-face-engine140h-black-medium-en-US.png",
+        "widget-face-engine140h-black-medium-zh-CN.png",
+        "widget-face-engine140h-black-large-en-US.png",
+        "widget-face-engine140h-black-large-zh-CN.png",
+        "widget-face-preview-black-small-en-US.png",
+        "widget-face-preview-black-small-zh-CN.png",
+        "widget-face-preview-black-medium-en-US.png",
+        "widget-face-preview-black-medium-zh-CN.png",
+        "widget-face-preview-black-large-en-US.png",
+        "widget-face-preview-black-large-zh-CN.png"
       ],
       "verifier": null
     },

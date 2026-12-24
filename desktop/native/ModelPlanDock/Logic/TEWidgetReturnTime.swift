@@ -24,11 +24,12 @@ public struct TEWidgetReturnTime: Equatable, Sendable {
         return chinese ? "\(time)后" : "in \(time)"
     }
 
-    /// The words under a tile in paid use, "5.9天后恢复" / "in 5.9d"; nil when the return is unknown.
+    /// The line drawn under a tile in paid use, "5.9天恢复" / "in 5.9d"; nil when the return is unknown. No "后": the
+    /// small tile's line has no room for it.
     public func restores(chinese: Bool) -> String? {
         let value = value(chinese: chinese)
         guard value != "—" else { return nil }
         let time = value + unit(chinese: chinese)
-        return chinese ? "\(time)后恢复" : "in \(time)"
+        return chinese ? "\(time)恢复" : "in \(time)"
     }
 }

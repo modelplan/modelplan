@@ -132,8 +132,8 @@ import AppKit
             }
             guard row.atOverageLimit else { return nil }
             let title = TEWidgetOverage.label(chinese: chinese)
-            guard let time = overageReturnTime(row)?.restores(chinese: chinese) else { return title }
-            return title + " · " + (chinese ? time : "resets " + time)
+            guard let time = overageReturnTime(row)?.spoken(chinese: chinese) else { return title }
+            return title + " · " + (chinese ? time + "恢复" : "resets " + time)
         case .consent: return chinese ? "待同意" : "Waiting for consent"
         case .waiting: return chinese ? "正在读取" : "Reading"
         case .failed: return TEWidgetTime.cannotRead(lastReadAt: nil, now: now, chinese: chinese)
@@ -176,6 +176,15 @@ import AppKit
         guard isUsedUp(row), let time = returnTimes[row.subscriptionID], !time.overage else { return nil }
         return time
     }
+
+    /// The number a tile draws when it has no return time to write. A used-up tile then writes "—", never a
+    /// percentage (#2850): before the engine's reply, after a failed query and during a time-strip preview.
+    func numberText(_ row: DockInstrumentReading) -> String {
+        isUsedUp(row) || row.readout == "--" ? "—" : accessibilityReadout(row)
+    }
+
+    /// The line a tile in paid use draws under its number: the engine's time until the included quota comes back.
+    func paidUseLine(_ row: DockInstrumentReading) -> String? { overageReturnTime(row)?.restores(chinese: chinese) }
 
     /// The engine's time under a tile in paid use: when the included quota comes back.
     private func overageReturnTime(_ row: DockInstrumentReading) -> TEWidgetReturnTime? {
@@ -221,7 +230,7 @@ import AppKit
             NSGraphicsContext.restoreGraphicsState()
         }
         let restore = returnTime(row)
-        let value = row.readout == "--" ? "—" : accessibilityReadout(row)
+        let value = numberText(row)
         let readout = readoutRect(in: tile)
         switch state {
         case .failed:
@@ -264,7 +273,7 @@ import AppKit
         if overage {
             let caption = CGRect(x: readout.minX, y: tile.maxY - 22, width: readout.width, height: 10)
             label(TEWidgetOverage.label(chinese: chinese), at: caption, size: 8, ink: muted, weight: .medium)
-            if let time = overageReturnTime(row)?.restores(chinese: chinese) {
+            if let time = paidUseLine(row) {
                 label(time, at: caption.offsetBy(dx: 0, dy: 9), size: 8, ink: muted, weight: .medium)
             }
         } else if side > 48 {

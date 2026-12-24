@@ -358,6 +358,7 @@
           "RingCardTimingTests",
           "StatusItemLaunchTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEWidgetSurfaceRuleTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests"
         ]
@@ -427,6 +428,7 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEWidgetSurfaceRuleTests",
           "WP15WidgetRingCardGUITests"
         ]
       }

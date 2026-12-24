@@ -507,6 +507,17 @@ enum DockGripInk {
         guard let face = teFace, let reading = readings[id], let time = face.returnTime(reading) else { return nil }
         return time.value(chinese: face.chinese) + time.unit(chinese: face.chinese)
     }
+    /// What the tile's number row writes: the return time, else the number.
+    @_spi(DockResourceChecks) public func teNumberTextForChecks(_ id: String) -> String? {
+        guard let face = teFace, let reading = readings[id] else { return nil }
+        return teReturnTextForChecks(id) ?? face.numberText(reading)
+    }
+    /// The return line a tile in paid use draws, and the width the tile gives it.
+    @_spi(DockResourceChecks) public func tePaidUseLineForChecks(_ id: String) -> (text: String, width: CGFloat)? {
+        guard let face = teFace, let reading = readings[id], let tile = face.layout.tiles.first,
+              let text = face.paidUseLine(reading) else { return nil }
+        return (text, face.readoutRect(in: tile).width)
+    }
     @_spi(DockResourceChecks) public var teKeyLampIsOnForChecks: Bool? { teFace?.deckOpen }
     public func setTEWidgetDeckOpen(_ value: Bool) {
         guard var face = teFace, face.deckOpen != value else { return }

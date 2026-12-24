@@ -65,6 +65,69 @@ import ModelPlanWire
         }
     }
 
+    /// A week at `remaining` percent that resets `hours` from now; nil is an unknown reset.
+    private func weekly(_ id: String, remaining: Double, hours: Double?) -> DockInstrumentInput {
+        let window = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: remaining,
+            resetsAt: hours.map { base.addingTimeInterval($0 * 3600) }, durationSeconds: 604_800)
+        var input = DockInstrumentInput(id: id, name: id, windows: [window])
+        input.dataState = .fresh
+        return input
+    }
+
+    /// Before the engine's first reply, after a failed query and in a time-strip preview the table is empty: a used-up
+    /// tile then writes "—" as its number, never a percentage.
+    func testWithAnEmptyReturnTimeTableNoUsedUpTileDrawsAPercentage() throws {
+        var showsUsed = weekly("shows-used", remaining: 0, hours: 140)
+        showsUsed.showUsedPercent = true
+        let inputs = [weekly("used", remaining: 0, hours: 140), weekly("unknown", remaining: 0, hours: nil), showsUsed,
+                      weekly("open", remaining: 58, hours: 100)]
+        let readings = try inputs.map { try DockInstrumentProjection.evaluate($0, now: base) }
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        view.presentationBackingScale = 1
+        for side in [CGFloat(48), 56, 64] {
+            for locale in ["en", "zh-Hans"] {
+                for tape in [nil, base.addingTimeInterval(3600)] {
+                    try view.applyTEWidget(readings, layout: .init(side: side, count: readings.count), dark: true,
+                        locale: locale, marks: [:], topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base,
+                        deckOpen: false, tapeTime: tape, returnTimes: [:])
+                    for id in ["used", "unknown", "shows-used"] {
+                        XCTAssertEqual(view.teNumberTextForChecks(id), "—", "\(id) \(side) \(locale)")
+                    }
+                    XCTAssertEqual(view.teNumberTextForChecks("open"), "58%")
+                }
+            }
+        }
+    }
+
+    /// The line drawn under a tile in paid use fits the small tile in Chinese for hours, days and a monthly plan, and
+    /// ends in a complete "恢复"; the spoken sentence keeps "后".
+    func testThePaidUseReturnLineFitsTheSmallTile() throws {
+        XCTAssertTrue(StaticDockPreviewHost.hasTEFont, "The line is measured in the widget's own face")
+        var input = weekly("codex", remaining: 0, hours: 140)
+        input.fullWindowIDs = ["week"]
+        let reading = try DockInstrumentProjection.evaluate(input, now: base)
+        XCTAssertTrue(reading.atOverageLimit)
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        view.presentationBackingScale = 1
+        for (time, drawn) in [("26时", "26时恢复"), ("5.9天", "5.9天恢复"), ("29.9天", "29.9天恢复")] {
+            let engine = TEWidgetReturnTime(valueZH: time, unitZH: "", valueEN: time, unitEN: "", overage: true)
+            try view.applyTEWidget([reading], layout: .init(side: 48, count: 1), dark: true, locale: "zh-Hans", marks: [:],
+                topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false,
+                font: StaticDockPreviewHost.teWidgetFont, returnTimes: ["codex": engine])
+            let line = try XCTUnwrap(view.tePaidUseLineForChecks("codex"))
+            XCTAssertEqual(line.text, drawn)
+            XCTAssertEqual(line.width, 41)
+            let needed = (line.text as NSString)
+                .size(withAttributes: [.font: StaticDockPreviewHost.teWidgetFont(8, .medium)]).width
+            XCTAssertLessThanOrEqual(needed, line.width, drawn)
+            let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            let help = nodes.first { $0.accessibilityIdentifier() == "dock.subscription.codex" }?.accessibilityHelp()
+            XCTAssertTrue(help?.hasSuffix("超额按量 · \(time)后恢复") == true, help ?? "no help")
+        }
+    }
+
     /// The feed asks for a used-up subscription only, and a privacy clear drops what it holds.
     func testTheFeedAsksOnlyWhileAQuotaIsUsedUpAndDropsTheTimesOnAPrivacyClear() async throws {
         let member = WP15Rows.Member.tight
