@@ -142,7 +142,7 @@ export async function openDeck(page, what, locale, { expect }) {
   const send = commands();
   const receive = async (type, payload) => expect(await page.evaluate(raw => window.modelPlanCockpit.receive(raw)
     ? null : window.modelPlanCockpit.reject(), send(type, payload)), type + ' rejected').toBeNull();
-  const settings = { ...appearance, theme: 'day', locale, reduceMotion: true };
+  const settings = { ...appearance, theme: what.theme ?? 'day', locale, reduceMotion: true };
   const shellState = { ...shell, range: what.range, scope: what.scope, ...(what.busy ? { busy: true } : {}) };
   await receive('load', { appearance: settings, shell: shellState,
     ...(what.showUsed ? { showUsedPercent: true } : {}),
