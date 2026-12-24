@@ -1216,7 +1216,8 @@ button.te-first-open { cursor:pointer }
 .te-first-name { display:grid; min-width:0 }
 .te-first-name b { font:700 11px/14px var(--te-font) }
 .te-first-name > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.te-first-foot { flex:none; padding:14px 14px 12px }
+.te-first-add { display:block; width:calc(100% - 28px); height:23px; margin:2px 14px; border:1px dashed var(--te-empty); background:none; color:var(--te-muted); font:700 11px var(--te-font); text-align:left; cursor:pointer }
+.te-first-foot { flex:none; padding:10px 14px 12px }
 .te-first-foot h2, .te-first-consent h2 { margin:0 0 6px; font:700 14px/18px var(--te-font) }
 .te-first-foot p { margin:0 0 12px; white-space:normal }
 .te-first-consent { overflow:auto }
@@ -1224,6 +1225,9 @@ button.te-first-open { cursor:pointer }
 .te-first-detail { padding:4px 14px 10px; border-bottom:1px solid var(--te-empty) }
 .te-first-detail p { display:grid; grid-template-columns:56px minmax(0,1fr); column-gap:6px; margin:0 0 6px; white-space:normal }
 .te-first-detail p i { font-style:normal; color:var(--te-muted) }
+.te-first-withdraw { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 14px 0 }
+.te-first-withdraw p { margin:0; white-space:normal; color:var(--te-muted) }
+.te-first-withdraw button { flex:none }
 .te-first-actions { display:flex; gap:8px; padding:12px 14px }
 .te-first-note { margin:0; padding:14px }
 .te-panel[data-panel=first-run] .te-empty-state { padding:4px 14px 14px }

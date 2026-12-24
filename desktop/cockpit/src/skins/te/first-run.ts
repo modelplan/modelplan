@@ -28,6 +28,9 @@ export const firstRunFound = (tools: readonly Tool[]) => tools.filter(tool => !t
 
 const waiting = (tool: Tool) => tool.actions.includes('allow');
 
+// The sign-in files whose token a quota read uses, as the host names them. A local interface (localLocation) reads none.
+const signInFile = /~\/\.(?:codex\/auth\.json|claude\/\.credentials\.json|gemini\/oauth_creds\.json|zcode\/[\w./-]*)/;
+
 export function firstRunPanel(post: (message: string) => void) {
   /** The one tool whose consent is open; empty on the list. */
   let asking = '';
@@ -81,7 +84,8 @@ export function firstRunPanel(post: (message: string) => void) {
         <div class="te-empty-actions">${link(teCommonWords[locale].subscriptions + ' ⏎', 'connect-key', '', true)}</div></section>`;
     }
     const first = here.find(waiting);
-    return `<div class="te-first-list">${here.map(tool => row(words, locale, tool)).join('')}</div>
+    return `<div class="te-first-list">${here.map(tool => row(words, locale, tool)).join('')}
+      <button type="button" class="te-first-add" data-first-action="connect-key">${html(words.addSubscription)}</button></div>
       <div class="te-first-foot"><h2>${here.length === 1 ? words.foundOne : fill(words.foundTitle, { n: here.length })}</h2>
       <p class="te-muted">${words.privacy}</p>
       ${first ? link(fill(words.review, { name: first.name }), 'ask', first.id, true) : ''}</div>`;
@@ -91,15 +95,19 @@ export function firstRunPanel(post: (message: string) => void) {
     const subscription = teSubscriptionWords[locale];
     const { keychain, either } = source(words, tool);
     const location = tool.localLocation || tool.location;
+    const file = tool.localLocation ? undefined : signInFile.exec(tool.location)?.[0];
+    const reads = keychain ? words.quotaToken : either ? words.quotaTokenEither :
+      file ? fill(words.signInToken, { file }) : subscription.quotaEndpoint;
     const line = (term: string, text: string) => `<p><i>${term}</i>${html(text)}</p>`;
     return `<div class="te-first-consent" data-first-consent="${html(tool.id)}"><h2>${html(fill(words.consentTitle, { name: tool.name }))}</h2>
       <div class="te-first-detail">
-      ${line(words.detailReads, keychain ? words.quotaToken : either ? words.quotaTokenEither : subscription.quotaEndpoint)}
+      ${line(words.detailReads, reads)}
       ${line(keychain ? words.keychain : words.detailWhere, keychain ? words.keychainNote : location || subscription.signIn)}
       ${line(words.detailKeeps, words.detailStorage)}
       ${line(words.detailNever, fill(words.detailLimits, { name: tool.name }))}</div>
+      <div class="te-first-withdraw"><p>${words.withdraw}</p>${link(words.withdrawKey, 'connect-key', '')}</div>
       <div class="te-first-actions">${link(words.allow, 'allow', tool.id, true, words.allow.replace(' ⏎', '') + ' ' + tool.name)}
-      ${link(teCopy[locale].notNow, 'back', tool.id)}</div></div>`;
+      ${link(teCopy[locale].notNow + ' Esc', 'back', tool.id)}</div></div>`;
   }
 
   return {
@@ -111,6 +119,12 @@ export function firstRunPanel(post: (message: string) => void) {
       if (!tool) asking = '';
       const body = tool ? consent(words, locale, tool) : list(words, locale, tools);
       return `<div class="te-sub-manage-screen te-first" data-role="te-first-run">${body}</div>`;
+    },
+    /** Escape on an open consent does what "Not now" does; false when the list is showing. */
+    back() {
+      if (!asking) return false;
+      asking = '';
+      return true;
     },
     activate(button: HTMLButtonElement) {
       const action = button.dataset.firstAction ?? '', id = button.dataset.firstId ?? '';

@@ -152,10 +152,11 @@ test('P2-44 B first run 3 gives Keychain instructions and a file location', asyn
   })).toBeGreaterThanOrEqual(4);
 });
 
-test('P2-44 B first run 4 discloses imported history in the Keeps row', async ({ page }) => {
+test('P2-44 B first run 4 keeps only what allowing reads in the Keeps row', async ({ page }) => {
+  // Allowing here grants quota routes only and imports no history, so no past usage is claimed.
   await firstRun(page);
   await expect(page.locator('.te-first-detail p').nth(2))
-    .toHaveText('保存窗口、余量、重置时间，过往用量的次数、模型和时间，去掉身份信息');
+    .toHaveText('保存窗口、余量、重置时间，去掉身份信息；不存凭据、不存内容');
 });
 
 test('P2-44 B first run 5 uses the selected provider in the no-upload statement', async ({ page }) => {

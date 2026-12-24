@@ -129,3 +129,81 @@ test('P2-44 with no tool found the page shows the approved block, and claims not
   await expect(page.locator('.te-first h2')).toHaveText('No subscriptions yet');
   await expect(page.locator('[data-role=te-no-tool]')).toHaveCount(0);
 });
+
+const scenes = () => [
+  tool('codex', 'Codex', { plan: 'Pro', location: '~/.codex/auth.json', attached: false, status: 'waiting', actions: ['allow'] }),
+  tool('claude', 'Claude Code', { location: 'Claude login in the macOS Keychain or .credentials.json in the Claude profile', attached: false, status: 'waiting', actions: ['allow'] }),
+  tool('kiro', 'Kiro', { localLocation: 'Kiro local usage endpoint (_kiro/account/getUsage)', attached: false, status: 'waiting', actions: ['allow'] }),
+];
+const consentCopy = {
+  en: { keeps: 'Windows, remaining amounts and reset times, without identity information; no tokens, no content',
+    codex: 'Sign-in token in ~/.codex/auth.json; quota endpoints: windows, remaining amounts, reset times', quota: 'Quota endpoints: windows, remaining amounts, reset times',
+    withdraw: 'You can withdraw this in Settings › Subscriptions', key: 'Subscriptions', later: 'Not now Esc',
+    add: '+ Add a subscription · Settings › Subscriptions' },
+  'zh-CN': { keeps: '窗口、余量、重置时间，去掉身份信息；不存凭据、不存内容',
+    codex: '~/.codex/auth.json 里的登录凭据；额度接口：窗口、余量、重置时间', quota: '额度接口：窗口、余量、重置时间',
+    withdraw: '以后可以在 设置 › 订阅 里撤销', key: '订阅管理', later: '以后再说 Esc', add: '+ 接入订阅 · 在设置 › 订阅 里加' },
+};
+
+for (const [locale, words] of Object.entries(consentCopy)) {
+  test(`P2-44 a consent keeps quota only, names the token it reads and says how to withdraw (${locale})`, async ({ page }) => {
+    await open(page, base(locale, 'night', { subscriptionTools: scenes() }));
+    for (const id of ['codex', 'claude', 'kiro']) {
+      await page.locator(`[data-first-row=${id}] button`).click();
+      const lines = page.locator('.te-first-detail p');
+      await expect(lines.nth(2)).toContainText(words.keeps);
+      if (id === 'codex') await expect(lines.nth(0)).toContainText(words.codex);
+      if (id === 'claude') await expect(lines.nth(0)).toContainText('Claude Code-credentials');
+      if (id === 'kiro') await expect(lines.nth(0)).toContainText(words.quota);
+      await expect(page.locator('.te-first-withdraw p')).toHaveText(words.withdraw);
+      await expect(page.locator('.te-first-actions button').nth(1)).toHaveText(words.later);
+      expect(await page.locator('.te-first-consent').evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+      await page.locator('.te-first-withdraw').getByRole('button', { name: words.key }).click();
+      expect((await sent(page)).at(-1)).toEqual({ action: 'firstRunSubscriptions' });
+      await page.locator('[data-first-action=back]').click();
+    }
+    expect((await sent(page)).filter(message => message.action === 'manage')).toEqual([]);
+  });
+
+  for (const count of [1, 2, 4]) {
+    test(`P2-44 the list ends with a way to add a subscription (${locale}, ${count} found)`, async ({ page }) => {
+      const four = [...scenes(), tool('zai', 'ZCode', { plan: 'Coding Max', location: '~/.zcode/config.json' })];
+      await open(page, base(locale, 'day', { subscriptionTools: four.slice(0, count) }));
+      const add = page.locator('.te-first-list > :last-child');
+      await expect(add).toHaveText(words.add);
+      await expect(add).toBeInViewport({ ratio: 1 });
+      expect(await page.locator('.te-first-list').evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+      expect(await page.locator('.te-first').evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+      await add.click();
+      expect(await sent(page)).toEqual([{ action: 'firstRunSubscriptions' }]);
+    });
+  }
+}
+
+test('P2-44 Escape goes back from a consent, then closes; Cmd-W closes from a consent', async ({ page }) => {
+  await open(page, base('en', 'night', { subscriptionTools: two() }));
+  await page.getByRole('button', { name: 'See what Codex would read ⏎' }).click();
+  // A held Escape goes back once and does not go on to close the window.
+  await page.keyboard.down('Escape');
+  await page.keyboard.down('Escape');
+  await page.keyboard.up('Escape');
+  await expect(page.locator('[data-first-consent]')).toHaveCount(0);
+  await expect(page.locator('[data-first-row]')).toHaveCount(2);
+  expect(await sent(page)).toEqual([]);
+  await page.keyboard.press('Escape');
+  expect(await sent(page)).toEqual([{ action: 'close' }]);
+  await page.getByRole('button', { name: 'See what Codex would read ⏎' }).click();
+  await page.keyboard.press('Meta+w');
+  expect(await sent(page)).toEqual([{ action: 'close' }, { action: 'close' }]);
+});
+
+test('P2-44 a host update keeps the focused key, so Enter does not become Allow', async ({ page }) => {
+  await open(page, base('en', 'night', { subscriptionTools: two() }));
+  await page.getByRole('button', { name: 'See what Codex would read ⏎' }).click();
+  await page.locator('[data-first-action=back]').focus();
+  await push(page, base('en', 'night', { subscriptionTools: two() }));
+  await expect(page.locator('[data-first-action=back]')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-first-consent]')).toHaveCount(0);
+  expect(await sent(page)).toEqual([]);
+});

@@ -66,7 +66,19 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     root.dataset.chrome = kind === 'first-run' ? 'host' : 'page';
     const subscriptionView = subscriptions?.render(state ?? {}, state?.locale ?? 'en');
     if (firstRun) {
+      // A host update redraws the whole page. Focus stays on the same key, or the next Enter would go to the primary key,
+      // which on a consent allows the read.
+      const held = document.activeElement instanceof HTMLButtonElement && root.contains(document.activeElement) ? document.activeElement : null;
+      const scrolled = root.querySelector<HTMLElement>('.te-first-list, .te-first-consent')?.scrollTop ?? 0;
       root.innerHTML = state ? firstRun.render(state, state.locale) : '';
+      const view = root.querySelector<HTMLElement>('.te-first-list, .te-first-consent');
+      if (view) view.scrollTop = scrolled;
+      const { firstAction, firstId } = held?.dataset ?? {};
+      if (held && firstAction) {
+        const same = [...root.querySelectorAll<HTMLButtonElement>('button[data-first-action]')]
+          .filter(button => button.dataset.firstAction === firstAction && button.dataset.firstId === firstId);
+        (same.find(button => button.className === held.className) ?? same[0])?.focus({ preventScroll: true });
+      }
       return;
     }
     const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : words[kind === 'settings' ? 'settings' : 'about'];
@@ -136,7 +148,13 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   });
   document.addEventListener('keydown', event => {
     if (event.isTrusted && (event.key === 'Escape' || (event.metaKey && event.key.toLowerCase() === 'w'))) {
-      event.preventDefault(); close();
+      event.preventDefault();
+      // On a consent, Escape goes back to the list; a held Escape does not go on to close the window. Cmd-W closes.
+      if (firstRun && event.key === 'Escape') {
+        if (event.repeat) return;
+        if (firstRun.back()) { render(current); return; }
+      }
+      close();
     }
     // The first-run keys print ⏎. A held Enter does not repeat, so it cannot open a consent and allow it in one press.
     if (firstRun && current && event.isTrusted && event.key === 'Enter') {
