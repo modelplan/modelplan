@@ -119,7 +119,7 @@ public enum DockCardProjection {
                 : windowDetails[window.id] ?? ""
             var row=DockCardRow(id:"quota:"+window.id,kind:window.isGeneral && (window.period == .fiveHour || window.period == .week || window.period == .month) ? .quota:.extraQuota,
                 label:window.label,value:overage ? "0%" : reading.readout,detail:detail,
-                remainingFraction:reading.remainingPercent.map{$0/100},fillFraction:.some(overage ? 0 : reading.outer?.fraction),
+                remainingFraction:reading.remainingPercent.map{($0-1)/100},fillFraction:.some(overage ? 0 : reading.outer?.fraction),
                 tone:reading.status,emphasised:window.id == selectedWindowID)
             if teTimeMarkers { row.timeLeftFraction = reading.timeLeftFraction }
             // Decision 1 / 2 (D474), D514: the run-out estimate is always the one run-out red (`RunOutWording.tone`); used up is red; "lasts" has no line (D522).
