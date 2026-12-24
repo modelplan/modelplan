@@ -29,7 +29,7 @@ import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDi
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { CI_FILE, MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, claudeSelected, claudeWait, dataSyncRunId, DATA_SYNC, queuePrOf, changesRequestedBy } from "./rules.mjs";
+import { CI_FILE, MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, designTouch, designVerdict, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, claudeSelected, claudeWait, dataSyncRunId, DATA_SYNC, queuePrOf, changesRequestedBy } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -57,6 +57,7 @@ const conf = parseDesignConf(readFileSync(new URL("./design-paths.conf", import.
 const tiers = tiersFrom(() => readFileSync(new URL(`../../${TIER_TABLE}`, import.meta.url), "utf8"));
 // D587 WP1: repository variable QUEUE_MAC_MODE (merge-gates.yml passes it; unset, unknown or "legacy" = today's contract).
 const queueMac = queueMacMode(env.QUEUE_MAC_MODE);
+const designMode = env.DESIGN_VERDICT_MODE === "enforce" ? "enforce" : "shadow";
 const runUrl = env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL || "https://github.com"}/${repo}/actions/runs/${env.GITHUB_RUN_ID}` : undefined;
 
 function log(obj) {
@@ -461,8 +462,8 @@ function decisionTestsApply(headSha) {
   }
 }
 
-// WP4b: the official Codex review of one head (codex.mjs readCodexForLoop). Any failed read leaves the Codex result pending (never a
-// pass) and never stops this evaluation from publishing its status (macrev2-1483-4).
+// WP4b: the official Codex review of one head (codex.mjs readCodexForLoop). A failed read is never a pass and never
+// stops this evaluation from publishing a status (macrev2-1483-4); findings that cannot be read at all hold that status pending (#2519).
 // V3-4: who may clear a Codex P0/P1 thread follows the review loop's switch (vars.CODEX_LOOP_MODE), exactly as in the request workflow.
 const codexAutoReview = env.CODEX_AUTO_REVIEW === "on";
 const codexDecides = codexAutoReview || env.CODEX_REVIEW_MODE === "on";
@@ -480,8 +481,9 @@ async function filesAtPrHead(pr) {
   const { files } = await gh.get(`/compare/${base}...${head}?per_page=1`);
   if (!Array.isArray(files)) throw new Error("PR comparison returned no file list");
   if (files.length < 300) {
-    // GitHub can omit a patch for a large file. Pin changes still need the complete workflow diff.
-    const missing = files.filter((f) => touchesWorkflows(prPaths([f])) && typeof f.patch !== "string");
+    // GitHub can omit a patch for a large file. Pin changes still need the complete workflow diff. An enforced design
+    // verdict reads the pin file's own diff; in shadow GitHub's patch serves, so that no fetch can stop an evaluation.
+    const missing = files.filter((f) => (touchesWorkflows(prPaths([f])) && typeof f.patch !== "string") || conf.pinonly.some(({ re }) => re.test(f.filename)) && (designMode === "enforce" || typeof f.patch !== "string"));
     if (missing.length) {
       if (!G.ensure(cwd, base) || !G.ensure(cwd, head)) throw new Error("PR comparison commits unavailable");
       for (const f of missing) f.patch = G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", `${base}...${head}`, "--", ...prPaths([f])]);
@@ -556,7 +558,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
   const codex = localScope || codexDecides ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
-  if (guiMapError || codex?.state === "incomplete") invalidateEvidence?.();
+  if (guiMapError || ["incomplete", "unreadable"].includes(codex?.state)) invalidateEvidence?.();
   let carryUnreadable = false;
   const trackProof = (prove) => (oldSha, newSha) => {
     const proof = prove(oldSha, newSha);
@@ -564,7 +566,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     return proof;
   };
   const explicitCarry = trackProof(proveCarry);
-  let result = evaluatePr({ codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  let result = evaluatePr({ designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
@@ -572,6 +574,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   // #2791: a standing native "changes requested" blocks the head and every group with it, like a block verdict.
   const requested = changesRequestedBy(reviews, head);
   if (requested.length && result.state !== FAILURE) result = { ...result, state: FAILURE, why: `changes requested by ${requested.join(", ")}` };
+  log({ pr: number, head, designMode, designDecision: result.designDecision, design: result.design, picture: result.picture });
   return { pr, reviewEvidence: { ...reviewEvidence, codex }, result: { ...result, previousGate: gateStatus(combined.statuses) } };
 }
 
@@ -1220,6 +1223,21 @@ async function evaluateGroupWake(groupSha, { created = false, pr = null, complet
   await refreshGroupAndLater(groupSha, { completion });
 }
 
+// #2526: the approval of a design-touching head stands on the designer's comments as they are now. A wake that a newer one
+// replaced leaves only the PR number, so every pull request a drain serves is read, not only the one a comment named. Its
+// head and every live group with it lose their success before anything is evaluated.
+async function voidUnapprovedDesign(number) {
+  const pr = await gh.get(`/pulls/${number}`);
+  if (!ready(pr)) return;
+  const files = await filesAtPrHead(pr).catch((e) => { if (e instanceof RateLimitError) throw e; return null; });
+  if (!designTouch(files, conf, files?.length === pr.changed_files).touching) return;
+  if (designVerdict(feed(await gh.all(`/issues/${number}/comments`), []), pr.head.sha) === "pass") return;
+  const combined = await gh.get(`/commits/${pr.head.sha}/status`);
+  if (!Array.isArray(combined?.statuses)) throw new Error("PR status evidence unreadable");
+  const gate = gateStatus(combined.statuses);
+  if (gate?.state === SUCCESS || (await groupsForPrHead(pr.head.sha)).length) await voidHeadAndGroups(pr, "designer evidence changed; re-evaluation required", gate);
+}
+
 // #2737: one run serves every ordinary wake that waits. The wakes were listed before any of their evidence is read here, so
 // one evaluation serves all runs of a subject, and a wake that arrives later is served by a later run. First the heads whose
 // success must be withdrawn, then the head group, then the rest, oldest first (#2823).
@@ -1249,6 +1267,13 @@ async function drain(name, own) {
     else if (subject.runs.length) rest.push(subject);
   }
   log({ drain: subjects.length, wakes: left.size, withdrawals: first.length, oldest: rest[0]?.at, through: progress.through, everything: all || !listed });
+  // Without the list of waiting wakes (a spent budget, an unreadable list) the green open PRs stand in for it.
+  if (designMode === "enforce") {
+    const named = [...subjects.map((subject) => subject.pr), ...(listed ? [] : green.map((pull) => pull.number))];
+    for (const number of new Set(named.filter(Boolean))) {
+      try { await voidUnapprovedDesign(number); } catch (e) { record(e); }
+    }
+  }
   const serve = async (served, evaluate) => {
     let failed = false;
     const note = (e) => { record(e); failed = true; };
@@ -1389,7 +1414,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead, lifecycle, op
   }
   const policy = revision
     ? JSON.stringify([repo, revision, env.GATE_TOKEN_SOURCE, env.CODEX_AUTO_REVIEW, env.CODEX_REVIEW_MODE,
-      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS, env.AUTO_REVIEW_PROVIDER]) : null;
+      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS, env.AUTO_REVIEW_PROVIDER, designMode]) : null;
   const candidates = [];
   let invalidated = false;
   const last = {};

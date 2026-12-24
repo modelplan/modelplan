@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/resetmark"
 )
 
 // State is what the advisor remembers between runs, in <cache>/observed/advice.json:
@@ -23,6 +24,7 @@ type State struct {
 	Briefs  map[string]BriefMark    `json:"briefs,omitempty"`
 	Quotas  map[string]QuotaSession `json:"quotas,omitempty"`
 	changed bool
+	resets  int64 // resetmark.Count when the state was loaded
 }
 
 // BriefMark is what a thread's briefs described: every model it was briefed on and the model in
@@ -69,7 +71,7 @@ func path(cache string) string { return filepath.Join(cache, "observed", "advice
 
 // Load never fails: a missing or unreadable file is an empty state.
 func Load(cache string) *State {
-	s := &State{SchemaVersion: 1, Seen: map[string]time.Time{}}
+	s := &State{SchemaVersion: 1, Seen: map[string]time.Time{}, resets: resetmark.Count(path(cache) + ".lock")}
 	b, err := os.ReadFile(path(cache))
 	if err != nil || len(b) > 256<<10 {
 		return s
@@ -100,7 +102,8 @@ func (s *State) Save(cache string, now time.Time) error {
 }
 
 // SaveWithLockWait is Save with a shorter lock wait when the caller has a deadline.
-// A zero or negative wait still attempts the lock once without blocking.
+// A zero or negative wait still attempts the lock once without blocking. A state loaded before a
+// `modelplan reset` is dropped without an error: saving it would bring the erased marks back.
 func (s *State) SaveWithLockWait(cache string, now time.Time, wait time.Duration) error {
 	if !s.changed {
 		return nil
@@ -114,10 +117,15 @@ func (s *State) SaveWithLockWait(cache string, now time.Time, wait time.Duration
 		return err
 	}
 	unlock, err := lockState(path(cache), wait)
+	if err == nil {
+		defer unlock()
+	}
+	if resetmark.Count(path(cache)+".lock") != s.resets {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	defer unlock()
 	return s.saveLocked(cache, now)
 }
 
