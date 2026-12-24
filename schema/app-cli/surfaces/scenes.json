@@ -3082,12 +3082,12 @@
             "zh": "7天"
           },
           "sentence": {
-            "en": "Nothing usable right now",
-            "zh": "现在都用不了"
+            "en": "Nothing can be read now",
+            "zh": "现在都读不到"
           },
           "note": {
-            "en": "",
-            "zh": ""
+            "en": "click its row for the reason",
+            "zh": "点它那一行看原因"
           },
           "rows": [
             {
@@ -3101,8 +3101,8 @@
                 "zh": "Claude Code"
               },
               "plan": {
-                "en": "last yesterday 23:30",
-                "zh": "上次 昨天 23:30"
+                "en": "Can't read · yesterday 23:30",
+                "zh": "读不到 · 昨天 23:30"
               },
               "label": {
                 "en": "5h",
@@ -3132,8 +3132,8 @@
               },
               "peak": false,
               "spoken": {
-                "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m. last read yesterday 23:30, Return opens the Deck on it",
-                "zh": "Claude Code，5时额度剩 62%，2时10分后重置。上次成功 昨天 23:30，按回车打开完整面板并选中"
+                "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m. can't read, last read yesterday 23:30, Return opens the Deck on it",
+                "zh": "Claude Code，5时额度剩 62%，2时10分后重置。读不到，上次成功 昨天 23:30，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -3317,8 +3317,8 @@
               "secondBar": 9,
               "peak": false,
               "spoken": {
-                "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m. last read yesterday 23:30",
-                "zh": "Claude Code，5时额度剩 62%，2时10分后重置。上次成功 昨天 23:30"
+                "en": "Claude Code, 5-hour quota 62% left, resets in 2h 10m. can't read, last read yesterday 23:30",
+                "zh": "Claude Code，5时额度剩 62%，2时10分后重置。读不到，上次成功 昨天 23:30"
               }
             },
             {

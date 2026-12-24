@@ -150,9 +150,10 @@ func readFailed(row Row, a Account) bool {
 		a.LastFailure != nil && a.LastFailure.Code != CodeOK
 }
 
-// failureClass is the class of the account's own failure, else of the row's.
+// failureClass is the class of the account's own failure, else of the row's. A row that needs the Keychain waits for the
+// user whatever its account's last read said (#2592).
 func failureClass(row Row, a Account) Class {
-	if a.LastFailure != nil && a.LastFailure.Code != CodeOK {
+	if row.State != StateNeedsKeychain && a.LastFailure != nil && a.LastFailure.Code != CodeOK {
 		return Describe(a.LastFailure.Code).Class
 	}
 	return Describe(row.Reason.Code).Class
@@ -203,7 +204,13 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 
 func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDisplay {
 	consent, failed := waitsForConsent(row), readFailed(row, a)
-	// D943: with nothing for the user to do, a kept reading stays as an old one. It still does not count as usable (D712).
+	// #2592: a reading kept for this subscription through a timed-out read also counts as usable for its first hour. Any
+	// vendor and route can reach that. The row must be only stale: one that needs the Keychain or an action has a different failure.
+	retainedTimeout := row.State == StateStale && a.SubscriptionRef != nil &&
+		a.ValueState == ValueStateRetained && a.LastFailure != nil && a.LastFailure.Code == CodeTimeout
+	failed = failed && !retainedTimeout
+	// D943: with nothing for the user to do, a kept reading stays as an old one after any other failure too. That one does
+	// not count as usable (D712).
 	keptOld := failed && !consent && a.ValueState == ValueStateRetained && failureClass(row, a) != ClassUserMustAct
 	old := func(observed *time.Time) bool { return observed != nil && !at.Before(observed.Add(StaleHintAfter)) }
 	// Freshness is the account's own: a row reads stale as soon as any one of its accounts does. A row in any other state
@@ -212,7 +219,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 	fresh := row.Reason.Code != CodeEstimated && a.ValueState == ValueStateCurrent &&
 		(a.FreshUntil == nil || at.Before(*a.FreshUntil)) && !old(a.ObservedAt)
 	// A retained value is never a forecast source. It only gets the old-value presentation at the age boundary.
-	recentRetained := row.Reason.Code != CodeEstimated && a.ValueState == ValueStateRetained &&
+	recentRetained := !retainedTimeout && row.Reason.Code != CodeEstimated && a.ValueState == ValueStateRetained &&
 		a.ObservedAt != nil && !at.Before(*a.ObservedAt) && !old(a.ObservedAt)
 	out := QuotaDisplay{Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
 

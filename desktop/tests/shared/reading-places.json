@@ -599,10 +599,15 @@
         }
        ],
        "availabilityNotice": {
-        "priority": 2,
+        "priority": 3,
+        "showWithAvailable": true,
         "heading": {
-         "en": "Quota availability is unknown",
-         "zh": "暂不清楚哪些订阅可用"
+         "en": "Readings are out of date",
+         "zh": "读数已过期"
+        },
+        "detail": {
+         "en": "Updates after the next successful read.",
+         "zh": "下次成功读取后更新"
         }
        }
       },
@@ -619,10 +624,15 @@
        ],
        "windows": [],
        "availabilityNotice": {
-        "priority": 2,
+        "priority": 3,
+        "showWithAvailable": true,
         "heading": {
-         "en": "Quota availability is unknown",
-         "zh": "暂不清楚哪些订阅可用"
+         "en": "Readings are out of date",
+         "zh": "读数已过期"
+        },
+        "detail": {
+         "en": "Updates after the next successful read.",
+         "zh": "下次成功读取后更新"
         }
        }
       }

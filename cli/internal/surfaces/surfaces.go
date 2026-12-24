@@ -165,6 +165,11 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	return row
 }
 
+// keptAfterFailure: the verdict keeps the reading as old although the last read failed (#2592).
+func (m member) keptAfterFailure() bool {
+	return m.State == rows.QuotaStateStale && m.account.LastFailure != nil && m.account.LastFailure.Code != rows.CodeOK
+}
+
 // old: the number is a kept one, from before a failure or from too long ago.
 func (m member) old() bool {
 	return m.State == rows.QuotaStateStale || m.State == rows.QuotaStateFailed || m.windowState == rows.QuotaStateStale
@@ -455,6 +460,11 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		return expired, updates
 	case spent && !room && len(metered) > 0:
 		return plus(text("额度都用完了 · 按量可用：", "Quotas used up · pay-as-you-go: "), joinNames(metered, "、", ", ")), earliest()
+	case slices.ContainsFunc(list, member.keptAfterFailure) && !slices.ContainsFunc(list, func(m member) bool {
+		return m.State != rows.QuotaStateFailed && !m.keptAfterFailure()
+	}):
+		// #2592: a kept reading after a failed read is no calm state either. Failed readings alone fall through below.
+		return text("现在都读不到", "Nothing can be read now"), text("点它那一行看原因", "click its row for the reason")
 	case room || len(metered) > 0:
 		return text("7天内没有已知变化", "No known changes in the next 7 days"), rows.Text{}
 	case state == wire.SurfaceLoading:
@@ -462,7 +472,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	case state == wire.SurfaceEmpty:
 		return text("还没有订阅", "No subscriptions yet"), text("在订阅管理里接入一家", "Add one in Subscriptions")
 	case state == wire.SurfaceUnreadable:
-		return text("现在都读不到", "Nothing can be read right now"), text("点它那一行看原因", "click its row for the reason")
+		return text("现在都读不到", "Nothing can be read now"), text("点它那一行看原因", "click its row for the reason")
 	}
 	if sentence = text("现在都用不了", "Nothing usable right now"); farBack != nil {
 		sentence = plus(sentence, same(" · "), earliest())
