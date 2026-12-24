@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // #2507: the open obligation of a train whose GUI legs ran on hosted Macs. The Mac sweep runs this every ten minutes:
-//   - outstanding: a judged train with deferred owner evidence that neither green nor a newer full train with passing owner
-//     GUI legs covers;
+//   - outstanding: a judged train whose hosted GUI leg did not prove that it ran its whole share, which neither green nor a
+//     newer passing train covers, and a reserved release candidate with any owner evidence owed. What a proven hosted leg
+//     leaves out is owed per candidate, never per train (#3053);
 //   - one issue (label train-owner-deferred, title TRAIN-OWNER-DEFERRED) once that lasts two hours, or at once for a
 //     reserved release candidate. It is updated in place, never per commit or per train, and closed by the covering train;
 //   - recovery: with an idle GUI Mac in the live inventory and no train waiting or running, a further full train on the newest
@@ -24,10 +25,12 @@ const BOT_ID = 41898282; // github-actions[bot]
 const OWNER_KEYS = POLICY.legs.filter((l) => l.hostedFallback).map((l) => l.key);
 const CANDIDATE_RE = /^train-ok candidate ([0-9a-f]{40})$/;
 const TRAINS = "/actions/workflows/" + POLICY.workflow.split("/").pop();
-const deferred = (e) => (e?.train.deferred ?? []).length > 0;
+const unproven = (e) => (e?.train.unproven ?? []).length > 0;
+const owed = (e) => (e?.train.deferred ?? []).length > 0;
 
-// A full train whose GUI legs passed on owner hardware covers every older commit.
-export const covers = (e) => OWNER_KEYS.every((key) => e.train.legs.some((l) => l.key === key && l.conclusion === "success" && !l.deferred)
+// A full train whose GUI legs passed, on owner hardware or on a hosted Mac that proved its whole share, covers every older
+// commit. The hosted measurement is a report and covers its leg whatever it says.
+export const covers = (e) => OWNER_KEYS.every((key) => e.train.legs.some((l) => l.key === key && (l.report || l.conclusion === "success") && !(e.train.unproven ?? []).includes(key))
   && !e.train.failed.some((f) => f.key === key));
 
 // Newest first, from main's head to green. Stops at the first deferral past the hold: nothing older changes the decision.
@@ -42,8 +45,8 @@ export async function outstanding({ order, green, runs, judge, now }) {
     if (++judged > MAX_JUDGED) return { found, known: false };
     const e = await judge(sha, run);
     if (covers(e)) return { found, known: true };
-    if (!deferred(e)) continue;
-    found.push({ sha, run: run.id, keys: e.train.deferred, at: Date.parse(run.updated_at) });
+    if (!unproven(e)) continue;
+    found.push({ sha, run: run.id, keys: e.train.unproven, at: Date.parse(run.updated_at) });
     if (now - found.at(-1).at >= HOLD_MS) return { found, known: true };
   }
   return { found, known: false };
@@ -65,7 +68,7 @@ const ROUTES = {
 export function render({ latest, since, candidates, state = "unknown" }, repo) {
   const link = (sha) => `[${sha.slice(0, 12)}](https://github.com/${repo}/commit/${sha})`;
   return [
-    "No GUI Mac ran the GUI legs listed below, so the main train ran them on GitHub-hosted Macs. The checks that need owner hardware are still open. Merging continues; `green` stays where it is and test builds stay withheld for these commits.",
+    "No GUI Mac ran the GUI legs listed below, so the main train ran them on GitHub-hosted Macs, and checks that need owner hardware are still open. Merging continues. A commit whose hosted GUI leg holds no proof that it ran every class does not move `green` and gets no test build; a release candidate cannot be released publicly until its owner evidence exists.",
     "",
     "Route: Mac maintenance. " + ROUTES[state] + " The next train on main then measures the legs. If main does not move, a sweep repeats the train at its newest commit, at most " + MAX_RECOVERIES + " times and two hours apart; after that a new commit is needed.",
     "",
@@ -73,7 +76,7 @@ export function render({ latest, since, candidates, state = "unknown" }, repo) {
     "- newest deferred commit: " + link(latest.sha) + ", train run " + latest.run + ", legs " + latest.keys.join(", "),
     ...candidates.map((sha) => "- release candidate without owner evidence: " + link(sha) + ". Reserve it again after recovery; a train on another commit does not verify it."),
     "",
-    "The `" + DEFERRED_CONTEXT + "` check on each commit lists the deferred evidence. This issue closes when a full train passes the GUI legs on owner hardware.",
+    "The `" + DEFERRED_CONTEXT + "` check on each commit lists the deferred evidence. This issue closes when a later full train passes and no release candidate owes owner evidence.",
     `<!-- train-owner-deferred since=${since} -->`,
   ].join("\n");
 }
@@ -90,7 +93,7 @@ export function recovery({ found, unavailable, idle, trains, head, run, e, now }
   // First: a failed train stays the newest one at its commit, also when some of its legs are deferred. A later hosted pass
   // would otherwise replace it without reproducing the failure.
   if (e.state === "fail") return no("the train at " + at + " failed: the red path owns it");
-  if (!deferred(e)) return no("a full train already ran at " + at);
+  if (!unproven(e)) return no("a full train already ran at " + at);
   if (trains.filter((r) => r.head_sha === head).length > MAX_RECOVERIES) return no("the recovery trains at " + at + " are used up: the next commit gets its own train");
   if (!(now - Date.parse(run.updated_at) >= HOLD_MS)) return no("the last train at " + at + " is under two hours old");
   return { dispatch: true, why: "a GUI Mac is idle" };
@@ -111,7 +114,7 @@ export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.no
     const run = latestPerSha(await gh.all(TRAINS + "/runs?branch=main&head_sha=" + sha, "workflow_runs", 100)).get(sha);
     if (run?.status !== "completed") continue;
     const e = await judge(sha, run);
-    if (deferred(e)) candidates.push({ sha, run: run.id, keys: e.train.deferred, at: Date.parse(run.updated_at) });
+    if (owed(e)) candidates.push({ sha, run: run.id, keys: e.train.deferred, at: Date.parse(run.updated_at) });
   }
 
   const open = (await gh.all("/issues?state=open&labels=" + LABEL, null, 100)).filter((i) => !i.pull_request && i.user?.id === BOT_ID);
@@ -132,7 +135,7 @@ export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.no
   } else if (!all.length && known && issue) {
     say({ close: issue.number });
     if (!dryRun) {
-      await gh.post("/issues/" + issue.number + "/comments", { body: "A full train passed the GUI legs on owner hardware at or after every deferred commit. Closing." });
+      await gh.post("/issues/" + issue.number + "/comments", { body: "A full train passed at or after every deferred commit, and no release candidate owes owner evidence. Closing." });
       await gh.patch("/issues/" + issue.number, { state: "closed", state_reason: "completed" });
     }
   }

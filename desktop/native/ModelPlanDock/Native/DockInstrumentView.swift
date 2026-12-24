@@ -665,6 +665,19 @@ enum DockGripInk {
         needsDisplay = true
     }
 
+    /// The collapsed strip's marks, one per cell that needs one; the "+N" cell has none. `mustAct` holds the members
+    /// whose failure the user has to act on: only those get the "could not be read" mark.
+    public func teStripMarks(mustAct: Set<String>) -> [DockTEStrip.Mark] {
+        guard !failed, let teFace else { return [] }
+        let layout = teFace.layout, horizontal = layout.dragStrip.height > layout.dragStrip.width
+        let length = horizontal ? layout.body.width : layout.body.height
+        return zip(orderedIDs, layout.tiles).compactMap { id, tile in
+            guard let row = readings[id], let kind = teFace.stripMark(row), kind != .unreadable || mustAct.contains(id) else { return nil }
+            let from = (horizontal ? tile.minX : tile.minY) / length, through = (horizontal ? tile.maxX : tile.maxY) / length
+            return .init(subscriptionID: id, name: row.alias ?? row.name, kind: kind, cell: Double(from)...Double(through))
+        }
+    }
+
     public func setTEWidgetUnread(_ value: Bool) {
         guard var face = teFace, face.unread != value else { return }
         face.unread = value

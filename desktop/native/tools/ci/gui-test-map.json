@@ -65,7 +65,7 @@
     {
       "area": "dock-card",
       "paths": [
-        "desktop/native/ModelPlanDock/Native/{DockCardView,DockSliverView}.swift",
+        "desktop/native/ModelPlanDock/Native/{DockCardView,DockSliverView,DockTEStrip}.swift",
         "desktop/native/ModelPlanDock/Logic/{DockCardContent,DockAttention,DockCardInteraction,DockWidgetCard}.swift"
       ],
       "classes": {
@@ -87,6 +87,7 @@
           "DockCardCockpitEntryTests",
           "DockContentProviderTests",
           "DockExtraWindowLabelTests",
+          "DockWidgetStripJourneyTests",
           "HostVerifiedWindowAdapterTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
@@ -119,6 +120,7 @@
           "DockPulseDragLogicTests",
           "DockPulseDragPersistenceTests",
           "DockPulsePlacementNormalEntryTests",
+          "DockWidgetStripJourneyTests",
           "EngineLifecycleNormalEntryTests",
           "G1CardThemeAndGlowTests",
           "G3161ResourceRingRefreshTests",
@@ -144,6 +146,7 @@
       "classes": {
         "app-integration": [
           "CommunityCockpitEntryTests",
+          "DockWidgetStripJourneyTests",
           "FindQuotaWidgetWindowTests",
           "HostVerifiedWindowAdapterTests",
           "ProductionApplicationFactoryTests",
@@ -359,6 +362,7 @@
           "DockCardCockpitEntryTests",
           "DockCarryKeepsWidgetTests",
           "DockContentProviderTests",
+          "DockWidgetStripJourneyTests",
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
           "IgnitionEntryTests",
@@ -433,6 +437,7 @@
           "DockBehaviourTests",
           "DockCarryKeepsWidgetTests",
           "DockContentProviderTests",
+          "DockWidgetStripJourneyTests",
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
           "HeldDockDropTests",
@@ -464,6 +469,7 @@
           "CommunityPlacementSaveTests",
           "DockBehaviourTests",
           "DockContentProviderTests",
+          "DockWidgetStripJourneyTests",
           "H33DockPresenterTests",
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",

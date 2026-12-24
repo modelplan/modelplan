@@ -51,6 +51,8 @@ public struct DockContentRow: Sendable {
     /// b8-owner-65: this subscription's announced official resets with a scheduled time (`EngineResetEvent.scheduledResetFact`).
     /// They are timed facts like a window reset, so they stay in "接下来" whether or not the news clock still shows a dot.
     public var officialResets: [DockNextFact] = []
+    /// The failure is one the user has to act on (`DockCellMustAct`).
+    public var needsUser = false
     public init(input: DockInstrumentInput, reason: String, nextStep: String, originalObservedAt: Date? = nil,
                 plan:String="",sourceName:String="",resetTimes:[String:Date]=[:],windowDescriptions:[String:String]=[:],additionalRows:[DockCardRow]=[],resetCountExpiry: Date? = nil,links:[DockCardLink]=[],windowObservations:[String:DockWindowObservation]?=nil,cardReadingState:DockCardReadingState?=nil,runOutTimes:[String:Date]=[:],fullWindowIDs:Set<String>=[]) {
         self.input = input; self.reason = reason; self.nextStep = nextStep; self.runOutTimes = runOutTimes; self.fullWindowIDs = fullWindowIDs

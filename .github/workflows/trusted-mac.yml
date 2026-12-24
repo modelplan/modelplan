@@ -160,22 +160,23 @@ jobs:
         fi
         echo "GUI_ONLY=$scope" >> "$GITHUB_ENV"
         echo "GUI test selection: $scope" | tee -a "$GITHUB_STEP_SUMMARY"
+    - name: Hide the system Dock on the hosted display
+      # A hosted Mac has one display of 1024 x 768 points. With the Dock on screen its usable height is under the 706 points
+      # that nine cockpit window tests need, and they skipped there while the owner's Mac ran them (#3053).
+      if: ${{ inputs.task == 'native-hosted-gui' && runner.environment == 'github-hosted' }}
+      shell: bash
+      run: |
+        defaults write com.apple.dock autohide -bool true
+        killall Dock
     - name: App integration tests, GUI leg (window-server classes; the rest run in native-headless)
       shell: bash
-      # The owner GUI suite can spend 3 minutes building and 10 minutes running tests on a fresh Mac.
-      # Allow 30 minutes for that leg, 45 for full native, and 15 for hosted GUI. Keep a 90-second
+      # The owner GUI suite can spend 3 minutes building and 10 minutes running tests on a fresh Mac, the hosted one
+      # 5 and 6 (#3053). Allow 30 minutes for either leg and 45 for full native. Keep a 90-second
       # gap between the watchdog and the Actions cutoff so timeout evidence can still be uploaded.
-      timeout-minutes: ${{ inputs.task == 'native' && 45 || inputs.task == 'native-owner-gui' && 30 || 15 }}
+      timeout-minutes: ${{ inputs.task == 'native' && 45 || 30 }}
       env:
-        GUI_STEP_BUDGET_S: ${{ inputs.task == 'native' && 2700 || inputs.task == 'native-owner-gui' && 1800 || 900 }}
+        GUI_STEP_BUDGET_S: ${{ inputs.task == 'native' && 2700 || 1800 }}
       run: |
-        if [ "$LEG" = hosted-gui ]; then
-          # todo hosted-gui-hang: 0 of 386 hosted GUI legs ever passed (silent hang after DiagnosticsBundleTests), and the
-          # owner GUI leg covers the ownerGui classes. The job and check name still report, as a success with a notice.
-          echo "::notice title=hosted GUI leg disabled::hosted GUI leg disabled: 0/386 green, hang under investigation (todo hosted-gui-hang)"
-          echo "hosted GUI leg disabled: 0/386 green, hang under investigation (todo hosted-gui-hang)" | tee -a "$GITHUB_STEP_SUMMARY"
-          exit 0
-        fi
         pkg=desktop/native/ModelPlanAppIntegration
         scratch="$RUNNER_TEMP/app-integration-tests"
         partition=desktop/native/tools/ci/native_test_partition.py
@@ -223,7 +224,10 @@ jobs:
         guarded "test run" "$RUNNER_TEMP/app-integration-$LEG.log" swift test --package-path "$pkg" --scratch-path "$scratch" --jobs 2 --skip-build "${selection[@]}"
         [ "$status" -eq 0 ] || exit "$status"
         # Exactly this leg's share (or its selected part) ran, nothing else, and every skip is an allowed one.
-        python3 "$partition" verify --package app-integration --leg "$LEG" --only "$GUI_ONLY" --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-$LEG.log"
+        # On the hosted leg it also names the classes that did NOT run there, each with its reason.
+        python3 "$partition" verify --package app-integration --leg "$LEG" --only "$GUI_ONLY" --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-$LEG.log" | tee -a "$GITHUB_STEP_SUMMARY"
+        # Only this line, after the check above, lets the proof step below succeed.
+        if [ "$LEG" = hosted-gui ] && [ "$GUI_ONLY" = full ]; then echo "HOSTED_GUI_PROVEN=full" >> "$GITHUB_ENV"; fi
     - name: Keep the GUI leg test log
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@v4
@@ -239,6 +243,18 @@ jobs:
       run: |
         echo "::error title=infrastructure: GUI leg hang::infrastructure: $GUI_LEG_HANG; this is a runner hang, not a test failure; rerun once"
         exit 1
+    # The record that a hosted Mac really ran the whole hosted GUI share and that all of it passed (#3053). The main train
+    # counts a hosted native leg as passed only when this step succeeded (hostedFallback.proof in scripts/train/policy.json),
+    # so an early exit of the test step can never read as a pass. It is skipped for a narrowed selection and after a
+    # failure or a hang. Keep the step name.
+    - name: "Hosted GUI leg: every mapped class ran and passed"
+      if: ${{ inputs.task == 'native-hosted-gui' && env.GUI_ONLY == 'full' }}
+      run: |
+        if [ "$HOSTED_GUI_PROVEN" != full ]; then
+          echo "::error title=hosted GUI leg proved nothing::the hosted GUI step ended without running and checking its whole share"
+          exit 1
+        fi
+        echo "every class of the hosted GUI share ran on this hosted Mac and passed"
     - name: Dock native resource and instrument checks (neutral inputs)
       if: ${{ !cancelled() && inputs.task != 'native-owner-gui' }}
       run: swift run --package-path desktop/native --skip-build ModelPlanDockInstrumentChecks "$RUNNER_TEMP/dock-instrument-checks"

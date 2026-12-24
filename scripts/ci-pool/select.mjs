@@ -122,12 +122,13 @@ export async function mainSupportsDeferral(repo, token) {
 // Whether native-owner-gui has work: gui-scope's class selection ("full", "none" or comma-separated class names)
 // against the ownerGui classes of native-test-partition.json (the classes that cannot finish on a hosted Mac). A full
 // selection (merge queue, nightly, main) always has; an unreadable manifest or selection counts as needed.
+// hostedGuiLeg "disabled" stands only in manifests older than #3053, whose hosted leg ran nothing. A branch may still carry one.
 export function hostedGuiDisabled(manifest) { return manifest?.hostedGuiLeg === "disabled"; }
 export function ownerGuiNeeded(classes, manifest) {
   const sel = String(classes ?? "full");
   if (sel === "none") return false;
   if (!manifest?.packages || typeof manifest.packages !== "object") return true;
-  // Hosted GUI leg disabled (manifest hostedGuiLeg): the owner leg carries every GUI class, so any selection needs it.
+  // Hosted GUI leg disabled (an older manifest): the owner leg carries every GUI class, so any selection needs it.
   if (hostedGuiDisabled(manifest)) return true;
   const owner = Object.values(manifest.packages).flatMap((p) => p?.ownerGui ?? []);
   if (sel === "full" || !/^[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*)*$/.test(sel)) return true;
@@ -254,12 +255,15 @@ export async function main(env) {
   const summary = [`${label === NONGUI_LABEL ? "Non-GUI" : label === COMPILE_LABEL ? "Compile" : "GUI"} pool: ${result.pool} (${result.reason})`];
   if (env.GUI_CLASSES !== undefined) {
     out.push(`owner_admitted=${canUseOwner}`, `partition_aligned=${partitionAligned}`);
-    const needed = ownerGuiNeeded(env.GUI_CLASSES, manifest);
+    // #3053: a gui_pool=hosted-only dispatch runs the hosted share alone and starts no owner Mac. The merge gate still asks such
+    // a run for the owner leg whenever its record names an ownerGui class (rules.mjs prGuiState), so it proves none of them.
+    const hostedOnly = env.HOSTED_ONLY === "true" && env.EVENT_NAME === "workflow_dispatch" && opts.force === "hosted";
+    const needed = !hostedOnly && ownerGuiNeeded(env.GUI_CLASSES, manifest);
     out.push(`owner_gui=${needed}`);
-    summary.push(needed ? "native-owner-gui runs: ownerGui classes are in scope (selection: " + env.GUI_CLASSES + "); they run only on a self-hosted GUI Mac." : "native-owner-gui skipped: no ownerGui class in the selection (" + env.GUI_CLASSES + ").");
+    summary.push(hostedOnly ? "native-owner-gui NOT RUN: a hosted-only dispatch starts no owner Mac, so this run proves no ownerGui class." : needed ? "native-owner-gui runs: ownerGui classes are in scope (selection: " + env.GUI_CLASSES + "); they run only on a self-hosted GUI Mac." : "native-owner-gui skipped: no ownerGui class in the selection (" + env.GUI_CLASSES + ").");
     out.push(`hosted_slot=${hostedSlot(opts.ownRunId, opts.force === "hosted", Number(env.HOSTED_CAP || 2))}`);
     let deferred = false;
-    // Hosted GUI leg disabled: the owner leg is the only GUI coverage, so it is never deferred to the nightly run.
+    // Hosted GUI leg disabled (an older manifest): the owner leg is the only GUI coverage, so it is never deferred to the nightly run.
     if (needed && result.pool === "hosted" && env.EVENT_NAME === "merge_group" && opts.force !== ownerValue && !hostedGuiDisabled(manifest)) {
       try {
         const deferMinutes = Number(env.DEFER_MINUTES || 30);
