@@ -200,20 +200,26 @@ import ModelPlanWire
         }.prefix(64).map(\.element))
     }
 
-    private func orderedIDs() -> [String] {
-        let catalogue = editor.context.subscriptions.map(\.id)
+    private func orderedIDs(stableOnly: Bool = false) -> [String] {
+        let catalogue = editor.context.subscriptions.filter { !stableOnly || !$0.isUnstable }.map(\.id)
         guard let preferences = editor.snapshot?.preferences else { return catalogue }
         return (try? preferences.presentedSubscriptionIDs(catalogue, includingHidden: true)) ?? catalogue
     }
 
     func move(tool id: String, to target: String, window: NSWindow) {
+        guard window.attachedSheet == nil, let edit = moveEdit(tool: id, to: target) else { return }
+        commitPresentation(edit, window: window)
+    }
+
+    /// The editor orders stable subscriptions only, so the index and the expected order leave unstable ones out.
+    func moveEdit(tool id: String, to target: String) -> SettingsB21Edit? {
         let entries = rows()
-        guard id != target, window.attachedSheet == nil,
+        guard id != target,
               entries.contains(where: { $0.id == id && $0.actions.contains("move") }),
-              entries.contains(where: { $0.id == target && $0.actions.contains("move") }) else { return }
-        let order = orderedIDs()
-        guard let index = order.firstIndex(of: target) else { return }
-        commitPresentation(.moveSubscription(id, to: index, expectedOrder: order), window: window)
+              entries.contains(where: { $0.id == target && $0.actions.contains("move") }) else { return nil }
+        let order = orderedIDs(stableOnly: true)
+        guard let index = order.firstIndex(of: target) else { return nil }
+        return .moveSubscription(id, to: index, expectedOrder: order)
     }
 
     private func commitPresentation(_ edit: SettingsB21Edit, window: NSWindow) {

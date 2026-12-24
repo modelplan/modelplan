@@ -133,6 +133,29 @@ import ModelPlanWire
         XCTAssertEqual(tools.compactMap { $0["last"] as? String }, [clock, formatter.string(from: older)])
     }
 
+    func testAStableSubscriptionMovesWhileAnotherOneIsUnstable() async throws {
+        let app = try application()
+        await app.reload()
+        var context = app.editor.context
+        context.subscriptions = [
+            .init(id: "0000000000000011", name: .init("Codex", "Codex"), source: .fresh, tool: "codex"),
+            .init(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable, isUnstable: true, tool: "cursor"),
+            .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .fresh, tool: "claude"),
+        ]
+        app.update(context: context)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
+        let panel = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: nil)
+        XCTAssertNil(panel.moveEdit(tool: "cursor", to: "claude"))
+        let edit = try XCTUnwrap(panel.moveEdit(tool: "claude", to: "0000000000000011"))
+        try await app.editor.commit(edit)
+        let saved = try XCTUnwrap(app.editor.snapshot?.preferences)
+        XCTAssertEqual(try saved.presentedSubscriptionIDs(["0000000000000011", "claude"], includingHidden: true),
+                       ["claude", "0000000000000011"])
+    }
+
     func testManagementExportsDeclaredPlansAsReadOnlyRowsBesideTools() async throws {
         let app = try application()
         await app.reload()
