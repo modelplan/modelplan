@@ -55,6 +55,9 @@ const OPEN=new Set([
  'te/consent.teConsentWords.neverHint:zh', // 令牌 is the sign-in credential here, not a usage token count
  'te/quota.teGlanceConclusion.forecast:zh','te/quota.teGlanceConclusion.forecast:en', // the D759 run-out sentence
  'te/quota.teGlanceConclusion.reset:en', // {t} stands for a clock time here: the "resets {at}" form
+ // #2068: the Alerts sentences keep the approved design's words (ruled on #2072): 5时 / 5-hour and "runs out ~".
+ 'te/reminders.teReminderWords.windows.5 小时:zh','te/reminders.teReminderWords.windows.5 hours:en',
+ 'te/reminders.teReminderWords.runOut:en',
 ]);
 const banned=(key,short,s)=>OPEN.has(key+':'+short)?[]:
  BANNED.filter(([,l,rx])=>(l===short||l==='any')&&rx.test(s)).map(([name])=>name+' | '+key+' ('+short+') | '+s);
