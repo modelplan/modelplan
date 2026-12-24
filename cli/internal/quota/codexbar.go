@@ -420,6 +420,8 @@ type codexbarEntry struct {
 	Cards   []Card   `json:"cards,omitempty"`
 	PoolKey string   `json:"pool,omitempty"`
 	Balance *Credits `json:"balance,omitempty"`
+	// Withheld: the account is hidden in the app; this entry only names it (hidden_account.go).
+	Withheld bool `json:"withheld,omitempty"`
 
 	identity string
 }

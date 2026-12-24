@@ -137,6 +137,8 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 				}
 			} else if *results[i].DisabledReason == wire.RefreshCooldown {
 				outcome, reason = refreshDeferred, refreshBudget
+			} else if *results[i].DisabledReason == wire.RefreshWithheld {
+				reason = refreshWithheld
 			}
 		}
 		s.decisions.add(now, scope, outcome, reason)

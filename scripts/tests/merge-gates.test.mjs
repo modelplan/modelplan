@@ -7246,25 +7246,33 @@ test("#2823: a wake whose run timed out is served by the next drain, once", asyn
   });
 });
 
-test("#2823: a drain looks for the last notice in three earlier runs, so one or two lost runners do not start the window again", async () => {
+test("#2889: a drain searches the earlier runs for the last notice, up to 50 job reads", async () => {
   const now = Date.parse("2026-12-23T07:00:00Z"), iso = (minutes) => new Date(now - minutes * 60_000).toISOString();
   // Run 9 left a notice; `lost` newer runs left none. `through`: minutes before now that the notice names, `ended`: run 9's end.
-  const progress = async (lost, { through = 40, ended = 35 } = {}) => {
+  const progress = async (lost, { through = 40, ended = 35, message } = {}) => {
     const run = (id, minutes) => ({ id, event: "workflow_run", conclusion: "failure", updated_at: iso(minutes) });
-    const runs = [run(9, ended), ...Array.from({ length: lost }, (_, i) => run(10 + i, 30 - i))], read = [], logs = [];
+    const runs = [run(9, ended), ...Array.from({ length: lost }, (_, i) => run(10 + i, 30 - i / 10))], read = [], logs = [];
     const { progress } = await W.waitingRuns({
       pages: async (path) => ({ complete: true, items: path.includes("status=failure") ? runs : [] }),
       runJobs: async ({ id }) => { read.push(id); return [{ id, name: "gates (event)" }]; },
-      all: async (path) => (path === "/check-runs/9/annotations" ? [{ title: W.PROGRESS_TITLE, message: `served through ${iso(through)}, tries: 5.1=1` }] : []),
+      all: async (path) => (path === "/check-runs/9/annotations" ? [{ title: W.PROGRESS_TITLE, message: message ?? `served through ${iso(through)}, tries: 5.1=1` }] : []),
     }, (line) => logs.push(line), now);
-    return { ...progress, read, unknown: logs.length > 0 };
+    assert.equal(logs.length, 1, "one line says how far the search went");
+    assert.deepEqual([logs[0].jobReads, logs[0].listed], [read.length, lost + 1]);
+    return { ...progress, read, unknown: logs[0].warning === "served wakes unknown" };
   };
-  for (const lost of [0, 1, 2]) {
-    const { through, tries, unknown } = await progress(lost);
-    assert.deepEqual([through, [...tries], unknown], [now - 40 * 60_000, [["5.1", 1]], false], `${lost} lost`);
+  for (const lost of [0, 1, 2, 3, 4, 10, 33, 49]) {
+    const { through, tries, read, unknown } = await progress(lost);
+    assert.deepEqual([through, [...tries], read.length, unknown], [now - 40 * 60_000, [["5.1", 1]], lost + 1, false], `${lost} lost`);
   }
-  const { through, read, unknown } = await progress(3);
-  assert.deepEqual([through, read, unknown], [0, [12, 11, 10], true]);
+  // Past the limit nothing counts as served.
+  for (const lost of [50, 60]) {
+    const { through, tries, read, unknown } = await progress(lost);
+    assert.deepEqual([through, tries.size, read.length, unknown], [0, 0, 50, true], `${lost} lost`);
+  }
+  // A notice that cannot be read means the same, however far back it is.
+  const broken = await progress(5, { message: "served through now, tries:" });
+  assert.deepEqual([broken.through, broken.tries.size, broken.read.length, broken.unknown], [0, 0, 6, true]);
   // A notice cannot know what was served after its run had ended.
   assert.equal((await progress(0, { through: 35 })).through, now - 35 * 60_000);
   const late = await progress(0, { through: 34.9 });
