@@ -188,6 +188,7 @@ public enum DiagnosticsBundleFilter {
             "provider": .value(.token), "detected": .value(.token), "consent": .value(.token), "admitted": .value(.token),
             "state": .value(.token), "windows": .value(.token), "last": .value(.token), "beta": .value(.token), "cause": .value(.token),
             "nextRetry": .value(.pattern(#"^[0-9]+s$"#)),
+            "runtimeKind": .value(.oneOf(["standalone", "script", "bundle"])),
             "refresh": .object([
                 "source": .value(.oneOf(["detected-key", "pasted-key", "provider-file", "saved-login"])),
                 "dispatched": .value(.nullableBool),
