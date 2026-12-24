@@ -276,8 +276,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const unread = row.failed && !row.consent && !lastValue;
     const retained = !row.consent && (row.failed ? lastValue : row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
-    // A peak is published, not read: the lane keeps it while it draws availability and on the grey band of an old reading.
-    const hatched = range !== '30d' && row.account && (retained && !row.failed || compactCurrent && row.display.readingUsable && row.windows.some(window => window.remaining !== null));
+    // A peak is published, not read: the lane keeps it while it draws availability and on the grey band of an old or failed reading.
+    const hatched = range !== '30d' && row.account && (retained || compactCurrent && row.display.readingUsable && row.windows.some(window => window.remaining !== null));
     const peaks = !hatched ? '' :
       rules.flatMap(peak => {
         const start = Date.parse(peak.startsAt), finish = peak.endsAt ? Date.parse(peak.endsAt) : end;
