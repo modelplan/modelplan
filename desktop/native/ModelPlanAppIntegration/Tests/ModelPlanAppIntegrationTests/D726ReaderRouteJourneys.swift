@@ -223,13 +223,20 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 print("DIAG", route.id, "state", String(describing: scope?.state), "keychain", String(describing: scope?.keychain),
                       "zcodeKeychain", controller.needsZCodeKeychainAccess, "credentialRequests", asked,
                       "readerRequests", (try? fixtureRequestCount(in: root)) ?? -1)
+                for row in application.composition.store.snapshot.rows?.projection.rows ?? [] where row.id == route.tool {
+                    print("DIAG row", row.id, String(describing: row.state), row.reason.code.rawValue,
+                          String(describing: row.consent), "accounts", row.accounts.count)
+                }
                 for member in application.composition.accountMembers.members {
                     print("DIAG member", member.rowID, String(describing: member.account.valueState),
                           String(describing: member.account.lastFailure?.code.rawValue),
                           member.account.windows.map { "\($0.id) \($0.role) \(String(describing: $0.remainingPercent))" })
                     do {
-                        let card = try application.composition.dock.cardContent(for: member.id)
-                        print("DIAG card", card.rows.map { "\($0.id) \($0.kind) \(String(describing: $0.remainingFraction))" })
+                        if let card = try application.composition.dock.cardContent(for: member.id) {
+                            print("DIAG card", card.rows.map { "\($0.id) \($0.kind) \(String(describing: $0.remainingFraction))" })
+                        } else {
+                            print("DIAG card nil")
+                        }
                     } catch { print("DIAG card error", error) }
                 }
                 let files = FileManager.default.enumerator(atPath: root.path)?.compactMap { $0 as? String } ?? []
