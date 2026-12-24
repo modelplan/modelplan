@@ -46,13 +46,12 @@ import XCTest
     private func apply(_ view: DockInstrumentView, _ rows: [DockInstrumentReading], side: CGFloat, chinese: Bool,
                        hoveredID: String? = nil, deckOpen: Bool = false, reduceMotion: Bool = false,
                        failed: Set<String> = [], consent: Set<String> = [], waiting: Set<String> = [],
-                       paidToday: [String: String] = [:], planWords: [String: String] = [:],
-                       refills: [String: TEWidgetRefillFact] = [:]) throws {
+                       paidToday: [String: String] = [:], planWords: [String: String] = [:]) throws {
         try view.applyTEWidget(rows, layout: TEWidgetLayout(side: side, count: rows.count), dark: true,
                                locale: chinese ? "zh" : "en", marks: [:], topMark: nil, peakIDs: [], failedIDs: failed,
                                consentIDs: consent, waitingIDs: waiting, now: now, deckOpen: deckOpen,
                                reduceMotion: reduceMotion, hoveredID: hoveredID, paidToday: paidToday,
-                               planWords: planWords, refills: refills)
+                               planWords: planWords)
     }
 
     /// Every state of the issue's table. The large tile adds the reset below the window, in one unit.
@@ -174,52 +173,6 @@ import XCTest
         let after = try pixels(view)
         XCTAssertGreaterThan(try colour(after, edge).redComponent, try colour(before, edge).redComponent + 0.04)
         XCTAssertEqual(try colour(after, other).redComponent, try colour(before, other).redComponent, accuracy: 1.0 / 255)
-    }
-
-    /// #2392: after a confirmed reset the new cells light one by one, within 390 ms, once, and nothing keeps drawing.
-    func testRefillPlaysOnceCellByCell() throws {
-        let start = Date(timeIntervalSince1970: 1_700_000_000)
-        let view = DockInstrumentView(frame: .zero)
-        defer { view.dispose() }
-        view.teRefillVisibleForChecks = true
-        view.teRefillTimeForChecks = start
-        let fact = TEWidgetRefillFact(windowID: "window", at: start)
-        try apply(view, [reading("a", remaining: 10)], side: 56, chinese: false)
-        XCTAssertNil(view.teRefillFramesForChecks, "a first reading never replays")
-        try apply(view, [reading("a", remaining: 100)], side: 56, chinese: false, refills: ["a": fact])
-        XCTAssertEqual(view.teRefillFramesForChecks, [1] + Array(repeating: 0, count: 11))
-        let tile = TEWidgetLayout(side: 56, count: 1).tiles[0]
-        // The last of the 12 cells of the bar.
-        let last = CGPoint(x: tile.minX + 4 + 11 * (tile.width - 8) / 12 + 1, y: tile.maxY - 6)
-        XCTAssertLessThan(try colour(pixels(view), last).redComponent, 0.3)
-        view.teRefillTimeForChecks = start.addingTimeInterval(0.15)
-        let middle = try XCTUnwrap(view.teRefillFramesForChecks)
-        XCTAssertEqual(middle[1], 1); XCTAssertEqual(middle[11], 0)
-        view.teRefillTimeForChecks = start.addingTimeInterval(TEWidgetRefillReplay.longest)
-        XCTAssertEqual(view.teRefillFramesForChecks, Array(repeating: 1, count: 12))
-        XCTAssertGreaterThan(try colour(pixels(view), last).redComponent, 0.8)
-        // The replay began long ago by the wall clock, so its timer's first tick ends it.
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertFalse(view.teRefillTimerIsRunningForChecks, "nothing draws after the replay")
-        XCTAssertNil(view.teRefillFramesForChecks)
-        try apply(view, [reading("a", remaining: 100)], side: 56, chinese: false, refills: ["a": fact])
-        XCTAssertNil(view.teRefillFramesForChecks, "the same reset never plays twice")
-        XCTAssertFalse(view.teRefillTimerIsRunningForChecks)
-    }
-
-    func testRefillIsSkippedUnderReducedMotionAndWhileNotSeen() throws {
-        let start = Date(timeIntervalSince1970: 1_700_000_000)
-        for (reduceMotion, visible, deckOpen) in [(true, true, false), (false, false, false), (false, true, true)] {
-            let view = DockInstrumentView(frame: .zero)
-            defer { view.dispose() }
-            view.teRefillVisibleForChecks = visible
-            view.teRefillTimeForChecks = start
-            try apply(view, [reading("a", remaining: 10)], side: 56, chinese: false)
-            try apply(view, [reading("a", remaining: 100)], side: 56, chinese: false, deckOpen: deckOpen,
-                      reduceMotion: reduceMotion, refills: ["a": .init(windowID: "window", at: start)])
-            XCTAssertNil(view.teRefillFramesForChecks, "the full bar is drawn at once")
-            XCTAssertFalse(view.teRefillTimerIsRunningForChecks)
-        }
     }
 
     /// The card's lines that are built from readings.

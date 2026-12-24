@@ -33,8 +33,8 @@ import AppKit
     /// #2088: today's spend of a pay-as-you-go account, and the plan word of one of two subscriptions of a provider.
     var paidToday: [String: String] = [:]
     var planWords: [String: String] = [:]
-    /// #2392: how lit each of the 12 bar cells is while a refill plays; a tile without an entry draws its reading.
-    var barFrames: [String: [Double]] = [:]
+    /// #2392: the bar that fills after a confirmed reset, as drawn in this one frame; nil draws every bar as it stands.
+    var refill: (id: String, cells: [Double])?
 
     private let light = DockInstrumentView.teWidgetLegendInk
     private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
@@ -189,9 +189,12 @@ import AppKit
         return captionLines(row, side: side) + (under ? [word(row)].compactMap { $0 } : [])
     }
 
-    /// The 12-cell bar's own rule for a remaining percentage.
-    static func barCells(_ remaining: Double?) -> Int? {
-        remaining.map { Int(round(max(0, min(1, $0 / 100)) * 12)) }
+    /// A current number is on the tile. After a window's reset time the old number is gone and the tile waits for the next.
+    func hasCurrentNumber(_ row: DockInstrumentReading) -> Bool { state(row) == .ready && row.remainingPercent != nil }
+
+    /// Lit cells of the 12-cell bar at rest. A fill ends on exactly this count.
+    static func barCells(_ row: DockInstrumentReading) -> Int {
+        Int(round((row.remainingPercent.map { max(0, min(1, $0 / 100)) } ?? 0) * 12))
     }
 
     func stateDescription(_ row: DockInstrumentReading) -> String? {
@@ -380,15 +383,17 @@ import AppKit
         // Pay as you go has no quota, so no bar either.
         if paid != nil { return }
         let slots = 12, step = (side - 8) / 12
-        let fraction = row.remainingPercent.map { max(0, min(1, $0 / 100)) } ?? 0
+        let lit = Self.barCells(row), filling = refill?.id == row.subscriptionID ? refill?.cells : nil
         let bar = CGRect(x: tile.minX + 4, y: barY, width: side - 8, height: 3)
         let track = NSColor(white: 0.16, alpha: 1)
-        let frames = barFrames[row.subscriptionID]
         for i in 0..<slots {
-            let playing: CGFloat? = frames.flatMap { $0.indices.contains(i) ? CGFloat($0[i]) : nil }
-            let lit: CGFloat = playing ?? (CGFloat(i) < round(CGFloat(fraction) * 12) ? 1 : 0)
-            (lit >= 1 ? ink : lit <= 0 ? track : track.blended(withFraction: lit, of: ink) ?? ink).setFill()
-            CGRect(x: bar.minX + step * CGFloat(i), y: bar.minY, width: step - 1, height: bar.height).fill()
+            let cell = CGRect(x: bar.minX + step * CGFloat(i), y: bar.minY, width: step - 1, height: bar.height)
+            (i < lit && filling == nil ? ink : track).setFill()
+            cell.fill()
+            if let level = filling?[i], level > 0 {
+                ink.withAlphaComponent(CGFloat(level)).setFill()
+                cell.fill(using: .sourceOver)
+            }
         }
         if !overage, side > 56, let other = [row.outer, row.inner].compactMap({ $0 }).first(where: { $0.windowID != row.selectedWindowID }),
            let rest = other.remainingFraction {

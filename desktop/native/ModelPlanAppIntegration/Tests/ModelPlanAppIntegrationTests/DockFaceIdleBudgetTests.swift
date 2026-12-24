@@ -50,6 +50,44 @@ import ModelPlanWire
         XCTAssertEqual(face.materialRendersForChecks, 3, "a scale change needs a new bitmap")
     }
 
+    /// #2392: a fill asks for its own frames only; after the last one the widget is idle again.
+    func testNothingIsDrawnAfterARefillEnds() throws {
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func render(_ percent: Double, resetAt: Date? = nil) throws {
+            let window = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: percent,
+                                              resetsAt: nil, durationSeconds: nil)
+            var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [window])
+            input.dataState = .fresh
+            var refills: [String: TEWidgetRefillFact] = [:]
+            if let resetAt { refills["codex"] = TEWidgetRefillFact(windowID: "week", at: resetAt) }
+            try view.applyTEWidget([DockInstrumentProjection.evaluate(input, now: now)], layout: TEWidgetLayout(side: 56, count: 1),
+                dark: true, locale: "en", marks: [:], topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: now,
+                deckOpen: false, refills: refills, playsRefills: true)
+        }
+        func idle(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+        try render(0)
+        idle(0.1)
+        XCTAssertEqual(view.teRefillFramesForChecks, 0, "a widget at rest asks for no frame")
+        XCTAssertFalse(view.teRefillTimerRunsForChecks)
+
+        try render(100, resetAt: now)
+        XCTAssertTrue(view.teRefillTimerRunsForChecks)
+        let limit = Date().addingTimeInterval(5)
+        while view.teRefillTimerRunsForChecks, Date() < limit { idle(0.02) }
+        XCTAssertFalse(view.teRefillTimerRunsForChecks, "the fill ends by itself")
+        let frames = view.teRefillFramesForChecks
+        XCTAssertGreaterThan(frames, 0)
+        XCTAssertLessThanOrEqual(frames, 25, "390 ms at no more than 60 frames a second")
+        idle(0.3)
+        XCTAssertEqual(view.teRefillFramesForChecks, frames, "nothing is drawn after the last frame")
+        for _ in 0..<5 { try render(100, resetAt: now) }
+        idle(0.1)
+        XCTAssertEqual(view.teRefillFramesForChecks, frames, "nor on a later pass with the same reset")
+        XCTAssertFalse(view.teRefillTimerRunsForChecks)
+    }
+
     func testD709TheNormalWidgetUsesTEWithoutASkinPreference() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-settings-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
