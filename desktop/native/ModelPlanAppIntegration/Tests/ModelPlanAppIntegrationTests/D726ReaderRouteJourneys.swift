@@ -8,12 +8,18 @@ import XCTest
 @testable import ModelPlanAppIntegration
 
 private actor JourneyCredentialAgent: CredentialAgent {
+    /// What the app would hand over for a route that needs the Keychain; the Go journey uses the same values.
+    static let values = ["claude-keychain": "synthetic-d726-claude",
+                         "zcode-signin": "bW9kZWxwbGFuLWpvdXJuZXktc3ludGhldGljLWtleTE"]
+    private let value: String
     private var requests = 0
+
+    init(value: String) { self.value = value }
 
     func handle(_ operation: EngineCredentialOperation) async -> WireCredentialResult {
         requests += 1
         return try! WireCredentialResult(operationId: operation.request.operationId, outcome: .ok,
-            accessToken: "synthetic-d726-claude",
+            accessToken: value,
             expiresAt: WireTimestamp(ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))))
     }
 
@@ -26,14 +32,26 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let tool: String
         let scope: String
         let remaining: Double
+        let steps: [Step]
+    }
+
+    /// One later vendor answer. `state` is a row of the approved Quota page state table
+    /// (desktop/tests/shared/states/quota.json); its facts are checked in the words of the widget card.
+    private struct Step: Decodable {
+        let answer: String
+        let state: String
+        let remainingPercent: Double
+        let lastFailure: String?
+        let newSignIn: Bool?
     }
 
     private struct Fixture: Decodable {
         let fixture: String
         let remainingPercent: Double
+        let steps: [Step]?
 
         func route(tool: String, scope: String) -> Route {
-            Route(id: fixture, tool: tool, scope: scope, remaining: remainingPercent / 100)
+            Route(id: fixture, tool: tool, scope: scope, remaining: remainingPercent / 100, steps: steps ?? [])
         }
     }
 
@@ -77,6 +95,12 @@ private actor JourneyCredentialAgent: CredentialAgent {
             XCTAssertTrue(route.scope.hasPrefix(route.tool + "."), route.id)
             XCTAssertTrue((0...1).contains(route.remaining), route.id)
         }
+        struct TableRow: Decodable { let id: String }
+        let tableURL = registryURL.appendingPathComponent("../../../../desktop/tests/shared/states/quota.json").standardizedFileURL
+        let table = Set(try JSONDecoder().decode([TableRow].self, from: Data(contentsOf: tableURL)).map(\.id))
+        for step in routes.flatMap(\.steps) {
+            XCTAssertTrue(table.contains(step.state), step.state + " is not a row of the approved state table")
+        }
     }
 
     func testD726_ConsentToRealReaderCardByRoute() async throws {
@@ -101,7 +125,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             (entry.journey.cases ?? []).map { $0.route(tool: entry.reader, scope: entry.scope) }
         }
         let supplementary = registry.supplementaryJourneys.map { entry in
-            Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent).route(tool: entry.reader, scope: entry.scope)
+            Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent, steps: nil).route(tool: entry.reader, scope: entry.scope)
         }
         return registered + supplementary
     }
@@ -117,22 +141,19 @@ private actor JourneyCredentialAgent: CredentialAgent {
             export MODELPLAN_BASE=http://127.0.0.1:1 MODELPLAN_AIHOT_BASE=http://127.0.0.1:1
             exec \(quote(executable)) "$@"
             """)
-        let agent = route.id == "claude-keychain" ? JourneyCredentialAgent() : nil
-        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
-        let application = EngineRowsEntry.make(configuration: .init(executableURL: launcher, applicationVersion: "synthetic-d726",
-            allowedEnvironment: environment), settingsStore: settings, createsNativePanels: false,
-            bundleURL: root.appendingPathComponent("Synthetic.app"), dockEnvironment: normalEntryTestEnvironment,
-            makeClient: { ProcessEngineClient(configuration: $0, credentialAgent: agent, consumer: $1) }, activateSettings: {})
-        await application.prepare()
-        application.allowDockPresentation()
-        await application.composition.start()
+        let agent = JourneyCredentialAgent.values[route.id].map { JourneyCredentialAgent(value: $0) }
+        var application = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
         let requestsBefore: Int
         let credentialRequestsBefore: Int?
         do {
-            let controller = application.scopeConsentEntry.controller
+            var controller = application.scopeConsentEntry.controller
+            // ZCode's sign-in is a choice of its own beside the tool's row, not one of the row's scopes.
+            let separateChoice = ScopeConsentController.separateOptInScopes.contains(route.scope)
             try await wait(route, "consent controls") {
                 controller.canMutate && controller.firstRunTools.contains {
-                    $0.tool == route.tool && $0.scopes.contains(route.scope)
+                    $0.tool == route.tool && (separateChoice
+                        ? $0.canRead && controller.firstRunOptIn(forTool: route.tool)?.scope == route.scope
+                        : $0.scopes.contains(route.scope))
                 }
             }
             if route.id == "claude-file" {
@@ -145,6 +166,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             for tool in controller.firstRunTools {
                 controller.chooseFirstRunTool(tool.tool, chosen: tool.tool == route.tool)
             }
+            if separateChoice { controller.chooseFirstRunOptIn(route.scope, chosen: true) }
             let accepted = await controller.commitFirstRunChoices()
             XCTAssertTrue(accepted, route.id + " first-run choice")
             try await wait(route, "route grant") {
@@ -162,19 +184,26 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 try await captureStatusline(launcher: launcher, environment: environment)
             }
             // Match the binary journey: read the route after its grant and fixture setup are visible.
-            _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
+            // The ZCode grant reads by itself, and a refresh sent before its Keychain answer holds that read back.
+            if route.id != "zcode-signin" {
+                _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
+            }
             try await wait(route, "rendered quota card") {
-                let member = application.composition.accountMembers.members.first { $0.rowID == route.tool }
-                guard let member, let card = try? application.composition.dock.cardContent(for: member.id) else { return false }
-                return card.rows.contains { row in
-                    guard row.kind == .quota || row.kind == .extraQuota,
-                          let remaining = row.remainingFraction else { return false }
-                    return abs(remaining - route.remaining) < 0.0001
-                }
+                self.shownCard(route, in: application).map { self.shows(route.remaining, in: $0.card) } ?? false
             }
             if let agent {
                 let requests = await agent.count()
                 XCTAssertGreaterThan(requests, 0, route.id + " must use the private credential channel")
+            }
+
+            for step in route.steps {
+                let before = try XCTUnwrap(shownCard(route, in: application), route.id + " has no card to continue from")
+                await application.composition.stop()
+                application.composition.dock.close()
+                try step.answer.write(to: root.appendingPathComponent("journey-next"), atomically: true, encoding: .utf8)
+                application = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
+                controller = application.scopeConsentEntry.controller
+                try await replay(step, of: route, after: before, in: application, root: root)
             }
 
             requestsBefore = try fixtureRequestCount(in: root)
@@ -208,6 +237,75 @@ private actor JourneyCredentialAgent: CredentialAgent {
                        route.id + " must make no reader requests after revocation")
         let credentialRequestsAfter = await agent?.count()
         XCTAssertEqual(credentialRequestsAfter, credentialRequestsBefore, route.id + " must make no credential requests after revocation")
+    }
+
+    private typealias ShownCard = (member: EngineAccountMember, card: DockCardContent)
+
+    private func launch(root: URL, launcher: URL, environment: [String: String],
+                        agent: JourneyCredentialAgent?) async throws -> EngineDockMenuApplication {
+        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let application = EngineRowsEntry.make(configuration: .init(executableURL: launcher, applicationVersion: "synthetic-d726",
+            allowedEnvironment: environment), settingsStore: settings, createsNativePanels: false,
+            bundleURL: root.appendingPathComponent("Synthetic.app"), dockEnvironment: normalEntryTestEnvironment,
+            makeClient: { ProcessEngineClient(configuration: $0, credentialAgent: agent, consumer: $1) }, activateSettings: {})
+        await application.prepare()
+        application.allowDockPresentation()
+        await application.composition.start()
+        return application
+    }
+
+    /// The app opens again after the reader's own waiting time, with the permission and the readings of the step before,
+    /// and the vendor gives its next answer.
+    private func replay(_ step: Step, of route: Route, after before: ShownCard, in application: EngineDockMenuApplication,
+                        root: URL) async throws {
+        let controller = application.scopeConsentEntry.controller
+        let name = step.answer + " (" + step.state + ")"
+        let requests = try fixtureRequestCount(in: root)
+        try await wait(route, name + ": permission kept") {
+            controller.canMutate && controller.facts?.scopes.first { $0.scope == route.scope }?.state == .allowed
+        }
+        _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
+        let remaining = step.remainingPercent / 100
+        try await wait(route, name + ": card") {
+            guard let shown = self.shownCard(route, in: application), self.shows(remaining, in: shown.card),
+                  shown.member.account.lastFailure?.code.rawValue == step.lastFailure else { return false }
+            return shown.member.account.valueState == (step.lastFailure == nil ? .current : .retained)
+        }
+        let shown = try XCTUnwrap(shownCard(route, in: application), name)
+        XCTAssertGreaterThan(try fixtureRequestCount(in: root), requests, name + " must come from a new request")
+        XCTAssertEqual(application.composition.accountMembers.members.filter { $0.rowID == route.tool }.count, 1, name)
+        let conclusion = shown.card.rows.first { $0.id == "te.conclusion" }?.value
+        if step.lastFailure == nil {
+            XCTAssertEqual(conclusion, "Quota available", name)
+        } else {
+            // The table's facts for a kept reading: the old number, marked as old, with the time it was read.
+            XCTAssertEqual(conclusion, "Last reading", name)
+            let age = shown.card.rows.first { $0.id == "te.basis" }?.value ?? ""
+            let minutes = age.split(separator: " ").compactMap { Int($0) }.first ?? 0
+            XCTAssertGreaterThanOrEqual(minutes, 11, name + " must say when the number was read: " + age)
+        }
+        if step.newSignIn == true {
+            XCTAssertNotEqual(shown.member.subscriptionRef, before.member.subscriptionRef, name)
+            for row in before.card.rows where row.kind == .quota || row.kind == .extraQuota {
+                guard let old = row.remainingFraction else { continue }
+                XCTAssertFalse(shows(old, in: shown.card), name + " must not show a number of the sign-in before")
+            }
+        } else {
+            XCTAssertEqual(shown.member.subscriptionRef, before.member.subscriptionRef, name)
+        }
+    }
+
+    private func shownCard(_ route: Route, in application: EngineDockMenuApplication) -> ShownCard? {
+        guard let member = application.composition.accountMembers.members.first(where: { $0.rowID == route.tool }),
+              let card = try? application.composition.dock.cardContent(for: member.id) else { return nil }
+        return (member, card)
+    }
+
+    private func shows(_ expected: Double, in card: DockCardContent) -> Bool {
+        card.rows.contains { row in
+            guard row.kind == .quota || row.kind == .extraQuota, let remaining = row.remainingFraction else { return false }
+            return abs(remaining - expected) < 0.0001
+        }
     }
 
     private func fixtureRequestCount(in root: URL) throws -> Int {

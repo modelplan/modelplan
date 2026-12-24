@@ -26,6 +26,41 @@ type journeyCase struct {
 	Reader           string
 	Scope            string
 	RemainingPercent *float64
+	Steps            []journeyStep
+}
+
+// journeyStep is one later vendor answer. State is a row of the approved Quota page state table.
+type journeyStep struct {
+	Answer           string
+	State            string
+	RemainingPercent *float64
+	LastFailure      string
+	NewSignIn        bool
+}
+
+// journeyCredentials: what the app would hand over for a route that needs the Keychain.
+var journeyCredentials = map[string]string{
+	"claude-keychain": "synthetic-d726-claude",
+	"zcode-signin":    "bW9kZWxwbGFuLWpvdXJuZXktc3ludGhldGljLWtleTE",
+}
+
+// journeyTableStates reads the ids of the approved state table (#3016), so a step cannot name a state
+// that the table no longer has.
+func journeyTableStates(t *testing.T) map[string]bool {
+	t.Helper()
+	data, err := os.ReadFile("../../../desktop/tests/shared/states/quota.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table []struct{ ID string }
+	if err := json.Unmarshal(data, &table); err != nil {
+		t.Fatal(err)
+	}
+	ids := make(map[string]bool)
+	for _, row := range table {
+		ids[row.ID] = true
+	}
+	return ids
 }
 
 func readerJourneyCases(t *testing.T) []journeyCase {
@@ -66,8 +101,14 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 		t.Fatal("no registered routes have journeys")
 	}
 	cases = append(cases, registry.SupplementaryJourneys...)
-	seen := make(map[string]bool)
+	seen, states := make(map[string]bool), journeyTableStates(t)
 	for _, fixture := range cases {
+		for _, step := range fixture.Steps {
+			if step.Answer == "" || step.RemainingPercent == nil || !states[step.State] ||
+				(step.LastFailure == "") != (step.State == "current-one") {
+				t.Fatalf("%s: invalid journey step: %+v", fixture.Fixture, step)
+			}
+		}
 		if fixture.Fixture == "" || fixture.Reader == "" || fixture.Scope == "" ||
 			fixture.RemainingPercent == nil || *fixture.RemainingPercent < 0 || *fixture.RemainingPercent > 100 || seen[fixture.Fixture] {
 			t.Fatalf("invalid or duplicate journey fixture: %+v", fixture)
@@ -153,7 +194,8 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 					t.Fatal("file journey must begin with saved-login access refused")
 				}
 			}
-			if tc.Fixture == "claude-keychain" {
+			credential, needsKeychain := journeyCredentials[tc.Fixture]
+			if needsKeychain {
 				grant.Keychain = map[string]wire.KeychainChoice{tc.Scope: wire.KeychainAllow}
 			}
 			var receipt wire.Envelope[wire.ConsentReceipt]
@@ -173,28 +215,27 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 					t.Fatalf("statusline capture failed: %v %s", err, output)
 				}
 			}
+			credentials := journeyCredentialReplies{value: credential}
+			if tc.Fixture == "zcode-signin" {
+				// The grant asks the app for the Keychain value itself and reads with the answer. A refresh
+				// sent while that question is open fails, and for ZCode that failure also holds back the
+				// grant's own read. So this journey answers first.
+				for deadline := time.Now().Add(5 * time.Second); len(credentials.answered) == 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+					p.call("consent/get", map[string]any{})
+					credentials.answer(t, p)
+				}
+			}
 			refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
 			var lastRows []rows.Row
 			deadline := time.Now().Add(8 * time.Second)
 			found := false
-			credentials := map[string]bool{}
 			for !found && time.Now().Before(deadline) {
 				var result wire.Envelope[wire.RowsSnapshot]
 				reply := p.call("rows/subscribe", map[string]any{})
 				if err := json.Unmarshal(reply["result"], &result); err != nil {
 					t.Fatalf("rows unavailable: %s", reply)
 				}
-				for _, request := range credentialRequestsIn(p) {
-					if tc.Fixture != "claude-keychain" || credentials[request.OperationID] {
-						continue
-					}
-					credentials[request.OperationID] = true
-					token, expires := "synthetic-d726-claude", time.Now().Add(time.Hour)
-					if reply := p.call("credentials/result", wire.CredentialResult{OperationID: request.OperationID,
-						Outcome: wire.OutcomeOK, AccessToken: &token, ExpiresAt: &expires}); reply["error"] != nil {
-						t.Fatalf("synthetic credential result rejected: %s", reply["error"])
-					}
-				}
+				credentials.answer(t, p)
 				lastRows = result.Data.Projection.Rows
 				for _, row := range lastRows {
 					if row.ID != tc.Reader {
@@ -222,14 +263,143 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 					t.Fatalf("%s: fixture request counter did not record the granted read: %v", tc.Fixture, err)
 				}
 			}
-			if tc.Fixture == "claude-keychain" && len(credentials) == 0 {
+			if needsKeychain && len(credentials.answered) == 0 {
 				t.Fatal("Keychain journey produced quota without a credential request")
 			}
 			if after := publication(); !reflect.DeepEqual(before, after) {
 				t.Fatal("local refresh changed the published ability, recommendation, tiers, resets, peaks or price")
 			}
+			p.stop(t)
+			previous := journeyReading(t, lastRows, tc.Reader)
+			if len(tc.Steps) > 0 && previous == nil {
+				t.Fatal("no first reading to continue from")
+			}
+			for _, step := range tc.Steps {
+				if !t.Run(step.Answer, func(t *testing.T) { previous = replayJourneyStep(t, binary, home, tc, step, *previous) }) {
+					return // a later step builds on this one
+				}
+			}
 		})
 	}
+}
+
+// journeyCredentialReplies answers each app credential request once, as the app's Keychain read would.
+type journeyCredentialReplies struct {
+	value    string
+	answered map[string]bool
+}
+
+func (c *journeyCredentialReplies) answer(t *testing.T, p *queryBinary) {
+	t.Helper()
+	for _, request := range credentialRequestsIn(p) {
+		if c.value == "" || c.answered[request.OperationID] {
+			continue
+		}
+		if c.answered == nil {
+			c.answered = map[string]bool{}
+		}
+		c.answered[request.OperationID] = true
+		value, expires := c.value, time.Now().Add(time.Hour)
+		if reply := p.call("credentials/result", wire.CredentialResult{OperationID: request.OperationID,
+			Outcome: wire.OutcomeOK, AccessToken: &value, ExpiresAt: &expires}); reply["error"] != nil {
+			t.Fatalf("synthetic credential result rejected: %s", reply["error"])
+		}
+	}
+}
+
+// journeyReading is the reader's account that shows quota windows, nil when it shows none.
+func journeyReading(t *testing.T, all []rows.Row, reader string) *rows.Account {
+	t.Helper()
+	var found *rows.Account
+	for _, row := range all {
+		if row.ID != reader {
+			continue
+		}
+		for i := range row.Accounts {
+			if len(row.Accounts[i].Windows) == 0 {
+				continue
+			}
+			if found != nil {
+				t.Fatalf("%s shows two accounts with quota: %+v", reader, row.Accounts)
+			}
+			found = &row.Accounts[i]
+		}
+	}
+	return found
+}
+
+func journeyShows(account rows.Account, percent float64) bool {
+	for _, w := range account.Windows {
+		if w.RemainingPercent != nil && *w.RemainingPercent == percent {
+			return true
+		}
+	}
+	return false
+}
+
+// replayJourneyStep opens the app server again after the reader's own waiting time, with the grant and
+// the readings of the step before, and waits for what the vendor's next answer must lead to.
+func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, step journeyStep, previous rows.Account) *rows.Account {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(home, "journey-next"), []byte(step.Answer), 0600); err != nil {
+		t.Fatal(err)
+	}
+	requests := func() int {
+		data, err := os.ReadFile(filepath.Join(home, "journey-requests.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Count(data, []byte("request\n"))
+	}
+	before := requests()
+	p := startQueryBinaryCaps(t, binary, []string{"rows", "consent", "publication", "diagnostics", "refresh", "credentials"})
+	refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
+	credentials := journeyCredentialReplies{value: journeyCredentials[tc.Fixture]}
+	kept := step.LastFailure != ""
+	var problem string
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+		var result wire.Envelope[wire.RowsSnapshot]
+		reply := p.call("rows/subscribe", map[string]any{})
+		if err := json.Unmarshal(reply["result"], &result); err != nil {
+			t.Fatalf("rows unavailable: %s", reply)
+		}
+		credentials.answer(t, p)
+		account := journeyReading(t, result.Data.Projection.Rows, tc.Reader)
+		if account == nil {
+			problem = "no quota shown"
+			continue
+		}
+		sameSignIn := account.SubscriptionRef != nil && previous.SubscriptionRef != nil && *account.SubscriptionRef == *previous.SubscriptionRef
+		if step.NewSignIn && !sameSignIn && !journeyShows(*account, *step.RemainingPercent) && len(account.Windows) > 0 {
+			t.Fatalf("the new sign-in shows a number that is not its own: %+v", *account)
+		}
+		failure := ""
+		if account.LastFailure != nil {
+			failure = string(account.LastFailure.Code)
+		}
+		switch {
+		case !journeyShows(*account, *step.RemainingPercent):
+			problem = "wrong number"
+		case failure != step.LastFailure:
+			problem = "wrong cause " + failure
+		case kept && (account.ValueState != rows.ValueStateRetained || account.ObservedAt == nil || previous.ObservedAt == nil ||
+			!account.ObservedAt.Equal(previous.ObservedAt.Add(-testenv.JourneyPause))):
+			problem = "a kept reading must say that it is old and when it was read"
+		case !kept && account.ValueState != rows.ValueStateCurrent:
+			problem = "the new reading is not current"
+		case sameSignIn == step.NewSignIn:
+			problem = "wrong sign-in"
+		case requests() == before:
+			problem = "the reader sent no request"
+		case len(credentials.answered) == 0 && credentials.value != "":
+			problem = "no credential request"
+		default:
+			p.stop(t)
+			return account
+		}
+	}
+	t.Fatalf("%s (%s): %s. Request: %s. Account: %+v", step.Answer, step.State, problem, refresh, previous)
+	return nil
 }
 
 // Add publication-shape fixtures to the existing canonical test graph. The
@@ -245,4 +415,16 @@ func journeyPublication(envelope map[string]json.RawMessage) {
 	data["resets"] = json.RawMessage(`[{"id":"journey-reset","provider":"openai","eventType":"direct_reset_announced","publishedAt":"2026-12-11T08:00:00Z","status":"upstream-announced"}]`)
 	data["multipliers"] = json.RawMessage(`[{"ruleId":"journey-peak","provider":"zai","planIds":["synthetic-plan"],"multiplier":3,"startsAt":"2026-12-11T07:00:00Z","endsAt":"2026-12-11T09:00:00Z","priority":10,"status":"CONFIRMED"}]`)
 	envelope["data"], _ = json.Marshal(data)
+}
+
+// stop closes the session as the app does when it quits. The session's own cleanup still checks its end.
+func (p *queryBinary) stop(t *testing.T) {
+	t.Helper()
+	p.in.Close()
+	select {
+	case err := <-p.done:
+		p.done <- err
+	case <-time.After(3 * time.Second):
+		t.Fatal("app-server did not stop between two steps")
+	}
 }

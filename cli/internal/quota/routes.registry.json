@@ -230,7 +230,18 @@
     {
       "id": "zcode.signin",
       "journey": {
-        "reason": "Needs a synthetic sealed store and ZCode-specific Keychain reply for the native sign-in opt-in."
+        "cases": [
+          {
+            "fixture": "zcode-signin",
+            "remainingPercent": 63,
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx" },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 63, "lastFailure": "login_expired" },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ]
+          }
+        ]
       },
       "adapter": "zai",
       "reader": "zai",
