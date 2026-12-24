@@ -323,7 +323,9 @@ private actor JourneyCredentialAgent: CredentialAgent {
         XCTAssertEqual(application.composition.accountMembers.members.filter { $0.rowID == route.tool }.count, 1, name)
         let conclusion = shown.card.rows.first { $0.id == "te.conclusion" }?.value
         if step.lastFailure == nil {
-            XCTAssertEqual(conclusion, "Quota available", name)
+            // A current reading that is used faster than its window passes says when it runs out instead.
+            XCTAssertTrue(conclusion == "Quota available" || conclusion?.hasPrefix("Est. out in ") == true,
+                          name + " must read as a current reading: " + (conclusion ?? "no conclusion"))
         } else {
             // The table's facts for a kept reading: the old number, marked as old, with the time it was read.
             XCTAssertEqual(conclusion, "Last reading", name)
