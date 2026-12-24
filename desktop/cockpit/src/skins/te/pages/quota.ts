@@ -3,7 +3,7 @@ import { nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
-import { teCommonWords, tePageNames, teRangeNames, teRangeShort } from '../../../strings/te/common.js';
+import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
 import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teTapeWeekdayWidth, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun } from '../../../strings/te/quota.js';
 import { glanceCells, glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
@@ -315,8 +315,9 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
   const expiry = reserve?.expiries[0];
   const deadline = expiry ? words.reserveExpires.replace('{when}', c.since((expiry - now) / 60_000)) : '';
   const tightest = displayedWindow(row);
-  const rank = (window: QuotaWindow) => planWide(window) && window.wire.role === 'weekly' ? 0 :
-    planWide(window) && window.wire.durationSeconds === 18_000 ? 1 : 2;
+  // The order of Quota All's columns (#3016): 5 hours, then the week, then the rest.
+  const rank = (window: QuotaWindow) => planWide(window) && window.wire.durationSeconds === 18_000 ? 0 :
+    planWide(window) && window.wire.role === 'weekly' ? 1 : 2;
   const rows = [...row.windows].sort((a, b) => rank(a) - rank(b)).map(window => {
     const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, c.local(window.wire.label));
     const label = c.local(window.wire.label);
@@ -416,7 +417,7 @@ export function createQuotaPage(): TEPage {
       return {
         labels: c.glance ? v.rows.length > 0 && !one && !v.firstRun && !v.focusedTool ? glanceLabels(c, v.visible) : '' : v.rows.length > 0 && !v.selected && !v.firstRun && !v.focusedTool ?
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${columnRead(v.visible, 0) ? c.text('fiveHours') : ''}</small><small>${teLongColumn[v.appearance.locale][longColumn(v.visible)]}</small>
-            <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeShort[v.appearance.locale][c.tapeHome ?? v.range]}</small></div>` : '',
+            <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][c.tapeHome ?? v.range]}</small></div>` : '',
         header: reading || plan ? () => reading || nameHTML(plan, 'small', 'te-home-plan') : undefined,
         get top() { const counted = countedDay(v.model?.data.calculatedOn); return quotaRowsHTML(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(counted)), counted); },
         get lower() { return conclusions(c, v.selected, [...v.visible], v.now, v.firstRun); },

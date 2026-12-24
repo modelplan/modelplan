@@ -1452,9 +1452,9 @@ test('D710 N1: a single subscription reads down its windows with their cadence a
   const windows = page.getByRole('table', { name: 'Quota · Codex' }).getByRole('row')
     .filter({ has: page.locator('[data-role=quota-value]') });
   await expect(windows).toHaveCount(3);
-  await expect(windows.nth(0)).toContainText(/Week.*Every 7 days.*79%.*Below even pace/s);
-  await expect(windows.nth(1)).toContainText(/5 hours.*10%.*In 1h.*Above even pace/s);
-  await expect(windows.nth(1)).not.toContainText('Every 5 hours');
+  await expect(windows.nth(0)).toContainText(/5 hours.*10%.*In 1h.*Above even pace/s);
+  await expect(windows.nth(0)).not.toContainText('Every 5 hours');
+  await expect(windows.nth(1)).toContainText(/Week.*Every 7 days.*79%.*Below even pace/s);
   await expect(windows.nth(2)).toContainText(/Extra model.*Used.*Wait for the reset/s);
   const tops = await windows.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
   expect(tops[0]).toBeLessThan(tops[1]);
@@ -2732,7 +2732,7 @@ test.describe('#2086 Deck Quota layout', () => {
     if (process.env.DECK_LAYOUT_CAPTURE_DIR) await glass.screenshot({ path: process.env.DECK_LAYOUT_CAPTURE_DIR + '/quota-single.png' });
     const title = glass.locator('.te-screen-title b');
     const rows = glass.getByRole('row');
-    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['周', '5 小时', '今天', '7天']);
+    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['5 小时', '周', '今天', '7天']);
     const grid = await rows.evaluateAll(nodes => nodes.map(row => {
       const glass = row.closest('.te-top').getBoundingClientRect();
       return Array.from(row.children, cell => [cell.getBoundingClientRect().x - glass.x, cell.getBoundingClientRect().y - glass.y]);
@@ -2773,7 +2773,7 @@ test.describe('#2086 Deck Quota layout', () => {
         items: [{ id: '1'.padStart(64, '0'), expiresAt: '2026-11-04T15:00:00Z' }] } });
     expect(await receive('display', { data })).toBe(true);
     await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['周', '储备', '今天', '7天']);
-    await expect(rows.nth(1).getByRole('cell').first()).toHaveText('1次');
+    await expect(rows.nth(1).getByRole('cell').first()).toHaveText('1 次');
   });
 
   test('fourth overview column replaces usage only for the strictly most used extra window or an exhausted extra', async ({ page }) => {
@@ -2817,7 +2817,7 @@ test.describe('#2501 Quota All: the usage period and a used-up extra window', ()
     const { receive } = await open(page);
     expect(await receive('display', { data: quotaHomeDesignFixture() })).toBe(true);
     const header = page.locator('[data-role=quota-home-usage-header]');
-    for (const [locale, names] of [['en', ['Usage · Today', 'Usage · 7d', 'Usage · 30d']], ['zh-CN', ['用量 · 今天', '用量 · 7天', '用量 · 30天']]]) {
+    for (const [locale, names] of [['en', ['Usage · Today', 'Usage · 7 days', 'Usage · 30 days']], ['zh-CN', ['用量 · 今天', '用量 · 7天', '用量 · 30天']]]) {
       expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
       for (const [lever, name] of names.entries()) {
         await page.locator('[data-role=te-range-key]').nth(lever).click();

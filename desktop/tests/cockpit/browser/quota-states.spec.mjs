@@ -189,9 +189,12 @@ const STATES = {
       await expect(d.page.locator('[data-role=te-quota-gap]')).toBeVisible();
     }),
     check('the usage row opens Usage', async d => {
-      await d.open(one());
-      await d.page.locator('[data-role=quota-home-single-usage] button').click();
-      await expect(d.page.locator(TITLE)).toContainText(usageWord(d.locale));
+      // #2501: the table's "today and 7-day usage" are two rows; each opens Usage.
+      for (const range of ['today', '7d']) {
+        await d.open(one());
+        await d.page.locator(`[data-role=quota-home-single-usage][data-range="${range}"] button`).click();
+        await expect(d.page.locator(TITLE)).toContainText(usageWord(d.locale));
+      }
     }),
   ],
   'conclusion-calm': [

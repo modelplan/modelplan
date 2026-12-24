@@ -317,7 +317,7 @@ export const teHomeQuotaWords = {
     noUsageSource: '这家不给用量', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
     unassignedHistory: '历史未归属',
     mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
-    reserve: '储备', reserveUnit: '次', reserveExpires: '{when}后到期', windows: '额度窗口',
+    reserve: '储备', reserveUnit: ' 次', reserveExpires: '{when}后到期', windows: '额度窗口',
   },
 } as const;
 
