@@ -38,6 +38,12 @@ jobs:
     if: >-
       (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
       (github.event_name != 'pull_request' || github.event.pull_request.number != 2466)
+    # #3032: one of the three pull request Mac lanes (docs/mac-ci.md). The group of the whole workflow above cancels an
+    # outdated head; the lane only queues.
+    concurrency:
+      group: ${{ (github.event.pull_request.number || inputs.pr) && ((endsWith(github.event.pull_request.number || inputs.pr, '0') || endsWith(github.event.pull_request.number || inputs.pr, '1') || endsWith(github.event.pull_request.number || inputs.pr, '2') || endsWith(github.event.pull_request.number || inputs.pr, '3')) && 'mac-pr-lane-0-3' || (endsWith(github.event.pull_request.number || inputs.pr, '4') || endsWith(github.event.pull_request.number || inputs.pr, '5') || endsWith(github.event.pull_request.number || inputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-captures-{0}', github.run_id) }}
+      queue: max
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 25
     defaults:

@@ -106,8 +106,8 @@
               "role": "session",
               "durationSeconds": 18000,
               "label": {
-                "en": "5 hours",
-                "zh": "5 小时"
+                "en": "5 hours 2",
+                "zh": "5 小时 2"
               },
               "limitKey": "main",
               "poolKey": "main",

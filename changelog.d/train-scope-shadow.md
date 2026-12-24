@@ -1,1 +1,0 @@
-The main train records a proposed test scope from the last verified green commit. An opt-in setting supports scoped trains with separate results, while full exact-commit verification remains required for the green branch and builds.

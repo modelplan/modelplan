@@ -231,7 +231,8 @@ type Window struct {
 	// OneTime: a grant that never refills, with or without a known expiry. It is never the plan's limit.
 	OneTime bool `json:"-"`
 
-	expiredValue bool `json:"-"` // A known percentage was dropped at DisplayUntil.
+	expiredValue bool   `json:"-"` // A known percentage was dropped at DisplayUntil.
+	limitName    string `json:"-"` // The reader's own name for the limit: orders unnamed limits, never leaves the engine.
 }
 
 // WindowForecast is the quota engine's outlook for one window. RunsOutAt is set only

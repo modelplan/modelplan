@@ -28,6 +28,9 @@ public struct EngineMenuRefreshResult {
     private let adapter: EngineDockContentProvider
     /// D466: the content provider that owns the shared news clock (the cockpit's news bridge asks it).
     var contentProvider: EngineDockContentProvider { adapter }
+    /// The rows of the native Glance and widget. It asks only while a face wants them; no face is mounted yet.
+    private(set) lazy var teSurfaces = TEEngineSurfaces(store: store, client: client,
+        seen: { [weak self] in self?.seenSubscriptions?.ids }, now: { [clock] in clock.now() })
     private let admittedCache = HostPairedContentCache()
     private var deadlineLifecycleSuspended = false
     private var pendingProjectionReplacement = false
@@ -226,6 +229,7 @@ public struct EngineMenuRefreshResult {
         latestSettings = value
         updateReadExclusions(value.snapshot.preferences.subscriptions.hiddenIDs)
         setLanguage(value.snapshot.preferences.language.rawValue)
+        teSurfaces.configure(value.snapshot.preferences)
         dock.apply(value)
         desktopNotifier?.update(value.snapshot.preferences)
         settingsDidChange?(value)
@@ -601,13 +605,13 @@ public struct EngineMenuRefreshResult {
         }
         catch { onResult?(.failure(error)) /* No automatic retry or optimistic value. */ }
     }
-    func suspendDeadlines() { deadlineLifecycleSuspended = true; activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
-    func resumeDeadlines() { deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
+    func suspendDeadlines() { teSurfaces.setSuspended(true); deadlineLifecycleSuspended = true; activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
+    func resumeDeadlines() { teSurfaces.setSuspended(false); deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
     private func stopDesktopNotices() {
         desktopNotifier?.clear()
         if let desktopNoticeAttachment { store.detach(desktopNoticeAttachment) }
         desktopNoticeAttachment = nil
         desktopNotifier = nil
     }
-    public func stop() async { finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); stopDesktopNotices(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
+    public func stop() async { teSurfaces.stop(); finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); stopDesktopNotices(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
 }
