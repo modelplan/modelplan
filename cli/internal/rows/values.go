@@ -103,7 +103,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 						}
 					}
 				}
-				a.Windows = buildWindows(raw.Windows, a, in.Now)
+				a.Windows = buildWindows(measured(raw.Windows), a, in.Now)
 				if a.Kind == AccountKindAPI {
 					// D544 invariant: an API account never carries a quota window, a reset or reset cards.
 					a.Windows = []Window{}
@@ -178,7 +178,7 @@ func role(kind string) (Role, Text) {
 	case "monthly":
 		return RoleMonthly, Text{EN: "Monthly", ZH: "每月"}
 	default:
-		return RoleOther, Text{EN: "Other limit", ZH: "其他限额"}
+		return RoleOther, Text{EN: "Other limit", ZH: "其他额度"}
 	}
 }
 
@@ -224,7 +224,7 @@ func windowValidUntil(account Account, window Window) *time.Time {
 		return nil
 	}
 	deadline := window.ObservedAt.Add(interval)
-	return earlier(earlier(knownTime(account.FreshUntil), &deadline), window.ResetsAt)
+	return earlier(earlier(earlier(knownTime(account.FreshUntil), &deadline), window.ResetsAt), window.ExpiresAt)
 }
 
 func roleRank(r Role) int {
@@ -249,6 +249,19 @@ func durationOf(w Window) int64 {
 	return *w.DurationSeconds
 }
 
+// measured leaves out a window that has no value and no period: a money meter or a pool with nothing to measure
+// (Grok Build's "Additional usage" with no amount used) would be an empty row and an empty strip (#2988). A period
+// window stays without a value, as a provider-disabled bucket does (D726).
+func measured(raw []WindowInput) []WindowInput {
+	result := []WindowInput{}
+	for _, v := range raw {
+		if r, _ := role(v.Kind); finite(v.RemainingPercent, 0, 100) != nil || r != RoleOther && !v.OneTime {
+			result = append(result, v)
+		}
+	}
+	return result
+}
+
 func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 	result := []Window{}
 	others, other := otherModelCount(raw), 0
@@ -258,6 +271,9 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 			continue
 		}
 		r, _ := role(v.Kind)
+		if v.OneTime {
+			r = RoleOther // A grant has no period, whatever the kind it is stored under.
+		}
 		key := limitKey(v.Limit)
 		mode := ResetModeUnknown
 		switch v.ResetMode {
@@ -288,9 +304,13 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 			source = &value
 		}
 		w := Window{Forecast: v.Forecast, Source: source, ModelScope: scope, ID: string(r) + ":" + durationKey + ":" + key + ":" + poolKey(v.Pool), Role: r, DurationSeconds: duration, Label: label, LimitKey: key, PoolKey: poolKey(v.Pool), ResetMode: mode, RemainingPercent: finite(v.RemainingPercent, 0, 100), ResetsAt: knownTime(v.ResetsAt), ObservedAt: observed(v.ObservedAt, now)}
+		if v.OneTime {
+			w.OneTime, w.ResetsAt, w.ExpiresAt = true, nil, knownTime(v.ExpiresAt)
+		}
+		w.limitName = v.Limit
 		w.Full = v.Forecast != nil && v.Forecast.Pace == "full"
 		w.ValidUntil = windowValidUntil(account, w)
-		w.DisplayUntil, w.DisplayEnds = windowDisplayEnd(w.ResetsAt, v.KeepUntil)
+		w.DisplayUntil, w.DisplayEnds = windowDisplayEnd(w.ResetsAt, earlier(knownTime(v.KeepUntil), w.ExpiresAt))
 		if w.DisplayUntil != nil && !now.Before(*w.DisplayUntil) {
 			// Q1: past its display deadline a value is withdrawn, never shown as the new cycle's.
 			w.expiredValue = w.RemainingPercent != nil
@@ -324,6 +344,9 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 		if scopeKey(a.ModelScope) != scopeKey(b.ModelScope) {
 			return scopeKey(a.ModelScope) < scopeKey(b.ModelScope)
 		}
+		if a.limitName != b.limitName {
+			return a.limitName < b.limitName
+		}
 		if a.ResetsAt == nil && b.ResetsAt != nil {
 			return false
 		}
@@ -350,6 +373,7 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 		}
 		return *a.RemainingPercent < *b.RemainingPercent
 	})
+	distinctLabels(result)
 	// The sort may separate windows of one ID (plan-wide and per-model), so number them by count.
 	size, seen := map[string]int{}, map[string]int{}
 	for _, w := range result {

@@ -67,6 +67,8 @@ func newAppServer(ctx context.Context, options appServerOptions) (*appserver.Ser
 type appServerSources struct {
 	History          func(appserver.Backend, queries.HistorySource) queries.HistorySource
 	ResetPublication func(func() (*digest.Digest, store.State, error)) func() (*digest.Digest, store.State, error)
+	// Reported wraps the quota-history write the backend starts in the background.
+	Reported func(func(quota.Report, time.Time)) func(quota.Report, time.Time)
 	// Clock paces history discovery (the idle-work gates' test clock); nil is time.Now.
 	Clock func() time.Time
 	// Built receives the shared backend and scheduler the server was built from.
@@ -105,6 +107,14 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	if sources.ResetPublication != nil {
 		loadResetPublication = sources.ResetPublication(loadResetPublication)
 	}
+	reported := func(report quota.Report, now time.Time) {
+		if !options.ReadOnly {
+			observeQuotaHistory(st, report, now)
+		}
+	}
+	if sources.Reported != nil {
+		reported = sources.Reported(reported)
+	}
 	broker := &appserver.CredentialBroker{PathsFor: rawPaths, Offline: options.Offline, ReadOnly: options.ReadOnly}
 	paths := broker.Paths
 	var importer *appserver.ImportController
@@ -123,11 +133,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		},
 		ManualKeyPresent: func(provider string) bool { return quota.ManualKeyPresent(st.Dir, provider) },
 		Activity:         appActivityClock(st.Dir, clock, inventory),
-		Reported: func(report quota.Report, now time.Time) {
-			if !options.ReadOnly {
-				observeQuotaHistory(st, report, now)
-			}
-		},
+		Reported:         reported,
 		ResetPublication: loadResetPublication, // read only in the ordinary constructor (WP-17)
 		ResetFallback: func(d *digest.Digest, state store.State, err error, has func(string) bool) []json.RawMessage {
 			if options.Offline || options.ReadOnly {
@@ -161,7 +167,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		return nil, func() {}, err
 	}
 	handlers["publication/get"] = publication
-	for method, h := range appserver.ReaderKeyHandlers(appserver.ReaderKeyConfig{Dir: st.Dir, ReadOnly: options.ReadOnly, Offline: options.Offline}) {
+	for method, h := range appserver.ReaderKeyHandlers(appserver.ReaderKeyConfig{Dir: st.Dir, ReadOnly: options.ReadOnly, Offline: options.Offline, AskApp: broker.ManualKey}) {
 		handlers[method] = h
 	}
 	if !options.ReadOnly {
@@ -205,6 +211,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		}})
 		handlers["refresh/request"] = scheduler.Handler()
 		handlers["system/signal"] = scheduler.SignalHandler()
+		handlers["reads/exclude"] = scheduler.ExclusionsHandler()
 		shared.RefreshDeadline = scheduler.PendingDeadline
 		shared.WithholdFailures = scheduler.WithholdFirstFailures
 		shared.CredentialSink = broker
@@ -236,6 +243,14 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			fetcher.Close()
 		}
 	}
+	if shared != nil {
+		// Serve joins these too; a caller that only built views has this close alone.
+		closeViews := closeBackend
+		closeBackend = func() {
+			closeViews()
+			shared.StopWriters()
+		}
+	}
 	var decisions func() []wire.RefreshDecision
 	if scheduler != nil {
 		decisions = scheduler.Decisions
@@ -257,6 +272,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	}}
 	if scheduler != nil {
 		serverConfig.SystemSignal, serverConfig.HoldUpdates = scheduler.Signal, scheduler.HoldUpdates
+		serverConfig.Exclude = scheduler.Exclude
 	}
 	server = appserver.New(serverConfig)
 	broker.Request = server.ReadCredential

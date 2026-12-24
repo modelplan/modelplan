@@ -81,6 +81,11 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     }
     func refreshPlugins() { (surface as? SettingsPluginsRefreshing)?.refreshPlugins() }
     private let presence: PulseDockPresence
+    /// The Settings window on screen: the calling window of what its buttons start.
+    var window: NSWindow? {
+        if let frame = framePreview?.hostWindow, frame.isVisible { return frame }
+        return (surface as? NativeSettingsWindowSurface)?.controller.window
+    }
     var makeTEWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
     var checkTEUpdates: (() -> Void)?
     var openTEPublicLink: ((URL) -> Void)?
@@ -232,7 +237,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
            ProductionEdition.current == .official {
             var previousFrame: CGRect?
             if let existing = framePreview, !existing.isCurrent(for: application.editor) {
-                previousFrame = existing.frame
+                previousFrame = existing.windowFrame
                 existing.hide() // The language or finish changed since it was built: show a fresh one.
                 framePreview = nil
             }
@@ -241,6 +246,9 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                                                          replacing: previousFrame, openPane: { [weak self] pane in
                     Task { await self?.present(paneID: pane, origin: .userInitiated) }
                 })
+                framePreview?.onManageSubscriptions = { [weak self] in
+                    Task { await self?.present(paneID: "subscriptions", origin: .userInitiated) }
+                }
             }
             if let framePreview {
                 if case .userInitiated = origin { activate() }

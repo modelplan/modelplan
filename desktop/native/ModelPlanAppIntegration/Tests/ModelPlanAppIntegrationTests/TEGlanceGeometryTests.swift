@@ -12,10 +12,10 @@ final class TEGlanceGeometryTests: XCTestCase {
     func testD696GlanceOpensUnderTheMarkSixBelowTheMenuBar() throws {
         let mark = CGRect(x: 1200, y: 958, width: 28, height: 24)
         let place = try XCTUnwrap(TEGlanceGeometry.place(origin: .mark, anchor: mark, visible: visible))
-        XCTAssertEqual(place.frame.size, CGSize(width: 352, height: 396))
+        XCTAssertEqual(place.frame.size, CGSize(width: 368, height: 424))
         XCTAssertEqual(place.frame.maxY, 952)
         XCTAssertEqual(place.frame.midX, 1214)
-        XCTAssertEqual(place.grow, CGPoint(x: 176, y: 396))
+        XCTAssertEqual(place.grow, CGPoint(x: 184, y: 424))
     }
     func testD696GlanceKeepsEightFromTheDisplaySidesAndItsOriginStaysUnderTheMark() throws {
         let right = try XCTUnwrap(TEGlanceGeometry.place(origin: .mark, anchor: CGRect(x: 1490, y: 958, width: 20, height: 24), visible: visible))
@@ -27,7 +27,7 @@ final class TEGlanceGeometryTests: XCTestCase {
         // No drawn copy of the mark on this display: the right side, growing from its top centre.
         let none = try XCTUnwrap(TEGlanceGeometry.place(origin: .mark, anchor: nil, visible: visible))
         XCTAssertEqual(none.frame.maxX, 1504)
-        XCTAssertEqual(none.grow, CGPoint(x: 176, y: 396))
+        XCTAssertEqual(none.grow, CGPoint(x: 184, y: 424))
         // A second display left of the first.
         let other = CGRect(x: -1920, y: 0, width: 1920, height: 1055)
         let there = try XCTUnwrap(TEGlanceGeometry.place(origin: .mark, anchor: CGRect(x: -300, y: 1055, width: 28, height: 24), visible: other))
@@ -38,7 +38,7 @@ final class TEGlanceGeometryTests: XCTestCase {
         let place = try XCTUnwrap(TEGlanceGeometry.place(origin: .widget, anchor: widget, visible: visible))
         XCTAssertEqual(place.frame.maxX, 1436)
         XCTAssertEqual(place.frame.maxY, 700)
-        XCTAssertEqual(place.grow, CGPoint(x: 352, y: 356))
+        XCTAssertEqual(place.grow, CGPoint(x: 368, y: 384))
         let leftWidget = CGRect(x: 8, y: 400, width: 64, height: 300)
         let onLeft = try XCTUnwrap(TEGlanceGeometry.place(origin: .widget, anchor: leftWidget, visible: visible))
         XCTAssertEqual(onLeft.frame.minX, 76)

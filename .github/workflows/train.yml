@@ -6,6 +6,8 @@
 # while it is unavailable they fall back to hosted Macs and train-ok keeps the owner evidence outstanding (#2507).
 # Two hosted jobs share runners across the short checks and U10/U14 evidence. The remaining hosted jobs run separately. No pull
 # request or merge-group code reaches this workflow: it runs on a main dispatch only.
+# The Mac jobs defined here log the free disk of the workspace volume at their start and end (#2540). It is information only
+# and cannot change a result. Jobs of the pinned trusted-mac.yml do not log it.
 #
 # One train at a time (concurrency main-train for main's protected ref only). Retain pending runs up to
 # GitHub's maximum queue size so a newer dispatch does not replace an earlier pending train (#2199).
@@ -141,6 +143,11 @@ jobs:
     env:
       MODELPLAN_PERF_OUT: ${{ github.workspace }}/.tmp/wp17-perf
     steps:
+      - name: Free disk at start
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { printf "Free disk at start: %.1f GiB of %.1f GiB\n", $4 / 1048576, $2 / 1048576 }' | tee -a "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -199,16 +206,25 @@ jobs:
           path: ${{ env.MODELPLAN_PERF_OUT }}
           if-no-files-found: warn
           retention-days: 14
+      - name: Free disk at end
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { printf "Free disk at end: %.1f GiB of %.1f GiB\n", $4 / 1048576, $2 / 1048576 }' | tee -a "$GITHUB_STEP_SUMMARY" || true
 
   # Separate hosted jobs and reusable workflows with Linux jobs the train still runs.
+  # ci.yml's merge-group calls (#2312) are skipped here, but GitHub checks the permissions of every nested call before a run
+  # starts: desktop.yml asks for the same checks and issues permissions below.
   hosted-ci:
     name: hosted-ci
     needs: plan
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
-      issues: read
+      issues: write
     uses: ./.github/workflows/ci.yml
 
   hosted-desktop:
@@ -279,6 +295,11 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 235
     steps:
+      - name: Free disk at start
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { printf "Free disk at start: %.1f GiB of %.1f GiB\n", $4 / 1048576, $2 / 1048576 }' | tee -a "$GITHUB_STEP_SUMMARY" || true
       - name: Check out train actions at this commit
         id: checkout
         uses: actions/checkout@v4
@@ -339,6 +360,12 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
         timeout-minutes: 10
         uses: ./.github/actions/train-mac/notices-macos
+      - name: Free disk at end
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { printf "Free disk at end: %.1f GiB of %.1f GiB\n", $4 / 1048576, $2 / 1048576 }' | tee -a "$GITHUB_STEP_SUMMARY" || true
 
   hosted-mac-evidence-v3:
     needs: [plan, hosted-u10-candidate]
@@ -349,6 +376,11 @@ jobs:
       contents: read
       actions: read
     steps:
+      - name: Free disk at start
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { printf "Free disk at start: %.1f GiB of %.1f GiB\n", $4 / 1048576, $2 / 1048576 }' | tee -a "$GITHUB_STEP_SUMMARY" || true
       - name: Check out train actions at this commit
         id: checkout
         uses: actions/checkout@v4
@@ -384,6 +416,12 @@ jobs:
           PYTHONDONTWRITEBYTECODE: '1'
           U14_CASE: coexistence
           U14_SCENARIOS: all
+      - name: Free disk at end
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { printf "Free disk at end: %.1f GiB of %.1f GiB\n", $4 / 1048576, $2 / 1048576 }' | tee -a "$GITHUB_STEP_SUMMARY" || true
 
   # The live runner list, read after a hosted miss: a fallback never queues on an owner pool that is not online (#2430).
   fallback-inventory:

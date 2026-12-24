@@ -123,10 +123,19 @@ test("nothing is dispatched before mac-compile succeeds at this head, for an und
 
 test("an undeclared ready native PR with a visual change gets the default scenario; a draft is never captured, declared or not", async () => {
   const body = "Visual-change: te-deck";
-  const w = world({ prs: [visual({ body }), visual({ number: 8, sha: B, body, draft: true }), visual({ number: 9, sha: C, draft: true })] });
+  const files = ["desktop/native/ModelPlanDock/Sources/View.swift"]; // no registered surface
+  const w = world({ prs: [visual({ body, files }), visual({ number: 8, sha: B, body, files, draft: true }), visual({ number: 9, sha: C, draft: true })] });
   await w.tick();
   await w.tick({ only: { pr: 9 } });
   assert.deepEqual(w.dispatched.map((d) => d.pr), ["7"]);
+});
+
+test("a ready PR that changes a captured surface without declaring scenarios is reported, not captured", async () => {
+  const w = world({ prs: [visual({ body: "Visual-change: te-deck" })] });
+  const lines = [];
+  await w.tick({ log: (l) => lines.push(l) });
+  assert.deepEqual(w.dispatched, []);
+  assert.match(lines.join("\n"), /::warning::#7: .*no Design-captures line.*settings-general/);
 });
 
 test("a Visual-change line that says none, in any spelling, asks for nothing", async () => {
@@ -235,15 +244,39 @@ test("a failed head read uses up the retry allowance; only a head that was read 
   }
 });
 
-test("the retry cap: a failing head is retried up to the cap and no further", async () => {
+test("the retry cap: a head whose runs fail outside the capture step is retried up to the cap and no further", async () => {
   const w = world({ prs: [visual()] });
   for (let i = 0; i < 5; i++) {
     await w.tick();
     const r = w.runs.at(-1);
-    if (r && r.status !== "completed") Object.assign(r, run({ id: r.id, pr: 7, sha: A, conclusion: "failure", ids: ["2487-te-deck"], failedAt: "capture" }));
+    if (r && r.status !== "completed") Object.assign(r, run({ id: r.id, pr: 7, sha: A, conclusion: "failure", ids: ["2487-te-deck"] }));
   }
   assert.equal(w.dispatched.length, MAX_ATTEMPTS);
   assert.equal(w.issues.length, 0, "one PR failing is not a shared fault");
+});
+
+test("a scenario that failed is not retried at that head; the next head and other sets are captured", async () => {
+  const failed = run({ id: 1, pr: 7, sha: A, conclusion: "failure", ids: ["2487-te-deck"], failedAt: "capture" });
+  const same = world({ prs: [visual()], runs: [failed] });
+  await same.tick();
+  assert.deepEqual(same.dispatched, []);
+  assert.equal(same.issues.length, 0, "one PR failing is not a shared fault");
+  for (const over of [{ sha: B }, { body: "Design-captures: 2487-te-usage" }]) {
+    const w = world({ prs: [visual(over)], runs: [failed] });
+    await w.tick();
+    assert.equal(w.dispatched.length, 1, JSON.stringify(over));
+  }
+});
+
+test("a scenario that failed before a shared harness fault was closed gets its retry", async () => {
+  const closed = { state: "closed", user: BOT, body: "<!-- design-capture-suspended -->", closed_at: new Date(NOW).toISOString() };
+  const failed = run({ id: 1, pr: 7, sha: A, conclusion: "failure", ids: ["2487-te-deck"], failedAt: "capture" });
+  const w = world({ prs: [visual()], runs: [failed], issues: [closed] });
+  await w.tick();
+  assert.equal(w.dispatched.length, 1);
+  Object.assign(w.runs.at(-1), { ...failed, id: w.runs.at(-1).id, created_at: new Date(NOW + 1000).toISOString() });
+  await w.tick();
+  assert.equal(w.dispatched.length, 1);
 });
 
 test("only trusted capture runs use up retries: a fork or another branch cannot exhaust a PR's allowance", async () => {
@@ -375,12 +408,14 @@ test("a head that moved, closed or became a draft while the PR was checked is no
   }
 });
 
-// The real client's POST against a gateway that fails after GitHub did, or did not, accept the dispatch.
+// The real client's POST against a gateway that fails after GitHub did, or did not, accept it. sent: the PR of each
+// dispatch, or the path of any other POST.
 function gatewayFailure(t, w, { accepted }) {
   const sent = [];
   t.mock.method(globalThis, "fetch", async (url, { body }) => {
-    sent.push(JSON.parse(body).inputs.pr);
-    if (accepted) await w.gh.post(new URL(url).pathname.replace(`/repos/${REPO}`, ""), JSON.parse(body));
+    const path = new URL(url).pathname.replace(`/repos/${REPO}`, "");
+    sent.push(JSON.parse(body).inputs?.pr ?? path);
+    if (accepted) await w.gh.post(path, JSON.parse(body));
     return new Response("bad gateway", { status: 502 });
   });
   const gh = { ...w.gh, post: client({ token: "t", repo: REPO }).post };
@@ -403,6 +438,19 @@ test("an uncertain dispatch with no run at its head stops the sweep: nothing els
   assert.deepEqual(gateway.sent, ["7"]);
   assert.deepEqual(result.dispatched, []);
   assert.equal(result.failed, 1);
+});
+
+test("a gateway failure on the suspension issue does not send it again, and at most one open issue results", async (t) => {
+  const failed = (id, pr, head) => run({ id, pr, sha: head, conclusion: "failure", ids: ["2487-te-deck"], failedAt: "capture" });
+  const w = world({ prs: [visual({ number: 9, sha: C })], runs: [failed(1, 7, A), failed(2, 8, B)] });
+  const gateway = gatewayFailure(t, w, { accepted: true });
+  await assert.rejects(gateway.tick(), /POST \/issues: HTTP 502/);
+  assert.deepEqual(gateway.sent, ["/issues"]);
+  // The next sweep finds the accepted issue and opens no other.
+  assert.equal((await gateway.tick()).suspended, true);
+  assert.deepEqual(gateway.sent, ["/issues"]);
+  assert.equal(w.issues.filter((i) => i.state === "open").length, 1);
+  assert.deepEqual(w.dispatched, []);
 });
 
 test("an event narrows the sweep to its PR or head, and a dry run writes nothing", async () => {
@@ -453,4 +501,31 @@ test("the workflows: hosted Linux readiness with main's code, and design-capture
   const done = steps.findIndex((s) => s.name === "Record the captured set");
   assert.ok(done > names.indexOf("Capture the declared scenarios"), "the proof is stored only after the capture");
   assert.match(steps[done].with.name, /^design-capture-done-.*\.set \}\}-attempt-\$\{\{ github\.run_attempt \}\}$/);
+});
+
+test("a rerun uploads its pictures and marker, and readiness reads both as that attempt's", async (t) => {
+  const parsed = parseWorkflowYaml(fs.readFileSync(new URL(`../../${WORKFLOW}`, import.meta.url), "utf8"));
+  if (parsed.unavailable) return t.skip("no YAML parser");
+  const uploads = parsed.doc.jobs["design-captures"].steps
+    .filter((s) => s.uses?.startsWith("actions/upload-artifact@") && s.if !== "failure()");
+  const stored = new Map();
+  for (const attempt of [1, 2]) {
+    const values = {
+      "steps.head.outputs.pr": "7", "steps.head.outputs.sha": A, "steps.dedupe.outputs.set": "2487-te-deck",
+      "github.run_attempt": String(attempt),
+    };
+    for (const step of uploads) {
+      const name = step.with.name.replace(/\$\{\{ *(.*?) *\}\}/g, (_, key) => values[key] ?? assert.fail(`unknown expression ${key}`));
+      // upload-artifact@v4 refuses a name the run already holds unless it may overwrite it.
+      assert.ok(!stored.has(name) || String(step.with.overwrite) === "true", `attempt ${attempt} cannot upload ${name} again`);
+      stored.set(name, { name, size_in_bytes: 100, expired: false, attempt });
+    }
+    const rerun = run({ id: 1, pr: 7, sha: A, ids: ["2487-te-deck"] });
+    rerun.run_attempt = attempt;
+    rerun.artifacts = [...stored.values()];
+    const w = world({ prs: [visual()], runs: [rerun] });
+    assert.equal(await dedupe({ gh: w.gh, repo: REPO, pr: 7, sha: A, ids: ["2487-te-deck"], runId: 99 }), true,
+      `attempt ${attempt} is read as captured`);
+    assert.equal(stored.get(`design-captures-pr-7-${A}`)?.attempt, attempt, "the pictures are this attempt's");
+  }
 });

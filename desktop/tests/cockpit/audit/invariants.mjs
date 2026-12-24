@@ -98,7 +98,6 @@ export function snapshot() {
     cards: shown('[data-role=glance-row-open]', screen).map(el => ({
       member: el.dataset.member,
       quota: readings('[data-role=quota-value]', el).length,
-      usage: shown('[data-role=glance-usage] b', el).some(amount => Number(amount.textContent) > 0),
     })),
   };
   out.providerNames = [
@@ -124,7 +123,7 @@ export const INVARIANTS = [
   ['consent-no-leak', 'no data of an unconsented subscription on any page'],
   ['consent-no-usable-span', 'an unconsented subscription never gets a usable span, forecast or recovery'],
   ['unreadable-no-usable-span', 'a failed read never yields a usable span'],
-  ['unreadable-no-forecast', 'a failed read never yields a forecast, recovery, peak or notice'],
+  ['unreadable-no-forecast', 'a failed read never yields a forecast, recovery, peak or notice; only the retained band of a last value keeps its reset and announced marks'],
   ['unknown-reset-no-recovery', 'an unknown reset never draws a recovery'],
   ['api-no-reset', 'a pay-as-you-go key has no reset to draw'],
   ['no-subscription-no-data', 'with no subscription nothing shows a reading, model or usage'],
@@ -144,6 +143,9 @@ export const INVARIANTS = [
 
 const USABLE = ['te-tape-available', 'te-tape-metered', 'te-tape-forecast'];
 const RECOVERY = ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-gap', 'te-tape-peak', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed', ...USABLE];
+// #2837: what a failed lane may keep beside the grey band of its last value. Without that band these are violations too.
+// #2926: published peak hours do not come from the failed read, so their hatching stays on that band.
+const RETAINED_MARKS = ['te-tape-retained-reset', 'te-tape-peak', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed'];
 const has = (classes, wanted) => classes.filter(c => wanted.includes(c));
 
 /**
@@ -160,7 +162,8 @@ export function judge(s, ctx) {
     if (who.consent.includes(name)) for (const c of has(lane.classes, RECOVERY)) add('consent-no-usable-span', name + ' draws ' + c);
     if (who.failed.includes(name)) {
       for (const c of has(lane.classes, USABLE)) add('unreadable-no-usable-span', name + ' draws ' + c);
-      for (const c of has(lane.classes, RECOVERY.filter(x => !USABLE.includes(x)))) add('unreadable-no-forecast', name + ' draws ' + c);
+      const kept = lane.classes.includes('te-tape-retained') ? RETAINED_MARKS : [];
+      for (const c of has(lane.classes, RECOVERY.filter(x => !USABLE.includes(x) && !kept.includes(x)))) add('unreadable-no-forecast', name + ' draws ' + c);
     }
     if (who.unknownReset.includes(name)) for (const c of has(lane.classes, ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-available', 'te-tape-forecast'])) add('unknown-reset-no-recovery', name + ' draws ' + c);
     if (who.api.includes(name)) for (const c of has(lane.classes, ['te-tape-reset', 'te-tape-retained-reset'])) add('api-no-reset', name + ' draws ' + c);
@@ -251,14 +254,17 @@ export function providerWithData(data, provider, range) {
   const attribution = history?.usage?.[windowKey[range]]?.bindings;
   const unbound = attribution?.filter(b => b.source === provider.source && b.subscriptionRef === null).reduce((sum, b) => sum + b.tokens.total, 0);
   const attributed = attribution?.filter(b => b.source === provider.source && b.subscriptionRef === ref).reduce((sum, b) => sum + b.tokens.total, 0);
-  return { ref, unbound, explicitBinding: !!attribution, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
+  // The engine's own zero for this account, with nothing of the source left unlinked in the range.
+  const reported = history?.subscriptions?.find(sub => sub.subscriptionRef === ref)?.usage?.[windowKey[range]];
+  const measuredZero = reported?.state === 'measured' && reported.tokens === 0 && !unbound;
+  return { ref, unbound, measuredZero, explicitBinding: !!attribution, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
     scopedOnly: !!account?.windows.length && account.windows.every(window => !!window.modelScope),
     wallet: account?.kind === 'api' && account.credits?.balance,
     usage: attributed ?? usage, bound: sessions.some(session => session.source === provider.source && session.subscriptionRef === ref && session.tokens.total > 0) };
 }
 
 function checkProvider(facts, { expect: { provider, variant, readerModel }, view, who: { withData } }, add) {
-  const { ref, quota, usage, bound, unbound, explicitBinding, wallet, scopedOnly } = withData;
+  const { ref, quota, usage, bound, unbound, measuredZero, explicitBinding, wallet, scopedOnly } = withData;
   const missing = surface => add('provider-data-visible', surface + ': ' + provider.name + ' has no matching rendered data');
   if (variant === 'local-counts') {
     const { kind, page, range, scope } = view;
@@ -270,7 +276,6 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       if (historyOnly) return;
       const card = facts.cards.find(card => card.member === ref);
       if (!card || (!scopedOnly && !card.quota)) missing('Widget card');
-      if (!card?.usage) regression('Local-count Glance usage');
       return;
     }
     if (page === 0 && !historyOnly && (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
@@ -297,7 +302,12 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       return;
     }
     if (range !== '30d') {
-      if (page === 1 && facts.usage.length) missing('Usage outside historic range');
+      if (page === 1) {
+        // #2512 CKP-04: a measured zero is a reading. It is the only one allowed here, the account's own in All, and it must be there.
+        const zero = measuredZero && scope === 'all' ? 'usage:' + range + ':' + ref : null;
+        if (facts.usage.some(([id, tokens]) => id !== zero || tokens !== 0)) missing('Usage outside historic range');
+        if (zero && !facts.usage.some(([id]) => id === zero)) missing('Usage measured zero outside historic range');
+      }
       if (page === 2 && facts.sessions.length) missing('Destination outside historic range');
       if (page === 3 && (facts.chart.length || facts.keys.length)) missing('Models outside historic range');
       return;
@@ -325,9 +335,11 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       if (!facts.usage.some(([id, tokens]) => id === key && tokens === 9300)) regression('Historic Usage model and tokens');
     }
     if (page === 2) {
-      if (variant === 'older-session' && !facts.sessions.includes(ref)) regression('Historic Destination session');
-      if (variant === 'imported' && facts.sessions.includes(ref)) missing('Destination privacy (imported history attributed to account)');
-      if (variant === 'imported' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
+      // Neither history belongs to the account: an import has no session identity, and Antigravity's binding policy is none (#2112).
+      const imported = variant === 'imported';
+      if (facts.sessions.includes(ref)) missing('Destination privacy (' + (imported ? 'imported' : 'older-session') + ' history attributed to account)');
+      // Where lists only real session records, so an older session owes no notice there (#2151).
+      if (imported && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
     }
     if (page === 3) {
       if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Historic Models chart');
@@ -346,7 +358,6 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
   if (kind === 'glance') {
     const card = facts.cards.find(card => card.member === ref);
     if (!card || (!wallet && !scopedOnly && !card.quota)) missing('Widget card');
-    else if (usage && !card.usage) missing('Widget card usage');
     return;
   }
   if (page === 0 && (wallet ? scope === 'all' && !facts.wallet.some(text => text.includes(String(wallet))) : (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':')))) missing('Quota');

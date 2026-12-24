@@ -13,17 +13,23 @@ import AppKit
     private let help = NSTextField(wrappingLabelWithString: "")
     private let result = NSTextField(wrappingLabelWithString: "")
     private let otherKey = NSTextField(wrappingLabelWithString: "")
+    /// P2-54: a key found in the Keychain without a record, or one that only the signed app reads.
+    private let keychain = NSTextField(wrappingLabelWithString: "")
+    /// #2986: the provider refused the saved key; Replace and Remove are the steps.
+    private let refused = NSTextField(wrappingLabelWithString: "")
+    private var useFound: ConnectionButton!
     private var test: ConnectionButton!
     private var save: ConnectionButton!
     private var remove: ConnectionButton!
     /// GLM only: opens the region's official console, where a key is created (owner 11-22).
     private var getKey: ConnectionButton?
-    var buttons: [ConnectionButton] { [test, save, remove] }
+    var buttons: [ConnectionButton] { [test, save, useFound, remove] }
     /// Called when whether a key is saved changes (after load, save or remove), so the host row can say so.
     var onPresenceChange: (() -> Void)?
-    private var lastPresent = false
+    private var lastHasKey = false
 
-    /// Inline in a tool row: the heading names the action ("Add a key"), not the provider the row already names.
+    /// Inline in a tool row: the heading names the action ("Add a key") or says that a key is saved, not the
+    /// provider the row already names.
     private let inline: Bool
 
     init(entry: ReaderKeyEntry, language: SettingsLanguage, inline: Bool = false) {
@@ -42,6 +48,10 @@ import AppKit
         help.font = .systemFont(ofSize: 11); help.textColor = .secondaryLabelColor
         result.font = .systemFont(ofSize: 12); result.setAccessibilityIdentifier(id + ".result")
         otherKey.font = .systemFont(ofSize: 12); otherKey.textColor = .secondaryLabelColor; otherKey.setAccessibilityIdentifier(id + ".otherkey")
+        keychain.font = .systemFont(ofSize: 12); keychain.textColor = .secondaryLabelColor; keychain.setAccessibilityIdentifier(id + ".keychain")
+        useFound = ConnectionButton(title: "", identifier: id + ".usefound") { [weak self] in
+            guard let entry = self?.entry else { return }; Task { @MainActor in await entry.useFound() }
+        }
         test = ConnectionButton(title: "", identifier: id + ".test") { [weak self] in
             guard let entry = self?.entry else { return }; Task { @MainActor in await entry.test() }
         }
@@ -51,8 +61,11 @@ import AppKit
         remove = ConnectionButton(title: "", identifier: id + ".remove") { [weak self] in
             guard let entry = self?.entry else { return }; Task { @MainActor in await entry.remove() }
         }
+        refused.font = .systemFont(ofSize: 12); refused.setAccessibilityIdentifier(id + ".refused")
         addArrangedSubview(title)
+        addArrangedSubview(refused)
         addArrangedSubview(otherKey)
+        addArrangedSubview(keychain)
         if entry.provider.hasRegion { addArrangedSubview(picker) }
         addArrangedSubview(field)
         if entry.provider.hasRegion {
@@ -60,13 +73,13 @@ import AppKit
                 guard let region = self?.entry.region else { return }; NSWorkspace.shared.open(region.keyConsoleURL)
             }
         }
-        addArrangedSubview(NSStackView(views: [test, save, remove] + (getKey.map { [$0] } ?? [])))
+        addArrangedSubview(NSStackView(views: [test, save, useFound, remove] + (getKey.map { [$0] } ?? [])))
         addArrangedSubview(help)
         addArrangedSubview(result)
         entry.onChange = { [weak self] in
             guard let self else { return }
             self.refresh()
-            if self.entry.status.present != self.lastPresent { self.lastPresent = self.entry.status.present; self.onPresenceChange?() }
+            if self.entry.status.hasKey != self.lastHasKey { self.lastHasKey = self.entry.status.hasKey; self.onPresenceChange?() }
         }
         refresh()
     }
@@ -85,23 +98,35 @@ import AppKit
     }
 
     private func refresh() {
-        title.stringValue = inline ? (language == .english ? "Add a key (optional)" : "添加密钥（可选）") : entry.provider.title.value(language)
-        field.placeholderString = language == .english ? "Paste your API key" : "粘贴你的密钥"
+        // #2986: the field stays empty once a key is saved, so the heading and the placeholder say there is one.
+        let saved = entry.status.present
+        title.stringValue = !inline ? entry.provider.title.value(language)
+            : saved ? SettingsWords.text("A key is saved", "已保存密钥", language)
+            : SettingsWords.text("Add a key (optional)", "添加密钥（可选）", language)
+        field.placeholderString = saved ? SettingsWords.text("Paste a new key to replace it", "粘贴新密钥可替换", language)
+            : SettingsWords.text("Paste your API key", "粘贴你的密钥", language)
         if field.stringValue != entry.typed { field.stringValue = entry.typed }
         for (index, region) in ReaderKeyRegion.allCases.enumerated() {
             picker.item(at: index)?.title = region.title.value(language)
             if region == entry.region { picker.selectItem(at: index) }
         }
         test.title = language == .english ? "Test" : "测试"
-        save.title = language == .english ? "Save" : "保存"
+        let isRefused = entry.status.present && entry.status.refused
+        refused.stringValue = isRefused ? ReaderCauseTable.savedKeyRefused.value(language) : ""
+        refused.isHidden = !isRefused
+        save.title = isRefused ? SettingsWords.text("Replace", "更换", language) : language == .english ? "Save" : "保存"
+        useFound.title = language == .english ? "Use this key" : "使用这个密钥"
         remove.title = language == .english ? "Remove" : "移除"
         getKey?.title = language == .english ? "Get a key" : "获取 key"
         test.isEnabled = entry.canTest; save.isEnabled = entry.canSave; remove.isEnabled = entry.canRemove
+        useFound.isEnabled = entry.canUseFound; useFound.isHidden = !entry.status.foundInKeychain
+        keychain.stringValue = entry.status.keychainLine?.value(language) ?? ""
+        keychain.isHidden = keychain.stringValue.isEmpty
         field.isEnabled = !entry.isBusy; picker.isEnabled = !entry.isBusy
         help.stringValue = entry.provider.help.value(language)
         result.stringValue = entry.isBusy ? (language == .english ? "Checking…" : "检查中…") : (entry.message?.value(language) ?? "")
         result.isHidden = result.stringValue.isEmpty
-        otherKey.stringValue = entry.status.present && entry.status.otherKeyFound ? ReaderKeyStatus.otherKeyLine.value(language) : ""
+        otherKey.stringValue = entry.status.present && entry.status.otherKeyFound && !isRefused ? ReaderKeyStatus.otherKeyLine.value(language) : ""
         otherKey.isHidden = otherKey.stringValue.isEmpty
     }
 }

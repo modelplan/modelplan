@@ -56,6 +56,10 @@ func TestRejectInvalidProviderCatalogue(t *testing.T) {
 			providers[0].ZH = ""
 			return providers
 		}},
+		{"missing logo", "missing logo", func(providers []providerdesc.ProviderDescriptor) []providerdesc.ProviderDescriptor {
+			providers[0].LogoKey = ""
+			return providers
+		}},
 		{"unknown logo", "unknown logo", func(providers []providerdesc.ProviderDescriptor) []providerdesc.ProviderDescriptor {
 			providers[0].LogoKey = "synthetic-missing"
 			return providers

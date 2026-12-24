@@ -758,10 +758,10 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 				w.UsedPercent = &used
 			}
 			if kind == "five_hour" {
-				// Reference: Token Monitor@9a9ac76a renderer/providers/antigravity/windows.js. A disabled five-hour bucket
-				// with no reset of its own whose note is the service's weekly-cap reason is blocked, not unknown.
-				if bk.Disabled && antigravityNoReset(bk.Reset) &&
-					strings.HasPrefix(bk.Description, antigravityWeeklyBlockPrefix) {
+				// Reference: Token Monitor@55ea864e renderer/providers/antigravity/presentation.js:antigravityWeeklyBlockedWindow.
+				// A disabled five-hour bucket whose note is the service's weekly-cap reason is blocked, not unknown. The
+				// service also sends a reset time on such a bucket; that time stays on the row.
+				if bk.Disabled && strings.HasPrefix(bk.Description, antigravityWeeklyBlockPrefix) {
 					blocked = len(session)
 				}
 				w.WindowMinutes = 300
@@ -818,19 +818,6 @@ func antigravityReset(raw json.RawMessage) *time.Time {
 // antigravityUnscheduled: agy sends the Unix epoch (or the zero time) for an untouched quota with no reset scheduled.
 // Reference: CodexBar@39dbfc2b5 AntigravityStatusProbe.swift:knownReset; Token Monitor cliQuota.js:parseCliUsage.
 func antigravityUnscheduled(at time.Time) bool { return !at.After(time.Unix(0, 0)) }
-
-// antigravityNoReset: the bucket reports no reset of its own (none, null or the unscheduled time).
-func antigravityNoReset(raw json.RawMessage) bool {
-	if len(raw) == 0 || string(raw) == "null" {
-		return true
-	}
-	var text string
-	if json.Unmarshal(raw, &text) != nil {
-		return false
-	}
-	at := stamp(text)
-	return at != nil && antigravityUnscheduled(*at)
-}
 
 // antigravityThirdParty names the model families of a third-party group: Claude, GPT, Claude/GPT, or "" when
 // the report does not say. agy can keep an older group name, so only an explicit model list overrides the name,

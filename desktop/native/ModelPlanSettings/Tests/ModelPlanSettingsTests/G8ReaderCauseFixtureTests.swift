@@ -43,7 +43,7 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
             XCTAssertEqual(card.reason, text(c.settings.reason), c.name)
             XCTAssertEqual(card.action, text(c.card.action), c.name)
             XCTAssertEqual(card.target.rawValue, c.card.target, c.name)
-            let row = try XCTUnwrap(ReaderCauseTable.rowEntry(code: c.rowCode, tool: c.tool, toolName: c.toolName), c.name)
+            let row = try XCTUnwrap(ReaderCauseTable.rowEntry(code: c.rowCode, tool: c.tool, toolName: c.toolName, keyEntryAvailable: c.settings.target == "addKey"), c.name)
             XCTAssertEqual(row.reason, text(c.settings.reason), c.name)
             XCTAssertEqual(row.action, text(c.settings.action), c.name)
             XCTAssertEqual(row.target.rawValue, c.settings.target, c.name)
@@ -65,6 +65,13 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
                 // The ruling: the Antigravity action quits and reopens the app that then reads (testRestartAction...).
                 XCTAssertNotNil(SubscriptionFixLauncher.appName(for: c.tool), c.name)
                 XCTAssertEqual(c.tool, c.recovery.tool, c.name)
+            case .addKey:
+                // #2986: the button opens the tool's own key field, which offers Replace and Remove (ReaderKeyTests).
+                XCTAssertNotNil(ReaderKeyProvider(rawValue: c.tool), c.name)
+                XCTAssertEqual(c.tool, c.recovery.tool, c.name)
+                let ladder = try XCTUnwrap(ReadingLadder.entry(code: c.rowCode, tool: c.tool, toolName: c.toolName), c.name)
+                XCTAssertEqual(ladder.title, SettingsText("No reading · \(c.settings.reason.en)", "读不到 · \(c.settings.reason.zh)"), c.name)
+                XCTAssertEqual(ladder.action, text(c.settings.action), c.name)
             case .explain, .installTool, .installNode:
                 let url = try XCTUnwrap(SubscriptionFixLauncher.url(for: row.target, tool: c.tool), c.name)
                 if c.reason == f.signInReason { XCTAssertNotEqual(url, SettingsAbout.consentHelpURL, c.name) }

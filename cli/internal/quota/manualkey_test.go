@@ -205,7 +205,7 @@ func TestManualKeyOutcomes(t *testing.T) {
 	if got := TestManualKey(context.Background(), nil, "zai", "bad key", "global", time.Now()); got != ManualKeyNotAccepted {
 		t.Fatalf("malformed = %s", got)
 	}
-	if got := TestStoredManualKey(context.Background(), nil, t.TempDir(), "zai", time.Now()); got != ManualKeyNoKey {
+	if got := TestStoredManualKey(context.Background(), nil, t.TempDir(), "zai", time.Now(), nil); got != ManualKeyNoKey {
 		t.Fatalf("no stored key = %s", got)
 	}
 }
@@ -363,7 +363,7 @@ func TestOtherKeyFoundFollowsTheSavedKey(t *testing.T) {
 func TestZaiLapsedPlanAndRefusedKeyDifferInTheReport(t *testing.T) {
 	for _, c := range []struct{ body, reason string }{
 		{`{"code":500,"success":false,"msg":"当前用户不存在coding plan"}`, "no_plan"},
-		{`{"code":1000,"success":false}`, "http_401"},
+		{`{"code":1000,"success":false}`, "saved_key_refused"}, // #2986: the entered key itself
 	} {
 		isolateHome(t)
 		ks := &keyServer{body: c.body}

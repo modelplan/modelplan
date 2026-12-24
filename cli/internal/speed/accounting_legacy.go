@@ -11,7 +11,9 @@ import (
 // Timing usage from before the response accounting (legacy usage) stays only while no accounted
 // response repeats it. The timing ledger keeps no response identity. What it does keep is a session's
 // first and last minute, its sums per day and model and the exact end of its newest request of each
-// model. A copied response keeps its original time, so those say which accounted responses are copies.
+// model. A copied response keeps its original time, so a log that holds that newest request, or that
+// holds responses its own copy-skipping reader did not time, says which accounted responses are copies.
+// A shared start minute and counts that fit say nothing: independent sessions have both.
 
 // endedIn: for each log, the sessions of other logs whose newest request it holds, at the same instant
 // and under the same model. Such a log carries that session's history.
@@ -104,9 +106,6 @@ func (v PerfView) unreadDays() map[int][]SessionDay {
 						c.until = r.At.Add(1)
 					}
 				}
-			case timed && own.Equal(s.FirstAt):
-				// The timing reader no longer knew the older session's requests and counted the copies
-				// as the fork's own, from the same first turn on.
 			case skipsCopies[source]:
 				// Its reader skips requests another transcript counted: what precedes the log's own first turn
 				// is a copy, or a turn that never finished, which nothing stored tells from one.
@@ -212,6 +211,28 @@ func holdsKinds(a, b TokenKinds) bool {
 		}
 	}
 	return true
+}
+
+// accountedSources: the sources with accounted responses.
+func (v PerfView) accountedSources() map[string]bool {
+	sources := map[string]bool{}
+	for _, r := range v.Ledger.UsageRows {
+		sources[r.Source] = true
+	}
+	return sources
+}
+
+// withoutReadImports is the view whose imported rows are the ones the history totals count, for a
+// view that reads the rows without accounted().
+func (v PerfView) withoutReadImports() PerfView {
+	sources := v.accountedSources()
+	if len(sources) == 0 {
+		return v
+	}
+	rows := slices.Clone(v.Ledger.Rows)
+	v.dropReadImports(rows, sources)
+	v.Ledger.Rows = rows
+	return v
 }
 
 // dropReadImports takes out of the imported rows what accounting read again. An import that read usage

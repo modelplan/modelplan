@@ -127,6 +127,9 @@ public enum ReaderCauseTable {
                          action: .init(name.map { "Open \($0) and sign in again" } ?? "Open the tool and sign in again", name.map { "打开 \($0) 并重新登录" } ?? "打开工具并重新登录"), target: .guidance)
         case "unknown_store_format":
             return zcodeUnreadable
+        case "keychain_not_found" where rowIsKeyProvider(tool):
+            return .init(reason: .init("Keychain access needed", "需要允许读取钥匙串"),
+                         action: .init("Paste the key again in Settings", "在设置中重新粘贴密钥"), target: .openSettings)
         case "keychain_unset", "keychain_unavailable", "keychain_not_found":
             return .init(reason: .init("Keychain access needed", "需要允许读取钥匙串"),
                          action: .init("Allow Keychain reading in Settings", "在设置允许读取钥匙串"), target: .openSettings)
@@ -140,6 +143,9 @@ public enum ReaderCauseTable {
             }
             return .init(reason: .init("A key is needed", "需要配置密钥"),
                          action: .init("Open Settings", "在设置查看"), target: .openSettings)
+        case "saved_key_refused":
+            // #2986: the engine names the key the user saved in Settings, so no other credential is blamed.
+            return .init(reason: savedKeyRefused, action: .init("Replace or remove the key in Settings", "在设置中更换或移除密钥"), target: .openSettings)
         case "region_refused":
             return .init(reason: .init("This address is a third-party relay, so its quota can't be read", "这个地址是第三方转发服务，查不到额度"),
                          action: .init("Use the official address to read its quota", "改用官方地址才能读取额度"), target: .guidance)
@@ -198,6 +204,9 @@ public enum ReaderCauseTable {
     /// Chinese names the account kinds in Chinese, LBL-2.2-07).
     public static let geminiRetired = SettingsText("Google ended Gemini CLI for personal, AI Pro and Ultra accounts",
                                                    "谷歌已停止个人账户和个人付费订阅使用 Gemini CLI")
+
+    /// #2986: the provider refused the key saved in Settings; one sentence for the card, the row and the key field.
+    public static let savedKeyRefused = SettingsText("The saved key no longer works", "保存的密钥已失效")
 
     /// Owner bad case 2026-11-28: the Codex CLI that ran could not decode the plan's usage, and no newer one is installed.
     public static let codexOutdated = ReaderCauseEntry(

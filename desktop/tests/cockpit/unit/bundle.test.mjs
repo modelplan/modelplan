@@ -39,7 +39,7 @@ test('both editions have reproducible bounded manifests; community excludes rese
       // b7-owner-11i: the flipbook moves the strip layer (::before) with translate and runs while the page is visible, not only while it is the key window.
       const flipBefore='\nhtml:not([data-reduce-motion="true"]) #cockpit[data-visible="true"][data-shell="open"][data-thrust="full"] .ck-base .bz-flame::before{animation:cockpit-flame-flip var(--fp,.44s) steps(1,end) var(--fo,0s) infinite!important}';
       if(name==='cockpit.css'){assert.equal(css.split(cursor).length-1,1,'one scoped running-cursor animation');assert.equal(css.split(flicker).length-1,1,'one gated porthole flicker');assert.equal(css.split(breathe).length-1,1,'one gated working-light breathing');assert.equal(css.split(burn).length-1,1,'one gated landing-burn flutter');}
-      const teBreathe='@media (prefers-reduced-motion:no-preference) {\n  .te-deck[data-active=true][data-reduce-motion=false] :is(.te-sub[data-running=true][aria-pressed=false] .te-running-lamp, .te-glance-run-dot) {\n    animation:te-breathe var(--te-lamp-breath-time) cubic-bezier(.45,0,.55,1) infinite;\n  }\n}';
+      const teBreathe='@media (prefers-reduced-motion:no-preference) {\n  .te-deck[data-active=true][data-reduce-motion=false]:not([data-steady-lamp=true]) :is(.te-sub[data-running=true][aria-pressed=false] .te-running-lamp, .te-glance-run-dot) {\n    animation:te-breathe var(--te-lamp-breath-time) cubic-bezier(.45,0,.55,1) infinite;\n  }\n}';
       if(name==='cockpit.css'){
         assert.equal(css.split(teBreathe).length-1,edition==='official'?1:0,'only active TE Deck working lamps and Glance activity dots breathe');
         if(edition==='official')assert.match(css,/--te-lamp-breath-time:\s*4s\s*;/,'the working lamp keeps the signed 4s period');
@@ -92,7 +92,7 @@ test('both editions have reproducible bounded manifests; community excludes rese
     assert.equal(provenance.fixtureAudit.copied,false);
     for(const name of Object.keys(manifest.files)){
       assert.doesNotMatch(name,/workbench-data|three[.]/i);
-      const brands=['openai-white','claude-rounded','claude','cursor','copilot','opencode','zai-white','zhipu','x-white','qwen','alibaba','deepseek','kimi-white','minimax','gemini','xiaomi'].map(mark=>`assets/brands/${mark}.svg`);
+      const brands=['openai-white','claude-rounded','claude','cursor','copilot','opencode','zai-white','zhipu','x-white','qwen','alibaba','deepseek','kimi-white','minimax','gemini','xiaomi','grok','kiro','amp'].map(mark=>`assets/brands/${mark}.svg`);
       if(name.endsWith('.svg'))assert.ok(edition==='official'&&['assets/te/deck-silver.svg','assets/te/deck-black.svg','assets/te/logo/ring-silver-ink-24.svg','assets/te/logo/ring-silver-ink-32.svg','assets/te/logo/ring-black-ink-24.svg','assets/te/logo/ring-black-ink-32.svg','assets/detach.svg','assets/put-back.svg','assets/hull/cap-slab.svg','assets/hull/grey/cap-slab.svg','assets/logo.svg',...brands].includes(name),`unapproved SVG: ${name}`);
       // Published U12 PNGs may join the verified pack; no runtime scene code but the component's script and its stylesheet.
       // D644: the live porthole's baked fleet geometry is data (official edition only), not scene code.

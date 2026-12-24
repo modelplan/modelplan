@@ -42,9 +42,15 @@ func TestMeasuredAgainstStarAndPublished(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	b.Reset()
-	Style{T: EN}.Measured(&b, nil, d, true)
-	if !strings.Contains(b.String(), "Nothing measured yet") {
-		t.Error(b.String())
+	// An empty list may be withheld data, so the text must not claim that nothing was measured.
+	for _, x := range []struct {
+		text      Text
+		want, not string
+	}{{EN, "No measurements to show", "yet"}, {ZH, "没有可显示的实测", "还没有"}} {
+		b.Reset()
+		Style{T: x.text}.Measured(&b, nil, d, true)
+		if !strings.Contains(b.String(), x.want) || strings.Contains(b.String(), x.not) {
+			t.Error(b.String())
+		}
 	}
 }

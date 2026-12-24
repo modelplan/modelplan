@@ -15,13 +15,13 @@ type measuredText struct {
 }
 
 var measuredZH = measuredText{
-	Title: "你的实测（只在这台电脑上，近 28 天；只读时间戳和 token 数）", None: "还没有实测：Claude Code 状态栏或插件钩子运行时、Codex 插件钩子运行时才会记。",
+	Title: "你的实测（只在这台电脑上，近 28 天；只读时间戳和 token 数）", None: "没有可显示的实测。允许读取时，Claude Code 状态栏或插件钩子、Codex 插件钩子运行时会记录。",
 	Turn: "每轮 %s", Tokens: "%s token", Rate: "输出 %s tok/s", TTFT: "首字 %s", Turns: "%d 轮", Few: "样本不足（%d 轮，%d 次请求）",
 	Default: "默认档", Published: "（公布 %s）", PublishedAbout: "（公布约 %s）", PublishedUpTo: "（公布最多 %s）", Sec: "秒", Min: "分",
 }
 
 var measuredEN = measuredText{
-	Title: "Measured here (this machine only, last 28 days; timestamps and token counts only)", None: "Nothing measured yet: the Claude Code status line or plugin hooks, and the Codex plugin hook, measure as they run.",
+	Title: "Measured here (this machine only, last 28 days; timestamps and token counts only)", None: "No measurements to show. While reading is allowed, the Claude Code status line or plugin hooks, and the Codex plugin hook, measure as they run.",
 	Turn: "turn %s", Tokens: "%s tokens", Rate: "%s tok/s out", TTFT: "first token %s", Turns: "%d turns", Few: "too few samples (%d turns, %d requests)",
 	Default: "default", Published: " (published %s)", PublishedAbout: " (published about %s)", PublishedUpTo: " (published up to %s)", Sec: "s", Min: "m",
 }

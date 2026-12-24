@@ -18,6 +18,7 @@ private actor RestartingEngine: EngineClient {
     private var sessions = 0
     private var publishesAtStart = true
     private(set) var starts = 0
+    private(set) var surfaceQueries = 0
     init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
 
     /// The child dies: the client clears under the floor it still holds, then waits to restart.
@@ -60,6 +61,15 @@ private actor RestartingEngine: EngineClient {
         await store.consume(.clearPrivateViews(.init(revision: UInt64(sessions * 2 + 2), reason: .stopped,
             previous: retiring, nextFloor: nil)))
         await store.consume(.connection(.stopped(.requested)))
+    }
+    func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
+        guard let value = current else { throw EngineClientError.notReady }
+        surfaceQueries += 1
+        let id = WireRequestID.string("restart-surfaces-\(surfaceQueries)")
+        let page = try TEEngineSurfacesTests.page("session \(sessions)", nextChangeAt: nil)
+        await store.consume(.response(requestID: id, .surfaces(.init(envelope: try .init(sessionId: value.sessionID,
+            storeEpoch: value.floor.storeEpoch, consentGeneration: value.floor.generation, data: page), delivery: value))))
+        return .init(requestID: id)
     }
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("restart-rows")) }
     func consent(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
@@ -194,6 +204,26 @@ private actor RestartingEngine: EngineClient {
         try await r.engine.publish()
         try await until("the woken session is shown") { !app.lifecyclePaused }
         XCTAssertEqual(members(app), ["aaaaaaaaaaaaaaaa"], "the revoked account never returns")
+    }
+
+    /// #2969: the app's own sleep and wake reach the Glance and widget rows. Before, only the resume call existed.
+    func testSleepAndWakeReachTheSurfaceRows() async throws {
+        let r = try await start(try twoAccounts()), feed = r.app.composition.teSurfaces
+        func title() -> String { feed.display.surfaces.glance.title.en }
+        try await Task.sleep(for: .milliseconds(50))
+        var asked = await r.engine.surfaceQueries
+        XCTAssertEqual(asked, 0, "no face is mounted, so the app asks nothing")
+        feed.setGlance(on: CGRect(x: 0, y: 0, width: 1440, height: 875))
+        try await until("the first session answers") { title() == "session 1" }
+
+        r.workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+        // In the same turn, before the engine stops: only the suspension can have dropped them.
+        XCTAssertNotEqual(title(), "session 1", "sleep drops the rows at once")
+        asked = await r.engine.surfaceQueries
+        XCTAssertEqual(asked, 1)
+
+        r.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        try await until("the woken session answers") { title() == "session 2" }
     }
 
     /// #2777: fails before, the held widget kept the ended number until the drag ended.

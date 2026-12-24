@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import Foundation
 import ModelPlanSettings
 import ModelPlanDock
 import ModelPlanCockpitWeb
@@ -64,7 +65,9 @@ enum EngineRowsText {
         case .month: name = SettingsText("Monthly", "每月")
         case .other: name = SettingsText(label, label)
         }
-        let english = name.english + " quota used up", chinese = name.chinese + "额度已用完"
+        // #2988: a name that already says 额 ("其他额度", "其他额度 2") takes no second one.
+        let saysQuota = name.chinese.range(of: "额度?( [0-9]+)?$", options: .regularExpression) != nil
+        let english = name.english + " quota used up", chinese = name.chinese + (saysQuota ? "已用完" : "额度已用完")
         guard let minutes = resetMinutes, minutes >= 0 else { return SettingsText(english, chinese) }
         let days = minutes / 1440, hours = (minutes % 1440) / 60, rest = minutes % 60
         let en: String, zh: String
@@ -79,6 +82,18 @@ enum EngineRowsText {
         "Readings unavailable. Check the reading service connection in Settings.",
         "读数不可用，请在设置中检查读取服务连接。")
     static let waitingForFresh = SettingsText("Waiting for current readings. Refresh to retry.", "等待读数更新，可刷新重试。")
+    /// #2587: a widget the lifecycle holds states why, in its menu and on the empty ring's card.
+    static func suspended(_ reason: AppLifecycleState.Reason) -> SettingsText {
+        switch reason {
+        case .preparing, .engineStarting: return .init("Starting the reading service", "正在启动读取服务")
+        case .awaitingRows: return .init("Waiting for current readings", "等待读数更新")
+        case .awaitingConsent: return .init("Checking reading permissions", "正在确认读取权限")
+        case .engineUnavailable: return .init("Reading service unavailable", "读取服务不可用")
+        case .consentUnavailable: return .init("Could not check reading permissions", "无法确认读取权限")
+        case .rowsUnavailable: return .init("Could not load readings", "无法载入读数")
+        case .ready, .paused, .terminating: return paused
+        }
+    }
 }
 
 /// Right-click menus (cockpit, widget, status item). Terms follow the shared glossary and Settings.

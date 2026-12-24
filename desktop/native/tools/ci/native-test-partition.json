@@ -115,6 +115,7 @@
         "SubscriptionCatalogueOwnershipTests",
         "T2MaterialSeamTests",
         "TEDetentGateTests",
+        "TEEngineSurfacesTests",
         "TEEntryRouterTests",
         "TEGlanceGeometryTests",
         "TEWidgetLayoutTests",
@@ -337,6 +338,10 @@
         "DockCodexRuntimeRealServerTests/testSameRuntimeMemberUpdatesTheOpenCard": {
           "leg": "headless",
           "reason": "requires the real synthetic-test CLI supplied and required by the U11 workflow"
+        },
+        "TEGeneralSectionTests/testCaptureGeneralWhenRequested": {
+          "leg": "gui",
+          "reason": "opt-in capture of the TE Settings pages: runs only with TEGENERAL_OUTPUT naming an output directory, which no CI leg supplies"
         },
         "TEGlanceFinishTests/testBothFinishesUseTheDeckHullAndMatchingFunctionKeyPits": {
           "leg": "gui",

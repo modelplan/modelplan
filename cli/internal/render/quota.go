@@ -57,6 +57,57 @@ func (s Style) weeklyNotice(n advise.QuotaNotice) string {
 	return fmt.Sprintf("%s；%s后重置。", head, s.noticeDur(n.ResetsIn))
 }
 
+// PromptNotices are the lines a prompt's notices become. A notice whose window this session used
+// the most of keeps its full line and says so on a second one; all notices about windows another
+// session used the most of share one line. With the use per session unknown the notice is
+// QuotaNotice as it is. No session is named by title, path or id, only by its first recorded turn.
+func (s Style) PromptNotices(ns []advise.QuotaNotice) []string {
+	var lines, other []string
+	for _, n := range ns {
+		line := s.QuotaNotice(n)
+		switch n.Most {
+		case advise.MostThis:
+			lines = append(lines, line+"\n"+s.mostThis())
+		case advise.MostOther:
+			other = append(other, line+s.mostOther(n.MostFirstAt))
+		default:
+			lines = append(lines, line)
+		}
+	}
+	if len(other) > 0 {
+		sep := ""
+		if s.T == EN {
+			sep = " "
+		}
+		lines = append(lines, strings.Join(other, sep))
+	}
+	return lines
+}
+
+func (s Style) mostThis() string {
+	if s.T == EN {
+		return "Of the sessions recorded on this computer, this one used the most tokens since the window began (subagents not counted)."
+	}
+	return "在本机记录的会话中，本会话自该窗口开始以来用的 token 最多（不含子代理）。"
+}
+
+func (s Style) mostOther(first time.Time) string {
+	at := ""
+	if !first.IsZero() {
+		at = first.Local().Format("2006-01-02 15:04")
+	}
+	if s.T == EN {
+		if at != "" {
+			at = ", first recorded " + at + ","
+		}
+		return " Another session on this computer" + at + " used the most tokens since the window began (subagents not counted)."
+	}
+	if at != "" {
+		at = "（首次记录于 " + at + "）"
+	}
+	return "自该窗口开始以来，本机用 token 最多的是另一个会话" + at + "，不含子代理。"
+}
+
 func (s Style) weeklyPaceLabel(recent bool) string {
 	if s.T == EN {
 		if recent {
@@ -178,6 +229,7 @@ type quotaText struct {
 	ReadersOff, ConsentNewer                                  string // why nothing was read
 	Kinds, Source, Headroom, Pace                             map[string]string
 	Day, Hour, Min                                            string
+	OneTime, Expires                                          string // a grant that never refills, and when it lapses
 	RunsOut, RunsOutShort                                     string // at the recent rate: used up in …
 	Left, WeekNarrow, RunsOutNarrow                           string // status line: "剩65%", the narrow week label, "≈35分"
 	Requests, Over                                            string
@@ -200,6 +252,7 @@ var quotaZH = quotaText{
 	Headroom:          map[string]string{"spend": "额度有余量：按现在的速度重置前用不完，可以升档或换更强的模型，直到用量追上时间", "normal": "额度正常：按 ★ 推荐档用，不必节省", "conserve": "额度偏紧：保持 ★ 或降一档", "exhausted": "额度已用完：等重置或换用其他套餐", "unknown": "额度未知", "normal_unclear": "额度速度未明：窗口刚开始，还无法判断能否撑到重置", "normal_over": "按目前的平均速度，额度可能撑不到重置"},
 	Pace:              map[string]string{"surplus": "有余量", "on_track": "正常", "on_track_unclear": "速度未明", "on_track_over": "可能撑不到重置", "tight": "偏紧", "exhausted": "用完", "full": "已满 · 可超额", "reset_passed": "已过重置，等待读数", "unknown": "—"},
 	Day:               "天", Hour: "时", Min: "分",
+	OneTime: "一次性", Expires: "%s后到期",
 	RunsOut: "按最近的用量约 %s后用完", RunsOutShort: "≈%s用完",
 	Left: "剩%s", WeekNarrow: "周", RunsOutNarrow: "≈%s",
 	Credits: "点数", Unlimited: "不限量", ReadAgo: "%s前读取", OnCredits: "额度已用完：继续用会扣点数",
@@ -221,6 +274,7 @@ var quotaEN = quotaText{
 	Headroom:          map[string]string{"spend": "Room to spare: at this pace it resets unused; step up the effort or use the stronger model until usage catches up", "normal": "On pace: use the ★ effort, no need to save", "conserve": "Tight: stay at ★ or step down", "exhausted": "Exhausted: wait for the reset or use another plan", "unknown": "Quota unknown", "normal_unclear": "Pace unclear: too early in the window to tell whether it lasts to the reset", "normal_over": "At the average pace so far the window may not last to the reset"},
 	Pace:              map[string]string{"surplus": "surplus", "on_track": "on track", "on_track_unclear": "pace unclear", "on_track_over": "may not last", "tight": "tight", "exhausted": "exhausted", "full": "full · overage allowed", "reset_passed": "reset passed; awaiting reading", "unknown": "—"},
 	Day:               "d", Hour: "h", Min: "m",
+	OneTime: "one-time", Expires: "expires in %s",
 	RunsOut: "at the recent rate, used up in %s", RunsOutShort: "out ~%s",
 	Left: "%s left", WeekNarrow: "wk", RunsOutNarrow: "~%s",
 	Credits: "credits", Unlimited: "unlimited", ReadAgo: "read %s ago", OnCredits: "Exhausted: further use draws on credits",
@@ -315,7 +369,10 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 			if x.ResetsInMinutes != nil {
 				reset = fmt.Sprintf("↻ %s", q.Dur(*x.ResetsInMinutes))
 			}
-			kind := q.Kinds[x.Kind]
+			if x.ExpiresInMinutes != nil {
+				reset = fmt.Sprintf(q.Expires, q.Dur(*x.ExpiresInMinutes))
+			}
+			kind := q.windowKind(x)
 			if member, ok := rows.PoolMember(x.Limit, x.ScopeName); ok {
 				kind += " " + member
 			} else if x.Limit != "" {
@@ -440,6 +497,14 @@ func sourceName(q quotaText, source string) string {
 	return source
 }
 
+// windowKind names the window's period; a one-time grant has none, whatever kind it is stored under.
+func (q quotaText) windowKind(x quota.Window) string {
+	if x.OneTime() {
+		return q.OneTime
+	}
+	return q.Kinds[x.Kind]
+}
+
 // QuotaSegment is the status-line part, with the advice hint after it ("↑High ×1.37") or else a
 // headroom arrow. Wide: "5h ▓▓▓▓▓▓░░░░ 65% left ↻40m · week ▓▓▓▓▓▓▓░░░ 70% left"; narrow:
 // "▓▓▓▓░░ 65%↻40m wk70%". The bars show what is left, coloured by it (and amber when the pace is
@@ -470,20 +535,23 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 		if x.ResetsInMinutes != nil && (x.Kind == "five_hour" || *x.ResetsInMinutes < 24*60) {
 			reset = "↻" + q.Dur(*x.ResetsInMinutes)
 		}
+		if x.ExpiresInMinutes != nil && *x.ExpiresInMinutes < 24*60 {
+			reset = " " + fmt.Sprintf(q.Expires, q.Dur(*x.ExpiresInMinutes))
+		}
 		var p string
 		switch {
 		case s.Narrow && x.Kind == "five_hour":
 			p = s.leftBar(left, 6, tone) + " " + s.c(tone, pct) + s.c(dim, reset)
 		case s.Narrow:
-			kind := q.Kinds[x.Kind]
+			kind := q.windowKind(x)
 			if x.Kind == "weekly" {
 				kind = q.WeekNarrow
 			}
 			p = s.c(dim, kind) + s.c(tone, pct) + s.c(dim, reset)
 		default:
-			p = q.Kinds[x.Kind] + " " + s.leftBar(left, 10, tone) + " " + s.c(tone, fmt.Sprintf(q.Left, pct))
+			p = q.windowKind(x) + " " + s.leftBar(left, 10, tone) + " " + s.c(tone, fmt.Sprintf(q.Left, pct))
 			if reset != "" {
-				p += s.c(dim, " "+reset)
+				p += s.c(dim, " "+strings.TrimSpace(reset))
 			}
 		}
 		// Only a run-out soon enough to make the window tight; a long one over a week overstates a burst.

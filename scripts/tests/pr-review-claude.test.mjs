@@ -266,7 +266,7 @@ test("gate: a Claude merge or a connector pass at the exact head admits; a block
   }
   // Without a connector review here the merge admits. Where the connector's findings cannot be read it does not.
   for (const codex of [connector({ sha: OLD }), connector({ status: "in_progress" }), connector({ status: "queued" }), connector({ sha: null, findings: [connectorFinding("[P2]")] })]) assert.equal(gate({ ...merge, codex }).state, R.SUCCESS, codex.why);
-  for (const codex of [null, connector({ findings: [connectorFinding("no severity")] }), connector({ unresolved: true }), connector({ unresolved: "?" }), { state: "pending", why: "Codex findings unreadable" }, { state: "incomplete", why: "incomplete" },
+  for (const codex of [null, connector({ findings: [connectorFinding("no severity")] }), connector({ unresolved: true }), connector({ unresolved: "?" }), { state: "unreadable", why: "Codex findings unreadable" }, { state: "incomplete", why: "incomplete" },
     X.codexReview({ head: H, rule: "any", threads: null, reviewComments: [connectorFinding("[P1]")], comments: [] })]) assert.equal(gate({ ...merge, codex }).state, R.PENDING, codex?.why);
   assert.equal(gate({ ...merge, comments: [trusted(`VERDICT: block @ ${H} (macrevb)`)] }).state, R.FAILURE, "another binding block still stops");
   // At a connector fallback marked earlier the Claude review still counts, both ways.
@@ -362,7 +362,7 @@ test("requests: with claude the connector is never asked for Claude's heads and 
   const state = { posted: [] };
   const url = await api(t, state);
   const sweep = async (provider, over = {}, env = {}) => {
-    Object.assign(state, { pr: prOf(), files: code1, comments: [], reviews: [], runs: [], run: runOf({ created_at: "2026-12-22T20:00:00Z", updated_at: "2026-12-23T00:20:00Z" }), pages: null, prs: [], commentReads: [], since: [] }, over);
+    Object.assign(state, { pr: prOf(), files: code1, comments: [], reviews: [], runs: [], run: runOf({ created_at: "2026-12-22T20:00:00Z", updated_at: "2026-12-23T00:20:00Z" }), ciRuns: null, pages: null, prs: [], commentReads: [], since: [] }, over);
     state.posted.length = 0;
     const r = await run([join(root, "scripts/pr-review/codex-request.mjs")], { GH_TOKEN: "t", GITHUB_REPOSITORY: repo, GITHUB_API_URL: url, LOCAL_REVIEW_SCOPE: "off", CODEX_NOW: "2026-12-23T00:30:00Z", ...(provider === undefined ? {} : { AUTO_REVIEW_PROVIDER: provider }), ...env });
     assert.equal(r.code, 0, r.log);
@@ -383,9 +383,15 @@ test("requests: with claude the connector is never asked for Claude's heads and 
   // Late, with every attempt used, an older connector request or an unreadable run list: still no request to the connector.
   assert.deepEqual(await sweep("claude", { runs: [attempt({ event: "workflow_run" }), attempt(), attempt()] }, late), []);
   assert.deepEqual(await sweep("claude", { runs: [attempt({ event: "workflow_run" }), attempt()] }, late), again, "the third attempt");
-  assert.ok(state.since.length && state.since.every((s) => s === ">=2026-12-22T20:00:00.000Z"), `both events over one interval, from the first ci run on: ${state.since}`);
+  assert.ok(state.since.length && state.since.every((s) => s === ">=2026-12-22T20:00:00.000Z"), `both events over one interval, from the ci run on: ${state.since}`);
   assert.deepEqual(await sweep("claude", { comments: [trusted(X.requestBody(H), "2026-12-23T00:21:00Z")], runs: [attempt({ status: "in_progress" })] }, late), []);
   assert.deepEqual(await sweep("claude", { runs: [attempt()], pages: "cut" }, late), []);
+  // #2935: the head was a draft for most of a day. Its draft ci run has more than 1,000 reviewer runs after it, its ready one few.
+  const day = longHead(H);
+  assert.deepEqual(await sweep("claude", day, late), again, "the attempts since the ready ci run are counted, and the review starts");
+  assert.ok(state.since.length && state.since.every((s) => s === ">=2026-12-23T00:00:00.000Z"), `from the newest ci run on: ${state.since}`);
+  const used = [1, 2, 3].map(() => attempt({ created_at: "2026-12-23T00:15:00Z" }));
+  assert.deepEqual(await sweep("claude", { ...day, runs: [...day.runs, ...used] }, late), [], "three attempts since the ready ci run");
   assert.deepEqual(await sweep("claude", { reviews: [appReview("block")] }, late), []);
   assert.deepEqual(await sweep("claude", { run: runOf({ conclusion: "failure" }) }, late), []);
   assert.deepEqual(await sweep("claude", {}, { PR_INPUT: "7", TRIGGER_SHA: H }), [], "the ci completion starts the jobs itself");
@@ -393,6 +399,52 @@ test("requests: with claude the connector is never asked for Claude's heads and 
   for (const provider of [undefined, "", "codex", "shadow"]) for (const over of [{}, sensitive]) {
     assert.deepEqual(await sweep(provider, over), [], "inside the 30 minutes");
     assert.deepEqual(await sweep(provider, over, late), ask);
+  }
+});
+
+// #2695: Codex reviewed this head and its flag is held by a finding whose clearance names an older commit.
+test("a clearance from an older commit: the gate names the finding and the next step, which leads to one request and then the fallback", async (t) => {
+  const id = 2345678901, commit = "c".repeat(40), login = { files: [changed("cli/internal/login/flow.go")] };
+  const summary = { user: CONNECTOR, created_at: "2026-12-23T00:10:00Z", body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: H, status: "completed", has_any_findings: true, has_unresolved_findings: true } })} -->` };
+  const root1 = { ...connectorFinding("[P1]", OLD), id }, clearance = (body) => ({ id: 2, in_reply_to_id: id, user: R.REVIEWER_APP, body });
+  const app = { login: R.REVIEWER_APP.login, databaseId: R.REVIEWER_APP.id };
+  const read = (reply, resolvedBy = null, more = []) => X.codexReview({ head: H, strictSummary: true, comments: [summary], reviewComments: [root1, ...(reply ? [clearance(reply)] : []), ...more], threads: [{ resolved: true, resolvedBy, firstCommentId: id }] });
+  const merge = [appReview("merge")], label = { pr: prOf({ body: "", labels: [{ name: "review:codex" }] }) };
+  const named = X.clearedBody(id, "cut", commit), first = named.split("\n")[0];
+  for (const [codex, what] of [
+    [read(named), "is for older commit cccccccc"], [read(X.clearedBody(id)), "names no commit"], [read(null, app), "names no commit"],
+    [read(`${first}\nCODEX-CLEARED-HAED: ${H}\n\ncut`), "names no readable commit"],
+  ]) {
+    assert.equal(codex.state, "pending");
+    for (const [over, step] of [[{ reviews: merge }, "add label review:codex"], [label, "asked once, then fallback"], [{ ...login, reviews: merge }, "asked once, then fallback"]]) {
+      const r = gate({ codex, ...over });
+      assert.equal(r.state, R.PENDING);
+      assert.match(r.why, new RegExp(`^tier [12]: needs fresh Codex review \\(clearance of finding ${id} ${what}\\): ${step}$`));
+      assert.ok(r.why.length <= 140, "the commit status keeps all of it");
+    }
+  }
+  const two = [{ ...root1, id: 3 }, { id: 4, in_reply_to_id: 3, user: R.REVIEWER_APP, body: X.clearedBody(3, "cut", commit) }];
+  assert.match(read(named, null, two).why, new RegExp(`finding ${id} \\(\\+1\\) is for older`));
+  assert.equal(gate({ codex: read(X.clearedBody(id, "again", H)), reviews: merge }).state, R.SUCCESS, "a clearance for this head");
+  assert.match(gate({ codex: connector({ unresolved: true }), reviews: merge }).why, /cannot be read/, "no clearance: the text as before");
+
+  // The requester, with Claude selected and the loop armed: nothing on Claude's head, one request for the others, then the fallback.
+  const state = { posted: [] }, url = await api(t, state);
+  const sweep = async (over, now) => {
+    Object.assign(state, { pr: prOf(), files: code1, comments: [summary], reviews: merge, runs: [], reviewComments: [root1, clearance(named)],
+      threads: [{ id: "T1", isOutdated: false, isResolved: true, resolvedBy: null, comments: { nodes: [{ databaseId: id }] } }],
+      run: runOf({ created_at: "2026-12-22T20:00:00Z", updated_at: "2026-12-23T00:20:00Z" }) }, over);
+    state.posted.length = 0;
+    const r = await run([join(root, "scripts/pr-review/codex-request.mjs")], { GH_TOKEN: "t", GITHUB_REPOSITORY: repo, GITHUB_API_URL: url, LOCAL_REVIEW_SCOPE: "off", AUTO_REVIEW_PROVIDER: "claude", CODEX_LOOP_MODE: "on", CODEX_NOW: now });
+    assert.equal(r.code, 0, r.log);
+    return state.posted.map((p) => p.path.endsWith("/dispatches") ? p.json.inputs.fallback_reason : p.body.split("\n")[0]);
+  };
+  assert.deepEqual(await sweep({}, "2026-12-23T03:00:00Z"), [], "Claude's head: only the label moves it");
+  const asked = trusted(X.requestBody(H), "2026-12-23T00:30:00Z");
+  for (const over of [{ pr: label.pr }, login]) {
+    assert.deepEqual(await sweep(over, "2026-12-23T00:30:00Z"), ["@codex review"]);
+    assert.deepEqual(await sweep({ ...over, comments: [summary, asked] }, "2026-12-23T00:59:00Z"), [], "one request per head");
+    assert.deepEqual(await sweep({ ...over, comments: [summary, asked] }, "2026-12-23T01:01:00Z"), ["timeout", `CODEX-FALLBACK: timeout @ ${H}`]);
   }
 });
 
@@ -412,6 +464,14 @@ test("references: relative imports, repository paths and Go packages; bounded; e
   assert.ok(roomy.omitted.includes("src/bin.dat (binary)") && roomy.omitted.includes("src/big.txt (100 bytes, over the budget)") && roomy.omitted.some((o) => /over the budget/.test(o) && !o.startsWith("src/big")));
   assert.match(C.referencedSection({ files: [], omitted: Array.from({ length: 103 }, (_, i) => `p${i}`) }), /p99\nand 3 more\n/);
 });
+
+// A head with an old draft ci run and a fresh ready one: 1,200 skipped deliveries since the old run, 90 of them since the new one.
+function longHead(head) {
+  const draft = runOf({ id: 4, head_sha: head, created_at: "2026-12-22T06:00:00Z", updated_at: "2026-12-22T06:20:00Z" });
+  const ready = runOf({ head_sha: head, created_at: "2026-12-23T00:00:00Z", updated_at: "2026-12-23T00:20:00Z" });
+  const skipped = (n, created_at) => Array(n).fill(attempt({ event: "workflow_run", display_title: "pr review sol", created_at }));
+  return { run: ready, ciRuns: [ready, draft], runs: [...skipped(1110, "2026-12-22T12:00:00Z"), ...skipped(90, "2026-12-23T00:10:00Z")] };
+}
 
 // A pull request in a local origin, and the API sol-prepare.mjs and claude-post.mjs read.
 function origin(t) {
@@ -443,22 +503,25 @@ async function api(t, state) {
     req.on("end", () => {
       const send = (j) => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(j)); };
       if (state.fail) { res.statusCode = 403; return res.end(`${HOSTILE} ${TOKEN}`); }
-      if (u === "/graphql") return send({ data: { repository: { pullRequest: { reviewThreads: { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] } } } } });
+      if (u === "/graphql") return send({ data: { repository: { pullRequest: { reviewThreads: { totalCount: state.threads?.length ?? 0, pageInfo: { hasNextPage: false }, nodes: state.threads ?? [] } } } } });
       if (["POST", "PATCH"].includes(req.method)) { const json = JSON.parse(b); state.posted.push({ method: req.method, path: u, body: json.body, json }); return send({ id: 1, html_url: "https://github.com/modelplan/modelplan/pull/7#issuecomment-1" }); }
       if (u === "/user") return send(R.TRUSTED);
       if (u === "/pulls") return send([state.pr]);
       if (u === "/pulls/7/reviews") return send(state.reviews ?? []);
+      if (u === "/pulls/7/comments") return send(state.reviewComments ?? []);
       if (u.includes("pr-review-sol.yml/runs")) {
         const event = new URL(req.url, "http://x").searchParams.get("event");
         state.since?.push(new URL(req.url, "http://x").searchParams.get("created"));
-        if (state.pages) res.setHeader("link", `<http://${req.headers.host}${req.url.replace(/&page=.*|$/, "&page=2")}>; rel="next"`);
-        return send({ workflow_runs: state.pages ? Array(100).fill(attempt({ display_title: "pr review sol", event })) : (state.runs ?? []).filter((r) => r.event === event) });
+        const q = new URL(req.url, "http://x").searchParams, page = Number(q.get("page") ?? 1), from = Date.parse(q.get("created").slice(2));
+        const listed = (state.runs ?? []).filter((r) => r.event === event && !(Date.parse(r.created_at) < from));
+        if (state.pages || listed.length > page * 100) res.setHeader("link", `<http://${req.headers.host}${req.url.replace(/&page=.*|$/, `&page=${page + 1}`)}>; rel="next"`);
+        return send({ workflow_runs: state.pages ? Array(100).fill(attempt({ display_title: "pr review sol", event })) : listed.slice((page - 1) * 100, page * 100) });
       }
       if (u === "/pulls/7") return send(state.prs?.shift() ?? state.pr);
       if (u === "/pulls/7/files") return send(state.files ?? code1);
       if (u === "/issues/7/comments") return send(state.commentReads?.shift() ?? state.comments ?? []);
       if (u === "/actions/runs/5") return send(state.run);
-      if (u.endsWith("/runs")) return send({ workflow_runs: u.includes("ci.yml") ? [state.run] : [] });
+      if (u.endsWith("/runs")) return send({ workflow_runs: u.includes("ci.yml") ? state.ciRuns ?? [state.run] : [] });
       if (u.endsWith("/check-runs")) return send({ check_runs: [] });
       send([]);
     });
@@ -522,8 +585,16 @@ test("prepare: the Sol packet plus referenced files at the exact head; symlinks,
   await refused("ATTEMPTS_USED", { runs: used.slice(0, 2) }, { GITHUB_RUN_ATTEMPT: "2" });
   state.runs = used.slice(0, 2);
   assert.equal((await prepare()).outputs.review, "true");
-  Object.assign(state, { runs: [], pages: "cut" });
-  assert.equal((await prepare()).outputs.code, "PREPARE_FAILED", "an unreadable run list starts no model call");
+  // #2935: attempts are counted from the newest ci run of the head, so a long draft time does not leave the list unreadable.
+  const { run: ready, ciRuns, runs: many } = longHead(o.head), before = state.run;
+  Object.assign(state, { run: ready, ciRuns, runs: many });
+  const dispatched = { EVENT: "workflow_dispatch", RUN_ID: "" };
+  assert.equal((await prepare(dispatched)).outputs.review, "true");
+  state.runs = [...many, ...used.map((r) => ({ ...r, created_at: "2026-12-23T00:15:00Z" }))];
+  await refused("ATTEMPTS_USED", {}, dispatched);
+  Object.assign(state, { run: before, ciRuns: null, runs: [], pages: "cut" });
+  const cut = await prepare();
+  assert.deepEqual([cut.code, cut.log, cut.outputs], [0, "pr-review-claude: RUNS_UNREADABLE\n", { review: "false", code: "RUNS_UNREADABLE", pr: "7", head: o.head }], "an unreadable run list starts no model call");
   state.pages = null;
   const large = await prepare({ SOL_MAX_PROMPT_CHARS: "100" });
   assert.deepEqual([large.code, large.log, large.outputs], [0, "pr-review-claude: OVERSIZE\n", { review: "false", code: "OVERSIZE", pr: "7", head: o.head }]);
@@ -544,8 +615,9 @@ test("post: one inert comment per head and the App's job file; a failure leaves 
     if (result) writeFileSync(file, JSON.stringify(result)); else rmSync(file, { force: true });
     rmSync(job, { force: true }); writeFileSync(sum, ""); writeFileSync(out, "");
     const r = await run([join(root, "scripts/pr-review/claude-post.mjs"), ...args], { RUNNER_TEMP: dir, PR: "7", HEAD_SHA: H, TIER: "1", BASE: OLD, RUN_URL: "https://github.com/x", LOCAL_REVIEW_SCOPE: "off", GITHUB_TOKEN: "t", GITHUB_REPOSITORY: repo, GITHUB_API_URL: url, GITHUB_STEP_SUMMARY: sum, GITHUB_OUTPUT: out, ...env });
-    const code = /^pr-review-claude: ([A-Z_]+)\n$/.exec(r.log)?.[1];
-    assert.ok(code, `only a fixed code in the log: ${r.log}`);
+    const code = /^pr-review-claude: ([A-Z_]+)(?: \(HTTP \d{3}\))?\n$/.exec(r.log)?.[1];
+    assert.ok(code, `only a fixed code and an HTTP status in the log: ${r.log}`);
+    assert.equal(/\(HTTP/.test(r.log), r.code === 1, "a failed request shows its status");
     assert.equal(r.code, code === "POST_FAILED" && state.fail ? 1 : 0);
     assert.equal(readFileSync(sum, "utf8"), `Claude review: ${code}\n`);
     assert.equal(readFileSync(out, "utf8"), code === "POSTED" ? "app_review=true\n" : "");
@@ -572,7 +644,7 @@ test("post: one inert comment per head and the App's job file; a failure leaves 
     assert.equal(R.claudeWait([{ user: ACTIONS_BOT, body: state.posted[0].body }], H), `waiting for the Claude review: ${code}`);
   };
   for (const code of P.CLAUDE_CODES) await failed(code, { code, head: H });
-  for (const CODE of ["OVERSIZE", "PREPARE_FAILED"]) await failed(CODE, null, { CODE });
+  for (const CODE of ["OVERSIZE", "PREPARE_FAILED", "RUNS_UNREADABLE"]) await failed(CODE, null, { CODE });
   await failed("POST_FAILED", ok, {}, ["failed"]);
   for (const [code, r] of [["RESULT_MISSING", null], ["RESULT_INVALID", { code: HOSTILE }], ["RESULT_INVALID", { ...ok, model: "claude-haiku-5-5" }], ["RESULT_INVALID", { ...ok, seconds: HOSTILE }], ["HEAD_MISMATCH", { ...ok, answer: answer({ head: OLD }) }],
     ["CREDENTIAL_IN_ANSWER", { ...ok, answer: answer({ summary: `ghp_${"A1b2".repeat(9)}` }) }]]) await failed(code, r);
@@ -620,7 +692,9 @@ test("workflow: separate jobs; the model job has no checkout, GitHub credential 
     ["a model call without a new attempt count", " && needs.claude-prepare.outputs.attempt == github.run_attempt", ""],
     ["no bundle check", " | sha256sum | grep -qx \"$BUNDLE  -\"", " > /dev/null"],
     ["a wider upload", "path: ${{ runner.temp }}/claude/answer/result.json", "path: ${{ runner.temp }}/claude"],
-    ["more write access for the post job", "      issues: write", "      issues: write\n      contents: write"],
+    ["more write access for the post job", "      contents: read\n      pull-requests: write", "      contents: write\n      pull-requests: write"],
+    // A comment on a pull request needs pull-requests: write; with issues: write alone GitHub refuses it.
+    ["a post job that cannot comment on a pull request", "      contents: read\n      pull-requests: write", "      contents: read\n      pull-requests: read\n      issues: write"],
     ["a job that decides the run", "    timeout-minutes: 30\n    continue-on-error: true\n", "    timeout-minutes: 30\n"],
     ["a write permission in the deciding job", "    environment: pr-review\n    timeout-minutes: 45", "    permissions:\n      issues: write\n    environment: pr-review\n    timeout-minutes: 45"],
     ["an upload in the deciding job", "      - name: Clean up the review directory", "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n      - name: Clean up the review directory"],

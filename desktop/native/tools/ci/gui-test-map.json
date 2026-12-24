@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "_comment": "D481 (owner 2026-11-27): source paths -> the native GUI test classes that exercise them. A ready PR that changes a path matching an area needs a successful exact-head PR GUI run of the area's classes (desktop.yml workflow_dispatch with pr and sha) before modelplan-gates passes; a PR matching no area is unaffected, and the merge queue still runs the whole GUI share. Seeded 2026-11-27 from the code: for each source file, the GUI classes whose test files name its top-level declarations (the gui_test_selection.py rule), unioned per area, skipping classes declared under any #if (R11: conditionally compiled classes are never mapped; their journeys are covered where their flag is enabled); each entry-point file (status item, normal entry, menu bar, application factories, Settings hosts) has its own entry-* area; the settings area is curated (\"curated\": true; Settings model files are named by almost every journey). Every source file a non-curated area names covers at least the classes gui_test_selection.py finds for it (gui-test-map.test.mjs). The reserved official visuals are not mapped (scripts/check-source-policy.mjs keeps their path out of desktop/); the queue's full GUI leg covers them. app-integration classes are narrowed through trusted-mac.yml gui_classes; settings classes run with the whole ModelPlanSettings package in every GUI leg that runs. Rules and selector: scripts/merge-gates/gui-map.mjs; validity: scripts/tests/gui-test-map.test.mjs; docs/mac-ci.md (PR GUI leg, D481).",
+  "_comment": "D481 (owner 2026-11-27): source paths -> the native GUI test classes that exercise them. modelplan-gates does not require a PR GUI run (D547, 2026-12-03). For changed window behaviour, run the affected test classes at the PR head with the existing desktop.yml workflow_dispatch (pr and sha) before the hold label comes off, and check in the run that these classes really ran (a green run that ran none of them proves nothing). An affected class that this map does not select is an error, never a silent skip: map it first. The merge queue still runs the whole GUI share. Seeded 2026-11-27 from the code: for each source file, the GUI classes whose test files name its top-level declarations (the gui_test_selection.py rule), unioned per area, skipping classes declared under any #if (R11: conditionally compiled classes are never mapped; their journeys are covered where their flag is enabled); each entry-point file (status item, normal entry, menu bar, application factories, Settings hosts) has its own entry-* area; the settings area is curated (\"curated\": true; Settings model files are named by almost every journey). Every source file a non-curated area names covers at least the classes gui_test_selection.py finds for it (gui-test-map.test.mjs). The reserved official visuals are not mapped (scripts/check-source-policy.mjs keeps their path out of desktop/); the queue's full GUI leg covers them. app-integration classes are narrowed through trusted-mac.yml gui_classes; settings classes run with the whole ModelPlanSettings package in every GUI leg that runs. Rules and selector: scripts/merge-gates/gui-map.mjs; validity: scripts/tests/gui-test-map.test.mjs; docs/mac-ci.md (PR GUI leg, D481).",
   "packages": {
     "app-integration": "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests",
     "settings": "desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests"
@@ -14,6 +14,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CardWindowOrderTests",
           "CommunityDockSnapshotTests",
           "D377StatusAutoDisplayTests",
           "D466CalendarWidgetTests",
@@ -32,13 +33,16 @@
           "DockPulseDragPersistenceTests",
           "DockRingReadoutFadeTests",
           "HostVerifiedWindowAdapterTests",
+          "KiroBonusExpiryTests",
           "MENU04MenuBarDisplayTests",
           "NormalEntryActivityTests",
           "P1ExactPlacementTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
+          "ProviderMarkSurfacesTests",
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEApprovedBehaviourTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
         ]
@@ -65,6 +69,7 @@
         "app-integration": [
           "CardLeaveLogicTests",
           "CardLeaveRegressionTests",
+          "CardWindowOrderTests",
           "CommunityCockpitEntryTests",
           "D166ResetCreditTests",
           "D377StatusAutoDisplayTests",
@@ -119,6 +124,7 @@
           "ProductionDockFactoryTests",
           "RingCardHostTimingTests",
           "RingCardTimingTests",
+          "TEApprovedBehaviourTests",
           "V05CardJourneyTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
@@ -182,6 +188,7 @@
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
+          "DialogSheetTests",
           "DockCardDismissalJourneyTests",
           "DockCarryKeepsWidgetTests",
           "DockPulseDragLogicTests",
@@ -251,6 +258,7 @@
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
+          "DialogSheetTests",
           "DockCardDismissalJourneyTests",
           "DockCarryKeepsWidgetTests",
           "DockPresentationTickTests",
@@ -297,6 +305,7 @@
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
+          "TEApprovedBehaviourTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests",
@@ -348,6 +357,7 @@
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
           "ProductionEditionTests",
+          "ProviderMarkSurfacesTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
@@ -392,6 +402,7 @@
           "NightOnlyCockpitTests",
           "NormalEntryActivityTests",
           "SettingsPluginsRefreshTests",
+          "TEApprovedBehaviourTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests"
         ]
@@ -417,6 +428,7 @@
           "NormalEntryActivityTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
+          "ProviderMarkSurfacesTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
@@ -500,6 +512,30 @@
         ]
       },
       "curated": true
+    },
+    {
+      "area": "dialog-sheets",
+      "paths": [
+        "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/{AppDialog,CockpitPluginClose}.swift",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{DiagnosticsExport,CockpitPluginBridge,SettingsRecoveryNotice,SettingsFramePreview,TEPrivacySection}.swift",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockMenuApplication.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "CockpitPluginBridgeTests",
+          "DiagnosticsBundleTests",
+          "DialogSheetTests",
+          "FirstRunLaunchJourneyTests",
+          "SET926CacheHintsJourneyTests",
+          "SettingsRecoveryNoticeTests",
+          "TEGeneralSectionTests"
+        ],
+        "settings": [
+          "AppDialogTests",
+          "CockpitPluginCloseTests",
+          "DiagnosticsSavedLineTests"
+        ]
+      }
     },
     {
       "area": "te-glance",

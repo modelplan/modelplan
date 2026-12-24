@@ -116,6 +116,9 @@ func TestP2_48_WidgetRefillNeverFiresWithoutADisplayedCurrentReading(t *testing.
 		}, false},
 		{"displayed window moved to the other one at the reset", after, func() rows.Projection {
 			return view("five-hour", window("week", after, weekly, 92), window("five-hour", after, weekly, 92))
+		}, true},
+		{"display moved with no reset of the shown window", after, func() rows.Projection {
+			return view("five-hour", window("week", after, reset, 5), window("five-hour", after, reset.Add(time.Hour), 40))
 		}, false},
 		{"another account's retained reading marks the row stale", after, func() rows.Projection {
 			p := view("week", window("week", after, weekly, 92))
@@ -169,6 +172,67 @@ func TestP2_48_WidgetRefillNeverFiresWithoutADisplayedCurrentReading(t *testing.
 		tracker.apply(&next, stamp, late)
 		if got := next.Rows[0].Accounts[0].WidgetRefill; got != nil {
 			t.Fatalf("a reading after a long gap fired %+v", got)
+		}
+	})
+}
+
+// P2-48 follow-up: the displayed window resets and the display moves to another window of the account. Both orders
+// pass through the backend's own settle step (window hold, then refill).
+func TestP2_48_WidgetRefillFollowsADisplayThatMovesAtTheReset(t *testing.T) {
+	reset := time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC)
+	before, after := reset.Add(-time.Minute), reset.Add(time.Minute)
+	nextFive, weekly := reset.Add(5*time.Hour), reset.Add(3*24*time.Hour)
+	ref := "one"
+	window := func(id string, seconds int64, at, until time.Time, left float64) rows.Window {
+		return rows.Window{ID: id, PoolKey: "main", LimitKey: "main", DurationSeconds: &seconds, Current: true,
+			RemainingPercent: &left, ObservedAt: &at, ResetsAt: &until, ValidUntil: &until, DisplayUntil: &until}
+	}
+	get := func(b *SharedBackend, now, observed time.Time, windows ...rows.Window) (string, *rows.WidgetRefill) {
+		fresh := observed.Add(time.Hour)
+		view := View{Stamp: Stamp{Epoch: "test"}, quotaProjectedAt: now, Projection: rows.Projection{Rows: []rows.Row{{
+			ID: "codex", State: rows.StateFresh, Reason: rows.Reason{Code: rows.CodeOK}, Consent: rows.ConsentAllowed,
+			Accounts: []rows.Account{{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, ObservedAt: &observed,
+				FreshUntil: &fresh, Windows: windows}},
+		}}}}
+		b.settleDisplay(&view)
+		account := view.Projection.Rows[0].Accounts[0]
+		return account.QuotaDisplay[0].LimitingWindowID, account.WidgetRefill
+	}
+	old := []rows.Window{window("five-hour", 18_000, before, reset, 0), window("week", 604_800, before, weekly, 40)}
+	refilled := []rows.Window{window("five-hour", 18_000, after, nextFive, 100), window("week", 604_800, after, weekly, 40)}
+	for _, gap := range []bool{false, true} {
+		b := &SharedBackend{}
+		if shown, cue := get(b, before, before, old...); shown != "five-hour" || cue != nil {
+			t.Fatalf("baseline shows %s with %+v", shown, cue)
+		}
+		if gap {
+			// The reset has passed and nothing new is read: the display moves on, with no cue yet.
+			if shown, cue := get(b, reset.Add(time.Second), before, old...); shown != "week" || cue != nil {
+				t.Fatalf("in the gap %s shows with %+v", shown, cue)
+			}
+		}
+		for range 2 {
+			shown, cue := get(b, after, after, refilled...)
+			want := rows.WidgetRefill{WindowID: "week", At: after, FromEmpty: true}
+			if shown != "week" || cue == nil || *cue != want {
+				t.Fatalf("gap %t: %s shows with %+v, want %+v", gap, shown, cue, want)
+			}
+		}
+	}
+	t.Run("a window that was not shown resets", func(t *testing.T) {
+		b := &SharedBackend{}
+		get(b, before, before, window("five-hour", 18_000, before, weekly, 30), window("week", 604_800, before, reset, 60))
+		if shown, cue := get(b, after, after, window("five-hour", 18_000, after, weekly, 30), window("week", 604_800, after, weekly, 100)); shown != "five-hour" || cue != nil {
+			t.Fatalf("%s shows with %+v", shown, cue)
+		}
+	})
+	t.Run("the display moves by hysteresis, with no reset", func(t *testing.T) {
+		b := &SharedBackend{}
+		later := before.Add(11 * time.Minute)
+		far := reset.Add(time.Hour)
+		get(b, before, before, window("five-hour", 18_000, before, far, 30), window("week", 604_800, before, weekly, 60))
+		if shown, cue := get(b, later, later, window("five-hour", 18_000, later, far, 30), window("week", 604_800, later, weekly, 5)); shown != "week" || cue != nil {
+			t.Fatalf("%s shows with %+v", shown, cue)
 		}
 	})
 }

@@ -22,7 +22,7 @@ enum TEEntry: Equatable {
     case glanceOpenMember(String)
     /// The Glance was pulled down past the tear-off distance and let go.
     case glanceTearOff
-    /// A press elsewhere (never on the mark itself), or ⌘W in the Glance.
+    /// A press elsewhere (never on the mark itself), ⌘W in the Glance, or a change of its display or Space.
     case glanceDismiss
     /// Esc in the Glance once its page has no layer left to close.
     case glanceEscape
@@ -33,6 +33,13 @@ enum TEEntry: Equatable {
     fileprivate var isToggle: Bool {
         switch self {
         case .markClick, .widgetTile, .widgetTopKey: return true
+        default: return false
+        }
+    }
+    /// The Glance goes away by itself (a press elsewhere, Esc, its display or Space gone). No press on an entry: the Deck stays.
+    fileprivate var dismissesGlance: Bool {
+        switch self {
+        case .glanceDismiss, .glanceEscape: return true
         default: return false
         }
     }
@@ -165,7 +172,8 @@ enum TESurfaceRule {
         case .card: return []
         case .glance: return [.showGlance(offersDeck: open.deck == .onAnotherDisplay)]
         case .nothing:
-            if open.deck == .closed { return leaveGlance }
+            // #2890: the Glance's display may be unknown by now, which reads as the Deck's own, so the entry decides here.
+            if open.deck == .closed || entry.dismissesGlance { return leaveGlance }
             if case .here = open.deck { return leaveGlance + [.closeDeck] }
             return leaveGlance + (decision.place == .everyDisplay ? [.closeDeck] : [])
         case .deck:

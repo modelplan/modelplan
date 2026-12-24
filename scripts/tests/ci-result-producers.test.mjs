@@ -32,13 +32,13 @@ const expectOf = (block) => { const m = /EXPECT: >-\n((?: {12}.*\n)+)/.exec(bloc
 // The GitHub expression subset the EXPECT values use,
 // evaluated with the language's value semantics (&& and || return an operand).
 function ghExpr(src, ctx) {
-  const js = src.replace(/'((?:[^']|'')*)'|(needs\.[\w-]+\.outputs\.[\w-]+|github\.event_name|github\.event\.[\w.]+|github\.repository)|(==|!=)/g, (m, s, id, op) =>
+  const js = src.replace(/'((?:[^']|'')*)'|(needs\.[\w-]+\.(?:outputs\.[\w-]+|result)|inputs\.\w+|github\.event_name|github\.event\.[\w.]+|github\.repository)|(==|!=)/g, (m, s, id, op) =>
     s !== undefined ? JSON.stringify(s.replace(/''/g, "'")) : id ? "ctx(" + JSON.stringify(id) + ")" : op + "=");
   return new Function("ctx", "return (" + js + ");")((k) => ctx[k] ?? "");
 }
 // The EXPECT JSON of a workflow's result job, for an event and the scope job's outputs.
-function expectFor(text, event, outputs = {}) {
-  const raw = expectOf(jobBlock(text, "result"));
+function expectFor(text, event, outputs = {}, job = "result") {
+  const raw = expectOf(jobBlock(text, job));
   const ctx = { "github.event_name": event };
   for (const [k, v] of Object.entries(outputs)) ctx[k] = v;
   return JSON.parse(raw.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, e) => String(ghExpr(e, ctx))));
@@ -54,7 +54,12 @@ test("D2357: each required result has its own context and runs with explicit nee
     const text = wfText(file);
     const on = onBlock(text);
     assert.match(on, /^ {2}pull_request:\n(?: {4}.*\n)*/m, file);
-    assert.match(on, /^ {2}merge_group:\n    types: \[checks_requested\]/m, file);
+    // #2312: a group starts ci.yml only, which calls every other family with the shared scope decision.
+    if (file === "ci.yml") assert.match(on, /^ {2}merge_group:\n    types: \[checks_requested\]/m, file);
+    else {
+      assert.doesNotMatch(on, /^ {2}merge_group:/m, file);
+      assert.match(on, /^ {2}workflow_call:\n    inputs:\n      queue_run:\n/m, file);
+    }
     for (const event of ["pull_request", "merge_group"]) {
       const eventBlock = new RegExp(`^  ${event}:\\n((?: {4}.*\\n)*)`, "m").exec(on)?.[1] ?? "";
       assert.doesNotMatch(eventBlock, /paths(?:-ignore)?:/, `${file} ${event}`);
@@ -88,6 +93,9 @@ test("D2357: each required result has its own context and runs with explicit nee
       assert.equal(!!ghExpr(condition.replace("always()", "true"), {
         "github.event_name": event, "github.event.pull_request.draft": draft,
       }), enabled, file);
+      if (file !== "ci.yml") assert.equal(!!ghExpr(condition.replace("always()", "true"), {
+        "github.event_name": event, "github.event.pull_request.draft": draft, "inputs.queue_run": "false",
+      }), false, `${file}: ci.yml judges a shared group, not a second result job`);
     }
     const stepGuards = [...result.matchAll(/^ {8}if: .*$/gm)].map(([line]) => line.trim());
     assert.deepEqual(stepGuards, file === "ci.yml"
@@ -99,7 +107,7 @@ test("D2357: each required result has its own context and runs with explicit nee
       const outs = (value) => ({
         "needs.queue-scope.outputs.run": value,
         "needs.queue-scope.outputs.visual": value,
-        "needs.queue-reuse.outputs.run": value,
+        "needs.shared-queue-scope.outputs.ci-run": value,
       });
       const inScope = expectFor(text, event, outs("true"));
       assert.deepEqual(Object.keys(inScope).sort(), needsOf(result).sort(), file);
@@ -142,9 +150,12 @@ test("ci result accepts draft proof only on the ready transition and requires re
   const reuse = expectFor(text, "pull_request", { ...transition, ...proof });
   const sync = expectFor(text, "pull_request", { ...repo, "github.event.action": "synchronize", ...proof });
   const fork = expectFor(text, "pull_request", { ...transition, "github.event.pull_request.head.repo.full_name": "other/modelplan" });
-  const group = expectFor(text, "merge_group", { "needs.queue-reuse.outputs.run": "true", ...proof });
+  const group = expectFor(text, "merge_group", { "needs.shared-queue-scope.outputs.ci-run": "true", ...proof });
   const unreadable = expectFor(text, "merge_group", proof);
 
+  for (const event of [draft, ready, reuse, sync, fork]) assert.equal(event["shared-queue-scope"], "skipped");
+  assert.equal(group["shared-queue-scope"], "success");
+  assert.equal(group["queue-reuse"], "skipped");
   assert.equal(draft["queue-reuse"], "skipped");
   assert.equal(ready["queue-reuse"], "success");
   assert.equal(reuse["queue-reuse"], "success");
@@ -163,4 +174,75 @@ test("ci result accepts draft proof only on the ready transition and requires re
   assert.equal(finalVerdict(needs, reuse).ok, true);
   needs["queue-reuse"].result = "cancelled";
   assert.equal(finalVerdict(needs, reuse).ok, false);
+});
+
+test("#2312: ci.yml reports each family's required result in a merge group and judges the family's own jobs", () => {
+  const ci = wfText("ci.yml");
+  for (const [path, name] of Object.entries(producers)) {
+    const family = path.split("/").pop().replace(/\.yml$/, "");
+    if (family === "ci") continue;
+    const text = wfText(`${family}.yml`), result = jobBlock(ci, `${family}-result`);
+    assert.ok(result, family);
+    const nameExpression = /^    name: \$\{\{ (.*) \}\}$/m.exec(result)[1];
+    assert.equal(ghExpr(nameExpression, { "github.event_name": "merge_group" }), name);
+    const condition = /^    if: \$\{\{ (.*) \}\}$/m.exec(result)[1];
+    for (const event of ["pull_request", "push", "workflow_dispatch", "merge_group"]) {
+      assert.equal(ghExpr(condition.replace("always()", "true"), { "github.event_name": event }), event === "merge_group", `${family} ${event}`);
+      if (event !== "merge_group") assert.equal(ghExpr(nameExpression, { "github.event_name": event }), `${name} (non-admission)`);
+    }
+    assert.match(condition, /^always\(\) && /, family);
+    assert.deepEqual(needsOf(result), ["shared-queue-scope", family]);
+    assert.match(result, /^ {10}ref: \$\{\{ github\.event\.repository\.default_branch \}\}$/m, family);
+    assert.match(result, /^ {10}persist-credentials: false$/m, family);
+    assert.match(result, /^ {10}sparse-checkout: scripts\/ci-ok$/m, family);
+    assert.match(result, /^ {8}run: node scripts\/ci-ok\/final\.mjs$/m, family);
+    assert.doesNotMatch(result, /^ {8}if:/m, family);
+
+    // The same jobs as the family's own result job, and each result is an output of the called workflow.
+    const own = needsOf(jobBlock(text, "result")).filter((job) => job !== "queue-scope");
+    const needsFor = (results, scope = "success") => {
+      const raw = /NEEDS: >-\n((?: {12}.*\n)+)/.exec(result)[1].split("\n").map((l) => l.trim()).join(" ");
+      const ctx = { "needs.shared-queue-scope.result": scope };
+      for (const [job, value] of Object.entries(results)) ctx[`needs.${family}.outputs.${job}`] = value;
+      return JSON.parse(raw.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, e) => String(ghExpr(e, ctx))));
+    };
+    const outputs = /^ {4}outputs:\n((?: {6}.*\n)+)/m.exec(/^ {2}workflow_call:\n((?: {4}.*\n)+)/m.exec(onBlock(text))[1])[1];
+    for (const job of own) assert.ok(outputs.includes(`      ${job}:\n        value: \${{ jobs.${job}.result }}\n`), `${family} ${job}`);
+    const expectGroup = (value) => expectFor(ci, "merge_group", Object.fromEntries(["run", "visual"].map((out) => [`needs.shared-queue-scope.outputs.${family}-${out}`, value])), `${family}-result`);
+    const inScope = expectGroup("true");
+    assert.deepEqual(inScope, { "shared-queue-scope": "success", ...Object.fromEntries(own.map((job) => [job, "success"])) }, family);
+    const green = Object.fromEntries(own.map((job) => [job, "success"]));
+    assert.deepEqual(finalVerdict(needsFor(green), inScope).problems, [], family);
+    // A missing required job blocks: it failed, was cancelled, was skipped, or the called workflow reported nothing for it.
+    for (const job of own) for (const value of ["failure", "cancelled", "skipped", ""])
+      assert.equal(finalVerdict(needsFor({ ...green, [job]: value }), inScope).ok, false, `${family} ${job} '${value}'`);
+    for (const scope of ["failure", "cancelled", "skipped"]) assert.equal(finalVerdict(needsFor(green, scope), inScope).ok, false, `${family} scope ${scope}`);
+    // No recorded decision never reads as "skip". repo-checks has none: it always runs.
+    const skipped = needsFor(Object.fromEntries(own.map((job) => [job, "skipped"])));
+    assert.equal(finalVerdict(skipped, expectGroup("")).ok, false, family);
+    assert.equal(finalVerdict(skipped, expectGroup("false")).ok, family !== "repo-checks", family);
+    if (family !== "repo-checks") assert.equal(finalVerdict(needsFor(green), expectGroup("false")).ok, false, family);
+  }
+});
+
+// #2365: the D726 journey builds a tagged child binary, whose fixture sources Go's test cache does not track.
+test("the required cli job runs the D726 fixture-enabled binary journey uncached", () => {
+  const name = "TestD726_ReaderRefreshLeavesPublishedFactsUnchanged";
+  const source = readFileSync(join(root, "cli/cmd/modelplan/d726_reader_journey_binary_test.go"), "utf8");
+  assert.ok(source.includes(`func ${name}(t *testing.T)`), "the journey was renamed: update ci.yml and this check");
+  const commands = (step) => {
+    const run = /^ {8}run: (?:([>|])[-+]?\n((?: {10}.*\n?)+)|(.+))$/m.exec(step);
+    if (!run) return [];
+    const lines = run[3] ? [run[3]] : run[1] === ">" ? [run[2].replace(/\s+/g, " ")] : run[2].split("\n");
+    return lines.flatMap((line) => line.split("&&")).map((command) => command.trim());
+  };
+  const selects = (command) => {
+    if (!/^go test\s/.test(command) || !/\s-count=1(\s|$)/.test(command) || /\s-(short|skip)\b/.test(command)) return false;
+    const pattern = /\s-run[ =]'([^']*)'/.exec(command)?.[1];
+    return /\s\.\/(cmd\/modelplan|\.\.\.)(\s|$)/.test(command) && (pattern === undefined ? !/\s-run\b/.test(command) : new RegExp(pattern).test(name));
+  };
+  const steps = jobBlock(wfText("ci.yml"), "cli").split(/^ {6}- /m).slice(1).map((step) => " ".repeat(8) + step);
+  const journey = steps.filter((step) => /^ {8}working-directory: cli$/m.test(step) && commands(step).some(selects));
+  assert.ok(journey.length, `no step of the cli job runs ${name} with -count=1`);
+  assert.ok(journey.some((step) => !/^ {8}(if|continue-on-error):/m.test(step)), "the uncached journey step can be skipped or ignored");
 });

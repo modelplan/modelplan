@@ -69,6 +69,7 @@ itself (see `publication-fresh-profile` below). That is the only network use, an
 | `steps.json` | The fixed script: per step the actions, what to expect, what to compare with, and scripted checks |
 | `seed.json` | Invented readings (synthetic leg) |
 | `seed-dogfood.json` | Realistic invented readings, the step subset and the zh-Hans target names (dogfood legs) |
+| `seed-keychain.json` | The synthetic readings beside one reader that needs Keychain access (keychain leg) |
 | `dogfood_seed.py` | Builds and writes the dogfood seed's files; tested in `tests/test_walkthrough.py` |
 | `walkthrough.py` | Runner, checks, manifest. Pure parts are tested in `tests/test_walkthrough.py` |
 | `walkthrough_input.swift` | Reads windows and accessibility for one PID, posts mouse and keys, measures a picture |
@@ -147,6 +148,7 @@ with the approved designs. Each run packages and walks the following profiles in
 | `dogfood-en` | Silver | en | `walkthrough-dogfood-en-<sha>` |
 | `dogfood-zh-black` | Black | zh-Hans | `walkthrough-dogfood-zh-black-<sha>` |
 | `dogfood-en-black` | Black | en | `walkthrough-dogfood-en-black-<sha>` |
+| `keychain` | Default | en | `walkthrough-keychain-<sha>` |
 
 The synthetic leg uses `seed.json`. The four dogfood legs use the `walk.only` steps in `seed-dogfood.json` and save the
 finish and language through the packaged app's settings file. Their jobs retain `continue-on-error` so the coordinator
@@ -188,6 +190,15 @@ Deck, Settings and tour. The dogfood fixture has two readable tiles. All four do
 The synthetic leg also captures a third tile and the exhausted tile. The 13-inch display checks use 1600x900 or
 1280x960 when the exact dimensions are unavailable.
 
+### Keychain leg (#2587)
+
+`seed-keychain.json` is `seed.json` plus a Claude Code settings file with no credential file, so on macOS Claude Code's
+sign-in can only be in the Keychain. On its first-run row the `keychain-later` step presses Later: the reader is allowed,
+stays without Keychain access, and nothing reads the Keychain. `walk.readable` lists the readings of the readable
+subscriptions. The `readable-tiles` check (after the walk) and `restart-readings` (after quit and relaunch) require a
+widget tile for each, so the unreadable reader may not hide them. The job does not fail the workflow
+(`continue-on-error`).
+
 ### Two displays and the notch
 
 Neither can be real on a hosted Mac. The `notch-geometry` job of this workflow runs the synthetic geometry tests at
@@ -218,3 +229,18 @@ Models also needs the other bodies' headings absent. Quota's body under the righ
 `nonblank` with `orText` lets an empty state count as drawn when its own text is in the tree and has ink of its own
 (recorded: 30 colours, 0.98 dominant for the table on the black desktop, 18 colours for the "No projects recorded" line);
 a really empty render still fails. `tests/fixtures/walk1841` holds the recorded trees (synthetic data) the tests replay.
+
+## Beta.5 acceptance data
+
+Use `--seed desktop/native/verification/walkthrough/seed-acceptance.json` with
+`--acceptance-case CASE` and the applicable `--steps` when running an acceptance
+profile. The browser adapter imports the same seed. The reference clock is
+fixed in the browser and relative to launch in the package. The package
+adapter writes Codex readings and rollouts, local declarations, and the
+synthetic reset announcement and saved visibility. Its declared plans exercise account count and
+ordering. The Where case writes four Codex rollouts for one Workshop project
+from the shared 20K-token ledger. The browser case distributes those same
+observations across four providers. Provider-specific failures and pay-as-you-go,
+live refresh, the forecast with an unknown reset, and multi-provider history
+still require native seeding and evidence before this profile can certify the
+answer sheet.

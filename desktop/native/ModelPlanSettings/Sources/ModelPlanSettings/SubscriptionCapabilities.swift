@@ -158,7 +158,8 @@ public enum SubscriptionCapabilities {
                      button: .init(reason: cause ?? .init("", ""), action: retryQuota, target: .retry))
             case .permission:
                 let button: RowFixEntry?
-                if let canon, keychain.contains(canon) { button = .init(reason: cause ?? .init("", ""), action: allowKeychain, target: .allowKeychain) }
+                if canon == "keychain_not_found", ReaderCauseTable.rowIsKeyProvider(tool) { button = existingFix } // P2-54: paste the key again
+                else if let canon, keychain.contains(canon) { button = .init(reason: cause ?? .init("", ""), action: allowKeychain, target: .allowKeychain) }
                 else if let existingFix, existingFix.target == .openSettings || existingFix.target == .allowKeychain {
                     button = .init(reason: existingFix.reason, action: allowReading, target: existingFix.target)
                 } else { button = existingFix ?? .init(reason: cause ?? .init("", ""), action: allowReading, target: .openSettings) }

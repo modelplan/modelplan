@@ -81,7 +81,11 @@ func doctorReaderLine(r quota.ReaderDiagnostic) string {
 		}
 		extra += "  source=" + r.Refresh.Source + "  dispatched=" + dispatched + "  result=" + r.Refresh.Result
 	}
-	return fmt.Sprintf("%s  detected=%s  consent=%s  admitted=%s  state=%s%s  windows=%d  last=%s  beta=%t", r.Provider, r.Detected, r.Consent, r.Admitted, r.State, extra, r.Windows, r.Last, r.Beta)
+	line := fmt.Sprintf("%s  detected=%s  consent=%s  admitted=%s  state=%s%s  windows=%d  last=%s  beta=%t", r.Provider, r.Detected, r.Consent, r.Admitted, r.State, extra, r.Windows, r.Last, r.Beta)
+	if r.RuntimeKind != "" {
+		line += "  runtimeKind=" + r.RuntimeKind
+	}
+	return line
 }
 
 // codexCLILine names the source of the Codex CLI in the reader's language (owner decision D487);

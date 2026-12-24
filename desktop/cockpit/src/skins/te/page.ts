@@ -3,7 +3,8 @@ import type { Appearance } from '../../bridge.js';
 import type { DeckModel } from '../../deck-model.js';
 import type { CockpitRange } from '../../range.js';
 import { tePageNames } from '../../strings/te/common.js';
-import { brand, brandMarks } from './brand.js';
+import { providerMarkFile } from '../../provider-marks.js';
+import { brand } from './brand.js';
 import type { TEForm } from './index.js';
 import type { ModelKey, QuotaRow } from './quota.js';
 import type { TE } from './state.js';
@@ -74,23 +75,41 @@ export const bar = (value: number, count = 12, needle?: number) =>
   `<span class="te-bar" aria-hidden="true">${Array.from({length: count}, (_, index) =>
     `<i class="${index < Math.round(percent(value) * count / 100) ? 'lit' : ''}${needle === index ? ' needle' : ''}"></i>`).join('')}</span>`;
 
-export const brandID = (row: QuotaRow) => row.row.vendorKey && Object.hasOwn(brandMarks, row.row.vendorKey) ? row.row.vendorKey : row.row.id;
+export const brandID = (row: QuotaRow) => row.row.vendorKey && providerMarkFile(row.row.vendorKey) ? row.row.vendorKey : row.row.id;
 export const rowBrand = (c: TE, row: QuotaRow) => brand(brandID(row), c.local(row.row.name));
 
-/** Q2: when the number on screen was read. Today a time, yesterday the word, earlier the month and day (12/13). Calendar days, not 24 hours. */
-export function readAt(c: TE, observed: number, now: number): string {
+/** Calendar days, not 24 hours. */
+function daysBefore(observed: number, now: number): number {
   const day = (at: number) => { const date = new Date(at); return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); };
-  const days = Math.round((day(now) - day(observed)) / 86_400_000);
+  return Math.round((day(now) - day(observed)) / 86_400_000);
+}
+
+/** Q2: when the number on screen was read. Today a time, yesterday the word, earlier the month and day (12/13). */
+export function readAt(c: TE, observed: number, now: number): string {
+  const days = daysBefore(observed, now);
   if (days <= 0) return c.shortTime(observed);
   if (days === 1) return c.text('yesterday');
   const date = new Date(observed);
   return (date.getMonth() + 1) + '/' + date.getDate();
 }
 
-export function observe(c: TE, row: QuotaRow, now: number): string {
+/** #2592: a kept reading whose last read failed. Go draws it as old, so it keeps its numbers and its lane, and its status
+ * says it could not be read. A failed verdict is not one: it draws no grey numbers. */
+export const keptAfterFailure = (row: QuotaRow) => !row.failed && row.stale && (row.account?.lastFailure?.code ?? 'ok') !== 'ok';
+
+/** #2592: nothing listed can be read, and at least one still shows its kept numbers, so the list is no calm one. A row that
+ * waits for consent is read by nobody and does not count. */
+export const nothingReadable = (rows: readonly QuotaRow[]) =>
+  rows.some(keptAfterFailure) && rows.every(row => row.consent || row.failed || keptAfterFailure(row));
+
+/** A row in an All list is narrow: a failed reading takes the short words there, so its time or day is not cut off. */
+export function observe(c: TE, row: QuotaRow, now: number, narrow = false): string {
   if (!Number.isFinite(row.observed)) return row.failed ? c.text('cannotRead') : '';
-  if (row.failed) return c.text('failed') + readAt(c, row.observed, now);
+  if (row.failed || keptAfterFailure(row)) {
+    if (!narrow) return c.text('failed') + readAt(c, row.observed, now);
+    return c.text('failedShort') + (daysBefore(row.observed, now) === 1 ? c.text('yesterdayShort') : readAt(c, row.observed, now));
+  }
   if (!row.stale) return '';
   const minutes = (now - row.observed) / 60_000;
-  return minutes < 60 ? c.since(minutes) + c.text('ago') : c.text('last') + c.shortTime(row.observed);
+  return minutes < 60 ? c.since(minutes) + c.text('ago') : c.text('last') + readAt(c, row.observed, now);
 }

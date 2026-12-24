@@ -28,6 +28,9 @@ public struct EngineMenuRefreshResult {
     private let adapter: EngineDockContentProvider
     /// D466: the content provider that owns the shared news clock (the cockpit's news bridge asks it).
     var contentProvider: EngineDockContentProvider { adapter }
+    /// The rows of the native Glance and widget. It asks only while a face wants them; no face is mounted yet.
+    private(set) lazy var teSurfaces = TEEngineSurfaces(store: store, client: client,
+        seen: { [weak self] in self?.seenSubscriptions?.ids }, now: { [clock] in clock.now() })
     private let admittedCache = HostPairedContentCache()
     private var deadlineLifecycleSuspended = false
     private var pendingProjectionReplacement = false
@@ -219,10 +222,13 @@ public struct EngineMenuRefreshResult {
     public private(set) var seenSubscriptions: DockSeenSubscriptionsStore?
     public var menuDidChange: (() -> Void)?
     public private(set) var latestSettings: SettingsApplication?
+    func isHidden(_ memberID: String) -> Bool { latestSettings?.snapshot.preferences.subscriptions.hiddenIDs.contains(memberID) ?? false }
     public var settingsDidChange: ((SettingsApplication) -> Void)?
     public func applySettings(_ value: SettingsApplication) {
         latestSettings = value
+        updateReadExclusions(value.snapshot.preferences.subscriptions.hiddenIDs)
         setLanguage(value.snapshot.preferences.language.rawValue)
+        teSurfaces.configure(value.snapshot.preferences)
         dock.apply(value)
         settingsDidChange?(value)
         menuDidChange?()
@@ -556,7 +562,22 @@ public struct EngineMenuRefreshResult {
         } ?? ""
         return .init(title: title, detail: detail.isEmpty ? fallbackStatusText : detail)
     }
+    /// #2672: what the engine must not read. The app decides it (hidden in Settings); the engine only gets the list.
+    private var readExclusions: (members: [String], revision: UInt64)?
+    var hasReadExclusions: Bool { readExclusions != nil }
+    func updateReadExclusions(_ hidden: Set<String>) {
+        let members = hidden.sorted()
+        guard members != readExclusions?.members else { return }
+        readExclusions = (members, (readExclusions?.revision ?? 0) + 1)
+        Task { await sendReadExclusions() }
+    }
+    /// The client drops a list it already has, so a caller that needs the current one in place first just awaits this.
+    func sendReadExclusions() async {
+        guard let readExclusions else { return }
+        await client.exclude(readExclusions.members, revision: readExclusions.revision)
+    }
     public func start() async {
+        await sendReadExclusions()
         do { _ = try await client.start(); _ = try await client.subscribeRows(timeout: nil) }
         catch { /* Accepted client events own errors and current data, never the Task completion. */ }
         do { _ = try await client.consent(timeout: nil) }
@@ -564,6 +585,8 @@ public struct EngineMenuRefreshResult {
     }
     public func refresh(prepared: (@MainActor @Sendable (WireRequestID) -> Void)? = nil,
                         onResult: (@MainActor (Result<EngineMenuRefreshResult, Error>) -> Void)? = nil) async {
+        // A refresh pressed right after a hide must not reach the engine ahead of it.
+        await sendReadExclusions()
         var replies:[(WireRequestID,[WireRefreshScheduled])]=[]
         let token=onResult == nil ? nil : store.observeRefreshReplies { replies.append(($0,$1)) }
         defer { if let token { store.removeRefreshReplyObserver(token) } }
@@ -580,7 +603,7 @@ public struct EngineMenuRefreshResult {
         }
         catch { onResult?(.failure(error)) /* No automatic retry or optimistic value. */ }
     }
-    func suspendDeadlines() { deadlineLifecycleSuspended = true; activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
-    func resumeDeadlines() { deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
-    public func stop() async { finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
+    func suspendDeadlines() { teSurfaces.setSuspended(true); deadlineLifecycleSuspended = true; activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
+    func resumeDeadlines() { teSurfaces.setSuspended(false); deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
+    public func stop() async { teSurfaces.stop(); finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
 }

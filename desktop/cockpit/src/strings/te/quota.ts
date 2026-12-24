@@ -15,8 +15,8 @@ export const teEdgeWords = {
     formatSettings: '在订阅里查看这家的读取方式', gap: '空档', estimate: '按近期速度估算',
     through: '那段时间还能用的：', atPace: '（按当前速度）',
     unknownCover: '读数还不够，估不出来', nobodyCovers: '那段时间没有一直能用的订阅（按当前速度）',
-    projectedGap: '{name} {window}额预计空档约 {span}（按当前速度）',
-    exhausted: '{name} {window}额度已用完 · {reset} 恢复', expected: '预计用完', inspect: '查看空档',
+    projectedGap: '{name} {window}预计空档约 {span}（按当前速度）',
+    exhausted: '{name} {window}已用完 · {reset} 恢复', expected: '预计用完', inspect: '查看空档',
     busy: '正在读取额度…', busyNote: '读取服务重启时会自动重试' },
 } as const;
 
@@ -38,29 +38,96 @@ export function teGapSpan(locale: keyof typeof teCopy, milliseconds: number): st
   return locale === 'zh-CN' ? `${count} 小时` : `${count} ${count === 1 ? 'hour' : 'hours'}`;
 }
 
-/** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. */
+/** A subscription's monthly quota has one name everywhere (#2607). "MCP" is only ZCode's call count. */
+/** A window's name as a Chinese quota noun: 周额. A name that already says 额 (其他额度, 其他额度 2) takes no second one, and a
+ *  numbered name (每周 2) stands as it is. */
+export const teZhQuota = (name: string, noun = '额') => !name || /额度?( \d+)?$| \d+$/.test(name) ? name : name + noun;
+/** The same in a sentence of either language: English takes the name as it is. */
+export const teQuotaNoun = (locale: 'en' | 'zh-CN', name: string, full = false) => locale === 'zh-CN' ? teZhQuota(name, full ? '额度' : '额') : name;
+
+export const teMonth = { en: 'Month', 'zh-CN': '月' } as const;
+/** The second column: its title, and what a month's small text starts with while weeks stand in the same column. */
+export const teLongColumn = {
+  en: { week: 'Week', month: 'Month', both: 'Week / Month', prefix: 'mo' },
+  'zh-CN': { week: '周', month: '月', both: '周 / 月', prefix: '月' },
+} as const;
+
+/** The Glance's own words (#2607). Nothing here says a quota lasts unless the engine judged it. */
+export const teGlanceWords = {
+  en: {
+    all: (count: number) => `Quota · All ${count}`, more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Deck`,
+    unread: 'not read yet · see what first', waiting: 'waiting for consent',
+    used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)', week: 'week', month: 'month', day: 'day', other: 'other', tighterHidden: (name: string) => `${name} is tighter, not shown here`, read: (time: string) => `read ${time}`,
+    nothingNow: 'Nothing can be read now', noCurrent: 'No current reading', noRunOut: 'No early run-out known',
+    noneCurrent: (count: number) => `None of the ${count} has a current reading`,
+    lastsNamed: (names: string[]) => {
+      const all = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)} last to their reset` : `${names[0]} lasts to its reset`;
+      return all[0]!.toUpperCase() + all.slice(1);
+    },
+    restLasts: (count: number) => `The other ${count} last to their reset`,
+    restSome: (good: number, count: number) => `${good} of the other ${count} last to their reset`,
+    restChanges: (count: number, days: number) => `${count} more ${count === 1 ? 'change' : 'changes'} in these ${days} days, see the rows`,
+    restNone: (count: number) => `No early run-out known for the other ${count}`,
+    restNoneWithin: (count: number, days: number) => `No early run-out known in ${days} days for the other ${count}`,
+  },
+  'zh-CN': {
+    all: (count: number) => `额度 · 全部 ${count} 个`, more: (count: number) => `另外 ${count} 个`, moreLabel: (count: number) => `另外 ${count} 个，在完整面板里看`,
+    unread: '还没读 · 进去看要读什么', waiting: '等你同意',
+    used: '用完', payg: '按量', separator: '、', lastsOne: '够用到恢复', lastsAll: '都够用到恢复', pace: '（按当前速度）', week: '周', month: '月', day: '日', other: '其他', tighterHidden: (name: string) => `${name}更紧，这里没显示`, read: (time: string) => `${time} 读到`,
+    nothingNow: '现在都读不到', noCurrent: '没有当前读数', noRunOut: '没有已知的提前用完',
+    noneCurrent: (count: number) => `${count} 个都没有当前读数`,
+    lastsNamed: (names: string[]) => names.length > 1 ? `${names.slice(0, -1).join('、')}和${names.at(-1)}都够用到恢复` : `${names[0]}够用到恢复`,
+    restLasts: (count: number) => `其余 ${count} 个都够用到恢复`,
+    restSome: (good: number, count: number) => `其余 ${count} 个里，${good} 个够用到恢复`,
+    restChanges: (count: number, days: number) => `还有 ${count} 个这 ${days} 天里有变化，看上面的行`,
+    restNone: (count: number) => `其余 ${count} 个没有已知的提前用完`,
+    restNoneWithin: (count: number, days: number) => `其余 ${count} 个 ${days} 天内没有已知的提前用完`,
+  },
+} as const;
+
+/** When a quota is back, in one unit for the narrow rows: the whole form, and the one without "后" / "in". Each unit
+ *  rounds up, as teCountdown does (Q12: time still to wait is never written earlier than the truth). An unknown time is
+ *  said, never left out. */
+export function teBackIn(locale: keyof typeof teCopy, milliseconds: number, long: boolean): [string, string] {
+  const zh = locale === 'zh-CN';
+  const minutes = Math.max(1, Math.ceil(milliseconds / 60_000)), hours = Math.ceil(milliseconds / 3_600_000);
+  const time = !Number.isFinite(milliseconds) ? (zh && long ? '?天' : '?') : minutes < 60 ? minutes + (zh ? '分' : 'm') :
+    hours < 24 ? hours + (zh ? '时' : 'h') : Math.ceil(milliseconds / 86_400_000) + (zh ? '天' : 'd');
+  return zh ? [time + '后', time] : ['in ' + time, time];
+}
+
+/** A duration of days and hours without its hours, for a column too narrow for both: "20d 20h" reads "20d". */
+export const teWithoutHours = (duration: string) => duration.replace(/(\d+(?:d|天)) ?\d+(?:h|时)/, '$1');
+
+/** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. A further limit over
+ *  the same period keeps its own name (#2988). */
 export function teWindowWord(locale: keyof typeof teCopy, window: { role: string; durationSeconds: number | null; label: { en: string; zh: string } }): string {
-  if (locale === 'zh-CN') return window.label.zh;
+  if (locale === 'zh-CN') return window.role === 'weekly' && window.label.zh === '每周' ? '周' : window.label.zh;
+  // The engine's names for a limit nothing identifies, or one of two alike: saying only the period would merge them.
+  if (/^Other limit| \d+$/.test(window.label.en)) return window.label.en;
   if (window.durationSeconds === 18_000) return '5-hour';
-  return window.role === 'weekly' ? 'weekly' : window.label.en;
+  return window.role === 'weekly' ? 'weekly' : window.label.en === teMonth.en ? 'monthly' : window.label.en;
 }
 
 /** Q15: a trusted early run-out, written on the window's own line. The time is the same number as the conclusion line. */
-export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: { text: string; dated: boolean }): string {
-  return locale === 'zh-CN' ? `约 ${time} 用完（按当前速度）` : `${dated ? 'Out' : 'Runs out'} ~${time} (at current pace)`;
+export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: { text: string; dated: boolean }, basis = true): string {
+  return locale === 'zh-CN' ? `约 ${time} 用完${basis ? '（按当前速度）' : ''}` : `${dated ? 'Out' : 'Runs out'} ~${time}${basis ? ' (at current pace)' : ''}`;
 }
 
 export const teQuotaWords = {
   en: {
-    unknownReset: 'Time unknown',
+    unknownReset: 'Time unknown', unknownAfterLabel: 'unknown',
     slowerPace: 'Below even pace',
     fasterPace: 'Above even pace',
     waitForReset: 'Wait for the reset',
     failedAll: "Can't read the latest quota · the greyed numbers are the last read",
+    unreadNow: 'Nothing can be read right now',
     backToNow: 'Back to now',
     dragHelp: 'Drag or press ▶ to look ahead',
     previousEvent: 'Previous event',
     nextEvent: 'Next event',
+    savedKeyRefused: 'The saved key no longer works',
+    savedKeyHint: 'Replace or remove it in Subscriptions.',
     keychainAccess: 'Keychain access needed',
     keychainHint: 'Review this tool’s Keychain access in Subscriptions.',
     subscriptionPermissionsHint: 'Review this tool’s reading permissions in Subscriptions.',
@@ -70,18 +137,23 @@ export const teQuotaWords = {
     networkHint: 'Check the connection and retry now.',
     lastSuccessful: 'Last successful read ',
     noPrevious: 'There is no previous reading for this subscription.',
+    lastOk: 'last ok ',
+    greyedUntilRead: 'Greyed numbers are from then; a new read replaces them',
     openSystemSettings: 'Open System Settings',
   },
   'zh-CN': {
-    unknownReset: '时间未知',
+    unknownReset: '时间未知', unknownAfterLabel: '时间未知',
     slowerPace: '用得比时间慢',
     fasterPace: '用得比时间快',
     waitForReset: '等它恢复',
     failedAll: '读不到最新额度 · 下面是上次读到的数（已变灰）',
+    unreadNow: '现在都读不到',
     backToNow: '回到现在',
     dragHelp: '拖动或按 ▶ 看以后',
     previousEvent: '上一件',
     nextEvent: '下一件',
+    savedKeyRefused: '保存的密钥已失效',
+    savedKeyHint: '在订阅管理中更换或移除它',
     keychainAccess: '需要钥匙串访问权限',
     keychainHint: '在订阅管理中查看该工具的钥匙串访问权限',
     subscriptionPermissionsHint: '在订阅管理中查看该工具的读取权限',
@@ -91,6 +163,8 @@ export const teQuotaWords = {
     networkHint: '检查网络连接后重试',
     lastSuccessful: '上次成功 ',
     noPrevious: '这项订阅还没有成功读取的额度',
+    lastOk: '上次成功 ',
+    greyedUntilRead: '上面是那时读到的数，已经变灰；读到新的会自动换掉',
     openSystemSettings: '打开系统设置',
   },
 } as const;
@@ -105,26 +179,34 @@ export const teEventMonthDay = {
 export const teGlanceConclusion = {
   en: {
     unavailable: 'Nothing available now · return time unknown',
-    earliest: (name: string, time: string) => `Nothing available now · earliest: ${name} back ${time}`,
-    none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range}`,
+    // The whole form, then the one a long name or date leaves room for: the time is never cut.
+    earliest: (name: string, time: string) => [`None available · ${name} back ${time}`, `${name} back ${time}`],
+    // A sentence writes the days out; the bare "30d" is the label of a key (D516 #6).
+    none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range === '30d' ? '30 days' : range}`,
     // An empty time is the preview's form: the plate before the text already says when (spec section 5).
     restore: (time: string) => ['back', time].filter(Boolean).join(' '),
     overage: (time: string) => ['back within quota', time, '(pay-as-you-go now)'].filter(Boolean).join(' '),
     forecast: (window: string, time: string) => [window, 'runs out', time && `~${time}`, '(at current pace)'].filter(Boolean).join(' '),
     reset: (window: string, time: string) => [window, 'resets', time].filter(Boolean).join(' '),
     announced: (time: string) => ['announced reset', time, '(unconfirmed)'].filter(Boolean).join(' '),
+    // The compact form of an overflowing line: the event's mark says it is only announced, the title keeps the full text.
+    announcedShort: (time: string) => ['announced reset', time].filter(Boolean).join(' '),
+    // The preview's shortest form; its time is on the plate.
+    announcedBrief: 'announced',
     confirmed: (time: string) => ['extra reset', time, '(confirmed)'].filter(Boolean).join(' '),
     page: (page: number) => ` (page ${page})`,
   },
   'zh-CN': {
     unavailable: '现在都用不了 · 恢复时间未知',
-    earliest: (name: string, time: string) => `现在都用不了 · 最早 ${name} ${time} 恢复`,
+    earliest: (name: string, time: string) => [`现在都用不了 · 最早 ${name} ${time} 恢复`],
     none: (range: string) => `${range}内没有已知变化`,
     restore: (time: string) => [time, '恢复'].filter(Boolean).join(' '),
     overage: (time: string) => [time, '回到额度内（现在按量）'].filter(Boolean).join(' '),
-    forecast: (window: string, time: string) => `${window ? window + '额' : ''}${time ? `约 ${time} ` : ''}用完（按当前速度）`,
-    reset: (window: string, time: string) => `${window ? window + '额' : ''}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
+    forecast: (window: string, time: string) => `${teZhQuota(window)}${time ? `${/\d$/.test(window) ? ' ' : ''}约 ${time} ` : ''}用完（按当前速度）`,
+    reset: (window: string, time: string) => `${teZhQuota(window)}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
     announced: (time: string) => time ? `官宣 ${time} 重置（待确认）` : '官宣重置（待确认）',
+    announcedShort: (time: string) => time ? `官宣 ${time} 重置` : '官宣重置',
+    announcedBrief: '官宣重置',
     confirmed: (time: string) => `${time ? time + ' ' : ''}额外重置（已确认）`,
     page: (page: number) => `（第 ${page} 页）`,
   },
@@ -176,6 +258,11 @@ export function teResetText(locale: keyof typeof teCopy, duration: string, deple
     (depleted ? 'Resets in ' : 'In ') + duration;
 }
 
+/** A one-time grant's end. It lapses then; nothing resets or comes back. */
+export function teExpiryText(locale: keyof typeof teCopy, duration: string) {
+  return locale === 'zh-CN' ? duration + '后到期' : 'Expires in ' + duration;
+}
+
 /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; null without a duration. */
 export function teShortWindow(locale: keyof typeof teCopy, seconds: number | null): string | null {
   if (!seconds) return null;
@@ -209,7 +296,7 @@ export function teReserveText(locale: keyof typeof teCopy, count: number) {
 /** D759: the estimate and its smaller pace qualifier share one conclusion line. */
 export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time: string) {
   if (locale === 'zh-CN') {
-    return { detail: `${window ? window + '额' : ''}约 ${time} 用完`, basis: '（按当前速度）' };
+    return { detail: `${teZhQuota(window)}${/\d$/.test(window) ? ' ' : ''}约 ${time} 用完`, basis: '（按当前速度）' };
   }
   return { detail: `${window ? window + ' ' : ''}runs out ~${time}`, basis: ' (at current pace)' };
 }
@@ -240,6 +327,11 @@ export const teTapeLegend = {
     peak: 'Official peak, counts faster',
     peakTentative: 'Peak (tentative), counts faster',
     peakMissing: 'Peak rules unavailable',
+    peakHatch: (hours: string) => 'Hatching = peak, ' + hours,
+    peakHatchTentative: { none: '', all: ' (tentative)', some: ' (some tentative)' },
+    peakHoursDiffer: 'hours differ',
+    peakFrom: (start: string) => 'from ' + start,
+    peakList: ', ',
   },
   'zh-CN': {
     available: '额度内可用',
@@ -248,6 +340,11 @@ export const teTapeLegend = {
     forecast: '按当前速度会用完（估算）',
     peak: '官方高峰，扣得快',
     peakTentative: '高峰（暂定），扣得快',
-    peakMissing: '还没有高峰规则',
+    peakMissing: '读不到高峰规则',
+    peakHatch: (hours: string) => '斜线 = 高峰 ' + hours,
+    peakHatchTentative: { none: '', all: '（暂定）', some: '（部分暂定）' },
+    peakHoursDiffer: '各段时间不同',
+    peakFrom: (start: string) => start + ' 起',
+    peakList: '、',
   },
 } as const;

@@ -771,7 +771,16 @@
     {
       "file": "RowsWidgetRefill.json",
       "type": "RowsWidgetRefill",
-      "optional": [],
+      "optional": [
+        {
+          "field": "fromEmpty",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "windowId",
         "at"
@@ -820,6 +829,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "expiresAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         },
         {
           "field": "observedAt",
@@ -1350,6 +1367,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "hiddenSubscriptions",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1749,6 +1774,14 @@
       "optional": [
         {
           "field": "redBelow",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "hiddenSubscriptions",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -3017,6 +3050,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "doNotRead",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -3197,6 +3238,25 @@
       ]
     },
     {
+      "file": "WireReadExclusions.json",
+      "type": "WireReadExclusions",
+      "optional": [],
+      "required": [
+        "members"
+      ]
+    },
+    {
+      "file": "WireReaderKeyHandoff.json",
+      "type": "WireReaderKeyHandoff",
+      "optional": [],
+      "required": [
+        "schemaVersion",
+        "provider",
+        "region",
+        "key"
+      ]
+    },
+    {
       "file": "WireReaderKeyParams.json",
       "type": "WireReaderKeyParams",
       "optional": [],
@@ -3209,12 +3269,22 @@
     {
       "file": "WireReaderKeyResult.json",
       "type": "WireReaderKeyResult",
-      "optional": [],
+      "optional": [
+        {
+          "field": "refused",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "schemaVersion",
         "provider",
         "region",
         "present",
+        "inKeychain",
         "otherKeyFound",
         "outcome"
       ]
@@ -3428,7 +3498,24 @@
     {
       "file": "WireSurface.json",
       "type": "WireSurface",
-      "optional": [],
+      "optional": [
+        {
+          "field": "rangeDays",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "columns",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "state",
         "title",
@@ -3484,6 +3571,37 @@
       ]
     },
     {
+      "file": "WireSurfaceCell.json",
+      "type": "WireSurfaceCell",
+      "optional": [
+        {
+          "field": "bar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "value",
+        "unit",
+        "detail",
+        "detailShort",
+        "mark",
+        "emphasis"
+      ]
+    },
+    {
+      "file": "WireSurfaceColumns.json",
+      "type": "WireSurfaceColumns",
+      "optional": [],
+      "required": [
+        "short",
+        "long"
+      ]
+    },
+    {
       "file": "WireSurfaceDay.json",
       "type": "WireSurfaceDay",
       "optional": [
@@ -3523,6 +3641,22 @@
         },
         {
           "field": "bar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "short",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "long",
           "omission": true,
           "null": false,
           "wrongType": false,

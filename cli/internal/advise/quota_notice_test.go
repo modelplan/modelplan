@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -346,14 +347,76 @@ func TestSpendNoticesShareTheMarksAndTheCap(t *testing.T) {
 	s := Load(t.TempDir())
 	a := claude("medium", 60, 3*time.Hour, 300)
 	a.Windows[0].RunsOutInMinutes = n(50)
-	s.QuotaNotices("thread", &a, now)
+	told := s.QuotaNotices("thread", &a, now)
+	// #2020: in Claude Code the start of a subagent states the notice in force once more, the same facts.
+	if got := s.SpendNotices("thread", &a, now); !reflect.DeepEqual(got, told) || len(got) != 1 {
+		t.Fatalf("first subagent after the prompt's notice: %+v, want %+v", got, told)
+	}
 	if got := s.SpendNotices("thread", &a, now); len(got) != 0 {
-		t.Fatalf("already told on the prompt: %+v", got)
+		t.Fatalf("second subagent in the same cycle: %+v", got)
 	}
 	if got := s.SpendNotices("other", &a, now); len(got) != 1 {
 		t.Fatalf("spawn in a thread not yet told: %+v", got)
 	}
 	if got := s.SpendNotices("other", &a, now); len(got) != 0 {
 		t.Fatalf("repeat: %+v", got)
+	}
+}
+
+// #2020: the restatement is once per cycle and session, only while the pace notice holds, only in
+// Claude Code, and never for a used-up window the prompt already named.
+func TestSubagentStartRestatesAPaceNoticeOncePerCycle(t *testing.T) {
+	cache := t.TempDir()
+	save := func(s *State) {
+		t.Helper()
+		if err := s.Save(cache, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := Load(cache)
+	a := weekAt(35, 6*time.Hour)
+	if got := kinds(s.QuotaNotices("thread", &a, now)); got != "fast:weekly+runout" {
+		t.Fatalf("prompt: %q", got)
+	}
+	save(s)
+	stale := Load(cache) // a prompt running beside the hooks
+	for i, want := range []string{"fast:weekly+runout", "", ""} {
+		if got := kinds(ClaimSpendNotices(cache, "thread", &a, now, stateLockWait)); got != want {
+			t.Fatalf("subagent %d: %q, want %q", i+1, got, want)
+		}
+	}
+	stale.NoteShown(Event{Type: BetterModel, Key: "better|test"}, now)
+	save(stale)
+	if got := kinds(ClaimSpendNotices(cache, "thread", &a, now, stateLockWait)); got != "" {
+		t.Fatalf("a stale save lost the subagent mark: %q", got)
+	}
+	// The notice no longer holds: nothing, though a prompt told it earlier in this cycle.
+	s = Load(t.TempDir())
+	s.QuotaNotices("thread", &a, now)
+	slow := weekAt(35, 6*24*time.Hour)
+	slow.Windows[0].ResetsAt = a.Windows[0].ResetsAt
+	if got := kinds(s.SpendNotices("thread", &slow, now)); got != "" {
+		t.Fatalf("no longer in force: %q", got)
+	}
+	// The next cycle states it again.
+	s = Load(cache)
+	next := weekAt(35, time.Hour)
+	if got := kinds(s.SpendNotices("thread", &next, now)); got != "fast:weekly+runout" {
+		t.Fatalf("next cycle: %q", got)
+	}
+	// Used up is no pace notice, and Codex keeps one line per cycle over both hooks.
+	s = Load(t.TempDir())
+	out := weekAt(100, 6*time.Hour)
+	s.QuotaNotices("thread", &out, now)
+	if got := kinds(s.SpendNotices("thread", &out, now)); got != "" {
+		t.Fatalf("used up, told on the prompt: %q", got)
+	}
+	codex := weekAt(35, 6*time.Hour)
+	codex.Source = "codex"
+	if got := kinds(s.QuotaNotices("codex-thread", &codex, now)); got != "fast:weekly+runout" {
+		t.Fatalf("codex prompt: %q", got)
+	}
+	if got := kinds(s.SpendNotices("codex-thread", &codex, now)); got != "" {
+		t.Fatalf("codex spawn repeated the prompt: %q", got)
 	}
 }

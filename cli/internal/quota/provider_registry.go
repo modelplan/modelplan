@@ -124,9 +124,16 @@ func (r *providerRegistry) Owner(routeID string) (string, bool) {
 }
 
 // adapterAllowsScopeRefresh checks the candidates of the legacy adapter-wide
-// refresh. A multi-scope adapter must dispatch a selected route explicitly;
-// until that selector is wired, a scope refresh cannot authorize its other routes.
-func adapterAllowsScopeRefresh(vendor, scope string, state consent.State, mode string) bool {
+// refresh. A multi-scope adapter names its selected route (routeSelector) and
+// only that route is authorized; without a selector a scope refresh cannot
+// authorize the adapter's other routes.
+func adapterAllowsScopeRefresh(p Paths, vendor, scope string, state consent.State, mode string) bool {
+	if selector, ok := readerAdapters[vendor].(routeSelector); ok {
+		selected := selector.SelectedRoute(p)
+		route, declared := declaredRoutes(selected)
+		owner, owned := providers.Owner(selected)
+		return declared && owned && owner == vendor && route.Scope == scope && routePermitted(selected, state, mode)
+	}
 	routes := providers.Routes(vendor)
 	if len(routes) == 0 {
 		return false
@@ -167,7 +174,7 @@ func entryFromReading(provider string, reading contract.Reading) codexbarEntry {
 		if at.IsZero() {
 			at = reading.ObservedAt
 		}
-		window := Window{Kind: w.Kind, Limit: w.Limit, Disabled: w.Disabled, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, ScopeKnown: w.ScopeKnown, UsedPercent: w.UsedPercent, WindowMinutes: w.WindowMinutes, DurationUnreported: w.DurationUnreported, ResetsAt: w.ResetsAt, ResetMode: w.ResetMode, ObservedAt: at, UsedUSD: w.UsedUSD, LimitUSD: w.LimitUSD, OverageAllowed: w.OverageAllowed}
+		window := Window{Kind: w.Kind, Limit: w.Limit, Disabled: w.Disabled, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, ScopeKnown: w.ScopeKnown, UsedPercent: w.UsedPercent, WindowMinutes: w.WindowMinutes, DurationUnreported: w.DurationUnreported, ResetsAt: w.ResetsAt, ResetMode: w.ResetMode, ExpiresAt: w.ExpiresAt, ObservedAt: at, UsedUSD: w.UsedUSD, LimitUSD: w.LimitUSD, OverageAllowed: w.OverageAllowed}
 		if w.Requests != nil {
 			requests := RequestUsage(*w.Requests)
 			window.Requests = &requests

@@ -68,14 +68,21 @@ import WebKit
         knobTracking = area
     }
 
+    var allowsKnobHint: Bool { lastFrame?.tour == nil && input.knob.enabled }
+
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
-    override func mouseExited(with event: NSEvent) { dismissKnobHint() }
+    override func mouseExited(with event: NSEvent) {
+        input.hoverTier(at: nil)
+        dismissKnobHint()
+    }
     override func mouseMoved(with event: NSEvent) {
-        guard NSEvent.pressedMouseButtons == 0, input.knob.enabled, let knob = input.parts["knob"] else {
+        guard NSEvent.pressedMouseButtons == 0, allowsKnobHint, let knob = input.parts["knob"] else {
+            input.hoverTier(at: nil)
             dismissKnobHint()
             return
         }
         let point = controls.layoutPoint(inParent: convert(event.locationInWindow, from: nil))
+        input.hoverTier(at: point)
         let target: KnobHintTarget?
         if let tier = input.tier(at: point) { target = .tier(tier) }
         else {
@@ -91,7 +98,7 @@ import WebKit
         knobHintTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Int(delay)))
             guard !Task.isCancelled, let self, self.knobHintTarget == target,
-                  self.input.knob.enabled, let window = self.window, window.isKeyWindow else { return }
+                  self.allowsKnobHint, let window = self.window, window.isKeyWindow else { return }
             self.showKnobHint(self.knobHintText(target, english: self.presentation.locale == .en), in: window)
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
@@ -198,6 +205,10 @@ import WebKit
             guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
             return self.input.tier(at: point)
         }
+        controls.missingTierAtPoint = { [weak self] point in
+            guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
+            return self.input.missingTier(at: point)
+        }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -231,7 +242,7 @@ import WebKit
         presentation = appearance
         controls.presentation = appearance
         input.setKeySounds(appearance.teKeySounds)
-        input.knob.reduceMotion = appearance.reduceMotion || appearance.teMotionOff
+        input.knob.reduceMotion = appearance.reduceMotion
         input.lever.reduceMotion = input.knob.reduceMotion
         if let lastFrame { paint(lastFrame) }
     }
@@ -256,7 +267,7 @@ import WebKit
             input.clear()
             controls.legends = []
         }
-        if frame.currentTier != previous?.currentTier || frame.previewTier != previous?.previewTier ||
+        if frame.tour != previous?.tour || frame.currentTier != previous?.currentTier || frame.previewTier != previous?.previewTier ||
             frame.recommendedTier != previous?.recommendedTier || frame.fallbackTier != previous?.fallbackTier ||
             frame.disabled != previous?.disabled { dismissKnobHint() }
         knobLearned = knobLearned || frame.previewTier != nil
@@ -271,7 +282,7 @@ import WebKit
            previous.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .off,
            frame.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .white,
            !controls.disabled.contains("key-alert"), window?.isVisible == true,
-           !presentation.reduceMotion, !presentation.teMotionOff {
+           !presentation.reduceMotion {
             controls.pulseAlert()
         }
     }
@@ -297,10 +308,10 @@ import WebKit
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
         controls.paintRangePreview(frame.sliderPreview, lever: input.lever.position,
-                                   reduceMotion: presentation.reduceMotion || presentation.teMotionOff)
+                                   reduceMotion: presentation.reduceMotion)
         metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: angle,
                     leverPosition: input.lever.position, focus: input.focusRing,
-                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blankModelKeys)
+                    reduceMotion: presentation.reduceMotion, blankKeys: blankModelKeys)
     }
 
     // A physical model key is empty only when the page marks it unavailable and supplies no legend.
@@ -370,7 +381,8 @@ private final class RangePreviewMark: NSView {
         // The printed tiers extend beyond the knob view. Resolve them in the
         // control layer before AppKit tests individual subviews.
         let local = layoutPoint(inParent: point)
-        if !isHiddenOrHasHiddenAncestor, bounds.contains(local), tierAtPoint?(local) != nil,
+        if !isHiddenOrHasHiddenAncestor, bounds.contains(local),
+           tierAtPoint?(local) != nil || missingTierAtPoint?(local) != nil,
            let knob = subviews.first(where: { ($0 as? DeckPartView)?.id == "knob" }),
            !knob.isHiddenOrHasHiddenAncestor {
             return knob
@@ -386,6 +398,8 @@ private final class RangePreviewMark: NSView {
     }
 
     var tierAtPoint: ((CGPoint) -> TEEffortLevel?)?
+    /// A printed tier the model lacks still takes the press, to say why; it is never highlighted.
+    var missingTierAtPoint: ((CGPoint) -> TEEffortLevel?)?
     private var tierTracking: NSTrackingArea?
     private var hoveredTier: TEEffortLevel? { didSet { if hoveredTier != oldValue { needsDisplay = true } } }
     private var lastAlertPulse: CFTimeInterval = -.infinity
@@ -668,8 +682,9 @@ private func deckColor(_ rgb: [Double]) -> CGColor {
     init?(_ id: String, bundle: VerifiedCockpitBundle) {
         guard id.range(of: "^[a-z0-9-]+$", options: .regularExpression) != nil else { return nil }
         let names = ["openai": "openai-white", "zai": "zai-white", "kimi": "kimi-white"]
-        let file = (names[id] ?? id) + (id == "antigravity" ? ".png" : ".svg")
-        guard let data = try? bundle.resource(path: "assets/brands/" + file),
+        let file = "assets/brands/" + (names[id] ?? id)
+        // A mark ships as vector or raster; the legend names the artwork, not its file type.
+        guard let data = (try? bundle.resource(path: file + ".svg")) ?? (try? bundle.resource(path: file + ".png")),
               let image = NSImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
         let scale = 256 / max(image.size.width, image.size.height)
         let w = Int(ceil(image.size.width * scale)), h = Int(ceil(image.size.height * scale))

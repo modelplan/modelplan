@@ -7,7 +7,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admission, busyReason, guardedBuild, lastSuccesses, manifestsChanged, renewalDue, SEED_SLOTS, SEED_STEP } from "../mac-compile/seed-renew.mjs";
-import { HOSTED_NEVER_RUN, forHosted, SPI_FLAG, withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
+import { parseWorkflowYaml } from "../workflow-policy.mjs";
+import { HOSTED_NEVER_RUN, forHosted, SPI_FLAG, SPI_PACKAGES,withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
+
+const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 
 const files = {
   "desktop/native/Package.swift": "",
@@ -152,6 +155,18 @@ test("a Settings-only change builds the wired verification host with the SPI fla
   assert.deepEqual(v.map((r) => r.flags), [SPI_FLAG]);
   assert.ok(rows.some((r) => r.dir === `${N}/ModelPlanAppIntegration` && r.flags === SPI_FLAG));
   assert.ok(!rows.some((r) => r.dir === N), "root does not depend on Settings");
+});
+
+test("#3027: CockpitWeb's test targets are also built with the SPI flag, as the merge group compiles them", () => {
+  assert.ok(SPI_PACKAGES.includes(`${N}/ModelPlanCockpitWeb`));
+  const web = `${N}/ModelPlanCockpitWeb`;
+  const f = { [`${web}/Package.swift`]: "", [`${web}/Tests/T.swift`]: "final class CockpitTests: XCTestCase {}" };
+  const changed = [`${web}/Tests/T.swift`];
+  const rows = withTestTargets(plan(changed, Object.keys(f), (p) => f[p]), Object.keys(f), changed, (p) => f[p]);
+  assert.deepEqual(rows.map((r) => [r.scratch, r.mode, r.filter, r.flags ?? ""]), [
+    ["desktop_native_ModelPlanCockpitWeb", "filter", "CockpitTests", ""],
+    ["desktop_native_ModelPlanCockpitWeb_spi", "build-tests", "", SPI_FLAG], // build only, no test run
+  ]);
 });
 
 test("a change outside desktop/native reaches its dependents inside it; an unrelated package builds only itself", () => {
@@ -348,7 +363,7 @@ test("seed history accepts a successful Mac build and ignores a skipped one", as
   assert.deepEqual((await lastSuccesses(read, now, 12)).get(null), { sha, finished });
 });
 
-// Synthetic Actions history for two runner slots. Each entry: [slot, days ago, job conclusion, renewal step conclusion].
+// Synthetic Actions history for two runner slots. Each entry: [slot, days ago, job conclusion, renewal step conclusion, runner ID].
 const NOW = Date.UTC(2026, 11, 16, 8, 17);
 const [ONE, TWO] = SEED_SLOTS;
 function slotHistory(entries, { train = [], compiles = [], jobs: otherJobs = [] } = {}) {
@@ -363,8 +378,8 @@ function slotHistory(entries, { train = [], compiles = [], jobs: otherJobs = [] 
     }
     const id = Number(/runs\/(\d+)\//.exec(url)[1]);
     if (id < 100) return otherJobs;
-    const [slot, days, conclusion, step = conclusion] = entries[id - 100];
-    return [{ name: `seed (${slot})`, labels: ["self-hosted", "modelplan-compile", slot], conclusion,
+    const [slot, days, conclusion, step = conclusion, runner = slot === ONE ? 11 : 22] = entries[id - 100];
+    return [{ name: `seed (${slot})`, runner_id: runner, labels: ["self-hosted", "modelplan-compile", slot], conclusion,
       completed_at: conclusion ? new Date(NOW - days * 86_400_000).toISOString() : null,
       steps: [{ name: SEED_STEP, conclusion: step }] }];
   };
@@ -377,6 +392,31 @@ test("two runner slots: the stale one is renewed while the other is fresh", asyn
   assert.deepEqual(await slotAdmission(slotHistory([[ONE, 8, "success"], [TWO, 1, "success"]])), { reason: null, due: [ONE] });
   assert.deepEqual(await slotAdmission(slotHistory([[ONE, 1, "success"], [TWO, 1, "success"]])), { reason: "the seed is current", due: [] });
   assert.deepEqual(await slotAdmission(slotHistory([[ONE, 1, "success"]])), { reason: null, due: [TWO] });
+});
+
+// The live inventory as runner-inventory.yml hands it to the planner: the runner IDs that hold each slot label now.
+const holding = (one, two) => ({ RUNNER_INVENTORY: JSON.stringify({ at: NOW, pools: {}, seed_slots: { [ONE]: one, [TWO]: two } }) });
+
+test("#2259: a replacement runner does not inherit the seed freshness of the runner it replaced", async () => {
+  const fresh = [[ONE, 1, "success"], [TWO, 1, "success"]];
+  assert.deepEqual(await slotAdmission(slotHistory(fresh), holding([11], [22])), { reason: "the seed is current", due: [] });
+  assert.deepEqual(await slotAdmission(slotHistory(fresh), holding([11], [33])), { reason: null, due: [TWO] }, "slot 2 moved to runner 33");
+  const renewed = [...fresh, [TWO, 0, "success", "success", 33]];
+  assert.deepEqual((await slotAdmission(slotHistory(renewed), holding([11], [33]))).due, [], "the replacement's own renewal counts");
+  assert.deepEqual((await slotAdmission(slotHistory(renewed), holding([11], [22]))).due, [], "the first runner took its slot back");
+  assert.deepEqual((await slotAdmission(slotHistory(fresh), holding([22], [11]))).due, [ONE, TWO], "swapped labels");
+  assert.deepEqual((await slotAdmission(slotHistory([[ONE, 1, "success"], [TWO, 8, "success"], [TWO, 1, "success", "success", 99]]), holding([11], [22]))).due, [TWO],
+    "a newer renewal by another runner does not hide that this one's is stale");
+  assert.deepEqual((await slotAdmission(slotHistory(fresh), holding([11], [22, 33]))).due, [TWO], "every runner that can take the leg needs a renewal");
+});
+
+test("#2259: a slot no runner holds is not queued, and without live identities the slot history still decides", async () => {
+  assert.deepEqual((await slotAdmission(slotHistory([]), holding([11], []))).due, [ONE], "nothing could take slot 2's leg");
+  const history = [[ONE, 1, "success"], [TWO, 8, "success"]];
+  for (const inventory of [undefined, "", "{", JSON.stringify({ at: NOW, error: "runner group 3: HTTP 401" }), JSON.stringify({ at: NOW, pools: {} }),
+    JSON.stringify({ at: NOW, seed_slots: { [ONE]: "11", [TWO]: [null] } })]) {
+    assert.deepEqual((await slotAdmission(slotHistory(history), { RUNNER_INVENTORY: inventory })).due, [TWO], String(inventory));
+  }
 });
 
 test("a pending, failed, skipped or no-op renewal does not advance a slot, and the other slot's success still counts", async () => {
@@ -440,6 +480,33 @@ test("the workflow's seed matrix, step name and per-slot concurrency match the p
   assert.ok(job.includes("group: mac-compile-seed-${{ matrix.slot }}"));
   assert.equal(job.match(/if: contains\(fromJSON\(needs\.plan\.outputs\.seed_slots\), matrix\.slot\)/g).length, job.match(/^      - /gm).length, "a current slot runs no step");
   assert.match(yml, /run: \$\{\{ steps\.seed\.outputs\.slots != '' && 'false' \|\| steps\.plan\.outputs\.run \}\}/);
+});
+
+test("#2260: a seed leg exists only for a due slot, out of the literal runner labels", { skip: !HAVE_YAML && "PyYAML is unavailable" }, () => {
+  const { jobs } = parseWorkflowYaml(readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8")).doc;
+  const { slot, exclude, ...rest } = jobs.seed.strategy.matrix;
+  assert.deepEqual([slot, rest], [SEED_SLOTS, {}], "the labels stay a literal list");
+  // Evaluate the workflow's own expressions, as GitHub does before any leg asks for a runner.
+  const legs = (due) => {
+    const needs = { plan: { outputs: { seed_slots: JSON.stringify(due) } } };
+    const evaluate = (text) => new Function("needs", "fromJSON", "contains", `return (${text.slice(3, -2)});`)(needs, JSON.parse, (list, item) => list.includes(item));
+    const excluded = (exclude ?? []).map((entry) => evaluate(entry.slot));
+    return slot.filter((label) => !excluded.includes(label));
+  };
+  assert.deepEqual(legs([TWO]), [TWO], "slot 1 is current: no job waits for its runner, online or not");
+  assert.deepEqual(legs([ONE]), [ONE]);
+  assert.deepEqual(legs(SEED_SLOTS), SEED_SLOTS);
+});
+
+test("#2259: the nightly planner reads who holds each slot, only while per-slot renewal is on", { skip: !HAVE_YAML && "PyYAML is unavailable" }, () => {
+  const { jobs } = parseWorkflowYaml(readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8")).doc;
+  assert.equal(jobs.plan.steps.find((step) => step.id === "seed").env.RUNNER_INVENTORY, "${{ needs.inventory.outputs.inventory }}");
+  const reads = (event_name, slots, seed = false) => Boolean(new Function("github", "vars", "inputs", `return (${jobs.inventory.if.slice(3, -2)});`)(
+    { repository: "modelplan/modelplan", ref: "refs/heads/main", event_name, event: { workflow_run: {} } }, { MAC_CI_SEED_SLOTS: slots }, { pool: "auto", seed }));
+  assert.equal(reads("schedule", "on"), true);
+  assert.equal(reads("schedule", ""), false);
+  assert.equal(reads("workflow_dispatch", "on", true), false, "a dispatched seed renews every slot");
+  assert.equal(reads("workflow_dispatch", "on"), true);
 });
 
 test("a running seed stops for new priority work and keeps its API token out of the build", { timeout: 10_000 }, async (t) => {

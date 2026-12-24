@@ -544,6 +544,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `toolNotFound`
     case `catalogueRetired`
     case `http401`
+    case `savedKeyRefused`
     case `unsupportedLogin`
     case `notSignedIn`
     case `privacyBlocked`
@@ -608,6 +609,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "tool_not_found": self = .`toolNotFound`
         case "catalogue_retired": self = .`catalogueRetired`
         case "http_401": self = .`http401`
+        case "saved_key_refused": self = .`savedKeyRefused`
         case "unsupported_login": self = .`unsupportedLogin`
         case "not_signed_in": self = .`notSignedIn`
         case "privacy_blocked": self = .`privacyBlocked`
@@ -674,6 +676,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`toolNotFound`: return "tool_not_found"
         case .`catalogueRetired`: return "catalogue_retired"
         case .`http401`: return "http_401"
+        case .`savedKeyRefused`: return "saved_key_refused"
         case .`unsupportedLogin`: return "unsupported_login"
         case .`notSignedIn`: return "not_signed_in"
         case .`privacyBlocked`: return "privacy_blocked"
@@ -2236,19 +2239,24 @@ public enum RowsValueState: Codable, Sendable, Equatable {
 public struct RowsWidgetRefill: Codable, Sendable {
     public let `windowId`: String
     public let `at`: WireTimestamp
+    public let `fromEmpty`: Bool?
     private enum CodingKeys: String, CodingKey {
         case `windowId`
         case `at`
+        case `fromEmpty`
     }
-    public init(`windowId`: String, `at`: WireTimestamp) throws {
+    public init(`windowId`: String, `at`: WireTimestamp, `fromEmpty`: Bool? = nil) throws {
         self.`windowId` = `windowId`
         self.`at` = `at`
+        self.`fromEmpty` = `fromEmpty`
         try validate()
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.`windowId` = try c.decode(String.self, forKey: .`windowId`)
         self.`at` = try c.decode(WireTimestamp.self, forKey: .`at`)
+        if c.contains(.`fromEmpty`), try c.decodeNil(forKey: .`fromEmpty`) { throw WireDecodeError.invalidIdentity }
+        self.`fromEmpty` = try? c.decodeIfPresent(Bool.self, forKey: .`fromEmpty`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -2256,6 +2264,7 @@ public struct RowsWidgetRefill: Codable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`windowId`, forKey: .`windowId`)
         try c.encode(`at`, forKey: .`at`)
+        try c.encodeIfPresent(`fromEmpty`, forKey: .`fromEmpty`)
     }
     private func validate() throws {
     }
@@ -2273,6 +2282,7 @@ public struct RowsWindow: Codable, Sendable {
     public let `resetMode`: RowsResetMode
     public let `remainingPercent`: Double?
     public let `resetsAt`: WireTimestamp?
+    public let `expiresAt`: WireTimestamp?
     public let `observedAt`: WireTimestamp?
     public let `current`: Bool
     public let `validUntil`: WireTimestamp?
@@ -2292,6 +2302,7 @@ public struct RowsWindow: Codable, Sendable {
         case `resetMode`
         case `remainingPercent`
         case `resetsAt`
+        case `expiresAt`
         case `observedAt`
         case `current`
         case `validUntil`
@@ -2300,7 +2311,7 @@ public struct RowsWindow: Codable, Sendable {
         case `displayEnds`
         case `nextChangeAt`
     }
-    public init(`source`: RowsWindowSource? = nil, `modelScope`: RowsModelScope? = nil, `id`: String, `role`: RowsRole, `durationSeconds`: Int64? = nil, `label`: RowsText, `limitKey`: String, `poolKey`: String, `resetMode`: RowsResetMode, `remainingPercent`: Double? = nil, `resetsAt`: WireTimestamp? = nil, `observedAt`: WireTimestamp? = nil, `current`: Bool, `validUntil`: WireTimestamp? = nil, `full`: Bool? = nil, `displayUntil`: WireTimestamp? = nil, `displayEnds`: RowsDisplayEnd? = nil, `nextChangeAt`: WireTimestamp? = nil) throws {
+    public init(`source`: RowsWindowSource? = nil, `modelScope`: RowsModelScope? = nil, `id`: String, `role`: RowsRole, `durationSeconds`: Int64? = nil, `label`: RowsText, `limitKey`: String, `poolKey`: String, `resetMode`: RowsResetMode, `remainingPercent`: Double? = nil, `resetsAt`: WireTimestamp? = nil, `expiresAt`: WireTimestamp? = nil, `observedAt`: WireTimestamp? = nil, `current`: Bool, `validUntil`: WireTimestamp? = nil, `full`: Bool? = nil, `displayUntil`: WireTimestamp? = nil, `displayEnds`: RowsDisplayEnd? = nil, `nextChangeAt`: WireTimestamp? = nil) throws {
         self.`source` = `source`
         self.`modelScope` = `modelScope`
         self.`id` = `id`
@@ -2312,6 +2323,7 @@ public struct RowsWindow: Codable, Sendable {
         self.`resetMode` = `resetMode`
         self.`remainingPercent` = `remainingPercent`
         self.`resetsAt` = `resetsAt`
+        self.`expiresAt` = `expiresAt`
         self.`observedAt` = `observedAt`
         self.`current` = `current`
         self.`validUntil` = `validUntil`
@@ -2337,6 +2349,8 @@ public struct RowsWindow: Codable, Sendable {
         self.`remainingPercent` = try? c.decodeIfPresent(Double.self, forKey: .`remainingPercent`)
         do { self.`resetsAt` = try c.decodeIfPresent(WireTimestamp.self, forKey: .`resetsAt`) }
         catch { throw WireDecodeError.invalidBound }
+        if c.contains(.`expiresAt`), try c.decodeNil(forKey: .`expiresAt`) { throw WireDecodeError.invalidIdentity }
+        self.`expiresAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`expiresAt`)
         self.`observedAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`observedAt`)
         self.`current` = try c.decode(Bool.self, forKey: .`current`)
         self.`validUntil` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`validUntil`)
@@ -2364,6 +2378,7 @@ public struct RowsWindow: Codable, Sendable {
         try c.encode(`resetMode`, forKey: .`resetMode`)
         try c.encode(`remainingPercent`, forKey: .`remainingPercent`)
         try c.encode(`resetsAt`, forKey: .`resetsAt`)
+        try c.encodeIfPresent(`expiresAt`, forKey: .`expiresAt`)
         try c.encode(`observedAt`, forKey: .`observedAt`)
         try c.encode(`current`, forKey: .`current`)
         try c.encode(`validUntil`, forKey: .`validUntil`)
@@ -3287,6 +3302,7 @@ public struct WireCockpitEffortComparisons: Codable, Sendable {
     public let `ladders`: [WireCockpitEffortLadder]
     public let `fallbackLadders`: [WireCockpitEffortLadder]?
     public let `truncated`: Bool
+    public let `hiddenSubscriptions`: [String]?
     private enum CodingKeys: String, CodingKey {
         case `publicationId`
         case `today`
@@ -3295,8 +3311,9 @@ public struct WireCockpitEffortComparisons: Codable, Sendable {
         case `ladders`
         case `fallbackLadders`
         case `truncated`
+        case `hiddenSubscriptions`
     }
-    public init(`publicationId`: String, `today`: [WireCockpitComparisonScope], `recent7d`: [WireCockpitComparisonScope], `recent30d`: [WireCockpitComparisonScope], `ladders`: [WireCockpitEffortLadder], `fallbackLadders`: [WireCockpitEffortLadder]? = nil, `truncated`: Bool) throws {
+    public init(`publicationId`: String, `today`: [WireCockpitComparisonScope], `recent7d`: [WireCockpitComparisonScope], `recent30d`: [WireCockpitComparisonScope], `ladders`: [WireCockpitEffortLadder], `fallbackLadders`: [WireCockpitEffortLadder]? = nil, `truncated`: Bool, `hiddenSubscriptions`: [String]? = nil) throws {
         self.`publicationId` = `publicationId`
         self.`today` = `today`
         self.`recent7d` = `recent7d`
@@ -3304,6 +3321,7 @@ public struct WireCockpitEffortComparisons: Codable, Sendable {
         self.`ladders` = `ladders`
         self.`fallbackLadders` = `fallbackLadders`
         self.`truncated` = `truncated`
+        self.`hiddenSubscriptions` = `hiddenSubscriptions`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -3316,6 +3334,8 @@ public struct WireCockpitEffortComparisons: Codable, Sendable {
         if c.contains(.`fallbackLadders`), try c.decodeNil(forKey: .`fallbackLadders`) { throw WireDecodeError.invalidIdentity }
         self.`fallbackLadders` = try c.decodeIfPresent([WireCockpitEffortLadder].self, forKey: .`fallbackLadders`)
         self.`truncated` = try c.decode(Bool.self, forKey: .`truncated`)
+        if c.contains(.`hiddenSubscriptions`), try c.decodeNil(forKey: .`hiddenSubscriptions`) { throw WireDecodeError.invalidIdentity }
+        self.`hiddenSubscriptions` = try c.decodeIfPresent([String].self, forKey: .`hiddenSubscriptions`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -3328,6 +3348,7 @@ public struct WireCockpitEffortComparisons: Codable, Sendable {
         try c.encode(`ladders`, forKey: .`ladders`)
         try c.encodeIfPresent(`fallbackLadders`, forKey: .`fallbackLadders`)
         try c.encode(`truncated`, forKey: .`truncated`)
+        try c.encodeIfPresent(`hiddenSubscriptions`, forKey: .`hiddenSubscriptions`)
     }
     private func validate() throws {
         try WireValidation.identity(`publicationId`)
@@ -4118,23 +4139,29 @@ public struct WireCockpitPublicationModel: Codable, Sendable {
 
 public struct WireCockpitQueryParams: Codable, Sendable {
     public let `redBelow`: Int?
+    public let `hiddenSubscriptions`: [String]?
     private enum CodingKeys: String, CodingKey {
         case `redBelow`
+        case `hiddenSubscriptions`
     }
-    public init(`redBelow`: Int? = nil) throws {
+    public init(`redBelow`: Int? = nil, `hiddenSubscriptions`: [String]? = nil) throws {
         self.`redBelow` = `redBelow`
+        self.`hiddenSubscriptions` = `hiddenSubscriptions`
         try validate()
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         if c.contains(.`redBelow`), try c.decodeNil(forKey: .`redBelow`) { throw WireDecodeError.invalidIdentity }
         self.`redBelow` = try c.decodeIfPresent(Int.self, forKey: .`redBelow`)
+        if c.contains(.`hiddenSubscriptions`), try c.decodeNil(forKey: .`hiddenSubscriptions`) { throw WireDecodeError.invalidIdentity }
+        self.`hiddenSubscriptions` = try c.decodeIfPresent([String].self, forKey: .`hiddenSubscriptions`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(`redBelow`, forKey: .`redBelow`)
+        try c.encodeIfPresent(`hiddenSubscriptions`, forKey: .`hiddenSubscriptions`)
     }
     private func validate() throws {
         if let value = `redBelow`, ![10, 15, 20, 25, 30, 40].contains(value) { throw WireDecodeError.invalidBound }
@@ -6716,19 +6743,22 @@ public struct WireInitializeParams: Codable, Sendable {
     public let `appVersion`: String
     public let `capabilities`: [String]
     public let `signals`: [WireSystemSignal]?
+    public let `doNotRead`: WireReadExclusions?
     private enum CodingKeys: String, CodingKey {
         case `sessionId`
         case `protocolVersion`
         case `appVersion`
         case `capabilities`
         case `signals`
+        case `doNotRead`
     }
-    public init(`sessionId`: String, `protocolVersion`: String, `appVersion`: String, `capabilities`: [String], `signals`: [WireSystemSignal]? = nil) throws {
+    public init(`sessionId`: String, `protocolVersion`: String, `appVersion`: String, `capabilities`: [String], `signals`: [WireSystemSignal]? = nil, `doNotRead`: WireReadExclusions? = nil) throws {
         self.`sessionId` = `sessionId`
         self.`protocolVersion` = `protocolVersion`
         self.`appVersion` = `appVersion`
         self.`capabilities` = `capabilities`
         self.`signals` = `signals`
+        self.`doNotRead` = `doNotRead`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -6739,6 +6769,8 @@ public struct WireInitializeParams: Codable, Sendable {
         self.`capabilities` = try c.decode([String].self, forKey: .`capabilities`)
         if c.contains(.`signals`), try c.decodeNil(forKey: .`signals`) { throw WireDecodeError.invalidIdentity }
         self.`signals` = try? c.decodeIfPresent([WireSystemSignal].self, forKey: .`signals`)
+        if c.contains(.`doNotRead`), try c.decodeNil(forKey: .`doNotRead`) { throw WireDecodeError.invalidIdentity }
+        self.`doNotRead` = try? c.decodeIfPresent(WireReadExclusions.self, forKey: .`doNotRead`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -6749,6 +6781,7 @@ public struct WireInitializeParams: Codable, Sendable {
         try c.encode(`appVersion`, forKey: .`appVersion`)
         try c.encode(`capabilities`, forKey: .`capabilities`)
         try c.encodeIfPresent(`signals`, forKey: .`signals`)
+        try c.encodeIfPresent(`doNotRead`, forKey: .`doNotRead`)
     }
     private func validate() throws {
         try WireValidation.identity(`sessionId`)
@@ -7299,6 +7332,71 @@ public struct WireRPCError: Codable, Sendable {
     }
 }
 
+public struct WireReadExclusions: Codable, Sendable {
+    public let `members`: [String]
+    private enum CodingKeys: String, CodingKey {
+        case `members`
+    }
+    public init(`members`: [String]) throws {
+        self.`members` = `members`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`members` = try c.decode([String].self, forKey: .`members`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`members`, forKey: .`members`)
+    }
+    private func validate() throws {
+    }
+}
+
+public struct WireReaderKeyHandoff: Codable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let `schemaVersion`: Int
+    public let `provider`: WireReaderKeyProvider
+    public let `region`: WireReaderKeyRegion
+    public let `key`: String
+    private enum CodingKeys: String, CodingKey {
+        case `schemaVersion`
+        case `provider`
+        case `region`
+        case `key`
+    }
+    public init(`schemaVersion`: Int, `provider`: WireReaderKeyProvider, `region`: WireReaderKeyRegion, `key`: String) throws {
+        self.`schemaVersion` = `schemaVersion`
+        self.`provider` = `provider`
+        self.`region` = `region`
+        self.`key` = `key`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`schemaVersion` = try c.decode(Int.self, forKey: .`schemaVersion`)
+        self.`provider` = try c.decode(WireReaderKeyProvider.self, forKey: .`provider`)
+        self.`region` = try c.decode(WireReaderKeyRegion.self, forKey: .`region`)
+        self.`key` = try c.decode(String.self, forKey: .`key`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`schemaVersion`, forKey: .`schemaVersion`)
+        try c.encode(`provider`, forKey: .`provider`)
+        try c.encode(`region`, forKey: .`region`)
+        try c.encode(`key`, forKey: .`key`)
+    }
+    private func validate() throws {
+        guard `schemaVersion` >= 1 else { throw WireDecodeError.invalidBound }
+        guard `schemaVersion` <= 1 else { throw WireDecodeError.invalidBound }
+    }
+    public var description: String { "WireReaderKeyHandoff([redacted])" }
+    public var debugDescription: String { description }
+}
+
 public enum WireReaderKeyOutcome: Codable, Sendable, Equatable {
     case `saved`
     case `removed`
@@ -7310,6 +7408,8 @@ public enum WireReaderKeyOutcome: Codable, Sendable, Equatable {
     case `failed`
     case `notAccepted`
     case `fileUnsafe`
+    case `notAllowed`
+    case `keychainUnavailable`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -7323,6 +7423,8 @@ public enum WireReaderKeyOutcome: Codable, Sendable, Equatable {
         case "failed": self = .`failed`
         case "not_accepted": self = .`notAccepted`
         case "file_unsafe": self = .`fileUnsafe`
+        case "not_allowed": self = .`notAllowed`
+        case "keychain_unavailable": self = .`keychainUnavailable`
         default: self = .unknown(rawValue)
         }
     }
@@ -7338,6 +7440,8 @@ public enum WireReaderKeyOutcome: Codable, Sendable, Equatable {
         case .`failed`: return "failed"
         case .`notAccepted`: return "not_accepted"
         case .`fileUnsafe`: return "file_unsafe"
+        case .`notAllowed`: return "not_allowed"
+        case .`keychainUnavailable`: return "keychain_unavailable"
         case .unknown(let value): return value
         }
     }
@@ -7430,22 +7534,28 @@ public struct WireReaderKeyResult: Codable, Sendable {
     public let `provider`: WireReaderKeyProvider
     public let `region`: WireReaderKeyRegion
     public let `present`: Bool
+    public let `inKeychain`: Bool
     public let `otherKeyFound`: Bool
+    public let `refused`: Bool?
     public let `outcome`: WireReaderKeyOutcome
     private enum CodingKeys: String, CodingKey {
         case `schemaVersion`
         case `provider`
         case `region`
         case `present`
+        case `inKeychain`
         case `otherKeyFound`
+        case `refused`
         case `outcome`
     }
-    public init(`schemaVersion`: Int, `provider`: WireReaderKeyProvider, `region`: WireReaderKeyRegion, `present`: Bool, `otherKeyFound`: Bool, `outcome`: WireReaderKeyOutcome) throws {
+    public init(`schemaVersion`: Int, `provider`: WireReaderKeyProvider, `region`: WireReaderKeyRegion, `present`: Bool, `inKeychain`: Bool, `otherKeyFound`: Bool, `refused`: Bool? = nil, `outcome`: WireReaderKeyOutcome) throws {
         self.`schemaVersion` = `schemaVersion`
         self.`provider` = `provider`
         self.`region` = `region`
         self.`present` = `present`
+        self.`inKeychain` = `inKeychain`
         self.`otherKeyFound` = `otherKeyFound`
+        self.`refused` = `refused`
         self.`outcome` = `outcome`
         try validate()
     }
@@ -7455,7 +7565,10 @@ public struct WireReaderKeyResult: Codable, Sendable {
         self.`provider` = try c.decode(WireReaderKeyProvider.self, forKey: .`provider`)
         self.`region` = try c.decode(WireReaderKeyRegion.self, forKey: .`region`)
         self.`present` = try c.decode(Bool.self, forKey: .`present`)
+        self.`inKeychain` = try c.decode(Bool.self, forKey: .`inKeychain`)
         self.`otherKeyFound` = try c.decode(Bool.self, forKey: .`otherKeyFound`)
+        if c.contains(.`refused`), try c.decodeNil(forKey: .`refused`) { throw WireDecodeError.invalidIdentity }
+        self.`refused` = try? c.decodeIfPresent(Bool.self, forKey: .`refused`)
         self.`outcome` = try c.decode(WireReaderKeyOutcome.self, forKey: .`outcome`)
         try validate()
     }
@@ -7466,7 +7579,9 @@ public struct WireReaderKeyResult: Codable, Sendable {
         try c.encode(`provider`, forKey: .`provider`)
         try c.encode(`region`, forKey: .`region`)
         try c.encode(`present`, forKey: .`present`)
+        try c.encode(`inKeychain`, forKey: .`inKeychain`)
         try c.encode(`otherKeyFound`, forKey: .`otherKeyFound`)
+        try c.encodeIfPresent(`refused`, forKey: .`refused`)
         try c.encode(`outcome`, forKey: .`outcome`)
     }
     private func validate() throws {
@@ -7633,6 +7748,7 @@ public enum WireRefreshDecisionReason: Codable, Sendable, Equatable {
     case `inFlight`
     case `unavailable`
     case `completed`
+    case `withheld`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -7646,6 +7762,7 @@ public enum WireRefreshDecisionReason: Codable, Sendable, Equatable {
         case "in_flight": self = .`inFlight`
         case "unavailable": self = .`unavailable`
         case "completed": self = .`completed`
+        case "withheld": self = .`withheld`
         default: self = .unknown(rawValue)
         }
     }
@@ -7661,6 +7778,7 @@ public enum WireRefreshDecisionReason: Codable, Sendable, Equatable {
         case .`inFlight`: return "in_flight"
         case .`unavailable`: return "unavailable"
         case .`completed`: return "completed"
+        case .`withheld`: return "withheld"
         case .unknown(let value): return value
         }
     }
@@ -7734,6 +7852,7 @@ public enum WireRefreshDisabledReason: Codable, Sendable, Equatable {
     case `readOnly`
     case `offline`
     case `policyPending`
+    case `withheld`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -7741,6 +7860,7 @@ public enum WireRefreshDisabledReason: Codable, Sendable, Equatable {
         case "read_only": self = .`readOnly`
         case "offline": self = .`offline`
         case "policy_pending": self = .`policyPending`
+        case "withheld": self = .`withheld`
         default: self = .unknown(rawValue)
         }
     }
@@ -7750,6 +7870,7 @@ public enum WireRefreshDisabledReason: Codable, Sendable, Equatable {
         case .`readOnly`: return "read_only"
         case .`offline`: return "offline"
         case .`policyPending`: return "policy_pending"
+        case .`withheld`: return "withheld"
         case .unknown(let value): return value
         }
     }
@@ -8108,6 +8229,8 @@ public struct WireSurface: Codable, Sendable {
     public let `state`: WireSurfaceState
     public let `title`: RowsText
     public let `range`: RowsText
+    public let `rangeDays`: Int?
+    public let `columns`: WireSurfaceColumns?
     public let `sentence`: RowsText
     public let `note`: RowsText
     public let `rows`: [WireSurfaceRow]
@@ -8117,16 +8240,20 @@ public struct WireSurface: Codable, Sendable {
         case `state`
         case `title`
         case `range`
+        case `rangeDays`
+        case `columns`
         case `sentence`
         case `note`
         case `rows`
         case `restRows`
         case `days`
     }
-    public init(`state`: WireSurfaceState, `title`: RowsText, `range`: RowsText, `sentence`: RowsText, `note`: RowsText, `rows`: [WireSurfaceRow], `restRows`: [WireSurfaceRow], `days`: [WireSurfaceDay]) throws {
+    public init(`state`: WireSurfaceState, `title`: RowsText, `range`: RowsText, `rangeDays`: Int? = nil, `columns`: WireSurfaceColumns? = nil, `sentence`: RowsText, `note`: RowsText, `rows`: [WireSurfaceRow], `restRows`: [WireSurfaceRow], `days`: [WireSurfaceDay]) throws {
         self.`state` = `state`
         self.`title` = `title`
         self.`range` = `range`
+        self.`rangeDays` = `rangeDays`
+        self.`columns` = `columns`
         self.`sentence` = `sentence`
         self.`note` = `note`
         self.`rows` = `rows`
@@ -8139,6 +8266,10 @@ public struct WireSurface: Codable, Sendable {
         self.`state` = try c.decode(WireSurfaceState.self, forKey: .`state`)
         self.`title` = try c.decode(RowsText.self, forKey: .`title`)
         self.`range` = try c.decode(RowsText.self, forKey: .`range`)
+        if c.contains(.`rangeDays`), try c.decodeNil(forKey: .`rangeDays`) { throw WireDecodeError.invalidIdentity }
+        self.`rangeDays` = try c.decodeIfPresent(Int.self, forKey: .`rangeDays`)
+        if c.contains(.`columns`), try c.decodeNil(forKey: .`columns`) { throw WireDecodeError.invalidIdentity }
+        self.`columns` = try c.decodeIfPresent(WireSurfaceColumns.self, forKey: .`columns`)
         self.`sentence` = try c.decode(RowsText.self, forKey: .`sentence`)
         self.`note` = try c.decode(RowsText.self, forKey: .`note`)
         self.`rows` = try c.decode([WireSurfaceRow].self, forKey: .`rows`)
@@ -8152,6 +8283,8 @@ public struct WireSurface: Codable, Sendable {
         try c.encode(`state`, forKey: .`state`)
         try c.encode(`title`, forKey: .`title`)
         try c.encode(`range`, forKey: .`range`)
+        try c.encodeIfPresent(`rangeDays`, forKey: .`rangeDays`)
+        try c.encodeIfPresent(`columns`, forKey: .`columns`)
         try c.encode(`sentence`, forKey: .`sentence`)
         try c.encode(`note`, forKey: .`note`)
         try c.encode(`rows`, forKey: .`rows`)
@@ -8272,6 +8405,88 @@ public enum WireSurfaceBasis: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
+public struct WireSurfaceCell: Codable, Sendable {
+    public let `value`: RowsText
+    public let `unit`: RowsText
+    public let `detail`: RowsText
+    public let `detailShort`: RowsText
+    public let `mark`: WireSurfaceMark
+    public let `emphasis`: WireSurfaceEmphasis
+    public let `bar`: WireSurfaceBar?
+    private enum CodingKeys: String, CodingKey {
+        case `value`
+        case `unit`
+        case `detail`
+        case `detailShort`
+        case `mark`
+        case `emphasis`
+        case `bar`
+    }
+    public init(`value`: RowsText, `unit`: RowsText, `detail`: RowsText, `detailShort`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil) throws {
+        self.`value` = `value`
+        self.`unit` = `unit`
+        self.`detail` = `detail`
+        self.`detailShort` = `detailShort`
+        self.`mark` = `mark`
+        self.`emphasis` = `emphasis`
+        self.`bar` = `bar`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`value` = try c.decode(RowsText.self, forKey: .`value`)
+        self.`unit` = try c.decode(RowsText.self, forKey: .`unit`)
+        self.`detail` = try c.decode(RowsText.self, forKey: .`detail`)
+        self.`detailShort` = try c.decode(RowsText.self, forKey: .`detailShort`)
+        self.`mark` = try c.decode(WireSurfaceMark.self, forKey: .`mark`)
+        self.`emphasis` = try c.decode(WireSurfaceEmphasis.self, forKey: .`emphasis`)
+        if c.contains(.`bar`), try c.decodeNil(forKey: .`bar`) { throw WireDecodeError.invalidIdentity }
+        self.`bar` = try c.decodeIfPresent(WireSurfaceBar.self, forKey: .`bar`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`value`, forKey: .`value`)
+        try c.encode(`unit`, forKey: .`unit`)
+        try c.encode(`detail`, forKey: .`detail`)
+        try c.encode(`detailShort`, forKey: .`detailShort`)
+        try c.encode(`mark`, forKey: .`mark`)
+        try c.encode(`emphasis`, forKey: .`emphasis`)
+        try c.encodeIfPresent(`bar`, forKey: .`bar`)
+    }
+    private func validate() throws {
+    }
+}
+
+public struct WireSurfaceColumns: Codable, Sendable {
+    public let `short`: RowsText
+    public let `long`: RowsText
+    private enum CodingKeys: String, CodingKey {
+        case `short`
+        case `long`
+    }
+    public init(`short`: RowsText, `long`: RowsText) throws {
+        self.`short` = `short`
+        self.`long` = `long`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`short` = try c.decode(RowsText.self, forKey: .`short`)
+        self.`long` = try c.decode(RowsText.self, forKey: .`long`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`short`, forKey: .`short`)
+        try c.encode(`long`, forKey: .`long`)
+    }
+    private func validate() throws {
+    }
+}
+
 public struct WireSurfaceDay: Codable, Sendable {
     public let `at`: WireTimestamp?
     public let `label`: RowsText
@@ -8401,6 +8616,8 @@ public struct WireSurfaceRow: Codable, Sendable {
     public let `mark`: WireSurfaceMark
     public let `emphasis`: WireSurfaceEmphasis
     public let `bar`: WireSurfaceBar?
+    public let `short`: WireSurfaceCell?
+    public let `long`: WireSurfaceCell?
     public let `secondBar`: Int?
     public let `runningUntil`: WireTimestamp?
     public let `peak`: Bool
@@ -8422,13 +8639,15 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `mark`
         case `emphasis`
         case `bar`
+        case `short`
+        case `long`
         case `secondBar`
         case `runningUntil`
         case `peak`
         case `spoken`
         case `lane`
     }
-    public init(`kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `label`: RowsText, `labelLong`: RowsText, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `secondBar`: Int? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil) throws {
+    public init(`kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `label`: RowsText, `labelLong`: RowsText, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `secondBar`: Int? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil) throws {
         self.`kind` = `kind`
         self.`memberId` = `memberId`
         self.`rowId` = `rowId`
@@ -8444,6 +8663,8 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`mark` = `mark`
         self.`emphasis` = `emphasis`
         self.`bar` = `bar`
+        self.`short` = `short`
+        self.`long` = `long`
         self.`secondBar` = `secondBar`
         self.`runningUntil` = `runningUntil`
         self.`peak` = `peak`
@@ -8470,6 +8691,10 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`emphasis` = try c.decode(WireSurfaceEmphasis.self, forKey: .`emphasis`)
         if c.contains(.`bar`), try c.decodeNil(forKey: .`bar`) { throw WireDecodeError.invalidIdentity }
         self.`bar` = try c.decodeIfPresent(WireSurfaceBar.self, forKey: .`bar`)
+        if c.contains(.`short`), try c.decodeNil(forKey: .`short`) { throw WireDecodeError.invalidIdentity }
+        self.`short` = try c.decodeIfPresent(WireSurfaceCell.self, forKey: .`short`)
+        if c.contains(.`long`), try c.decodeNil(forKey: .`long`) { throw WireDecodeError.invalidIdentity }
+        self.`long` = try c.decodeIfPresent(WireSurfaceCell.self, forKey: .`long`)
         if c.contains(.`secondBar`), try c.decodeNil(forKey: .`secondBar`) { throw WireDecodeError.invalidIdentity }
         self.`secondBar` = try c.decodeIfPresent(Int.self, forKey: .`secondBar`)
         if c.contains(.`runningUntil`), try c.decodeNil(forKey: .`runningUntil`) { throw WireDecodeError.invalidIdentity }
@@ -8498,6 +8723,8 @@ public struct WireSurfaceRow: Codable, Sendable {
         try c.encode(`mark`, forKey: .`mark`)
         try c.encode(`emphasis`, forKey: .`emphasis`)
         try c.encodeIfPresent(`bar`, forKey: .`bar`)
+        try c.encodeIfPresent(`short`, forKey: .`short`)
+        try c.encodeIfPresent(`long`, forKey: .`long`)
         try c.encodeIfPresent(`secondBar`, forKey: .`secondBar`)
         try c.encodeIfPresent(`runningUntil`, forKey: .`runningUntil`)
         try c.encode(`peak`, forKey: .`peak`)

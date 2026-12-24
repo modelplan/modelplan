@@ -37,7 +37,7 @@ public struct RowFixEntry: Equatable, Sendable {
 extension ReaderCauseTable {
     private static func rowIsGLM(_ tool: String?) -> Bool { ["zai", "zcode", "glm"].contains((tool ?? "").lowercased()) }
     private static func rowIsKiro(_ tool: String?) -> Bool { (tool ?? "").lowercased() == "kiro" }
-    private static func rowIsKeyProvider(_ tool: String?) -> Bool { rowIsGLM(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
+    static func rowIsKeyProvider(_ tool: String?) -> Bool { rowIsGLM(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
 
     /// `keyEntryAvailable`: the app can show the manual key entry (D90). A missing key then offers "Add key"
     /// for the key-based providers, after auto-detect found nothing.
@@ -84,6 +84,11 @@ extension ReaderCauseTable {
             // Owner 11-22: the action opens the D90 key field on this row directly; without key entry it opens Settings.
             return .init(reason: zcodeUnreadable.reason, action: .init("Paste key…", "粘贴 key…"), target: keyEntryAvailable ? .addKey : .openSettings)
         }
+        if canon == "keychain_not_found", rowIsKeyProvider(tool) {
+            // P2-54: the pasted key's own item. Only a new paste helps; there is no macOS question to allow.
+            return .init(reason: .init("Keychain access needed", "需要允许读取钥匙串"),
+                         action: .init("Paste key…", "粘贴 key…"), target: keyEntryAvailable ? .addKey : .openSettings)
+        }
         if rowIsGLM(tool), ["keychain_unset", "keychain_unavailable", "keychain_denied"].contains(canon) {
             // D380: one button, the same Keychain consent as Claude Code's; macOS then asks (Always Allow).
             return .init(reason: .init("ZCode may keep its sign-in key in the Keychain", "ZCode 的登录密钥可能保存在钥匙串中"),
@@ -126,6 +131,9 @@ extension ReaderCauseTable {
         case "parse_error", "schema_changed":
             return .init(reason: .init("The saved reading could not be parsed", "无法解析保存的读数"),
                          action: .init("Open Settings", "打开设置"), target: .openSettings)
+        case "saved_key_refused":
+            // #2986: the button opens this row's key field, which replaces or removes the saved key.
+            return .init(reason: savedKeyRefused, action: .init("Replace key", "更换密钥"), target: keyEntryAvailable ? .addKey : .openSettings)
         case "http_401":
             return .init(reason: .init("The sign-in was rejected", "登录信息被拒绝"),
                          action: .init("Check the sign-in", "检查登录状态"), target: .openTool)

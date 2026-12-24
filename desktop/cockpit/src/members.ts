@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { WireCockpitData,WireRow,WireAccount } from '../generated/wire.js';
+import { unavailableSlotRowID } from './provider-facts.js';
 
 // Verified refs identify one subscription. Fallback identities are session-only:
 // a shared row/route is numbered in the CLI's emitted account order.
@@ -13,7 +14,7 @@ export const dockRows=(data:WireCockpitData):readonly WireRow[]=>data.projection
  *  with no reading now. It carries no numbers, a failure code, and the last verified subscriptionRef when one is known
  *  (b8-owner-61; Pulse AppSettings+Accounts.shownAccounts keeps an enabled account's slot). */
 export function unavailableZCodeMember(row:WireRow,account:WireAccount):boolean{
- return row.id==='zai'&&account.route==='unknown'&&account.valueState==='none';
+ return row.id===unavailableSlotRowID&&account.route==='unknown'&&account.valueState==='none';
 }
 // D244 (owner 2026-11-13): one saved order for the widget, the cockpit and Settings (Settings › Subscriptions).
 // Members the saved order names come first, in that order; the rest keep the emitted order after them — the same
@@ -64,6 +65,10 @@ export function unseenMembers(data:WireCockpitData):{key:string;row:WireRow;acco
 }
 export function hasHiddenMembers(data:WireCockpitData):boolean {
  return emittedMembers(data).some(member=>hiddenMembers.has(member.key));
+}
+/** Whether these are exactly the members hidden here: what Go's "all" scope left out is what this page leaves out (AUD-05). */
+export function hidesExactly(data:WireCockpitData,refs:readonly string[]):boolean {
+ return refs.every(ref=>hiddenMembers.has(ref))&&emittedMembers(data).every(member=>!hiddenMembers.has(member.key)||refs.includes(member.key));
 }
 export function cockpitMembers(data:WireCockpitData,includeHidden=false):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[] {
  const members=emittedMembers(data).filter(m=>(includeHidden||!hiddenMembers.has(m.key))&&seenMember(m));if(!savedOrder.length)return members;

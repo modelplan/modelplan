@@ -3,6 +3,7 @@ package quota
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"os"
@@ -53,6 +54,9 @@ type ReaderDiagnostic struct {
 	// CodexCLI: the Codex CLI the newest read ran, "<source> <version>": source is override, app (the
 	// desktop app's own CLI), homebrew, npm or path. Never a path (codexbin.go). Codex only.
 	CodexCLI string `json:"codexCli,omitempty"`
+	// RuntimeKind (#2985): what kind of file this reader's tool program is, "standalone", "script" or
+	// "bundle" (toolcli.RuntimeKind). Never a path. Absent without a program.
+	RuntimeKind string `json:"runtimeKind,omitempty"`
 	// ZCodeLogin (b8-owner-61): which branch decided ZCode's sign-in route in this projection, a
 	// fixed name (Paths.ZCodeLoginRoute: "selected", "selected_unresolved", "login_file_missing:<file>",
 	// "login_dir_not_local", "login_stamp_unkeyed", "provider_key_route", ...). GLM (zai) only.
@@ -116,6 +120,27 @@ func diagnosticConsent(s consent.State, id, class string) string {
 		return "granted"
 	}
 	return "none"
+}
+
+// scopeConsent is the recorded decision for one scope (used for Claude's rows), the one `consent --json` and the
+// app-server's scope facts show. The tool record summarises every scope of the tool, so it can stand
+// for a sibling's grant; here it only keeps a refusal. A reader that is on by default (D27) has no
+// decision: admitted=yes says so, consent stays "none" (#2883).
+func scopeConsent(s consent.State, scope string) string {
+	d, _ := consent.Definition(scope)
+	if diagnosticConsent(s, d.Tool, d.Class) == "denied" {
+		return "denied"
+	}
+	r, ok := s.Scopes[scope]
+	switch {
+	case !ok:
+		return "none"
+	case !r.Allowed || r.DeniedSources[d.Class]:
+		return "denied"
+	case r.ConsentTextVersion != consent.TextVersion:
+		return "none"
+	}
+	return "granted"
 }
 func diagnosticAge(at, now time.Time) string {
 	if at.IsZero() || at.After(now) {
@@ -201,12 +226,36 @@ func codexAccountState(s *accountSnap, now time.Time) string {
 	return "ok"
 }
 
+// toolProgram is a reader adapter whose read starts a program; it says what kind of file that is.
+type toolProgram interface{ programKind() string }
+
+// readerRuntimeKind is "" for a reader that starts no program. Nothing is run.
+func readerRuntimeKind(id string) string {
+	if a, ok := readerAdapters[id].(toolProgram); ok {
+		return a.programKind()
+	}
+	return ""
+}
+
+// installedKind classifies the program found. With none, a candidate that was refused because it
+// leads into another app's bundle is still reported as "bundle".
+func installedKind(found, name string, extra ...string) string {
+	if found != "" {
+		return toolcli.RuntimeKind(found)
+	}
+	home, _ := os.UserHomeDir()
+	if _, err := toolcli.Lookup(home, name, extra...); errors.Is(err, toolcli.ErrInsideAppBundle) {
+		return toolcli.KindBundle
+	}
+	return ""
+}
+
 // codexDiagnostic: Codex is not a native reader, so it reports its runtime route from the
 // cached account snapshot alone. Session logs stay the fallback and are never opened here.
 func codexDiagnostic(p Paths, policy consent.State, detected bool, now time.Time) ReaderDiagnostic {
 	admission := admissionFor(p)
 	admitted := !CodexAccountOff() && p.Cache != "" && admission.State().AllowsScope(consent.ScopeCodexRuntimeUsage, admission.Mode())
-	row := ReaderDiagnostic{Provider: "codex", Detected: yesNo(detected), Consent: diagnosticConsent(policy, "codex", consent.Runtime), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted"}
+	row := ReaderDiagnostic{Provider: "codex", Detected: yesNo(detected), Consent: diagnosticConsent(policy, "codex", consent.Runtime), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted", RuntimeKind: codexProgramKind()}
 	if row.Consent == "none" && admitted {
 		row.Consent = "granted"
 	}
@@ -294,7 +343,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		if policyPending {
 			admitted = false
 		}
-		row := ReaderDiagnostic{Provider: id, Detected: yesNo(presence[id]), Consent: diagnosticConsent(policy, id, class), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted", Beta: n.Managed != nil || id == "copilot" || id == "antigravity" || (id == "zai" && g.ConfigSource != nil)}
+		row := ReaderDiagnostic{Provider: id, Detected: yesNo(presence[id]), Consent: diagnosticConsent(policy, id, class), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted", Beta: n.Managed != nil || id == "copilot" || id == "antigravity" || (id == "zai" && g.ConfigSource != nil), RuntimeKind: readerRuntimeKind(id)}
 		if id == "opencodego" {
 			row.Routes = OpenCodeGoRouteDiagnostics(p)
 		}
@@ -307,6 +356,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		// Legacy explicit connections are existing consent, even without a new record.
 		if _, decided := policy.Tools[id]; !decided && (admitted || (x.Origin == "connections.json" && x.Backend == BackendNative)) {
 			row.Consent = "granted"
+		}
+		if login, _ := consent.Definition(consent.ScopeClaudeAccountUsageSavedLogin); id == login.Tool {
+			row.Consent = scopeConsent(policy, login.ID)
 		}
 		switch {
 		case policyPending:
@@ -460,7 +512,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	}
 	rows = append(rows, importDiagnostics(p, policy, now)...)
 	a := p.ClaudeSessionAccess
-	row := ReaderDiagnostic{Provider: "claude:session", Detected: yesNo(presence["claude"]), Consent: diagnosticConsent(policy, "claude", consent.Local), Admitted: "no", State: "unavailable:not_admitted", Last: "unknown", Beta: true}
+	row := ReaderDiagnostic{Provider: "claude:session", Detected: yesNo(presence["claude"]), Consent: scopeConsent(policy, consent.ScopeClaudeLocalHistory), Admitted: "no", State: "unavailable:not_admitted", Last: "unknown", Beta: true}
 	if a != nil && historyDiagnosticAdmission("claude", p.ClaudeSessionRoot, *a) {
 		row.Admitted = "yes"
 		r := localusage.ReadProjectionCache(p.Cache, "claude", *a, now)
@@ -503,7 +555,7 @@ func historyDiagnosticAdmission(tool, root string, a localusage.HistoryAccess) b
 // gates reserve before I/O; ordinary and diagnostic legacy dispatch share the
 // persistent floor and cached interval/backoff. No helper fallback is run.
 func RefreshReaderDiagnostics(ctx context.Context, p Paths, now time.Time) error {
-	err := refreshNative(withDeferralNote(ctx), InteractiveReaders(p), now, true)
+	err := refreshNative(toolcli.WithUserAsked(withDeferralNote(ctx)), InteractiveReaders(p), now, true)
 	home, _ := os.UserHomeDir()
 	for _, id := range localusage.HistoryProviders() {
 		if ctx.Err() != nil {
@@ -570,6 +622,9 @@ func importDiagnostics(p Paths, policy consent.State, now time.Time) []ReaderDia
 		row := ReaderDiagnostic{Provider: src.id + ":history", Detected: yesNo(detected), Consent: diagnosticConsent(policy, src.id, consent.Local), Admitted: yesNo(admitted), State: "unavailable:not_admitted", Last: "unknown", Beta: true}
 		if row.Consent == "none" && admitted {
 			row.Consent = "granted"
+		}
+		if src.scope == consent.ScopeClaudeLocalHistory {
+			row.Consent = scopeConsent(policy, src.scope)
 		}
 		if row.Consent == "denied" {
 			row.State = "unavailable:denied"

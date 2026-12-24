@@ -82,6 +82,14 @@ func (b *builder) back(to *time.Time) rows.Text {
 	return wordf("%s后恢复", "back in %s", b.span(to))
 }
 
+// expires is the end of a one-time grant: "X后到期" / "expires in X". It never says that anything comes back.
+func (b *builder) expires(to *time.Time) rows.Text {
+	if to == nil || !to.After(b.in.Now) {
+		return unknownTime
+	}
+	return wordf("%s后到期", "expires in %s", b.span(to))
+}
+
 // compact is the widget's return time: always rounded up, never earlier than true (D26 8). Minutes below an hour, whole
 // hours to 100, then days with one decimal: 140 h is 5.9 days.
 func (b *builder) compact(to *time.Time) (value, unit rows.Text) {
@@ -109,6 +117,9 @@ func (b *builder) compact(to *time.Time) (value, unit rows.Text) {
 
 // windowWords name a window: short for the column (周 / 7d), long inside a sentence (周 / weekly).
 func windowWords(w rows.Window) (short, long rows.Text) {
+	if monthlyQuota(w) {
+		return text("月", "mo"), text("月", "monthly")
+	}
 	if w.DurationSeconds == nil || *w.DurationSeconds <= 0 {
 		return w.Label, w.Label
 	}
@@ -121,6 +132,36 @@ func windowWords(w rows.Window) (short, long rows.Text) {
 		return text("周", "7d"), text("周", "weekly")
 	}
 	return text(fmt.Sprintf("%d天", days), fmt.Sprintf("%dd", days)), text(fmt.Sprintf("%d天", days), fmt.Sprintf("%d-day", days))
+}
+
+// words are windowWords inside this subscription: two monthly quotas (Kiro) keep the names that tell them apart.
+func (m member) words(w rows.Window) (short, long rows.Text) {
+	short, long = windowWords(w)
+	months := 0
+	for _, other := range m.account.Windows {
+		if monthlyQuota(other) && rows.PlanWide(other) {
+			months++
+		}
+	}
+	if monthlyQuota(w) && months > 1 {
+		long = w.Label
+	}
+	return short, long
+}
+
+// joined writes the parts that say something with gap between them.
+func joined(gap string, parts ...rows.Text) rows.Text {
+	out := rows.Text{}
+	for _, part := range parts {
+		if part == (rows.Text{}) {
+			continue
+		}
+		if out != (rows.Text{}) {
+			out = plus(out, same(gap))
+		}
+		out = plus(out, part)
+	}
+	return out
 }
 
 // widgetWords name a window on a widget tile: the Glance's names, but a week is "wk" and a month "mo" in English.
@@ -181,8 +222,10 @@ func (b *builder) clock(at time.Time) rows.Text {
 
 // readAt says how old a reading is: short for the plan line, long for VoiceOver.
 func (b *builder) readAt(m member) (short, long rows.Text) {
+	// #2592: the verdict keeps a reading as old although the last read failed, so it says that the read failed.
+	unread := m.keptAfterFailure()
 	at := m.account.ObservedAt
-	if m.State != rows.QuotaStateFailed && m.windowState == rows.QuotaStateStale {
+	if !unread && m.State != rows.QuotaStateFailed && m.windowState == rows.QuotaStateStale {
 		at = m.window.ObservedAt
 	}
 	if at == nil || at.After(b.in.Now) {
@@ -194,6 +237,10 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 	if m.State == rows.QuotaStateFailed {
 		when := b.clock(*at)
 		return wordf("读不到 · %s", "failed %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
+	}
+	if unread {
+		when := b.clock(*at)
+		return wordf("读不到 · %s", "Can't read · %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
 	}
 	if age := b.in.Now.Sub(*at); age < time.Hour {
 		minutes := int(age / time.Minute)
@@ -225,9 +272,17 @@ func money(c rows.Credits, short bool) string {
 }
 
 func joinNames(members []member, zh, en string) rows.Text {
-	var inZH, inEN []string
+	names := []rows.Text{}
 	for _, m := range members {
-		inZH, inEN = append(inZH, m.name.ZH), append(inEN, m.name.EN)
+		names = append(names, m.name)
+	}
+	return joinTexts(names, zh, en)
+}
+
+func joinTexts(parts []rows.Text, zh, en string) rows.Text {
+	var inZH, inEN []string
+	for _, part := range parts {
+		inZH, inEN = append(inZH, part.ZH), append(inEN, part.EN)
 	}
 	return text(strings.Join(inZH, zh), strings.Join(inEN, en))
 }

@@ -39,6 +39,8 @@ func (kiroAdapter) Detect(context.Context) adapterTarget { return adapterTarget{
 
 func (kiroAdapter) Vendor() string { return "kiro" }
 
+func (kiroAdapter) programKind() string { return installedKind(kiroBin(), "kiro-cli") }
+
 func (kiroAdapter) Routes() []contract.Route {
 	return []contract.Route{{Owner: "kiro", ID: "kiro.runtime", Permission: consent.ScopeKiroRuntimeUsage, Priority: 1, BudgetGroup: "kiro.runtime"}}
 }
@@ -322,16 +324,52 @@ type kiroBreakdown struct {
 	Bonuses         []kiroBonus `json:"bonuses"`
 }
 
-// kiroBonus: a bonus credit grant. The reference leaves its fields undecoded, so only the usual names are
-// read and a grant with no limit is ignored.
+// kiroBonus: a bonus credit grant. The fields and their order of preference are ported from CodexBar@10a4c0bbc
+// Sources/CodexBarCore/Providers/Kiro/KiroUsageLimitsAPI.swift, BonusEntry and parse(_:); used, limit and
+// expiryDate are the ACP dialect's names. A grant is spent once and expires: it never resets.
 type kiroBonus struct {
-	DisplayName string          `json:"displayName"`
-	Used        kiroNum         `json:"currentUsageWithPrecision"`
-	Limit       kiroNum         `json:"usageLimitWithPrecision"`
-	UsedPlain   kiroNum         `json:"used"`
-	LimitPlain  kiroNum         `json:"limit"`
-	ExpiresAt   json.RawMessage `json:"expiresAt"`
-	Expiry      json.RawMessage `json:"expiryDate"`
+	DisplayName  string          `json:"displayName"`
+	BonusCode    string          `json:"bonusCode"`
+	Description  string          `json:"description"`
+	Used         kiroNum         `json:"currentUsageWithPrecision"`
+	Limit        kiroNum         `json:"usageLimitWithPrecision"`
+	UsedCurrent  kiroNum         `json:"currentUsage"`
+	LimitCurrent kiroNum         `json:"usageLimit"`
+	UsedPlain    kiroNum         `json:"used"`
+	LimitPlain   kiroNum         `json:"limit"`
+	ExpiresAt    json.RawMessage `json:"expiresAt"`
+	Expiry       json.RawMessage `json:"expiryDate"`
+}
+
+// window is the grant as a one-time window, or false when it has no usable share or has expired.
+func (g kiroBonus) window(now time.Time) (Window, bool) {
+	used, limit := firstNum(g.Used, g.UsedCurrent, g.UsedPlain), firstNum(g.Limit, g.LimitCurrent, g.LimitPlain)
+	if used == nil || limit == nil || !finiteF(*used) || !finiteF(*limit) || *used < 0 || *limit <= 0 {
+		return Window{}, false
+	}
+	expires := kiroReset(g.ExpiresAt)
+	if expires == nil {
+		expires = kiroReset(g.Expiry)
+	}
+	if expires != nil && !expires.After(now) {
+		return Window{}, false
+	}
+	name := cmpName(cmpName(label(g.DisplayName), label(g.BonusCode)), cmpName(label(g.Description), "Bonus"))
+	pct := kiroShare(*used, *limit)
+	return Window{Kind: "monthly", Limit: name, UsedPercent: &pct, DurationUnreported: true, ResetMode: resetModeNone, ExpiresAt: expires, ObservedAt: now.UTC()}, true
+}
+
+func firstNum(values ...kiroNum) *float64 {
+	for _, n := range values {
+		if n.v != nil {
+			return n.v
+		}
+	}
+	return nil
+}
+
+func kiroShare(used, limit float64) float64 {
+	return math.Round(math.Max(0, math.Min(1, used/limit))*1000) / 10
 }
 
 type kiroPayload struct {
@@ -463,34 +501,25 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 			overage = *o
 			used -= overage
 		}
-		add := func(name string, used, limit float64, reset *time.Time) {
-			pct := math.Round(math.Max(0, math.Min(1, used/limit))*1000) / 10
-			seen[name]++
-			if seen[name] > 1 {
-				name = name + " " + strconv.Itoa(seen[name])
+		appendWindow := func(w Window) {
+			seen[w.Limit]++
+			if n := seen[w.Limit]; n > 1 {
+				w.Limit += " " + strconv.Itoa(n)
 			}
-			e.Windows = append(e.Windows, Window{Kind: "monthly", Limit: name, UsedPercent: &pct, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
+			e.Windows = append(e.Windows, w)
+		}
+		add := func(name string, used, limit float64, reset *time.Time) {
+			pct := kiroShare(used, limit)
+			appendWindow(Window{Kind: "monthly", Limit: name, UsedPercent: &pct, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
 		}
 		add(kiroPoolName(b), used, limit, poolReset(b))
 		if c := b.OverageCap.v; c != nil && finiteF(*c) && *c > 0 && !kiroOverageOff(payload) {
 			add("Overage", overage, *c, poolReset(b))
 		}
 		for _, g := range b.Bonuses {
-			gl, gu := g.Limit.v, g.Used.v
-			if gl == nil {
-				gl = g.LimitPlain.v
+			if w, ok := g.window(now); ok {
+				appendWindow(w)
 			}
-			if gu == nil {
-				gu = g.UsedPlain.v
-			}
-			if gl == nil || gu == nil || !finiteF(*gl) || !finiteF(*gu) || *gl <= 0 {
-				continue
-			}
-			reset := kiroReset(g.ExpiresAt)
-			if reset == nil {
-				reset = kiroReset(g.Expiry)
-			}
-			add(cmpName(label(g.DisplayName), "Bonus"), *gu, *gl, reset)
 		}
 	}
 	if len(e.Windows) == 0 {

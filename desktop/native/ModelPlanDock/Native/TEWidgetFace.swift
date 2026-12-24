@@ -16,10 +16,13 @@ import AppKit
     let now: Date
     let showsPercentages: Bool
     let reduceMotion: Bool
+    let steadyLamp: Bool
     let tapeTime: Date?
     let font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)?
     var hoveredID: String?
     var deckOpen: Bool
+    /// The top lamp turns white for unread items while the Deck is closed.
+    var unread: Bool
 
     private let light = DockInstrumentView.teWidgetLegendInk
     private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
@@ -48,12 +51,14 @@ import AppKit
             let logo = CGRect(x: layout.topKey.midX - 6.5, y: layout.topKey.midY - 6.5, width: 13, height: 13)
             topMark?.draw(in: logo, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
-        (deckOpen ? accent : NSColor(white: dark ? 0.22 : 0.79, alpha: 1)).setFill()
+        // Off is darker than the key cap on both bodies; a light grey reads as lit (#2608).
+        (deckOpen ? accent : unread ? light : NSColor(white: 0.22, alpha: 1)).setFill()
         NSGraphicsContext.saveGraphicsState()
-        if deckOpen {
+        if deckOpen || unread {
+            // Unread blooms like the web --te-white-glow; the open Deck keeps its orange bloom.
             let glow = NSShadow()
-            glow.shadowColor = accent.withAlphaComponent(dark ? 0.50 : 0.38)
-            glow.shadowBlurRadius = dark ? 6 : 5
+            glow.shadowColor = deckOpen ? accent.withAlphaComponent(dark ? 0.50 : 0.38) : light.withAlphaComponent(0.66)
+            glow.shadowBlurRadius = deckOpen ? (dark ? 6 : 5) : (dark ? 5 : 4)
             glow.set()
         }
         let key = layout.topKey
@@ -142,7 +147,7 @@ import AppKit
     }
 
     func activityLampRects(order: [String], readings: [String: DockInstrumentReading]) -> [CGRect] {
-        guard !reduceMotion else { return [] }
+        guard !reduceMotion, !steadyLamp else { return [] }
         return zip(order, layout.tiles).compactMap { id, tile in
             guard let row = readings[id], showsActivity(row) else { return nil }
             return lampRect(in: tile).insetBy(dx: -5, dy: -5).intersection(tile)
@@ -184,7 +189,7 @@ import AppKit
                   ink: ink, weight: .semibold)
         }
         if showsActivity(row) {
-            let alpha = CGFloat(reduceMotion ? 1 : TEWidgetActivityLamp.opacity(at: activityTime))
+            let alpha = CGFloat(reduceMotion || steadyLamp ? 1 : TEWidgetActivityLamp.opacity(at: activityTime))
             let lamp = lampRect(in: tile)
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()

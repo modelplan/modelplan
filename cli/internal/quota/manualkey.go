@@ -13,10 +13,12 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers"
 )
 
 // Manual key (owner decision D90, 2026-11-09). A key the user pastes for a key-only provider is
-// kept in one 0600 JSON file in the app support directory, one entry per provider. It is the
+// kept in one 0600 JSON file in the app support directory, one entry per provider; a signed Mac app
+// keeps the key itself in the Keychain instead (manualkey_keychain.go). It is the
 // first source for that provider; auto-detected sources follow. The key is sent only to the
 // compiled official host of the chosen region (zaiHosts, opencodegoHosts), never to a host taken
 // from a tool's configuration. It never appears in a log, row, diagnostic or error: every
@@ -31,10 +33,12 @@ var manualKeyRegions = map[string]string{"global": "global", "china": "bigmodel-
 // manualKeyProviders: providers that take a pasted key, and whether they have a region choice.
 var manualKeyProviders = map[string]bool{"zai": true, "opencodego": false}
 
-// ManualKey is one stored entry. Region is "global" or "china" (zai only).
+// ManualKey is one stored entry. Region is "global" or "china" (zai only). Keychain: the ModelPlan
+// app holds the key (manualkey_keychain.go) and Key is empty.
 type ManualKey struct {
-	Key    string `json:"key"`
-	Region string `json:"region,omitempty"`
+	Key      string `json:"key,omitempty"`
+	Region   string `json:"region,omitempty"`
+	Keychain bool   `json:"keychain,omitempty"`
 }
 
 type manualKeyFile struct {
@@ -104,7 +108,11 @@ func loadManualKeys(dir string) (map[string]ManualKey, error) {
 	}
 	out := map[string]ManualKey{}
 	for provider, entry := range f.Providers {
-		if k, ok := normalizeManualKey(provider, entry.Key, entry.Region); ok {
+		k, ok := normalizeManualKey(provider, entry.Key, entry.Region)
+		if entry.Keychain && entry.Key == "" {
+			k, ok = keychainEntry(provider, entry.Region)
+		}
+		if ok {
 			out[provider] = k
 		}
 	}
@@ -242,6 +250,11 @@ func SetManualKey(dir, provider, key, region string) error {
 	if !ok {
 		return errors.New("manual key not accepted")
 	}
+	return storeManualKey(dir, provider, k)
+}
+
+// storeManualKey replaces provider's entry and drops the readings of the key before it.
+func storeManualKey(dir, provider string, k ManualKey) error {
 	unlock, lerr := lockManualKeys(dir)
 	if lerr != nil {
 		return errors.New("manual key file not written")
@@ -255,20 +268,13 @@ func SetManualKey(dir, provider, key, region string) error {
 	if keys == nil {
 		keys = map[string]ManualKey{}
 	}
-	// Invalidate GLM first while holding the lock. If invalidation fails, the old key stays installed.
-	if provider == "zai" {
-		if err := invalidateManualKeyReadings(dir, provider); err != nil {
-			return err
-		}
-	}
-	keys[provider] = k
-	if err := writeManualKeys(dir, keys); err != nil {
+	// Invalidate first while holding the lock. If that fails, the earlier entry, or its absence, is still what the
+	// file holds, so the app may take back the Keychain item it wrote. Writing first and undoing it could fail twice.
+	if err := invalidateManualKeyReadings(dir, provider); err != nil {
 		return err
 	}
-	if provider == "zai" {
-		return nil
-	}
-	return invalidateManualKeyReadings(dir, provider)
+	keys[provider] = k
+	return writeManualKeys(dir, keys)
 }
 
 // manualKeyGenerationFile holds one counter per manual-key provider, bumped on every replace and remove. Refresh compares
@@ -295,7 +301,7 @@ func manualKeyGenerations(dir string) map[string]uint64 {
 
 // It rewrites native.json from a copy read inside the lock; a Forget cleanup filters native.json under the same lock
 // (forgetTool), so an erased reading is never written back. Lock order: see lockManualKeys.
-// invalidateManualKeyReadings runs under lockManualKeys (before persisting GLM, after other providers): it bumps the provider's generation, so any
+// invalidateManualKeyReadings runs under lockManualKeys (before a key is stored and before GLM is removed, after another provider is removed): it bumps the provider's generation, so any
 // reading in flight or carried by a running refresh is dropped at its publish, and (OpenCode Go) removes the provider's
 // cached reading, read with the previous key and possibly another account's. The request-budget reservation is kept:
 // this never makes the provider due sooner.
@@ -407,7 +413,9 @@ const (
 	ManualKeyNoKey       = "no_key"
 	ManualKeyUnreachable = "unreachable"
 	ManualKeyFailed      = "failed"
-	ManualKeyNotAccepted = "not_accepted" // the text cannot be a key, or the provider/region is unknown
+	ManualKeyNotAccepted = "not_accepted"         // the text cannot be a key, or the provider/region is unknown
+	ManualKeyNotAllowed  = "not_allowed"          // reading is refused or revoked: the saved key was neither read nor sent
+	ManualKeyKeychain    = "keychain_unavailable" // the app could not give the key it keeps in the Keychain
 )
 
 // fetchManualKey reads quota with a stored key, through the same official-host fetchers the
@@ -454,13 +462,20 @@ func ManualKeyOtherKeyFound(dir, provider string) bool {
 	if !ok {
 		return false
 	}
-	detected := ""
+	detected, entered := "", ""
 	if s := loadNative(dir); s != nil {
 		for _, e := range s.Providers {
 			if e.Provider == provider {
 				detected = e.DetectedKeyRef
+				if e.ManualKeyGeneration == manualKeyGenerations(dir)[provider] {
+					entered = e.SubscriptionRef
+				}
 			}
 		}
+	}
+	if mk.Keychain {
+		// The key is not here to look up: its reference is the one its own last reading carries.
+		return detected != "" && entered != "" && entered != detected
 	}
 	return detected != "" && lookupSubscription(dir, zaiKeyBasis, mk.Key) != detected
 }
@@ -505,11 +520,42 @@ func TestManualKey(ctx context.Context, c *http.Client, provider, key, region st
 	return manualKeyOutcome(provider, fetchManualKey(ctx, &client, provider, k, now))
 }
 
-// TestStoredManualKey tests the key already saved for provider.
-func TestStoredManualKey(ctx context.Context, c *http.Client, dir, provider string, now time.Time) string {
+// TestStoredManualKey tests the key already saved for provider, in the file or in the app's Keychain item
+// (askApp, nil when no app is there). It is a use of a saved key, so the key's own scope decides: it is
+// asked live before the key is read, again after it was read, and at the dispatch.
+func TestStoredManualKey(ctx context.Context, c *http.Client, dir, provider string, now time.Time, askApp func(context.Context, string) (key, status string)) string {
+	allowed := func() bool {
+		state, mode := consent.Current()
+		return pastedKeyScopeAllowed(provider, state, mode)
+	}
+	if !allowed() {
+		return ManualKeyNotAllowed
+	}
 	k, ok := loadManualKey(dir, provider)
 	if !ok {
 		return ManualKeyNoKey
 	}
-	return TestManualKey(ctx, c, provider, k.Key, k.Region, now)
+	if k.Keychain && askApp == nil {
+		return ManualKeyFailed
+	}
+	k, code := manualKeyForRead(ctx, Paths{ManualKeychain: askApp}, provider, k)
+	if !allowed() {
+		return ManualKeyNotAllowed
+	}
+	switch code {
+	case "":
+	case manualKeychainCode:
+		return ManualKeyKeychain
+	default:
+		return ManualKeyFailed
+	}
+	generation := manualKeyGenerations(dir)[provider]
+	outcome := TestManualKey(readers.WithLiveAdmission(ctx, allowed), c, provider, k.Key, k.Region, now)
+	if outcome != ManualKeyOK && !allowed() {
+		return ManualKeyNotAllowed
+	}
+	if outcome == ManualKeyOK {
+		acceptStoredManualKey(dir, provider, generation)
+	}
+	return outcome
 }

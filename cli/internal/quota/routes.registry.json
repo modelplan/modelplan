@@ -8,6 +8,7 @@
       "journey": {
         "reason": "Needs a synthetic selected provider_config.json and subscription response for the native first-run grant."
       },
+      "adapter": "zai",
       "reader": "zai",
       "scope": "zai.account_usage.api_key",
       "configSource": "zcode",
@@ -26,7 +27,7 @@
         },
         {
           "path": "cli/internal/quota/zai.go",
-          "lines": "55-193",
+          "lines": "142-298",
           "covers": "quota/limit request and parse (fetchZai, parseZai)"
         }
       ],
@@ -231,6 +232,7 @@
       "journey": {
         "reason": "Needs a synthetic sealed store and ZCode-specific Keychain reply for the native sign-in opt-in."
       },
+      "adapter": "zai",
       "reader": "zai",
       "scope": "zai.account_usage.saved_login",
       "configSource": "zcode-login",
@@ -1025,6 +1027,7 @@
       "journey": {
         "reason": "Needs an isolated environment key and a synthetic Z.ai response through the native key scope."
       },
+      "adapter": "zai",
       "reader": "zai",
       "scope": "zai.account_usage.api_key",
       "status": "unmigrated",
@@ -1070,6 +1073,7 @@
       "journey": {
         "reason": "Needs a synthetic Claude settings key and a Z.ai response that proves attribution to the configured source."
       },
+      "adapter": "zai",
       "reader": "zai",
       "scope": "zai.account_usage.api_key",
       "status": "unmigrated",
@@ -1111,6 +1115,7 @@
       "journey": {
         "reason": "Needs a native manual-key entry journey and a synthetic response from the selected region."
       },
+      "adapter": "zai",
       "reader": "zai",
       "scope": "zai.account_usage.api_key",
       "status": "unmigrated",
@@ -1688,7 +1693,7 @@
       "reader": "antigravity",
       "scope": "antigravity.local_history",
       "status": "local",
-      "summary": "Antigravity conversation SQLite databases (gen_metadata, steps, trajectory_metadata_blob) under ~/.gemini/antigravity*/conversations, ~/.config/antigravity/conversations and the Orca and T3 Code per-profile folders below the home directory (~/.gemini/sessions, orca/agy-sessions, ~/.t3), protobuf usage per model; listed and read only after the antigravity.local_history scope is recorded",
+      "summary": "Antigravity conversation SQLite databases (gen_metadata, steps, trajectory_metadata_blob) under ~/.gemini/antigravity*/conversations, ~/.config/antigravity/conversations and the Orca and T3 Code per-profile folders below the home directory (~/.gemini/sessions, orca/agy-sessions, orca/antigravity-chat, ~/.t3), protobuf usage per model; listed and read only after the antigravity.local_history scope is recorded",
       "ours": [
         {
           "path": "cli/internal/localusage/antigravity_usage.go",
@@ -2039,11 +2044,11 @@
         "zcode.signin"
       ],
       "fallbackOn": [
-        "missing_credential"
+        "missing_credential",
+        "unauthorized",
+        "forbidden"
       ],
       "stopOn": [
-        "unauthorized",
-        "forbidden",
         "rate_limited",
         "server_error",
         "network",
@@ -2053,12 +2058,13 @@
       "ours": {
         "path": "cli/internal/quota/quota_native.go",
         "symbol": "refreshNativeSelected",
-        "covers": "a key entered in Settings is the only key used; otherwise the detected key routes; the ZCode sign-in only when no key route serves GLM (docs/readers/zai.md Source order)"
+        "covers": "a key entered in Settings comes first, then the detected key routes, then the ZCode sign-in; a key the provider refused (401 or 403) gives way to the next source the user already allowed, one source per read (docs/readers/zai.md Source order)"
       },
       "guards": [
         "TestD507RouteReplays",
         "TestG321ZCodeSelectedCodingPlanKeyOnly",
         "TestManualKeyZaiRegionRouting",
+        "TestRefusedPastedKeyGivesWayToTheAllowedScanLogin",
         "TestD87ZaiRelayAndMissingKeyCauses"
       ],
       "authority": {
@@ -2107,7 +2113,7 @@
       ],
       "deviations": [
         {
-          "behaviour": "key routes first and the ZCode sign-in only when no key route serves GLM (Token Monitor runs both lanes and merges them)",
+          "behaviour": "key routes first and the ZCode sign-in when no key route serves GLM or the provider refused the key (Token Monitor runs both lanes in every read and merges them)",
           "reason": "one row per subscription; the entered key wins",
           "decision": "D90"
         },

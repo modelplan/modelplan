@@ -131,7 +131,7 @@ test('Q2: Glance names the weekly forecast even when the session window is held'
  const html = glanceConclusion(surface([row]), row, [row], now);
  assert.equal(displayedWindow(row)?.wire.id, short.id);
  assert.match(html, /data-estimate="true"/);
- assert.ok(html.includes('Weekly'), html);
+ assert.ok(html.includes('weekly runs out'), html);
 });
 
 test('Q2: mixed window verdicts keep stale quota out of the current reading and pace', () => {

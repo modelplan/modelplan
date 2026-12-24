@@ -60,9 +60,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Counts from GitHub's live runner list for automatic selection. A seed, or a dispatch that names its pool, needs none.
+  # Counts from GitHub's live runner list for automatic selection, and for the per-slot nightly seed the runners that hold
+  # each slot (#2259). A dispatched seed, or a dispatch that names its pool, needs none.
   inventory:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success') || (github.event_name == 'workflow_dispatch' && inputs.pool == 'auto' && !inputs.seed)) }}
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success') || (github.event_name == 'workflow_dispatch' && inputs.pool == 'auto' && !inputs.seed) || (github.event_name == 'schedule' && vars.MAC_CI_SEED_SLOTS == 'on')) }}
     uses: ./.github/workflows/runner-inventory.yml
   plan:
     needs: inventory
@@ -143,6 +144,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SEED_SLOTS: ${{ vars.MAC_CI_SEED_SLOTS == 'on' }}
+          RUNNER_INVENTORY: ${{ needs.inventory.outputs.inventory }}
         run: node scripts/mac-compile/seed-renew.mjs plan
       - id: result
         if: steps.pr.outputs.seed != 'true'
@@ -240,7 +242,8 @@ jobs:
           fi
           exec bash "$script/run.sh" "$RUNNER_TEMP/mac-compile-plan.tsv" "$root" "$SHA"
 
-  # One leg per compile runner, each on that runner's own slot label. A leg whose slot is current does nothing.
+  # One leg per compile runner, each on that runner's own slot label. The labels are a literal list; the plan only takes
+  # current slots out of it, because a leg waits for its runner before any step could skip (#2260).
   seed:
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || (github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')) }}
@@ -248,6 +251,9 @@ jobs:
       fail-fast: false
       matrix:
         slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]
+        exclude:
+          - slot: ${{ !contains(fromJSON(needs.plan.outputs.seed_slots), 'modelplan-compile-slot-1') && 'modelplan-compile-slot-1' || 'none' }}
+          - slot: ${{ !contains(fromJSON(needs.plan.outputs.seed_slots), 'modelplan-compile-slot-2') && 'modelplan-compile-slot-2' || 'none' }}
     concurrency:
       group: mac-compile-seed-${{ matrix.slot }}
       cancel-in-progress: false
@@ -298,6 +304,11 @@ jobs:
   compile-hosted:
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'hosted' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005')) }}
+    # #3032: one of the three pull request Mac lanes (docs/mac-ci.md). Every run of this job builds a PR head.
+    concurrency:
+      group: ${{ needs.plan.outputs.pr && ((endsWith(needs.plan.outputs.pr, '0') || endsWith(needs.plan.outputs.pr, '1') || endsWith(needs.plan.outputs.pr, '2') || endsWith(needs.plan.outputs.pr, '3')) && 'mac-pr-lane-0-3' || (endsWith(needs.plan.outputs.pr, '4') || endsWith(needs.plan.outputs.pr, '5') || endsWith(needs.plan.outputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-compile-{0}', github.run_id) }}
+      queue: max
+      cancel-in-progress: false
     runs-on: macos-15
     # A cold build on a 3-core hosted VM: ModelPlanAppIntegration alone built cold in 12.7 min on the owner Macs (11-15),
     # roughly twice that here, plus its tests and any other touched package. A hung hosted job blocks no owner runner

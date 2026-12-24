@@ -50,6 +50,13 @@ export function poolUnavailable({ label, inventory = null, now = Date.now() }) {
   return pool.online ? null : `no ${label} runner is online with every required label`;
 }
 
+// For notices: "offline" only when a fresh, readable inventory lists no online runner; "unknown" when nothing proves either.
+export function poolState({ label, inventory = null, now = Date.now() }) {
+  if (!poolUnavailable({ label, inventory, now })) return "online";
+  const age = now - inventory?.at;
+  return !inventory?.error && age >= 0 && age <= INVENTORY_MAX_AGE_MS && inventory.pools?.[label]?.online === 0 ? "offline" : "unknown";
+}
+
 export function parseInventory(text) {
   if (!text) return null;
   try { return JSON.parse(text) ?? null; } catch { return { error: "malformed output" }; }
@@ -72,8 +79,14 @@ function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac
   const queued = mine.filter((j) => reserveWaiting ? QUEUE_STATUSES.includes(j.status) : j.status === "queued");
   const running = mine.filter((j) => j.status === "in_progress");
   const stale = queued.filter((j) => now - Date.parse(reserveWaiting ? (j.created_at ?? j.started_at) : j.created_at) > fallbackMinutes * 60000);
-  if (stale.length) return { pool: "hosted", down: true, reason: `${stale.length} job(s) waited over ${fallbackMinutes} min for ${label}: the pool is saturated or offline` };
   const { online, idle } = inventory.pools[label];
+  if (stale.length) {
+    // Busy is not offline (#2751): the inventory just listed an online runner. The queue is old because every runner has work,
+    // or, with an idle runner and no running job, because the pool does not take its jobs. Only the second needs maintenance.
+    const stalled = idle > 0 && !running.length;
+    return { pool: "hosted", down: stalled, reason: `${stale.length} job(s) waited over ${fallbackMinutes} min for ${label}: ` + (stalled
+      ? `the pool takes no work although ${idle} of ${online} online runner(s) are idle` : `the pool is occupied, not offline (${idle} of ${online} online runner(s) idle, ${running.length} running jobs)`) };
+  }
   const free = Math.min(idle - queued.length, capacity - running.length - queued.length);
   if (free > 0 && label === NONGUI_LABEL && !shortage) return { pool: "hosted", reason: "GitHub-hosted first: no confirmed shortage of hosted Macs" };
   return free > 0 ? { pool: ownerValue, reason: `${free} ${label} slot(s) free (${idle} of ${online} online runner(s) idle)${shortage ? "; " + shortage : ""}` }
@@ -156,21 +169,28 @@ async function completedRuns(list, event, fromSecond, toSecond, token) {
   }
 }
 
-export async function readJobs(repo, token, { workflow, completedSince = null } = {}) {
+// queueWorkflow: a workflow whose merge_group runs also hold these jobs (ci.yml calls desktop.yml there, #2312).
+export async function readJobs(repo, token, { workflow, queueWorkflow, completedSince = null } = {}) {
   const base = `https://api.github.com/repos/${repo}/actions`;
   const runs = new Map();
   const list = workflow ? `${base}/workflows/${workflow}/runs` : `${base}/runs`;
-  for (const status of ["in_progress", ...QUEUE_STATUSES]) {
+  const queueList = queueWorkflow && `${base}/workflows/${queueWorkflow}/runs`;
+  // One read per status is not a snapshot (#2264). in_progress is read on both sides of the waiting states, so a run that
+  // starts, or goes back to waiting, between two reads is still listed. The map keeps one entry per run.
+  for (const status of ["in_progress", ...QUEUE_STATUSES, "in_progress"]) {
     const active = await readAll(`${list}?status=${status}`, "workflow_runs", token);
     for (const run of active) runs.set(run.id, run);
+    if (queueList) for (const run of await readAll(`${queueList}?status=${status}&event=merge_group`, "workflow_runs", token)) runs.set(run.id, run);
   }
   if (completedSince !== null) {
     // Runs may have queued before the outage window. Bound creation by the
     // Actions workflow lifetime, then check updated_at before loading jobs.
     const earliest = Math.floor(completedSince / 1000) - 35 * 86400;
     const latest = Math.ceil(Date.now() / 1000);
-    for (const event of ["merge_group", "workflow_dispatch", "schedule", "push"]) {
-      const completed = await completedRuns(list, event, earliest, latest, token);
+    const sources = ["merge_group", "workflow_dispatch", "schedule", "push"].map((event) => [list, event]);
+    if (queueList) sources.push([queueList, "merge_group"]);
+    for (const [source, event] of sources) {
+      const completed = await completedRuns(source, event, earliest, latest, token);
       for (const run of completed) {
         const updated = Date.parse(run.updated_at);
         if (!Number.isFinite(updated)) throw new Error("completed run has no update timestamp");
@@ -208,7 +228,7 @@ export async function main(env) {
     } else if (poolUnavailable(opts)) {
       result = decide(opts); // hosted whatever the occupancy: no Actions read
     } else {
-      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: label === NONGUI_LABEL ? undefined : label === COMPILE_LABEL ? "mac-compile.yml" : "desktop.yml" });
+      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, label === NONGUI_LABEL ? {} : label === COMPILE_LABEL ? { workflow: "mac-compile.yml" } : { workflow: "desktop.yml", queueWorkflow: "ci.yml" });
       const shortage = label !== NONGUI_LABEL ? null : await hostedShortage({ jobs, annotated: async (id) =>
         (await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations`, env.GITHUB_TOKEN)).map((a) => a?.message ?? "") });
       result = decide({ ...opts, jobs, shortage, now: Date.now() }); // the inventory can expire during the reads
@@ -243,7 +263,7 @@ export async function main(env) {
     if (needed && result.pool === "hosted" && env.EVENT_NAME === "merge_group" && opts.force !== ownerValue && !hostedGuiDisabled(manifest)) {
       try {
         const deferMinutes = Number(env.DEFER_MINUTES || 30);
-        const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: "desktop.yml", completedSince: opts.now - deferMinutes * 60000 });
+        const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: "desktop.yml", queueWorkflow: "ci.yml", completedSince: opts.now - deferMinutes * 60000 });
         const d = ownerDeferral({ label, deferMinutes, jobs, inventory: opts.inventory, ownRunId: opts.ownRunId, now: Date.now() });
         if (d.defer && await mainSupportsDeferral(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN)) { deferred = true; summary.push("**DEFERRED** native-owner-gui: " + d.reason + ". The nightly main GUI run runs the ownerGui classes; a nightly failure alerts with the deferred PRs."); }
         else summary.push("owner leg not deferred: " + (d.defer ? "main's gate cannot verify a deferral yet" : d.reason));
@@ -257,7 +277,7 @@ export async function main(env) {
     out.push(`owner_gone=${!!gone}`);
     if (gone) summary.push("**NOT MEASURED ON OWNER HARDWARE** " + gone + ". native-owner-gui is not queued; gui-owner-unavailable fails this run.");
     if (needed && result.pool === "hosted" && result.down && !deferred && !gone) {
-      const w = "ownerGui classes are in scope but the self-hosted GUI Macs look down or saturated: native-owner-gui keeps waiting for one (no silent skip). " + result.reason;
+      const w = "ownerGui classes are in scope but the self-hosted GUI Macs look down: native-owner-gui keeps waiting for one (no silent skip). " + result.reason;
       console.log("::warning::" + w); summary.push("**WARNING** " + w);
     }
   }

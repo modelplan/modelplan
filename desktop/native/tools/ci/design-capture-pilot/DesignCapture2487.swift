@@ -280,8 +280,11 @@ extension G1SettingsJourneys {
             func js(_ script: String) async throws {
                 _ = try await web.callAsyncJavaScript(script + "; return true", arguments: [:], in: nil, contentWorld: .page)
             }
+            // #3008: this scene runs against main's Models page and the entry view of #2855 (#2098). A wait that differs takes
+            // the value of the view the page drew; only the entry view has a verdict. Drop the old values once #2855 is on main.
+            let entry = "!!document.querySelector('[data-role=te-verdict]')"
             try await press("key-page-models")
-            try await waitDOM("\(usedCount) === 8 && \(ringCount) === 0")
+            try await waitDOM("\(usedCount) === (\(entry) ? 9 : 8) && \(ringCount) === 0")
             images.append(try await image("deck-models-nine-used"))
             try await press("key-model-more")
             try await waitDOM("!!document.querySelector('[data-act=\"extra:5\"]')")
@@ -295,7 +298,7 @@ extension G1SettingsJourneys {
                     characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
                 if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
             }
-            try await waitDOM("\(chart)?.querySelector('g.focus .model-name')?.textContent.includes('Model 9')")
+            try await waitDOM("\(chart)?.querySelector(\(entry) ? 'g.lit .model-name' : 'g.focus .model-name')?.textContent.includes('Model 9')")
             images.append(try await image("deck-models-ninth-selected"))
             // Supply the display-only appearance flag to the synthetic page, without editing Settings.
             let allModels = CockpitAppearance(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
@@ -304,7 +307,8 @@ extension G1SettingsJourneys {
             try await waitDOM("\(usedCount) === 9 && \(ringCount) === 6 && !!document.querySelector('[data-model-id=comparison-14]')")
             images.append(try await image("deck-models-show-all"))
             coordinator.updateAppearance(owner.appearance)
-            try await waitDOM("\(ringCount) === 0")
+            // The entry view keeps one ring: the stronger model that its answers name.
+            try await waitDOM("\(ringCount) === (\(entry) ? 1 : 0)")
             try await press("key-model-1")
             fixture = try edgeData("models-five", clock: clock)
             coordinator.refresh()
@@ -372,12 +376,17 @@ extension G1SettingsJourneys {
             try await waitDOM("document.querySelector('[data-role=te-model-key][title=\"Model 1\"]') !== null")
             try await press("key-model-1")
             let provisional = locale == "en-US" ? "provisional" : "暂定"
-            try await waitDOM("document.querySelector('.te-comparison')?.textContent.includes('\(provisional)')")
+            // The entry view compares from MAX here and draws no "provisional": its plate and verdict are the value.
+            let costMore = locale == "en-US" ? "Stronger ones all cost more" : "更强的都更贵"
+            let vs = locale == "en-US" ? "vs " : "比 "
+            let verdict = "document.querySelector('[data-role=te-verdict]')?.textContent"
+            let plate = "document.querySelector('[data-role=te-base]')?.textContent"
+            try await waitDOM("\(entry) ? \(verdict) === '\(costMore)' && \(plate) === '\(vs)Model 1 MAX' : document.querySelector('.te-comparison')?.textContent.includes('\(provisional)')")
             images.append(try await image("deck-models-provisional"))
             fixture = try edgeData("models-recommended", clock: clock)
             coordinator.refresh()
             let recommended = locale == "en-US" ? "Recommended" : "推荐"
-            try await waitDOM("document.querySelector('[data-role=comparison-now]')?.textContent.includes('\(recommended)') && document.querySelector('[data-role=comparison-value]')?.textContent === '±0%'")
+            try await waitDOM("\(entry) ? \(verdict) === '\(costMore)' && \(plate) === '\(vs)Model 1 ★M' : document.querySelector('[data-role=comparison-now]')?.textContent.includes('\(recommended)') && document.querySelector('[data-role=comparison-value]')?.textContent === '±0%'")
             images.append(try await image("deck-models-recommended"))
             fixture = try edgeData("models-empty-range", clock: clock)
             coordinator.refresh()
@@ -417,7 +426,7 @@ extension G1SettingsJourneys {
             let key = "document.querySelector('[data-role=te-alert]')"
             try await waitDOM("\(key)?.dataset.unread === '1' && \(key)?.getAttribute('aria-pressed') === 'false'")
             images.append(try await image(first))
-            images.append(try edgeMenuBar(capture, app, scenario: "menu-unread-\(suffix)", locale: locale, dark: dark))
+            images.append(try await edgeMenuBar(capture, app, scenario: "menu-unread-\(suffix)", locale: locale, dark: dark))
             try await press("key-alert")
             try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]')")
             try await press("key-alert")
@@ -432,7 +441,7 @@ extension G1SettingsJourneys {
             app.renderMenu()
             XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(app.composition.store.snapshot.rows?.projection.unread, hidden: []))
             images.append(try await image("alerts-acknowledged"))
-            images.append(try edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
+            images.append(try await edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
         }
         return images
     }
@@ -495,11 +504,16 @@ extension G1SettingsJourneys {
     }
 
     /// The menu-bar item's own image at 1x, tinted as the menu bar tints a template. A hosted runner does not place the
-    /// status item's window on screen (it stays below the display), so there is no window to capture.
+    /// status item's window on screen (it stays below the display), so there is no window to capture. That window still has
+    /// its size: the image is drawn at that measured size, and the metadata reports it.
     private func edgeMenuBar(_ capture: HostedDesignCapture, _ app: EngineDockMenuApplication, scenario: String,
-                             locale: String, dark: Bool) throws -> [String: Any] {
-        let image = try XCTUnwrap(app.statusButtonForTesting?.image)
-        let size = CGSize(width: ceil(image.size.width) + 16, height: ceil(NSStatusBar.system.thickness))
+                             locale: String, dark: Bool) async throws -> [String: Any] {
+        let button = try XCTUnwrap(app.statusButtonForTesting)
+        let image = try XCTUnwrap(button.image)
+        try await g1Wait("the \(scenario) status item window to hold its image") {
+            (button.window?.frame.width ?? 0) >= image.size.width
+        }
+        let size = try XCTUnwrap(button.window).frame.size
         let mark = NSImage(size: image.size, flipped: false) { rect in
             image.draw(in: rect)
             (dark ? NSColor.white : NSColor.black).set()
@@ -513,7 +527,8 @@ extension G1SettingsJourneys {
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
         (dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
         CGRect(origin: .zero, size: size).fill()
-        mark.draw(in: CGRect(x: 8, y: (size.height - image.size.height) / 2, width: image.size.width, height: image.size.height))
+        mark.draw(in: CGRect(x: (size.width - image.size.width) / 2, y: (size.height - image.size.height) / 2,
+                             width: image.size.width, height: image.size.height))
         NSGraphicsContext.restoreGraphicsState()
         let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
         let name = "\(scenario).png"
@@ -522,7 +537,8 @@ extension G1SettingsJourneys {
         let pixels = ["width": Int(size.width), "height": Int(size.height)]
         return [
             "scenarioID": scenario, "headSHA": capture.headSHA, "runAttempt": capture.attempt, "locale": locale,
-            "displayScale": 1.0, "windowSizePoints": pixels, "imageSizePixels": pixels,
+            "displayScale": 1.0, "windowSizePoints": ["width": Double(size.width), "height": Double(size.height)],
+            "imageSizePixels": pixels,
             "sha256": [name: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]
         ]
     }

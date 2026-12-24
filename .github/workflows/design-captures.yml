@@ -38,6 +38,12 @@ jobs:
     if: >-
       (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
       (github.event_name != 'pull_request' || github.event.pull_request.number != 2466)
+    # #3032: one of the three pull request Mac lanes (docs/mac-ci.md). The group of the whole workflow above cancels an
+    # outdated head; the lane only queues.
+    concurrency:
+      group: ${{ (github.event.pull_request.number || inputs.pr) && ((endsWith(github.event.pull_request.number || inputs.pr, '0') || endsWith(github.event.pull_request.number || inputs.pr, '1') || endsWith(github.event.pull_request.number || inputs.pr, '2') || endsWith(github.event.pull_request.number || inputs.pr, '3')) && 'mac-pr-lane-0-3' || (endsWith(github.event.pull_request.number || inputs.pr, '4') || endsWith(github.event.pull_request.number || inputs.pr, '5') || endsWith(github.event.pull_request.number || inputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-captures-{0}', github.run_id) }}
+      queue: max
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 25
     defaults:
@@ -89,6 +95,9 @@ jobs:
             echo 'npm=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # The changed files show whether a declaration is missing. Only their names are read.
+          export CHANGED_FILES="$RUNNER_TEMP/design-capture-files.txt"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$CHANGED_FILES"
           node trusted/scripts/design-captures-plan.mjs trusted/desktop/native/tools/ci/design-capture-registry.json
       # The key is repository, PR, head and scenario set (#2525). A failed lookup captures.
       - name: Skip a set that is already captured
@@ -201,6 +210,8 @@ jobs:
           name: design-captures-pr-${{ steps.head.outputs.pr }}-${{ steps.head.outputs.sha }}
           path: ${{ runner.temp }}/design-captures/
           if-no-files-found: error
+          # The name stays the same across attempts, so a rerun replaces the pictures; the marker above names its attempt.
+          overwrite: true
           retention-days: 14
       # Only the scenarios that passed, under a name that is never taken for a complete capture.
       - uses: actions/upload-artifact@v4
