@@ -43,7 +43,7 @@ export interface TE extends TapeState {
   detected: readonly DetectedTool[];
   /** The host's `idle`: no tool reads, so no found tool is missing from `detected`. */
   detectedIdle: boolean;
-  /** The list said a tool reads. False until a list says so. */
+  /** A delivered list was not idle: a tool reads. False until a list is delivered. */
   detectedReading: boolean;
   managedSubscriptions: boolean;
   formMotion: Animation | undefined;

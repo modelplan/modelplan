@@ -41,14 +41,16 @@ export function firstRunPanel(post: (message: string) => void) {
       spoken === label ? '' : ` aria-label="${html(spoken)}"`}>${html(label)}</button>`;
 
   /** What the tool's sign-in is read from, as the host names it. */
-  function source(words: Words, tool: Tool) {
+  function source(words: Words, locale: Locale, tool: Tool) {
     const location = tool.localLocation || tool.location;
     const named = keychainSignIn(tool.tool ?? tool.id) && tool.routes.includes('local') &&
       (!location || Object.values(teFirstRunWords).some(table => location.toLowerCase().includes(table.keychain.toLowerCase())));
     // The host may name the credential file beside the Keychain; then neither is the only source and its words stay.
     const either = named && !!location?.includes('.credentials.json');
     const keychain = named && !either;
-    return { keychain, either, text: keychain ? words.keychainSource : location || fill(words.localSettings, { name: tool.name }) };
+    // Where the host names both places for the Claude sign-in, its words stay.
+    const shown = either ? location : place(locale, tool);
+    return { keychain, either, shown, text: keychain ? words.keychainSource : shown || fill(words.localSettings, { name: tool.name }) };
   }
 
   /** Where the saved sign-in a quota read takes its token from: the host's own path, else the Deck consent's. A local
@@ -61,6 +63,12 @@ export function firstRunPanel(post: (message: string) => void) {
     return path ?? (login.word ? teConsentWords[locale][login.word] : login.file);
   }
 
+  /** The place to show: the host's, but where it names no path and the saved sign-in file is known, that file. */
+  const place = (locale: Locale, tool: Tool) => {
+    const location = tool.localLocation || tool.location;
+    return location?.includes('/') ? location : signIn(locale, tool) || location;
+  };
+
   function state(words: Words, locale: Locale, tool: Tool) {
     if (waiting(tool)) return teConsentWords[locale].signInFound;
     if (tool.attached && tool.status === 'reading') return tool.plan ? fill(words.allowedPlan, { plan: tool.plan }) : words.allowed;
@@ -72,7 +80,7 @@ export function firstRunPanel(post: (message: string) => void) {
   function row(words: Words, locale: Locale, tool: Tool) {
     const name = html([tool.name, tool.plan].filter(Boolean).join(' · '));
     const inner = `<span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span>
-      <span class="te-first-name"><b>${name}</b><small>${html(state(words, locale, tool))}</small><small>${html(source(words, tool).text)}</small></span>`;
+      <span class="te-first-name"><b>${name}</b><small>${html(state(words, locale, tool))}</small><small>${html(source(words, locale, tool).text)}</small></span>`;
     // A waiting row opens that tool's own consent; it grants nothing by itself.
     const open = waiting(tool) ? `<button type="button" class="te-first-open" data-first-action="ask" data-first-id="${html(tool.id)}">${inner}</button>` :
       `<div class="te-first-open">${inner}</div>`;
@@ -101,8 +109,7 @@ export function firstRunPanel(post: (message: string) => void) {
 
   function consent(words: Words, locale: Locale, tool: Tool) {
     const subscription = teSubscriptionWords[locale];
-    const { keychain, either } = source(words, tool);
-    const location = tool.localLocation || tool.location;
+    const { keychain, either, shown } = source(words, locale, tool);
     const file = signIn(locale, tool);
     const reads = keychain ? words.quotaToken : either ? words.quotaTokenEither :
       file ? fill(words.signInToken, { file }) : subscription.quotaEndpoint;
@@ -110,7 +117,7 @@ export function firstRunPanel(post: (message: string) => void) {
     return `<div class="te-first-consent" data-first-consent="${html(tool.id)}"><h2>${html(fill(words.consentTitle, { name: tool.name }))}</h2>
       <div class="te-first-detail">
       ${line(words.detailReads, reads)}
-      ${line(keychain ? words.keychain : words.detailWhere, keychain ? words.keychainNote : location || subscription.signIn)}
+      ${line(keychain ? words.keychain : words.detailWhere, keychain ? words.keychainNote : shown || subscription.signIn)}
       ${line(words.detailKeeps, words.detailStorage)}
       ${line(words.detailNever, fill(words.detailLimits, { name: tool.name }))}</div>
       <div class="te-first-withdraw"><p>${words.withdraw}</p>${link(words.withdrawKey, 'connect-key', '')}</div>

@@ -79,7 +79,8 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
   const emptyQuota = !c.rows.length && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
-  const heading = emptyQuota ? tePageNames[c.appearance.locale][c.screenPage] : firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
+  // Usage and Where keep their own title over an alert, a busy reader or readers off, as over the empty state.
+  const heading = emptyQuota || bare && open ? tePageNames[c.appearance.locale][c.screenPage] : firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
     focusedTool ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + focusedTool.name :
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;

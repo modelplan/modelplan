@@ -48,7 +48,7 @@ async function quota(page, form, detected = true, locale = 'zh-CN', managed = tr
     return;
   }
   expect(await receive('detected', { tools: detected ? tools.slice(0, 2).map(({ id, name }) =>
-    ({ id, name, detected: true, quotaSources: ['runtime'] })) : [{ id: 'codex', name: 'Codex', detected: false }], idle: !detected })).toBe(true);
+    ({ id, name, detected: true, quotaSources: ['runtime'] })) : [{ id: 'codex', name: 'Codex', detected: false }], ...detected ? {} : { idle: true } })).toBe(true);
   return receive;
 }
 
@@ -219,6 +219,29 @@ for (const [locale, pages] of [['zh-CN', ['用量', '去向']], ['en', ['Usage',
         expect(await top.evaluate(node => node.children.length)).toBe(2);
         await expect(lower).toHaveText('');
       }
+    }
+  });
+}
+
+for (const [locale, pages, off] of [['zh-CN', ['用量', '去向'], '工具读取器已停用'], ['en', ['Usage', 'Where'], 'Tool readers are disabled']]) {
+  test(`P2-44 Usage and Where without subscriptions keep their title under Alerts, a busy reader and readers off (${locale})`, async ({ page }) => {
+    const receive = await quota(page, 'deck', false, locale);
+    const title = page.locator('[data-role=te-screen] > .te-top .te-screen-title b');
+    const lower = page.locator('[data-role=te-screen] > .te-lower');
+    for (const [index, name] of pages.entries()) {
+      await page.keyboard.press(`Meta+${index + 2}`);
+      await expect(title).toHaveText(name);
+      await page.keyboard.press('l');
+      await expect(lower).toContainText(locale === 'en' ? 'No reminders' : '没有提醒');
+      await expect(title).toHaveText(name);
+      await page.keyboard.press('l');
+      expect(await receive('shell', { ...shell, busy: true })).toBe(true);
+      await expect(page.locator('[data-role=te-engine-busy]')).toBeVisible();
+      await expect(title).toHaveText(name);
+      expect(await receive('shell', { ...shell, readersOffText: { en: 'Tool readers are disabled', zh: '工具读取器已停用' } })).toBe(true);
+      await expect(lower.locator('h2')).toHaveText(off);
+      await expect(title).toHaveText(name);
+      expect(await receive('shell', shell)).toBe(true);
     }
   });
 }

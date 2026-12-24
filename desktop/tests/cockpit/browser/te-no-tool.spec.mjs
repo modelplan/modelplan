@@ -99,12 +99,8 @@ test('#2030 the block needs a finished detection that found nothing', async ({ p
   await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }, ...absent.slice(1)] });
   await expect(page.locator('.te-lower')).toContainText('We ask before reading');
   await expect(block(page)).toHaveCount(0);
-  // The list does not say whether a tool reads: nothing more is claimed.
+  // Not idle: a tool already reads, and the host leaves it out of the list. The host writes `idle` only when it is true.
   await receive('detected', { tools: absent.slice(1) });
-  await expectShortBlock(page);
-  await expect(page.locator('.te-top .te-empty-state h2')).toHaveText('No subscriptions yet');
-  // Not idle: a tool already reads, and the host leaves it out of the list.
-  await receive('detected', { tools: absent.slice(1), idle: false });
   await expect(page.locator('.te-top .te-empty-state h2')).toHaveText('No quota to show');
   await expect(block(page)).toHaveCount(0);
   await receive('detected', nothingFound);
@@ -170,19 +166,21 @@ test('#2030 only the quota page draws the block, in Glance and Deck, and a subsc
 const reading = { en: ['No quota to show', 'Subscriptions ⏎'], 'zh-CN': ['没有额度可以显示', '订阅管理 ⏎'] };
 
 for (const locale of ['en', 'zh-CN']) for (const form of ['deck', 'glance']) {
-  test(`P2-44 a list that says a tool reads does not say there is no subscription (${form}, ${locale})`, async ({ page }) => {
+  test(`P2-44 a list without idle means a tool reads, so it does not say there is no subscription (${form}, ${locale})`, async ({ page }) => {
     const { receive } = await open(page, { locale, form });
     const empty = page.locator('.te-top .te-empty-state');
+    // With no list delivered nothing is known, and the block stays as it was.
+    await expect(empty.locator('h2')).toHaveText(locale === 'en' ? 'No subscriptions yet' : '还没有订阅');
     // The host leaves a reading tool out; with every supported tool reading, nothing is left in the list.
     for (const tools of [[], absent.slice(1)]) {
-      await receive('detected', { tools, idle: false });
+      await receive('detected', { tools });
       await expect(empty.locator('h2, p, button')).toHaveText(reading[locale]);
     }
     await empty.getByRole('button').click();
     expect(await actions(page)).toContain('openSettingsSubscriptions');
     // The same heading when another tool is found and waits (the Mac app sends `seen`, so the block is drawn).
     await receive('seen', { ids: [] });
-    await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }, ...absent.slice(1)], idle: false });
+    await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }, ...absent.slice(1)] });
     await expect(empty.locator('h2')).toHaveText(reading[locale][0]);
     await expect(empty.getByRole('button', { name: /Codex/ })).toHaveCount(1);
   });

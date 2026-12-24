@@ -236,6 +236,29 @@ for (const [locale, line] of Object.entries(reads)) {
   });
 }
 
+// The host's words where it has no path to give: this window has no other details to send the person to.
+const unnamedWords = { en: unnamed, 'zh-CN': '在原生授权说明里查看这家的读取位置' };
+
+for (const [locale, sentence] of Object.entries(unnamedWords)) {
+  test(`P2-44 where the host names no path, the list and the consent show the saved sign-in file (${locale})`, async ({ page }) => {
+    await open(page, base(locale, 'night'));
+    const term = locale === 'en' ? 'Location' : '位置';
+    for (const [id, name, , file] of saved.slice(0, 3)) {
+      await push(page, base(locale, 'night', { subscriptionTools: [tool(id, name, { location: sentence, attached: false, status: 'waiting', actions: ['allow'] })] }));
+      await expect(page.locator(`[data-first-row=${id}] .te-first-name > *`).nth(2)).toHaveText(file);
+      await page.locator(`[data-first-row=${id}] button`).click();
+      await expect(page.locator('.te-first-detail p').nth(1)).toHaveText(term + file);
+      await page.locator('[data-first-action=back]').click();
+    }
+    // A path the host does name stays.
+    const own = '/Volumes/work/codex/auth.json';
+    await push(page, base(locale, 'night', { subscriptionTools: [tool('codex', 'Codex', { location: own, attached: false, status: 'waiting', actions: ['allow'] })] }));
+    await expect(page.locator('[data-first-row=codex] .te-first-name > *').nth(2)).toHaveText(own);
+    await page.locator('[data-first-row=codex] button').click();
+    await expect(page.locator('.te-first-detail p').nth(1)).toHaveText(term + own);
+  });
+}
+
 const ring = locator => locator.evaluate(node => {
   const style = getComputedStyle(node);
   return style.outlineStyle === 'none' ? 'none' : `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`;
