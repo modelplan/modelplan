@@ -204,6 +204,9 @@ func zaiRefreshDeadlines(p Paths, previous codexbarEntry) (auto, manual time.Tim
 		return time.Time{}, time.Time{}, err
 	}
 	last, code := previous.ObservedAt, previous.ErrorCode
+	if previous.Withheld {
+		last = time.Time{}
+	}
 	if legacyConfigRoute(p, "zai") && !pastedGLMKeyRoute(p) {
 		state := loadZaiConfigState(p.Cache)
 		local = laterRefreshTime(local, state.NextAt)
@@ -211,6 +214,9 @@ func zaiRefreshDeadlines(p Paths, previous codexbarEntry) (auto, manual time.Tim
 		if at, moved := zcodeGenerationRetryAt(p); moved {
 			local = at
 		}
+	}
+	if at, ok := zaiPassedKeyRetryAt(p, budget); ok {
+		local = at
 	}
 	return budget.deadline(local, last, code, false), budget.deadline(local, last, code, true), nil
 }

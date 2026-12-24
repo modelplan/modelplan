@@ -129,7 +129,7 @@ export function seedPlan(files, read) {
 // extra test-only code on (U11WiredAdapter failed #1252 for lack of it), so those two are built in that configuration
 // too (the verification host only in it); the seed builds the same rows.
 export const SPI_FLAG = "-DMODELPLAN_TEST_ONLY_SPI";
-export const SPI_PACKAGES = Object.freeze([`${ROOT}/${LIMITED_PACKAGE}`, ...NOT_STANDALONE]);
+export const SPI_PACKAGES = Object.freeze([`${ROOT}/${LIMITED_PACKAGE}`, `${ROOT}/ModelPlanCockpitWeb`, ...NOT_STANDALONE]);
 
 export function localPackageDependencies(dir, manifest) {
   return [...manifest.matchAll(/\.package\([^)]*?path:\s*"([^"]+)"/g)]

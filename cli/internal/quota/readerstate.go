@@ -146,6 +146,8 @@ type readerOutcome struct {
 	Entry      readerEntry
 	Invalidate bool
 	RetryAfter time.Time
+	// Hidden: the account is hidden in the app; Entry only names it (hidden_account.go).
+	Hidden bool
 }
 
 func readerPath(cache, provider string) string {
@@ -680,7 +682,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		e.Account.Subscription != nil && previous.Account.Subscription != nil &&
 		e.Account.Subscription.Status == "verified" && previous.Account.Subscription.Status == "verified" &&
 		e.Account.Subscription.Ref != "" && e.Account.Subscription.Ref == previous.Account.Subscription.Ref
-	if (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
+	if !out.Hidden && (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
 		!generationChanged && captureAllowed(p, provider, previous.Admission, false) {
 		old := displayReading{windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
 		attempt := displayAttempt{ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}

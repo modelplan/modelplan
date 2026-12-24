@@ -36,6 +36,8 @@ struct ClientWrite {
     let credentialOperation: String?
     /// Set only for a frame that carries a login.
     var handover: CredentialHandover? = nil
+    /// Set only for a refresh of one named subscription (#2672).
+    var member: String? = nil
 }
 struct ClientDelivery {
     let id = UUID()
@@ -121,6 +123,8 @@ public actor ProcessEngineClient: EngineClient {
     /// SystemSignals.swift: what the app reported, and what the running engine was told of it.
     var wokeAt: ContinuousClock.Instant?, networkChangedAt: ContinuousClock.Instant?, networkLost = false
     var announcedWake: ContinuousClock.Instant?, announcedLoss = false
+    /// ReadExclusions.swift: the app's do-not-read list, and the one the running engine was told.
+    var exclusions: (members: [String], revision: UInt64)?, announcedExclusions: [String] = []
     var unlockedAt: ContinuousClock.Instant?, announcedUnlock: ContinuousClock.Instant?
 
     public init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
@@ -245,7 +249,7 @@ public actor ProcessEngineClient: EngineClient {
     /// feature the app renders must be listed here. scripts/tests/capability-handshake.test.mjs checks this list
     /// against the server's advertised capabilities.
     static func declaredCapabilities(withCredentials: Bool, withReaderKeys: Bool = false) -> [String] {
-        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "cockpitPublicationStateV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1", "windowDeadlinesV1", "unreadRecordsV1", "quotaDisplayV1", "surfacesV1", "widgetRefillV1", "windowExpiryV1"] + (withCredentials ? ["credentials", "credentialRecoveryV1"] : []) + (withReaderKeys ? ["readerKeyVaultV1"] : [])
+        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "cockpitPublicationStateV1", "cockpitVisibleScopeV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1", "windowDeadlinesV1", "unreadRecordsV1", "quotaDisplayV1", "surfacesV1", "widgetRefillV1", "windowExpiryV1"] + (withCredentials ? ["credentials", "credentialRecoveryV1"] : []) + (withReaderKeys ? ["readerKeyVaultV1"] : [])
     }
     /// Issue #2157: the engine takes `temporarily_unavailable` and the `unlock` signal only when it advertises this.
     static let credentialRecovery = "credentialRecoveryV1"
@@ -268,7 +272,7 @@ public actor ProcessEngineClient: EngineClient {
             LaunchTimingLog.shared.mark("engine-spawn")
             let params = try WireInitializeParams(sessionId: sessionID, protocolVersion: WireProtocol.version,
                 appVersion: configuration.applicationVersion,
-                capabilities: Self.declaredCapabilities(withCredentials: credentialAgent != nil, withReaderKeys: readerKeyAgent != nil), signals: launchSignals())
+                capabilities: Self.declaredCapabilities(withCredentials: credentialAgent != nil, withReaderKeys: readerKeyAgent != nil), signals: launchSignals(), doNotRead: launchExclusions())
             _ = try enqueue("initialize", params: wireJSON(params), purpose: .initialize, timeout: runtime.requestTimeout)
         } catch {
             failStarts(error as? EngineClientError ?? .invalidConfiguration)
@@ -427,7 +431,8 @@ public actor ProcessEngineClient: EngineClient {
             do { try await sleep(method, timeout); try Task.checkCancellation(); await self?.timedOut(key, child: token) } catch {}
         }
         pending[key] = entry
-        let message = ClientWrite(data: data, key: key, credentialOperation: nil)
+        var message = ClientWrite(data: data, key: key, credentialOperation: nil)
+        if method == "refresh/request" { message.member = Self.memberID(of: params) }
         if control { controlWrites.append(message) } else { writes.append(message) }
         pumpWriter()
         return key
@@ -444,8 +449,12 @@ public actor ProcessEngineClient: EngineClient {
                 }
                 let delivery = message.handover?.operation.delivery
                 do {
-                    let wrote = try await process.send(message.data, admit: { delivery.map(authority.isCurrent) ?? true })
+                    let member = message.member
+                    let wrote = try await process.send(message.data, admit: {
+                        (delivery.map(authority.isCurrent) ?? true) && !(member.map(authority.isHidden) ?? false)
+                    })
                     if wrote { await self?.writeCompleted(message, child: process.id) }
+                    else if message.member != nil { await self?.hiddenWithdrawn(message, child: process.id) }
                     else { await self?.handoverWithdrawn(message, child: process.id) }
                 }
                 catch { await self?.ended(process.id, protocolFault: false); return }
@@ -624,6 +633,11 @@ public actor ProcessEngineClient: EngineClient {
         return try await request("unread/acknowledge", value, timeout: timeout)
     }
     public func cockpit(timeout: Duration? = nil) async throws -> EngineRequestCompletion { try await request("cockpit/query", WireEmpty(), timeout: timeout) }
+    public func cockpit(hiddenSubscriptions: [String], timeout: Duration?) async throws -> EngineRequestCompletion {
+        // An engine without the capability rejects the parameter. Its reply names no hidden subscription, and the page reads that.
+        guard !hiddenSubscriptions.isEmpty, capabilities.contains("cockpitVisibleScopeV1") else { return try await cockpit(timeout: timeout) }
+        return try await request("cockpit/query", WireCockpitQueryParams(hiddenSubscriptions: hiddenSubscriptions), timeout: timeout)
+    }
     public func surfaces(_ value: WireSurfacesQueryParams, timeout: Duration? = nil) async throws -> EngineRequestCompletion { try await request("surfaces/query", value, timeout: timeout) }
     public func pluginInstall(_ value: WirePluginInstallParams, timeout: Duration? = nil) async throws -> EngineRequestCompletion {
         try await request("plugin/install", value, timeout: timeout, pluginTool: value.tool)

@@ -81,6 +81,17 @@ type InitializeParams struct {
 	Capabilities    []string `json:"capabilities"`
 	// Signals: what the app saw before this engine started, a wake or a lost network.
 	Signals []SystemSignal `json:"signals,omitempty" schema:"maxItems=4" null:"forbidden"`
+	// DoNotRead: the subscriptions hidden in the app, known before the first automatic read. Absent: read as usual.
+	DoNotRead *ReadExclusions `json:"doNotRead,omitempty" null:"forbidden"`
+}
+
+// MaxReadExclusions is as many hidden subscriptions as the app's settings can hold.
+const MaxReadExclusions = 1000
+
+// ReadExclusions names the subscriptions the engine starts no account read for, by the app's member id. It replaces
+// the earlier list, lasts for this session and never changes a row.
+type ReadExclusions struct {
+	Members []string `json:"members" schema:"maxItems=1000"`
 }
 
 // SystemSignal is a fact the app observed. The engine decides what it means for reads (D791).
@@ -435,8 +446,11 @@ type ReaderKeyResult struct {
 	// InKeychain (P2-54): the app holds the key in its Keychain item; the engine's file does not.
 	InKeychain bool `json:"inKeychain"`
 	// OtherKeyFound (owner 2026-11-14): the entered key is in use and a different key was also detected.
-	OtherKeyFound bool             `json:"otherKeyFound"`
-	Outcome       ReaderKeyOutcome `json:"outcome"`
+	OtherKeyFound bool `json:"otherKeyFound"`
+	// Refused (#2986): the provider refused the key saved now. It stays saved until it is replaced or removed, also
+	// while another source supplies the reading. Absent: not refused, or an engine that does not say.
+	Refused bool             `json:"refused,omitempty" null:"forbidden"`
+	Outcome ReaderKeyOutcome `json:"outcome"`
 }
 
 // HistoryImportStartParams starts the local usage-history import (metadata only, from the

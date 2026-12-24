@@ -582,3 +582,15 @@ for (const [locale, count, tip] of [['en', ['0 subscriptions', '1 subscription']
   });
 }
 
+// Merge of #2986 into this list: the refused-key step is the longest row key and must be read whole.
+for (const [locale, label] of [['en', 'Replace or remove key…'], ['zh-CN', '更换或移除密钥…']]) {
+  test(`the refused-key row key is not cut (${locale})`, async ({ page }) => {
+    await openReview(page, locale, [reviewTool('codex', { status: 'failed', reason: 'saved_key_refused', keyRefused: true,
+      routes: ['local', 'key'], actions: ['move', 'alias', 'key', 'paths', 'dismiss'] })]);
+    const key = page.locator('.te-sub-row-action button');
+    await expect(key).toHaveText(label);
+    expect(await key.evaluate(node => [node.scrollWidth <= node.clientWidth, node.scrollHeight <= node.clientHeight]))
+      .toEqual([true, true]);
+  });
+}
+

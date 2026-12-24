@@ -81,6 +81,11 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     }
     func refreshPlugins() { (surface as? SettingsPluginsRefreshing)?.refreshPlugins() }
     private let presence: PulseDockPresence
+    /// The Settings window on screen: the calling window of what its buttons start.
+    var window: NSWindow? {
+        if let frame = framePreview?.hostWindow, frame.isVisible { return frame }
+        return (surface as? NativeSettingsWindowSurface)?.controller.window
+    }
     var makeTEWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
     var checkTEUpdates: (() -> Void)?
     private var teWindow: TEAuxiliaryPanel?

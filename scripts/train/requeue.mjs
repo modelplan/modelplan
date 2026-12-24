@@ -22,6 +22,7 @@
 import { appendFileSync } from "node:fs";
 import { onlyPublisherJobFailed, retryTrainAcquisition, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 import { client } from "../merge-gates/github.mjs";
+import { recentTrain } from "./cadence.mjs";
 import { judgeTrain, POLICY, matchesRequestedSha } from "./train.mjs";
 import { FALLBACK_LEGS, fallbackName, NOT_ACQUIRED, unstarted } from "./fallback.mjs";
 
@@ -70,7 +71,7 @@ export function reservationPlan({ runs, sha, verdict, policy = POLICY }) {
   return { run: candidate.id, attempt: candidate.run_attempt, sha };
 }
 
-export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {} }) {
+export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}, now = Date.now() }) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("a full candidate SHA is required");
   const read = async () => {
     const queries = ["head_sha=" + sha, ...["queued", "in_progress", "waiting", "pending", "requested"].map((status) => "status=" + status)];
@@ -100,6 +101,9 @@ export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {}
   if (dryRun) return plan;
   const fresh = reservationPlan({ runs: await read(), sha, verdict });
   if (fresh.run !== plan.run || fresh.attempt !== plan.attempt || fresh.dispatch !== plan.dispatch) return { run: null, why: "train window changed" };
+  // #2804: a reservation asks for a full train, so cadence's admission rule holds it too.
+  const last = await recentTrain(gh, now);
+  if (last) return { run: null, why: "train " + last.id + " was requested within the last three hours" };
   if (plan.dispatch) {
     if ((await gh.get("/git/ref/heads/main"))?.object?.sha !== sha) return { run: null, why: "candidate without an original train must be current main" };
     await gh.post(WORKFLOW_API + "/dispatches", { ref: "main", inputs: { expected_sha: sha } }, { retry: false });

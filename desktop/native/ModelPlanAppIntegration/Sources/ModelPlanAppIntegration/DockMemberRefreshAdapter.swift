@@ -18,6 +18,9 @@ public enum DockMemberRefreshAdmission: Equatable, Sendable { case ready, deferr
     private var pending: [String: (String, EngineDeliveryContext)] = [:]
     private var replies: [String: WireMemberRefreshResult] = [:]
     private var deadlines: [String: Date] = [:]
+    /// Whether the app hides this member now (#2672). Asked at the point of sending: the request waits after the
+    /// caller's own check, and the engine reads a user's refresh of one subscription also when it is hidden.
+    var isHidden: @MainActor (String) -> Bool = { _ in false }
     init(client: any EngineClient, store: EngineStore) {
         self.client = client
         _ = store.attach(self)
@@ -37,8 +40,10 @@ public enum DockMemberRefreshAdmission: Equatable, Sendable { case ready, deferr
         if let until = [date(member.account.refreshNotBefore), deadlines[member.id]].compactMap({ $0 }).max(), until > now { return .deferred }
         return .ready
     }
+    /// The client's last step before it sends. A cancelled task is refused there as not sent.
     private func register(_ id: WireRequestID, memberID: String, delivery: EngineDeliveryContext) {
         pending[key(id)] = (memberID, delivery)
+        if isHidden(memberID) { withUnsafeCurrentTask { $0?.cancel() } }
     }
     func request(member: EngineAccountMember, delivery: EngineDeliveryContext) async throws {
         guard admission(for: member, delivery: delivery, now: Date()) == .ready else { throw EngineClientError.unsupportedCapability }

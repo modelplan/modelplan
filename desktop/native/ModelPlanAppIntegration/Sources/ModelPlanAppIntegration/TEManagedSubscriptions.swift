@@ -10,7 +10,7 @@ import ModelPlanWire
         let id: String, tool: String, dismissalKey: String, name: String, plan: String, status: String, location: String
         let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?, localLocation: String?
         let metered: Bool
-        let attached: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool
+        let attached: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool
         let routes: [String], actions: [String], routeFacts: [String]
         var panelID: String {
             guard isDeclared else { return id }
@@ -27,6 +27,7 @@ import ModelPlanWire
             if !routeFacts.isEmpty { result["routeFacts"] = routeFacts }
             if let activeRoute { result["activeRoute"] = activeRoute }
             if let localLocation { result["localLocation"] = localLocation }
+            if keyRefused { result["keyRefused"] = true }
             return result
         }
     }
@@ -143,12 +144,15 @@ import ModelPlanWire
                 else if reading { status = "reading" }
                 else if found?.source == .denied || tool?.detected == true { status = "waiting" }
                 else { status = "not-found" }
+                // #2986: the saved key was refused, also when another allowed source supplies the reading.
+                let keyRefused = key && (cause == "saved_key_refused" ||
+                    ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.savedKeyRefused($0) == true } ?? false)
                 var actions: [String] = []
                 if found?.isUnstable == false && !declared { actions += ["move", "alias"] }
                 if controller.canMutate {
                     if status == "waiting" && !mayRead && local { actions.append("allow") }
                     let foundKey = ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.offersFoundKey($0) == true } ?? false
-                    if key && (foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing") {
+                    if key && (foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing" || keyRefused) {
                         actions.append("key")
                     }
                     if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
@@ -164,7 +168,7 @@ import ModelPlanWire
                     if cause == "file_unreadable" { actions.append("permissions") }
                     else if ["schema_changed", "parse_error", "update_required"].contains(cause) {
                         if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
-                    } else if !cause.hasPrefix("keychain_") && controller.onRetryTool != nil { actions.append("retry") }
+                    } else if !cause.hasPrefix("keychain_") && cause != "saved_key_refused" && controller.onRetryTool != nil { actions.append("retry") }
                 }
                 let canChangeVisibility = !declared && found?.isUnstable == false
                 let isHidden = canChangeVisibility && hidden.contains(rowID)
@@ -187,7 +191,7 @@ import ModelPlanWire
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
                            reason: cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
                            attached: attached, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
-                           isDeclared: declared, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) })
+                           isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) })
             }
         }.enumerated().sorted {
             let lhs = rank[$0.element.id, default: .max]
@@ -361,7 +365,7 @@ import ModelPlanWire
             }
         case "key":
             guard let provider = ReaderKeyProvider(rawValue: tool), let backend = entry.readerKeys else { return }
-            guard backend.offersFoundKey(provider) else { showKeyEntry(provider, backend: backend, window: window); break }
+            guard backend.offersFoundKey(provider) else { showKeyEntry(provider, backend: backend, refused: row.keyRefused, window: window); break }
             showFoundKey(provider, backend: backend, window: window)
         case "permissions":
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
@@ -455,10 +459,11 @@ import ModelPlanWire
         }
     }
 
-    private func showKeyEntry(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow) {
+    /// `refused` (#2986): the provider refused the saved key, so the sheet says so and offers Replace and Remove.
+    private func showKeyEntry(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, refused: Bool, window: NSWindow) {
         let alert = NSAlert()
         alert.messageText = provider.title.value(language)
-        alert.informativeText = provider.help.value(language)
+        alert.informativeText = refused ? ReaderCauseTable.savedKeyRefused.value(language) : provider.help.value(language)
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.frame = NSRect(x: 0, y: 0, width: 280, height: provider.hasRegion ? 54 : 24)
@@ -472,12 +477,29 @@ import ModelPlanWire
             stack.addArrangedSubview(region)
         }
         alert.accessoryView = stack
-        alert.addButton(withTitle: text("Test and add", "测试并接入"))
-        alert.addButton(withTitle: text("Cancel", "取消"))
+        alert.addButton(withTitle: refused ? text("Replace", "更换") : text("Test and add", "测试并接入"))
+        if refused { alert.addButton(withTitle: text("Remove", "移除")).keyEquivalent = "" }
+        alert.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { [weak self, weak window] reply in
             let typed = field.stringValue
             field.stringValue = ""
+            if refused, reply == .alertSecondButtonReturn {
+                Task { @MainActor in
+                    guard let self, self.entry.readerKeys === backend, window?.isVisible == true else { return }
+                    let key = ReaderKeyEntry(provider: provider, backend: backend)
+                    await key.load()
+                    // Only the key the sheet was about: one that works again is left alone.
+                    if key.status.refused { await key.remove() }
+                    if let message = key.message, let window, window.isVisible {
+                        let result = NSAlert()
+                        result.messageText = message.value(self.language)
+                        _ = await result.beginSheetModal(for: window)
+                    }
+                    self.refresh?()
+                }
+                return
+            }
             guard reply == .alertFirstButtonReturn, let self,
                   self.entry.readerKeys === backend, window?.isVisible == true,
                   !typed.isEmpty, typed.utf8.count <= 2048 else { return }

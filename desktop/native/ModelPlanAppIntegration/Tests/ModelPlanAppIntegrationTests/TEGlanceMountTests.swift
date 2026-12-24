@@ -17,9 +17,18 @@ import ModelPlanWire
         var onShowingChanged: (() -> Void)?
         func show() { shows += 1; isShowing = true; onShow?() }
         var onShow: (() -> Void)?
+        var isDetached = false
+        var grown = false
+        var isAwayFromMark: Bool { isDetached || grown }
+        private(set) var attachRequests: [Bool] = []
+        func setAttached(_ attached: Bool) { attachRequests.append(attached) }
+        /// P2-50: what each open was told about Glance's place (nil: not from Glance).
+        private(set) var glanceFrames: [CGRect?] = []
+        func growFromGlance(_ frame: CGRect?) { glanceFrames.append(frame) }
         var deckFrame: CGRect?
         private(set) var goesHome = 0
         func goHome() { goesHome += 1 }
+        var isClosing = false
         func render() {}
         func hide() { isShowing = false }
         func requestClose() { isShowing = false }
@@ -100,7 +109,7 @@ import ModelPlanWire
         XCTAssertEqual(console.shows, 0, "a plain click on the packaged beta mark opens Glance first")
         let panel = try XCTUnwrap(glance.panel)
         XCTAssertTrue(panel.isVisible)
-        XCTAssertEqual(panel.frame.size, CGSize(width: 352, height: 396))
+        XCTAssertEqual(panel.frame.size, CGSize(width: 368, height: 424))
         XCTAssertTrue(glance.contentHost.subviews.contains(content.page), "the panel's content host holds the page's web view")
         XCTAssertEqual(content.shows, 1)
         XCTAssertEqual(glance.currentProgress(), 0, accuracy: 0.001, "no empty plate before the page drew")
@@ -125,9 +134,12 @@ import ModelPlanWire
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
         content.ready?()
         await waitFor(.open, glance)
+        let glanceFrame = try XCTUnwrap(glance.placement?.frame)
         content.route?(.glanceToDeck)
         XCTAssertEqual(glance.phase, .hidden, "Glance hands off to the Deck")
         XCTAssertEqual(console.shows, 1, "the Deck opens")
+        // P2-50 rule 3: the Deck is told Glance's own place, so it grows there and does not read a remembered one.
+        XCTAssertEqual(console.glanceFrames.last ?? nil, glanceFrame, "the open from Glance carries Glance's frame")
         XCTAssertEqual(content.hides, 3)
         // #2624: the mark closes the open Deck and does not turn it into the Glance; the next press looks again.
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
@@ -190,7 +202,119 @@ import ModelPlanWire
         XCTAssertFalse(console.isShowing)
     }
 
-    /// Six subscriptions, read now: one Glance bank of four and a second page.
+    /// D881: the menu opens the Deck on the display where it was used, whether the Deck was left detached (that display
+    /// has a place) or attached (under the mark there); the widget's entries and the shortcut keep the widget's display.
+    func testP250TheMenuOpensOnTheDisplayItWasUsedOn() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-menu-display-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let helper = root.appendingPathComponent("test-helper")
+        try Data("synthetic helper".utf8).write(to: helper)
+        let bundle = try CommunityCockpitEntryTests.betaReleaseShapedApp(at: root.appendingPathComponent("package"),
+            helper: helper, official: nil)
+        let console = DeckConsole()
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: bundle.appendingPathComponent("Contents/Helpers/modelplan"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store,
+            createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
+            makeConsole: { _ in console }, activateSettings: {})
+        await app.prepare()
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        // Two synthetic displays right of every real one.
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100
+        let a = StatusItemAnchor.Display(frame: CGRect(x: left, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left, y: 0, width: 1920, height: 1055), id: 1)
+        let b = StatusItemAnchor.Display(frame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1055), id: 2)
+        app.statusDisplays = { [a, b] }
+        let widget = CGRect(x: left + 2200, y: 300, width: 120, height: 120)
+        app.statusWidgetFrame = { widget }
+        app.statusPointerLocation = { CGPoint(x: left + 2500, y: 500) }
+        app.statusMenuBarItems = { [] }; app.statusHostedItems = { [] }
+        app.teStatusDisplayOverride = a.frame
+        var openedOn: [CGRect?] = []
+        console.onShow = { [weak app] in openedOn.append(app?.cockpitStatusScreen) }
+        for detached in [false, true] {
+            console.isDetached = detached
+            app.teEntry.handle(.menuOpenDeck, display: a.frame)
+            XCTAssertEqual(openedOn.last ?? nil, a.frame, "menu, detached \(detached)")
+            console.requestClose()
+            app.showTEHelp()
+            XCTAssertEqual(openedOn.last ?? nil, a.frame, "the menu's help entry, detached \(detached)")
+            console.requestClose()
+        }
+        XCTAssertEqual(openedOn.count, 4)
+        console.isDetached = false
+        app.teEntry.handle(.widgetTopKey)
+        XCTAssertEqual(openedOn.last ?? nil, b.frame, "the widget's key stays on the widget's display")
+        console.requestClose()
+        app.performShortcut(.openCockpit)
+        XCTAssertEqual(openedOn.last ?? nil, b.frame, "the shortcut stays on the widget's display")
+        // The status menu's attach item puts a panel grown from Glance back.
+        console.grown = true
+        app.toggleCockpitAttachment()
+        XCTAssertEqual(console.attachRequests, [true])
+    }
+
+    /// Owner finding of 2026-12-24, with two displays: the Deck closed (or still closing) on A and pressed for on the
+    /// widget on B opens on B. Open on A, the same press moves it to B (#2624).
+    func testP250AWidgetPressOnTheOtherDisplayOpensOrMovesTheDeckThere() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-other-display-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let helper = root.appendingPathComponent("test-helper")
+        try Data("synthetic helper".utf8).write(to: helper)
+        let bundle = try CommunityCockpitEntryTests.betaReleaseShapedApp(at: root.appendingPathComponent("package"),
+            helper: helper, official: nil)
+        let console = DeckConsole()
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: bundle.appendingPathComponent("Contents/Helpers/modelplan"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store,
+            createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
+            makeConsole: { _ in console }, activateSettings: {})
+        await app.prepare()
+        defer { app.removeStatusItem(); app.composition.dock.close() }
+        app.teEntry.doubleClickMs = { 0 }
+        // Two synthetic displays right of every real one.
+        let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100
+        let a = StatusItemAnchor.Display(frame: CGRect(x: left, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left, y: 0, width: 1920, height: 1055), id: 1)
+        let b = StatusItemAnchor.Display(frame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left + 1920, y: 0, width: 1920, height: 1055), id: 2)
+        app.statusDisplays = { [a, b] }
+        app.statusMenuBarItems = { [] }; app.statusHostedItems = { [] }
+        var widget = CGRect.zero
+        app.statusWidgetFrame = { widget }
+        app.statusPointerLocation = { CGPoint(x: widget.midX, y: widget.midY) }
+        var openedOn: [CGRect?] = []
+        console.onShow = { [weak app] in openedOn.append(app?.cockpitStatusScreen) }
+        func press(on display: StatusItemAnchor.Display) -> Bool {
+            widget = CGRect(x: display.frame.minX + 200, y: 300, width: 120, height: 120)
+            return app.teWidgetEntry(subscriptionID: nil, at: CGPoint(x: widget.midX, y: widget.midY))
+        }
+        let deckOnA = CGRect(x: left + 600, y: 400, width: 580, height: 528)
+        for detached in [false, true] {
+            for closing in [false, true] {
+                let state = "\(closing ? "closing" : "closed") on A, detached \(detached)"
+                console.isDetached = detached
+                XCTAssertTrue(press(on: a))
+                XCTAssertEqual(openedOn.last ?? nil, a.frame, "fixture: opened on A, \(state)")
+                console.deckFrame = deckOnA
+                if closing { console.isClosing = true } else { console.requestClose() }
+                XCTAssertTrue(press(on: b))
+                XCTAssertEqual(openedOn.last ?? nil, b.frame, "opens on B, \(state)")
+                XCTAssertEqual(console.goesHome, 0, "a closed Deck is opened, not moved, \(state)")
+                console.isClosing = false
+                console.requestClose()
+                console.deckFrame = nil
+            }
+        }
+        console.isDetached = false
+        XCTAssertTrue(press(on: a))
+        console.deckFrame = deckOnA
+        XCTAssertTrue(press(on: b))
+        XCTAssertTrue(console.isShowing)
+        XCTAssertEqual(console.goesHome, 1, "open on A: it moves")
+        XCTAssertEqual(openedOn.last ?? nil, b.frame, "to B")
+    }
+
+    /// Six subscriptions, read now: more than four, so each has a row of its own and there is no second page.
     private func sixSubscriptions() throws -> WireCockpitData {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "te-glance-cockpit", withExtension: "json"))
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -234,8 +358,8 @@ import ModelPlanWire
     }
 
     /// F01, the WebKit check through the entry path: the official page (Glance form) in the real panel, the real
-    /// coordinator fed one engine reply, opened by the mark's click through the entry state machine. A quota row and the
-    /// bank pager (1/2 ›) render; closing empties the page (nothing private stays in a hidden Glance).
+    /// coordinator fed one engine reply, opened by the mark's click through the entry state machine. Every quota row
+    /// renders without a pager (#2607); closing empties the page (nothing private stays in a hidden Glance).
     func testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply() async throws {
         guard NSScreen.main != nil else { throw XCTSkip("needs a display for the Glance panel") }
         guard CommunityCockpitApplicationFactory.manifestPins["official"] != nil else {
@@ -320,11 +444,10 @@ import ModelPlanWire
         let deadline = ContinuousClock.now + .seconds(20)
         while ContinuousClock.now < deadline {
             seen = (try? await web.callAsyncJavaScript(drawn, arguments: [:], in: nil, contentWorld: .page)) as? String ?? ""
-            if seen.hasPrefix("4|4|"), seen.contains("1/2") { break }
+            if seen == "6|6|" { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        XCTAssertTrue(seen.hasPrefix("4|4|"), "one bank of four quota rows showing the engine's 61% (saw \(seen))")
-        XCTAssertTrue(seen.contains("1/2"), "the bank pager reads 1/2 › (saw \(seen))")
+        XCTAssertEqual(seen, "6|6|", "six quota rows showing the engine's 61%, and no pager")
         try await waitForPage(web, "!document.querySelector('[data-act=\"consent-review:zai\"]')")
         await waitFor(.open, glance)
         XCTAssertEqual(glance.currentProgress(), 1, accuracy: 0.01)

@@ -439,6 +439,9 @@ type Paths struct {
 	// ZCodeLoginSkipped: the fixed error code an established ZCode subscription reports when the
 	// sign-in route was skipped for this projection (file_missing, file_unreadable, other); "" otherwise.
 	ZCodeLoginSkipped string
+	// ZaiPastedKeyPassed (#2986): the provider refused the pasted GLM key and this projection reads another
+	// allowed source instead; the key stays saved and is not read (passOverRefusedPastedKey).
+	ZaiPastedKeyPassed bool
 	// ManualKeychain (P2-54) asks the app for a pasted key it keeps in the Keychain, for one background
 	// read: the key with "ok", or a credential outcome word. nil outside the app's engine.
 	ManualKeychain func(ctx context.Context, provider string) (key, status string)
