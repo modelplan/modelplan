@@ -99,7 +99,7 @@ public extension CockpitGlancePage {
   private let web: CockpitWebView
   private let proxy: TEGlanceMessageProxy
   private var loadStarted = false, pageLoadStarted = false, ending = false
-  private struct Outbound { let code: String, raw: String, done: (@MainActor (Bool) -> Void)? }
+  private struct Outbound { let code: String, raw: String, receipt: DeliveryTrace.DisplayReceipt?, done: (@MainActor (Bool) -> Void)? }
   private var outbox: [Outbound] = []
   private var sending = false
   private var clearWaiters: [CheckedContinuation<Void, Never>] = []
@@ -215,8 +215,7 @@ public extension CockpitGlancePage {
   public func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?) {
     guard shown, !ending, ticket == bridge.queryTicket, let raw = try? bridge.display(data, ticket: ticket) else { return }
     deliveryDisplayTrace = trace
-    trace?.installed()
-    send(raw)
+    send(raw, receipt: trace)
   }
 
   public func updateAppearance(_ appearance: CockpitAppearance) {
@@ -280,7 +279,8 @@ public extension CockpitGlancePage {
     shown = false
     freshness.active = false
     clearDeadline?.cancel(); clearDeadline = nil
-    outbox.removeAll()
+    let undelivered = outbox; outbox.removeAll()
+    for message in undelivered { message.receipt?.abandoned(.dropped) }
     if let raw = bridge.unload() {
       web.callAsyncJavaScript("if(window.modelPlanCockpit)window.modelPlanCockpit.receive(raw)", arguments: ["raw": raw],
                               in: nil, in: .page, completionHandler: nil)
@@ -297,12 +297,14 @@ public extension CockpitGlancePage {
   // MARK: delivery
 
   /// One message at a time, in host sequence order (the page refuses an older sequence).
-  private func send(_ raw: String, clear: Bool = false, bootstrap: Bool = false, done: (@MainActor (Bool) -> Void)? = nil) {
-    guard !ending else { done?(false); return }
+  private func send(_ raw: String, clear: Bool = false, bootstrap: Bool = false, receipt: DeliveryTrace.DisplayReceipt? = nil,
+                    done: (@MainActor (Bool) -> Void)? = nil) {
+    guard !ending else { receipt?.abandoned(.dropped); done?(false); return }
     let call = clear ? "clear" : "receive"
     let code = (bootstrap ? "await import('modelplan-cockpit://bundle/src/main.js');" : "")
       + "if(!window.modelPlanCockpit)return 'missing';return window.modelPlanCockpit.\(call)(raw)===true?'accepted':'rejected'"
-    outbox.append(Outbound(code: code, raw: raw, done: done))
+    outbox.append(Outbound(code: code, raw: raw, receipt: receipt, done: done))
+    receipt?.installed()
     pump()
   }
   private func pump() {
@@ -311,11 +313,20 @@ public extension CockpitGlancePage {
     sending = true
     web.callAsyncJavaScript(next.code, arguments: ["raw": next.raw], in: nil, in: .page) { [weak self] result in
       Task { @MainActor in
+        let outcome: CockpitDeliveryResult
+        switch result {
+        case .success(let value):
+          switch value as? String {
+          case "accepted": outcome = .accepted
+          case "missing": outcome = .missing
+          default: outcome = .rejected
+          }
+        case .failure: outcome = .failed
+        }
+        next.receipt?.delivered(outcome)
         guard let self else { return }
         self.sending = false
-        var accepted = false
-        if case .success(let value) = result { accepted = value as? String == "accepted" }
-        next.done?(accepted)
+        next.done?(outcome == .accepted)
         self.pump()
       }
     }
