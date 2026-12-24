@@ -213,8 +213,31 @@ private actor JourneyCredentialAgent: CredentialAgent {
             if route.id != "zcode-signin" {
                 _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
             }
-            try await wait(route, "rendered quota card") {
-                self.shownCard(route, in: application).map { self.shows(route.quota, in: $0) } ?? false
+            do {
+                try await wait(route, "rendered quota card") {
+                    self.shownCard(route, in: application).map { self.shows(route.quota, in: $0) } ?? false
+                }
+            } catch {
+                let asked = await agent?.count() ?? -1
+                let scope = controller.facts?.scopes.first { $0.scope == route.scope }
+                print("DIAG", route.id, "state", String(describing: scope?.state), "keychain", String(describing: scope?.keychain),
+                      "zcodeKeychain", controller.needsZCodeKeychainAccess, "credentialRequests", asked,
+                      "readerRequests", (try? fixtureRequestCount(in: root)) ?? -1)
+                for member in application.composition.accountMembers.members {
+                    print("DIAG member", member.rowID, String(describing: member.account.valueState),
+                          String(describing: member.account.lastFailure?.code.rawValue),
+                          member.account.windows.map { "\($0.id) \($0.role) \(String(describing: $0.remainingPercent))" })
+                    do {
+                        let card = try application.composition.dock.cardContent(for: member.id)
+                        print("DIAG card", card.rows.map { "\($0.id) \($0.kind) \(String(describing: $0.remainingFraction))" })
+                    } catch { print("DIAG card error", error) }
+                }
+                let files = FileManager.default.enumerator(atPath: root.path)?.compactMap { $0 as? String } ?? []
+                print("DIAG files", files.sorted())
+                for name in files where name.hasSuffix(".json") && name.contains("observed") {
+                    print("DIAG", name, (try? String(contentsOf: root.appendingPathComponent(name), encoding: .utf8)) ?? "")
+                }
+                throw error
             }
             if let agent {
                 let requests = await agent.count()
