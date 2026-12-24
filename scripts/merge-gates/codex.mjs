@@ -232,7 +232,9 @@ export async function closeOutdatedCodexThreads({ gh, repo, pr, comments, admitt
   return resolved;
 }
 
-// A failed read leaves the ordinary gate result publishable and never supplies a connector pass.
+// A failed read never throws here (unless requireReadable) and never supplies a connector pass. Fail closed (#2519): when the inline
+// findings cannot be read at all the state is "unreadable", and evaluatePr holds the gate pending, whichever lane decides the head.
+// Unlike "incomplete", it leaves the request and fallback dispatch eligible (codexNext). A thread read failing alone is codexReview's.
 export async function readCodex({ gh, repo, number, comments, head, rule = "qualified", strictSummary = false, requireReadable = false, log = () => {} }) {
   let reviewComments;
   try {
@@ -247,7 +249,7 @@ export async function readCodex({ gh, repo, number, comments, head, rule = "qual
     if (requireReadable) throw e;
     log({ pr: number, codexComments: `unreadable: ${String(e?.message || e).slice(0, 120)}` });
     if (e?.partialRead) return { state: "incomplete", why: "Codex comment read incomplete. Rerun the gate after the read failure clears." };
-    return { state: "pending", why: "Codex findings unreadable" };
+    return { state: "unreadable", why: "Codex findings unreadable. Rerun the gate after the read failure clears." };
   }
   let threads = null;
   try { threads = await readThreads(gh, repo, number); }
@@ -260,7 +262,7 @@ export async function readCodex({ gh, repo, number, comments, head, rule = "qual
     }
     return result;
   }
-  catch (e) { if (requireReadable) throw e; return { state: "pending", why: "Codex records unreadable" }; }
+  catch (e) { if (requireReadable) throw e; return { state: "unreadable", why: "Codex records unreadable. Rerun the gate once they can be read." }; }
 }
 
 // The one read of a Codex review for the merge gate and for the request workflow: who may clear a P0/P1 thread follows the review

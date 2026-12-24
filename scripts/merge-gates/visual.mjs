@@ -89,6 +89,15 @@ export function parseVisualRecord(annotations) {
   return { ok: true, meta, scenes };
 }
 
+// Whether the head's visual report shows a changed pixel in the compared scenes; null when there is no readable report of
+// this head. Logged beside the designer decision (#2526); it gates nothing.
+export function pictureChanged(visual, head) {
+  if (visual?.run?.head_sha !== head || visual.job?.conclusion !== "success") return null;
+  const record = parseVisualRecord(visual.annotations);
+  if (!record.ok || record.meta.head !== head) return null;
+  return SCENES.some((scene) => record.scenes.get(scene).pixels > 0);
+}
+
 // Declared names (or aliases) -> canonical area names, using the area list the report carries.
 export function resolveDeclared(declared, areas) {
   const byName = new Map();

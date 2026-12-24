@@ -55,6 +55,8 @@ type Config struct {
 	RefreshDecisions func() []wire.RefreshDecision
 	// SystemSignal receives what the app saw before this session, ahead of SessionStarted.
 	SystemSignal func(wire.SystemSignal)
+	// Exclude receives the do-not-read list of the handshake, ahead of SessionStarted.
+	Exclude func(wire.ReadExclusions)
 	// HoldUpdates: ordinary row updates wait, after a wake. The backend signals a change when the
 	// wait ends, and the subscriber then gets one update. Nil never holds.
 	HoldUpdates    func() bool
@@ -91,6 +93,7 @@ type Server struct {
 	active                                          map[string]activeRequest
 	normal, queries, controls                       int
 	systemSignalDone                                chan struct{} // completion of the last admitted system signal
+	exclusionsDone                                  chan struct{} // completion of the last admitted do-not-read list
 	out                                             *outbound
 	ctx                                             context.Context
 	stop                                            context.CancelFunc
@@ -580,6 +583,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 	base = context.WithValue(base, apiAccountsContextKey{}, s.clientCapabilities[CapabilityAPIAccountsV1])
 	base = context.WithValue(base, windowDeadlinesContextKey{}, s.clientCapabilities[CapabilityWindowDeadlinesV1])
 	base = context.WithValue(base, quotaDisplayContextKey{}, s.clientCapabilities[CapabilityQuotaDisplayV1])
+	base = context.WithValue(base, windowExpiryContextKey{}, s.clientCapabilities[CapabilityWindowExpiryV1])
 	ctx, cancel := context.WithTimeout(base, timeout)
 	s.active[key] = activeRequest{cancel: cancel}
 	if control {
@@ -598,6 +602,14 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 		signalDone = make(chan struct{})
 		s.systemSignalDone = signalDone
 	}
+	// A list replaces the one before it, and nothing sent after it runs ahead of it. More than a refresh starts a read, a
+	// credential result after a Keychain grant among them, and a read that began without the list cannot take it later.
+	previousExclusions := s.exclusionsDone
+	var exclusionsDone chan struct{}
+	if r.Method == "reads/exclude" {
+		exclusionsDone = make(chan struct{})
+		s.exclusionsDone = exclusionsDone
+	}
 	session := s.session
 	s.mu.Unlock()
 	s.work.Add(1)
@@ -607,8 +619,14 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 		if signalDone != nil {
 			defer close(signalDone)
 		}
+		if exclusionsDone != nil {
+			defer close(exclusionsDone)
+		}
 		if previousSignal != nil {
 			<-previousSignal
+		}
+		if previousExclusions != nil {
+			<-previousExclusions
 		}
 		reply, err := run(ctx)
 		s.mu.Lock()
@@ -667,7 +685,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 					s.armAccountTodayDeadline(s.view)
 					s.armUnreadDeadlineLocked(time.Now())
 					reply.Scopes = s.view.Scopes
-					projection := wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1], s.clientCapabilities[CapabilityAPIAccountsV1], s.clientCapabilities[CapabilityWindowDeadlinesV1], s.clientCapabilities[CapabilityQuotaDisplayV1], s.clientCapabilities[CapabilityWidgetRefillV1])
+					projection := wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1], s.clientCapabilities[CapabilityAPIAccountsV1], s.clientCapabilities[CapabilityWindowDeadlinesV1], s.clientCapabilities[CapabilityQuotaDisplayV1], s.clientCapabilities[CapabilityWidgetRefillV1], s.clientCapabilities[CapabilityWindowExpiryV1])
 					unread = s.unreadSnapshotLocked(time.Now())
 					projection.Unread = unread
 					if s.clientCapabilities[CapabilityCockpitPublicationStateV1] {
@@ -697,7 +715,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 
 func (s *Server) initialize(r wire.Request) {
 	p, err := params[wire.InitializeParams](r.Params)
-	if err != nil || !validSession(p.SessionID) || p.AppVersion == "" || p.Capabilities == nil || !validSignals(p.Signals) {
+	if err != nil || !validSession(p.SessionID) || p.AppVersion == "" || p.Capabilities == nil || !validSignals(p.Signals) || p.DoNotRead != nil && !validExclusions(*p.DoNotRead) {
 		s.sendError(r.ID, wire.CodeInvalidParams)
 		return
 	}
@@ -759,6 +777,9 @@ func (s *Server) initialize(r wire.Request) {
 			for _, signal := range p.Signals {
 				s.config.SystemSignal(signal)
 			}
+		}
+		if s.config.Exclude != nil && p.DoNotRead != nil {
+			s.config.Exclude(*p.DoNotRead)
 		}
 		caps := s.capabilities()
 		s.out.controlMessage(success(p.SessionID, r.ID, v.Stamp, nil, wire.InitializeResult{ProtocolVersion: wire.ProtocolVersion, ServerVersion: s.config.Version, Capabilities: caps}))
@@ -991,6 +1012,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	deadlinesEnabled := s.clientCapabilities[CapabilityWindowDeadlinesV1]
 	displayEnabled := s.clientCapabilities[CapabilityQuotaDisplayV1]
 	refillEnabled := s.clientCapabilities[CapabilityWidgetRefillV1]
+	expiryEnabled := s.clientCapabilities[CapabilityWindowExpiryV1]
 	publicationStateEnabled := s.clientCapabilities[CapabilityCockpitPublicationStateV1]
 	for key, op := range s.credentials {
 		if op.stamp != v.Stamp {
@@ -1025,7 +1047,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			s.armAccountTodayDeadline(v)
 			s.armUnreadDeadlineLocked(publishAt)
 			s.mu.Unlock()
-			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled, deadlinesEnabled, displayEnabled, refillEnabled)
+			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled, deadlinesEnabled, displayEnabled, refillEnabled, expiryEnabled)
 			projection.Unread = unread
 			if publicationStateEnabled {
 				projection.PublicationState = v.PublicationState

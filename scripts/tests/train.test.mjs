@@ -29,7 +29,7 @@ const placement = { "owner-gui": OWNER_GUI, "owner-nongui": OWNER_NONGUI, "poole
 
 let nextId = 1000;
 function run(head, over = {}) {
-  return { id: nextId++, path: ".github/workflows/train.yml", head_sha: head, head_branch: "main", event: "push", status: "completed", conclusion: "success", run_attempt: 1, html_url: "https://x/run", ...over };
+  return { id: nextId++, path: ".github/workflows/train.yml", head_sha: head, head_branch: "main", event: "push", status: "completed", conclusion: "success", run_attempt: 1, created_at: "2026-01-01T00:00:00Z", html_url: "https://x/run", ...over };
 }
 function jobs(r, over = {}) {
   const out = [{ name: "plan", status: "completed", conclusion: "success", run_attempt: r.run_attempt, head_sha: r.head_sha, ...HOSTED, labels: ["ubuntu-latest"] }];
@@ -718,6 +718,27 @@ test("#2552: a rerun of the failed walkthrough job is judged with the jobs that 
     assert.equal((await check(attempt(1, [rerun], { conclusion: "failure" }), attempt(2, [rerun]))).ok, false, kept + " never ran");
     assert.equal((await check(first, [...attempt(2, [rerun]), ...attempt(2, [rerun])])).ok, false, "two records of the newest attempt");
     assert.equal((await check(first, attempt(undefined, [rerun]))).ok, false, "records that cannot be ordered");
+  }
+});
+
+test("#2818: a walkthrough rerun after its jobs were read withholds the build", async () => {
+  const ra = run(A), first = { ...walkOf(A), run_attempt: 1 };
+  const check = async (later) => {
+    const runsById = { 77: first };
+    const gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), ...walksOf(first) }, green: A, runsById });
+    const all = gh.all;
+    gh.all = async (path, ...rest) => {
+      const out = await all(path, ...rest);
+      if (path.startsWith("/actions/runs/77/jobs")) runsById[77] = { ...first, ...later };
+      return out;
+    };
+    return buildCheck({ gh, git: lineGit([A, G0]), sha: A, walkthroughRun: "77" });
+  };
+  assert.equal((await check({})).ok, true, "control: nothing moved");
+  for (const later of [{ run_attempt: 2, status: "queued", conclusion: null }, { run_attempt: 2 }]) {
+    const b = await check(later);
+    assert.equal(b.ok, false, JSON.stringify(later));
+    assert.match(b.problems.join(" "), /walkthrough run 77 changed after it was read/);
   }
 });
 

@@ -199,11 +199,12 @@ import ModelPlanShell
 
     private func carryController(_ topology: DragTopology, clock: @escaping () -> TimeInterval,
                                  enabled: @escaping () -> Bool = { true },
+                                 autoHide: Bool = false, floating: DockFloatingRest? = nil,
                                  position: @escaping (DockPlacementRequest) throws -> DockEdgePlacement? = PulseDockPositioning.resolve)
         -> DockEdgeController {
-        DockEdgeController(preference: .init(displayID: topology.a.id), clock: clock, scheduler: DragSchedule(), read: {
+        DockEdgeController(preference: .init(displayID: topology.a.id, floating: floating), clock: clock, scheduler: DragSchedule(), read: {
             var sample = topology.read()
-            sample.presence.autoHide = false
+            sample.presence.autoHide = autoHide
             sample.presence.enabled = enabled()
             sample.layouts = sample.displays.flatMap { display in
                 DockEdgeGeometry.allowedEdges.map { edge in
@@ -221,6 +222,135 @@ import ModelPlanShell
         let down = CGPoint(x: frame.midX, y: frame.midY)
         XCTAssertTrue(controller.beginBackgroundMove(local: CGPoint(x: frame.width / 2, y: frame.height / 2), global: down))
         return down
+    }
+
+    /// #2617: the TE widget released away from every edge stays there, and still snaps in and breaks away.
+    /// Fails before: the release saved the nearest edge and the widget jumped to it.
+    func testAWidgetReleasedMidScreenStaysThereAndStillSnaps() throws {
+        let topology = DragTopology()
+        var clock = 0.0
+        let controller = carryController(topology, clock: { clock })
+        controller.carriesWidget = true
+        var commits: [DockEdgePreference] = []
+        controller.onCommittedPlacement = { commits.append($0) }
+        controller.start()
+        defer { controller.stop() }
+        func drag(to target: CGPoint) throws {
+            clock += 1
+            _ = try pressBody(controller)
+            controller.updateBackgroundMove(global: target)
+        }
+        // Broken away from the right edge and released in the middle of the screen.
+        let middle = CGPoint(x: 700, y: 500)
+        try drag(to: middle)
+        let carried = try XCTUnwrap(controller.presentation?.paintedFrame)
+        XCTAssertEqual(carried, CGRect(x: 660, y: 420, width: 80, height: 160))
+        controller.endBackgroundMove(global: middle)
+        XCTAssertEqual(controller.presentation?.paintedFrame, carried, "the widget stays where it was released")
+        XCTAssertEqual(commits.last?.floating, DockFloatingRest(x: 660, ratio: 0.546875))
+        clock += 1
+        controller.refresh()
+        XCTAssertEqual(controller.presentation?.paintedFrame, carried, "a later sample keeps it there")
+
+        // Floating 20 pt above the bottom edge with the pointer 100 pt from it: the next drag holds no edge.
+        let low = CGPoint(x: 700, y: 170)
+        try drag(to: low)
+        controller.endBackgroundMove(global: low)
+        XCTAssertEqual(controller.presentation?.paintedFrame?.minY, 90)
+        try drag(to: CGPoint(x: 706, y: 170))
+        XCTAssertEqual(controller.presentation?.paintedFrame?.minY, 90, "a floating widget is held by no edge")
+        controller.cancelBackgroundMove()
+        XCTAssertEqual(controller.presentation?.paintedFrame?.minX, 660, "Escape returns to the floating spot")
+
+        // Within the snap distance it still snaps in, and the floating spot is forgotten.
+        let left = CGPoint(x: 20, y: 170)
+        try drag(to: left)
+        controller.endBackgroundMove(global: left)
+        XCTAssertEqual(controller.presentation?.paintedFrame?.minX, 0)
+        XCTAssertEqual(commits.last?.edge, .left)
+        XCTAssertNil(commits.last?.floating)
+        XCTAssertEqual(commits.count, 3)
+    }
+
+    /// The TE widget snaps in at 12 pt and breaks away at 18 pt, measured from its own side (D26 section 14).
+    /// Fails before: a pointer within 96 pt snapped it, and a docked widget held until 120 pt.
+    func testTheWidgetSnapsAtTwelveAndBreaksAwayAtEighteenPointsFromItsSide() throws {
+        let topology = DragTopology()
+        var clock = 0.0
+        let right = topology.a.usableFrame.maxX
+        /// Presses the centre, releases with the right side `gap` points inside the edge; returns the gap it rests at.
+        func rest(releasedAt gap: CGFloat, from floating: DockFloatingRest?, widget: Bool = true) throws -> CGFloat {
+            let controller = carryController(topology, clock: { clock }, floating: floating)
+            controller.carriesWidget = widget
+            controller.start()
+            defer { controller.stop() }
+            clock += 1
+            let down = try pressBody(controller)
+            let width = try XCTUnwrap(controller.presentation?.paintedFrame).width
+            let target = CGPoint(x: right - gap - width / 2, y: down.y)
+            controller.updateBackgroundMove(global: target)
+            controller.endBackgroundMove(global: target)
+            let rested = try XCTUnwrap(controller.presentation?.paintedFrame)
+            return right - rested.maxX
+        }
+        let afloat = DockFloatingRest(x: 660, ratio: 0.5)
+        XCTAssertEqual(try rest(releasedAt: 10, from: afloat), 0, accuracy: 0.001)
+        for gap: CGFloat in [20, 40, 100] {
+            XCTAssertEqual(try rest(releasedAt: gap, from: afloat), gap, accuracy: 0.001)
+        }
+        XCTAssertEqual(try rest(releasedAt: 15, from: nil), 0, accuracy: 0.001, "a docked widget is still held")
+        XCTAssertEqual(try rest(releasedAt: 20, from: nil), 20, accuracy: 0.001, "pulled 20 pt away, it floats")
+        XCTAssertEqual(try rest(releasedAt: 100, from: nil, widget: false), 0, accuracy: 0.001,
+                       "the ring dock keeps its own distances")
+    }
+
+    /// Free float saved without a spot (Settings, or a file that has only the flag): the TE widget floats at the saved
+    /// edge and height; the ring dock stays docked. Fails before: only a saved spot made the widget float.
+    func testAFreeFloatWithoutASpotFloatsWhereItWouldDock() throws {
+        let topology = DragTopology()
+        var clock = 0.0
+        for widget in [true, false] {
+            let controller = carryController(topology, clock: { clock })
+            controller.carriesWidget = widget
+            controller.start()
+            defer { controller.stop() }
+            clock += 1
+            let docked = try XCTUnwrap(controller.presentation?.placement)
+            controller.setPreference(.init(displayID: topology.a.id, floatsInPlace: true))
+            let placed = try XCTUnwrap(controller.presentation?.placement)
+            XCTAssertEqual(placed.floating != nil, widget)
+            XCTAssertEqual(placed.frame.minX, docked.frame.minX, accuracy: 0.001)
+            XCTAssertEqual(placed.frame.minY, docked.frame.minY, accuracy: 0.001)
+        }
+    }
+
+    /// The ring dock keeps its edges, and a saved floating spot never auto-hides.
+    func testOnlyTheWidgetFloatsAndAFloatingWidgetNeverAutoHides() throws {
+        let topology = DragTopology()
+        var clock = 0.0
+        let ring = carryController(topology, clock: { clock })
+        var commits: [DockEdgePreference] = []
+        ring.onCommittedPlacement = { commits.append($0) }
+        ring.start()
+        defer { ring.stop() }
+        clock = 1
+        _ = try pressBody(ring)
+        let middle = CGPoint(x: 700, y: 500)
+        ring.updateBackgroundMove(global: middle)
+        ring.endBackgroundMove(global: middle)
+        XCTAssertEqual(commits.last?.edge, .top)
+        XCTAssertNil(commits.last?.floating)
+        XCTAssertEqual(ring.presentation?.paintedFrame?.maxY, topology.a.usableFrame.maxY)
+
+        let widget = carryController(topology, clock: { clock }, autoHide: true,
+                                     floating: .init(x: 660, ratio: 0.5))
+        widget.carriesWidget = true
+        widget.start()
+        defer { widget.stop() }
+        clock = 20
+        widget.refresh()
+        XCTAssertEqual(widget.presentation?.state, .expanded)
+        XCTAssertEqual(widget.presentation?.paintedFrame, CGRect(x: 660, y: 390, width: 80, height: 160))
     }
 
     /// Pulse records the dock it showed. A destination display that disappears mid-carry keeps the last verified
@@ -480,6 +610,73 @@ import ModelPlanShell
         XCTAssertTrue(panel.contentView?.menu === menu, "a translated panel keeps its existing live menu")
     }
 
+    /// D907: a detached widget, carried or resting, has the small shadow pair in a panel that takes no clicks;
+    /// a docked one has none. Fails before: the floating widget had no shadow.
+    func testOnlyADetachedWidgetCastsAShadowAndTheShadowTakesNoClicks() async throws {
+        _ = NSApplication.shared
+        let topology = DragTopology()
+        topology.active = [topology.a]
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "detached-shadow", allowedEnvironment: [:]), settingsStore: store,
+            createsNativePanels: true, dockEnvironment: topology.read,
+            isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json"),
+            activateSettings: {})
+        defer {
+            app.composition.dock.close()
+            try? FileManager.default.removeItem(at: root)
+        }
+        await app.prepare()
+        app.allowDockPresentation()
+        let dock = app.composition.dock
+        let panel = try XCTUnwrap(dock.nativePanel)
+        XCTAssertNil(dock.detachedShadow?.parent, "docked: no shadow")
+
+        /// Carries the widget to `point`, checks the carried state, releases and returns.
+        func carry(to point: CGPoint, detached: Bool) async throws {
+            let view = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? DockInstrumentView }.first)
+            let drag = try XCTUnwrap(view.backgroundDragDelegate)
+            let local = try XCTUnwrap(stride(from: 4.0, to: view.bounds.height, by: 4).lazy.flatMap { y in
+                stride(from: 4.0, to: view.bounds.width, by: 4).map { CGPoint(x: $0, y: y) }
+            }.first { drag.backgroundCanDrag(local: $0) })
+            let press = panel.convertPoint(toScreen: view.convert(local, to: nil))
+            topology.pointer = press
+            let arrival = ContinuousClock.now + .seconds(2)
+            while !drag.beginBackgroundMove(local: local, global: press) {
+                guard ContinuousClock.now < arrival else { return XCTFail("Could not press the widget") }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            topology.pointer = point
+            drag.updateBackgroundMove(global: point)
+            XCTAssertEqual(dock.detachedShadow?.parent === panel, detached, "carried to \(point)")
+            drag.endBackgroundMove(global: point)
+            XCTAssertEqual(dock.detachedShadow?.parent === panel, detached, "resting at \(point)")
+        }
+
+        try await carry(to: CGPoint(x: 1100, y: 450), detached: true)
+        let shadow = try XCTUnwrap(dock.detachedShadow)
+        XCTAssertTrue(shadow.ignoresMouseEvents, "nothing outside the body takes a click")
+        XCTAssertTrue(shadow.isVisible)
+        let painted = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
+        XCTAssertEqual(panel.frame.width, painted.width, accuracy: 1, "the widget's own panel stays the body")
+        XCTAssertEqual(panel.frame.height, painted.height, accuracy: 1)
+        XCTAssertEqual(shadow.frame, panel.frame.insetBy(dx: -16, dy: -16))
+        let layer = try XCTUnwrap(shadow.contentView?.layer)
+        let casts = try XCTUnwrap(layer.sublayers)
+        XCTAssertEqual(casts.map(\.shadowOpacity), [0.14, 0.13])
+        XCTAssertEqual(casts.map(\.shadowRadius), [0.75, 4])
+        XCTAssertEqual(casts.map(\.shadowOffset), [CGSize(width: 0.5, height: -0.75), CGSize(width: 2, height: -3)])
+        let body = CGRect(x: 16, y: 16, width: panel.frame.width, height: panel.frame.height)
+        XCTAssertEqual(casts.last?.shadowPath?.boundingBoxOfPath, body.insetBy(dx: 2, dy: 2))
+        let outside = try XCTUnwrap((layer.mask as? CAShapeLayer)?.path)
+        XCTAssertFalse(outside.contains(CGPoint(x: body.midX, y: body.midY), using: .evenOdd), "nothing under the body")
+        XCTAssertTrue(outside.contains(CGPoint(x: body.midX, y: body.minY - 4), using: .evenOdd))
+
+        try await carry(to: CGPoint(x: 1399, y: 450), detached: false)
+        XCTAssertFalse(shadow.isVisible, "docked again: no shadow")
+    }
+
     func testD19NormalEntryMigratesLegacyFloatingWithoutCoordinates() async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("legacy-floating-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
@@ -714,6 +911,7 @@ import ModelPlanShell
                         ?? CGPoint(x: start.minX + local.x, y: start.maxY - local.y)
                     topology.pointer = down
                     let revision = try XCTUnwrap(editor.snapshot?.revision)
+                    let carried: CGRect
                     if let panel {
                         XCTAssertTrue(panel.isVisible, label)
                         // A new press must arrive after the normal reveal guard.
@@ -721,6 +919,7 @@ import ModelPlanShell
                         try send(.leftMouseDown, at: down, to: panel)
                         topology.pointer = point
                         try send(.leftMouseDragged, at: point, to: panel)
+                        carried = try XCTUnwrap(host.edgePresentation?.paintedFrame, label)
                         XCTAssertTrue(panel.isVisible, label)
                         XCTAssertEqual(editor.snapshot?.revision, revision, label)
                         try send(.leftMouseUp, at: point, to: panel)
@@ -732,6 +931,7 @@ import ModelPlanShell
                         }
                         topology.pointer = point
                         drag.updateBackgroundMove(global: point)
+                        carried = try XCTUnwrap(host.edgePresentation?.paintedFrame, label)
                         XCTAssertEqual(editor.snapshot?.revision, revision, label)
                         drag.endBackgroundMove(global: point)
                     }
@@ -755,10 +955,24 @@ import ModelPlanShell
                         XCTAssertEqual(panel.frame.minY, painted.minY, accuracy: 1, label)
                         XCTAssertEqual(panel.frame.maxY, painted.maxY, accuracy: 1, label)
                     }
+                    // #2617: the middle target is away from every edge. Mode 1 carries the widget detached, so it
+                    // rests where it was carried; mode 2 is always attached and takes the nearest edge.
+                    let floats = mode == 1 && upperEnd == nil
+                    XCTAssertEqual(observed.floating != nil, floats, label)
+                    XCTAssertEqual(saved.preferences.dockFloating == true, floats, label)
                     switch edge {
                     case .left: XCTAssertEqual(painted.minX, available.minX, accuracy: 0.001, label)
                     case .right: XCTAssertEqual(painted.maxX, available.maxX, accuracy: 0.001, label)
-                    case .bottom: XCTAssertEqual(painted.minY, available.minY, accuracy: 0.001, label)
+                    case .bottom:
+                        if floats {
+                            XCTAssertGreaterThan(painted.minY, available.minY + 96, label)
+                            XCTAssertEqual(painted.minX, carried.minX, accuracy: 0.5, label)
+                            XCTAssertEqual(painted.minY, carried.minY, accuracy: 0.5, label)
+                            XCTAssertEqual(try XCTUnwrap(saved.preferences.dockFloatingSpot, label).x,
+                                           Double(carried.minX - available.minX), accuracy: 0.5, label)
+                        } else {
+                            XCTAssertEqual(painted.minY, available.minY, accuracy: 0.001, label)
+                        }
                     case .top:
                         XCTAssertEqual(painted.maxY, available.maxY, accuracy: 0.001, label)
                         XCTAssertEqual(observed.sliverFrame.maxY, available.maxY, accuracy: 0.001, label)

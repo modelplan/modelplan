@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 )
 
@@ -130,6 +131,34 @@ func TestAdviceSaveHonorsRemainingHookBudget(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(cache, "observed", "advice-save-error.json"))
 	if err != nil || string(b) != "{\"code\":\""+adviceStateBusy+"\"}\n" {
 		t.Fatalf("deadline lost fixed busy code: %s %v", b, err)
+	}
+}
+
+// A save that finds the lock busy because `modelplan reset` holds it leaves no record behind, and the
+// record itself is not written while the reset holds its lock.
+func TestAdviceSaveDuringAResetLeavesNoRecord(t *testing.T) {
+	cache := t.TempDir()
+	lock := holdAdviceLock(t, cache)
+	state := advise.Load(cache)
+	state.Once("synthetic", time.Now())
+	if err := lock.Truncate(1); err != nil { // the reset's mark (package resetmark)
+		t.Fatal(err)
+	}
+	start := time.Now()
+	saveAdviceStateUntil(state, cache, start, start.Add(50*time.Millisecond))
+	record := filepath.Join(cache, "observed", "advice-save-error.json")
+	if _, err := os.Stat(record); !os.IsNotExist(err) {
+		t.Errorf("a record was written during the reset: %v", err)
+	}
+	unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "advice-save-error.lock"))
+	if !ok {
+		t.Fatal("the record's lock is busy")
+	}
+	defer unlock()
+	var fallback bytes.Buffer
+	reportAdviceSaveError(cache, adviceStateBusy, &fallback)
+	if _, err := os.Stat(record); !os.IsNotExist(err) || fallback.String() != adviceStateBusy+"\n" {
+		t.Errorf("record %v, fallback %q", err, fallback.String())
 	}
 }
 

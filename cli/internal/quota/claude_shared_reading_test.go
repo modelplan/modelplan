@@ -1245,6 +1245,72 @@ func TestAccountSwitchSeenFromAnotherEndpointVoidsTheOldWindows(t *testing.T) {
 	s.want("the second account", 4, 2)
 }
 
+// Issue 2825: a session on another vendor's endpoint is not given Claude's windows after its own
+// reading was dropped, by newer sessions or by age; a session never seen still gets the shared ones.
+func TestVendorSessionIsNotGivenClaudeWindowsAfterItsReadingIsDropped(t *testing.T) {
+	claude := "five_hour=75/0 weekly=92/0"
+	// A day later the old windows are withdrawn; Claude's endpoint reports the next cycle's.
+	dayLater := func(s *sharedReading) {
+		s.at = s.at.Add(ccSessionAge)
+		s.weekly, s.five = s.at.Add(33*time.Hour), s.at.Add(2*time.Hour)
+		s.render("claude", 92, 75)
+	}
+	for _, tc := range []struct {
+		name string
+		drop func(s *sharedReading)
+	}{
+		{"48 other sessions", func(s *sharedReading) {
+			for i := 0; i < ccReadingsKept; i++ {
+				s.render(fmt.Sprint("claude", i), 92, 75)
+			}
+		}},
+		{"idle for more than a day", dayLater},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSharedReading(t)
+			s.render("moved to Claude", 92, 75)
+			s.endpoint = "https://gateway.example/v1"
+			s.render("gateway", 7, -1)
+			s.endpoint = "https://vendor.example/v1"
+			s.render("vendor", -1, -1)
+			s.render("moved to Claude", -1, -1)
+			s.endpoint = ""
+			s.render("moved to Claude", 92, 75)
+			s.at = s.at.Add(ccSessionLive)
+			tc.drop(s)
+			snap := s.snapshot()
+			for _, session := range []string{"vendor", "gateway"} {
+				for _, r := range snap.Readings {
+					if r.Key == SessionKey(session) {
+						t.Fatalf("fixture must drop the reading of %q", session)
+					}
+				}
+				s.wantEverywhere("dropped", session, "")
+			}
+			for _, session := range []string{"", "never seen", "moved to Claude"} {
+				s.wantEverywhere("dropped", session, claude)
+			}
+			dayLater(s)
+			s.wantEverywhere("a day later", "vendor", "")
+			s.wantEverywhere("a day later", "never seen", claude)
+
+			// The next render says where the session is now.
+			s.render("vendor", 92, 75)
+			s.wantEverywhere("back on Claude's endpoint", "vendor", claude)
+		})
+	}
+}
+
+func (s *sharedReading) snapshot() ccSnapshot {
+	s.t.Helper()
+	var snap ccSnapshot
+	b, err := os.ReadFile(snapshotPath(s.cache))
+	if err != nil || json.Unmarshal(b, &snap) != nil {
+		s.t.Fatal("no snapshot", err)
+	}
+	return snap
+}
+
 // Issue 2560: a reading is bound to its endpoint and to the account it was recorded under.
 
 // bindings is the subscription reference each reader returns a session's windows with, "" for none.

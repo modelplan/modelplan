@@ -7,7 +7,7 @@ import ModelPlanDock
 
 // Table and replay checks for the widget placement, auto-hide and hover card logic (beta.6 P2-35 to P2-37).
 // Section tags: S14 = D26-spec-final-zh.md section 14; S73 = section 7.3; M5 = interaction-merged-spec-zh.md section five;
-// P = prototype d26-final-v2.html TOK26 (card, widget, wgHide); D835 = auto-hide off by default.
+// P = the prototype's TOK26 table (card, widget, wgHide), as in params.json; D835 = auto-hide off by default.
 func runWidgetLogicChecks() throws {
     let A = DockDisplayArea(id: "A", frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875))
     let B = DockDisplayArea(id: "B", frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 1440, y: 0, width: 1920, height: 1080))

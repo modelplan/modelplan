@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// The TE widget as the hosted app draws it, headless: its top lamp off, unread and with the Deck open (#2776), and at rest
-// on an edge and away from every edge (#2794). The engine's rows are synthetic. Staged by the Design-captures registry
+// The TE widget as the hosted app draws it, headless: its top lamp off, unread and with the Deck open (#2776), at rest
+// on an edge and away from every edge (#2794), its auto-hide strip at rest, under the pointer and opened (#2848), and its
+// face with 1, 3 and 8 subscriptions (#2088). The engine's rows are synthetic. Staged by the Design-captures registry
 // into the integration target. It compiles against main; the one call that only #2776 has is behind a flag of that scenario.
 import AppKit
 import ImageIO
@@ -21,6 +22,18 @@ import ModelPlanWire
         var environment: DockEdgeEnvironment {
             .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer, presence: presence)
         }
+    }
+    /// The visibility clock of the strip capture: the 150 ms dwell passes only when the test says so.
+    @MainActor private final class StripClock: DockEdgeScheduling {
+        var now: TimeInterval = 0
+        func arm(at deadline: TimeInterval, _ action: @escaping @MainActor () -> Void) {}
+        func cancel() {}
+    }
+    /// One subscription of the synthetic rows, named for the state the widget shows for it (#2088).
+    private enum Tile {
+        case normal, secondPlan, runsOut, usedUp, stale, monthly, reading, unreadable
+        static let three: [Tile] = [.normal, .runsOut, .usedUp]
+        static let eight: [Tile] = [.normal, .secondPlan, .runsOut, .usedUp, .stale, .monthly, .reading, .unreadable]
     }
     private static let finishes: [(name: String, appearance: SettingsTheme)] = [("silver", .day), ("black", .night)]
 
@@ -108,6 +121,59 @@ import ModelPlanWire
         }
     }
 
+    #if DEBUG
+    /// The auto-hidden widget's strip at rest, with the pointer on it before the dwell ends, and the widget the dwell
+    /// then opens: the whole display at 1x, and the strip or widget at 2x.
+    func testHostedDesignCapture2848WidgetStrip() async throws {
+        let out = try output()
+        let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let rows = try syntheticRows(Tile.three, base: wall)
+        for finish in Self.finishes {
+            let desk = Desk(), clock = StripClock()
+            try await withRows(rows, count: Tile.three.count, wall: wall, appearance: finish.appearance, autoHide: true,
+                               clock: clock, desk: desk) { dock in
+                XCTAssertEqual(dock.edgePresentation?.state, .sliver)
+                let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
+                try capture(dock, desk, "rest", finish.name, to: out, view: dock.prepareSliver(size: frame.size), prefix: "strip")
+                desk.pointer = CGPoint(x: frame.midX, y: frame.midY)
+                dock.refreshPresence()
+                XCTAssertEqual(dock.edgePresentation?.state, .sliver, "The widget opened before its dwell")
+                try capture(dock, desk, "hover", finish.name, to: out, view: dock.prepareSliver(size: frame.size), prefix: "strip")
+                clock.now += 0.2
+                dock.refreshPresence()
+                XCTAssertEqual(dock.edgePresentation?.state, .expanded, "The pointer on the strip did not open the widget")
+                try capture(dock, desk, "open", finish.name, to: out, prefix: "strip")
+            }
+        }
+    }
+    #endif
+
+    /// The widget's face with 1, 3 and 8 subscriptions: S, M and L, silver and black, en and zh-CN, at 2x.
+    func testHostedDesignCapture2088WidgetFace() async throws {
+        let out = try output()
+        let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        for tiles in [[Tile.normal], Tile.three, Tile.eight] {
+            let rows = try syntheticRows(tiles, base: wall)
+            for finish in Self.finishes {
+                for (sizeName, size) in [("small", SettingsSize.small), ("medium", .medium), ("large", .large)] {
+                    for (locale, language) in [("en-US", SettingsLanguage.english), ("zh-CN", .chinese)] {
+                        try await withRows(rows, count: tiles.count, wall: wall, appearance: finish.appearance, size: size,
+                                           language: language, desk: Desk()) { dock in
+                            // The pictures are evidence only when the widget holds the states they are taken for.
+                            let readings = dock.dockView.presentedReadingsForChecks.values
+                            if tiles.contains(.runsOut) {
+                                XCTAssertEqual(readings.filter { $0.widgetRunOutAt != nil }.count, 1, "No early run-out")
+                            }
+                            if tiles.contains(.stale) { XCTAssertTrue(readings.contains { $0.readoutDimmed }, "No old reading") }
+                            try write(try draw(dock.dockView, scale: 2), to: out.appendingPathComponent(
+                                "widget-face-\(tiles.count)-\(finish.name)-\(sizeName)-\(locale).png"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private func output() throws -> URL {
         let out = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"]),
                       isDirectory: true)
@@ -152,18 +218,177 @@ import ModelPlanWire
         if let failure { throw failure }
     }
 
-    private func capture(_ dock: StaticDockPreviewHost, _ desk: Desk, _ state: String, _ finish: String, to out: URL) throws {
-        let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame), image = try draw(dock.dockView, scale: 2)
-        XCTAssertEqual(dock.dockView.bounds.size.width, frame.width, accuracy: 1, "The view and its place differ in size")
-        XCTAssertEqual(dock.dockView.bounds.size.height, frame.height, accuracy: 1, "The view and its place differ in size")
-        try write(image, to: out.appendingPathComponent("widget-\(state)-\(finish)-2x.png"))
+    /// The app with these rows on the right edge, through its normal entry. `body` runs once the widget holds `count`
+    /// readings.
+    private func withRows(_ rows: WireRowsSnapshot, count: Int, wall: Date, appearance: SettingsTheme,
+                          size: SettingsSize = .medium, language: SettingsLanguage = .english, autoHide: Bool = false,
+                          clock: StripClock? = nil, desk: Desk,
+                          _ body: @MainActor (StaticDockPreviewHost) throws -> Void) async throws {
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-widget-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
+        _ = try await settings.update { p in
+            p.showDock = true; p.dockEdge = .right; p.size = size; p.language = language; p.autoHide = autoHide
+            p.te.appearance = appearance; p.showPercentages = true
+            for _ in 0..<16 { p.onboarding.next() }
+        }
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+            dockEnvironment: { desk.environment }, deadlineNow: { wall },
+            makeClient: { _, store in WP15Engine(store: store, rows: rows) }, activateSettings: {})
+        #if DEBUG
+        if let clock {
+            EngineRowsEntry.installDockVisibilityTimingForChecks(on: app, clock: { clock.now }, scheduler: clock)
+        }
+        #endif
+        await app.prepare(); app.allowDockPresentation(); await app.composition.start()
+        let dock = app.composition.dock
+        for _ in 0..<1000 where dock.dockView.presentedReadingsForChecks.count != count {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let shown = dock.dockView.presentedReadingsForChecks.count
+        var failure: Error?
+        if shown != count {
+            XCTFail("The widget drew \(shown) of \(count) subscriptions")
+        } else {
+            do { try body(dock) } catch { failure = error }
+        }
+        dock.close()
+        await app.composition.stop()
+        if let failure { throw failure }
+    }
+
+    /// One object of a checked-in file, by its path from the repository root.
+    private func object(_ path: String) throws -> Any {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../" + path).standardizedFileURL
+        return try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+    }
+
+    /// Synthetic engine rows: one row per provider of the public fixture, except that `secondPlan` is a second account
+    /// of the row before it. `unreadable` is the one kind of subscription the widget keeps without any reading.
+    private func syntheticRows(_ tiles: [Tile], base: Date) throws -> WireRowsSnapshot {
+        let descriptors = try XCTUnwrap(object("schema/app-cli/provider-descriptors.json") as? [String: Any])
+        let scopes = try XCTUnwrap(descriptors["scopes"] as? [[String: Any]])
+        let placeholder = try XCTUnwrap(scopes.first { $0["id"] as? String == "zai.account_usage.api_key" }?["owner"] as? String)
+        let surfaces = try XCTUnwrap(object("desktop/tests/cockpit/fidelity/provider-surfaces.json") as? [[String: Any]])
+        let kept = try XCTUnwrap(surfaces.first { $0["id"] as? String == placeholder })
+        var others = surfaces.filter { $0["id"] as? String != placeholder }.makeIterator()
+
+        var root = try XCTUnwrap(object("schema/app-cli/captures/WireRowsSnapshot.json") as? [String: Any])
+        var projection = try XCTUnwrap(root["projection"] as? [String: Any])
+        let template = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        let accountTemplate = try XCTUnwrap((template["accounts"] as? [[String: Any]])?.first)
+        let windowTemplate = try XCTUnwrap((accountTemplate["windows"] as? [[String: Any]])?.first)
+        let stamp = { (date: Date) in ISO8601DateFormatter().string(from: date) }
+        let far = "2099-01-01T00:00:00Z"
+        /// A window that resets `hours` from now; without figures it is a window not read yet.
+        func window(_ role: String, remaining: Int?, hours: Double?, observed: Date?, current: Bool) -> [String: Any] {
+            let seconds = role == "session" ? 18_000 : role == "weekly" ? 604_800 : 2_592_000
+            let label: [String: String] = role == "session" ? ["en": "5 hours", "zh": "5小时"]
+                : role == "weekly" ? ["en": "Weekly", "zh": "每周"] : ["en": "Monthly", "zh": "每月"]
+            var value = windowTemplate
+            for key in ["modelScope", "displayUntil", "displayEnds", "nextChangeAt", "full"] { value.removeValue(forKey: key) }
+            value["id"] = "\(role):\(seconds):main:main"; value["role"] = role; value["durationSeconds"] = seconds
+            value["label"] = label; value["limitKey"] = "main"; value["poolKey"] = "main"; value["current"] = current
+            if let remaining { value["remainingPercent"] = remaining } else { value.removeValue(forKey: "remainingPercent") }
+            if let hours {
+                let reset = stamp(base.addingTimeInterval(hours * 3600))
+                value["resetsAt"] = reset; value["validUntil"] = reset
+            } else {
+                value.removeValue(forKey: "resetsAt"); value.removeValue(forKey: "validUntil")
+            }
+            if let observed { value["observedAt"] = stamp(observed) } else { value.removeValue(forKey: "observedAt") }
+            return value
+        }
+
+        var rows: [[String: Any]] = [], forecasts: [[String: Any]] = []
+        for (index, tile) in tiles.enumerated() {
+            var provider = kept
+            if tile != .unreadable, tile != .secondPlan { provider = try XCTUnwrap(others.next()) }
+            let ref = String(format: "%016x", index + 1)
+            let observed = base.addingTimeInterval(tile == .stale ? -25 * 60 : -120)
+            let plan = tile == .secondPlan ? "Max" : "Pro"
+            var account = accountTemplate
+            for key in ["quotaDisplay", "activity", "resetCards", "credits", "today", "nextChangeAt"] {
+                account.removeValue(forKey: key)
+            }
+            account["subscriptionRef"] = ref; account["accountLocator"] = ref; account["route"] = "runtime_rpc"
+            account["lastFailure"] = NSNull(); account["plan"] = ["id": plan.lowercased(), "name": ["en": plan, "zh": plan]]
+            account["valueState"] = "current"; account["freshUntil"] = far; account["observedAt"] = stamp(observed)
+            func read(_ role: String, _ remaining: Int, _ hours: Double) -> [String: Any] {
+                window(role, remaining: remaining, hours: hours, observed: observed, current: tile != .stale)
+            }
+            switch tile {
+            case .normal: account["windows"] = [read("session", 71, 3.5), read("weekly", 58, 100)]
+            case .secondPlan: account["windows"] = [read("weekly", 82, 130)]
+            case .runsOut: account["windows"] = [read("weekly", 34, 100)]
+            case .usedUp: account["windows"] = [read("weekly", 0, 26.5)]
+            case .stale:
+                account["valueState"] = "retained"; account["freshUntil"] = stamp(base.addingTimeInterval(125 * 3600))
+                account["windows"] = [read("weekly", 53, 125)]
+            case .monthly: account["windows"] = [read("monthly", 47, 290)]
+            case .reading:
+                account["valueState"] = "none"; account.removeValue(forKey: "observedAt"); account["freshUntil"] = NSNull()
+                account["windows"] = [window("session", remaining: nil, hours: nil, observed: nil, current: false)]
+            case .unreadable:
+                account = ["route": "unknown", "plan": ["id": "unknown"], "beta": false, "valueState": "none",
+                           "windows": [[String: Any]]()]
+            }
+            if tile == .secondPlan {
+                let last = rows.count - 1
+                rows[last]["accounts"] = try XCTUnwrap(rows[last]["accounts"] as? [[String: Any]]) + [account]
+                continue
+            }
+            let id = try XCTUnwrap(provider["id"] as? String), name = try XCTUnwrap(provider["name"] as? String)
+            var row = template
+            row.removeValue(forKey: "quotaDisplay")
+            row["id"] = id; row["order"] = rows.count + 1; row["name"] = ["en": name, "zh": name]
+            row["vendorKey"] = try XCTUnwrap(provider["vendorKey"] as? String)
+            row["consent"] = "allowed"; row["surfaces"] = ["dock", "menu", "settings"]
+            row["state"] = "fresh"; row["expiresAt"] = far
+            func reason(_ code: String, _ en: String, _ zh: String) {
+                row["reason"] = ["code": code, "text": ["en": en, "zh": zh]]
+                row["expiresAt"] = NSNull(); row["stateAfterExpiry"] = NSNull()
+            }
+            switch tile {
+            case .stale:
+                row["state"] = "stale"; reason("stale_reading", "A retained reading is shown", "正在显示保留的旧读数")
+                row["nextStep"] = ["action": "refresh", "text": ["en": "Refresh when permitted", "zh": "在允许时刷新"],
+                                   "availableAt": NSNull(), "disabledReason": NSNull()]
+            case .reading:
+                row["state"] = "pending"; reason("not_read_yet", "Not read yet", "尚未读取")
+            case .unreadable:
+                row["state"] = "failed"; reason("timeout", "Reading unavailable", "读数不可用")
+                row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
+            case .runsOut:
+                forecasts.append(["source": id, "subscriptionRef": ref, "windowId": "weekly:604800:main:main",
+                                  "runsOutAt": stamp(base.addingTimeInterval(86_400)), "pace": "tight",
+                                  "basis": "recent-rate", "observedAt": stamp(observed)])
+            default: break
+            }
+            row["accounts"] = [account]
+            rows.append(row)
+        }
+        projection["rows"] = rows; projection["resetEvents"] = []; projection["forecasts"] = forecasts
+        root["projection"] = projection
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+    }
+
+    private func capture(_ dock: StaticDockPreviewHost, _ desk: Desk, _ state: String, _ finish: String, to out: URL,
+                         view: NSView? = nil, prefix: String = "widget") throws {
+        let view = view ?? dock.dockView
+        let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame), image = try draw(view, scale: 2)
+        XCTAssertEqual(view.bounds.size.width, frame.width, accuracy: 1, "The view and its place differ in size")
+        XCTAssertEqual(view.bounds.size.height, frame.height, accuracy: 1, "The view and its place differ in size")
+        try write(image, to: out.appendingPathComponent("\(prefix)-\(state)-\(finish)-2x.png"))
         // A plain desktop: the menu bar and Dock areas are darker than the part a window may use.
         let area = desk.display.frame
         let context = try bitmap(area.size, scale: 1)
         context.setFillColor(CGColor(gray: 0.36, alpha: 1)); context.fill(area)
         context.setFillColor(CGColor(gray: 0.52, alpha: 1)); context.fill(desk.display.usableFrame)
         context.draw(image, in: frame)
-        try write(try XCTUnwrap(context.makeImage()), to: out.appendingPathComponent("widget-\(state)-\(finish)-display.png"))
+        try write(try XCTUnwrap(context.makeImage()), to: out.appendingPathComponent("\(prefix)-\(state)-\(finish)-display.png"))
     }
 
     private func bitmap(_ size: CGSize, scale: CGFloat) throws -> CGContext {
@@ -171,7 +396,7 @@ import ModelPlanWire
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     }
 
-    private func draw(_ view: DockInstrumentView, scale: CGFloat) throws -> CGImage {
+    private func draw(_ view: NSView, scale: CGFloat) throws -> CGImage {
         let context = try bitmap(view.bounds.size, scale: scale)
         context.translateBy(x: 0, y: view.bounds.height * scale)
         context.scaleBy(x: scale, y: -scale)

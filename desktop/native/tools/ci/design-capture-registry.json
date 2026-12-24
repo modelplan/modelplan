@@ -1,5 +1,23 @@
 {
   "default": "settings-general",
+  "surfaces": [
+    {
+      "path": "desktop/native/ModelPlanSettings/Sources/",
+      "scenarios": ["settings-general", "2487-te-settings", "2417-settings-alerts"]
+    },
+    {
+      "path": "desktop/native/ModelPlanTEShell/Sources/",
+      "scenarios": ["2487-te-deck", "2404-te-window-frames"]
+    },
+    {
+      "path": "desktop/native/ModelPlanCockpitShell/Sources/",
+      "scenarios": ["2487-te-deck"]
+    },
+    {
+      "path": "desktop/native/ModelPlanCockpitWeb/Sources/",
+      "scenarios": ["2487-te-deck", "2487-te-usage", "2487-te-where", "2525-te-models", "2487-te-alerts"]
+    }
+  ],
   "scenarios": {
     "settings-general": {
       "filter": "G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral",
@@ -513,6 +531,93 @@
         "deck-counts-models-unsubscribed-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "2848-te-widget-strip": {
+      "filter": "DesignCaptureWidget/testHostedDesignCapture2848WidgetStrip",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "strip-rest-silver-display.png",
+        "strip-rest-silver-2x.png",
+        "strip-hover-silver-display.png",
+        "strip-hover-silver-2x.png",
+        "strip-open-silver-display.png",
+        "strip-open-silver-2x.png",
+        "strip-rest-black-display.png",
+        "strip-rest-black-2x.png",
+        "strip-hover-black-display.png",
+        "strip-hover-black-2x.png",
+        "strip-open-black-display.png",
+        "strip-open-black-2x.png"
+      ],
+      "verifier": null
+    },
+    "2088-te-widget-face": {
+      "filter": "DesignCaptureWidget/testHostedDesignCapture2088WidgetFace",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "widget-face-1-silver-small-en-US.png",
+        "widget-face-1-silver-small-zh-CN.png",
+        "widget-face-1-silver-medium-en-US.png",
+        "widget-face-1-silver-medium-zh-CN.png",
+        "widget-face-1-silver-large-en-US.png",
+        "widget-face-1-silver-large-zh-CN.png",
+        "widget-face-1-black-small-en-US.png",
+        "widget-face-1-black-small-zh-CN.png",
+        "widget-face-1-black-medium-en-US.png",
+        "widget-face-1-black-medium-zh-CN.png",
+        "widget-face-1-black-large-en-US.png",
+        "widget-face-1-black-large-zh-CN.png",
+        "widget-face-3-silver-small-en-US.png",
+        "widget-face-3-silver-small-zh-CN.png",
+        "widget-face-3-silver-medium-en-US.png",
+        "widget-face-3-silver-medium-zh-CN.png",
+        "widget-face-3-silver-large-en-US.png",
+        "widget-face-3-silver-large-zh-CN.png",
+        "widget-face-3-black-small-en-US.png",
+        "widget-face-3-black-small-zh-CN.png",
+        "widget-face-3-black-medium-en-US.png",
+        "widget-face-3-black-medium-zh-CN.png",
+        "widget-face-3-black-large-en-US.png",
+        "widget-face-3-black-large-zh-CN.png",
+        "widget-face-8-silver-small-en-US.png",
+        "widget-face-8-silver-small-zh-CN.png",
+        "widget-face-8-silver-medium-en-US.png",
+        "widget-face-8-silver-medium-zh-CN.png",
+        "widget-face-8-silver-large-en-US.png",
+        "widget-face-8-silver-large-zh-CN.png",
+        "widget-face-8-black-small-en-US.png",
+        "widget-face-8-black-small-zh-CN.png",
+        "widget-face-8-black-medium-en-US.png",
+        "widget-face-8-black-medium-zh-CN.png",
+        "widget-face-8-black-large-en-US.png",
+        "widget-face-8-black-large-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "2365-te-glance-fallback-plate": {
+      "filter": "DesignCapture2365/testHostedDesignCapture2365GlanceFallbackPlate",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2365.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_GLANCE_FALLBACK_KEYS"
+      ],
+      "npmBuild": false,
+      "outputs": [
+        "glance-fallback-plate-silver-1x.png",
+        "glance-fallback-plate-silver-keys-8x.png",
+        "glance-fallback-plate-black-1x.png",
+        "glance-fallback-plate-black-keys-8x.png"
+      ],
+      "verifier": null
     }
   }
 }
