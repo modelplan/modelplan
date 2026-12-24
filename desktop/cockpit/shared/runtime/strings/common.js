@@ -28,6 +28,7 @@ register('alert', {
   unreadMany: ['alert', '{n} 个订阅读不到', {one: '{n} subscription has no reading', other: '{n} subscriptions have no reading'}],
   causeSignIn: ['alert', '未登录', 'not signed in'],
   causeKey: ['alert', '缺少密钥', 'key missing'],
+  causeKeyRefused: ['alert', '保存的密钥已失效', 'the saved key no longer works'],
   causeKeychain: ['alert', '需要钥匙串权限', 'Keychain access needed'],
   causePermission: ['alert', '需要授权', 'needs permission'],
   causeInstall: ['alert', '未安装', 'not installed'],

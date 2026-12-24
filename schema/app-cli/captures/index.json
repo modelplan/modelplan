@@ -3335,7 +3335,16 @@
     {
       "file": "WireReaderKeyResult.json",
       "type": "WireReaderKeyResult",
-      "optional": [],
+      "optional": [
+        {
+          "field": "refused",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "schemaVersion",
         "provider",
