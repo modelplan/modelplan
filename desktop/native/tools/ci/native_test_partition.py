@@ -70,12 +70,15 @@ SETUP_METHODS = {"setUp", "setUpWithError"}
 INSTANCE_OVERRIDE_RE = re.compile(r"\boverride\s+(?:(?:public|open|internal|final|nonisolated|@\w+)\s+)*$")
 
 
-def hosted_disabled(manifest: dict) -> bool:
-    """Manifest switch: "hostedGuiLeg": "disabled" means the owner GUI leg carries the whole GUI share."""
-    value = manifest.get("hostedGuiLeg")
-    if value not in (None, "disabled"):
-        raise PartitionError(f'hostedGuiLeg must be absent or "disabled", not {value!r}')
-    return value == "disabled"
+# The only reasons for which a GUI class may stay on the owner's Mac (#3024). Such a class is NOT RUN on a hosted Mac and its
+# evidence is owed before a public release.
+OWNER_REASONS = (
+    "second display",
+    "real sleep and unlock",
+    "signature, Keychain or a system permission of the signed app",
+    "an installed vendor app",
+    "frame cost on a known GPU",
+)
 
 
 def load_manifest(path: Path = MANIFEST) -> dict:
@@ -182,10 +185,8 @@ def file_problems(text: str, manifest: dict) -> list[str]:
 
 def check(root: Path, manifest: dict, *, proposed_rocket: dict[str, list[str]] | None = None) -> list[str]:
     errors: list[str] = []
-    try:
-        hosted_disabled(manifest)
-    except PartitionError as error:
-        errors.append(str(error))
+    if "hostedGuiLeg" in manifest:
+        errors.append("hostedGuiLeg: the hosted GUI leg has no off switch (#3053); name a class that cannot run there in ownerGui")
     for key, pkg in manifest["packages"].items():
         classes = source_classes(root, pkg)
         headless = pkg["headless"]
@@ -217,6 +218,12 @@ def check(root: Path, manifest: dict, *, proposed_rocket: dict[str, list[str]] |
                 errors.append(f"{key}: {name} is both headless and ownerGui")
             if name not in classes:
                 errors.append(f"{key}: ownerGui class {name} has no XCTestCase declaration")
+        reasons = pkg.get("ownerGuiReasons", {})
+        for name in owner:
+            if reasons.get(name) not in OWNER_REASONS:
+                errors.append(f"{key}: ownerGui class {name} needs a reason in ownerGuiReasons, one of: " + "; ".join(OWNER_REASONS))
+        for name in sorted(set(reasons) - set(owner)):
+            errors.append(f"{key}: ownerGuiReasons names {name}, which is not an ownerGui class")
         for test_id, rule in pkg.get("allowedSkips", {}).items():
             name = test_id.split("/")[0]
             if name not in classes:
@@ -226,6 +233,10 @@ def check(root: Path, manifest: dict, *, proposed_rocket: dict[str, list[str]] |
                 errors.append(f"{key}: allowed skip {test_id} must name its own leg {leg!r}")
             if not rule.get("reason"):
                 errors.append(f"{key}: allowed skip {test_id} needs a reason")
+            if rule.get("ownMacSkipsToo", True) is not True or ("ownMacSkipsToo" in rule and leg != "gui"):
+                errors.append(f"{key}: allowed skip {test_id}: ownMacSkipsToo is true or absent, and only for a GUI class")
+            if "ownMacSkipsToo" in rule and test_id in pkg.get("hostedOnly", []):
+                errors.append(f"{key}: hostedOnly test {test_id} must run on the hosted leg")
         errors.extend(f"{key}: {problem}" for problem in skip_problems(root, pkg, classes))
     return errors
 
@@ -561,12 +572,6 @@ def parse_only(value: str | None) -> list[str] | None:
     return [] if value == "none" else sorted(set(value.split(",")))
 
 
-def hosted_only_skips(pkg: dict) -> list[str]:
-    """--skip arguments for the manifest's hostedOnly tests (exact ids, anchored)."""
-    module = pkg["testModule"]
-    return [a for h in pkg.get("hostedOnly", []) for a in ("--skip", "^" + re.escape(f"{module}.{h}") + "$")]
-
-
 def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only: list[str]) -> tuple[list[str], list[str], dict]:
     """Keep the leg's own share of the selected classes (D169). Tests of other modules in the leg stay.
 
@@ -581,8 +586,6 @@ def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only:
     if not keep:
         return [], [], summary
     narrowed = [a for s in required_exclusion_filters(pkg) for a in ("--skip", s)]
-    if summary.get("hostedOnlyUnrun"):
-        narrowed += hosted_only_skips(pkg)
     if names:
         narrowed += ["--filter", class_regex(module, names)]
     for other in others:
@@ -590,13 +593,10 @@ def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only:
     return narrowed, keep, summary
 
 
-def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None,
-         hosted_disabled: bool = False) -> tuple[list[str], list[str], dict]:
-    """The leg's arguments and expected tests. hosted_disabled (manifest "hostedGuiLeg": "disabled"): the hosted GUI leg
-    runs nothing, so the owner-gui leg takes the WHOLE GUI share (ownerGui plus the window-server classes the hosted leg
-    used to run) and no class is left unrun."""
+def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None) -> tuple[list[str], list[str], dict]:
+    """The leg's arguments and expected tests."""
     if only is not None:
-        return narrow(pkg, *plan(pkg, listed, leg, hosted_disabled=hosted_disabled), only)
+        return narrow(pkg, *plan(pkg, listed, leg), only)
     if leg not in LEGS:
         raise PartitionError(f"unknown leg {leg!r}")
     module, headless = pkg["testModule"], pkg["headless"]
@@ -622,20 +622,6 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None,
     if leg in ("headless", "gui"):
         args += ["--filter", selector] if leg == "headless" else ["--skip", selector]
         return args, (expected_headless if leg == "headless" else expected_gui), summary
-    if hosted_disabled:
-        if leg == "hosted-gui":
-            raise PartitionError("the hosted GUI leg is disabled in the manifest (hostedGuiLeg); it plans no tests")
-        # hostedOnly tests (a status-item placement test that only runs on a hosted Mac) are never selected on the owner Mac,
-        # where they could only skip and certify green without running. They stay assigned to the hosted leg, which is off:
-        # the plan names them as unrun so that gap is explicit, and the partition stays complete (owner + headless + hostedOnly).
-        hosted_only = pkg.get("hostedOnly", [])
-        absent = [h for h in hosted_only if f"{module}.{h}" not in set(suite)]
-        if absent:
-            raise PartitionError("hostedOnly tests absent from the listed suite: " + ", ".join(absent))
-        unrun = [i for i in expected_gui if i.split(".", 1)[1] in hosted_only]
-        owner_share = [i for i in expected_gui if i not in unrun]
-        return (args + ["--skip", selector] + hosted_only_skips(pkg), owner_share,
-                {**summary, "hosted-gui": 0, "owner-gui": len(owner_share), "hostedOnlyUnrun": unrun})
     owner = pkg.get("ownerGui", [])
     if not owner:
         if leg == "owner-gui":
@@ -666,6 +652,7 @@ def verify(pkg: dict, expected: list[str], log: str, leg: str) -> list[str]:
     for test_id in sorted(set(executed) - set(expected)):
         errors.append(f"executed on the {leg} leg but belongs to the other leg or is excluded: {test_id}")
     allowed = pkg.get("allowedSkips", {})
+    hosted = leg == "hosted-gui"
     for test_id, status in sorted(executed.items()):
         if status == "failed":
             errors.append(f"failed: {test_id}")
@@ -673,7 +660,38 @@ def verify(pkg: dict, expected: list[str], log: str, leg: str) -> list[str]:
             rule = allowed.get(test_id.split(".", 1)[1])
             if not rule or rule["leg"] != ("gui" if leg in ("hosted-gui", "owner-gui") else leg):
                 errors.append(f"skipped without an allowed-skip entry for the {leg} leg: {test_id}")
+            elif hosted and not rule.get("ownMacSkipsToo"):
+                # The owner's Mac runs this test, so a skip here is a missing test, not a pass (#3053).
+                errors.append(f"skipped on the hosted leg although the owner's Mac runs it: {test_id} ({rule['reason']})")
     return errors
+
+
+def unlisted_classes(root: Path, pkg: dict, expected: list[str]) -> list[str]:
+    """GUI classes with a compiled test in the source that the full hosted share does not contain. The built suite's own list
+    cannot show a class that never reached it. A class behind a MODELPLAN_* build flag belongs to the job that sets the flag."""
+    prefix = pkg["testModule"] + "."
+    listed = {i[len(prefix):].split("/")[0] for i in expected if i.startswith(prefix)}
+    report = set(pkg.get("rocketReport", []))
+    elsewhere = {*pkg["headless"], *pkg.get("ownerGui", []), *pkg.get("preexistingSkip", []), *report}
+    missing = []
+    for name, file in source_classes(root, pkg).items():
+        if name in listed or name in elsewhere:
+            continue
+        code = re.sub(r"^([ \t]*#(?:if|elseif)\b.*)$", lambda m: re.sub(r"\bMODELPLAN_\w+", "MODELPLAN_TEST_ONLY_SPI", m[1]),
+                      _strip_code(file.read_text()), flags=re.M)
+        code = _partition_code(code)
+        bodies = _bodies(code, re.compile(r"\bclass\s+" + name + r"\b[^{]*\{"))
+        if any(_is_test(m) and f"{name}/{m[3]}" not in report for body in bodies for m in TEST_FUNC_RE.finditer(_top_level(body))):
+            missing.append(name)
+    return missing
+
+
+def not_run(pkg: dict, log: str) -> list[str]:
+    """What the hosted leg did not run, for its summary: the owner classes with their reasons, and the skipped tests."""
+    reasons, allowed = pkg.get("ownerGuiReasons", {}), pkg.get("allowedSkips", {})
+    lines = [f"NOT RUN {name}: {reasons.get(name, 'no reason recorded')} (owed before a public release)" for name in pkg.get("ownerGui", [])]
+    skipped = sorted(f"{name}/{method}" for _, name, method, status in CASE_RE.findall(log) if status == "skipped")
+    return lines + [f"NOT RUN {t}: skipped, on the owner's Mac too: {allowed.get(t, {}).get('reason', 'no reason recorded')}" for t in skipped]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -728,17 +746,21 @@ def main(argv: list[str] | None = None) -> int:
                 raise PartitionError("--static takes the whole headless share; --only narrows a swift test list")
             args, expected, summary = plan_static(pkg, listed, ns.leg)
         else:
-            args, expected, summary = plan(pkg, listed, ns.leg, parse_only(ns.only),
-                                           hosted_disabled=hosted_disabled(manifest))
+            args, expected, summary = plan(pkg, listed, ns.leg, parse_only(ns.only))
         if ns.command == "plan":
             ns.args.write_text("".join(a + "\n" for a in args))
             print(json.dumps({"leg": ns.leg, **summary}))
             return 0
-        errors = verify(pkg, expected, ns.log.read_text(errors="replace"), ns.leg)
+        log = ns.log.read_text(errors="replace")
+        errors = verify(pkg, expected, log, ns.leg)
+        if ns.leg == "hosted-gui" and parse_only(ns.only) is None:
+            errors += [f"GUI class {name} has tests in the source but none in the built suite" for name in unlisted_classes(repo, pkg, expected)]
         if errors:
             print("\n".join(errors), file=sys.stderr)
             return 1
         print(f"{ns.leg} leg executed exactly its {len(expected)} of {summary['suite']} tests")
+        if ns.leg == "hosted-gui":
+            print("\n".join("- " + line for line in not_run(pkg, log)))
         return 0
     except PartitionError as error:
         print(f"partition: {error}", file=sys.stderr)

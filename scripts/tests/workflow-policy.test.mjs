@@ -366,14 +366,31 @@ test("every owner-Mac route that is not a GUI task needs modelplan-mac-nongui, s
   assert.equal(pins.size, 1, [...pins].join(" "));
 });
 
-test("the hosted GUI leg reports success with a notice instead of running (todo hosted-gui-hang)", () => {
-  const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
-  const step = text.split("- name: App integration tests, GUI leg")[1].split("- name: Dock native resource")[0];
-  const guard = step.indexOf('if [ "$LEG" = hosted-gui ]; then');
-  assert.ok(guard > 0 && guard < step.indexOf("swift build"), "the hosted-gui guard precedes the build and test run");
-  assert.match(step, /hosted GUI leg disabled: 0\/386 green, hang under investigation \(todo hosted-gui-hang\)/);
-  assert.match(step.slice(guard, step.indexOf("swift build")), /exit 0/);
-  assert.doesNotMatch(step.slice(guard, step.indexOf("swift build")), /exit 1/, "never a failure");
+test("#3053: the hosted GUI leg has no way to end as a success without its tests", { skip: !HAVE_YAML }, () => {
+  const { steps } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8")).doc.jobs.native;
+  const at = (re) => steps.findIndex((s) => re.test(s.name ?? ""));
+  const step = steps[at(/^App integration tests, GUI leg/)], proof = steps[at(/^Hosted GUI leg: every mapped class ran and passed$/)];
+  assert.equal([...step.run.matchAll(/HOSTED_GUI_PROVEN/g)].length, 1, "one line records the proof");
+  assert.ok(step.run.indexOf("HOSTED_GUI_PROVEN") > step.run.indexOf('"$partition" verify'), "after the share check");
+  assert.ok(steps.indexOf(proof) > at(/^Infrastructure: GUI leg hang/), "a hang is reported as one, not as a missing proof");
+  assert.equal(proof.if, "${{ inputs.task == 'native-hosted-gui' && env.GUI_ONLY == 'full' }}");
+  assert.equal(proof["continue-on-error"], undefined);
+  const run = (value) => spawnSync("bash", ["-e", "-c", proof.run], { env: { PATH: process.env.PATH, ...(value === undefined ? {} : { HOSTED_GUI_PROVEN: value }) } }).status;
+  assert.deepEqual([run("full"), run(undefined), run(""), run("none")], [0, 1, 1, 1]);
+  const room = steps[at(/^Hide the system Dock/)];
+  assert.ok(steps.indexOf(room) < steps.indexOf(step));
+  assert.equal(room.if, "${{ inputs.task == 'native-hosted-gui' && runner.environment == 'github-hosted' }}", "never on an owner Mac");
+});
+
+test("#3053: a hosted-only dispatch starts no owner Mac", { skip: !HAVE_YAML }, () => {
+  const { on, jobs } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8")).doc;
+  assert.deepEqual(on.workflow_dispatch.inputs.gui_pool.options, ["default", "hosted", "hosted-only", "owner-mac"]);
+  const force = jobs["gui-pool"].steps.at(-1).env.FORCE;
+  const value = (gui_pool, mode = "") => new Function("inputs", "vars", "return " + force.replace(/^\$\{\{|\}\}$/g, ""))({ gui_pool }, { MAC_CI_GUI_POOL: mode });
+  assert.deepEqual(["default", "hosted", "hosted-only", "owner-mac"].map((v) => value(v)), ["", "hosted", "hosted", "owner-mac"]);
+  assert.equal(jobs["gui-pool"].steps.at(-1).env.HOSTED_ONLY, "${{ inputs.gui_pool == 'hosted-only' }}");
+  assert.match(jobs["native-owner-gui"].if, /outputs\.owner_gui == 'true'/, "select.mjs reports owner_gui=false then (pool-select.test.mjs)");
+  assert.match(jobs.native.if, /outputs\.pool == 'owner-mac'/, "forced hosted never selects it");
 });
 
 test("native GUI gets 70 minutes, native-headless a temporary 90, and other trusted Mac jobs retain their limits", () => {
@@ -1686,8 +1703,8 @@ test("the trusted-mac GUI leg step is budgeted, watchdogged, logged and reports 
   if (!parsed.doc) return;
   const steps = parsed.doc.jobs.native.steps;
   const step = steps.find((s) => /^App integration tests, GUI leg/.test(s.name));
-  assert.equal(step["timeout-minutes"], "${{ inputs.task == 'native' && 45 || inputs.task == 'native-owner-gui' && 30 || 15 }}");
-  assert.equal(step.env.GUI_STEP_BUDGET_S, "${{ inputs.task == 'native' && 2700 || inputs.task == 'native-owner-gui' && 1800 || 900 }}");
+  assert.equal(step["timeout-minutes"], "${{ inputs.task == 'native' && 45 || 30 }}");
+  assert.equal(step.env.GUI_STEP_BUDGET_S, "${{ inputs.task == 'native' && 2700 || 1800 }}");
   assert.match(step.run, /deadline=\$\(\(GUI_STEP_BUDGET_S - 90 - SECONDS\)\)/, "derived from the budget");
   assert.doesNotMatch(step.run, /deadline=120/, "no fixed floor that can outlast the Actions budget");
   assert.match(step.run, /gui-watchdog\.pl "\$deadline" "\$@"/, "the watchdog stops the whole process group");
@@ -1708,16 +1725,9 @@ test("the trusted-mac GUI leg step is budgeted, watchdogged, logged and reports 
   assert.match(upload.with.path, /app-integration-\*\.log/, "the GUI test log is uploaded even after a failure");
 });
 
-test("the repository manifest disables the hosted GUI leg exactly as the workflow skips it", () => {
-  const manifest = JSON.parse(fs.readFileSync(new URL("../../desktop/native/tools/ci/native-test-partition.json", import.meta.url), "utf8"));
-  const text = fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8");
-  const skipped = text.includes('if [ "$LEG" = hosted-gui ]; then');
-  assert.equal(manifest.hostedGuiLeg === "disabled", skipped, "the workflow skip and the manifest switch go together, so the owner leg carries the whole GUI share");
-});
-
 // Replay of the real step script with stub swift/python3 (macrevc-1485-1/-4): the hang paths end cleanly with GUI_LEG_HANG
 // recorded (the next steps upload the log and report the infrastructure failure), a real test failure keeps its own status.
-function replayGuiStep({ budget, swiftTest = "exit 0", swiftBuild = "exit 0", swiftList = "exit 0", minRun }) {
+function replayGuiStep({ budget, swiftTest = "exit 0", swiftBuild = "exit 0", swiftList = "exit 0", minRun, leg = "owner-gui", only = "full", verify = 0 }) {
   const parsed = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/trusted-mac.yml", import.meta.url), "utf8"));
   if (!parsed.doc) return null;
   const step = parsed.doc.jobs.native.steps.find((s) => /^App integration tests, GUI leg/.test(s.name));
@@ -1726,7 +1736,7 @@ function replayGuiStep({ budget, swiftTest = "exit 0", swiftBuild = "exit 0", sw
     const bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, "swift"), `#!/bin/bash\nif [ "$1" = build ]; then echo "Compiling"; ${swiftBuild}; fi\nif [ "$1" = test ] && [ "$2" = list ]; then echo "Mod.Cls/testA"; ${swiftList}; fi\nif [ "$1" = test ] && [ "$2" != list ]; then echo "Test Case started"; ${swiftTest}; fi\nexit 0\n`, { mode: 0o755 });
-    fs.writeFileSync(path.join(bin, "python3"), `#!/bin/bash\nif [ "$2" = plan ]; then for a in "$@"; do [ "$prev" = --args ] && echo --skip > "$a"; prev=$a; done; fi\nif [ "$2" = verify ]; then echo verified >> ${dir}/calls; fi\nexit 0\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "python3"), `#!/bin/bash\nif [ "$2" = plan ]; then for a in "$@"; do [ "$prev" = --args ] && echo --skip > "$a"; prev=$a; done; fi\nif [ "$2" = verify ]; then echo verified >> ${dir}/calls; exit ${verify}; fi\nexit 0\n`, { mode: 0o755 });
     const script = path.join(dir, "step.sh");
     fs.writeFileSync(script, step.run);
     fs.writeFileSync(path.join(dir, "env"), "");
@@ -1734,7 +1744,7 @@ function replayGuiStep({ budget, swiftTest = "exit 0", swiftBuild = "exit 0", sw
     const started = Date.now();
     const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", script], {
       cwd: root, encoding: "utf8", timeout: 60000,
-      env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_ENV: path.join(dir, "env"), GITHUB_STEP_SUMMARY: path.join(dir, "summary"), LEG: "owner-gui", GUI_ONLY: "full", GUI_STEP_BUDGET_S: String(budget), ...(minRun ? { GUI_MIN_RUN_S: String(minRun) } : {}) },
+      env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_ENV: path.join(dir, "env"), GITHUB_STEP_SUMMARY: path.join(dir, "summary"), LEG: leg, GUI_ONLY: only, GUI_STEP_BUDGET_S: String(budget), ...(minRun ? { GUI_MIN_RUN_S: String(minRun) } : {}) },
     });
     const calls = fs.existsSync(path.join(dir, "calls")) ? fs.readFileSync(path.join(dir, "calls"), "utf8") : "";
     return { status: r.status, out: r.stdout + r.stderr, env: fs.readFileSync(path.join(dir, "env"), "utf8"), calls, seconds: (Date.now() - started) / 1000,
@@ -1742,6 +1752,18 @@ function replayGuiStep({ budget, swiftTest = "exit 0", swiftBuild = "exit 0", sw
       prep: fs.existsSync(path.join(dir, "app-integration-owner-gui.prep.log")) ? fs.readFileSync(path.join(dir, "app-integration-owner-gui.prep.log"), "utf8") : "" };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
+
+test("#3053 replay: the hosted leg records its proof only after its whole share ran and was checked", () => {
+  const hosted = (over = {}) => { const r = replayGuiStep({ budget: 900, leg: "hosted-gui", ...over }); return r && [r.status, /^HOSTED_GUI_PROVEN=full$/m.test(r.env), r.calls]; };
+  if (!hosted()) return;
+  assert.deepEqual(hosted(), [0, true, "verified\n"]);
+  assert.deepEqual(hosted({ verify: 1 }), [1, false, "verified\n"], "a class that did not run, or a failed or skipped one");
+  assert.deepEqual(hosted({ swiftTest: "exit 7" }), [7, false, ""], "a failed test");
+  assert.deepEqual(hosted({ swiftBuild: "exit 3" }), [3, false, ""]);
+  assert.deepEqual(hosted({ only: "SomeTests" }), [0, false, "verified\n"], "a narrowed selection is no full proof");
+  assert.deepEqual(hosted({ leg: "owner-gui" }), [0, false, "verified\n"]);
+  assert.deepEqual(hosted({ budget: 100, swiftTest: "sleep 300", minRun: 1 }), [0, false, ""], "a hang");
+});
 
 test("replay: a hung test run ends the step cleanly with the hang recorded and the log kept, long before the Actions budget", () => {
   const r = replayGuiStep({ budget: 100, swiftTest: "sleep 300", minRun: 1 });
@@ -1951,7 +1973,11 @@ test("release dispatch rejects a mismatched candidate before the Mac build", { s
   assert.equal(candidate.if, build.if);
   assert.equal(build.needs, "candidate");
   assert.equal(candidate.steps.length, 4);
-  assert.match(candidate.steps.at(-1).run, /train\.mjs verify --sha/);
+  const verifyArgs = (OWNER_TEST) => spawnSync("bash", ["-e", "-c", 'node() { echo "$@"; }\n' + candidate.steps.at(-1).run], { encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_SHA: "abc", OWNER_TEST } }).stdout.trim();
+  assert.equal(candidate.steps.at(-1).env.OWNER_TEST, "${{ inputs.owner_test }}");
+  assert.equal(verifyArgs("false"), "scripts/train/train.mjs verify --sha abc", "a public release needs the owner evidence");
+  assert.equal(verifyArgs(""), "scripts/train/train.mjs verify --sha abc");
+  assert.equal(verifyArgs("true"), "scripts/train/train.mjs verify --sha abc --allow-owed", "#3053: the private owner build names what was not run");
   const step = candidate.steps[0];
   assert.equal(step.env.EXPECTED_SHA, "${{ inputs.expected_sha }}");
   const sha = "a".repeat(40);

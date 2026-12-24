@@ -62,9 +62,9 @@ on:
         type: boolean
         default: false
       gui_pool:
-        description: "Where the GUI-native job runs (default: live selection, or hosted while MAC_CI_GUI_POOL is hosted; owner-mac skips the availability check)"
+        description: "Where the GUI-native job runs (default: live selection, or hosted while MAC_CI_GUI_POOL is hosted; owner-mac skips the availability check; hosted-only runs the hosted share alone and starts no owner Mac, so it is no proof of the ownerGui classes)"
         type: choice
-        options: [default, hosted, owner-mac]
+        options: [default, hosted, hosted-only, owner-mac]
         default: default
       perf:
         description: "WP-17: run only the automated cockpit measurement (the perf job, report only) on a hosted Mac; every other job is skipped"
@@ -505,7 +505,8 @@ jobs:
         run: |
           [ "$GITHUB_REF" = refs/heads/main ] && [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || exit 1
           git fetch --unshallow origin refs/heads/green
-          node scripts/train/train.mjs verify --sha "$GITHUB_SHA"
+          # A private owner build may go out while owner hardware evidence is owed; the step names what was not run (#3053).
+          node scripts/train/train.mjs verify --sha "$GITHUB_SHA" --allow-owed
       - uses: actions/setup-node@v4
         if: ${{ inputs.owner_test }}
         with:
@@ -798,7 +799,8 @@ jobs:
           OWNER_VALUE: owner-mac
           CAPACITY: ${{ vars.MAC_CI_GUI_CAPACITY || '1' }}
           FALLBACK_MINUTES: ${{ vars.MAC_CI_POOL_FALLBACK_MINUTES || '15' }}
-          FORCE: ${{ inputs.gui_pool == 'owner-mac' && 'owner-mac' || (inputs.gui_pool == 'hosted' || vars.MAC_CI_GUI_POOL == 'hosted') && 'hosted' || '' }}
+          FORCE: ${{ inputs.gui_pool == 'owner-mac' && 'owner-mac' || (inputs.gui_pool == 'hosted' || inputs.gui_pool == 'hosted-only' || vars.MAC_CI_GUI_POOL == 'hosted') && 'hosted' || '' }}
+          HOSTED_ONLY: ${{ inputs.gui_pool == 'hosted-only' }}
           GUI_CLASSES: ${{ needs.gui-scope.outputs.classes }}
           EVENT_NAME: ${{ github.event_name }}
           HOSTED_CAP: ${{ vars.MAC_CI_HOSTED_GUI_CAP || '2' }}
@@ -885,7 +887,7 @@ jobs:
     name: native-hosted (${{ matrix.os }})
     # The GUI leg minus the ownerGui classes on hosted macos-15 (owner D62, 11-08), which has a real WindowServer
     # session, so several PRs' GUI legs run in parallel instead of queueing for the one GUI Mac. Selected by
-    # MAC_CI_GUI_POOL=hosted or a gui_pool=hosted dispatch; same triggers as the job above.
+    # MAC_CI_GUI_POOL=hosted or a gui_pool=hosted (or hosted-only) dispatch; same triggers as the job above.
     needs: [gui-scope, gui-defer, gui-pool]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' }}
     concurrency:
@@ -907,6 +909,7 @@ jobs:
     # The ownerGui classes of native-test-partition.json (they cannot finish on a hosted Mac) on the owner's GUI Mac,
     # paired with native-hosted above: together they are exactly the GUI leg. gui-pool skips it when the selected classes
     # include no ownerGui class (nothing for the owner Mac to do); with ownerGui classes in scope it waits for a GUI Mac.
+    # A gui_pool=hosted-only dispatch never starts it: gui-pool reports no owner work then.
     needs: [gui-scope, gui-defer, gui-pool]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.gui-scope.result == 'success' && needs.gui-scope.outputs.run == 'true' && (github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true')) && needs.gui-pool.outputs.pool == 'hosted' && needs.gui-pool.outputs.partition_aligned == 'true' && needs.gui-pool.outputs.owner_gui == 'true' && needs.gui-pool.outputs.deferred != 'true' && needs.gui-pool.outputs.owner_gone != 'true' && needs.gui-pool.outputs.owner_admitted == 'true' }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896

@@ -421,66 +421,67 @@ class OwnerGuiTests(unittest.TestCase):
         self.assertEqual(hosted, ["--skip", "GeneratedPortTests", "--skip", r"^Mod\.(Fast)/", "--skip", r"^Mod\.(Window)/"])
         self.assertEqual(owner, ["--skip", "GeneratedPortTests", "--filter", r"^Mod\.(Window)/"])
 
-    def test_a_disabled_hosted_leg_leaves_no_gui_class_unrun(self):
-        """Review macrevc-1485-6: while the hosted leg runs nothing, the owner leg takes the whole GUI share."""
-        _, gui, _ = partition.plan(OWNER, LISTED, "gui")
-        args, owner, summary = partition.plan(OWNER, LISTED, "owner-gui", hosted_disabled=True)
-        _, headless, _ = partition.plan(OWNER, LISTED, "headless")
-        self.assertEqual(owner, gui)
-        self.assertEqual(owner, ["Mod.FastLater/testB", "Mod.Window/testC", "Mod.Window/testHostedOnly"])
-        self.assertEqual(sorted(owner + headless), sorted(i for i in LISTED if "GeneratedPortTests" not in i))
-        self.assertEqual(args, ["--skip", "GeneratedPortTests", "--skip", r"^Mod\.(Fast)/"])
-        self.assertEqual((summary["owner-gui"], summary["hosted-gui"]), (3, 0))
-        # without the switch the owner leg still runs only the ownerGui classes
-        self.assertEqual(partition.plan(OWNER, LISTED, "owner-gui")[1], ["Mod.Window/testC", "Mod.Window/testHostedOnly"])
+    def test_the_hosted_leg_has_no_off_switch(self):
+        """#3053: with the switch the hosted leg exited 0 without a test, and its job and check read as a success."""
+        self.assertNotIn("hostedGuiLeg", MANIFEST)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); (root / "Tests").mkdir()
+            (root / "Tests/A.swift").write_text("class Fast: XCTestCase {}\n")
+            for value in ("disabled", "off", None):
+                manifest = {**MANIFEST, "hostedGuiLeg": value, "packages": {"m": {**PKG, "allowedSkips": {}}}}
+                self.assertTrue(any("no off switch" in e for e in partition.check(root, manifest)), value)
 
-    def test_hosted_only_tests_are_never_selected_on_the_owner_leg_and_the_partition_stays_complete(self):
-        """Review macrevb-1485-6 round 2: a hosted-only test would only skip on the owner Mac and certify green unrun."""
-        pkg = {**OWNER, "hostedOnly": ["Window/testHostedOnly"]}
-        args, owner, summary = partition.plan(pkg, LISTED, "owner-gui", hosted_disabled=True)
-        _, headless, _ = partition.plan(pkg, LISTED, "headless")
-        self.assertEqual(owner, ["Mod.FastLater/testB", "Mod.Window/testC"])
-        self.assertEqual(summary["hostedOnlyUnrun"], ["Mod.Window/testHostedOnly"])
-        self.assertIn(r"^Mod\.Window/testHostedOnly$", args)
-        suite = [i for i in LISTED if "GeneratedPortTests" not in i]
-        self.assertEqual(sorted(owner + headless + summary["hostedOnlyUnrun"]), sorted(suite), "owner + headless + hostedOnly = the suite")
-        # a narrowed run keeps the exclusion in its arguments
-        nargs, nowner, _ = partition.plan(pkg, LISTED, "owner-gui", only=["Window"], hosted_disabled=True)
-        self.assertEqual(nowner, ["Mod.Window/testC"])
-        self.assertIn(r"^Mod\.Window/testHostedOnly$", nargs)
-        # executing or skipping it on the owner leg is an error, never an accepted skip
-        ok = log([("Mod.FastLater/testB", "passed"), ("Mod.Window/testC", "passed")])
-        self.assertEqual([], partition.verify(pkg, owner, ok, "owner-gui"))
-        skipped = ok + "\n" + log([("Mod.Window/testHostedOnly", "skipped")])
-        self.assertTrue(any("testHostedOnly" in e for e in partition.verify(pkg, owner, skipped, "owner-gui")))
-        # a missing hostedOnly test is a stale manifest; with the hosted leg on, the list changes nothing
-        with self.assertRaises(partition.PartitionError):
-            partition.plan({**OWNER, "hostedOnly": ["Window/testGone"]}, LISTED, "owner-gui", hosted_disabled=True)
-        self.assertEqual(partition.plan(pkg, LISTED, "owner-gui")[1], ["Mod.Window/testC", "Mod.Window/testHostedOnly"])
+    def test_owner_classes_need_a_reason_from_the_closed_list(self):
+        self.assertEqual(sorted(MANIFEST["packages"]["app-integration"]["ownerGuiReasons"]), MANIFEST["packages"]["app-integration"]["ownerGui"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); (root / "Tests").mkdir()
+            (root / "Tests/A.swift").write_text("class Fast: XCTestCase {}\nclass Window: XCTestCase {}\n")
+            def errors(reasons):
+                pkg = {**OWNER, "allowedSkips": {}, **({} if reasons is None else {"ownerGuiReasons": reasons})}
+                return partition.check(root, {**MANIFEST, "packages": {"m": pkg}})
+            self.assertEqual(errors({"Window": "second display"}), [])
+            for reasons in (None, {}, {"Window": ""}, {"Window": "it hangs there"}, {"Fast": "second display"}):
+                self.assertTrue(any("Window needs a reason" in e for e in errors(reasons)), reasons)
+            self.assertTrue(any("names Fast, which is not" in e for e in errors({"Window": "second display", "Fast": "second display"})))
 
-    def test_the_repository_manifest_names_its_hosted_only_test_and_keeps_it_off_the_owner_leg(self):
+    def test_a_skip_that_the_owner_mac_does_not_have_fails_the_hosted_leg(self):
+        rule = {"leg": "gui", "reason": "needs a tall display"}
+        def verify(rule, leg="hosted-gui"):
+            pkg = {**OWNER, "allowedSkips": {"FastLater/testB": rule}}
+            _, expected, _ = partition.plan(pkg, LISTED, leg)
+            return partition.verify(pkg, expected, log([(i, "skipped" if "FastLater" in i else "passed") for i in expected]), leg)
+        self.assertEqual(verify({**rule, "ownMacSkipsToo": True}), [])
+        self.assertEqual(verify(rule), ["skipped on the hosted leg although the owner's Mac runs it: Mod.FastLater/testB (needs a tall display)"])
+        self.assertEqual(verify(rule, "gui"), [], "the full leg of the owner's Mac keeps its rule")
+
+    def test_the_hosted_only_test_must_run_on_the_hosted_leg(self):
         pkg = MANIFEST["packages"]["app-integration"]
-        self.assertEqual(pkg["hostedOnly"], ["U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame"])
-        module = pkg["testModule"]
-        listed = [f"{module}.Fast/testA", f"{module}.U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame",
-                  f"{module}.U6StatusItemFrameTests/testOther"]
-        pkg2 = {**pkg, "headless": ["Fast"]}
-        args, owner, summary = partition.plan(pkg2, listed, "owner-gui", hosted_disabled=True)
-        self.assertNotIn(listed[1], owner)
-        self.assertIn(listed[1], summary["hostedOnlyUnrun"])
-        self.assertIn(listed[2], owner)
+        [name] = pkg["hostedOnly"]
+        self.assertEqual(name, "U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame")
+        self.assertNotIn("ownMacSkipsToo", pkg["allowedSkips"][name])
+        self.assertNotIn(name.split("/")[0], pkg["ownerGui"] + pkg["headless"])
 
-    def test_a_disabled_hosted_leg_plans_nothing_and_a_narrowed_run_keeps_the_hosted_classes(self):
-        with self.assertRaises(partition.PartitionError):
-            partition.plan(OWNER, LISTED, "hosted-gui", hosted_disabled=True)
-        _, owner, _ = partition.plan(OWNER, LISTED, "owner-gui", only=["FastLater"], hosted_disabled=True)
-        self.assertEqual(owner, ["Mod.FastLater/testB"])
+    def test_a_class_with_source_tests_that_the_suite_lacks_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); (root / "Tests").mkdir()
+            (root / "Tests/A.swift").write_text("""
+                class Fast: XCTestCase { func testA() {} }
+                class Window: XCTestCase { func testC() {} }
+                class Lost: XCTestCase { func testL() {} }
+                class Base: XCTestCase { func helper() {} }
+                class Report: XCTestCase { func testR() {} }
+                #if MODELPLAN_OTHER_JOB
+                class Elsewhere: XCTestCase { func testE() {} }
+                #endif
+            """)
+            pkg = {**OWNER, "rocketReport": ["Report/testR"]}
+            self.assertEqual(partition.unlisted_classes(root, pkg, ["Mod.FastLater/testB"]), ["Lost"])
+            self.assertEqual(partition.unlisted_classes(root, pkg, ["Mod.FastLater/testB", "Mod.Lost/testL"]), [])
 
-    def test_the_repository_manifest_disables_the_hosted_leg_and_validates_the_switch(self):
-        self.assertTrue(partition.hosted_disabled(MANIFEST))
-        self.assertFalse(partition.hosted_disabled({}))
-        with self.assertRaises(partition.PartitionError):
-            partition.hosted_disabled({"hostedGuiLeg": "off"})
+    def test_the_hosted_summary_names_what_did_not_run(self):
+        pkg = {**OWNER, "ownerGuiReasons": {"Window": "second display"}, "allowedSkips": {"FastLater/testB": {"leg": "gui", "reason": "synthetic"}}}
+        self.assertEqual(partition.not_run(pkg, log([("Mod.FastLater/testB", "skipped")])),
+                         ["NOT RUN Window: second display (owed before a public release)", "NOT RUN FastLater/testB: skipped, on the owner's Mac too: synthetic"])
 
     def test_no_owner_list_means_no_owner_leg(self):
         with self.assertRaises(partition.PartitionError):
