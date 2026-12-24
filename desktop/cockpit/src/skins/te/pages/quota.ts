@@ -85,6 +85,9 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       ${keptWindow ? `<small${forms(keptLine, ...narrow ? [readWords()] : [])}>${html(keptLine)}</small>` :
         expiry < Infinity ? `<small>${label ? html(label) + ' · ' : ''}<span>${html(teExpiryText(c.appearance.locale, c.since((lapsesAt(window) - now - countdownOffset(c, now)) / 60_000)))}</span></small>` :
         unknownReset ? `<small${forms(joined(label, unknownWords), joined(label, words.unknownAfterLabel), words.unknownAfterLabel)}>${label ? html(label) + ' · ' : ''}<span>${unknownWords}</span></small>` :
+        // #2932: in the Glance the month's mark is never cut; a line without room for it drops "in" / "后".
+        c.glance && monthPrefix && description && !overage ? `<small data-forms="${html(JSON.stringify([joined(label, description), joined(label, reset)]))}" title="${
+          html(joined(label, teResetText(c.appearance.locale, reset, remaining === 0)))}">${html(joined(label, description))}</small>` :
         label && description && !overage ? labelReset(c, label, description, reset, remaining === 0) :
         label || description ? `<small${overage ? ` class="te-overage-reset"${!narrow ? '' : ` data-forms="${html(JSON.stringify([joined(label, description), joined(label, payg), payg]))}" title="${html(teOverageReset(c.appearance.locale, reset))}"`}` : ''}>${html(joined(label, description))}</small>` : ''}</span>`;
 }

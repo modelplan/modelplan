@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
+import { dayOffset } from '../../calendar-time.js';
 import { moneyText } from '../../prototype-data-adapter.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
@@ -9,7 +10,7 @@ import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, readAt, rowBrand } from './page.js';
 import { quotaPace, value } from './pages/quota.js';
-import { columnRead, hasRetainedQuota, longColumn, monthlyOnly, monthlyQuota, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota, stopsFirst } from './quota.js';
+import { columnRead, hasRetainedQuota, isShort, lapsesAt, longColumn, monthlyOnly, monthlyQuota, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota, stopsFirst } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, tapeSpan } from './tape.js';
@@ -51,14 +52,19 @@ const titled = [
 ];
 
 /** #2733: from five rows a cell has no line for a window's name, so it holds the window its column title names. Only a
- *  subscription without one keeps another there (`named` false), and `tighter` is a model's or pool's window left out. */
+ *  subscription without one keeps another there (`named` false). `tighter` are the windows left out that stop first: a
+ *  model's or pool's, or one of the subscription's own, such as a daily one. */
 function denseCells(row: QuotaRow) {
   const { fields, tightest } = quotaCells(row);
   const cells = titled.map((titles, index) => {
     const own = fields[index];
     const window = own && own.remaining !== null && titles(own) ? own :
       row.windows.filter(other => other.remaining !== null && titles(other)).sort(stopsFirst)[0] ?? own;
-    const tighter = own && window && own !== window && own.remaining !== null && !planWide(own) && stopsFirst(own, window) < 0 ? own : undefined;
+    // The engine's own choice may be a model's window while the plan's daily one stops first too: both are said.
+    const daily = row.windows.filter(other => planWide(other) && !titles(other) && other.remaining !== null &&
+      lapsesAt(other) === Infinity && isShort(other.wire) === (index === 0)).sort(stopsFirst)[0];
+    const tighter = [...new Set([own, daily])].flatMap(left =>
+      left && window && left !== window && left.remaining !== null && stopsFirst(left, window) < 0 ? [left] : []);
     return { window, named: !!window && titles(window), tighter };
   });
   const shown = cells.flatMap(({ window }) => window && window.remaining !== null ? [window] : []);
@@ -86,8 +92,8 @@ function denseCell(c: TE, row: QuotaRow, cell: ReturnType<typeof denseCells>['ce
   if (!window || window.remaining === null) return '';
   const locale = c.appearance.locale, words = teGlanceWords[locale];
   const prefix = named ? columnPrefix : periodWord(c, window);
-  // The full name of a window the title does not name, and of a tighter one the cell leaves out.
-  const note = [named ? '' : c.local(window.wire.label), tighter ? words.tighterHidden(c.local(tighter.wire.label)) : ''].filter(Boolean).join(' · ');
+  // The full name of a window the title does not name, and of each tighter one the cell leaves out.
+  const note = [named ? '' : c.local(window.wire.label), ...tighter.map(left => words.tighterHidden(c.local(left.wire.label)))].filter(Boolean).join(' · ');
   const stale = row.stale || window.stale, kept = window.stale && !row.stale;
   const until = window.reset - now, depleted = window.remaining === 0 && !window.full && !c.showUsed;
   const amount = c.showUsed ? 100 - window.remaining : window.remaining;
@@ -352,8 +358,13 @@ function conclusion(c: TE, scope: readonly QuotaRow[], { ordered: events, allBlo
       return at === undefined ? [] : [{ row, at }];
     }).sort((a, b) => a.at - b.at)[0];
     if (!restore) return { text: html(words.unavailable) };
-    const forms = words.earliest(memberName(c, restore.row), tapeEventTime(locale, restore.at, now, false, false, teTapeWeekdayWidth[locale]).text);
-    return { text: `<span class="te-name" data-forms="${html(JSON.stringify(forms))}" title="${html(forms[0]!)}">${html(forms[0]!)}</span>` };
+    const name = memberName(c, restore.row);
+    const written = (dateOnly: boolean) => tapeEventTime(locale, restore.at, now, false, dateOnly, teTapeWeekdayWidth[locale]).text;
+    // Beyond a week the time is a date, which can stand without its clock.
+    const forms = words.earliest(written(false), Math.abs(dayOffset(now, restore.at)) > 6 ? written(true) : undefined);
+    const [head, tail] = forms[0]!;
+    return { text: `<span class="te-name te-glance-earliest" data-forms-around="${html(JSON.stringify(forms))}" title="${html(head + name + tail)}"><span>${
+      html(head)}</span><span class="te-glance-earliest-name">${html(name)}</span><span>${html(tail)}</span></span>` };
   }
   // #2067: a run-out before its reset, then what comes back, then a published reset. A quota that is not used up and
   // simply resets is no news. The range limits what the strip draws and what comes after a run-out, never the run-out.
@@ -435,7 +446,8 @@ export function glanceConclusion(c: TE, selected: QuotaRow | undefined, visible:
     (rest ? `<p class="te-glance-lanes-rest" data-role="glance-lanes-rest">${html(rest)}</p>` : '');
 }
 
-/** What does not fit is shortened, never cut: first the basis goes, then the window's name; a row's time loses "后", then the time itself. */
+/** What does not fit is shortened, never cut: first the basis goes, then the window's name; a row's time loses "后", then the time itself.
+ *  The sentence with everything used up loses its opening words, then the clock of a far date; after that only the name gives way. */
 export function fitGlance(c: TE) {
   for (const time of [c.top, c.lower].flatMap(part => [...part.querySelectorAll<HTMLElement>('[data-forms]')])) {
     // A dense row's text shares its box with the number; a line under a bar is its own box.
@@ -454,9 +466,14 @@ export function fitGlance(c: TE) {
   }
   const line = c.lower.querySelector<HTMLElement>('[data-role=glance-conclusion]');
   const basis = line?.querySelector<HTMLElement>('[data-role=glance-basis]');
-  const detail = line?.querySelector<HTMLElement>('[data-compact]'), name = line?.querySelector<HTMLElement>('b');
+  const detail = line?.querySelector<HTMLElement>('[data-compact]'), name = line?.querySelector<HTMLElement>('b, .te-glance-earliest-name');
   if (!line) return;
   const cut = () => line.scrollWidth > line.clientWidth || !!name && name.scrollWidth > name.clientWidth;
+  const around = line.querySelector<HTMLElement>('[data-forms-around]');
+  if (around) for (const [head, tail] of JSON.parse(around.dataset.formsAround!) as [string, string][]) {
+    [around.firstElementChild!.textContent, around.lastElementChild!.textContent] = [head, tail];
+    if (!cut()) break;
+  }
   if (basis) basis.hidden = false;
   // Where the status bracket has its own element, only the words before it are exchanged.
   const status = detail?.querySelector('small');
