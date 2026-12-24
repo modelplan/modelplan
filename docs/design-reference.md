@@ -45,8 +45,9 @@ changes them.
 | What is still to do | the issue |
 
 - A prototype is made for one choice and archived. Until a page has its table, the issue body holds the reconciled facts.
-- Approved pictures, state tables, ADRs and this file do not change together with product code (`cli/`, `clients/`, `desktop/` outside
-  tests). One exception: a table row loses its `code_differs` mark and nothing else changes. `checks` enforces this on a pull request.
+- Approved pictures, state tables, ADRs and this file do not change together with product code: what ships or builds the app in `cli/`,
+  `clients/` and `desktop/`. Tests, their lists and folder READMEs may travel with them. One exception for product code: a table row
+  loses its `code_differs` mark and nothing else changes. `checks` enforces this on a pull request.
 - A pull request that changes only these names its decision issue in the body, and the reviewer App compares the two. It needs no Mac
   job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records (a removed decision test still does).
 - The void list above goes when its last reader is gone.

@@ -18,13 +18,23 @@ export const TARGET_FILES = Object.freeze([
   /^docs\/adr\//, // architecture
   /^docs\/design-reference\.md$/, // where each fact lives
 ]);
-// Product code is cli/, clients/ and desktop/, without what only tests it: test directories under desktop/ and the ledger
-// that every new native test class has to be listed in.
+// Product code is what ships or drives the build of the app in cli/, clients/ and desktop/. What only tests, lists or
+// describes is not product code, so it may travel with a target.
 const PRODUCT = /^(cli|clients|desktop)\//;
-const DESKTOP_TESTS = /^desktop\/(?:[^/]+\/)*(?:[A-Za-z]*Tests|tests)\/|^desktop\/native\/tools\/ci\/native-test-partition\.json$/;
+const NOT_SHIPPED = [
+  /^(clients|desktop)\/(?:[^/]+\/)*(?:[A-Za-z]*Tests|tests)\//, // test directories
+  /^cli\/(?:.*_test\.go$|(?:[^/]+\/)*testdata\/)/,
+  /^desktop\/native\/tools\/ci\//, // test lists (partition, GUI map, captures) and the tools and harnesses that read them
+  /^desktop\/official-visuals\/cockpit-baselines\/README\.md$/, // describes the approved pictures
+];
+// Folder descriptions and agent instructions, except where the folder's files are packed into the app. Other Markdown
+// stays product code: release notes, notices, licences and source records ship.
+const DESCRIPTION = /(^|\/)(README|AGENTS|CLAUDE)\.md$/;
+const PACKED = /^desktop\/(third-party|official-visuals)\/|(^|\/)Resources\//;
 
 export const isTarget = (path) => TARGET_FILES.some((pattern) => pattern.test(path));
-export const isProduct = (path) => !isTarget(path) && PRODUCT.test(path) && !DESKTOP_TESTS.test(path);
+export const isProduct = (path) => PRODUCT.test(path) && !isTarget(path) && !NOT_SHIPPED.some((pattern) => pattern.test(path))
+  && !(DESCRIPTION.test(path) && !PACKED.test(path));
 
 // The one change to a target that may travel with product code: rows of a state table lose their `code_differs` mark and
 // nothing else changes. No row is added, removed, moved or reworded, and at least one mark goes.

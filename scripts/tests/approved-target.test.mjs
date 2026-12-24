@@ -172,9 +172,40 @@ test("#3052: target files alone pass, however they change", (t) => {
     "desktop/tests/shared/states/quota-view.mjs": "view\n",
     "desktop/tests/cockpit/browser/quota-states.spec.mjs": "spec\n",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WidgetStateTableTests.swift": "test\n",
-    "desktop/native/tools/ci/native-test-partition.json": "{}\n",
+    "desktop/native/tools/ci/design-capture-registry.json": "{}\n",
+    "desktop/official-visuals/cockpit-baselines/README.md": "pictures\n",
+    "desktop/cockpit/README.md": "cockpit\n",
     "source-policy.json": "{}\n",
   });
+});
+
+// The files of #3029 at 5db5aa22f: state tables with their specs, native tests and both test lists.
+const NATIVE_TESTS = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/";
+const LEDGERS = ["desktop/native/tools/ci/gui-test-map.json", "desktop/native/tools/ci/native-test-partition.json"];
+const PR_3029 = [
+  `${NATIVE_TESTS}CardMovementStateTableTests.swift`,
+  `${NATIVE_TESTS}MovementStateTableTests.swift`,
+  `${NATIVE_TESTS}WidgetStateTableTests.swift`,
+  ...LEDGERS,
+  "desktop/tests/cockpit/browser/te-glance-states.spec.mjs",
+  "desktop/tests/cockpit/glance-states-fixture.mjs",
+  "desktop/tests/cockpit/unit/glance-widget-states-view.test.mjs",
+  "desktop/tests/shared/states/glance-widget-view.mjs",
+  "desktop/tests/shared/states/glance.json",
+  "desktop/tests/shared/states/glance.zh.md",
+  "desktop/tests/shared/states/movements.json",
+  "desktop/tests/shared/states/widget.json",
+  "desktop/tests/shared/states/widget.zh.md",
+];
+
+test("#3052: the files of #3029 pass, and one source file among them fails", (t) => {
+  const f = fixture(t, { files: Object.fromEntries(LEDGERS.map((path) => [path, "{}\n"])) });
+  const files = Object.fromEntries(PR_3029.map((path) => [path, "[]\n"]));
+  for (const path of LEDGERS) files[path] = "{\"more\": 1}\n";
+  f.passes("#3029", files);
+  const source = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/Card.swift";
+  const log = f.fails("#3029 with a source file", { ...files, [source]: "code\n" });
+  assert.ok(log.includes(`together with product code (${JSON.stringify(source)}).`), `only the source file is product code: ${log}`);
 });
 
 test("#3052: product code alone passes", (t) => {
@@ -219,11 +250,23 @@ test("#3052: what counts as target and as product code", () => {
   for (const path of ["desktop/tests/shared/states/quota.zh.md", "desktop/tests/shared/provider-surfaces.json", "docs/adr.md",
     "docs/design-reference.md.bak", "desktop/official-visuals/cockpit-baselines/README.md", "desktop/official-visuals/theme.css"])
     assert.equal(isTarget(path), false, path);
-  for (const path of ["cli/internal/a_test.go", "clients/swift/W/Tests/A.swift", "desktop/cockpit/web/cockpit.css",
-    "desktop/shared/te/params/params.json", "desktop/official-visuals/theme.css", "desktop/native/tools/ci/gui-test-map.json"])
+  // What ships or drives the build of the app.
+  for (const path of ["cli/internal/quota/routes.registry.json", "clients/swift/W/Sources/A.swift", "desktop/cockpit/web/cockpit.css",
+    "desktop/shared/te/params/params.json", "desktop/official-visuals/theme.css", "desktop/native/tools/package-neutral.sh",
+    "desktop/native/update/notes/1.0.0.en.md", "desktop/official-visuals/LICENSE.md", "desktop/official-visuals/cockpit/hull/SOURCES.md",
+    "desktop/third-party/fonts/README.md", "desktop/official-visuals/runtime/README.md", "desktop/native/A/Sources/A/Resources/README.md",
+    "desktop/native/A/Sources/A/Resources/NOTICE.md", "cli/THIRD-PARTY-NOTICES.md", "desktop/native/ModelPlanAppIntegration/MENU_BAR.md",
+    "cli/internal/a_testing.go", "cli/internal/testdata.go"])
     assert.equal(isProduct(path), true, path);
+  // What only tests, lists or describes.
   for (const path of ["desktop/tests/cockpit/fixture.mjs", "desktop/native/ModelPlanSettings/Tests/A.swift", "desktop/native/ShellTests/A.swift",
-    "desktop/native/ModelPlanCredentialAgent/tools/tests/a.py", "scripts/a.mjs", "docs/design-captures.md", ".github/workflows/desktop.yml"])
+    "desktop/native/ModelPlanCredentialAgent/tools/tests/a.py", "clients/swift/W/Tests/A.swift", "cli/internal/a_test.go",
+    "cli/internal/quota/testdata/a.json", ...LEDGERS, "desktop/native/tools/ci/design-capture-registry.json",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift", "desktop/native/tools/ci/gui_test_selection.py",
+    "desktop/native/tools/ci/native_test_partition.py", "desktop/native/tools/ci/test_native_test_partition.py",
+    "desktop/official-visuals/cockpit-baselines/README.md", "desktop/cockpit/README.md", "desktop/README.md", "cli/README.md",
+    "clients/swift/ModelPlanWire/README.md", "cli/internal/quota/AGENTS.md", "desktop/native/ModelPlanDock/CLAUDE.md",
+    "scripts/a.mjs", "docs/design-captures.md", ".github/workflows/desktop.yml"])
     assert.equal(isProduct(path), false, path);
 });
 
