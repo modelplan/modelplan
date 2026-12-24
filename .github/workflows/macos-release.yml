@@ -130,9 +130,9 @@ jobs:
         # A public release needs the owner hardware evidence too. The private owner test build does not; the step names what was not run (#3053).
         run: |
           set -euo pipefail
-          owed=()
-          [ "$OWNER_TEST" != true ] || owed=(--allow-owed)
-          node scripts/train/train.mjs verify --sha "$EXPECTED_SHA" "${owed[@]}" || { echo "::error::$EXPECTED_SHA has no full train proof"; exit 1; }
+          owed=
+          [ "$OWNER_TEST" != true ] || owed=--allow-owed
+          node scripts/train/train.mjs verify --sha "$EXPECTED_SHA" ${owed:+"$owed"} || { echo "::error::$EXPECTED_SHA has no full train proof"; exit 1; }
       - name: Require a higher build number than the published one, then accept the commit
         id: accept
         env:
