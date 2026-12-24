@@ -382,8 +382,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-top,.te-snapshot-top)[data-usage=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); font:700 11px/1.2 var(--te-font) }
 /* The absolutely positioned labels start after the first row column. Leave a gap before the daily label. */
 .te-deck :is(.te-top,.te-snapshot-top)[data-usage=true] :is(.te-screen-title,.te-snapshot-screen-title) > b { max-width:92px }
-.te-deck :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { display:grid; grid-template-columns:88px minmax(0,1fr) 84px 80px; gap:8px }
-.te-deck:lang(en) :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { grid-template-columns:88px minmax(0,1fr) 108px 80px }
+.te-deck :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { display:grid; grid-template-columns:100px minmax(0,1fr) 84px 80px; gap:8px }
+.te-deck:lang(en) :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { grid-template-columns:100px minmax(0,1fr) 108px 80px }
 .te-deck :is(.te-usage-labels,.te-snapshot-usage-labels) { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
 .te-deck :is(.te-usage-labels,.te-snapshot-usage-labels) small { color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
 .te-deck .te-usage-header-meta { display:flex; gap:8px; align-items:baseline; white-space:nowrap }
@@ -426,8 +426,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-lower,.te-snapshot-lower) button.te-outline { color:var(--te-ink); background:transparent }
 .te-deck .te-tape-note { height:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-run-out-conclusion { display:flex; gap:0; white-space:nowrap; overflow:hidden }
-.te-deck .te-run-out-conclusion i { flex:none; width:12px; height:8px; margin-right:4px; color:var(--te-muted);
-  background:radial-gradient(circle, currentColor .6px, transparent .9px) 0 center/3px 3px repeat-x }
+.te-deck .te-run-out-conclusion i { flex:none; width:12px; height:8px; margin-right:4px; color:var(--te-muted) }
 .te-deck .te-run-out-conclusion b { min-width:0; margin-right:4px; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-run-out-conclusion :is([data-role=deck-run-out],[data-snapshot-role=deck-run-out]) { flex:none; color:var(--te-muted) }
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-run-out-conclusion small { flex:none; margin-left:0; white-space:pre }
@@ -1052,6 +1051,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-glance-row.stale strong small { color:var(--te-muted) }
 .te-deck[data-form=glance] .te-glance-row strong small.te-glance-read { flex:none; color:var(--te-muted) }
 .te-deck[data-form=glance] .te-glance-row strong small + small.te-glance-read { margin-left:3px }
+/* #2708: an expired row's words take the room its missing numbers leave: to the edge, or up to the week column. */
+.te-deck[data-form=glance] .te-glance-row strong:has(> .te-glance-expired):last-child { max-width:calc(100% - 36px) }
+.te-deck[data-form=glance] .te-glance-row strong:has(> .te-glance-expired):has(+ [data-column=long]) { max-width:212px }
 .te-deck[data-form=glance] .te-glance-spoken { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
 .te-deck .te-glance-chevron { flex:none; align-self:center; width:5px; height:5px; box-sizing:border-box; margin:0 2px 0 3px; border:solid var(--te-muted); border-width:1.4px 1.4px 0 0; transform:rotate(45deg) }
 .te-deck :is(.te-glance-row-target,.te-glance-event-name):is(:hover,:focus-visible) .te-glance-chevron { border-color:var(--te-ink) }
@@ -1098,10 +1100,15 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-lower .te-glance-event-name { flex:0 1 auto; display:inline-flex; align-items:baseline; min-width:0; margin:0; padding:0 5px 0 0; border:0; background:none; color:var(--te-ink); font:inherit; letter-spacing:inherit; cursor:pointer }
 .te-deck[data-form=glance] .te-glance-event-name b { min-width:0; overflow:hidden; text-overflow:ellipsis; line-height:1.3 }
 .te-deck[data-form=glance] .te-glance-conclusion > :is(span,small) { flex:none }
+/* With everything used up only the name gives way: the words around it, and so the time, stay whole. */
+.te-deck[data-form=glance] .te-glance-conclusion > .te-glance-earliest { flex:0 1 auto; display:flex; align-items:baseline; min-width:0; white-space:pre }
+.te-deck[data-form=glance] .te-glance-earliest > span { flex:none }
+.te-deck[data-form=glance] .te-glance-earliest > .te-glance-earliest-name { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; line-height:1.3 }
 /* #2919: an announced reset beside a long name, one size down so both stay whole on one baseline. */
 .te-deck[data-form=glance] .te-glance-conclusion > span[data-tight] { font-size:13px }
 .te-deck[data-form=glance] .te-lower .te-glance-conclusion > small { margin-left:4px; font:500 11px/1 var(--te-font); letter-spacing:0; color:var(--te-muted) }
 .te-deck[data-form=glance] .te-glance-conclusion > small[hidden] { display:none }
+.te-deck[data-form=glance] .te-glance-conclusion > span > small { font-size:10px; font-weight:500; letter-spacing:0 }
 
 .te-deck[data-form=glance] .te-time[data-read-only] { position:absolute; left:30px; right:6px; top:37px; min-height:0; margin:0; padding:0; border:0; touch-action:auto; cursor:default }
 .te-deck[data-form=glance] .te-tape-days { top:0; height:15.5px; margin:0 0 0 74px; line-height:11px }

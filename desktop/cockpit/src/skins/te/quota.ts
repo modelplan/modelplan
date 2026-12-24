@@ -78,7 +78,7 @@ export function quotaDisplay(row: WireRow, account: WireAccount | undefined, now
   };
 }
 
-const isShort = ({ role, durationSeconds }: WireWindow) => role === 'session' || role === 'daily' ||
+export const isShort = ({ role, durationSeconds }: WireWindow) => role === 'session' || role === 'daily' ||
   (role === 'other' && typeof durationSeconds === 'number' && durationSeconds <= 86_400);
 
 /** Go's order of windows (quota_display.go): a limit before an overage, then the one that stops the user first, then the

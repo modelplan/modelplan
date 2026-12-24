@@ -1,5 +1,5 @@
 {
-  "_doc": "D587 WP2 (merge-pipeline-v3.md): what a main train must prove before train-ok and the green ref move to its commit. Read from main by scripts/train/train.mjs (train-ok.yml runs main's copy). Every leg is matched by its exact jobs-API job name or exact step name on a shared hosted Mac in the train run's current attempt, at the train commit, with a success conclusion; runner owner-gui / owner-nongui must be an owner Mac (self-hosted label, a non-hosted runner group, that label set); pooled-headless = owner-nongui or GitHub-hosted macos-latest; hostedFallback (#2507) = the job that replaces an owner-gui leg while the GUI pool is unavailable: it runs on GitHub-hosted macos-15, never earns train-ok success or green, and leaves the listed owner evidence outstanding; any = wherever trusted-mac.yml routes it. hostedMain: the GitHub-hosted macOS legs of scripts/merge-gates/hosted.mjs, required in the train at its commit. D857 permits an allowlisted owner-nongui result in the same attempt after a verified hosted acquisition miss. Adding a leg here makes every train without it fail closed.",
+  "_doc": "D587 WP2 (merge-pipeline-v3.md): what a main train must prove before train-ok and the green ref move to its commit. Read from main by scripts/train/train.mjs (train-ok.yml runs main's copy). Every leg is matched by its exact jobs-API job name or exact step name on a shared hosted Mac in the train run's current attempt, at the train commit, with a success conclusion; runner owner-gui / owner-nongui must be an owner Mac (self-hosted label, a non-hosted runner group, that label set); pooled-headless = owner-nongui or GitHub-hosted macos-latest; hostedFallback (#2507) = the job that replaces an owner-gui leg while the GUI pool is unavailable: it runs on GitHub-hosted macos-15. The leg counts as passed only when its proof step succeeded in that job (#3053); without it the train is deferred and earns neither train-ok success nor green, and unproven says what else was not run. The deferred items are never run there: each carries a reason of the closed list (#3024) and is owed before a public release of the commit, not per train. report = a measurement that neither passes nor fails the train; any = wherever trusted-mac.yml routes it. hostedMain: the GitHub-hosted macOS legs of scripts/merge-gates/hosted.mjs, required in the train at its commit. D857 permits an allowlisted owner-nongui result in the same attempt after a verified hosted acquisition miss. Adding a leg here makes every train without it fail closed.",
   "version": 1,
   "workflow": ".github/workflows/train.yml",
   "context": "train-ok",
@@ -13,11 +13,12 @@
       "covers": "native lane XCTests, Settings, the full app-integration GUI share (ownerGui classes included), Dock visual probes, window/input, AppKit and primitive checks",
       "hostedFallback": {
         "job": "train-native / native-hosted-gui (macos-15)",
+        "proof": "Hosted GUI leg: every mapped class ran and passed",
         "deferred": [
-          "D41KeychainJourneyTests",
-          "DockAccessibilityFrameTests",
-          "every other app-integration GUI class: the hosted GUI integration step is disabled (0 of 386 runs passed) and exits successfully without running a test, so its green step is not coverage"
-        ]
+          "D41KeychainJourneyTests (signature, Keychain or a system permission of the signed app)",
+          "DockAccessibilityFrameTests (signature, Keychain or a system permission of the signed app)"
+        ],
+        "unproven": "every other app-integration GUI class: the hosted job holds no record that they ran, so its green result is not coverage"
       }
     },
     {
@@ -33,8 +34,9 @@
       "covers": "WP-17 cockpit measurement (cold start, open/close, idle CPU)",
       "hostedFallback": {
         "job": "train-perf-hosted",
+        "report": true,
         "deferred": [
-          "the authoritative WP-17 performance budgets: not measured on owner hardware (the hosted run is report-only)"
+          "the authoritative WP-17 performance budgets (frame cost on a known GPU): not measured on owner hardware, the hosted run is a report"
         ]
       }
     },

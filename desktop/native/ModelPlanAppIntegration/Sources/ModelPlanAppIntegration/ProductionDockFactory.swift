@@ -30,7 +30,7 @@ public enum ProductionEdition: String, Sendable {
                                  currentDate: @escaping @MainActor () -> Date = { Date() },
                                  edition: ProductionEdition = .current) -> StaticDockPreviewHost {
         StaticDockPreviewHost(currentDate: currentDate, createsNativePanels: createsNativePanels,
-            prepareDetachedAlternateAppearances: true, nativeEnvironment: nativeEnvironment,
+            prepareDetachedAlternateAppearances: true, sliverParameters: .widgetStrip, nativeEnvironment: nativeEnvironment,
             elapsedClock: elapsedClock, edgeScheduling: edgeScheduling, purpose: .production, usesTEWidget: true)
     }
 

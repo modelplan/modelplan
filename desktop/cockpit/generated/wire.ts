@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 22715cd99f3ce8f0186f3453965d3b1d03e04ee7e5dd81f0ca54126730657b49
+// Schema SHA-256: cd490882d47cc270b0558e32be39ecf95b873beaeabf0b6d8a4f3eca2ca0739c
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -260,6 +260,20 @@ export type WireCockpitLadderBaseline = {
   readonly "effort": string;
 };
 
+export type WireCockpitMainModel = {
+  readonly "basis": string;
+  readonly "coverage": string;
+  readonly "effort": string | null;
+  readonly "model": string;
+  readonly "name": string;
+  readonly "recommended": boolean;
+  readonly "sessionCount": number;
+  readonly "tokenSessionCount": number;
+  readonly "totalTokens": number;
+  readonly "validUntil": string;
+  readonly "windowSessionCount": number;
+};
+
 export type WireCockpitModelCost = {
   readonly "approximate"?: boolean;
   readonly "estimatedUsd": number | null;
@@ -451,6 +465,7 @@ export type WireCockpitSubscription = {
 
 export type WireCockpitSubscriptionDetails = {
   readonly "credits": WireCockpitCredits | null;
+  readonly "mainModel"?: WireCockpitMainModel;
   readonly "reportedModels"?: ReadonlyArray<string>;
   readonly "resetCards"?: WireResetCards;
   readonly "resetCounts": ReadonlyArray<WireCockpitResetCount>;
@@ -757,6 +772,7 @@ export type WireRow = {
   readonly "expiresAt": string | null;
   readonly "id": string;
   readonly "kind": "tool" | "declared";
+  readonly "localUsage"?: string;
   readonly "name": WireName;
   readonly "nextStep": WireNextStep | null;
   readonly "order": number;
@@ -2236,6 +2252,70 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitMainModel": {
+    "additionalProperties": false,
+    "properties": {
+      "basis": {
+        "type": "string"
+      },
+      "coverage": {
+        "type": "string"
+      },
+      "effort": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "model": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "recommended": {
+        "type": "boolean"
+      },
+      "sessionCount": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "tokenSessionCount": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "totalTokens": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "validUntil": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "windowSessionCount": {
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "model",
+      "name",
+      "effort",
+      "recommended",
+      "sessionCount",
+      "totalTokens",
+      "windowSessionCount",
+      "tokenSessionCount",
+      "basis",
+      "coverage",
+      "validUntil"
+    ],
+    "type": "object"
+  },
   "CockpitModelCost": {
     "additionalProperties": false,
     "properties": {
@@ -3182,6 +3262,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "mainModel": {
+        "$ref": "#/$defs/CockpitMainModel"
       },
       "reportedModels": {
         "items": {
@@ -4878,6 +4961,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "tool",
           "declared"
         ],
+        "type": "string"
+      },
+      "localUsage": {
+        "maxLength": 32,
         "type": "string"
       },
       "name": {

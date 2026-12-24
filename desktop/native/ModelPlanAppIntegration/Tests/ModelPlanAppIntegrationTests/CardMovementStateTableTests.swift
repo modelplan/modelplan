@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: MIT
+// #3020: the movements of the widget's hover card, against desktop/tests/shared/states/movements.json, on the normal
+// entry with native panels. A movement main does not meet is an expected failure that names its repair.
+import AppKit
+import QuartzCore
+import XCTest
+@_spi(DockResourceChecks) import ModelPlanDock
+import ModelPlanSettings
+import ModelPlanEngineClient
+import ModelPlanEngineStore
+import ModelPlanWire
+import ModelPlanShell
+@testable import ModelPlanAppIntegration
+
+private actor CardMovementEngine: EngineClient {
+    nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
+    let store: EngineStore, rows: WireRowsSnapshot
+    let context = EngineDeliveryContext(sessionID: "movement", floor: .init(storeEpoch: "movement", generation: 1), revision: 1)
+    init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
+    private func publish() async throws {
+        await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: rows), delivery: context), invalidRowCount: 0))
+    }
+    func start() async throws -> EngineDeliveryContext {
+        await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+        try await publishLifecycleConsent(store, for: context)
+        try await publish()
+        return context
+    }
+    func retry() async throws -> EngineDeliveryContext { try await start() }
+    func stop() async {}
+    func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion {
+        try await publish()
+        return .init(requestID: .string("movement-rows"))
+    }
+    func consent(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func publication(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+}
+
+@MainActor private final class CardMovementNoWindowSurface: SettingsWindowSurface {
+    func prepare() async {}
+    func show(paneID: String?) {}
+    func hide() {}
+}
+
+@MainActor private final class CardMovementClock { var elapsed = 10.0, wall = Date() }
+@MainActor private final class CardMovementPointer { var at = CGPoint(x: 600, y: 450) }
+
+@MainActor final class CardMovementStateTableTests: XCTestCase {
+    private struct Shown {
+        let dock: StaticDockPreviewHost, view: DockInstrumentView
+        let pointer: CardMovementPointer, clock: CardMovementClock, ids: [String]
+    }
+
+    private func rows() throws -> WireRowsSnapshot {
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+        var projection = try XCTUnwrap(json["projection"] as? [String: Any])
+        let template = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        let account = try XCTUnwrap((template["accounts"] as? [[String: Any]])?.first)
+        let observed = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-60))
+        let reset = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3 * 86_400 + 5 * 3600 + 600))
+        let members = [("codex", "openai"), ("claude-code", "claude"), ("zcode", "zhipu")]
+        projection["rows"] = members.enumerated().map { order, item -> [String: Any] in
+            var row = template
+            row["id"] = item.0; row["order"] = order + 1; row["vendorKey"] = item.1
+            row["name"] = ["en": item.0, "zh": item.0]
+            row["state"] = "fresh"; row["consent"] = "allowed"; row["surfaces"] = ["dock", "menu", "settings"]
+            row["expiresAt"] = "2099-01-01T00:00:00Z"
+            var copy = account
+            copy["subscriptionRef"] = String(format: "%016x", order + 1)
+            copy["valueState"] = "current"; copy["freshUntil"] = "2099-01-01T00:00:00Z"
+            if var windows = copy["windows"] as? [[String: Any]], !windows.isEmpty {
+                windows[0]["remainingPercent"] = [12, 62, 76][order]; windows[0]["role"] = "weekly"
+                windows[0]["durationSeconds"] = 604_800; windows[0]["limitKey"] = "weekly"; windows[0]["poolKey"] = "main"
+                windows[0]["current"] = true; windows[0]["observedAt"] = observed
+                windows[0]["resetsAt"] = reset; windows[0]["validUntil"] = reset
+                windows[0].removeValue(forKey: "modelScope")
+                copy["windows"] = [windows[0]]; copy["route"] = "runtime_rpc"; copy["observedAt"] = observed
+            }
+            row["accounts"] = [copy]
+            return row
+        }
+        json["projection"] = projection
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    /// Hosted Macs run with Reduce Motion on, so the test sets the system value it needs instead of reading the machine:
+    /// NSWorkspace answers `false` until the test ends, and the app's own setting alone decides the motion.
+    private func setSystemReduceMotionOff() throws {
+        let method = try XCTUnwrap(class_getInstanceMethod(type(of: NSWorkspace.shared),
+            #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion)))
+        let off: @convention(block) (AnyObject) -> Bool = { _ in false }
+        let original = method_setImplementation(method, imp_implementationWithBlock(off))
+        addTeardownBlock { @MainActor in _ = method_setImplementation(method, original) }
+    }
+
+    /// The TE widget on the right edge with three cells and no card.
+    private func widget(reduceMotion: Bool) async throws -> Shown {
+        try setSystemReduceMotionOff()
+        XCTAssertFalse(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                       "the test sets the system's Reduce Motion off to see the card move")
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("card-movement-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
+        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
+        _ = try await store.update { p in
+            p.showDock = true; p.autoHide = false; p.dockEdge = .right; p.size = .medium; p.magnification = .none
+            p.motion = reduceMotion ? .on : .off; for _ in 0..<16 { p.onboarding.next() }
+        }
+        let snapshot = try rows()
+        let clock = CardMovementClock(), pointer = CardMovementPointer()
+        let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                     visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: true, bundleURL: profile.appendingPathComponent("Synthetic.app"),
+            dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: pointer.at) },
+            deadlineNow: { [clock] in clock.wall }, deadlineElapsed: { [clock] in clock.elapsed },
+            makeClient: { _, target in CardMovementEngine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in CardMovementNoWindowSurface() },
+            isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
+        app.makeFirstRunSurface = { _ in CardMovementNoWindowSurface() }
+        app.makeFirstRunSurfaceWithConsent = { _, _ in CardMovementNoWindowSurface() }
+        await app.prepare()
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        app.allowDockPresentation()
+        let dock = app.composition.dock, view = dock.dockView
+        addTeardownBlock { @MainActor in await app.stopLifecycle(); dock.close() }
+        for _ in 0..<1000 {
+            if !app.lifecyclePaused, view.interactionTargets(edge: .right).count == 3, view.window != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let ids = view.interactionTargets(edge: .right).map(\.id)
+        XCTAssertEqual(ids.count, 3, "three cells")
+        return Shown(dock: dock, view: view, pointer: pointer, clock: clock, ids: ids)
+    }
+
+    /// Moves the pointer onto a cell and waits until that cell's card is shown. Returns at once when it is, so the
+    /// animations added for it are still on their layers.
+    private func point(at id: String, _ shown: Shown) async throws {
+        let window = try XCTUnwrap(shown.view.window)
+        let anchor = try XCTUnwrap(shown.view.interactionAnchor(id))
+        let hit = window.convertToScreen(shown.view.convert(anchor, to: nil))
+        shown.pointer.at = CGPoint(x: hit.midX, y: hit.midY)
+        let events = try XCTUnwrap(shown.view.nozzleEventDelegate)
+        if shown.dock.cardPlateForChecks == nil { events.hoverNozzle(nil) }
+        events.hoverNozzle(id)
+        for _ in 0..<200 {
+            if isOpen(id, shown) { return }
+            shown.clock.elapsed += 0.3; shown.clock.wall.addTimeInterval(0.3)
+            shown.dock.interactionControllerForChecks?.refresh()
+            if isOpen(id, shown) { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("the card of \(id) did not open")
+        throw CancellationError()
+    }
+
+    private func isOpen(_ id: String, _ shown: Shown) -> Bool {
+        shown.dock.cardPlateForChecks != nil
+            && shown.dock.interactionControllerForChecks?.presentation?.card.subscriptionID == id
+    }
+
+    private func animation(_ key: String, _ shown: Shown) -> CAAnimation? { shown.dock.card.layer?.animation(forKey: key) }
+
+    func testCardOpens() async throws {
+        let row = try MovementRow.named("card-open")
+        let still = try await widget(reduceMotion: true)
+        try await point(at: still.ids[0], still)
+        XCTAssertEqual(animation("te.drawer.opacity", still)?.duration ?? 0, row.reducedSeconds, accuracy: 1e-9)
+        XCTAssertNil(animation("te.drawer.shift", still), "Reduce Motion does not slide")
+        XCTAssertNil(still.dock.cardChromeForChecks?.layer?.mask, "Reduce Motion has no edge reveal")
+
+        let moving = try await widget(reduceMotion: false)
+        try await point(at: moving.ids[0], moving)
+        let fade = try XCTUnwrap(animation("te.drawer.opacity", moving), "the opening fades")
+        XCTAssertNotNil(animation("te.drawer.shift", moving), "and slides")
+        XCTExpectFailure("card-open: \(row.repair ?? "")") {
+            XCTAssertEqual(fade.duration, row.seconds, accuracy: 1e-9)
+        }
+    }
+
+    /// The card of the first cell is open and the pointer goes on to each of `next`; the card never goes away, and a
+    /// changed cell plays no opening again.
+    private func changes(_ id: String, through next: [Int]) async throws {
+        let row = try MovementRow.named(id)
+        for reduceMotion in [false, true] {
+            let shown = try await widget(reduceMotion: reduceMotion)
+            try await point(at: shown.ids[0], shown)
+            for index in next {
+                shown.dock.card.layer?.removeAllAnimations()
+                try await point(at: shown.ids[index], shown)
+                XCTAssertNotNil(shown.dock.cardPlateForChecks, "\(id): the card never disappears")
+                let replay = animation("te.drawer.opacity", shown)
+                XCTExpectFailure("\(id) [Reduce Motion \(reduceMotion)]: \(row.repair ?? "")") {
+                    XCTAssertNil(replay, "\(id): no opening animation on a changed cell")
+                }
+            }
+        }
+    }
+
+    func testCardChangesCell() async throws { try await changes("card-change-cell", through: [1]) }
+    func testCardChangesCellAgain() async throws { try await changes("card-change-again", through: [1, 2]) }
+
+    /// The pointer leaves widget and card; returns the closing animation, or nil when the card went at once.
+    private func leave(_ shown: Shown) async throws -> CAAnimation? {
+        shown.pointer.at = CGPoint(x: 200, y: 200)
+        let events = try XCTUnwrap(shown.view.nozzleEventDelegate)
+        events.hoverNozzle(nil)
+        for _ in 0..<200 {
+            if let closing = animation("te.drawer.close", shown) { return closing }
+            if shown.dock.cardPlateForChecks == nil { return nil }
+            shown.clock.elapsed += 0.1; shown.clock.wall.addTimeInterval(0.1)
+            shown.dock.interactionControllerForChecks?.refresh()
+            if let closing = animation("te.drawer.close", shown) { return closing }
+            if shown.dock.cardPlateForChecks == nil { return nil }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("the card did not close")
+        return nil
+    }
+
+    func testCardCloses() async throws {
+        let row = try MovementRow.named("card-close")
+        let moving = try await widget(reduceMotion: false)
+        try await point(at: moving.ids[0], moving)
+        let found = try await leave(moving)
+        let closing = try XCTUnwrap(found, "the closing moves")
+        XCTExpectFailure("card-close: \(row.repair ?? "")") {
+            XCTAssertEqual(closing.duration, row.seconds, accuracy: 1e-9)
+        }
+
+        let still = try await widget(reduceMotion: true)
+        try await point(at: still.ids[0], still)
+        let faded = try await leave(still)
+        XCTExpectFailure("card-close [Reduce Motion]: \(row.repair ?? "")") {
+            XCTAssertEqual(faded?.duration ?? 0, row.reducedSeconds, accuracy: 1e-9)
+        }
+    }
+}
