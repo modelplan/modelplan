@@ -388,6 +388,9 @@ test("TRAIN_REQUIRED covers every required merge-group job with its scope gate",
           "    if: ${{ github.event_name == 'merge_group' && !inputs.queue_run }}",
           "    if: ${{ ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') && !inputs.queue_run }}",
           "    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.queue_run }}",
+          // #3080 (U10, U11): the same two, which also admit a draft of this repository; merge groups are unchanged.
+          "    if: ${{ ((github.event_name == 'pull_request' && (!github.event.pull_request.draft || github.event.pull_request.head.repo.full_name == github.repository)) || github.event_name == 'merge_group') && !inputs.queue_run }}",
+          "    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.head.repo.full_name == github.repository) && !inputs.queue_run }}",
         ];
         assert.ok(groupScopeConditions.includes(cond), `${wf} ${key}: always-run scope job on merge groups`);
       } else assert.ok(cond.includes(`needs.${e.gate.scope}.outputs.${e.gate.out} == 'true' || inputs.queue_${e.gate.out} == 'true'`), `${wf} ${key}: gated by ${e.gate.scope}.${e.gate.out}`);
