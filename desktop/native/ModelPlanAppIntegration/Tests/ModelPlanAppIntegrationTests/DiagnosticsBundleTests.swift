@@ -147,6 +147,15 @@ final class DiagnosticsBundleTests: XCTestCase {
         XCTAssertFalse(output.contains("synthetic-person"), output)
     }
 
+    /// Issue #2984: the code of a refused consent save is readable in the exported ModelPlan.log.
+    func testARefusedConsentSaveKeepsItsCodeInTheExport() {
+        let stamp = "2026-12-24T09:00:00.000-08:00 notice [consent] "
+        for line in ["save failed error=invalidConfiguration", "save failed error=rpc.-32021",
+                     "grant failed error=invalidConfiguration allow=[zai.account_usage.saved_login] deny=[] forget=[] client=1a2b3c4d"] {
+            XCTAssertEqual(DiagnosticsBundleFilter.appLog(DiagnosticsRedactor.redact(stamp + line)), stamp + line)
+        }
+    }
+
     func testStagedBundleHoldsTheExpectedFilesAndNoSecrets() throws {
         let staged = try folder("diagnostics-staged").appendingPathComponent("ModelPlan-diagnostics-test")
         let files = try DiagnosticsBundle.stage(try inputs(helper: try doctorHelper(),

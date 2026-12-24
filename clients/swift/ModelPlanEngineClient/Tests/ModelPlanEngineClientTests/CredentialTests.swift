@@ -512,3 +512,117 @@ extension RealBinaryTests {
         }
     }
 }
+
+/// Issue #2984: Settings and first run send ZCode's saved login with its Keychain choice, alone, with Claude Code's or among other scopes.
+extension RealBinaryTests {
+    private static let zcodeScope = "zai.account_usage.saved_login"
+    /// A home where Claude Code and ZCode's own sign-in are found. The files are empty objects: nothing in them is a login.
+    private func zcodeHome() throws -> URL {
+        let home = try credentialHome(), store = home.appendingPathComponent(".zcode/v2")
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        for name in ["setting.json", "config.json", "credentials.json"] { try Data("{}".utf8).write(to: store.appendingPathComponent(name)) }
+        return home
+    }
+    private func savedLoginClient(_ home: URL, agent: SyntheticAgent, probe: EventProbe) throws -> ProcessEngineClient {
+        let binary = try binary()
+        try cli(binary, home: home, arguments: ["consent", "init", "--json"])
+        // No request may leave this Mac.
+        var environment = environment(home); environment["HTTPS_PROXY"] = "http://127.0.0.1:1"
+        let client = ProcessEngineClient(configuration: .init(executableURL: try proxy(home, binary: binary, mode: "observe"),
+            applicationVersion: "synthetic-u4b", allowedEnvironment: environment), credentialAgent: agent, consumer: probe)
+        addTeardownBlock { await client.stop() }
+        return client
+    }
+    /// The decisions of the engine's own record: scope to "state keychain".
+    private func recorded(_ probe: EventProbe) async -> [String: String] {
+        guard let facts = await probe.consentReplies().last?.data else { return [:] }
+        return Dictionary(facts.scopes.map { ($0.scope, $0.state.rawValue + " " + ($0.keychain?.rawValue ?? "none")) }, uniquingKeysWith: { first, _ in first })
+    }
+    private func explicitReads(_ agent: SyntheticAgent) async -> [EngineCredentialOperation] {
+        await agent.calls.filter { $0.request.interactive }
+    }
+
+    func testRealSeveralAllowsWithTheZCodeKeychainAllowAreWritten() async throws {
+        let home = try zcodeHome(), probe = EventProbe(), agent = SyntheticAgent(.success)
+        let client = try savedLoginClient(home, agent: agent, probe: probe)
+        let initial = try await client.start()
+        let others = ["claude.local_history", "zai.local_history"]
+        let params = try grantParams(initial.floor, allow: others + [Self.zcodeScope], keychain: [Self.zcodeScope: .allow])
+        _ = try await client.grant(params, userAction: EngineUserAction(id: UUID()))
+        let receipt = await probe.grants().last
+        XCTAssertEqual(receipt?.receipt.requestId, params.requestId)
+        XCTAssertEqual(receipt?.receipt.committed, true)
+        XCTAssertGreaterThan(try state(home).generation, initial.floor.generation)
+        _ = try await client.consent()
+        let decisions = await recorded(probe)
+        for scope in others { XCTAssertEqual(decisions[scope], "allowed none", scope) }
+        XCTAssertEqual(decisions[Self.zcodeScope], "allowed allow")
+        XCTAssertEqual(decisions[credentialScope], "unset unset", "ZCode's choice is not Claude Code's")
+        try await assertNoCanary(home, probe: probe)
+    }
+
+    func testRealClaudeAndZCodeKeychainAllowsTogetherAskOnceEach() async throws {
+        let home = try zcodeHome(), probe = EventProbe(), agent = SyntheticAgent(.success), action = EngineUserAction(id: UUID())
+        let client = try savedLoginClient(home, agent: agent, probe: probe)
+        let initial = try await client.start()
+        let scopes = [credentialScope, Self.zcodeScope]
+        _ = try await client.grant(grantParams(initial.floor, allow: scopes, keychain: [credentialScope: .allow, Self.zcodeScope: .allow]), userAction: action)
+        try await eventually { await self.explicitReads(agent).count == 2 }
+        let reads = await explicitReads(agent)
+        XCTAssertEqual(Set(reads.map { $0.request.provider + " " + $0.request.scope }), ["claude " + credentialScope, "zai " + Self.zcodeScope])
+        XCTAssertTrue(reads.allSatisfy { $0.userAction?.id == action.id })
+        _ = try await client.consent()
+        let decisions = await recorded(probe)
+        for scope in scopes { XCTAssertEqual(decisions[scope], "allowed allow", scope) }
+        try await assertNoCanary(home, probe: probe)
+    }
+
+    func testRealInteractiveZCodeRequestReachesTheAgent() async throws {
+        let home = try zcodeHome(), probe = EventProbe(), agent = SyntheticAgent(.success), action = EngineUserAction(id: UUID())
+        let client = try savedLoginClient(home, agent: agent, probe: probe)
+        let initial = try await client.start()
+        _ = try await client.grant(grantParams(initial.floor, allow: [Self.zcodeScope], keychain: [Self.zcodeScope: .allow]), userAction: action)
+        try await eventually { await self.explicitReads(agent).count == 1 }
+        let reads = await explicitReads(agent)
+        let read = try XCTUnwrap(reads.first)
+        XCTAssertEqual(read.request.provider, "zai"); XCTAssertEqual(read.request.scope, Self.zcodeScope)
+        XCTAssertEqual(read.userAction?.id, action.id)
+        try await eventually {
+            let trace = (try? String(contentsOf: home.appendingPathComponent("proxy.trace"), encoding: .utf8)) ?? ""
+            return trace.contains("\"tokenInCredentialResult\":true")
+        }
+        try await assertNoCanary(home, probe: probe)
+    }
+
+    /// Nothing is sent or remembered for a Keychain allow outside the list, or for a listed one without its own allow.
+    /// The refusal's code is in the log that the diagnostics export takes.
+    func testRealUnknownOrUnallowedKeychainScopeIsStillRefused() async throws {
+        let home = try zcodeHome(), probe = EventProbe(), agent = SyntheticAgent(.success)
+        let client = try savedLoginClient(home, agent: agent, probe: probe)
+        let initial = try await client.start()
+        let log = RotatingLogFile(url: home.appendingPathComponent("ModelPlan.log"))
+        DiagnosticsLog.shared.configure(app: log, engine: nil)
+        addTeardownBlock { DiagnosticsLog.shared.configure(app: nil, engine: nil) }
+        let unknown = "codex.account_usage.saved_login"
+        let refused: [(allow: [String], keychain: [String])] = [
+            ([unknown], [unknown]), ([Self.zcodeScope, unknown], [Self.zcodeScope, unknown]),
+            (["zai.account_usage.api_key"], ["zai.account_usage.api_key"]),
+            ([credentialScope], [Self.zcodeScope]), ([credentialScope], [credentialScope, Self.zcodeScope]),
+        ]
+        for (allow, keychain) in refused {
+            let choices = Dictionary(uniqueKeysWithValues: keychain.map { ($0, WireKeychainChoice.allow) })
+            do {
+                _ = try await client.grant(grantParams(initial.floor, allow: allow, keychain: choices), userAction: EngineUserAction(id: UUID()))
+                XCTFail("accepted \(keychain) with allow \(allow)")
+            } catch EngineClientError.invalidConfiguration {}
+            let intents = await client.intents
+            XCTAssertTrue(intents.isEmpty, "a refused grant leaves no admission behind")
+        }
+        XCTAssertFalse(traceContains(home, method: "consent/grant"))
+        XCTAssertEqual(try state(home).generation, initial.floor.generation)
+        let calls = await agent.count(); XCTAssertEqual(calls, 0)
+        log.flush()
+        let written = try String(contentsOf: log.url, encoding: .utf8)
+        XCTAssertEqual(written.components(separatedBy: "notice [consent] grant failed error=invalidConfiguration ").count - 1, refused.count, written)
+    }
+}
