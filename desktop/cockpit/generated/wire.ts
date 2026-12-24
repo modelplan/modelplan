@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: a2c8114cf8a175bf18b5e3c6c0ddb9640fb9bac814ebe38ea405981134ba2159
+// Schema SHA-256: e8eed02f72f88a90f49456d28117adeaf22ef9a3d6a308bc8d43cde17d2b68e1
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -626,6 +626,20 @@ export type WireCredits = {
   readonly "unit": string;
 };
 
+export type WireDesktopNotice = {
+  readonly "daysBegun"?: number;
+  readonly "expiresAt"?: string;
+  readonly "form": "deck" | "glance" | "diagnostics";
+  readonly "id": string;
+  readonly "kind": "forecast" | "expiring" | "stale";
+  readonly "runsOutAt"?: string;
+  readonly "subscriptionRef": string;
+  readonly "text": WireText;
+  readonly "textKey": "quotaTooFast" | "quotaNearlyOut" | "quotaFiveHourRunOut" | "extraResetExpiring" | "dataStale";
+  readonly "usedPercent"?: number;
+  readonly "windowId"?: string;
+};
+
 export type WireExpiryState = {
   readonly "nextStep": WireNextStep | null;
   readonly "reason": WireReason;
@@ -777,6 +791,7 @@ export type WireRow = {
 };
 
 export type WireRowsProjection = {
+  readonly "desktopNotices"?: ReadonlyArray<WireDesktopNotice>;
   readonly "forecasts"?: ReadonlyArray<WireCockpitForecast>;
   readonly "publicationState"?: "absent" | "stale" | "rejected" | "current";
   readonly "resetEvents"?: ReadonlyArray<WireResetEvent>;
@@ -4126,6 +4141,80 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "DesktopNotice": {
+    "additionalProperties": false,
+    "properties": {
+      "daysBegun": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "expiresAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "form": {
+        "enum": [
+          "deck",
+          "glance",
+          "diagnostics"
+        ],
+        "type": "string"
+      },
+      "id": {
+        "maxLength": 32,
+        "pattern": "^[a-f0-9]{32}$",
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "forecast",
+          "expiring",
+          "stale"
+        ],
+        "type": "string"
+      },
+      "runsOutAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "subscriptionRef": {
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$",
+        "type": "string"
+      },
+      "text": {
+        "$ref": "#/$defs/Text"
+      },
+      "textKey": {
+        "enum": [
+          "quotaTooFast",
+          "quotaNearlyOut",
+          "quotaFiveHourRunOut",
+          "extraResetExpiring",
+          "dataStale"
+        ],
+        "type": "string"
+      },
+      "usedPercent": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "number"
+      },
+      "windowId": {
+        "maxLength": 128,
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "kind",
+      "subscriptionRef",
+      "textKey",
+      "text",
+      "form"
+    ],
+    "type": "object"
+  },
   "ExpiryState": {
     "additionalProperties": false,
     "properties": {
@@ -5022,6 +5111,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "RowsProjection": {
     "additionalProperties": false,
     "properties": {
+      "desktopNotices": {
+        "items": {
+          "$ref": "#/$defs/DesktopNotice"
+        },
+        "maxItems": 128,
+        "type": "array"
+      },
       "forecasts": {
         "items": {
           "$ref": "#/$defs/CockpitForecast"

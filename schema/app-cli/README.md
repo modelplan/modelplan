@@ -404,3 +404,28 @@ Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
 -update-surfaces`.
 
 Clients that also declare `cockpitLocalCountsV1` receive optional `history.localCounts` from existing admitted local count caches. Each entry has an exact source identity, reader availability and observed counts for today, seven and thirty local calendar days. Each range specifies its measure (`reader-total`, `input-output`, or `output`) and has nullable tokens. A range without usable observations is unknown. A current verified source-wide display binding may provide a subscription reference, but carries no historical session ownership. These observations do not establish complete range coverage, billed usage, cost, generation speed, or quota. Older clients continue to receive their existing history contract. Antigravity's UTC cache view remains available to existing readers; local-day rows are computed from the admitted deduplicated events during refresh.
+
+### Desktop notices (P2-41)
+
+Clients opt in with `desktopNoticesV1` and send the complete policy with
+`desktopNotices/configure`. Send the policy again after reconnecting and whenever
+notification preferences or hidden subscriptions change. Without a policy, the
+engine starts with all three delivery paths disabled. The app's defaults enable
+forecast and extra-reset expiry and leave stale-data delivery off.
+
+An extra-reset notice becomes eligible 24 hours before expiry and is sent once
+per extra reset (coordinator, CR-1886-lead).
+
+The consent-fenced `rows/changed` projection carries `desktopNotices` as the
+complete active set. Reconcile by ID, drop a notice at its `expiresAt`, and
+remove IDs absent from the set. Absent `desktopNotices` means the capability
+has no policy yet. Each notice has a subscription reference, a window or
+reset-card ID where relevant, a bilingual text template, and a target form.
+Format the accompanying numeric and timestamp values in the user's locale.
+
+The engine stores opaque episode marks before publishing notices. A new engine
+skips conditions already due at startup. Waking into a still-valid interval may
+deliver a notice once. Reaching the end of the interval cancels it. Forecast
+notices use the D889 quota rule on the admitted plan-wide window. The shared
+quota policy supplies the thresholds, and the rows display verdict supplies
+freshness. The five-hour case uses the reader's recent-rate deadline.

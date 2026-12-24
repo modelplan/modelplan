@@ -6138,6 +6138,210 @@ public struct WireCredentialResult: Codable, Sendable, CustomStringConvertible, 
     public var debugDescription: String { description }
 }
 
+public struct WireDesktopNotice: Codable, Sendable {
+    public let `id`: String
+    public let `kind`: WireDesktopNoticeKind
+    public let `subscriptionRef`: String
+    public let `windowId`: String?
+    public let `textKey`: WireDesktopNoticeKey
+    public let `text`: RowsText
+    public let `form`: WireDesktopNoticeForm
+    public let `expiresAt`: WireTimestamp?
+    public let `usedPercent`: Double?
+    public let `daysBegun`: Int?
+    public let `runsOutAt`: WireTimestamp?
+    private enum CodingKeys: String, CodingKey {
+        case `id`
+        case `kind`
+        case `subscriptionRef`
+        case `windowId`
+        case `textKey`
+        case `text`
+        case `form`
+        case `expiresAt`
+        case `usedPercent`
+        case `daysBegun`
+        case `runsOutAt`
+    }
+    public init(`id`: String, `kind`: WireDesktopNoticeKind, `subscriptionRef`: String, `windowId`: String? = nil, `textKey`: WireDesktopNoticeKey, `text`: RowsText, `form`: WireDesktopNoticeForm, `expiresAt`: WireTimestamp? = nil, `usedPercent`: Double? = nil, `daysBegun`: Int? = nil, `runsOutAt`: WireTimestamp? = nil) throws {
+        self.`id` = `id`
+        self.`kind` = `kind`
+        self.`subscriptionRef` = `subscriptionRef`
+        self.`windowId` = `windowId`
+        self.`textKey` = `textKey`
+        self.`text` = `text`
+        self.`form` = `form`
+        self.`expiresAt` = `expiresAt`
+        self.`usedPercent` = `usedPercent`
+        self.`daysBegun` = `daysBegun`
+        self.`runsOutAt` = `runsOutAt`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try c.decode(String.self, forKey: .`id`)
+        self.`kind` = try c.decode(WireDesktopNoticeKind.self, forKey: .`kind`)
+        self.`subscriptionRef` = try c.decode(String.self, forKey: .`subscriptionRef`)
+        if c.contains(.`windowId`), try c.decodeNil(forKey: .`windowId`) { throw WireDecodeError.invalidIdentity }
+        self.`windowId` = try? c.decodeIfPresent(String.self, forKey: .`windowId`)
+        self.`textKey` = try c.decode(WireDesktopNoticeKey.self, forKey: .`textKey`)
+        self.`text` = try c.decode(RowsText.self, forKey: .`text`)
+        self.`form` = try c.decode(WireDesktopNoticeForm.self, forKey: .`form`)
+        if c.contains(.`expiresAt`), try c.decodeNil(forKey: .`expiresAt`) { throw WireDecodeError.invalidIdentity }
+        self.`expiresAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`expiresAt`)
+        if c.contains(.`usedPercent`), try c.decodeNil(forKey: .`usedPercent`) { throw WireDecodeError.invalidIdentity }
+        self.`usedPercent` = try? c.decodeIfPresent(Double.self, forKey: .`usedPercent`)
+        if c.contains(.`daysBegun`), try c.decodeNil(forKey: .`daysBegun`) { throw WireDecodeError.invalidIdentity }
+        self.`daysBegun` = try? c.decodeIfPresent(Int.self, forKey: .`daysBegun`)
+        if c.contains(.`runsOutAt`), try c.decodeNil(forKey: .`runsOutAt`) { throw WireDecodeError.invalidIdentity }
+        self.`runsOutAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`runsOutAt`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`id`, forKey: .`id`)
+        try c.encode(`kind`, forKey: .`kind`)
+        try c.encode(`subscriptionRef`, forKey: .`subscriptionRef`)
+        try c.encodeIfPresent(`windowId`, forKey: .`windowId`)
+        try c.encode(`textKey`, forKey: .`textKey`)
+        try c.encode(`text`, forKey: .`text`)
+        try c.encode(`form`, forKey: .`form`)
+        try c.encodeIfPresent(`expiresAt`, forKey: .`expiresAt`)
+        try c.encodeIfPresent(`usedPercent`, forKey: .`usedPercent`)
+        try c.encodeIfPresent(`daysBegun`, forKey: .`daysBegun`)
+        try c.encodeIfPresent(`runsOutAt`, forKey: .`runsOutAt`)
+    }
+    private func validate() throws {
+        try WireValidation.identity(`id`)
+        try WireValidation.reference(`subscriptionRef`)
+    }
+}
+
+public enum WireDesktopNoticeForm: Codable, Sendable, Equatable {
+    case `deck`
+    case `glance`
+    case `diagnostics`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "deck": self = .`deck`
+        case "glance": self = .`glance`
+        case "diagnostics": self = .`diagnostics`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`deck`: return "deck"
+        case .`glance`: return "glance"
+        case .`diagnostics`: return "diagnostics"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
+public enum WireDesktopNoticeKey: Codable, Sendable, Equatable {
+    case `quotaTooFast`
+    case `quotaNearlyOut`
+    case `quotaFiveHourRunOut`
+    case `extraResetExpiring`
+    case `dataStale`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "quotaTooFast": self = .`quotaTooFast`
+        case "quotaNearlyOut": self = .`quotaNearlyOut`
+        case "quotaFiveHourRunOut": self = .`quotaFiveHourRunOut`
+        case "extraResetExpiring": self = .`extraResetExpiring`
+        case "dataStale": self = .`dataStale`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`quotaTooFast`: return "quotaTooFast"
+        case .`quotaNearlyOut`: return "quotaNearlyOut"
+        case .`quotaFiveHourRunOut`: return "quotaFiveHourRunOut"
+        case .`extraResetExpiring`: return "extraResetExpiring"
+        case .`dataStale`: return "dataStale"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
+public enum WireDesktopNoticeKind: Codable, Sendable, Equatable {
+    case `forecast`
+    case `expiring`
+    case `stale`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "forecast": self = .`forecast`
+        case "expiring": self = .`expiring`
+        case "stale": self = .`stale`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`forecast`: return "forecast"
+        case .`expiring`: return "expiring"
+        case .`stale`: return "stale"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
+public struct WireDesktopNoticeSettings: Codable, Sendable {
+    public let `enabled`: Bool
+    public let `forecast`: Bool
+    public let `expiring`: Bool
+    public let `stale`: Bool
+    public let `hiddenSubscriptions`: [String]
+    private enum CodingKeys: String, CodingKey {
+        case `enabled`
+        case `forecast`
+        case `expiring`
+        case `stale`
+        case `hiddenSubscriptions`
+    }
+    public init(`enabled`: Bool, `forecast`: Bool, `expiring`: Bool, `stale`: Bool, `hiddenSubscriptions`: [String]) throws {
+        self.`enabled` = `enabled`
+        self.`forecast` = `forecast`
+        self.`expiring` = `expiring`
+        self.`stale` = `stale`
+        self.`hiddenSubscriptions` = `hiddenSubscriptions`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`enabled` = try c.decode(Bool.self, forKey: .`enabled`)
+        self.`forecast` = try c.decode(Bool.self, forKey: .`forecast`)
+        self.`expiring` = try c.decode(Bool.self, forKey: .`expiring`)
+        self.`stale` = try c.decode(Bool.self, forKey: .`stale`)
+        self.`hiddenSubscriptions` = try c.decode([String].self, forKey: .`hiddenSubscriptions`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`enabled`, forKey: .`enabled`)
+        try c.encode(`forecast`, forKey: .`forecast`)
+        try c.encode(`expiring`, forKey: .`expiring`)
+        try c.encode(`stale`, forKey: .`stale`)
+        try c.encode(`hiddenSubscriptions`, forKey: .`hiddenSubscriptions`)
+    }
+    private func validate() throws {
+    }
+}
+
 public struct WireDiagnostics: Codable, Sendable {
     public let `refreshDecisions`: [WireRefreshDecision]?
     public let `protocolVersion`: String
@@ -8149,6 +8353,7 @@ public struct WireRequest: Codable, Sendable, CustomStringConvertible, CustomDeb
 }
 
 public struct WireRowsProjection: Codable, Sendable {
+    public let `desktopNotices`: [WireDesktopNotice]?
     public let `publicationState`: WirePublicationCacheState?
     public let `resetEvents`: [RowsResetEvent]?
     public let `unread`: WireUnreadState?
@@ -8158,6 +8363,7 @@ public struct WireRowsProjection: Codable, Sendable {
     public let `rowsSummary`: RowsRowsSummary
     public var invalidRowCount: Int { `rows`.filter { $0.invalid }.count }
     private enum CodingKeys: String, CodingKey {
+        case `desktopNotices`
         case `publicationState`
         case `resetEvents`
         case `unread`
@@ -8166,7 +8372,8 @@ public struct WireRowsProjection: Codable, Sendable {
         case `rows`
         case `rowsSummary`
     }
-    public init(`publicationState`: WirePublicationCacheState? = nil, `resetEvents`: [RowsResetEvent]? = nil, `unread`: WireUnreadState? = nil, `forecasts`: [WireCockpitForecast]? = nil, `rowsVersion`: Int, `rows`: [RowsRow], `rowsSummary`: RowsRowsSummary) throws {
+    public init(`desktopNotices`: [WireDesktopNotice]? = nil, `publicationState`: WirePublicationCacheState? = nil, `resetEvents`: [RowsResetEvent]? = nil, `unread`: WireUnreadState? = nil, `forecasts`: [WireCockpitForecast]? = nil, `rowsVersion`: Int, `rows`: [RowsRow], `rowsSummary`: RowsRowsSummary) throws {
+        self.`desktopNotices` = `desktopNotices`
         self.`publicationState` = `publicationState`
         self.`resetEvents` = `resetEvents`
         self.`unread` = `unread`
@@ -8178,6 +8385,8 @@ public struct WireRowsProjection: Codable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.`desktopNotices`), try c.decodeNil(forKey: .`desktopNotices`) { throw WireDecodeError.invalidIdentity }
+        self.`desktopNotices` = try? c.decodeIfPresent([WireDesktopNotice].self, forKey: .`desktopNotices`)
         if c.contains(.`publicationState`), try c.decodeNil(forKey: .`publicationState`) { throw WireDecodeError.invalidIdentity }
         self.`publicationState` = try? c.decodeIfPresent(WirePublicationCacheState.self, forKey: .`publicationState`)
         if c.contains(.`resetEvents`), try c.decodeNil(forKey: .`resetEvents`) { throw WireDecodeError.invalidIdentity }
@@ -8200,6 +8409,7 @@ public struct WireRowsProjection: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`desktopNotices`, forKey: .`desktopNotices`)
         try c.encodeIfPresent(`publicationState`, forKey: .`publicationState`)
         try c.encodeIfPresent(`resetEvents`, forKey: .`resetEvents`)
         try c.encodeIfPresent(`unread`, forKey: .`unread`)

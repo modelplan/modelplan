@@ -1,0 +1,80 @@
+{
+ "about": "Kiro is allowed and has never been read. The kiro-cli on the PATH is a launcher script into another app's bundle.",
+ "files": {
+  "config/consent.json": {
+   "schemaVersion": 2,
+   "storeEpoch": "5eed0000000000000000000000000001",
+   "generation": 1,
+   "privacy": "automatic",
+   "scopes": {
+    "kiro.runtime_usage": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:kiro",
+     "backend": "native"
+    }
+   },
+   "tools": {
+    "kiro": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:kiro",
+     "backend": "native"
+    }
+   }
+  },
+  "cache/observed/subscriptions.json": {
+   "schemaVersion": 1,
+   "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+   "refs": {}
+  },
+  "bin/kiro-cli": "#!/bin/sh\nexec \"{{home}}/Applications/Kiro.app/Contents/MacOS/kiro-cli\" \"$@\"\n",
+  "home/Applications/Kiro.app/Contents/MacOS/kiro-cli": "#!/bin/sh\necho started >> \"{{root}}/kiro-starts\"\nexit 1\n"
+ },
+ "expect": [
+  {
+   "surface": "settings",
+   "row": "kiro",
+   "table": "quota:never-read",
+   "want": {
+    "shown": "yes",
+    "consent": "allowed",
+    "valueState": "none"
+   }
+  },
+  {
+   "surface": "deck",
+   "row": "kiro",
+   "table": "quota:never-read",
+   "want": {
+    "shown": "no"
+   }
+  },
+  {
+   "surface": "glance",
+   "row": "kiro",
+   "table": "quota:never-read",
+   "want": {
+    "shown": "no"
+   }
+  },
+  {
+   "surface": "widget",
+   "row": "kiro",
+   "table": "widget:tile-failed-nothing-to-show",
+   "want": {
+    "shown": "no"
+   }
+  },
+  {
+   "surface": "engine",
+   "row": "kiro",
+   "table": "issue:#2985",
+   "want": {
+    "ranProgramInsideAnotherApp": "no"
+   }
+  }
+ ]
+}

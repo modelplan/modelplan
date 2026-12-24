@@ -1,17 +1,35 @@
 # Design captures
 
-The `design-captures` workflow renders the production windows of a ready native PR on hosted macOS and uploads the
+The `design-captures` workflow renders the production windows of a ready native PR, or of a
+[labelled draft](#pictures-of-a-draft), on hosted macOS and uploads the
 images as the artifact `design-captures-pr-<pr>-<full head sha>` (14 days). It is report-only: it is not a required
 check and stays in the merge gate's ignored-workflow list.
+
+## Pictures of a draft
+
+A draft starts no capture by itself. Set the label `pictures` on it, and `design-captures` runs on its own
+`pull_request` event: once when the label is set, and again for every later push while the label stays. A push cancels
+the capture of the older head. Other labels start and cancel nothing. No person has to start a run.
+
+- **Who sets it, and when.** The author of the change, in their last turn, when the change draws something native and no
+  conflict with `main` is left. A change that draws nothing native gets no label. The workflow's own path filter
+  (`desktop/native`, this workflow) still applies, so the label alone starts nothing elsewhere. Declare the scenarios as
+  usual ([Choosing scenarios](#choosing-scenarios)) before you set the label.
+- **Conflicts.** While the pull request conflicts with its base, GitHub starts no `pull_request` run: the head has no
+  `design-captures` run at all, so nothing waits for a Mac. The pull request page shows the conflict. The label stays,
+  and the push that resolves the conflict starts the run.
+- **Which drafts.** Only a head on a branch of this repository. A fork's draft starts nothing, with or without the label.
+- **No automatic retry.** `design-capture-readiness` below skips drafts. Re-run a run that failed outside the capture
+  step, or dispatch the workflow by hand.
 
 ## Automatic dispatch
 
 `design-capture-readiness` (hosted Linux, `scripts/design-capture-readiness.mjs`) dispatches this workflow for an open,
 non-draft, owner-authored, same-repository PR into `main` whose current head has no stored capture of its scenario set.
+Drafts are captured through the label above, not by this workflow.
 
 - **Which PRs.** A ready PR with a `Design-captures:` line, or one that changes `desktop/native` and has a
-  `Visual-change:` line other than `none` (default scenario; none when a declaration is [missing](#missing-declaration)). A draft is never captured automatically (dispatch it by
-  hand); the hold label does not stop a capture.
+  `Visual-change:` line other than `none` (default scenario; none when a declaration is [missing](#missing-declaration)). It never dispatches a draft; the hold label does not stop a capture.
 - **When.** The build proof at that head is `mac-compile` success for Swift or `desktop/native` changes. Other PRs get no
   `mac-compile`, so their `U11 cockpit web` success at the head stands in (`ci` for paths U11 does not watch). A ready
   native PR already starts its own capture through this workflow's `pull_request` trigger, so a finished `mac-compile`
@@ -40,6 +58,24 @@ non-draft, owner-authored, same-repository PR into `main` whose current head has
 
 Each dispatched run is a cold `swift test` build on `macos-15`; nothing from `mac-compile` is reused. Jobs measured on
 2026-12-21 ran 4.5 to 6.6 minutes.
+
+## Design review
+
+Nothing in Actions starts the design review (`Design-conformance review`, the comment `modelplan-gates` reads) after a
+capture. It is written outside Actions, so somebody still starts it for each head. To start it from the end of a
+successful capture, these are missing:
+
+- A review to run: a workflow and script on `main` with the reviewer's instructions. It would start on `workflow_run` of
+  `design-captures` (completed, successful), which runs `main`'s definition; a `needs:` job inside `design-captures`
+  would run the pull request's definition. It must check that the pictures artifact exists, because a successful run can
+  have skipped the capture.
+- A model credential for it in an environment that only `main` may use.
+- The approved reference it compares with: the file is not in this repository ([design-reference.md](design-reference.md)),
+  so a job has nothing to compare with.
+- Admission of the comment token for this use in `scripts/workflow-policy.mjs`: the gate counts only the trusted
+  account's comment.
+- For captures that `design-capture-readiness` dispatches with the job token: GitHub creates no `workflow_run` run for
+  them ([mac-ci.md](mac-ci.md#main-train-d587-wp2)), so that workflow would have to start their review.
 
 ## Choosing scenarios
 
@@ -103,6 +139,9 @@ it did, the app lost or did not present its last hull drawing: that is a fault t
 
 ## Trust boundary
 
+- A draft is admitted by the label (which needs write or triage access to set) and only from a branch of this
+  repository. The job holds a read-only token and no secret. `scripts/workflow-policy.mjs` (`DESIGN_CAPTURES_IF`) pins
+  the job's condition line for line.
 - The declaration is read from the pull request through the API when the job runs, not from the PR's checkout. A new
   body takes effect on the next run (use `workflow_dispatch` with `pr` and `sha` to re-run after editing it).
 - The registry, the parser (`scripts/design-captures-plan.mjs`), the extra harness `.swift` files and the verifier are

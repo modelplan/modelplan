@@ -41,7 +41,10 @@ trees and unreadable helpers fail closed; nothing is tagged or published.
 
 `.github/workflows/macos-release.yml` produces the signed, notarized official app. It
 starts only from a manual dispatch on the protected `main` branch; tags are refused,
-because a tag would select the very workflow code that is meant to check it. Its
+because a tag would select the very workflow code that is meant to check it. The commit it
+builds (`expected_sha`) may lie behind the head: the `candidate` job, without a secret,
+accepts only a proven commit of main's first-parent history, and `build`, `sign` and `feed`
+check out exactly that commit (#3059, `releaseCommitProblems`). Its
 `build` job has no secrets and builds the ad-hoc package (with `updater` on, the
 Sparkle edition, D531). Only its `sign` job is bound to the `macos-release` environment
 (and only the `feed` job to `macos-update`) (owner as required
