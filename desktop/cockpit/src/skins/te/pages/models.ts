@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { historyConsentOffer } from '../overlays/consent.js';
-import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
+import { unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
@@ -63,8 +63,9 @@ export function createModelsPage(): ModelsPage {
       // While a tool waits for history permission, All does not say that nothing was used (#2709).
       const note = !rings && !nothingUsed || nothingUsed && read && waiting.tools.size ? undefined : !read ? words.noHistory :
         nothingUsed ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.ringNote;
-      const lower = comparison ?? (!key ? '' : !unscored ? entry ?? compare(c, key, true, map.hint) :
-        `<h2>${marker ? unlistedNameHTML(key.model.name, marker) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2>${marker ? `<p>${unlistedHTML(marker)}</p>` : ''}<p>${html(words.noScores)}</p>`);
+      const lower = comparison ?? (!key ? '' : marker ?
+        `<h2>${unlistedNameHTML(key.model.name, marker)}</h2><p>${unlistedHTML(marker)}</p><p>${html(words.noScores)}</p>` :
+        entry ?? compare(c, key, true, unscored ? words.noScores : map.hint));
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
       // The number counts used models: with an unused one drawn as a ring it says so, as the points no longer add up to it.
       const ringed = map.wireframe ? !!key?.unused : rings;
