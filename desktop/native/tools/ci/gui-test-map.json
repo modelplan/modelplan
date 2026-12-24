@@ -14,6 +14,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CardMovementStateTableTests",
           "CardWindowOrderTests",
           "CommunityDockSnapshotTests",
           "D377StatusAutoDisplayTests",
@@ -104,6 +105,7 @@
       "classes": {
         "app-integration": [
           "CardLeaveLogicTests",
+          "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
           "CommunityPlacementSaveTests",
           "D65ZeroQuotaTests",
@@ -250,6 +252,7 @@
         "app-integration": [
           "ALR52DesktopNoticeTests",
           "AppUpdateEntryTests",
+          "CardMovementStateTableTests",
           "CockpitPlacementMenuTests",
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
@@ -345,6 +348,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
           "CommunityDockSnapshotTests",
           "D65ZeroQuotaTests",
@@ -417,6 +421,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
           "CommunityDockSnapshotTests",
           "D65ZeroQuotaTests",
@@ -469,6 +474,7 @@
       "classes": {
         "app-integration": [
           "AppUpdateEntryTests",
+          "CardMovementStateTableTests",
           "D238LaterInstalledToolTests",
           "D65ZeroQuotaTests",
           "DockCarryKeepsWidgetTests",
