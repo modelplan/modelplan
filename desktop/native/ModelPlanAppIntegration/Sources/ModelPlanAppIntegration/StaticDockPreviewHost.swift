@@ -143,6 +143,8 @@ public struct StaticDockGeometry {
     // G3-62: the key is its own view, so the widget's pointer tracking never sees the pointer leave it; without
     // this the key's tip stayed up after the pointer had gone.
     override func mouseEntered(with event: NSEvent) { hovered = true; updatePose(); onHelpFocusChanged?() }
+    /// The Space that woke the strip may still be held when focus arrives here: its repeats must not press this key.
+    override func keyDown(with event: NSEvent) { if !event.isARepeat { super.keyDown(with: event) } }
     override func mouseExited(with event: NSEvent) { hovered = false; updatePose(); onHelpFocusChanged?() }
     override func highlight(_ flag: Bool) { super.highlight(flag); pressed = flag; updatePose() }
 
@@ -262,6 +264,10 @@ struct DockHelpInteraction: Equatable {
     /// The menu-bar dot's unread answer; the widget's top lamp shows the same.
     var teUnread = false {
         didSet { if oldValue != teUnread { updateTEKeyLamp() } }
+    }
+    /// Unread alerts, not the update reminder: the collapsed strip marks and counts them.
+    var teUnreadCount = 0 {
+        didSet { if oldValue != teUnreadCount, sliverPrepared { _ = try? prepareSliver(size: sliver.frame.size) } }
     }
     private var teWindowOpen: Bool { ignitionCockpitState != .closed || teGlanceOpen }
     private func updateTEKeyLamp() {
@@ -471,6 +477,8 @@ struct DockHelpInteraction: Equatable {
     }
     private var workingSignals: [String: DockWorkingSignal] = [:]
     private var workingDriver: DockWorkingEffects?
+    /// The reading that the working effects were installed with, so the lamp and the effects follow one source (#3053).
+    private var systemReduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var workingFrameProvider: (any EffectFrameProvider)?
     private var workingInstallationError: Error?
     public private(set) var lastWorkingEffectError: Error?
@@ -1281,6 +1289,8 @@ struct DockHelpInteraction: Equatable {
     private let container = StaticDockContainer()
     /// R64 D-9: the surface state last put on screen, so a sliver <-> expanded change can animate.
     private var presentedSurfaceState: DockSurfaceState?
+    /// The approved strip motion: where the running reveal or collapse is, so a reversal continues from there.
+    private(set) var stripMotion = DockWidgetStripMotion(shown: false)
     private var presentedCarryLayout: DockEdgeLayout?
     private let collapseGhost = DockCollapseGhost()
     private(set) var detachedShadow: DockDetachedShadowPanel?
@@ -1367,6 +1377,11 @@ struct DockHelpInteraction: Equatable {
             }
         }
         sliver.onReveal = { [weak self] in self?.edge.reveal() }
+        if usesTEWidget {
+            sliver.isTabStop = { [weak self] in self?.stripIsTabStop ?? false }
+            sliver.onKey = { [weak self] in self?.activateStrip($0) ?? false }
+            sliver.onFocusRequest = { [weak self] in self?.focusStrip() }
+        }
         connectEdge()
         let refresh: () -> Void = { [weak self] in
             guard let self, self.permitted, !self.retired else { return }
@@ -1520,6 +1535,7 @@ struct DockHelpInteraction: Equatable {
                                        onBattery: @escaping () -> Bool = DockPowerSource.onBattery) {
         guard !retired else { return }
         workingInstallationError = nil
+        self.systemReduceMotion = systemReduceMotion
         workingDriver?.stop(); workingDriver = DockWorkingEffects(pool: pool, systemReduceMotion: systemReduceMotion, onBattery: onBattery)
         workingFrameProvider = provider; inputGeneration &+= 1; rebuild()
     }
@@ -1822,7 +1838,7 @@ struct DockHelpInteraction: Equatable {
                                    marks: marks, topMark: Self.teWidgetTopMark, peakIDs: peakIDs,
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
                                    deckOpen: teWindowOpen, unread: teUnread, showsPercentages: oriented.showPercentages,
-                                   reduceMotion: (application?.effective.reduceMotion ?? false) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                                   reduceMotion: (application?.effective.reduceMotion ?? false) || systemReduceMotion(),
                                    steadyLamp: oriented.te.runLamp == .steady,
                                    tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
                                    retainedFailureReadAt: retainedFailureReadAt)
@@ -2057,7 +2073,7 @@ struct DockHelpInteraction: Equatable {
         presence.lifecycleActive = permitted && !retired
         presence.allowedOverFullscreen = native.presence.allowedOverFullscreen || preferences.showOverFullscreen
         presence.menuActuallyOpen = menuOpen; presence.locating = locating || helpMapHold || spotlightHold
-        presence.cardFocused = cardHasKeyboardFocus || interactionView.keyboardTargetID != nil
+        presence.cardFocused = cardHasKeyboardFocus || interactionView.keyboardTargetID != nil || topKeyHasKeyboardFocus
         // Preview does not claim to detect another app's fullscreen state or activate another Space.
         var auxiliary = cardPanel?.isVisible == true ? cardPanel?.frame : (!createsNativePanels ? native.cardFrame : nil)
         if overflowPanel?.isVisible == true, let frame = overflowPanel?.frame { auxiliary = auxiliary.map { $0.union(frame) } ?? frame }
@@ -2070,7 +2086,7 @@ struct DockHelpInteraction: Equatable {
         // The gate samples current geometry and can synchronously switch the displayed edge.
         return !createsNativePanels || view.superview === container
     }
-    var tePrimaryModel: ((String, Date) -> String?)?
+    var tePrimaryModel: ((String, Date) -> (value: String, partial: Bool)?)?
     func activateTETile(_ id: String) -> Bool {
         let anchor = interactionView.interactionAnchor(id)
         guard usesTEWidget, cockpitEntryEnabled, permitted, !retired, !retiring,
@@ -2090,11 +2106,61 @@ struct DockHelpInteraction: Equatable {
     private func settingsEdge(_ value: DockEdge) -> SettingsDockEdge {
         switch value { case .left: return .left; case .right: return .right; case .bottom: return .bottom; case .top: return .top }
     }
-    private var visibilityPolicy: DockVisibilityPolicy {
-        var value = DockVisibilityPolicy()
+    var visibilityPolicy: DockVisibilityPolicy {
+        // The shipped widget runs the approved strip policy; archived appearances keep the one they were drawn for.
+        // The dwell stays the user's saved choice (150 ms unless changed).
+        var value = usesTEWidget ? DockVisibilityPolicy.widget : DockVisibilityPolicy()
         value.revealDwell = Double(preferences.revealMilliseconds) / 1000
         value.wakeDepth = sliverParameters.trackingDepth
         return value
+    }
+    private var motionClock: () -> TimeInterval {
+        #if DEBUG
+        if let timing = visibilityTimingForChecks { return timing.clock }
+        #endif
+        return elapsedClock ?? { CACurrentMediaTime() }
+    }
+    /// Turns the strip motion to `shown` and returns the progress the transition starts from. A change that is not
+    /// animated (first show, a carry, a return from suppression) settles at once.
+    private func retargetStripMotion(shown: Bool, animated: Bool) -> Double {
+        guard animated else { stripMotion = .init(shown: shown); return stripMotion.progress }
+        let now = motionClock()
+        do { try stripMotion.setShown(shown, at: now) }
+        catch {
+            // The clock was replaced or ran backwards: play the whole transition.
+            stripMotion = .init(shown: !shown)
+            try? stripMotion.setShown(shown, at: now)
+        }
+        return stripMotion.progress
+    }
+    /// The app's widget is always on an edge, never floating.
+    private var stripIsTabStop: Bool {
+        guard permitted, !retired, !retiring, let state = edge.presentation?.state else { return false }
+        return DockWidgetStripKeyboard.isTabStop(surface: state, floating: false)
+    }
+    private func focusStrip() {
+        guard stripIsTabStop, let dock = panel as? PulseDockPanel, sliver.window === dock, dock.takeKeyboard() else { return }
+        dock.makeFirstResponder(sliver)
+    }
+    private func activateStrip(_ key: DockWidgetStripKeyboard.Key) -> Bool {
+        guard permitted, !retired, !retiring, let state = edge.presentation?.state,
+              let activation = DockWidgetStripKeyboard.activate(key, surface: state, floating: false) else { return false }
+        guard activation.intent == .reveal else { return false }
+        edge.reveal()
+        if activation.focusTopKey, edge.presentation?.state == .expanded { focusTopKey() }
+        return true
+    }
+    /// Without a usable top key (the Deck entry is off) the first subscription takes the focus.
+    private func focusTopKey() {
+        guard let dock = panel as? PulseDockPanel, dock.takeKeyboard() else { return }
+        let usable = consoleButton.isEnabled && !consoleButton.isHiddenOrHasHiddenAncestor && consoleButton.window === dock
+        dock.makeFirstResponder(usable ? consoleButton : interactionView)
+        edge.refresh()
+    }
+    /// The focused top key keeps the widget expanded, as a focused ring or card does.
+    private var topKeyHasKeyboardFocus: Bool {
+        guard let dock = panel as? PulseDockPanel else { return false }
+        return dock.holdsKeyboard && dock.firstResponder === consoleButton
     }
     private var presentationGeometry: StaticDockGeometry {
         edge.presentation?.placement.flatMap { edgeGeometries[$0.edge] } ?? geometry
@@ -2106,6 +2172,10 @@ struct DockHelpInteraction: Equatable {
             dock.mouseHandler = self
             if let nativeEnvironment {
                 dock.pointerLocation = { nativeEnvironment().pointer }
+            }
+            dock.onKeyboardReleased = { [weak self] in
+                self?.sliver.needsDisplay = true
+                self?.refreshCardFocusSoon()
             }
             value = dock
         } else {
@@ -2251,8 +2321,14 @@ struct DockHelpInteraction: Equatable {
         let reduceMotion = application?.effective.reduceMotion ?? true
         // D-9 collapse: the last expanded image fades out sliding toward the edge, in its own
         // click-through panel, while this panel shows the sliver at once (no state is delayed).
-        if value.state == .sliver, previousState == .expanded, panel.contentView === container, !value.moving {
-            collapseGhost.play(snapshotOf: container, frame: panel.frame, level: panel.level, edge: motionEdge, reduceMotion: reduceMotion)
+        let collapses = value.state == .sliver && previousState == .expanded && panel.contentView === container && !value.moving
+        let reveals = value.state == .expanded && previousState == .sliver && !value.moving
+        // A reversal starts from where the running transition is now.
+        let motionStart = previousState == value.state ? stripMotion.progress
+            : retargetStripMotion(shown: value.state == .expanded, animated: collapses || reveals)
+        if collapses {
+            collapseGhost.play(snapshotOf: container, frame: panel.frame, level: panel.level, edge: motionEdge, reduceMotion: reduceMotion,
+                               from: motionStart)
         } else if value.state == .expanded { collapseGhost.stop() }
         panel.level = value.moving ? .statusBar : CockpitWindowController.widgetLevel
         panel.setFrame(frame, display: false)
@@ -2275,7 +2351,10 @@ struct DockHelpInteraction: Equatable {
             catch { pointerSurface.stop(); orderOutDockPanel(); publishPlacementObservation(nil); reportVisibility(false); return }
         case .suppressed: attentionWasExpanded = false; pointerSurface.stop(); presentedSurfaceState = nil; collapseGhost.stop(); orderOutDockPanel(); publishPlacementObservation(nil); reportVisibility(false); return
         }
-        if panel.contentView !== content { panel.contentView = content }
+        let swapsContent = panel.contentView !== content
+        if swapsContent { panel.contentView = content }
+        // The keyboard was on the strip when the pointer opened the widget: it is back on the strip once that is.
+        if swapsContent, value.state == .sliver, (panel as? PulseDockPanel)?.holdsKeyboard == true { panel.makeFirstResponder(sliver) }
         // G3-114: an open card is closed when a carry starts (Pulse FUC:204-206), through the interaction
         // environment's `carrying`; it is never re-placed under a moving widget.
         bindPointerInput(value, content: content)
@@ -2300,8 +2379,8 @@ struct DockHelpInteraction: Equatable {
             panel.orderFrontRegardless()
         }
         // D-9 reveal: the expanded content fades in from 14 pt toward the edge.
-        if panel.isVisible, value.state == .expanded, previousState == .sliver, !value.moving {
-            DockRevealMotion.reveal(container, edge: motionEdge, reduceMotion: reduceMotion); revealAnimationsForChecks += 1
+        if panel.isVisible, reveals {
+            DockRevealMotion.reveal(container, edge: motionEdge, reduceMotion: reduceMotion, from: motionStart); revealAnimationsForChecks += 1
         }
         syncDetachedShadow(value)
         presentedSurfaceState = panel.isVisible ? value.state : nil
@@ -2534,7 +2613,7 @@ struct DockHelpInteraction: Equatable {
             : CGSize(width: current.sliverThickness, height: current.sliverLength)
     }
     private func quotaReadingsForSliver() -> [DockSliverQuotaInput] {
-        guard preferences.sliverAlert, let model else { return [] }
+        guard !usesTEWidget, preferences.sliverAlert, let model else { return [] }
         let inputs = Dictionary(uniqueKeysWithValues:model.inputs.map { ($0.id,$0) })
         guard let order = try? memberSafePreferences.presentedSubscriptionIDs(model.inputs.map(\.id)) else { return [] }
         let view = interactionView
@@ -2543,14 +2622,7 @@ struct DockHelpInteraction: Equatable {
             if let supplied = view.quotaInk(for:role) { return supplied }
             let fallback:NSColor
             switch role { case .warning: fallback = UIToken.warn; case .critical: fallback = UIToken.crit; case .normal,.unknown: fallback = .secondaryLabelColor }
-            var rgb: NSColor?
-            if usesTEWidget, let metalAppearance = NSAppearance(named: .darkAqua) {
-                // The neutral strip is dark metal in both TE finishes.
-                metalAppearance.performAsCurrentDrawingAppearance { rgb = fallback.usingColorSpace(.sRGB) }
-            } else {
-                rgb = fallback.usingColorSpace(.sRGB)
-            }
-            guard let rgb else { return DockInk(0.5,0.5,0.5) }
+            guard let rgb = fallback.usingColorSpace(.sRGB) else { return DockInk(0.5,0.5,0.5) }
             return DockInk(Double(rgb.redComponent),Double(rgb.greenComponent),Double(rgb.blueComponent),Double(rgb.alphaComponent))
         }
         let now = currentDate()
@@ -2563,6 +2635,13 @@ struct DockHelpInteraction: Equatable {
             return .init(subscriptionID:id,remainingPercent:reading?.remainingPercent,quotaRole:role,ink:role.map(ink),from:pitch.lowerBound,through:pitch.upperBound,
                          span:presentationGeometry.quotaPitchSpans[id])
         }
+    }
+    private func teStrip() -> DockTEStrip {
+        let mustAct = Set(model?.presentationRows.values.filter(\.needsUser).map { $0.input.id } ?? [])
+        let on = preferences.sliverAlert
+        return DockTEStrip(dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView),
+                           edge: edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge),
+                           marks: on ? interactionView.teStripMarks(mustAct: mustAct) : [], unread: on ? teUnreadCount : 0)
     }
     /// Uses the same bounded view preparation in native presentation and no-window checks.
     func prepareSliver(size: CGSize, backingScale: Int? = nil) throws -> DockSliverView {
@@ -2578,12 +2657,15 @@ struct DockHelpInteraction: Equatable {
                 if let old = marks[dot.stationID], old.notice.rank <= dot.notice.rank { continue }
                 marks[dot.stationID] = DockSliverNoticeMark(position: position, notice: dot.notice, unit: geometry.noticeUnit)
             }
-            sliver.noticeMarks = marks.values.sorted { $0.position == $1.position ? $0.notice.key.subscriptionID < $1.notice.key.subscriptionID : $0.position < $1.position }
+            // The TE strip has its own monochrome marks only: no notice dot and no quota colour reaches it.
+            sliver.teStrip = usesTEWidget ? teStrip() : nil
+            sliver.noticeMarks = usesTEWidget ? [] : marks.values.sorted { $0.position == $1.position ? $0.notice.key.subscriptionID < $1.notice.key.subscriptionID : $0.position < $1.position }
             let nativeScale = backingScale
                 ?? topology(of: sampleEnvironment()).display(edge.presentation?.placement?.displayID)?.backingScale
                 ?? geometry.sliverScale
             try sliver.apply(image: geometry.sliverImage, logicalSize: size, scale: min(nativeScale, geometry.sliverScale),
-                             accessibilityLabel: EngineRowsText.showQuotaWidget.value(preferences.language), quotaReadings: quotaReadingsForSliver())
+                             accessibilityLabel: sliver.teStrip?.spokenLabel(chinese: preferences.language != .english)
+                                 ?? EngineRowsText.showQuotaWidget.value(preferences.language), quotaReadings: quotaReadingsForSliver())
             sliverPrepared = true; preparedSliverGeometrySize = sliverLogicalSize
             return sliver
         } catch { sliverPrepared = false; preparedSliverGeometrySize = nil; throw error }
@@ -2994,7 +3076,8 @@ struct DockHelpInteraction: Equatable {
             footer.append(band)
         }
         if !loading, !failed, let model = tePrimaryModel?(shown.id, now) {
-            footer.append(.init(id: "te.primaryModel", kind: .statistic, label: english ? "Main model" : "主力型号", value: model))
+            let label = model.partial ? (english ? "Main model (partial)" : "主力型号（部分数据）") : (english ? "Main model" : "主力型号")
+            footer.append(.init(id: "te.primaryModel", kind: .statistic, label: label, value: model.value))
         }
         let readAgain = WidgetCardText.readAgain.value(preferences.language)
         let action = failed && row.actionLabel.isEmpty ? readAgain : row.actionLabel

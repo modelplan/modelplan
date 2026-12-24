@@ -285,6 +285,21 @@ while project labels are on, a subscription only under a verified binding, and `
 which is a last sighting, never an end time. There are no titles or token counts. Without the
 capability the field is omitted.
 
+The same capability adds `details.subscriptions[].mainModel` when an observed,
+published model has positive known tokens. The engine ranks every admitted
+recorded session last seen within the same seven-day window for each verified
+subscription. The basis is `total-tokens` (the whole recorded session's token
+total). Approximate/unlisted models and unknown totals are excluded from the
+ranking. `sessionCount` and `totalTokens` describe the winner;
+`windowSessionCount` and `tokenSessionCount` describe all bound sessions and
+the sessions eligible for ranking respectively. Coverage is `complete` when
+all recorded sessions in that window qualify, and `partial` otherwise.
+The result carries the winner's public name and newest recorded effort with
+its recommendation flag. The 200-row tape limit does not affect this result.
+`validUntil` is the last instant at which this winner still ranks first as
+recorded sessions age past seven days; a consumer holding an older reply stops
+showing the winner after it.
+
 A live session in `details.sessions` carries `fast: true` when the engine recorded its speed
 mode as the harness's Fast mode, so the comparison measures it as Fast. The field is absent
 otherwise: the ledger does not tell an unreported mode from the standard one.
@@ -402,3 +417,28 @@ The time strip is in `days` and in each row's
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
 Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
 -update-surfaces`.
+
+### Desktop notices (P2-41)
+
+Clients opt in with `desktopNoticesV1` and send the complete policy with
+`desktopNotices/configure`. Send the policy again after reconnecting and whenever
+notification preferences or hidden subscriptions change. Without a policy, the
+engine starts with all three delivery paths disabled. The app's defaults enable
+forecast and extra-reset expiry and leave stale-data delivery off.
+
+An extra-reset notice becomes eligible 24 hours before expiry and is sent once
+per extra reset (coordinator, CR-1886-lead).
+
+The consent-fenced `rows/changed` projection carries `desktopNotices` as the
+complete active set. Reconcile by ID, drop a notice at its `expiresAt`, and
+remove IDs absent from the set. Absent `desktopNotices` means the capability
+has no policy yet. Each notice has a subscription reference, a window or
+reset-card ID where relevant, a bilingual text template, and a target form.
+Format the accompanying numeric and timestamp values in the user's locale.
+
+The engine stores opaque episode marks before publishing notices. A new engine
+skips conditions already due at startup. Waking into a still-valid interval may
+deliver a notice once. Reaching the end of the interval cancels it. Forecast
+notices use the D889 quota rule on the admitted plan-wide window. The shared
+quota policy supplies the thresholds, and the rows display verdict supplies
+freshness. The five-hour case uses the reader's recent-rate deadline.

@@ -2321,6 +2321,35 @@ test.describe('P2-58 Deck forecasts', () => {
     }
   });
 
+  // #3026: the background row and the printed data-mark were both drawn, and read as "::::".
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const locale of ['en', 'zh-CN']) {
+      test(`#3026: the Deck run-out line draws its mark once (${finish}, ${locale})`, async ({ page }) => {
+        const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale },
+          shell: { ...shell, range: 'today' } });
+        expect(await receive('display', { data: runOutReadings() })).toBe(true);
+        const mark = page.locator('.te-lower h2.te-run-out-conclusion > i.te-tape-event-mark');
+        await expect(mark).toBeVisible();
+        const drawn = await mark.evaluate(node => {
+          const read = i => ({ background: getComputedStyle(i).backgroundImage, width: getComputedStyle(i).width,
+            text: getComputedStyle(i, '::before').content, data: i.dataset.mark });
+          // The page wipe shows the old lower panel as a clone under the snapshot class.
+          const panel = node.closest('.te-lower'), snapshot = panel.cloneNode(true);
+          snapshot.classList.replace('te-lower', 'te-snapshot-lower');
+          panel.after(snapshot);
+          const result = { live: read(node), snapshot: read(snapshot.querySelector('h2 > i.te-tape-event-mark')) };
+          snapshot.remove();
+          return result;
+        });
+        for (const panel of [drawn.live, drawn.snapshot]) {
+          expect(panel).toMatchObject({ background: 'none', width: '12px', data: '····' });
+          // Engines report the generated text either resolved or as the attr() it came from.
+          expect(['"····"', 'attr(data-mark)']).toContain(panel.text);
+        }
+      });
+    }
+  }
+
   for (const [locale, badge, runsOut, left] of [['en', 'Preview', 'runs out', 'Resets in 2h 22m'], ['zh-CN', '预演', '用完', '2时22分后恢复']]) {
   test(`D759 #2629: a preview on a forecast reads it down to the quarter hour; an exact reset keeps its minutes (${locale})`, async ({ page }) => {
     const data = runOutReadings();

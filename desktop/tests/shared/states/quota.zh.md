@@ -96,7 +96,7 @@
 - 操作：Handled in Subscriptions
 - 不能出现：whole row
 - 出处：decision (D943)
-- 代码与设计不同处：Prototype (lines 1558, 3709, 3734) still shows "?" and a cause; D943 overrides it.
+- 代码与设计不同处：Code and prototype (lines 1558, 3709, 3734) still show "?" and a cause; D943 overrides them.
 
 ## 10. failed-no-information-no-action
 
@@ -107,7 +107,7 @@
 - 操作：none
 - 不能出现：whole row
 - 出处：decision (D943)
-- 代码与设计不同处：The engine sends no place for such a subscription (#3007). The page itself would still draw one if it were sent.
+- 代码与设计不同处：Code on main differs: a subscription with nothing still valid is still listed: the ZCode placeholder with "?", any other tool as a row with its failed date and no numbers.
 
 ## 11. all-failed-kept
 
@@ -150,7 +150,7 @@
 - 操作：Allow in Subscriptions
 - 不能出现：whole row
 - 出处：decision (D943)
-- 代码与设计不同处：Prototype shows a "等你同意" row (lines 3707-3708) and consent page (2961-2965); read here as overridden by D943.
+- 代码与设计不同处：Prototype shows a "等你同意" row (lines 3707-3708) and consent page (2961-2965); read here as overridden by D943. Code still shows it.
 
 ## 15. no-permission-system
 
@@ -161,7 +161,7 @@
 - 操作：打开系统设置 ⏎ / Open System Settings
 - 不能出现：run-out warning
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: English writes "› Enable ModelPlan".
+- 代码与设计不同处：Code on main differs: the selected page shows no grey numbers, and English writes "› Enable ModelPlan".
 
 ## 16. no-permission-keychain
 
@@ -182,7 +182,7 @@
 - 操作：Restore in Subscriptions
 - 不能出现：its row, lane, conclusion
 - 出处：decision (D831); design v5
-- 代码与设计不同处：Code differs: the Subscriptions window says "已隐藏" / "Hidden" with the plan; what that window hides is still read, so "reading paused" is an open question.
+- 代码与设计不同处：Code on main differs: the Subscriptions window shows the reader's status on a hidden row, not that it is hidden.
 
 ## 18. all-hidden
 

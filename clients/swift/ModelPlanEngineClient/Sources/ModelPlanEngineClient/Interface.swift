@@ -18,7 +18,7 @@ public enum EngineInvalidationReason: Sendable, Equatable {
 }
 
 public enum EngineFeature: Sendable, Equatable {
-    case rows, consent, history, cockpit, publication, pluginInstall, diagnostics, historyImport, readerKey, unread, surfaces
+    case rows, consent, history, cockpit, publication, pluginInstall, diagnostics, historyImport, readerKey, unread, surfaces, desktopNotices
 }
 
 /// D90: the manual-key methods. The key travels only in the request params.
@@ -55,6 +55,7 @@ public enum EngineResponse: Sendable {
     case refresh(EngineReply<[WireRefreshScheduled]>)
     case memberRefresh(EngineReply<WireMemberRefreshResult>)
     case unreadAcknowledged
+    case desktopNoticesConfigured
     case history(EngineReply<WireHistoryPage>)
     case cockpit(EngineReply<WireCockpitData>)
     case pluginInstall(EngineReply<WirePluginInstallResult>)
@@ -139,6 +140,7 @@ public protocol EngineClient: Actor {
                  timeout: Duration?) async throws -> EngineRequestCompletion
     func acknowledgeUnread(_ request: WireUnreadAcknowledgeParams, in context: EngineDeliveryContext,
                            timeout: Duration?) async throws -> EngineRequestCompletion
+    func configureDesktopNotices(_ policy: WireDesktopNoticeSettings, in context: EngineDeliveryContext) async throws
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion
     /// The same query, with the verified subscriptions the app hides: the comparison's "all" scope leaves them out (AUD-05).
     func cockpit(hiddenSubscriptions: [String], timeout: Duration?) async throws -> EngineRequestCompletion
@@ -162,6 +164,9 @@ public protocol EngineClient: Actor {
 extension EngineClient {
     public func cockpit(hiddenSubscriptions: [String], timeout: Duration?) async throws -> EngineRequestCompletion {
         try await cockpit(timeout: timeout)
+    }
+    public func configureDesktopNotices(_ policy: WireDesktopNoticeSettings, in context: EngineDeliveryContext) async throws {
+        throw EngineClientError.unsupportedCapability
     }
     public func acknowledgeUnread(_ request: WireUnreadAcknowledgeParams, in context: EngineDeliveryContext,
                                   timeout: Duration?) async throws -> EngineRequestCompletion {

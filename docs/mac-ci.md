@@ -90,7 +90,7 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | Workflow | Job | Runner | Reason |
 | --- | --- | --- | --- |
 | `desktop.yml` | `native` | self-hosted | GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted |
-| `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts) |
+| `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot pass on a hosted Mac (signature, Keychain or a system permission of the signed app) |
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
 | `mac-compile.yml` | `seed` | self-hosted | the build seed lives on the runner that wrote it; one leg per runner slot label |
@@ -181,6 +181,7 @@ share from the same `swift test list`, runs it with one shared selector
 (`--filter` on one leg, `--skip` on the other) and then verifies from the XCTest
 log that it executed exactly its share. Only skips named in `allowedSkips`, each
 tied to one leg, are accepted, so a test cannot pass by skipping on the wrong leg.
+On the hosted GUI leg a skip counts only when its entry says `ownMacSkipsToo`: a test that the owner's Mac runs must run there as well (#3053).
 
 The desktop workflow's `mac_ci_probe=true` dispatch runs only a probe. Its
 `mac_ci_probe_mode` selects `cli` or `gui`. The owner can use this narrow dispatch
@@ -194,9 +195,13 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 `gui_pool=hosted`) splits the GUI leg in two (owner D62, 2026-11-08): `native-hosted-gui` runs the
 `hosted-gui` leg on hosted `macos-15`, and `native-owner-gui` runs only the `ownerGui` classes of
 `native-test-partition.json` on the owner's GUI Mac. `native_test_partition.py` derives both from the same
-listed suite and verifies each, so together they are exactly the old GUI leg. A class goes on `ownerGui` when it
-cannot finish on a hosted Mac, for example because it waits for a Keychain or activation prompt that nobody
-answers there. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when the live inventory shows it online with a free slot,
+listed suite and verifies each, so together they are exactly the old GUI leg. The hosted leg has no off switch (#3053): it
+runs all of its classes, and its step `Hosted GUI leg: every mapped class ran and passed` succeeds only after the share check.
+A class goes on `ownerGui` when it cannot pass on a hosted Mac, with one of the closed reasons in `ownerGuiReasons`: second
+display; real sleep and unlock; signature, Keychain or a system permission of the signed app; an installed vendor app; frame
+cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The hosted display has 1024 x 768 points, so the
+job hides the system Dock to leave room for the cockpit window. A `gui_pool=hosted-only` dispatch runs the hosted leg alone and
+starts no owner Mac; it proves nothing about the `ownerGui` classes, and the merge gate does not accept it for them. Unset, `gui-pool` (desktop.yml) chooses the owner GUI Mac when the live inventory shows it online with a free slot,
 and otherwise selects the hosted split. `MAC_CI_GUI_POOL` and the `gui_pool`
 dispatch input can force `hosted`; only the input can force `owner-mac`. The selector uses the read-only Actions token and defaults to one owner GUI
 slot (`MAC_CI_GUI_CAPACITY`). A GUI job queued for more than `MAC_CI_POOL_FALLBACK_MINUTES` (default 15) sends
@@ -312,30 +317,32 @@ All of this needs `MAC_POOL_INVENTORY=on`. Otherwise both GUI legs go straight t
 selection, no hosted fallback, and `train-ok` and `green` work as they did. Recovery from hosted misses, the red rerun and the
 train retry then also keep the rules from before #2507.
 
-| Leg | On a hosted Mac | Deferred owner evidence |
+| Leg | On a hosted Mac | Owner evidence owed |
 | --- | --- | --- |
-| `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks | Every app-integration GUI class, `D41KeychainJourneyTests` and `DockAccessibilityFrameTests` included |
-| `train-perf` | `train-perf-hosted` on `macos-15`: the WP-17 measurement with `--report-only` | The performance budgets on owner hardware |
+| `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except the two at the right | `D41KeychainJourneyTests` and `DockAccessibilityFrameTests` |
+| `train-perf` | `train-perf-hosted` on `macos-15`: the WP-17 measurement, a report that neither passes nor fails the train | The performance budgets on owner hardware |
 
-The app-integration GUI step of `native-hosted-gui` is disabled (0 of 386 runs passed). It exits successfully and runs no
-test, so its green step is **not** coverage. No GUI class is verified on hosted Macs today.
+A hosted `train-native` counts as passed only when its proof step (`hostedFallback.proof` in `policy.json`) succeeded, that is,
+every class of the hosted share ran and passed (#3053). Then `train-ok` is `success` and `green` moves, and the check lists what
+is owed. The owed evidence belongs to a release candidate, not to a train: `train.mjs verify` refuses a public release without
+it, and with `--allow-owed` lets a private owner build pass and names what was not run.
 
-When everything that ran passes, a separate `train-deferred` check is `success` and lists the deferred evidence,
-`train-ok` is `neutral`, and `green` does not move. Test builds and releases still need a full train at their exact commit. A failure stays a
+Without that proof (no such step, a skipped or unreadable one) and with everything else passed, a separate `train-deferred`
+check is `success` and lists the missing evidence, `train-ok` is `neutral`, and `green` does not move. A failure stays a
 failure, and a hosted pass does not replace a test that failed on owner hardware in an earlier attempt of the run, unless
 the owner Mac passed the same leg in a later attempt.
 
 An owner Mac can also take a job and refuse it at admission, before the commit is checked out (#2751). GitHub records that
 as a failed `Set up runner` step with a skipped checkout. With the switch on, a refusal counts as "pool unavailable": the
-`requeue` job of `train-ok.yml` retries that leg once, on a hosted Mac, and a hosted pass leaves the owner evidence deferred.
+`requeue` job of `train-ok.yml` retries that leg once, on a hosted Mac, and a hosted pass leaves the owner evidence owed.
 Until then the leg is an infrastructure failure. A leg that failed after the checkout is a real failure: this retry never
 starts it, and no hosted pass replaces it.
 
 The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/owner-evidence.mjs`, every ten minutes) follows the
-open obligation. Evidence outstanding for two hours, or at once for a release candidate reserved in the last day, opens
-one `TRAIN-OWNER-DEFERRED` issue (label `train-owner-deferred`) for Mac maintenance. It says whether a GUI Mac is offline,
+open obligation: a train whose hosted GUI leg proved nothing, once that lasts two hours, or at once a release candidate reserved
+in the last day that owes any owner evidence. It opens one `TRAIN-OWNER-DEFERRED` issue (label `train-owner-deferred`) for Mac maintenance. It says whether a GUI Mac is offline,
 online (busy, or refusing the job: no outage) or not known. Later commits update that issue, and
-a full train with passing GUI legs on owner hardware closes it. The three-hour cadence measures a new commit on its own.
+a full train with passing GUI legs closes it once no candidate owes evidence. The three-hour cadence measures a new commit on its own.
 When main does not move, the job repeats the deferred train at the newest commit: only with an idle GUI Mac and no train
 waiting or running, two hours apart, and at most twice per commit. It never repeats a failed train, whose red path stays in
 charge. A candidate must be reserved again after recovery.
@@ -374,9 +381,8 @@ whose `walkthrough (synthetic)` and `notch-geometry` jobs ran and passed (#2552)
 the train runs and the walkthrough run again, and refuses when the walkthrough's attempt changed or it is no longer green (#2818).
 
 For a macOS release, record the exact candidate SHA and its own current passing train run and attempt. The
-[release runbook](../desktop/native/update/README.md#releasing) freezes landing only for selecting that SHA and dispatching
-the release workflow with `expected_sha`; once the dispatch head matches, ordinary landing resumes while evidence is
-collected. A newer `green` alone does not establish proof for the candidate.
+[release runbook](../desktop/native/update/README.md#releasing) dispatches the release workflow with `expected_sha`; the
+commit may lie behind main's head, so landing does not pause for it. A newer `green` alone does not establish proof for the candidate.
 
 A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
 on the same commit. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
@@ -401,7 +407,8 @@ Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API can
 
 - **Scheduled macOS jobs.** `reader-perf-macos` and the scheduled `test-build-walkthrough` skip a day while a main train
   is queued or running. The log says why. A dispatched walkthrough is release evidence and always
-  runs. `mac-compile` and `design-captures` do not wait: the merge gate needs their results.
+  runs. A scheduled walkthrough also runs one leg at a time, `notch-geometry` beside it (#3091); a dispatched one
+  is not limited. `mac-compile` and `design-captures` do not wait: the merge gate needs their results.
 
 ### First unattended red
 
@@ -855,15 +862,27 @@ queue. The queue's full GUI leg and the nightly stay as they are.
 
 ## Pull request Mac lanes (#3032)
 
-Three hosted Mac jobs of pull requests share three lanes, so at most three of those run at once. Merge groups,
+Three hosted Mac jobs of pull requests share four lanes, so at most four of those run at once. Merge groups,
 the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lane
 follows the last digit of the pull request number:
 
 | Last digit | Concurrency group |
 |---|---|
-| 0, 1, 2, 3 | `mac-pr-lane-0-3` |
+| 0, 1 | `mac-pr-lane-0-3` |
+| 2, 3 | `mac-pr-lane-2-3` |
 | 4, 5, 6 | `mac-pr-lane-4-6` |
 | 7, 8, 9 | `mac-pr-lane-7-9` |
+
+The key `mac-pr-lane-0-3` holds only the numbers ending in 0 or 1 and keeps its old name on purpose. A head with
+older workflow files still puts the numbers ending in 0 to 3 in that group, so old and new files share that one
+place and together never hold more places than meant.
+
+The fourth lane is a trial. Its Mac waits are measured for 24 hours after the merge. Go back to three lanes (the
+numbers ending in 0 to 3 share `mac-pr-lane-0-3` again, in all three workflows) if any of these happens:
+
+- the median wait of merge-group Mac jobs is over 10 minutes;
+- one merge-group Mac job waits over 30 minutes;
+- a Mac job of the main train waits over 30 minutes.
 
 The jobs are `compile-hosted` (`mac-compile.yml`), `design-captures` (`design-captures.yml`) and the hosted
 pull request run of `native-headless` (`desktop.yml`, also a dispatch with `pr=`). Each uses `queue: max`
@@ -986,7 +1005,8 @@ train that is no longer main cannot be dispatched at a different ref.
 Wait for `node scripts/train/train.mjs verify --sha <full SHA>` to succeed before
 starting a build or release. A test build also requires
 `node scripts/train/train.mjs build-check --sha <full SHA> --walkthrough-run <id>`.
-The Mac release candidate job independently verifies the exact full train and green.
+The Mac release candidate job independently verifies the exact full train and green. A public release also needs the owed owner
+evidence; the private owner test build passes `--allow-owed` and names what was not run (#3053).
 Every `train.mjs verify` step passes `INVENTORY_SWITCH`, so it accepts exactly the trains that the publisher accepts (#2751).
 A red train receives immediate investigation through the existing red procedure.
 The serialized queue retains waiting candidates and acquisition retries.

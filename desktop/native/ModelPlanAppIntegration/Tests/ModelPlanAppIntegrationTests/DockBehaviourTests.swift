@@ -212,7 +212,13 @@ import ModelPlanSettings
             func gesture(_ local: CGPoint, to end: CGPoint, release: Bool = true) throws {
                 let start = panel.convertPoint(toScreen: view.convert(local, to: nil))
                 f.inputs.pointer = start; f.inputs.presence.mouseButtonDown = true
+                // #3053: a mouse-down that reaches a native button starts AppKit's tracking loop, which reads the
+                // application queue until a mouse-up arrives. Queue this gesture's own mouse-up first; it lies at the
+                // gesture's end, outside every button, so tracking ends without a click.
+                NSApp.postEvent(try f.event(.leftMouseUp, global: end), atStart: false)
                 panel.sendEvent(try f.event(.leftMouseDown, global: start))
+                // Where no button tracked the press, the queued mouse-up is still there: take it out again.
+                while NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) != nil {}
                 f.inputs.pointer = end
                 panel.sendEvent(try f.event(.leftMouseDragged, global: end))
                 if release {

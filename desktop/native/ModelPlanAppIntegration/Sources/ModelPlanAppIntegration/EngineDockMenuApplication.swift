@@ -537,6 +537,7 @@ struct StatusNoticePresentation {
             self.updateReaderKeyCapability()
             self.updateSettingsContext(); self.renderMenu(); self.console?.render()
             self.revealPendingWidgetIfReadable()
+            self.revealDesktopNoticeIfReady()
             #if MODELPLAN_U6_DRIVE
             if self.composition.provider.dockContent.status == .cleared { self.driveGuard?.recordClear() }
             #endif
@@ -740,6 +741,32 @@ struct StatusNoticePresentation {
     var currentSettingsContext: SettingsPageContext { settings.editor.context }
     /// Checks drive the app's own Settings coordinator (the one the Dock catalogue reports to).
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
+    private var pendingDesktopNotice: (WireDesktopNoticeForm, String)?
+
+    func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String) {
+        pendingDesktopNotice = (form, subscription)
+        revealDesktopNoticeIfReady()
+    }
+
+    private func revealDesktopNoticeIfReady() {
+        guard let (form, subscription) = pendingDesktopNotice, !terminating, !setupActive,
+              lifecycleCoordinator != nil, settingsAvailable, form == .diagnostics || !lifecyclePaused else { return }
+        if form == .deck, composition.store.snapshot.rows == nil { return }
+        pendingDesktopNotice = nil
+        switch form {
+        case .deck:
+            guard let member = composition.accountMembers.members.first(where: { $0.subscriptionRef == subscription }),
+                  composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs.contains(member.id) != true else { return }
+            teEntry.handle(.widgetTile(member.id), display: teStatusDisplay)
+        case .glance:
+            teEntry.handle(.menuOpenGlance, display: teStatusDisplay)
+        case .diagnostics:
+            Task { await presentSettings(paneID: "diagnostics") }
+        case .unknown:
+            break
+        }
+    }
+
     public func presentSettings(paneID: String? = nil) async { await settingsHost.present(paneID: paneID) }
     /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
     /// (`supported`, `detected` or a detected tool's id), highlighted.
@@ -1287,6 +1314,7 @@ struct StatusNoticePresentation {
             dockHelp?.resume()
             revealPendingWidgetIfReadable()
             renderMenu()
+            revealDesktopNoticeIfReady()
             if let open = launchOpen {
                 launchOpen = nil
                 let kept = launchActed; launchActed = nil
@@ -1559,7 +1587,7 @@ struct StatusNoticePresentation {
             LaunchTimingLog.shared.mark("prepared")
             await beginSetupAtLaunch()
             guard !terminating else { return }
-            startLifecycle(); renderMenu()
+            startLifecycle(); renderMenu(); revealDesktopNoticeIfReady()
             LaunchTimingLog.shared.mark("lifecycle-started")
         }
     }
@@ -2215,9 +2243,11 @@ struct StatusNoticePresentation {
         liveStatusMenu = menu
         if let status { component.attach(to: status) }
         if let button = status?.button {
-            let unread = teUpdateReminder != nil || (!cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread,
-                hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? []))
+            let alerts = cleared ? 0 : Self.teUnreadAlerts(composition.store.snapshot.rows?.projection.unread,
+                hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [])
+            let unread = teUpdateReminder != nil || alerts > 0
             composition.dock.teUnread = unread
+            composition.dock.teUnreadCount = alerts
             configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }
@@ -2267,7 +2297,10 @@ struct StatusNoticePresentation {
     /// P2-38 / D667: the menu-bar dot reflects the engine's unread set on each rows delivery. A hidden subscription has
     /// no row in TE Alerts, so nothing could acknowledge its record (#2004): it does not light the dot.
     static func teStatusUnread(_ unread: WireUnreadState?, hidden: Set<String>) -> Bool {
-        unread?.records.contains { !hidden.contains($0.subscriptionRef) } ?? false
+        teUnreadAlerts(unread, hidden: hidden) > 0
+    }
+    static func teUnreadAlerts(_ unread: WireUnreadState?, hidden: Set<String>) -> Int {
+        unread?.records.filter { !hidden.contains($0.subscriptionRef) }.count ?? 0
     }
 
     private func configureStatusImage(_ button: NSStatusBarButton, te: Bool, unread: Bool) {
