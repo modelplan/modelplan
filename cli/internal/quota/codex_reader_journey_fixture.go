@@ -135,7 +135,7 @@ func writeCodexJourneySignIn(home, account string) {
 	}
 }
 
-// writeCodexJourneyRuntime writes the scripted `codex`. It speaks the four app-server methods the
+// writeCodexJourneyRuntime writes the scripted Codex program. It speaks the four app-server methods the
 // reader uses. log names the file that records each quota question; empty records none.
 func writeCodexJourneyRuntime(account, failure string, session, weekly int, log string) {
 	record := ":"
@@ -143,10 +143,10 @@ func writeCodexJourneyRuntime(account, failure string, session, weekly int, log 
 		record = `printf 'request\n' >> "$HOME/` + log + `" || exit 5`
 	}
 	now := time.Now()
-	limits := fmt.Sprintf(`"result":{"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"plus",`+
-		`"primary":{"usedPercent":%d,"windowDurationMins":300,"resetsAt":%d},`+
-		`"secondary":{"usedPercent":%d,"windowDurationMins":10080,"resetsAt":%d}}}}`,
-		session, now.Add(4*time.Hour).Unix(), weekly, now.Add(96*time.Hour).Unix())
+	limits := fmt.Sprintf(`"result":{"rateLimitsByLimitId":{%[1]q:{"limitId":%[1]q,"planType":"plus",`+
+		`"primary":{"usedPercent":%[2]d,"windowDurationMins":300,"resetsAt":%[3]d},`+
+		`"secondary":{"usedPercent":%[4]d,"windowDurationMins":10080,"resetsAt":%[5]d}}}}`,
+		toolid.Codex, session, now.Add(4*time.Hour).Unix(), weekly, now.Add(96*time.Hour).Unix())
 	if failure != "" {
 		limits = fmt.Sprintf(`"error":{"code":-32603,"message":%q}`, failure)
 	}
@@ -177,10 +177,10 @@ func writeCodexJourneyLog(home, answer string, reply codexJourneyReply) {
 	}
 	stamp := at.Format(time.RFC3339Nano)
 	line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":{`+
-		`"limit_id":"codex","plan_type":"plus",`+
+		`"limit_id":%q,"plan_type":"plus",`+
 		`"primary":{"used_percent":%d,"window_minutes":300,"resets_at":%d},`+
 		`"secondary":{"used_percent":%d,"window_minutes":10080,"resets_at":%d}}}}`+"\n",
-		stamp, reply.session, at.Add(4*time.Hour).Unix(), reply.weekly, at.Add(96*time.Hour).Unix())
+		stamp, toolid.Codex, reply.session, at.Add(4*time.Hour).Unix(), reply.weekly, at.Add(96*time.Hour).Unix())
 	path := codexJourneyLogPath(home)
 	if path == "" {
 		path = filepath.Join(home, "sessions", at.Format("2006"), at.Format("01"), at.Format("02"),
