@@ -619,17 +619,18 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None) 
         raise PartitionError("both legs must run at least one test")
     args = [a for pattern in skips for a in ("--skip", pattern)]
     summary = {"suite": len(suite), "gui": len(expected_gui), "headless": len(expected_headless)}
+    owner = pkg.get("ownerGui", [])
+    # Every GUI leg, the full one of the owner's Mac included: an owner class that vanished must not count as run (#3053).
+    missing = [n for n in owner if f"{module}.{n}" not in present]
+    if missing and leg != "headless":
+        raise PartitionError("ownerGui classes absent from the listed suite: " + ", ".join(missing))
     if leg in ("headless", "gui"):
         args += ["--filter", selector] if leg == "headless" else ["--skip", selector]
         return args, (expected_headless if leg == "headless" else expected_gui), summary
-    owner = pkg.get("ownerGui", [])
     if not owner:
         if leg == "owner-gui":
             raise PartitionError("the manifest names no ownerGui classes")
         return args + ["--skip", selector], expected_gui, summary
-    missing = [n for n in owner if f"{module}.{n}" not in present]
-    if missing:
-        raise PartitionError("ownerGui classes absent from the listed suite: " + ", ".join(missing))
     owner_selector = class_regex(module, owner)
     expected_owner = [i for i in expected_gui if re.search(owner_selector, i)]
     expected_hosted = [i for i in expected_gui if not re.search(owner_selector, i)]
@@ -666,13 +667,14 @@ def verify(pkg: dict, expected: list[str], log: str, leg: str) -> list[str]:
     return errors
 
 
-def unlisted_classes(root: Path, pkg: dict, expected: list[str]) -> list[str]:
-    """GUI classes with a compiled test in the source that the full hosted share does not contain. The built suite's own list
-    cannot show a class that never reached it. A class behind a MODELPLAN_* build flag belongs to the job that sets the flag."""
+def unlisted_classes(root: Path, pkg: dict, expected: list[str], leg: str = "hosted-gui") -> list[str]:
+    """GUI classes with a compiled test in the source that the leg's full share does not contain; only the hosted share leaves
+    the ownerGui classes out. The built suite's own list cannot show a class that never reached it. A class behind a MODELPLAN_* build flag belongs to the job that sets the flag."""
     prefix = pkg["testModule"] + "."
     listed = {i[len(prefix):].split("/")[0] for i in expected if i.startswith(prefix)}
     report = set(pkg.get("rocketReport", []))
-    elsewhere = {*pkg["headless"], *pkg.get("ownerGui", []), *pkg.get("preexistingSkip", []), *report}
+    owed = pkg.get("ownerGui", []) if leg == "hosted-gui" else []
+    elsewhere = {*pkg["headless"], *owed, *pkg.get("preexistingSkip", []), *report}
     missing = []
     for name, file in source_classes(root, pkg).items():
         if name in listed or name in elsewhere:
@@ -753,8 +755,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         log = ns.log.read_text(errors="replace")
         errors = verify(pkg, expected, log, ns.leg)
-        if ns.leg == "hosted-gui" and parse_only(ns.only) is None:
-            errors += [f"GUI class {name} has tests in the source but none in the built suite" for name in unlisted_classes(repo, pkg, expected)]
+        if ns.leg in ("gui", "hosted-gui") and parse_only(ns.only) is None:
+            errors += [f"GUI class {name} has tests in the source but none in the built suite" for name in unlisted_classes(repo, pkg, expected, ns.leg)]
         if errors:
             print("\n".join(errors), file=sys.stderr)
             return 1

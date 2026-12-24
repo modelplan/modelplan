@@ -478,6 +478,46 @@ class OwnerGuiTests(unittest.TestCase):
             self.assertEqual(partition.unlisted_classes(root, pkg, ["Mod.FastLater/testB"]), ["Lost"])
             self.assertEqual(partition.unlisted_classes(root, pkg, ["Mod.FastLater/testB", "Mod.Lost/testL"]), [])
 
+    def full_leg(self, leg, gone=None):
+        """plan and verify of a full leg through main(), for a suite that no longer lists the class `gone`."""
+        names = {"Fast": "testA", "FastLater": "testB", "Keychain": "testK", "Window": "testC"}
+        pkg = {**OWNER, "ownerGui": ["Keychain", "Window"], "allowedSkips": {}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); (root / "Tests").mkdir()
+            (root / "Tests/A.swift").write_text("".join(f"class {n}: XCTestCase {{ func {m}() {{}} }}\n" for n, m in names.items()))
+            listed = [f"Mod.{n}/{m}" for n, m in names.items() if n != gone]
+            listing, args, test_log = root / "list", root / "args", root / "log"
+            listing.write_text("".join(i + "\n" for i in listed))
+            ran = [i for i in listed if not i.startswith("Mod.Fast/")
+                   and not (leg == "hosted-gui" and i.startswith(("Mod.Keychain/", "Mod.Window/")))]
+            test_log.write_text(log([(i, "passed") for i in ran]))
+            common = ["--package", "m", "--leg", leg, "--list", str(listing)]
+            out = io.StringIO()
+            with patch.object(partition, "__file__", str(root / "a/b/c/d/partition.py")), \
+                    patch.object(partition, "load_manifest", return_value={"packages": {"m": pkg}}), \
+                    patch.object(partition, "trusted_frozen", return_value={}), patch.object(partition, "load_rocket_report"), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                codes = (partition.main(["plan", *common, "--args", str(args)]), partition.main(["verify", *common, "--log", str(test_log)]))
+        return codes, out.getvalue()
+
+    def test_a_whole_suite_passes_both_full_gui_legs(self):
+        for leg in ("gui", "hosted-gui"):
+            codes, out = self.full_leg(leg)
+            self.assertEqual(codes, (0, 0), out)
+
+    def test_an_ordinary_class_that_vanished_fails_both_full_gui_legs(self):
+        for leg in ("gui", "hosted-gui"):
+            codes, out = self.full_leg(leg, gone="FastLater")
+            self.assertEqual(codes[1], 1, out)
+            self.assertIn("GUI class FastLater has tests in the source but none in the built suite", out)
+
+    def test_each_owner_class_that_vanished_fails_the_full_gui_plan(self):
+        for leg in ("gui", "hosted-gui"):
+            for gone in ("Keychain", "Window"):
+                codes, out = self.full_leg(leg, gone=gone)
+                self.assertEqual(codes, (1, 1), f"{leg} {gone}: {out}")
+                self.assertIn(f"ownerGui classes absent from the listed suite: {gone}", out)
+
     def test_the_hosted_summary_names_what_did_not_run(self):
         pkg = {**OWNER, "ownerGuiReasons": {"Window": "second display"}, "allowedSkips": {"FastLater/testB": {"leg": "gui", "reason": "synthetic"}}}
         self.assertEqual(partition.not_run(pkg, log([("Mod.FastLater/testB", "skipped")])),
