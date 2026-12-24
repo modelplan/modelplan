@@ -51,7 +51,7 @@ func (zaiAdapter) Vendor() string { return "zai" }
 func (zaiAdapter) Routes() []contract.Route {
 	route := func(priority int, id, permission, source string) contract.Route {
 		return contract.Route{Owner: "zai", ID: id, Permission: permission, ConfigSource: source, Priority: priority,
-			BudgetGroup: "zai.account", FallbackOn: []string{"missing_credential"}}
+			BudgetGroup: "zai.account", FallbackOn: []string{"missing_credential", "unauthorized", "forbidden"}}
 	}
 	return []contract.Route{
 		route(1, routeZaiManualKey, consent.ScopeZaiAccountUsageAPIKey, "manual"),
@@ -81,7 +81,7 @@ func (zaiAdapter) SelectedRoute(p Paths) string {
 	if zcodeLoginRoute(p, "zai") {
 		return routeZCodeSignIn
 	}
-	if _, pasted, err := loadManualKeyChecked(p.Cache, "zai"); pasted || err != nil {
+	if _, pasted, err := p.pastedKey("zai"); pasted || err != nil {
 		return routeZaiManualKey
 	}
 	if g, ok := p.ReaderAccessGrant("zai"); ok && g.ConfigSource != nil {
