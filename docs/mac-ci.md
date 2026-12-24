@@ -853,6 +853,24 @@ queue. The queue's full GUI leg and the nightly stay as they are.
   in the CI check, and a `desktop` dispatch run with that title re-evaluates the PR it names (`merge-gates.yml`). PRs
   with no mapped class are unaffected.
 
+## Pull request Mac lanes (#3032)
+
+Three hosted Mac jobs of pull requests share three lanes, so at most three of those run at once. Merge groups,
+the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lane
+follows the last digit of the pull request number:
+
+| Last digit | Concurrency group |
+|---|---|
+| 0, 1, 2, 3 | `mac-pr-lane-0-3` |
+| 4, 5, 6 | `mac-pr-lane-4-6` |
+| 7, 8, 9 | `mac-pr-lane-7-9` |
+
+The jobs are `compile-hosted` (`mac-compile.yml`), `design-captures` (`design-captures.yml`) and the hosted
+pull request run of `native-headless` (`desktop.yml`, also a dispatch with `pr=`). Each uses `queue: max`
+without `cancel-in-progress`: GitHub keeps up to 100 waiting jobs in a group and cancels further ones, and it
+does not guarantee their order. Every other run of these jobs gets its own group. An outdated head is cancelled
+by the workflow-level group of its pull request, never by a lane.
+
 ## Mac compile pools
 
 `mac-compile.yml` builds a native PR head and runs the touched packages' test classes. The hosted report
@@ -868,8 +886,11 @@ PR code, with read-only permissions and no persisted credentials.
   of runnable time in the owner queue it clears redundant pending requests, then rechecks the owner job. It requests
   owner cancellation only while the job appears unassigned. A hosted replacement requires confirmed
   cancellation without a runner and a fresh PR check. A job observed with a runner stays on the owner pool.
-- PR runs use one concurrency group per head across both pools. The replacement is dispatched after
-  its predecessor has left that group. The plan and Sol read the status history and use evidence
+- PR runs use one concurrency group per pull request across both pools. The run of a successful trigger cancels
+  the run before it, so an outdated head stops. A dispatch waits and cancels nothing; the newest pending one
+  replaces an older pending one. The overflow replacement is dispatched after its predecessor has left that group.
+  Do not re-run the trigger-started run of an outdated head: it would cancel the current one.
+  The plan and Sol read the status history and use evidence
   tied to the PR head by its run title. An Actions rerun can retry a failure. Cancelled jobs publish
   no result.
 - GitHub's cancellation endpoint has no queue-state precondition. If GitHub assigns a runner between

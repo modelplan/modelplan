@@ -462,7 +462,9 @@ test("desktop.yml pr=<N> dispatch builds refs/pull/<N>/merge in every job it own
     assert.match(body, /- uses: actions\/checkout@v4\n        with:\n(?:          .*\n)*?          ref: \$\{\{ inputs\.pr && needs\.pr-ref\.outputs\.sha \|\| /, `${name} checks out the merge`);
   }
   // trusted-mac.yml is SHA-pinned and takes no ref: its callers stay unchanged and test the dispatched commit.
-  for (const name of ["native", "native-hosted", "native-owner-gui", "native-headless"]) assert.doesNotMatch(job(name), /pr-ref|inputs\.pr/, name);
+  // The lane group of #3032 reads inputs.pr to pick a queue; it hands the job nothing to test.
+  const lane = /^    concurrency:\n      group: .*\n      queue: max\n      cancel-in-progress: false\n/m;
+  for (const name of ["native", "native-hosted", "native-owner-gui", "native-headless"]) assert.doesNotMatch(job(name).replace(lane, ""), /pr-ref|inputs\.pr/, name);
 });
 
 // D169 (owner 2026-11-11): a branch dispatch runs only the GUI classes related to its change; the merge queue and the
@@ -850,10 +852,10 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'auto' \}\}\n/);
   const group = /^  group: mac-compile-.*$/m.exec(text)[0];
   // Per-slot seeds take a unique run group (their jobs serialise by slot); the single seed job keeps the 'seed' group.
-  assert.match(group, /inputs\.seed && \(vars\.MAC_CI_SEED_SLOTS == 'on' && github\.run_id \|\| 'seed'\) \|\| .*format\('head-\{0\}', inputs\.sha\)/);
-  assert.match(group, /workflow_run\.head_sha/);
+  assert.match(group, /inputs\.seed && \(vars\.MAC_CI_SEED_SLOTS == 'on' && github\.run_id \|\| 'seed'\) \|\| .*format\('pr-\{0\}', inputs\.pr\)/);
+  assert.match(group, /workflow_run\.pull_requests\[0\]\.number/);
   assert.doesNotMatch(group, /inputs\.pool/);
-  assert.match(text, /^  cancel-in-progress: false$/m);
+  assert.match(text, /^  cancel-in-progress: \$\{\{ github\.event_name == 'workflow_run' \}\}$/m);
   // The run title does not depend on the pool (the gate and pr-review-sol.yml bind either run alike).
   assert.doesNotMatch(/^run-name: .*$/m.exec(text)[0], /pool/);
   const report = job("report");
@@ -929,12 +931,14 @@ esac
 
 test("D486: concurrent reports of the two pools never leave a failure over the other pool's success", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
-  // For runs identified by SHA, the same workflow lock now covers plan, compile and report in both pools.
+  // The same workflow lock, per pull request (#3032), covers plan, compile and report in both pools. A run that a newer
+  // trigger cancels posts nothing (report's !cancelled()).
   const group = /^  group: mac-compile-.*$/m.exec(text)[0];
-  assert.match(group, /format\('head-\{0\}', inputs\.sha\)/);
-  assert.match(group, /format\('head-\{0\}', github\.event\.workflow_run\.head_sha\)/);
+  assert.match(group, /format\('pr-\{0\}', inputs\.pr\)/);
+  assert.match(group, /format\('pr-\{0\}', github\.event\.workflow_run\.pull_requests\[0\]\.number\)/);
   assert.doesNotMatch(group, /inputs\.pool/);
-  assert.match(text, /^  cancel-in-progress: false$/m);
+  assert.match(text, /^  cancel-in-progress: \$\{\{ github\.event_name == 'workflow_run' \}\}$/m);
+  assert.match(text, /^  report:\n    needs: .*\n    if: \$\{\{ !cancelled\(\) && /m);
   assert.match(text, /needs\.plan\.outputs\.already_done != 'true'/);
 });
 
