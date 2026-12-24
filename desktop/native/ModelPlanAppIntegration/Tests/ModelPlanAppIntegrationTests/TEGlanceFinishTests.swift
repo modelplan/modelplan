@@ -81,7 +81,7 @@ import ModelPlanTEShell
             // The keys are x 196...272 and 280...356, y 20...44 (TEGlanceBodyView.draw): row 44 is the first one under them.
             for x in [234, 318] {
                 let shade = 1 - (try red(actual, x, 44) / red(hull, x, 44))
-                XCTAssertGreaterThan(shade, 0.08, "\(finish), under the key at x \(x)")
+                XCTAssertGreaterThan(shade, 0.98, "\(finish), under the key at x \(x)")
                 XCTAssertEqual(try red(actual, x, 32), try red(hull, x, 32), accuracy: 2.0 / 255, "\(finish), the page draws the key")
             }
             XCTAssertEqual(try red(actual, 100, 44), try red(hull, 100, 44), accuracy: 2.0 / 255, "\(finish), away from the keys")
