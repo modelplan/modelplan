@@ -549,8 +549,14 @@ export async function buildCheck({ gh, git, sha, walkthroughRun }) {
       if (missing.length) problems.push("walkthrough run " + walkthroughRun + " did not walk the app: " + missing.join(", "));
     }
   }
-  // The last read before authorizing: the judged train run is still the newest at this commit, at that attempt.
-  if (!problems.length && !(await confirmNewest(gh, e))) problems.push("no passing train at exactly " + sha + " (a newer run or attempt appeared after it was read)");
+  // The last reads before authorizing, issued together: the judged train run is still the newest at this commit, at that attempt,
+  // and the walkthrough is still green at the attempt read above (#2818).
+  if (!problems.length) {
+    const [newest, again] = await Promise.all([confirmNewest(gh, e), gh.get("/actions/runs/" + walkthroughRun)]);
+    if (!newest) problems.push("no passing train at exactly " + sha + " (a newer run or attempt appeared after it was read)");
+    if (again.run_attempt !== walk.run_attempt || again.status !== "completed" || again.conclusion !== "success")
+      problems.push("walkthrough run " + walkthroughRun + " changed after it was read (attempt " + again.run_attempt + ", " + again.status + ", " + again.conclusion + ")");
+  }
   return { ok: !problems.length, problems, train: e, green, walkthrough: walk && { id: walk.id, title: walk.display_title, conclusion: walk.conclusion } };
 }
 

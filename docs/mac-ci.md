@@ -370,7 +370,8 @@ commit, written with the modelplan-gates App token (environment merge-gates), an
 publisher-only: creation, update, deletion and non_fast_forward rules, bypass for that App alone (read back each time).
 `node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>` allows a test build only for a commit with
 its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553)
-whose `walkthrough (synthetic)` and `notch-geometry` jobs ran and passed (#2552).
+whose `walkthrough (synthetic)` and `notch-geometry` jobs ran and passed (#2552). Right before it allows the build it reads
+the train runs and the walkthrough run again, and refuses when the walkthrough's attempt changed or it is no longer green (#2818).
 
 For a macOS release, record the exact candidate SHA and its own current passing train run and attempt. The
 [release runbook](../desktop/native/update/README.md#releasing) freezes landing only for selecting that SHA and dispatching
