@@ -8,6 +8,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // ScopeRefreshPlan projects the existing permission and budget gates. It never
@@ -47,8 +48,11 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	return plan, err
 }
 
-// signedInAgain: a managed reader saw a new sign-in or grant since its last failure.
+// signedInAgain: Codex, or a managed reader, saw a new sign-in or grant since its last failure.
 func signedInAgain(p Paths, tool string) bool {
+	if tool == toolid.Codex {
+		return codexSignedInAgain(p.Cache, CodexHome())
+	}
 	grant, ok := p.ReaderAccessGrant(tool)
 	if !ok || !grant.SavedLogin || nativeReaders[tool] == nil || nativeReaders[tool].Managed == nil {
 		return false

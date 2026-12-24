@@ -4,6 +4,7 @@ package quota
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -198,6 +199,68 @@ func TestNeverReadCodexPauses(t *testing.T) {
 	_ = RefreshCodexAccount(WithManualRefresh(context.Background()), cache, bin, asked)
 	if s := loadAccount(cache); !s.ObservedAt.Equal(asked) {
 		t.Fatalf("a requested read did not run: %v", s.ObservedAt)
+	}
+}
+
+// Signing in rewrites Codex's sign-in file. A paused Codex is then read once for that sign-in.
+func TestNeverReadCodexPausesUntilANewSignIn(t *testing.T) {
+	isolateHome(t)
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	p := nativePaths(t)
+	p.CodexHome = home
+	bin := failingCodex(t)
+	auth := filepath.Join(home, "auth.json")
+	signIn := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(auth, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := acctNow
+	// read runs one automatic read a day later and reports whether it was made and recorded.
+	read := func() bool {
+		at = at.Add(24 * time.Hour)
+		_ = RefreshCodexAccount(context.Background(), p.Cache, bin, at)
+		s := loadAccount(p.Cache)
+		return s != nil && s.ObservedAt.Equal(at)
+	}
+	paused := func() bool {
+		t.Helper()
+		plan, err := PlanScopeRefresh(p, consent.ScopeCodexRuntimeUsage, at)
+		if err != nil || !plan.Admitted {
+			t.Fatalf("plan = %+v, %v", plan, err)
+		}
+		return plan.Paused
+	}
+	for range FirstReadLimit {
+		read()
+	}
+	if !paused() || read() {
+		t.Fatal("five failed reads with no sign-in file did not pause")
+	}
+	for _, body := range []string{"{}", `{"again":true}`} {
+		signIn(body)
+		if paused() {
+			t.Fatal("a new sign-in is planned as paused:", body)
+		}
+		if !read() {
+			t.Fatal("a new sign-in was not read:", body)
+		}
+		if !paused() || read() {
+			t.Fatal("one sign-in was read more than once:", body)
+		}
+	}
+	if err := os.Remove(auth); err != nil {
+		t.Fatal(err)
+	}
+	if !paused() || read() {
+		t.Fatal("signing out resumed reading")
+	}
+	signIn(`{"third":true}`)
+	productionConsent(t, "codex", false)
+	if read() {
+		t.Fatal("a tool that is off was read")
 	}
 }
 
