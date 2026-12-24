@@ -8,11 +8,13 @@ const before=(at,value)=>!(ms(value)<=at); // an absent clock never passes
 
 function decide(row,account,forecasts,at){
  const consent=row.state==='needs_consent'||['denied','unset'].includes(row.consent)||row.reason?.code==='consent_changed';
- const failed=['failed','needs_keychain','needs_action'].includes(row.state)||!!account.lastFailure&&account.lastFailure.code!=='ok';
+ // A subscription's reading kept through a timeout is old, not failed, while the row is only stale.
+ const timedOut=row.state==='stale'&&!!account.subscriptionRef&&account.valueState==='retained'&&account.lastFailure?.code==='timeout';
+ const failed=!timedOut&&(['failed','needs_keychain','needs_action'].includes(row.state)||!!account.lastFailure&&account.lastFailure.code!=='ok');
  const old=observed=>ms(observed)+STALE<=at,current=account.valueState==='current';
  const admitted=account.valueState==='retained'||!failed&&(row.state==='fresh'||row.state==='stale');
  const fresh=row.reason?.code!=='estimated'&&current&&before(at,account.freshUntil)&&!old(account.observedAt);
- const recentRetained=row.reason?.code!=='estimated'&&account.valueState==='retained'&&ms(account.observedAt)<=at&&!old(account.observedAt);
+ const recentRetained=!timedOut&&row.reason?.code!=='estimated'&&account.valueState==='retained'&&ms(account.observedAt)<=at&&!old(account.observedAt);
  const windows=(account.windows??[]).map(wire=>{
   const left=wire.remainingPercent,forecast=forecasts.find(f=>f.windowId===wire.id),full=wire.full===true;
   const w={wire,left,full,plan:!(wire.modelScope?.models?.length>0)&&wire.poolKey==='main',horizon:left===0?0:Infinity,

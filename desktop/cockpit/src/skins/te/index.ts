@@ -4,7 +4,7 @@ import { teGeometry, teGlanceGeometry } from './geometry.js';
 import type { HardwarePort, TEHardware } from './hardware.js';
 import { mountTE } from './shell.js';
 
-/** `glance`: the 352 × 396 Glance (速览), with a quota, usage and Deck shortcut on each row. */
+/** `glance`: the 368 × 424 Glance (速览), with two quota columns and a Deck shortcut on each row. */
 export type TEForm = 'deck' | 'glance';
 
 /** `port` selects native mode (Deck only): the page draws its two screens and exchanges te-hardware v1 messages instead of drawing the machine. */

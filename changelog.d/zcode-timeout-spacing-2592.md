@@ -1,0 +1,1 @@
+After one failed ZCode quota read over ZCode's own key or sign-in, ModelPlan now tries again at the normal ten-minute interval instead of waiting half an hour; repeated failures still wait longer each time.

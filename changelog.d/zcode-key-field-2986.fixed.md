@@ -1,0 +1,1 @@
+Settings now says when a GLM or OpenCode Go key is already saved instead of showing an empty "Add a key (optional)" field, and the exported diagnostics keep which GLM sign-in route was chosen and the state of each reading route, without any key or token.

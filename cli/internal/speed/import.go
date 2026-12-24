@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
@@ -111,6 +112,13 @@ func RetryKey(path string) string {
 type importItem struct {
 	path   string
 	ranges []span
+}
+
+// codexTurnKey is one turn of a Codex thread, the same in every copy of its log. Kept in memory only.
+type codexTurnKey struct {
+	thread string
+	at     int64
+	out    int64
 }
 
 // ImportLedger is imported.json's content.
@@ -588,6 +596,12 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			byKey := map[string]string{}
 			found, complete := j.walk(ctx, time.Time{})
 			for _, f := range found {
+				// Codex may have compressed (or restored) the log since it failed: it is still owed.
+				if other := otherRolloutEncoding(f); other != "" && j.source == toolid.Codex {
+					byKey[RetryKey(other)] = f
+				}
+			}
+			for _, f := range found { // a log still under its own name wins
 				byKey[RetryKey(f)] = f
 			}
 			// An unfound log counts as deleted only after a complete scan. While a folder cannot be
@@ -747,6 +761,9 @@ func (j *importJob) earliest() time.Time {
 func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 	tmp := &PerfLedger{}
 	seen := map[string]bool{} // Claude request ids counted so far in this run
+	// Codex turns the logs read so far gave the turn rows and the folder names: a copy of a thread
+	// (sessions and archived_sessions) repeats them. Within one log nothing is dropped.
+	countedTurns, countedNames := map[codexTurnKey]bool{}, map[codexTurnKey]bool{}
 	// admitted: still running and still under the grant the run started with. Checked before each
 	// log is opened and while one is parsed, so a revoke stops the reads, not only the write.
 	admitted := func() error {
@@ -777,14 +794,22 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			continue
 		}
 		if _, err := os.Lstat(r.Path); errors.Is(err, os.ErrNotExist) {
-			prog.done++ // gone for good: nothing left to retry
-			continue
+			// Codex may have compressed (or restored) it since the listing: it is read under its new name.
+			other := ""
+			if j.source == toolid.Codex {
+				other = otherRolloutEncoding(r.Path)
+			}
+			if _, err := os.Lstat(other); other == "" || errors.Is(err, os.ErrNotExist) {
+				prog.done++ // gone for good: nothing left to retry
+				continue
+			}
 		}
 		// A retry log that is also in this run's list is read once with both range sets: reading it
-		// twice would let the first pass mark every request id seen and drop the owed turns.
+		// twice would let the first pass mark every request id seen and drop the owed turns, and the
+		// second replace the first one's usage. The two listings may hold it under either encoding.
 		at := -1
 		for k := range work {
-			if work[k].path == r.Path {
+			if work[k].path == r.Path || j.source == toolid.Codex && work[k].path == otherRolloutEncoding(r.Path) {
 				at = k
 				break
 			}
@@ -822,6 +847,9 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 					return err
 				}
 			}
+		}
+		if j.source == toolid.Codex {
+			p = existingRolloutEncoding(p)
 		}
 		if j.root.Background != nil && j.source == "codex" && j.root.Background(p) {
 			if err := j.readBackground(admitted, p, it.ranges); errors.Is(err, errGrantWithdrawn) {
@@ -871,17 +899,29 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 				seen[id] = true
 			}
 		}
+		var newTurns, newNames []codexTurnKey
 		for _, t := range turns {
 			if t.at.IsZero() || t.at.Before(j.cleared) {
 				continue
 			}
-			if inRange(it.ranges, t.at) {
+			owned := inRange(it.ranges, t.at)
+			key := codexTurnKey{t.np.Thread, t.at.UnixNano(), t.out}
+			known := j.source == toolid.Codex && key.thread != "" // without a thread id nothing proves a copy
+			if owned && !(known && countedTurns[key]) {
 				tmp.addTurn(j.source, j.parser, t, false)
-				j.addProject(t)
 				j.turns++
-			} else if j.projectRescan.has(t.at) {
-				j.addProject(t)
+				newTurns = append(newTurns, key)
 			}
+			if (owned || j.projectRescan.has(t.at)) && !(known && countedNames[key]) {
+				j.addProject(t)
+				newNames = append(newNames, key)
+			}
+		}
+		for _, k := range newTurns {
+			countedTurns[k] = true
+		}
+		for _, k := range newNames {
+			countedNames[k] = true
 		}
 	}
 	for _, r := range tmp.Rows {
@@ -1049,8 +1089,18 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 			}
 			return nil
 		}
-		if d.Type()&os.ModeSymlink != 0 || !strings.HasSuffix(path, ".jsonl") || !strings.HasPrefix(d.Name(), j.prefix) {
+		if d.Type()&os.ModeSymlink != 0 || !strings.HasPrefix(d.Name(), j.prefix) {
 			return nil
+		}
+		if !strings.HasSuffix(path, ".jsonl") {
+			// ccusage codex reader.rs: Codex compresses cold rollouts to .jsonl.zst. The plain copy
+			// wins while both exist (resuming restores it before the .zst is removed).
+			if j.source != toolid.Codex || !isZstRollout(path) {
+				return nil
+			}
+			if twin, e := os.Lstat(strings.TrimSuffix(path, ".zst")); e == nil && twin.Mode().IsRegular() && !twin.ModTime().Before(since) {
+				return nil
+			}
 		}
 		fi, err := d.Info()
 		if err != nil || !fi.Mode().IsRegular() {
@@ -1086,14 +1136,27 @@ func readWhole(admitted func() error, path string, p parser) ([]turn, error) {
 		return nil, err
 	}
 	defer fh.Close()
-	if fi, err := fh.Stat(); err != nil || !fi.Mode().IsRegular() {
+	fi, err := fh.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
+	}
+	if isZstRollout(fh.Name()) && fi.Size() == 0 {
+		return nil, io.ErrUnexpectedEOF // even an empty log has a zstd frame: the write was cut off
+	}
+	var src io.Reader = fh
+	if isZstRollout(fh.Name()) {
+		dec, err := zstd.NewReader(fh, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(256<<20))
+		if err != nil {
+			return nil, err
+		}
+		defer dec.Close()
+		src = dec
 	}
 	// The read buffer and the line buffer are reused from log to log: a first-run import opens
 	// hundreds of logs, and fresh 256 KB buffers for each were a fifth of its allocations.
 	buf := wholeBufs.Get().(*wholeBuf)
 	defer buf.put()
-	buf.r.Reset(fh)
+	buf.r.Reset(src)
 	r := buf.r
 	var off int64
 	line := buf.line
@@ -1109,7 +1172,7 @@ func readWhole(admitted func() error, path string, p parser) ([]turn, error) {
 			line = b
 		}
 		if err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			if errors.Is(err, io.EOF) || (!isZstRollout(fh.Name()) && errors.Is(err, io.ErrUnexpectedEOF)) {
 				break
 			}
 			return nil, err
@@ -1593,6 +1656,9 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 			if err := admitted(); err != nil {
 				return 0, nil, "SKIP"
 			}
+			if source == toolid.Codex {
+				path = existingRolloutEncoding(path)
+			}
 			p := newAccountingLogParser(source, path)
 			p.diagnostic = &usageDiagnostic{}
 			if _, err := readWhole(admitted, path, p); err != nil {
@@ -1681,4 +1747,28 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 		ids = append(ids, id)
 	}
 	return len(sessions), ids, state
+}
+
+// isZstRollout: a Codex rollout Codex compressed (name.jsonl.zst).
+func isZstRollout(path string) bool { return strings.HasSuffix(path, ".jsonl.zst") }
+
+// otherRolloutEncoding is the same rollout in its other encoding ("" for any other file).
+func otherRolloutEncoding(path string) string {
+	switch {
+	case isZstRollout(path):
+		return strings.TrimSuffix(path, ".zst")
+	case strings.HasSuffix(path, ".jsonl"):
+		return path + ".zst"
+	}
+	return ""
+}
+
+// existingRolloutEncoding resolves a rollout moved between discovery and reading.
+func existingRolloutEncoding(path string) string {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		if other := otherRolloutEncoding(path); other != "" {
+			return other
+		}
+	}
+	return path
 }
