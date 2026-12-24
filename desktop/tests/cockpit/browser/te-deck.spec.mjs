@@ -580,6 +580,26 @@ for (const [locale, label, title] of [
   });
 }
 
+for (const locale of ['en', 'zh-CN']) {
+  test(`#2991: every local usage state fits the narrow usage column (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const tool = data.projection.rows[3].id;
+    const cell = page.locator('[data-role=quota-home-usage]').nth(3);
+    const seen = new Set();
+    for (const availability of ['consent_required', 'empty', 'not_counted', 'not_offered', 'not_detected', 'not_supported_yet', 'partial', 'stale', 'denied', 'off', 'privacy_blocked']) {
+      data.history.providerHistory = [{ tool, availability }];
+      expect(await receive('display', { data })).toBe(true);
+      const lines = cell.locator('small');
+      await expect(lines.first()).toHaveAttribute('title', /.+/);
+      seen.add(await cell.textContent());
+      expect(await lines.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)), availability).toBe(true);
+    }
+    // The last two are one state for the reader: off.
+    expect(seen.size).toBe(10);
+  });
+}
+
 test('Signed Deck redesign: use a tighter specialty in its own quota column and keep every window in detail', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   const data = quotaHomeDesignFixture();

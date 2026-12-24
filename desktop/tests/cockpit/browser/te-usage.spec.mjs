@@ -682,6 +682,40 @@ test('Usage ellipsizes a long model name within the signed grid and exposes its 
   expect(widths.text).toBeGreaterThan(widths.available);
 });
 
+test('#2492: the 100 pt name column shows "Claude Code" whole, ellipsizes a longer name with its hover text, and cuts nothing beside it', async ({ page }) => {
+  const data = usageSample(), long = 'A subscription with a long name';
+  data.projection.rows[2].name = { en: long, zh: long };
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const rows = page.locator('[data-role=te-usage-rows]');
+  for (const locale of ['en', 'zh-CN']) for (const range of [0, 1, 2]) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await page.locator('[data-role=te-range-key]').nth(range).click();
+    const claude = rows.getByTitle('Claude Code', { exact: true }), other = rows.getByTitle(long, { exact: true });
+    await expect(claude).toHaveText('Claude Code');
+    expect(await claude.evaluate(node => [node.closest('.te-usage-name').offsetWidth, node.scrollWidth <= node.clientWidth])).toEqual([100, true]);
+    await expect(other).toHaveText(long);
+    await expect(other).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await other.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+    // The chart column gives the 12 pt: its curve keeps its width, and no cell or heading reaches into the next one.
+    const grid = await page.locator('.te-screen > .te-top').evaluate(top => {
+      const trends = [...top.querySelectorAll('[data-role=te-usage-trend]')].map(node => node.getBoundingClientRect().width);
+      const cut = [...top.querySelectorAll('.te-usage-labels, .te-usage-row')].flatMap(line => {
+        const cells = [...line.children], end = line.getBoundingClientRect().right;
+        return cells.filter((cell, index) => {
+          const content = document.createRange(); content.selectNodeContents(cell);
+          const limit = cells[index + 1]?.getBoundingClientRect().left ?? end;
+          const right = index === 0 ? cell.getBoundingClientRect().right : content.getBoundingClientRect().right;
+          return right > limit + .5 || [...cell.querySelectorAll('small, b, .te-muted')].some(node => index && node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).display !== 'inline');
+        }).map(cell => cell.textContent.trim());
+      });
+      return { trends, cut };
+    });
+    expect(grid.trends.length).toBeGreaterThan(0);
+    expect(grid).toEqual({ trends: grid.trends.map(() => 96), cut: [] });
+  }
+});
+
 test('Long Usage heading stays clear of the daily column in English and Chinese', async ({ page }) => {
   const data = usageSample();
   data.projection.rows[0].name = { en: 'ZCode / GLM Coding', zh: 'ZCode / GLM Coding' };
