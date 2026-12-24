@@ -31,7 +31,35 @@ export function registryProblems(registry) {
     }
   }
   if (!ID.test(registry.default ?? "") || !(registry.default in scenarios)) problems.push("default must name a registered scenario");
+  const surfaces = registry.surfaces ?? [];
+  if (!Array.isArray(surfaces)) return [...problems, "surfaces must be a list"];
+  for (const s of surfaces) {
+    if (typeof s?.path !== "string" || !s.path.endsWith("/") || !plainPath(s.path.slice(0, -1))) problems.push(`surface ${s?.path}: path must be a directory ending in /`);
+    if (!Array.isArray(s?.scenarios) || !s.scenarios.length || !s.scenarios.every((id) => Object.hasOwn(scenarios, id))) {
+      problems.push(`surface ${s?.path}: scenarios must list registered ids`);
+    }
+  }
   return problems;
+}
+
+const DECLARED = /^\s*design-captures\s*:/im;
+export const declares = (body) => DECLARED.test(body ?? "");
+const visualLines = (body) => String(body ?? "").split("\n")
+  .flatMap((line) => /^\s*Visual-change\s*:[ \t]*(\S.*)/i.exec(line.replace(/[*`]/g, ""))?.[1] ?? []);
+const isNone = (value) => /^none\b/i.test(value);
+// A Visual-change line that declares something: bold or code marks aside, a value that does not start with "none".
+export const visualChange = (body) => visualLines(body).some((value) => !isNone(value));
+
+// Why a PR needs a Design-captures line it does not have, or null. paths: its changed files. A change under a registered
+// surface needs one unless every Visual-change line says none, and there is one: silence is not a declaration.
+export function missingDeclaration(body, paths, registry) {
+  const touched = (registry.surfaces ?? []).filter((s) => paths.some((p) => p.startsWith(s.path)));
+  if (!touched.length || declares(body)) return null;
+  if (visualLines(body).length && !visualChange(body)) return null;
+  const ids = [...new Set(touched.flatMap((s) => s.scenarios))];
+  return `This PR changes ${touched.map((s) => s.path).join(", ")}, which design captures show, but its body has no Design-captures line. ` +
+    `Add "Design-captures: <id>[, <id>...]" with the scenarios that show the change (for these paths: ${ids.join(", ")}), ` +
+    'or "Visual-change: none" when nothing visible changes. See docs/design-captures.md';
 }
 
 // Returns { ids } or { error }. No declaration selects the registry default.
@@ -56,15 +84,18 @@ export function parseDeclaration(body, registry) {
   return { ids };
 }
 
-export function plan(body, registry) {
+export function plan(body, registry, paths = []) {
   const parsed = parseDeclaration(body, registry);
   if (parsed.error) return parsed;
+  const missing = missingDeclaration(body, paths, registry);
+  if (missing) return { error: missing };
   return { scenarios: parsed.ids.map((id) => ({ id, ...registry.scenarios[id] })), npm: parsed.ids.some((id) => registry.scenarios[id].npmBuild) };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const registry = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-  const result = plan(process.env.PR_BODY ?? "", registry);
+  const paths = process.env.CHANGED_FILES ? fs.readFileSync(process.env.CHANGED_FILES, "utf8").split("\n").filter(Boolean) : [];
+  const result = plan(process.env.PR_BODY ?? "", registry, paths);
   if (result.error) {
     console.log(`::error::${result.error}`);
     process.exit(1);

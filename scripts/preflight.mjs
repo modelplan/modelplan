@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { findRouteContracts, replayPassed, routeContracts } from "./merge-gates/route-contracts.mjs";
 import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
 import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
+import { missingDeclaration } from "./design-captures-plan.mjs";
 
 export const STAMP_HEADER = "preflight v1";
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
@@ -344,6 +345,10 @@ export function prFormatReport(body, paths) {
     needs.push("Visual-change: <area> (areas in desktop/tests/cockpit/visual-areas.json), or Visual-change: none");
     if (body !== null && !parseVisualChange(body).present) fails.push("visual paths changed but the PR body has no Visual-change: line. Fix: add 'Visual-change: <area>' (areas in desktop/tests/cockpit/visual-areas.json) or 'Visual-change: none'.");
   }
+  const captures = JSON.parse(readFileSync(new URL("../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
+  if (missingDeclaration("", paths, captures)) needs.push("Design-captures: <id>[, <id>...] (docs/design-captures.md), or Visual-change: none");
+  const undeclared = body === null ? null : missingDeclaration(body, paths, captures);
+  if (undeclared) fails.push(undeclared);
   needs.push("Decisions: D<n> ... (if you cite decisions): each D<n> needs an added test whose title names it as a delimited token, or write 'D<n> (no-build)'");
   return { fails, needs };
 }
@@ -433,7 +438,7 @@ async function main() {
     for (const n of format.needs) console.log(`        - ${n}`);
   } else {
     for (const f of format.fails) { failed++; console.log(`FAIL  pr-format: ${f}`); }
-    if (!format.fails.length) { console.log("PASS  pr-format: Visual-change line"); ran.push("pr-format: Visual-change line"); }
+    if (!format.fails.length) { console.log("PASS  pr-format: Visual-change and Design-captures lines"); ran.push("pr-format: Visual-change and Design-captures lines"); }
     const args = ["scripts/check-pr-body.mjs", "--body-file", bodyFile, "--base", "origin/main"];
     const r = await runBodyCheck(root, "origin/main", args, process.env);
     const label = `pr body: node ${args.join(" ")}`;
