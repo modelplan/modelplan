@@ -60,6 +60,12 @@ func link(t *testing.T, target, path string) {
 
 func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 
+// clearedData: the data folder is gone, or holds only the lock files a reset keeps there.
+func clearedData(dir string) bool {
+	entries, _ := os.ReadDir(dir)
+	return len(entries) == 0 || len(entries) == 1 && onlyDataLocks(dir, entries[0].Name())
+}
+
 // cleared: dir holds nothing but consent's lock files, or is gone.
 func cleared(dir string) bool {
 	entries, _ := os.ReadDir(dir)
@@ -89,7 +95,7 @@ func TestLinksInsideAreNotFollowed(t *testing.T) {
 	link(t, filepath.Join(h, "outside"), filepath.Join(h, dataDir(t, h), "observed"))
 	link(t, single, filepath.Join(h, dataDir(t, h), "nested", "state.json"))
 	apply(t)
-	if !cleared(filepath.Join(h, ".config", "modelplan")) || exists(filepath.Join(h, dataDir(t, h))) {
+	if !cleared(filepath.Join(h, ".config", "modelplan")) || !clearedData(filepath.Join(h, dataDir(t, h))) {
 		t.Error("ModelPlan's folders are still there")
 	}
 	if !exists(outside) || !exists(single) {
@@ -159,7 +165,7 @@ func TestChosenDataFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	apply(t)
-	if entries, _ := os.ReadDir(chosen); len(entries) != 1 || !exists(finder) || exists(settings) {
+	if entries, _ := os.ReadDir(chosen); len(entries) != 2 || !exists(finder) || !onlyDataLocks(chosen, "observed") || exists(settings) {
 		t.Errorf("left %v", entries)
 	}
 	if !exists(standard) {
@@ -330,7 +336,7 @@ func TestConsentChangeAroundTheReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unlock, err := lockFile(file + ".lock")
+	_, unlock, err := lockFile(file + ".lock")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +550,7 @@ func TestExactPlacesOfEachProfile(t *testing.T) {
 	put(t, moved, "modelplan", "state.json")
 	goos = "linux"
 	apply(t)
-	if exists(filepath.Join(moved, "modelplan")) || !exists(filepath.Join(standard, "state.json")) {
+	if !clearedData(filepath.Join(moved, "modelplan")) || !exists(filepath.Join(standard, "state.json")) {
 		t.Error("the reset did not follow the user cache folder")
 	}
 }
@@ -565,7 +571,7 @@ func TestResetAfterAChangedProfile(t *testing.T) {
 	put(t, root, "engine", "cache", "state.json")
 	t.Setenv("MODELPLAN_PROFILE_ROOT", root)
 	apply(t)
-	if !cleared(filepath.Join(root, "engine", "config")) || exists(filepath.Join(root, "engine", "cache")) || !exists(settings) {
+	if !cleared(filepath.Join(root, "engine", "config")) || !clearedData(filepath.Join(root, "engine", "cache")) || !exists(settings) {
 		t.Fatal("the reset did not stay in the selected profile")
 	}
 	link(t, filepath.Dir(outside), filepath.Join(root, "engine", "cache"))
@@ -585,7 +591,7 @@ func TestResetAfterAChangedProfile(t *testing.T) {
 		t.Fatalf("%+v %v", plan, err)
 	}
 	apply(t)
-	if exists(chosen) || exists(settings) || !exists(outside) || !exists(plan.OtherCache) {
+	if !clearedData(chosen) || exists(settings) || !exists(outside) || !exists(plan.OtherCache) {
 		t.Error("the reset removed something else than it named")
 	}
 }

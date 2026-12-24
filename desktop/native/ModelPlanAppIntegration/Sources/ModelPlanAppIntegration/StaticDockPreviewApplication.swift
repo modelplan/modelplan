@@ -35,6 +35,10 @@ import ModelPlanCommunityHost
                 guard let application else { return }
                 Task { try? await application.editor.commit(.dockPlacement(displayID: displayID, edge: next, alongFraction: fraction)) }
             }
+            dock.commitFloatingPlacement = { [weak application] displayID, next, fraction, floating in
+                guard let application else { return }
+                Task { try? await application.editor.commit(.dockPlacement(displayID: displayID, edge: next, alongFraction: fraction, floating: floating)) }
+            }
             dock.displayChoicesChanged = { [weak application] displays in
                 guard let application else { return }
                 var current = application.editor.context

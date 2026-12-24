@@ -138,7 +138,7 @@ import ModelPlanTEShell
         display?.selectItem(at: index)
         let edgeName = p.dockEdge == .left ? t("左边", "left") : t("右边", "right")
         page.update(row: "dockEdge", enabled: true,
-                    note: floating ? t("放在哪就停在哪，不吸边", "Stays where you leave it; it does not snap to an edge")
+                    note: floating ? t("停在你放下的位置；放到屏幕边缘时会贴边。", "Stays where you leave it. Dropped at a screen edge, it docks there.")
                                    : t("贴在屏幕\(edgeName)，可以沿边上下拖", "Docked to the \(edgeName) edge of the screen; drag it up or down along the edge"))
         page.update(row: "autoHide", enabled: !floating,
                     note: floating ? t("自由浮动时不收起；位置改成左或右才能用", "A free-floating bar does not collapse; set Position to Left or Right to use it")
