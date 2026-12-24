@@ -1932,7 +1932,8 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(page.locator('[data-role=te-where-sessions]')).toContainText('Session 1');
       await capture('where-eight');
       expect(await receive('display', { data: teEdgeFixture('where-notices') })).toBe(true);
-      await expect(page.locator('[data-role=te-where-sessions] .te-muted')).toBeVisible();
+      // #2501: with four rows listed, the account sentence stands under the projects, not over a row.
+      await expect(page.locator('[data-role=te-where-account]')).toBeVisible();
       await capture('where-notices');
       expect(await receive('display', { data: teEdgeFixture('where-other-sessions') })).toBe(true);
       await expect(page.locator('[data-role=te-where-sessions] .te-muted')).toContainText(locale === 'en' ? 'More not listed' : '还有会话未列出');
