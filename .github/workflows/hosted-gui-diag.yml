@@ -14,7 +14,7 @@ concurrency:
 jobs:
   diagnose:
     runs-on: macos-15
-    timeout-minutes: 175
+    timeout-minutes: 90
     env:
       MACOSX_DEPLOYMENT_TARGET: '14.0'
       PKG: desktop/native/ModelPlanAppIntegration
@@ -70,8 +70,8 @@ jobs:
           tail -2 "$DIAG/build.log"
           swift test list --package-path "$PKG" --scratch-path "$SCRATCH" --skip-build > "$DIAG/list.txt" 2>> "$DIAG/build.log"
           wc -l "$DIAG/list.txt"
-      - name: Run the GUI classes alone, then the suspects, then the whole leg
-        timeout-minutes: 125
+      - name: Run the hanging test alone, then the rest of the leg
+        timeout-minutes: 45
         env:
           NSUnbufferedIO: 'YES'
           PYTHONUNBUFFERED: '1'
@@ -128,7 +128,7 @@ jobs:
               for line in lines:
                   if re.match(r"\s{2,6}\d+ Thread_", line):
                       if on: break
-                      on = "main-thread" in line
+                      on = "main-thread" in line or "Main Thread" in line
                   if on:
                       if not line.strip(): break
                       out.append(line)
@@ -229,31 +229,15 @@ jobs:
 
           def minutes(): return (time.time() - START) / 60
 
-          print("::group::A. every GUI class alone")
-          for name, ids in classes.items():
-              if minutes() > 70: print(f"budget used, {name} and later classes not run"); break
-              row, left, turn = direct(name, ids), ids, 1
-              # After a hang or a crash, run the rest of the class without that test, so the table covers the class.
-              while row["open"] and (row["status"] == "hung" or row["status"].startswith("crashed")) and turn < 4:
-                  stuck = row["open"][0]
-                  left = [i for i in left if i != stuck]
-                  if not left: break
-                  turn += 1
-                  row = direct(f"{name}-without-{turn - 1}", left)
-          print("::endgroup::\n::group::B. suspects with their predecessors")
-          names = list(classes)
-          suspects = ["DialogSheetTests", "DockBehaviourTests", "DockClickFocusTests"]
-          for name in suspects:
-              if name in classes and "DiagnosticsBundleTests" in classes and minutes() < 80:
-                  direct(f"DiagnosticsBundleTests+{name}", classes["DiagnosticsBundleTests"] + classes[name])
-          for name in suspects:
-              if name in classes and minutes() < 90:
-                  before = names[:names.index(name)]
-                  direct(f"all-before+{name}", [i for n in before + [name] for i in classes[n]], 700, 100)
-          print("::endgroup::\n::group::C. the whole hosted leg as trusted-mac.yml ran it (swift test, piped)")
-          if minutes() < 95:
-              command = ["swift", "test", "--package-path", os.environ["PKG"], "--scratch-path", SCRATCH, "--jobs", "2", "--skip-build", *ARGS]
-              execute("whole-leg", ["bash", "-c", '"$@" 2>&1 | tee "$DIAG/whole-leg-tee.log"', "leg", *command], 1300, 150)
+          # Run 1 ran every class alone and found one hanging test. This run prints its stack, then runs the rest of the leg in
+          # one process without it, to see whether another hang waits behind it. The test itself is not changed.
+          STUCK = "DockBehaviourTests/testRasterDefaultHostDragCarriesPanelAndRestoresAtBothScales"
+          print("::group::A. the hanging test alone")
+          direct("hanging-test-alone", [f"{MODULE}.{STUCK}"], 120, 30)
+          print("::endgroup::\n::group::B. the whole hosted leg without that test (swift test, piped)")
+          command = ["swift", "test", "--package-path", os.environ["PKG"], "--scratch-path", SCRATCH, "--jobs", "2", "--skip-build",
+                     *ARGS, "--skip", "^" + re.escape(f"{MODULE}.{STUCK}") + "$"]
+          execute("whole-leg-without-hanging-test", ["bash", "-c", '"$@" 2>&1 | tee "$DIAG/whole-leg-tee.log"', "leg", *command], 1500, 150)
           print("::endgroup::")
           write()
           print((DIAG / "table.md").read_text())
