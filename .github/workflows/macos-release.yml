@@ -126,9 +126,13 @@ jobs:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           GITHUB_TOKEN: ${{ github.token }}
           INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }} # as train-ok.yml: both judge a train by the same rules
+          OWNER_TEST: ${{ inputs.owner_test }}
+        # A public release needs the owner hardware evidence too. The private owner test build does not; the step names what was not run (#3053).
         run: |
           set -euo pipefail
-          node scripts/train/train.mjs verify --sha "$EXPECTED_SHA" || { echo "::error::$EXPECTED_SHA has no full train proof"; exit 1; }
+          owed=
+          [ "$OWNER_TEST" != true ] || owed=--allow-owed
+          node scripts/train/train.mjs verify --sha "$EXPECTED_SHA" ${owed:+"$owed"} || { echo "::error::$EXPECTED_SHA has no full train proof"; exit 1; }
       - name: Require a higher build number than the published one, then accept the commit
         id: accept
         env:

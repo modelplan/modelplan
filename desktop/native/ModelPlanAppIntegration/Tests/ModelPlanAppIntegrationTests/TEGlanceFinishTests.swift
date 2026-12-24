@@ -78,13 +78,13 @@ import ModelPlanTEShell
             body.finish = finish
             let actual = try bitmap { _ in body.draw(bounds) }
             let hull = try bitmap { TEGlancePlate.draw(in: $0, size: size, finish: finish) }
-            // The keys are x 180...256 and 264...340, y 12...36: row 36 is the first one under them.
-            for x in [218, 302] {
-                let shade = 1 - (try red(actual, x, 36) / red(hull, x, 36))
+            // The keys are x 196...272 and 280...356, y 20...44 (TEGlanceBodyView.draw): row 44 is the first one under them.
+            for x in [234, 318] {
+                let shade = 1 - (try red(actual, x, 44) / red(hull, x, 44))
                 XCTAssertGreaterThan(shade, 0.08, "\(finish), under the key at x \(x)")
-                XCTAssertEqual(try red(actual, x, 24), try red(hull, x, 24), accuracy: 2.0 / 255, "\(finish), the page draws the key")
+                XCTAssertEqual(try red(actual, x, 32), try red(hull, x, 32), accuracy: 2.0 / 255, "\(finish), the page draws the key")
             }
-            XCTAssertEqual(try red(actual, 100, 36), try red(hull, 100, 36), accuracy: 2.0 / 255, "\(finish), away from the keys")
+            XCTAssertEqual(try red(actual, 100, 44), try red(hull, 100, 44), accuracy: 2.0 / 255, "\(finish), away from the keys")
         }
     }
 

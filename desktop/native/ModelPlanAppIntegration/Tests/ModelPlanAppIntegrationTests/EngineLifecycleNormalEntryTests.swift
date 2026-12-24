@@ -1250,15 +1250,15 @@ private actor LifecycleEngine: EngineClient {
             return root.subviews.lazy.compactMap { button(id, in: $0) }.first
         }
 
-        for (language, reveal, cockpit, settings, close) in [
-            (SettingsLanguage.english, "Show Quota Bar", "Open Deck", "Settings", "Close"),
-            (.chinese, "显示额度条", "打开完整面板", "设置", "关闭"),
+        for (language, tucked, cockpit, settings, close) in [
+            (SettingsLanguage.english, "Quota Bar (tucked away)", "Open Deck", "Settings", "Close"),
+            (.chinese, "额度条（已收起）", "打开完整面板", "设置", "关闭"),
         ] {
             _ = try await editor.commit(SettingsB21Edit.language(language))
             try await wait({ dock.edgePresentation?.state == .sliver }, seconds: 4)
             let placement = try XCTUnwrap(dock.edgePresentation?.placement)
             let strip = try dock.prepareSliver(size: placement.sliverFrame.size)
-            XCTAssertEqual(strip.accessibilityLabel(), reveal)
+            XCTAssertTrue(strip.accessibilityLabel()?.hasPrefix(tucked) == true, strip.accessibilityLabel() ?? "no label")
             XCTAssertTrue(strip.accessibilityPerformPress(), "VoiceOver can reveal the actual strip")
             try await wait { dock.edgePresentation?.state == .expanded }
             let view = dock.dockView
