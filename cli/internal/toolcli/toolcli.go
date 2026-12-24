@@ -145,8 +145,11 @@ func foreignRuntime(p string) bool {
 	return false
 }
 
-// usable is a PATH or fallback candidate: present and not another app's runtime.
-func usable(p string, exists func(string) bool) bool { return exists(p) && !foreignRuntime(p) }
+// usable is a PATH or fallback candidate: present, not another app's runtime and not a wrapper
+// that leads to one.
+func usable(p string, exists func(string) bool) bool {
+	return exists(p) && !foreignRuntime(p) && judgeScript(p) != scriptIntoBundle
+}
 
 // onPath walks pathEnv like exec.LookPath but skips other apps' bundled runtimes,
 // so a user-installed node later on PATH is still found.
@@ -213,6 +216,12 @@ func locateNode(home, script, pathEnv string, exists func(string) bool) string {
 func NodeCommandContext(ctx context.Context, script, nearby string, args ...string) (*exec.Cmd, error) {
 	if InsideOtherApp(script) || InsideOtherApp(nearby) {
 		return nil, ErrInsideAppBundle
+	}
+	// Command below judges only Node; the script Node is given is judged here.
+	for _, p := range []string{script, nearby} {
+		if err := unjudgedRefusal(ctx, p); err != nil {
+			return nil, err
+		}
 	}
 	home, _ := os.UserHomeDir()
 	node := resolveNode(home, nearby)

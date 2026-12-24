@@ -360,7 +360,9 @@ function conclusionLine(c: TE, event: QuotaEvent, selected: QuotaRow | undefined
   const mark = kind === 'forecast' ? '<i class="te-badge te-warning" aria-hidden="true">!</i>' :
     `<i class="te-tape-event-mark" data-mark="${tapeEventMark(kind)}" aria-hidden="true"></i>`;
   const name = selected ? '' : `<button type="button" class="te-glance-event-name" data-act="glance-open" data-member="${html(event.row.id)}" title="${html(memberName(c, event.row))}">${nameHTML(memberName(c, event.row), 'b')}${chevron}</button> `;
-  return `${mark}${name}<span data-estimate="${isTapeEstimate(event)}" data-compact="${html(strip(say('')))}" title="${html(whole)}">${html(strip(whole))}</span>${
+  // #2919: an announced reset's shorter form drops "(unconfirmed)"; its mark says it is only announced.
+  const compact = kind === 'announced' ? words.announcedShort(time) : strip(say(''));
+  return `${mark}${name}<span data-estimate="${isTapeEstimate(event)}"${kind === 'announced' ? ' data-announced' : ''} data-compact="${html(compact)}" title="${html(whole)}">${html(strip(whole))}</span>${
     basis ? ` <small data-role="glance-basis">${html(basis)}</small>` : ''}`;
 }
 
@@ -418,9 +420,22 @@ export function fitGlance(c: TE) {
   const basis = line?.querySelector<HTMLElement>('[data-role=glance-basis]');
   const detail = line?.querySelector<HTMLElement>('[data-compact]'), name = line?.querySelector<HTMLElement>('b');
   if (!line) return;
-  const cut = () => line.scrollWidth > line.clientWidth || !!name && name.scrollWidth > name.clientWidth;
+  const announced = detail?.hasAttribute('data-announced');
+  const cut = () => {
+    if (!announced) return line.scrollWidth > line.clientWidth || !!name && name.scrollWidth > name.clientWidth;
+    // #2919: measured with the name at its full width and in fractions: a cut of under a point already draws "…", and
+    // scrollWidth, a whole number, can miss it.
+    const member = name?.closest('button');
+    if (member) member.style.flexShrink = '0';
+    const over = detail!.getBoundingClientRect().right > line.getBoundingClientRect().right + .05;
+    if (member) member.style.flexShrink = '';
+    return over;
+  };
+  detail?.removeAttribute('data-tight');
   if (basis) basis.hidden = false;
   if (detail) detail.textContent = basis ? detail.title.replace(basis.textContent!, '').trimEnd() : detail.title;
   if (basis && cut()) basis.hidden = true;
   if (detail && cut()) detail.textContent = detail.dataset.compact!;
+  // #2919: beside a long name such as "Claude Code" the short announced sentence can still be a few points too long.
+  if (announced && cut()) detail!.setAttribute('data-tight', '');
 }
