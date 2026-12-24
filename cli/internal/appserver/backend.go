@@ -58,6 +58,8 @@ type CredentialNeed struct {
 
 	// The engine records the refresh trigger on the operation before opening it.
 	manualRefresh bool
+	// member: the user asked for this one subscription, so the do-not-read list does not apply.
+	member bool
 }
 
 // Backend is U3's seam to the shared U2 consent/read-state implementation. Get

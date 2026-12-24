@@ -48,7 +48,7 @@ func (j *importJob) readBackground(admitted func() error, path string, ranges []
 		return err
 	}
 	fi, err := os.Stat(path)
-	usage := newAccountingParser(j.source, fileKey(path))
+	usage := newAccountingLogParser(j.source, path)
 	if err == nil {
 		_, err = readWhole(admitted, path, usage)
 	}

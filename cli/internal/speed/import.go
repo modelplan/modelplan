@@ -860,7 +860,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			c.prior, c.mine = seen, map[string]bool{}
 		}
 		infoBefore, statErr := os.Stat(p)
-		usage := newAccountingParser(j.source, fileKey(p))
+		usage := newAccountingLogParser(j.source, p)
 		turns, err := readWhole(admitted, p, &accountingTee{parser: parser, usage: usage})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -1628,7 +1628,7 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 			if source == toolid.Codex {
 				path = existingRolloutEncoding(path)
 			}
-			p := newAccountingParser(source, fileKey(path))
+			p := newAccountingLogParser(source, path)
 			p.diagnostic = &usageDiagnostic{}
 			if _, err := readWhole(admitted, path, p); err != nil {
 				if errors.Is(err, errGrantWithdrawn) {

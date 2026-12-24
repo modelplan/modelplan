@@ -112,8 +112,8 @@ func TestImportForkOfCompressedParentCountsReplayOnce(t *testing.T) {
 	dir := filepath.Join(f.home, "sessions", "2026", "10")
 	parent := f.metaLog(dir, "rollout-p-0199aaaa-0000-7000-8000-000000000001.jsonl", -4, -3)
 	// Forked after the parent's last turn: the header and the replayed history are stamped with the
-	// fork instant, and only the last turn is later. Without the parent the burst rule would drop
-	// the replay and leave 1, so 3 also proves that the compressed parent was read.
+	// fork instant, and only the last turn is later. The replay is dropped only by matching the
+	// stored parent; an unread parent also gives 3, so its own two responses are checked too.
 	const fork, cfg = -2.5 * dayS, `{"model":"codex-fixture","effort":"high"}`
 	lines := []string{cx(fork, "session_meta", `{"id":"0199bbbb-0000-7000-8000-000000000002","forked_from_id":"0199aaaa-0000-7000-8000-000000000001","source":"cli"}`)}
 	for range 2 {
@@ -123,11 +123,14 @@ func TestImportForkOfCompressedParentCountsReplayOnce(t *testing.T) {
 	child := filepath.Join(dir, "rollout-c-0199bbbb-0000-7000-8000-000000000002.jsonl")
 	writeLines(t, child, lines...)
 	os.Chtimes(child, f.now, f.now)
-	zstOf(t, f, parent, parent[:len(parent)-len(".jsonl")])
+	z := zstOf(t, f, parent, parent[:len(parent)-len(".jsonl")])
 	os.Remove(parent)
 	f.run(30, both())
 	if n := codexResponses(f.cache); n != 3 {
 		t.Fatalf("codex responses %d, want 3 (2 parent + 1 new in the fork)", n)
+	}
+	if l, _ := loadAccounting(f.cache); len(l.Files[fileKey(z)].Records) != 2 {
+		t.Fatalf("compressed parent stored %d responses, want 2", len(l.Files[fileKey(z)].Records))
 	}
 }
 
