@@ -2,11 +2,18 @@
 package quota
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -168,4 +175,129 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 		in.Accounts = append(in.Accounts, value)
 		in.Profiles = append(in.Profiles, profile)
 	}
+}
+
+// readBefore is the fact "this tool was read before on this Mac" (D942). It holds the local references
+// of the subscriptions that had a reading and nothing else: no value, time, plan or account name. It
+// lies beside the read schedule, so every withdrawal, Forget and reset erases both.
+type readBefore struct {
+	SubscriptionRefs []string `json:"subscriptionRefs"`
+}
+
+const readBeforeMaxRefs = 16
+
+var readBeforeRef = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+func readBeforePath(cache, tool string) string {
+	return filepath.Join(cache, "read-schedule", tool+".read-before.json")
+}
+
+func eraseReadBefore(cache, tool string) error {
+	if cache == "" || !consent.ValidTool(tool) {
+		return nil
+	}
+	if err := os.Remove(readBeforePath(cache, tool)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func loadReadBefore(cache, tool string) (rows.Established, bool) {
+	if cache == "" || !consent.ValidTool(tool) {
+		return rows.Established{}, false
+	}
+	b, status := readBounded(readBeforePath(cache, tool), 4<<10)
+	if status != "" {
+		return rows.Established{}, false
+	}
+	var record readBefore
+	if json.Unmarshal(b, &record) != nil {
+		return rows.Established{}, false
+	}
+	refs := slices.DeleteFunc(record.SubscriptionRefs, func(ref string) bool { return !readBeforeRef.MatchString(ref) })
+	return rows.Established{SubscriptionRefs: refs[:min(len(refs), readBeforeMaxRefs)]}, true
+}
+
+// AddReadBefore adds the recorded tools to in.Established. An entry the report proved itself stands: it
+// knows more about the account. The references are left out once the login or the grant changed, because
+// they may then be another account's.
+func AddReadBefore(in *rows.Input, cache string) {
+	for _, record := range in.Consents {
+		tool := rows.CanonicalTool(record.ToolID)
+		if _, proven := in.Established[tool]; proven {
+			continue
+		}
+		e, ok := loadReadBefore(cache, tool)
+		if !ok {
+			continue
+		}
+		if slices.ContainsFunc(in.Profiles, func(p rows.ProfileState) bool {
+			return p.DeclaredPlanID == "" && rows.CanonicalTool(p.ToolID) == tool && (p.LoginChanged || p.GenerationChanged)
+		}) {
+			e = rows.Established{}
+		}
+		if in.Established == nil {
+			in.Established = map[string]rows.Established{}
+		}
+		in.Established[tool] = e
+	}
+}
+
+// RememberReadBefore records which tools the projection shows with a reading. It writes only when the
+// fact changes, and only under the consent the projection was built with: a withdrawal in between wins.
+// A busy lock is no loss, because the next view records the same.
+func RememberReadBefore(cache string, projection rows.Projection, fence consent.Fence) {
+	if cache == "" {
+		return
+	}
+	for _, row := range projection.Rows {
+		if row.Kind != rows.KindTool || !consent.ValidTool(row.ID) {
+			continue
+		}
+		known, exists := loadReadBefore(cache, row.ID)
+		refs, reading := []string{}, false
+		for _, a := range row.Accounts {
+			valued := a.ValueState != rows.ValueStateNone
+			reading = reading || valued
+			if a.SubscriptionRef != nil && !slices.Contains(refs, *a.SubscriptionRef) &&
+				(valued || slices.Contains(known.SubscriptionRefs, *a.SubscriptionRef)) {
+				refs = append(refs, *a.SubscriptionRef)
+			}
+		}
+		slices.Sort(refs)
+		refs = refs[:min(len(refs), readBeforeMaxRefs)]
+		// A reading without a place (a free plan, D322) is no place to keep.
+		placed := slices.Contains(row.Surfaces, rows.SurfaceDock)
+		if !reading || placed && exists && slices.Equal(refs, known.SubscriptionRefs) || !placed && !exists {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		_ = consent.PublishContext(ctx, fence, func() error {
+			if !placed {
+				return eraseReadBefore(cache, row.ID)
+			}
+			return writeReadBefore(readBeforePath(cache, row.ID), readBefore{SubscriptionRefs: refs})
+		})
+		cancel()
+	}
+}
+
+func writeReadBefore(path string, record readBefore) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	b, _ := json.Marshal(record)
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(append(b, '\n'))
+	if closed := f.Close(); err == nil {
+		err = closed
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }

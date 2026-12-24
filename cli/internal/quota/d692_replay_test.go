@@ -32,7 +32,7 @@ func replayCard(t *testing.T, cache, tool string, now time.Time) (rows.Row, conn
 	report := quota.ReadPermitted(paths, now)
 	in := admission.RowsInput(now)
 	in.Catalogue = []rows.CatalogueEntry{{ToolID: tool, Detected: true, ReaderExists: true}}
-	in.ZaiSubscriptionEstablished, in.Established = report.ZaiSubscriptionEstablished, report.Established
+	in.Established = report.Established
 	quota.AppendManagedRows(&in, paths)
 	quota.AppendReportRows(&in, report, false)
 	projection := rows.Build(in)
@@ -327,7 +327,7 @@ func captureZCodeCard(t *testing.T, cache string, at time.Time, ref string) (wir
 			break
 		}
 	}
-	in.ZaiSubscriptionEstablished, in.Established = report.ZaiSubscriptionEstablished, report.Established
+	in.Established = report.Established
 	quota.AppendManagedRows(&in, paths)
 	quota.AppendReportRows(&in, report, false)
 	projection := rows.Build(in)

@@ -60,7 +60,6 @@ func b861Observe(t *testing.T, cache, step string, at time.Time) b861Step {
 		Consents:  []rows.ConsentRecord{{ToolID: "zai", Generation: 1, State: rows.ConsentAllowed}}}
 	AppendManagedRows(&in, p)
 	AppendReportRows(&in, r, false)
-	in.ZaiSubscriptionEstablished = r.ZaiSubscriptionEstablished
 	in.Established = r.Established
 	out := rows.Build(in)
 	if err := rows.Validate(in, out); err != nil {

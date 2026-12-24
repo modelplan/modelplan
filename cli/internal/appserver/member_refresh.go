@@ -4,6 +4,7 @@ package appserver
 import (
 	"context"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
@@ -27,6 +28,23 @@ func liveMemberScope(tool string, route rows.Route, state consent.State, mode st
 		}
 	}
 	return ""
+}
+
+// onlyLiveScope is the granted live quota scope behind a placeholder, which has no route of its own (D942).
+// With more than one the placeholder does not say which to read, so none is chosen.
+func onlyLiveScope(tool string, state consent.State, mode string, allowed []string) string {
+	found := ""
+	for _, scope := range liveRefreshScopes(state, mode) {
+		definition, ok := consent.Definition(scope)
+		if !ok || definition.Tool != tool || definition.Class == consent.Local || definition.Requires != "" || !slices.Contains(allowed, scope) {
+			continue
+		}
+		if found != "" {
+			return ""
+		}
+		found = scope
+	}
+	return found
 }
 
 func deferredMember(reason wire.MemberRefreshReason, at *time.Time) wire.MemberRefreshResult {
@@ -147,6 +165,9 @@ func resolveMemberRefresh(paths quota.Paths, view View, member wire.RefreshMembe
 	}
 	matches, routeMembers := matchingMemberCount(view, member)
 	scope := liveMemberScope(member.RowID, member.Route, admission.State(), admission.Mode(), view.Scopes)
+	if member.Route == rows.RouteUnknown {
+		scope = onlyLiveScope(member.RowID, admission.State(), admission.Mode(), view.Scopes)
+	}
 	d, ok := consent.Definition(scope)
 	if !ok || matches != 1 || (!quota.MemberProfilesAreScoped(d.Tool) && routeMembers != 1) {
 		return paths, ""

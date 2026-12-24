@@ -58,7 +58,7 @@ func stateOf(list []member) wire.SurfaceState {
 	switch {
 	case has(member.known), has(member.hasExpiredNotice):
 		return wire.SurfaceReady
-	case has(func(m member) bool { return m.tool == toolReading }):
+	case has(func(m member) bool { return m.reading }):
 		return wire.SurfaceLoading
 	case has(consent):
 		return wire.SurfaceConsent
@@ -89,7 +89,7 @@ func (b *builder) views(list []member, slots int, draw func(member) wire.Surface
 func (b *builder) base(m member) wire.SurfaceRow {
 	row := wire.SurfaceRow{Kind: wire.SurfaceRowSubscription, MemberID: m.id, RowID: m.row.ID, VendorKey: m.row.VendorKey, Name: m.name,
 		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m)}
-	if m.tool == toolReading {
+	if m.reading {
 		row.Kind, row.MarkDimmed, row.Emphasis = wire.SurfaceRowReading, true, wire.SurfaceEmphasisNone
 	}
 	return row
@@ -134,18 +134,15 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	}
 	row.Spoken = plus(row.Spoken, text("，按回车打开完整面板并选中", ", Return opens the Deck on it"))
 	switch {
-	case m.tool == toolReading:
+	case m.reading:
 		row.Plan, row.Spoken = text("读取中", "reading"), b.spoken(m)
 	case m.State == rows.QuotaStateConsent:
 		row.Plan = text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read")
 		row.Value, row.Emphasis = text("还没读", "not read yet"), wire.SurfaceEmphasisPlan
 	case m.api() && m.balance():
 		row.Value, row.Detail = same(money(*m.account.Credits, false)), text("余额", "Balance")
-	case m.left == nil && m.State == rows.QuotaStateFailed, m.tool == toolUnreadable:
+	case m.left == nil && m.State == rows.QuotaStateFailed:
 		row.Mark, row.Value = wire.SurfaceMarkQuestion, cause(m)
-		if m.tool != toolNone {
-			row.Spoken = b.spoken(m)
-		}
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
 	case m.displayUsedUp() && b.in.Params.Basis != wire.SurfaceBasisUsed:
@@ -211,12 +208,12 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 	row := b.base(m)
 	caption := func(t rows.Text) { row.Label, row.LabelLong = t, t }
 	switch {
-	case m.tool == toolReading:
+	case m.reading:
 		// No caption: the tile says nothing but the dimmed mark; VoiceOver still says "reading".
 	case m.State == rows.QuotaStateConsent:
 		caption(text("待同意", "ask"))
 		row.Value, row.Emphasis, row.MarkDimmed = same("—"), wire.SurfaceEmphasisNone, true
-	case m.State == rows.QuotaStateFailed || m.tool == toolUnreadable:
+	case m.State == rows.QuotaStateFailed:
 		// D26 7.3: a failed tile is the inverted "?" alone, without the kept number.
 		row.Mark, row.MarkDimmed = wire.SurfaceMarkQuestion, true
 		return row
@@ -350,11 +347,11 @@ func (b *builder) spoken(m member) rows.Text {
 	}
 	out := m.name
 	switch {
-	case m.tool == toolReading:
+	case m.reading:
 		return plus(out, text("，读取中", ", reading"))
 	case m.State == rows.QuotaStateConsent:
 		return plus(out, text("，等你同意，还没读任何数据", ", waiting for consent, nothing read yet"))
-	case m.tool == toolUnreadable, m.State == rows.QuotaStateFailed && m.left == nil && !m.api():
+	case m.State == rows.QuotaStateFailed && m.left == nil && !m.api():
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
 	case m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil:
 		out = plus(out, wordf("，按量付费，余额 %s", ", pay as you go, balance %s", same(money(*m.account.Credits, false))), running)
@@ -500,7 +497,7 @@ func (b *builder) tucked(list []member, expired rows.Text) rows.Text {
 	for _, m := range list {
 		say := rows.Text{}
 		switch {
-		case m.State == rows.QuotaStateFailed, m.tool == toolUnreadable:
+		case m.State == rows.QuotaStateFailed:
 			say = text(" 读不到", " unreadable")
 		case m.risk():
 			say = text(" 会提前用完", " runs out early")

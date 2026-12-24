@@ -1150,7 +1150,11 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		r.ZaiSubscriptionEstablished = !pending && len(zaiMembership(p.Cache, s, admission.State())) != 0
 	}
 	if r.ZaiSubscriptionEstablished {
-		r.Established = map[string]rows.Established{"zai": {SubscriptionRef: zaiEstablishedRef(p, s, now)}}
+		established := rows.Established{}
+		if ref := zaiEstablishedRef(p, s, now); ref != nil {
+			established.SubscriptionRefs = []string{*ref}
+		}
+		r.Established = map[string]rows.Established{"zai": established}
 	}
 	by := map[string]codexbarEntry{}
 	if s != nil {

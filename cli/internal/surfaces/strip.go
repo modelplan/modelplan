@@ -23,7 +23,7 @@ func (b *builder) inRange(at *time.Time) bool {
 
 // lane is one subscription on the time strip. It reads the same run-out and return as the row and the sentence.
 func (b *builder) lane(m member) *wire.SurfaceLane {
-	if m.tool != toolNone {
+	if m.reading {
 		return nil
 	}
 	out := &wire.SurfaceLane{Bands: []wire.SurfaceBand{}, Resets: []time.Time{}}

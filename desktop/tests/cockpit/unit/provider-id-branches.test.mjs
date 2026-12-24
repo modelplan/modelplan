@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {capture,withoutDeadlines} from '../fixture.mjs';
 import {providerCatalogue} from '../../../cockpit/.tmp/compiled/generated/providers.js';
-import {unavailableZCodeMember} from '../../../cockpit/.tmp/compiled/src/members.js';
+import {cockpitMembers,setSeenSubscriptions,unavailableMember} from '../../../cockpit/.tmp/compiled/src/members.js';
 import {calendarFromCockpit} from '../../../cockpit/.tmp/compiled/src/calendar-data.js';
 import {calendarModel} from '../../../cockpit/.tmp/compiled/src/calendar-model.js';
 import {teConsentWords} from '../../../cockpit/.tmp/compiled/src/strings/te/consent.js';
@@ -27,9 +27,18 @@ function single(id){
  return data;
 }
 
-test('only the ZCode row keeps an unavailable established station',()=>{
- const account={route:'unknown',valueState:'none',windows:[]};
- for(const id of ids)assert.equal(unavailableZCodeMember({id},account),id==='zai',id);
+test('D942: every tool keeps the place the engine gives it, and none keeps a place without the engine',()=>{
+ const placeholder={route:'unknown',valueState:'none',windows:[]};
+ try{
+  setSeenSubscriptions([]);
+  for(const id of ids){
+   const data=(account,surfaces)=>({projection:{rows:[{id,state:'needs_action',surfaces,accounts:[account]}]},subscriptions:[]});
+   assert.ok(unavailableMember(placeholder),id);
+   assert.equal(cockpitMembers(data(placeholder,['dock','menu','settings'])).length,1,`${id}: read before, "?"`);
+   assert.equal(cockpitMembers(data(placeholder,['menu','settings'])).length,0,`${id}: signed out, in Settings only`);
+   assert.equal(cockpitMembers(data({...placeholder,route:'saved_login_api'},['dock','menu','settings'])).length,0,`${id}: never read`);
+  }
+ }finally{setSeenSubscriptions(null);}
 });
 
 test('the calendar data knows peak rules for the ZCode row alone',()=>{

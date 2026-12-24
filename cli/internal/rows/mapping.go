@@ -95,7 +95,9 @@ func reasonForTool(tool string, outcome Outcome) Reason {
 	return Reason{Code: outcome.Code, Text: text}
 }
 
-func establishedZaiOutcome(outcome Outcome) Outcome {
+// establishedOutcome: a tool that was read before is not waiting for its first reading, so a read that
+// has not finished is a refresh that has not finished.
+func establishedOutcome(outcome Outcome) Outcome {
 	switch outcome.Code {
 	case CodeNotReadYet:
 		outcome.Text = Text{EN: "Quota refresh has not completed", ZH: "额度刷新尚未完成"}

@@ -1,0 +1,1 @@
+A subscription that is on and was read before on this Mac now keeps its place on the widget, Glance and Deck when it cannot be read, and shows "?". This holds for every tool. One that was never read, or is signed out, is only in Settings. First run and Settings no longer say that macOS will ask for a login in the Keychain on a tool that is not signed in.

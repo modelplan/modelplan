@@ -33,21 +33,11 @@ type Input struct {
 	Now    time.Time
 }
 
-// toolState marks an allowed tool without any reading. It has no slot beside a subscription that was read (D76); on a
-// first run it is what there is to show.
-type toolState int
-
-const (
-	toolNone toolState = iota
-	toolReading
-	toolUnreadable
-)
-
 // member is one subscription as every row, the sentence and the spoken text read it, so they cannot disagree.
 type member struct {
 	id      string
-	tool    toolState // set for a tool that has no subscription yet
-	seat    int       // the row's place in the projection
+	reading bool // an allowed tool whose first read runs; it has no subscription yet
+	seat    int  // the row's place in the projection
 	name    rows.Text
 	row     rows.Row
 	account rows.Account
@@ -108,8 +98,8 @@ func (b *builder) members() []member {
 			continue
 		}
 		if !dock(row) {
-			if tool := withoutReading(row); tool != toolNone {
-				candidates = append(candidates, member{tool: tool, seat: seat, row: row, account: none, QuotaDisplay: rows.QuotaDisplay{State: rows.QuotaStateNone}})
+			if firstRead(row) {
+				candidates = append(candidates, member{reading: true, seat: seat, row: row, account: none, QuotaDisplay: rows.QuotaDisplay{State: rows.QuotaStateNone}})
 			}
 			continue
 		}
@@ -146,8 +136,9 @@ func (b *builder) members() []member {
 			out = append(out, b.facts(m))
 		}
 	}
-	if slices.ContainsFunc(out, func(m member) bool { return m.tool == toolNone && m.State != rows.QuotaStateConsent }) {
-		out = slices.DeleteFunc(out, func(m member) bool { return m.tool != toolNone })
+	// A first read has no slot beside a subscription that was read before, readable now or not (D76, D942).
+	if slices.ContainsFunc(out, func(m member) bool { return !m.reading && m.State != rows.QuotaStateConsent }) {
+		out = slices.DeleteFunc(out, func(m member) bool { return m.reading })
 	}
 	rank := func(m member) int {
 		if i := slices.Index(b.in.Params.Order, m.id); i >= 0 {
@@ -159,34 +150,31 @@ func (b *builder) members() []member {
 	return out
 }
 
-func withoutReading(row rows.Row) toolState {
-	switch {
-	case row.Kind != rows.KindTool || row.Consent != rows.ConsentAllowed && row.Consent != rows.ConsentImplicit && row.Consent != rows.ConsentNotRequired:
-	case row.State == rows.StatePending:
-		return toolReading
-	case row.Reason.Code == rows.CodeNotSignedIn, row.Reason.Code == rows.CodeToolNotFound:
-		// D52: signed out or not installed is no subscription; Settings says why.
-	case row.State == rows.StateFailed, row.State == rows.StateNeedsKeychain, row.State == rows.StateNeedsAction:
-		return toolUnreadable
-	}
-	return toolNone
+// firstRead: an allowed tool that is being read for the first time. It is what a first run has to show. A tool that failed
+// and was never read is in Settings only (D942).
+func firstRead(row rows.Row) bool {
+	allowed := row.Consent == rows.ConsentAllowed || row.Consent == rows.ConsentImplicit || row.Consent == rows.ConsentNotRequired
+	return row.Kind == rows.KindTool && allowed && row.State == rows.StatePending
 }
 
-// shows is the membership the widget and the Deck already share (D76, D474): no slot before the first good reading.
+// shows is the membership the widget and the Deck already share (D76, D474, D942): no slot before the first good reading,
+// and a "?" in the slot when a subscription that was read before cannot be read now.
 func (b *builder) shows(m member) bool {
-	if m.State == rows.QuotaStateConsent || m.tool != toolNone {
+	if m.State == rows.QuotaStateConsent || m.reading {
 		return true
 	}
 	reading := m.account.ValueState == rows.ValueStateCurrent || m.account.ValueState == rows.ValueStateRetained
-	// b8-owner-61: the engine proves this ZCode subscription was read before on this Mac.
-	established := m.row.ID == "zai" && m.account.Route == rows.RouteUnknown && m.account.ValueState == rows.ValueStateNone
+	// D942: the engine's placeholder of a subscription that is on and was read before on this Mac.
+	established := m.account.Route == rows.RouteUnknown && m.account.ValueState == rows.ValueStateNone
 	switch {
+	case established:
+		return true
 	case m.row.State == rows.StateUnsupported,
 		m.row.State == rows.StateOff && !(m.row.Reason.Code == rows.CodeOK && reading),
-		m.State == rows.QuotaStateFailed && !reading && !established:
+		m.State == rows.QuotaStateFailed && !reading:
 		return false
 	}
-	return b.in.Params.Seen == nil || slices.Contains(*b.in.Params.Seen, m.id) || reading || established || m.hasExpiredNotice()
+	return b.in.Params.Seen == nil || slices.Contains(*b.in.Params.Seen, m.id) || reading || m.hasExpiredNotice()
 }
 
 // verdict is the entry of Go's own timeline that holds now; the next one is a reason to ask again.

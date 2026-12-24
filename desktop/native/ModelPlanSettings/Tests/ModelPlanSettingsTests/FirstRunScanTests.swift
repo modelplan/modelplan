@@ -89,6 +89,14 @@ import ModelPlanWire
                 XCTAssertEqual(SettingsScopeConsentView.readLine(tool), SettingsText(text.english + suffix.english, text.chinese + suffix.chinese), id)
             }
         }
+        // #2990: a signed-out tool never also promises a Keychain prompt, on the first-run card or in Settings.
+        let signedOut = FirstRunTool(tool: "claude", scopes: ["claude.account_usage.saved_login"], routes: [], block: .notSignedIn, promptsKeychain: true)
+        let signedIn = FirstRunTool(tool: "claude", scopes: ["claude.account_usage.saved_login"], routes: [], block: nil, promptsKeychain: true)
+        XCTAssertNil(FirstRunCopy.readsLine(signedOut))
+        XCTAssertEqual(FirstRunCopy.readsLine(signedIn), FirstRunCopy.keychainLine)
+        XCTAssertFalse(SettingsScopeConsentView.readLine(signedOut).english.contains("Keychain access"))
+        XCTAssertFalse(SettingsScopeConsentView.readLine(signedOut).chinese.contains("钥匙串授权"))
+        XCTAssertTrue(SettingsScopeConsentView.readLine(signedIn).english.contains("Keychain access"))
         let unknown = FirstRunTool(tool: "unknown", scopes: [], routes: [], block: nil, promptsKeychain: false)
         XCTAssertEqual(SettingsScopeConsentView.readLine(unknown), SettingsText("Reads its usage on this Mac. No Keychain prompt.", "读取它在本机的用量。不会弹出钥匙串授权。"))
         for tool in generated {

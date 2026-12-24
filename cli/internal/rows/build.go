@@ -305,11 +305,15 @@ func buildCandidate(in Input, c *candidate) Row {
 		f.Busy = true
 		f.Latest = AttemptResultNever
 	}
-	keepUnavailable := c.id == "zai" && in.ZaiSubscriptionEstablished && allow && !f.Outdated && !f.Retired &&
-		(f.Veto == "" || f.Veto == CodeKeyMissing)
 	outcome := classify(f)
+	// D942, the one rule for a subscription that cannot be read: on and read before on this Mac, it
+	// keeps its place on the widget, the Glance and the Deck and shows "?". Never read, or signed out,
+	// it is in Settings and the menu only.
+	readBefore, established := in.Established[c.id]
+	keepUnavailable := established && !f.Declared && allow && !f.Outdated && !f.Retired &&
+		(f.Veto == "" || f.Veto == CodeKeyMissing) && outcome.Code != CodeNotSignedIn
 	if keepUnavailable {
-		outcome = establishedZaiOutcome(outcome)
+		outcome = establishedOutcome(outcome)
 	}
 	applyOutcome(&row, in, c, outcome)
 	if offeredLater(c, f) {
@@ -322,10 +326,10 @@ func buildCandidate(in Input, c *candidate) Row {
 	keepExpired := row.Reason.Code == CodeNoUsageWindows && slices.ContainsFunc(row.Accounts, func(a Account) bool {
 		return a.expiredQuotaReading && !readFailed(row, a)
 	})
-	if keepUnavailable && unreadable(row) && !keepExpired {
-		row.Accounts = []Account{establishedPlaceholder(in, c.id, row.Reason.Code)}
+	if keepUnavailable && !keepExpired {
+		row.Accounts = establishedPlaceholders(in, c.id, readBefore, row)
 	}
-	if row.Reason.Code == CodeNotSignedIn && !keepUnavailable {
+	if row.Reason.Code == CodeNotSignedIn {
 		// G3-38 (owner D52): a signed-out tool has no ring. Settings and the menu still say why.
 		row.Surfaces = []Surface{SurfaceMenu, SurfaceSettings}
 	}
@@ -370,16 +374,38 @@ func buildCandidate(in Input, c *candidate) Row {
 	return row
 }
 
+// establishedPlaceholders are the row's accounts once every subscription that was read before and has no
+// reading now is a placeholder. Without any reading that is one per remembered reference, or a single
+// one without a reference. Beside a readable account only a failed one that is remembered changes.
+func establishedPlaceholders(in Input, tool string, e Established, row Row) []Account {
+	if unreadable(row) {
+		out := []Account{}
+		for i := range e.SubscriptionRefs {
+			if ref := safeRef(&e.SubscriptionRefs[i], in.IdentityOff); ref != nil {
+				out = append(out, establishedPlaceholder(in, tool, ref, row.Reason.Code))
+			}
+		}
+		if len(out) == 0 {
+			out = append(out, establishedPlaceholder(in, tool, nil, row.Reason.Code))
+		}
+		return out
+	}
+	for i, a := range row.Accounts {
+		if a.ValueState == ValueStateNone && a.SubscriptionRef != nil && a.LastFailure != nil && a.LastFailure.Code != CodeNotSignedIn &&
+			!a.expiredQuotaReading && slices.Contains(e.SubscriptionRefs, *a.SubscriptionRef) {
+			row.Accounts[i] = establishedPlaceholder(in, tool, a.SubscriptionRef, a.LastFailure.Code)
+		}
+	}
+	return row.Accounts
+}
+
 // establishedPlaceholder (b8-owner-61; Pulse UsageStore.start keeps an enabled account's slot as
 // .unavailable(reason)): the ring of an established subscription that has no reading now. It has no
 // measurements to borrow. It keeps the last verified subscription reference when one is known and
 // not proven to be another account's, so the cockpit and the widget keep the member they showed,
 // and it always carries a failure code, so the alert list gives it a grey line with the cause.
-func establishedPlaceholder(in Input, tool string, reason Code) Account {
-	a := Account{Route: RouteUnknown, Plan: planValue(tool, "", ""), ValueState: ValueStateNone, Windows: []Window{}}
-	if e, ok := in.Established[tool]; ok {
-		a.SubscriptionRef = safeRef(e.SubscriptionRef, in.IdentityOff)
-	}
+func establishedPlaceholder(in Input, tool string, ref *string, reason Code) Account {
+	a := Account{Route: RouteUnknown, Plan: planValue(tool, "", ""), ValueState: ValueStateNone, Windows: []Window{}, SubscriptionRef: ref}
 	code := reason
 	switch reason {
 	case "", CodeOK, CodeEstimated, CodeNotReadYet, CodeNoUsageWindows, CodeStaleReading, CodeUsageNotReported:

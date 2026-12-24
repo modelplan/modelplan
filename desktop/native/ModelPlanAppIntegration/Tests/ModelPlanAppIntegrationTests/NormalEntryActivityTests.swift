@@ -225,20 +225,27 @@ private actor ActivityJourneyEngine: EngineClient {
         await app.stopLifecycle(); await app.composition.stop()
     }
     func testEstablishedZCodeRingRendersAfterFailedAndEmptyReads() async throws {
+        try await checkEstablishedRing(tool: "zai", readable: [first])
+    }
+    /// D942 (#2990): the engine's placeholder keeps its ring for every tool, not only for ZCode.
+    func testEstablishedClaudeRingRendersAfterFailedAndEmptyReads() async throws {
+        try await checkEstablishedRing(tool: "claude", readable: [first, second])
+    }
+    private func checkEstablishedRing(tool: String, readable: [String]) async throws {
         _ = NSApplication.shared
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zcode-ring-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("established-ring-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let app = try entry(fixture(phase: nil, sequence: 1, tool: "zai"), root: root)
+        let app = try entry(fixture(phase: nil, sequence: 1, tool: tool), root: root)
         try await app.foundationStore.update { $0.autoHide = false }
         await app.prepare()
         await app.composition.start()
         app.allowDockPresentation()
-        try await wait("ZCode quota ring") { app.composition.presentedContent.snapshot.inputs.map(\.id) == [self.first] }
+        try await wait("quota ring") { app.composition.presentedContent.snapshot.inputs.map(\.id) == readable }
         let engine = try XCTUnwrap(app.composition.client as? ActivityJourneyEngine)
         for (offset, state) in ["failed", "empty"].enumerated() {
-            try await engine.publish(fixture(phase: nil, sequence: offset + 2, tool: "zai", unavailableState: state))
+            try await engine.publish(fixture(phase: nil, sequence: offset + 2, tool: tool, unavailableState: state))
             let snapshot = app.composition.presentedContent.snapshot
-            XCTAssertEqual(snapshot.inputs.map(\.id), ["zai#unknown"], state)
+            XCTAssertEqual(snapshot.inputs.map(\.id), ["\(tool)#unknown"], state)
             let input = try XCTUnwrap(snapshot.inputs.first)
             XCTAssertEqual(input.dataState, .unavailable)
             let reading = try DockInstrumentProjection.evaluate(input, now: Date())

@@ -322,7 +322,6 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	if !changed && admission.Mode() != consent.Off {
 		quota.AppendManagedRows(&in, p)
 		report = quota.ReadPermitted(p, in.Now)
-		in.ZaiSubscriptionEstablished = report.ZaiSubscriptionEstablished
 		in.Established = report.Established
 		b.reported(report, in.Now)
 		projectionReport := report
@@ -386,11 +385,15 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			}
 		}
 	}
+	if !changed && admission.Mode() != consent.Off {
+		quota.AddReadBefore(&in, p.Cache)
+	}
 	// Implicit local permission becomes a candidate only when a real tool/source
 	// establishes it. A blank home must not acquire phantom Claude/Codex cards.
 	consents := in.Consents[:0]
 	for _, record := range in.Consents {
-		if record.State != rows.ConsentImplicit || detected[record.ToolID] || (record.ToolID == "zai" && in.ZaiSubscriptionEstablished) {
+		_, established := in.Established[record.ToolID]
+		if record.State != rows.ConsentImplicit || detected[record.ToolID] || established {
 			consents = append(consents, record)
 		}
 	}
@@ -399,6 +402,9 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 		b.WithholdFailures(&in, p.Cache)
 	}
 	projection := rows.Build(in)
+	if !changed && !b.config.ReadOnly && admission.Mode() != consent.Off {
+		quota.RememberReadBefore(p.Cache, projection, admission.Fence())
+	}
 	var resetEvents *[]rows.ResetEvent
 	var publicModels []digest.Model
 	var publicCheckedAt time.Time
