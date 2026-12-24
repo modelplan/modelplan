@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { isProduct, isTarget, onlyMarksRemoved } from "../approved-target.mjs";
 import { designTouch, parseDesignConf } from "../merge-gates/rules.mjs";
+import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const root = new URL("../../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
@@ -314,8 +315,12 @@ test("#3052: a pull request of targets alone starts no Mac job, capture or desig
   assert.equal(mac([PICTURE, "desktop/official-visuals/theme.css"]), "mac=true", "other visuals still do");
   // Native captures and compiles start on desktop/native/** alone.
   for (const name of ["design-captures", "mac-compile-trigger"]) {
-    const on = read(`.github/workflows/${name}.yml`).split("\njobs:")[0];
-    assert.doesNotMatch(on, /desktop\/(\*\*|official-visuals|tests)|docs\//, name);
+    // Only the parsed entries count: a comment may name any path.
+    const { doc, unavailable } = parseWorkflowYaml(read(`.github/workflows/${name}.yml`));
+    assert.ok(!unavailable, "PyYAML is needed to read the triggers: python3 -m pip install pyyaml");
+    const paths = doc?.on?.pull_request?.paths;
+    assert.ok(Array.isArray(paths) && paths.length, `${name}: pull_request paths list`);
+    for (const path of paths) assert.doesNotMatch(path, /desktop\/(\*\*|official-visuals|tests)|docs\//, name);
   }
   const design = parseDesignConf(read("scripts/merge-gates/design-paths.conf"));
   assert.deepEqual(designTouch(TARGETS.map((filename) => ({ filename, status: "modified" })), design), { touching: false, surfaces: [] });
