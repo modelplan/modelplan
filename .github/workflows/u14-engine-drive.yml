@@ -137,11 +137,23 @@ jobs:
           TMPDIR: ${{ github.workspace }}/.tmp/engine-drive
         run: |
           exec python3 tools/u14/engine_drive/run.py --binary .tmp/engine-drive/modelplan --source-sha "$GITHUB_SHA" --old-release .tmp/engine-drive/old46/release.json --old-release .tmp/engine-drive/old47/release.json --level L1 --output .tmp/engine-drive/evidence
+      # #3033: a failed scenario's harness frames are in its evidence file; this adds where it ran.
+      - name: Record the failed run's environment
+        if: failure()
+        run: |
+          mkdir -p ".tmp/engine-drive/evidence"
+          {
+            echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT, job $GITHUB_JOB, event $GITHUB_EVENT_NAME"
+            echo "runner ${ImageOS:-unknown} ${ImageVersion:-unknown}, $(uname -srm), $(nproc) CPUs"
+            echo "$(go version), $(python3 --version)"
+            echo "seed: none (scenarios run in the manifest's order)"
+          } > ".tmp/engine-drive/evidence/environment.txt"
       - name: Retain outcomes before cleanup
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: engine-drive-L1-ubuntu-latest-${{ github.sha }}
+          # A re-run keeps its own artifact, so the first failure's one stays.
+          name: engine-drive-L1-ubuntu-latest-${{ github.sha }}${{ github.run_attempt != 1 && format('-attempt-{0}', github.run_attempt) || '' }}
           path: .tmp/engine-drive/evidence/
           if-no-files-found: warn
           retention-days: 14

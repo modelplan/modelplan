@@ -290,24 +290,52 @@ jobs:
           else
             node scripts/merge-gates/route-contracts.mjs cli/internal/quota/routes.registry.json
           fi
+      # #3033: the test steps below keep their output; a failed job uploads it with the run's environment (last steps).
+      # shell: bash sets pipefail, so tee never hides a failed test.
       - name: CLI tests
         working-directory: cli
-        run: go vet ./... && go test ./...
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/failure-evidence"
+          { go vet ./... && go test ./...; } 2>&1 | tee "$RUNNER_TEMP/failure-evidence/cli-tests.log"
       - name: Reader reason codes and writer canaries (uncached)
         working-directory: cli
+        shell: bash
         run: >-
           go test -count=1 ./internal/testenv ./internal/quota ./internal/connections ./cmd/modelplan
           -run 'Test(ReaderReason|NativeConnectionReasons|CodexRuntimeErrorOutput|KiroRuntimeErrorOutput|CodexProcessErrorOutput|CodexTimeoutKeepsSafeReason|RuntimeErrorsStayOutOfCLIJSONAndLogs)'
+          2>&1 | tee "$RUNNER_TEMP/failure-evidence/reader-reasons.log"
       # D726 child-builds the fixture-enabled binary. A change to a build-tagged fixture does not reach the test cache.
       - name: Reader journey with the fixture-enabled binary (uncached)
         working-directory: cli
-        run: go test -count=1 ./cmd/modelplan -run '^TestD726_ReaderRefreshLeavesPublishedFactsUnchanged$'
+        shell: bash
+        run: >-
+          go test -count=1 ./cmd/modelplan -run '^TestD726_ReaderRefreshLeavesPublishedFactsUnchanged$'
+          2>&1 | tee "$RUNNER_TEMP/failure-evidence/reader-journey.log"
       - name: Release source rejects private Apple SPI
         working-directory: cli
         run: go run ./internal/releaseguard/cmd --root ..
       # Child go-build inputs are outside Go's test-cache dependency tracking.
       - name: Real-binary app contract schemas and fixture drift (uncached)
         run: make app-cli-contract-check
+      - name: Record the failed run's environment
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/failure-evidence"
+          {
+            echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT, job $GITHUB_JOB, event $GITHUB_EVENT_NAME"
+            echo "runner ${ImageOS:-unknown} ${ImageVersion:-unknown}, $(uname -srm), $(nproc) CPUs"
+            echo "$(go version), node $(node --version)"
+            echo "seed: none (go test runs each package's tests in source order)"
+          } > "$RUNNER_TEMP/failure-evidence/environment.txt"
+      - name: Keep the failed run's output and environment
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-failure-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/failure-evidence/
+          if-no-files-found: warn
+          retention-days: 14
   # Both supported Node versions in one job: two setups cost seconds, a second runner costs a queue slot.
   codex:
     needs: [shared-queue-scope, queue-reuse]

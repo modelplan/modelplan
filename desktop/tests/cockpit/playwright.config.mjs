@@ -22,6 +22,8 @@ export default defineConfig({
     { name: 'behaviour', testIgnore: rocketSpecs, use: webkit },
     { name: 'rocket', testMatch: rocketSpecs, use: webkit },
   ],
-  use:{baseURL:origin,headless:true},
+  // #3033: in CI the first failure of a test keeps its trace (actions, console, network, errors); a passing run keeps none.
+  // No DOM snapshots or screencast: recording them on every test would add time to specs that judge it.
+  use:{baseURL:origin,headless:true,trace:process.env.CI?{mode:'retain-on-first-failure',snapshots:false,screenshots:false}:'off'},
   webServer:{command:`node ${fileURLToPath(new URL('./serve.mjs',import.meta.url))}`,url:origin,reuseExistingServer:false},
 });

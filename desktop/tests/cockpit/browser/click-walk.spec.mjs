@@ -17,7 +17,8 @@ const output=fileURLToPath(new URL('../.tmp/walk/',import.meta.url));
 const long=process.env.COCKPIT_WALK_LONG==='1';
 const replay=process.env.COCKPIT_WALK_REPLAY?JSON.parse(readFileSync(process.env.COCKPIT_WALK_REPLAY,'utf8')):null;
 const clock=replay?.clock??WALK_CLOCK;
-test.use({timezoneId:'UTC'});
+// The walk keeps its own trace (operations, clock, seed, timing monitor); Playwright's recorder would run inside its 150 ms budget.
+test.use({timezoneId:'UTC',trace:'off'});
 const selectors=[
  '[data-range-key]', '[data-caution]', '.mfd-pk .pk', '.eng-krow [data-all]', '.eng-keys .ek[data-sub]',
  '.eng-keys .pl-key', '.eng-pk', '.hud .hp',
@@ -40,7 +41,7 @@ async function choices(page){
 
 async function inspect(page,checkPointer=false){return page.evaluate(inspectPage,checkPointer);}
 
-for(const scenario of walkScenarios(clock).filter(s=>!replay||s.name===replay.scenario))test(`click walk: ${scenario.name}`,async({page})=>{
+for(const scenario of walkScenarios(clock).filter(s=>!replay||s.name===replay.scenario))test(`click walk: ${scenario.name}`,async({page,browser,browserName},testInfo)=>{
  test.setTimeout(long?900000:120000);
  const path=[],operations=[],seen=new Set(),errors=[],known=new Set(),timings=[],retried=[];let slowest=0,screenshotting=false;
  page.on('pageerror',e=>errors.push({kind:'pageerror',message:e.message}));page.on('console',m=>{if(m.type()==='error'){// WebKit screenshot preparation injects its own stylesheet; application CSP events remain checked below.
@@ -156,6 +157,13 @@ for(const scenario of walkScenarios(clock).filter(s=>!replay||s.name===replay.sc
    const calendar=(await choices(page)).find(a=>a.selector==='.mfd-pk .pk'&&a.key==='page:calendar');expect(calendar).toBeTruthy();await step(calendar);
    const alert=(await choices(page)).find(a=>a.selector==='[data-caution]');expect(alert).toBeTruthy();await step(alert);}
   }
- }catch(e){await page.screenshot({caret:'initial',path:`${output}${scenario.name}-failure.png`});const replayFile=`${output}${scenario.name}-failure.json`;await writeFile(replayFile,JSON.stringify({scenario:scenario.name,seed:'0xc0c01123',clock,timezone:'UTC',operations},null,2));const monitor=await page.evaluate(()=>({current:window.__walk.current,results:window.__walk.results.slice(-3),rejections:window.__walk.rejections}));throw Error(`${e.message}\nScenario ${scenario.name}; replay: COCKPIT_WALK_REPLAY=${replayFile}; monitor ${JSON.stringify(monitor)}; path:\n${path.join('\n')}`);}
+ }catch(e){
+  // #3033: the retry writes its own files, so the first failure's trace stays in the artifact.
+  const failed=`${output}${scenario.name}-failure${testInfo.retry?`-retry${testInfo.retry}`:''}`,replayFile=`${failed}.json`;
+  const monitor=await page.evaluate(()=>({current:window.__walk.current,results:window.__walk.results.slice(-3),rejections:window.__walk.rejections})).catch(x=>({unreadable:x.message}));
+  const environment={commit:process.env.GITHUB_SHA??null,runner:`${process.env.ImageOS??'local'} ${process.env.ImageVersion??''}`.trim(),platform:`${process.platform} ${process.arch}`,node:process.version,browser:`${browserName} ${browser.version()}`};
+  await writeFile(replayFile,JSON.stringify({scenario:scenario.name,seed:'0xc0c01123',clock,timezone:'UTC',operations,error:e.message,monitor,environment},null,2));
+  await page.screenshot({caret:'initial',path:`${failed}.png`});
+  throw Error(`${e.message}\nScenario ${scenario.name}; replay: COCKPIT_WALK_REPLAY=${replayFile}; monitor ${JSON.stringify(monitor)}; path:\n${path.join('\n')}`);}
  finally{console.log(`walk ${scenario.name}: ${timings.length} steps; slowest ${slowest.toFixed(1)} ms; ${seen.size} states; expected failures: ${[...known].join(', ')||'none'}; over-budget steps retried: ${JSON.stringify(retried)}; slowest steps: ${JSON.stringify(timings.sort((a,b)=>b.ms-a.ms).slice(0,5))}`);}
 });

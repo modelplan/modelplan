@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -90,6 +91,9 @@ def worker(config_path):
     except Exception as exc:
         # Never export exception text, subprocess output, shape values or paths.
         result = dict(outcome='fail', reason='scenario-assertion', failureClass=type(exc).__name__)
+        # #3033: where the harness stopped. File names, lines and functions only, never values or full paths.
+        result['trace'] = ['%s:%d %s' % (Path(f.filename).name, f.lineno, f.name)
+                           for f in traceback.extract_tb(exc.__traceback__)]
         if type(exc).__name__ in ('EngineFailure', 'EngineTimeout') and re.fullmatch(r'[a-z0-9-]{1,100}', str(exc)):
             result['checkCode'] = str(exc)
     finally:

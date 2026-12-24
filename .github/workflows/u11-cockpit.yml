@@ -187,8 +187,12 @@ jobs:
       - if: ${{ matrix.shard == 1 }}
         run: npm run check --prefix desktop/cockpit
         timeout-minutes: 5
+      # #3033: keep the output for the artifact; shell: bash sets pipefail, so tee never hides a failed test.
       - if: ${{ matrix.shard == 1 }}
-        run: npm test --prefix desktop/cockpit
+        shell: bash
+        run: |
+          mkdir -p .tmp/u11
+          npm test --prefix desktop/cockpit 2>&1 | tee .tmp/u11/unit.log
         timeout-minutes: 10
       - name: Install the pinned headless WebKit and system font fallback
         working-directory: desktop/cockpit
@@ -233,6 +237,9 @@ jobs:
         timeout-minutes: 10
         run: |
           find .tmp/test-results -type f -print0 | sort -z | xargs -0 sha256sum > .tmp/walk-suite-evidence.sha256
+          # #3033: a walk that failed once and passed its retry has failure files; the probe below reuses their names.
+          mkdir -p ../../.tmp/u11/first-failure
+          find ../tests/cockpit/.tmp/walk -type f -name '*-failure*' -exec cp {} ../../.tmp/u11/first-failure/ \;
           if COCKPIT_WALK_FORCE_FAILURE=1 npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour --output .tmp/walk-probe-results click-walk.spec.mjs --grep 'click walk: empty' > .tmp/walk-probe.log 2>&1; then
             cat .tmp/walk-probe.log
             exit 1
@@ -256,11 +263,22 @@ jobs:
           npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=rocket --output .tmp/rocket-results visual-capture.spec.mjs
           test -s .tmp/test-results/visual-capture/cockpit-closed-night.png
           test -s .tmp/test-results/visual-capture/cockpit-closed-night.json
+      - name: Record the failed run's environment
+        if: failure()
+        run: |
+          mkdir -p ".tmp/u11"
+          {
+            echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT, job $GITHUB_JOB, event $GITHUB_EVENT_NAME"
+            echo "runner ${ImageOS:-unknown} ${ImageVersion:-unknown}, $(uname -srm), $(nproc) CPUs"
+            echo "node $(node --version)"
+            echo "seed: none for spec order (one worker); each click walk's seed is in its failure JSON"
+          } > ".tmp/u11/environment.txt"
       - name: Preserve bounded synthetic evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: u11-webkit-${{ github.sha }}-${{ matrix.shard }}
+          # A re-run keeps its own artifact, so the first failure's one stays.
+          name: u11-webkit-${{ github.sha }}-${{ matrix.shard }}${{ github.run_attempt != 1 && format('-attempt-{0}', github.run_attempt) || '' }}
           path: |
             .tmp/u11/
             desktop/cockpit/.tmp/test-results/

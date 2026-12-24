@@ -129,7 +129,11 @@ jobs:
         working-directory: cli
         env:
           TMPDIR: ${{ github.workspace }}/.tmp
-        run: go vet ./internal/appserver/... ./internal/u14fixture/... && go test ./internal/appserver/... ./internal/u14fixture/... ./cmd/modelplan
+        # #3033: keep the output for the artifact; shell: bash sets pipefail, so tee never hides a failed test.
+        shell: bash
+        run: |
+          mkdir -p ../.tmp/failure-evidence
+          { go vet ./internal/appserver/... ./internal/u14fixture/... && go test ./internal/appserver/... ./internal/u14fixture/... ./cmd/modelplan; } 2>&1 | tee ../.tmp/failure-evidence/engine-tests.log
       - name: Real-binary driver regressions
         env:
           TMPDIR: ${{ github.workspace }}/.tmp
@@ -142,12 +146,24 @@ jobs:
         env:
           TMPDIR: ${{ github.workspace }}/.tmp
         run: python3 tools/u14/run.py --output .tmp/u14-engine
+      - name: Record the failed run's environment
+        if: failure()
+        run: |
+          mkdir -p ".tmp/failure-evidence"
+          {
+            echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT, job $GITHUB_JOB, event $GITHUB_EVENT_NAME"
+            echo "runner ${ImageOS:-unknown} ${ImageVersion:-unknown}, $(uname -srm), $(nproc) CPUs"
+            echo "$(go version), node $(node --version), $(python3 --version)"
+            echo "seed: none (go test and unittest run in source order)"
+          } > ".tmp/failure-evidence/environment.txt"
       - name: Preserve evidence even on failure
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: u14-evidence-${{ github.sha }}
+          # A re-run keeps its own artifact, so the first failure's one stays.
+          name: u14-evidence-${{ github.sha }}${{ github.run_attempt != 1 && format('-attempt-{0}', github.run_attempt) || '' }}
           path: |
+            ${{ github.workspace }}/.tmp/failure-evidence/
             ${{ github.workspace }}/.tmp/u14-engine/bundle/
             ${{ github.workspace }}/.tmp/u14-engine/summary.json
             ${{ github.workspace }}/.tmp/u14-l1/bundle/

@@ -28,6 +28,8 @@ for 200 seeded steps per fixture and the complete reachable top-level control-pa
 To replay a failure, set `COCKPIT_WALK_REPLAY` to its JSON file under
 `desktop/tests/cockpit/.tmp/walk/` and run `click-walk.spec.mjs` with the cockpit
 Playwright config. That directory also holds state and failure screenshots; it is not committed.
+A retry writes `<scenario>-failure-retry1.*`, so the first attempt's files stay.
+In CI the other specs keep a Playwright trace of a first failure under `desktop/cockpit/.tmp/test-results/`.
 The default community build never reads reserved artwork. The explicit official
 build uses the already-public c01 canopy and local OFL fonts. The public A5
 pack remains available in the official runtime directory. It loads no remote content. No third-party UI/animation
