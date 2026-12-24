@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -187,8 +188,12 @@ func resolvePlan(tool, raw, custom string) Plan {
 var limitKeys = map[string]bool{"main": true, "reserve": true, "premium_interactions": true, "code_review": true, "requests": true, "tokens": true, "spend": true, "credits": true, "five_hour": true, "daily": true, "weekly": true, "monthly": true, "mcp": true, "claude_gpt": true, "gemini_argon": true, "other": true, "kiro_credits": true, "kiro_agentic_requests": true}
 var poolKeys = map[string]bool{"main": true, "reserve": true, "code_review": true, "premium_interactions": true, "other": true}
 
+// planLimitNames: what a reader calls the plan's own included quota (Grok Build and Cursor "Included", Grok's older
+// "Legacy included", MiniMax "Coding"). Such a window is named by its period, never "Other limit" (#2988).
+var planLimitNames = map[string]bool{"Included": true, "Legacy included": true, "Coding": true}
+
 func limitKey(raw string) string {
-	if raw == "" {
+	if raw == "" || planLimitNames[raw] {
 		return "main"
 	}
 	if limitKeys[raw] {
@@ -264,6 +269,59 @@ func PoolMember(limit, name string) (string, bool) {
 	return "", false
 }
 
+// genericLimitLabel names a limit nothing else identifies.
+var genericLimitLabel = Text{EN: "Other limit", ZH: "其他限额"}
+var fiveHourLabel = Text{EN: "5 hours", ZH: "5 小时"}
+
+// distinctLabels keeps two windows of one account from sharing a name (#2988). Every unnamed limit is numbered when
+// there is more than one; any other name shared over one period stays on the plan's own window and the rest are
+// numbered. It runs on the sorted windows, where unnamed limits stand in the order of the reader's own names, so a
+// number stays on its limit as readings change.
+func distinctLabels(windows []Window) {
+	groups := map[string][]int{}
+	for i, w := range windows {
+		// A reviewed model or pool name already says which limit it is. Only a name that says no more than the
+		// period, or nothing at all, can leave two windows alike.
+		if _, period := role(string(w.Role)); w.Label != period && w.Label != genericLimitLabel && w.Label != fiveHourLabel {
+			continue
+		}
+		key := w.Label.EN
+		if w.Label != genericLimitLabel && w.DurationSeconds != nil {
+			key += "\x00" + strconv.FormatInt(*w.DurationSeconds, 10)
+		}
+		groups[key] = append(groups[key], i)
+	}
+	for _, members := range groups {
+		if len(members) < 2 {
+			continue
+		}
+		first := 1
+		if windows[members[0]].Label != genericLimitLabel {
+			own := func(w Window) bool { return PlanWide(w) && w.LimitKey == "main" }
+			sort.SliceStable(members, func(a, b int) bool { return own(windows[members[a]]) && !own(windows[members[b]]) })
+			members, first = members[1:], 2
+		}
+		for n, i := range members {
+			suffix := " " + strconv.Itoa(first+n)
+			windows[i].Label = Text{EN: windows[i].Label.EN + suffix, ZH: windows[i].Label.ZH + suffix}
+		}
+	}
+}
+
+// unnumbered takes off the number distinctLabels adds: the same one, 1 to 64, in both languages.
+func unnumbered(label Text) (Text, bool) {
+	i := strings.LastIndexByte(label.EN, ' ')
+	if i < 0 {
+		return label, false
+	}
+	suffix := label.EN[i:]
+	n, err := strconv.Atoi(suffix[1:])
+	if err != nil || n < 1 || n > 64 || suffix[1:] != strconv.Itoa(n) || !strings.HasSuffix(label.ZH, suffix) {
+		return label, false
+	}
+	return Text{EN: label.EN[:i], ZH: strings.TrimSuffix(label.ZH, suffix)}, true
+}
+
 // windowLabel is the one label for a window: a single reviewed model scope names the model, the
 // MCP key names itself, an unknown limit stays generic, and anything else keeps its role label.
 // SafeScopeName reduces a provider-supplied model name to what fits the label column in full: letters,
@@ -317,10 +375,10 @@ func windowLabel(r Role, duration *int64, key string, scope *ModelScope, name st
 		return Text{EN: "Agent", ZH: "智能体"}
 	}
 	if key == "other" {
-		return Text{EN: "Other limit", ZH: "其他限额"}
+		return genericLimitLabel
 	}
 	if r == RoleSession && duration != nil && *duration == 5*3600 {
-		return Text{EN: "5 hours", ZH: "5 小时"}
+		return fiveHourLabel
 	}
 	_, label := role(string(r))
 	return label

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import Foundation
 import ModelPlanSettings
 import ModelPlanDock
 import ModelPlanCockpitWeb
@@ -64,7 +65,9 @@ enum EngineRowsText {
         case .month: name = SettingsText("Monthly", "每月")
         case .other: name = SettingsText(label, label)
         }
-        let english = name.english + " quota used up", chinese = name.chinese + "额度已用完"
+        // #2988: a name that already says 额 ("其他限额", "其他限额 2") takes no second one.
+        let saysQuota = name.chinese.range(of: "额度?( [0-9]+)?$", options: .regularExpression) != nil
+        let english = name.english + " quota used up", chinese = name.chinese + (saysQuota ? "已用完" : "额度已用完")
         guard let minutes = resetMinutes, minutes >= 0 else { return SettingsText(english, chinese) }
         let days = minutes / 1440, hours = (minutes % 1440) / 60, rest = minutes % 60
         let en: String, zh: String

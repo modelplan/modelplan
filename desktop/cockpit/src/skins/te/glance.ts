@@ -4,7 +4,7 @@ import { effectiveAt } from '../../calendar-data.js';
 import { moneyText } from '../../prototype-data-adapter.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
-import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
+import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teMonth, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
 import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
 import { bar, observe, percent, readAt, rowBrand } from './page.js';
@@ -164,10 +164,14 @@ export function glanceRowHTML(c: TE, row: QuotaRow, status: string, now: number,
   }).join(''));
 }
 
+/** The plan's own window of its period, not a further limit that runs over the same period (#2988). */
+const ownWindow = (window: QuotaWindow, key: 'weekly' | 'five_hour') => planWide(window) && ['main', key].includes(window.wire.limitKey);
+const ownWeek = (window: QuotaWindow) => window.wire.role === 'weekly' && ownWindow(window, 'weekly');
+
 /** The column titles' words for the plan's own windows; any other keeps its name. */
 function windowName(c: TE, window: QuotaWindow) {
-  if (planWide(window) && window.wire.role === 'weekly') return teLongColumn[c.appearance.locale].week;
-  return planWide(window) && window.wire.durationSeconds === 18_000 ? teShortWindow(c.appearance.locale, 18_000)! : c.local(window.wire.label);
+  if (ownWeek(window)) return teLongColumn[c.appearance.locale].week;
+  return window.wire.durationSeconds === 18_000 && ownWindow(window, 'five_hour') ? teShortWindow(c.appearance.locale, 18_000)! : c.local(window.wire.label);
 }
 
 /** Its windows in the Deck's order: week, 5 hours, then the tightest of the others. The rest stay on its Deck page. */
@@ -304,7 +308,7 @@ function judgedNames(c: TE, row: QuotaRow) {
   const words = teGlanceWords[c.appearance.locale];
   return row.windows.filter(window => planWide(window) && window.remaining !== null)
     .sort((a, b) => (a.wire.durationSeconds ?? Infinity) - (b.wire.durationSeconds ?? Infinity))
-    .map(window => window.wire.role === 'weekly' ? words.week : monthlyQuota(window.wire) ? words.month : windowName(c, window));
+    .map(window => ownWeek(window) ? words.week : monthlyQuota(window.wire) && window.wire.label.en === teMonth.en ? words.month : windowName(c, window));
 }
 
 const newsRank = (event: QuotaEvent) => event.kind === 'forecast' ? 0 : event.kind === 'restore' || event.kind === 'overage' ? 1 : event.kind === 'reset' ? 3 : 2;
