@@ -17,17 +17,26 @@ async function openDeck(page, fixture, theme = 'day', locale = 'en') {
   await page.evaluate(() => document.fonts.ready);
 }
 
-test('#2028: retained readings are identified below the all-failed quota conclusion', async ({ page }) => {
-  const fixture = acceptanceFixture();
-  for (const row of fixture.data.projection.rows) {
-    row.state = 'failed';
-    Object.assign(row.accounts[0], { valueState: 'retained', lastFailure: { code: 'network', at: NOW } });
-  }
-  await openDeck(page, fixture);
-  await expect(page.locator('.te-reading.stale [data-role=reading-number]').first()).toBeVisible();
-  await expect(page.locator('.te-quota-conclusion'))
-    .toHaveText("Can't read the latest quota · the greyed numbers below are the last read");
-});
+// The Deck is one 580-wide layout; a narrow display scales the whole page, so this line box is the narrowest there is.
+for (const [locale, words] of [['en', "Can't read quota · greyed numbers are the last read"], ['zh-CN', '读不到最新额度 · 灰色的是上次读到的数']]) {
+  test(`#2028: the all-failed quota conclusion says the greyed numbers are old and is never cut (${locale})`, async ({ page }) => {
+    const fixture = acceptanceFixture();
+    for (const row of fixture.data.projection.rows) {
+      row.state = 'failed';
+      Object.assign(row.accounts[0], { valueState: 'retained', lastFailure: { code: 'network', at: NOW } });
+    }
+    await openDeck(page, fixture, 'day', locale);
+    await expect(page.locator('.te-reading.stale [data-role=reading-number]').first()).toBeVisible();
+    const line = page.locator('.te-quota-conclusion');
+    await expect(line).toHaveText(words);
+    const { text, box } = await line.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return { text: range.getBoundingClientRect().width, box: node.getBoundingClientRect().width };
+    });
+    expect(text).toBeLessThanOrEqual(box);
+  });
+}
 
 test('#2029: unavailable model keys are blank opaque grey slots in both finishes', async ({ page }) => {
   for (const [theme, colour] of [['day', 'rgb(178, 179, 180)'], ['night', 'rgb(52, 54, 58)']]) {

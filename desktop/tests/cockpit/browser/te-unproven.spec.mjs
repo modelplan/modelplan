@@ -458,7 +458,7 @@ test('#2014 with every read failed the conclusion says the greyed numbers are ol
   const fresh = await colour();
   failed(data);
   expect(await receive('display', { data })).toBe(true);
-  await expect(page.locator('.te-lower h2')).toHaveText('读不到最新额度 · 下面是上次读到的数（已变灰）');
+  await expect(page.locator('.te-lower h2')).toHaveText('读不到最新额度 · 灰色的是上次读到的数');
   const rows = page.locator('.te-quota-home-row');
   await expect(rows).toHaveCount(4);
   await expect(page.locator('.te-quota-home-row.stale')).toHaveCount(4);
