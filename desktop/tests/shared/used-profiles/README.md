@@ -1,0 +1,39 @@
+# Used profiles
+
+Installations that have been in use for a while, with invented data (issue #3037). Each `*.json` file is one profile:
+what an earlier session left on disk, and what the state tables say each surface shows for it.
+
+`cli/internal/usedprofile` writes a profile into a temporary directory. Tests that are not written in Go follow the
+same rules.
+
+## Files
+
+| Key starts with | Written to |
+|---|---|
+| `home/` | `HOME` |
+| `config/` | `<MODELPLAN_PROFILE_ROOT>/engine/config` |
+| `cache/` | `<MODELPLAN_PROFILE_ROOT>/engine/cache` |
+| `bin/` | a directory first on `PATH` |
+
+A string value is written as it is (a script, or a damaged record). Any other value is written as JSON.
+A script (it starts with `#!`) is written executable.
+`config/consent.json` gets its empty `consent.json.lock` beside it. `env` adds variables.
+
+## Tokens
+
+| Token | Becomes |
+|---|---|
+| `{{home}}`, `{{root}}` | the home directory, the profile's temporary directory |
+| `{{time:-2m}}` | RFC 3339 time, relative to now |
+| `{{unix:D}}`, `{{unixms:D}}` | Unix seconds or milliseconds; a number when it is the whole string |
+| `{{hash|domain|value}}` | HMAC-SHA256 of `reader:domain`, a zero byte and `value`, with the key in `cache/observed/subscriptions.json` |
+
+## Expectations
+
+`surface` is `settings`, `deck`, `glance`, `widget`, `usage` (the cockpit's usage history) or `engine` (what the engine
+did over several reads). `table` names the row the values come from: `quota:<id>` (`../states/quota.json`, #3016),
+`glance:<id>` or `widget:<id>` (#3020), or `issue:#<n>` where no table row covers it.
+
+`want` is what the table says. `pending` marks a wanted value the product does not show yet, with today's value and what
+it waits for. The test then requires exactly today's value. A change that brings the wanted value fails the test until
+the mark is removed, so a repair takes its marks with it. Do not change `want` to match the output.

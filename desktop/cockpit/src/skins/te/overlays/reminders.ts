@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
+import { effectiveAt } from '../../../calendar-data.js';
 import { cautionItems, type CautionItem } from '../../../caution.js';
 import { reminderUnreadIDs } from '../../../caution-ack.js';
+import { unreadableCause, unreadableCauseKey } from '../../../../shared/runtime/alert-sentence.js';
+import { tables } from '../../../../shared/runtime/i18n.js';
+import { relativeMoment } from '../../../../shared/runtime/mfd-pages/fmt.js';
 import { teCommonWords, teDuration } from '../../../strings/te/common.js';
-import { teQuotaNoun, teQuotaWords } from '../../../strings/te/quota.js';
+import { teEventMonthDay, teQuotaNoun, teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
 import { readAt } from '../page.js';
 import type { TE } from '../state.js';
-import { escapeHTML as html } from '../tape.js';
+import { escapeHTML as html, HOUR, tapePlateTime } from '../tape.js';
 
 export function paintReminderKey(c: TE, now: number) {
   const visibleMembers = c.managedSubscriptions ? new Set(c.rows.map(row => row.id)) : null;
@@ -53,9 +57,15 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
   const firstUnread = items.find(item => item.unreadID);
   const lang = locale === 'en' ? 'en' : 'zh';
   const duration = (minutes: number) => teDuration(locale, Math.max(0, Math.floor(minutes)));
+  // A moment reads as on the tape: today the time alone, within six days its weekday, further out the date.
+  const moment = (at: number) => tapePlateTime(locale, at, now,
+    new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
   const day = new Date(now);
   const yesterday = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1);
   day.setHours(0, 0, 0, 0);
+  // A last good reading. `moment` reads every earlier day as a weekday, so from a week back it takes the date.
+  const past = (at: number) => at >= new Date(day.getFullYear(), day.getMonth(), day.getDate() - 6).getTime() ? moment(at) :
+    teEventMonthDay[locale](new Date(at)) + ' ' + c.shortTime(at);
   const date = (at?: number) => {
     if (at == null || !Number.isFinite(at)) return '';
     const value = new Date(at);
@@ -69,14 +79,54 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
   return items.map(item => {
     const name = item.who?.[lang];
     const unread = item.unreadID !== undefined;
-    const forecast = item.quota?.runOutMinutes != null;
+    const forecast = item.quota?.runOutMinutes != null && item.quota.remaining > 0;
     let sentence = item.text[lang].replace(/。$/, '');
-    if (name && item.quota) {
+    if (item.failure && unreadableCauseKey(item.failure.code, item.failure.tool)) {
+      const { code, tool } = item.failure;
+      // Only an expired login is called one: "not signed in" and the other causes keep their own words.
+      const template = code === 'login_expired' || code === 'http_401' ? words.signedOut : words.unreadable;
+      sentence = template.replace('{name}', item.failure.name[lang]).replace('{cause}', unreadableCause(code, tool)![lang]);
+    } else if (item.failure && item.kind === 'stale') {
+      // No short cause: the row still says the read failed, and when it last worked.
+      const ok = item.failure.lastSuccessfulAt!;
+      sentence = words.cantRead.replace('{name}', item.failure.name[lang]) +
+        (Number.isFinite(ok) ? words.lastOk.replace('{time}', past(ok)) : '');
+    } else if (item.reserve) {
+      const { count, expiresAt } = item.reserve;
+      sentence = (count === 1 ? words.reserve : words.reserves).replace('{name}', item.reserve.name[lang])
+        .replace('{n}', String(count)).replace('{time}', duration((expiresAt - now) / 60_000));
+    } else if (item.announced) {
+      const { name: subscription, schedule, relative } = item.announced;
+      // A quoted time is the published one. Only the middle of a range is rounded, as the tape and the calendar round it;
+      // that, and a time published as approximate, is marked. A date-only schedule has no time to show; it may name
+      // several days (the last one counts whole), and the row shows the first, so more than one is marked too.
+      const from = Date.parse(schedule.from), point = Date.parse(schedule.through) === from;
+      const dated = schedule.precision === 'date';
+      const at = point && !dated ? from : relative?.middle ?? effectiveAt(schedule)!;
+      const about = dated ? new Date(from).toDateString() !== new Date(schedule.through).toDateString() :
+        !point || schedule.precision === 'approximate';
+      if (relative) {
+        const time = relativeMoment(at, { now, lang: locale });
+        sentence = String(tables[locale][relative.key]).replace('{s}', subscription[lang])
+          .replace('{at}', about ? words.about.replace('{time}', time) : time);
+      } else {
+        const when = dated ? teEventMonthDay[locale](new Date(at)) : moment(at);
+        sentence = (about ? words.announcedAbout : words.announced).replace('{name}', subscription[lang]).replace('{time}', when);
+      }
+    } else if (name && item.quota) {
       const { window, remaining, resetMinutes, runOutMinutes } = item.quota;
-      const condition = runOutMinutes !== null ? words.runOut.replace('{time}', duration(runOutMinutes)) :
-        words.remaining.replace('{pct}', String(Math.round(remaining)));
-      sentence = name + ' ' + condition.replace('{window}', teQuotaNoun(locale, window[lang])) +
-        (resetMinutes === null ? '' : words.separator + words.restore.replace('{time}', duration(resetMinutes)));
+      // Nothing left has its own sentence, with the time it returns; anything left above that never reads as 0%.
+      // D759: a forecast is rounded down to the quarter hour, as the Quota page rounds the same run-out.
+      const condition = remaining <= 0 ?
+        words.usedUp + (resetMinutes === null ? '' : words.usedUpBack.replace('{time}', moment(Math.round(now + resetMinutes * 60_000)))) :
+        runOutMinutes !== null ?
+          words.runOut.replace('{time}', moment(Math.floor(Math.round(now + runOutMinutes * 60_000) / (HOUR / 4)) * (HOUR / 4))) :
+          words.remaining.replace('{pct}', remaining < 1 ? '<1' : String(Math.round(remaining))) +
+            (resetMinutes === null ? '' : words.restore.replace('{time}', duration(resetMinutes)));
+      // #2988: the name takes 额 unless it says it already or is numbered; a number keeps a space before 约.
+      const noun = teQuotaNoun(locale, words.windows[window[lang]] ?? window[lang]);
+      const gap = remaining > 0 && runOutMinutes !== null && /\d$/.test(noun) ? words.runOutGap : '';
+      sentence = name + ' ' + condition.replace('{window}', noun + gap);
     } else if (name && item.peak && item.at != null) {
       sentence = name + ' ' + (item.at > now ? words.peakSoon.replace('{time}', duration((item.at - now) / 60_000)) : words.peakNow);
       if (item.at > now && item.peak.endsAt !== null) {
@@ -86,15 +136,13 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
         sentence += words.separator + words.peakDuration.replace('{time}', length);
       }
       if (item.peak.tentative) sentence += words.tentative;
-    } else if (name && item.kind === 'stale' && item.at != null && Number.isFinite(item.at)) {
-      sentence = name + ' ' + words.stale.replace('{time}', duration((now - item.at) / 60_000));
     }
     const failure = item.readFailure;
     const retry = failure?.cause === 'causeNetwork' || failure?.cause === 'causeSignIn';
     const last = failure && Number.isFinite(failure.lastSuccessfulAt) ?
       `<small>${html(teQuotaWords[locale].lastSuccessful + readAt(c, failure.lastSuccessfulAt, now))}</small>` : '';
-    const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') :
-      item.detail ? `<small>${html(c.local(item.detail))}</small>` : '';
+    // A quota row does not repeat the banked-reset count (item.detail): an expiring reserve has its own row.
+    const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') : '';
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';
     return `<li data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
       <i aria-hidden="true">${forecast ? '!' : ''}</i><span>${html(sentence)}${last}${followup}</span>${date(item.at)}</li>`;
@@ -104,12 +152,14 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
 export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: ReturnType<typeof paintReminderKey>,
   now: number, pending: readonly { name: string }[]) {
   const reminderWords = teReminderWords[c.appearance.locale];
+  // A retained reading is a reminder only for a real cause; its age alone is shown beside the reading itself.
+  const listed = reminders.filter(item => item.kind !== 'stale' || item.failure);
   const pendingRows = pending.map(tool =>
     `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${c.text('waiting')}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
   const update = c.appearance.teUpdateReminder ? `<li data-level="blue" data-unread="${!c.appearance.teUpdateRead}"><i aria-hidden="true"></i><span>${html(reminderWords.updateAvailable)}</span></li>` : '';
-  return `<section data-role="te-reminder-list">${reminders.length || pending.length || update ?
+  return `<section data-role="te-reminder-list">${listed.length || pending.length || update ?
     `<h2>${c.text('alerts')} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>
       <small>${reminderWords.hide}</small></h2>
-    <ul class="te-reminders">${update}${reminderRows(c, reminders, now)}${pendingRows}</ul>` :
+    <ul class="te-reminders">${update}${reminderRows(c, listed, now)}${pendingRows}</ul>` :
     `<h2><span>${reminderWords.noReminders}</span><small>${reminderWords.hide}</small></h2>`}</section>`;
 }
