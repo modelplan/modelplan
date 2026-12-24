@@ -134,10 +134,10 @@ for (const [locale, text] of Object.entries(words)) {
     for (const [states, want] of [
       [{ antigravity: 'not_counted' }, name('antigravity')],
       // One name too long for the line gives way to its number as well; the title keeps it.
-      [{ antigravity: 'not_counted', long: ' with a very long name that is much too long for the line' }, en ? 'Not counted: 1 tool' : '未计入：1 个工具'],
+      [{ antigravity: 'not_counted', long: ' with a very long name that is much too long for the line under the chart' }, en ? 'Not counted: 1 tool' : '未计入：1 个工具'],
       [{ antigravity: 'not_counted', grok: 'not_counted' }, name(en ? 'grok, antigravity' : 'grok、antigravity')],
       // Two long names do not fit beside each other; their number does.
-      [{ antigravity: 'not_counted', grok: 'not_counted', long: ' with a very long name' }, en ? 'Not counted: 2 tools' : '未计入：2 个工具'],
+      [{ antigravity: 'not_counted', grok: 'not_counted', long: ' with a very long name of its own' }, en ? 'Not counted: 2 tools' : '未计入：2 个工具'],
       [{ antigravity: 'consent_required', grok: 'not_counted' }, (en ? 'Allow history: antigravity' : '历史待授权：antigravity') + ' · ' + name('grok')],
     ]) for (const peak of [true, false]) {
       const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 580, height: 528 } });

@@ -682,7 +682,7 @@ test('Usage ellipsizes a long model name within the signed grid and exposes its 
   expect(widths.text).toBeGreaterThan(widths.available);
 });
 
-test('#2492: the 100 pt name column shows "Claude Code" whole, ellipsizes a longer name with its hover text, and cuts nothing beside it', async ({ page }) => {
+test('#2492: the 120 pt name column shows "Claude Code" whole, ellipsizes a longer name with its hover text, and cuts nothing beside it', async ({ page }) => {
   const data = usageSample(), long = 'A subscription with a long name';
   data.projection.rows[2].name = { en: long, zh: long };
   const receive = await openUsage(page, data);
@@ -693,11 +693,11 @@ test('#2492: the 100 pt name column shows "Claude Code" whole, ellipsizes a long
     await page.locator('[data-role=te-range-key]').nth(range).click();
     const claude = rows.getByTitle('Claude Code', { exact: true }), other = rows.getByTitle(long, { exact: true });
     await expect(claude).toHaveText('Claude Code');
-    expect(await claude.evaluate(node => [node.closest('.te-usage-name').offsetWidth, node.scrollWidth <= node.clientWidth])).toEqual([100, true]);
+    expect(await claude.evaluate(node => [node.closest('.te-usage-name').offsetWidth, node.scrollWidth <= node.clientWidth])).toEqual([120, true]);
     await expect(other).toHaveText(long);
     await expect(other).toHaveCSS('text-overflow', 'ellipsis');
     expect(await other.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
-    // The chart column gives the 12 pt: its curve keeps its width, and no cell or heading reaches into the next one.
+    // #2501: the curve is 80 pt on this grid, and no cell or heading reaches into the next one.
     const grid = await page.locator('.te-screen > .te-top').evaluate(top => {
       const trends = [...top.querySelectorAll('[data-role=te-usage-trend]')].map(node => node.getBoundingClientRect().width);
       const cut = [...top.querySelectorAll('.te-usage-labels, .te-usage-row')].flatMap(line => {
@@ -712,7 +712,7 @@ test('#2492: the 100 pt name column shows "Claude Code" whole, ellipsizes a long
       return { trends, cut };
     });
     expect(grid.trends.length).toBeGreaterThan(0);
-    expect(grid).toEqual({ trends: grid.trends.map(() => 96), cut: [] });
+    expect(grid).toEqual({ trends: grid.trends.map(() => 80), cut: [] });
   }
 });
 

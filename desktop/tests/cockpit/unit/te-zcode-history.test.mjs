@@ -275,7 +275,17 @@ function allData(readings, bindings) {
 }
 const allUsage = (data, range, locale = 'en', instant = now, deliveredAt = now) =>
   usageHTML(data, allRows, allRows, undefined, [], instant, deliveredAt, range, locale, () => '', () => '', () => '');
-const heading = view => /<h2>[^<]*<small>(.*?)<\/small><\/h2>/s.exec(view.lower)[1];
+// #2501: the conclusion line states the range and its total; what qualifies it stands grey beside it.
+const heading = view => /<h2>(.*?) <small>/s.exec(view.lower)[1];
+const qualifiers = view => /<h2>.*?<small>(.*?)<\/small><\/h2>/s.exec(view.lower)[1];
+const rangeName = (range, locale = 'en') =>
+  ({ en: { today: 'Today', '7d': '7 days', '30d': '30 days' }, 'zh-CN': { today: '今天', '7d': '7天', '30d': '30天' } })[locale][range];
+// The visible date leaves out the year; the hover text keeps it.
+function retainedDate(instant, locale) {
+  const asOf = options => (locale === 'en' ? 'As of ' : '截至 ') + new Date(instant).toLocaleDateString(locale, options);
+  return `<span data-role="te-usage-retained" title="${asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${
+    asOf({ month: 'short', day: 'numeric' })}</span>`;
+}
 const rowSum = view => [...view.top.matchAll(/data-reading-value="(\d+)"/g)].reduce((sum, match) => sum + Number(match[1]), 0);
 const noRecorded = /No recorded usage|没有用量记录/;
 const noBreakdown = { en: /No time breakdown/, 'zh-CN': /没有时间明细/ };
@@ -289,7 +299,7 @@ test('#2590 Usage All totals readings that have no time buckets', () => {
       const view = allUsage(data, range, locale);
       assert.equal(/usage:\w+:unbound:loose/.test(view.top), !!bindings);
       assert.equal(rowSum(view), sum);
-      assert.equal(heading(view), total + (locale === 'en' ? ' tokens' : ' token'));
+      assert.equal(heading(view), rangeName(range, locale) + ' ' + total + (locale === 'en' ? ' tokens' : ' token'));
       assert.match(view.lower, noBreakdown[locale]);
       assert.doesNotMatch(view.lower, noRecorded);
     }
@@ -303,7 +313,7 @@ test('#2590 Usage All shows a total of zero when every reading is a measured zer
       const view = allUsage(data, range);
       assert.equal(rowSum(view), 0);
       assert.equal([...view.top.matchAll(/data-reading-value="0"/g)].length, 2);
-      assert.equal(heading(view), unit === 'total' ? '0 tokens' : '0 output tokens');
+      assert.equal(heading(view), rangeName(range) + (unit === 'total' ? ' 0 tokens' : ' 0 output tokens'));
       assert.match(view.labels, unit === 'total' ? />tokens</ : />output tokens</);
       // #2512: a measured zero is a complete breakdown of nothing, so its zero bars are drawn.
       assert.match(view.lower, /te-usage-bars/);
@@ -320,13 +330,13 @@ test('#2590 Usage All leaves a missing row with bound observations out of its to
     const view = allUsage(data, range);
     assert.match(view.top, /No record/);
     assert.equal(rowSum(view), 9000);
-    assert.equal(heading(view), '9K tokens');
+    assert.equal(heading(view), rangeName(range) + ' 9K tokens');
     assert.doesNotMatch(view.lower, noRecorded);
   }
   // With no reading at all, and nothing unbound, the page has no usage to total.
   const none = allUsage(allData([reading(0, 'not-reported'), reading(0, 'not-reported')],
     [binding('account-0', 5000, 'source-0')]), '7d');
-  assert.equal(heading(none), 'tokens');
+  assert.equal(heading(none), '7 days');
   assert.match(none.lower, noRecorded);
 });
 
@@ -334,20 +344,19 @@ test('#2590 retained Usage figures carry their delivery date', () => {
   const delivered = new Date(2026, 10, 4, 12).getTime(), nextDay = new Date(2026, 10, 5, 12).getTime();
   for (const tokens of [8000, 0]) for (const locale of ['en', 'zh-CN']) for (const range of ['7d', '30d']) {
     const data = allData([reading(tokens), reading(0)]);
-    const date = new Date(delivered).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' });
-    const asOf = (locale === 'en' ? 'As of ' : '截至 ') + date;
     const view = allUsage(data, range, locale, nextDay, delivered);
     assert.match(view.top, /data-role="reading-number">0/);
-    assert.ok(heading(view).startsWith((tokens ? '8K ' : '0 ') + (locale === 'en' ? 'tokens' : 'token')));
-    assert.ok(heading(view).includes(`data-role="te-usage-retained">${asOf}<`));
+    assert.equal(heading(view), rangeName(range, locale) + (tokens ? ' 8K ' : ' 0 ') + (locale === 'en' ? 'tokens' : 'token'));
+    assert.ok(qualifiers(view).includes(retainedDate(delivered, locale)));
     const unknown = allUsage(data, range, locale, nextDay, NaN);
     assert.doesNotMatch(unknown.top, /data-reading=/, 'no figure without a known delivery day');
-    assert.doesNotMatch(heading(unknown), /\d|te-usage-retained/);
+    assert.equal(heading(unknown), rangeName(range, locale), 'no total without a known delivery day');
+    assert.doesNotMatch(qualifiers(unknown), /\d|te-usage-retained/);
   }
   // A selected account can list model figures without any total.
   const view = usageHTML(fixture(), [row], [row], row, [], nextDay, delivered, '30d', 'en', () => '', () => '', () => '');
   assert.match(view.top, /data-role="reading-number">1\.9/);
-  assert.match(heading(view), /data-role="te-usage-retained">As of /);
+  assert.ok(qualifiers(view).includes(retainedDate(delivered, 'en')));
 });
 
 test('#2590 a bound zero-output observation never keeps a total-token figure under output tokens', async () => {
@@ -366,7 +375,7 @@ test('#2590 a bound zero-output observation never keeps a total-token figure und
       const view = allUsage(data, key);
       assert.match(view.top, /data-reading-value="0" data-reading-unit="output:"/);
       assert.equal(rowSum(view), 500);
-      assert.equal(heading(view), '500 output tokens');
+      assert.equal(heading(view), rangeName(key) + ' 500 output tokens');
       for (const [locale, unit, unused] of [['en', 'output', /None on this Mac/], ['zh-CN', '输出', /本机未用/]]) {
         assert.ok(column(data, locale, range).includes(`>0 <sup>${unit}</sup>`));
         assert.doesNotMatch(column(data, locale, range), unused, 'input tokens were used');
