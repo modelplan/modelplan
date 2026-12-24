@@ -25,7 +25,10 @@ test('D796 native dialogs use the accepted titles and actions', () => {
   const copy = {
     'TEManagedSubscriptions.swift': ['允许读取', '以后再说', '改成隐藏'],
     'EngineDockMenuApplication.swift': ['清除应用缓存？', '下次读取时重建'],
-    'DiagnosticsExport.swift': ['最近 14 天的崩溃报告', '诊断包已存好', '在访达中显示'],
+    'DiagnosticsExport.swift': ['最近 14 天的崩溃报告'],
+    // #2997: the result dialog is gone; its title and action are the saved line and button in Settings.
+    '../../../ModelPlanSettings/Sources/ModelPlanSettings/Catalogue.swift': ['诊断包已存好'],
+    '../../../ModelPlanSettings/Sources/ModelPlanSettings/SettingsNativeRow.swift': ['在访达中显示'],
     'UncleanQuitMarker.swift': ['ModelPlan 上次意外退出', '发送反馈…', '导出诊断包…'],
     'LegacyAppNotice.swift': ['请退出并删除旧版应用', '设置和记录都已保留'],
     'CommunityCockpitApplicationFactory.swift': ['完整面板暂时打不开'],

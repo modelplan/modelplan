@@ -28,10 +28,10 @@ import {pageOfSubscription,type LayoutPage} from '../../plugin-layout.js';
 import {engineView,rowsTemplate,numInk,hiddenQualifier} from '../../../study/rocket-r1/engine-view.js';
 import {setLanguage,t} from '../../../shared/runtime/i18n.js';
 import {keyMonogram} from '../../key-monogram.js';
+import {engineMarkFile} from '../../provider-marks.js';
 const esc=(value:unknown)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 // Vendor marks are the bundled official-edition files under assets/brands/ (third-party marks, SOURCES.md).
 // b8-owner-1: a catalogue row without a vendor key (Antigravity) is named by its tool ID, as the widget's mark is.
-const logos:Readonly<Record<string,string>>={openai:'openai-white.svg',claude:'claude-rounded.svg',cursor:'cursor.svg',copilot:'copilot.svg',kimi:'kimi-white.svg',glm:'zai-white.svg',opencode:'opencode.svg',antigravity:'antigravity.png'};
 // D417 / b8-owner-1: limit keys the engine names by what they are (ZCode's MCP allowance, Antigravity's groups).
 const namedLimitKeys=new Set(['mcp','claude_gpt','gemini_argon','kiro_credits','kiro_agentic_requests']);
 const finite=(v:number|null)=>v!==null&&Number.isFinite(v)?v:null;
@@ -130,7 +130,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  const keyNames=new Map<string,string>();
  for(const m of members){const s=shortOf(m.row);keyNames.set(m.key,(shortCount.get(s)??0)>1?accountLabel(s,m.account,locale):s);}
  const accounts=members.map(({key,row,account})=>{const member={key,row,account};
-  const mark=row.vendorKey||row.id,brand=Object.hasOwn(logos,mark)?{colour:colours.get(key)!,logo:logos[mark]!}:null;
+  const file=engineMarkFile(row.vendorKey||row.id),brand=file?{colour:colours.get(key)!,logo:file}:null;
   const name=locale==='en'?row.name.en:row.name.zh,label=accountLabel(name,account,locale);
   const ids=new Map<string,number>(),bases=new Map<string,number>(),meanings=new Map<string,number>(),semantics=new Map<WireWindow,string>();
   for(const w of account.windows){const meaning=semantic(w),key=base(w);semantics.set(w,meaning);ids.set(w.id,(ids.get(w.id)??0)+1);bases.set(key,(bases.get(key)??0)+1);meanings.set(meaning,(meanings.get(meaning)??0)+1);}
@@ -338,7 +338,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  host.addEventListener('pointerover',e=>showHint(e.target));host.addEventListener('pointerleave',hideHint);
  host.addEventListener('focusin',e=>showHint(e.target));host.addEventListener('focusout',hideHint);
  host.onclick=e=>{if(!e.isTrusted)return;const b=(e.target as Element).closest<HTMLButtonElement>('button');if(!b||!host.contains(b))return;
-    if(b.hasAttribute('data-add-subscription')){if(plugins){plugins.openMenu(b,{data,locale,mark:vendorKey=>vendorKey&&Object.hasOwn(logos,vendorKey)?'assets/brands/'+logos[vendorKey]:null,connect:onAdd});return;}onAdd();return;}
+    if(b.hasAttribute('data-add-subscription')){if(plugins){plugins.openMenu(b,{data,locale,mark:vendorKey=>{const file=vendorKey?engineMarkFile(vendorKey):undefined;return file?'assets/brands/'+file:null;},connect:onAdd});return;}onAdd();return;}
   // D401: a screen covering the panel hides the selection (not changes it); the first press ends the screen, and the key of the remembered selection only brings it back.
   const covered=(b.hasAttribute('data-all')||b.hasAttribute('data-sub'))&&(plugins?.dismissScreen()??false);
   if(b.hasAttribute('data-all')){if(covered&&scope===''){paint();return;}if(onSelect('all')){scope='';paint();}return;}

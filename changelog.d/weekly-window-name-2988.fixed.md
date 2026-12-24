@@ -1,0 +1,1 @@
+Grok Build's 7-day quota is called Weekly on the Deck, not Other limit, and Cursor's and MiniMax's plan quotas are named by their period too. A spend meter or pool with no reading no longer draws an empty row or strip, two windows of a subscription no longer share a name, and Chinese sentences no longer repeat the word for quota.

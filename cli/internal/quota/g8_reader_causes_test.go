@@ -27,7 +27,8 @@ func TestG8SharedCauseFixtureProducerSide(t *testing.T) {
 		Cases []struct {
 			Name     string `json:"name"`
 			Provider struct {
-				ErrorCode string `json:"errorCode"`
+				ErrorCode  string `json:"errorCode"`
+				Credential string `json:"credential"`
 			} `json:"provider"`
 			RowCode  string `json:"rowCode"`
 			Recovery struct {
@@ -45,7 +46,11 @@ func TestG8SharedCauseFixtureProducerSide(t *testing.T) {
 		if got := ReaderErrorCode(c.Provider.ErrorCode); got != c.Provider.ErrorCode {
 			t.Errorf("%s: reader code %q collapsed to %q", c.Name, c.Provider.ErrorCode, got)
 		}
-		out, ok := rows.MapSignal(rows.SignalError, c.Provider.ErrorCode)
+		code := c.Provider.ErrorCode
+		if c.Provider.Credential == "pasted_key" { // #2986; TestRefusedSavedKeyHasOneReasonAndStep reads it end to end
+			code = savedKeyFailure(code)
+		}
+		out, ok := rows.MapSignal(rows.SignalError, code)
 		if !ok || string(out.Code) != c.RowCode {
 			t.Errorf("%s: row code %q (mapped %t), want %q", c.Name, out.Code, ok, c.RowCode)
 		}

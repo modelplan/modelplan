@@ -267,7 +267,8 @@ test('L-06 drops the pointer dwell time when the subscription switches', async (
   await open(page, readings(sampleWithDetails()), { reduceMotion: true });
   await moveTo(page, page.locator('.te-tape-track').first());
   const tip = page.locator('.te-tape-tip');
-  await expect(tip).toHaveText(/^\d\d:\d\d$/);
+  // #2926: the middle of this band is days ahead, so the label names its day.
+  await expect(tip).toHaveText(/^(Sat|Sun|周六|周日|六|日) \d\d:\d\d$/);
   await page.keyboard.press('2');
   await expect(tip).toBeHidden();
 });
