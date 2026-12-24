@@ -7,6 +7,7 @@ import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
+const {quotaTimeline}=await import('../quota-display-fixture.mjs');
 const compiled='../../../cockpit/.tmp/compiled/src/';
 const {quotaRows}=await import(compiled+'skins/te/quota.js');
 const {quotaRowsHTML,createQuotaPage,conclusions}=await import(compiled+'skins/te/pages/quota.js');
@@ -17,9 +18,11 @@ const table=JSON.parse(readFileSync(new URL('../../../../cli/internal/rows/testd
 const now=Date.parse(table.now);
 const clock=at=>{const date=new Date(at);return String(date.getHours()).padStart(2,'0')+':'+String(date.getMinutes()).padStart(2,'0');};
 
+const timedOut="a ZCode key's reading kept through a timeout reads as old";
+
 // The pasted ZCode key of the table's case, read one minute ago and then kept through a timeout.
-function scene(change=()=>{}){
- const found=table.cases.find(entry=>entry.name==="a ZCode key's reading kept through a timeout reads as old");
+function scene(change=()=>{},name_=timedOut){
+ const found=table.cases.find(entry=>entry.name===name_);
  assert.ok(found,'Go writes the verdict for this reading');
  const account={...structuredClone(found.account),quotaDisplay:structuredClone(found.display)};
  change(account);
@@ -75,9 +78,11 @@ test('#2592 an old reading with no failed read still says how old it is',()=>{
 
 const said={
  en:{reason:"Can't reach the service",lastOk:'last ok ',greyed:'Greyed numbers are from then; a new read replaces them',
-  retry:'Retry now',failedAll:"Can't read the latest quota · the greyed numbers are the last read",calm:'No known changes'},
+  retry:'Retry now',unread:'Nothing can be read right now',calm:'No known changes',
+  never:'There is no previous reading for this subscription.',lastRead:'Last successful read '},
  'zh-CN':{reason:'连不上服务',lastOk:'上次成功 ',greyed:'上面是那时读到的数，已经变灰；读到新的会自动换掉',
-  retry:'现在重试',failedAll:'读不到最新额度 · 下面是上次读到的数（已变灰）',calm:'没有已知变化'},
+  retry:'现在重试',unread:'现在都读不到',calm:'没有已知变化',
+  never:'这项订阅还没有成功读取的额度',lastRead:'上次成功 '},
 };
 
 // The lower half of the Quota page: of one subscription when one is selected, else of All or of Glance.
@@ -106,8 +111,51 @@ test('#2592 after a timeout the lower half of one subscription says why and offe
 test('#2592 All and Glance do not call a ZCode timeout calm when it is the only subscription',()=>{
  for(const locale of ['en','zh-CN'])for(const glance of [false,true]){
   const html=lower(scene(),locale,{glance}),words=said[locale],surface=locale+(glance?' glance':' deck');
-  assert.ok(html.includes(words.failedAll),surface+' '+html);
+  assert.ok(html.includes(words.unread),surface+' '+html);
+  assert.ok(!html.includes(words.calm)&&!html.includes('下面'),surface);
+ }
+});
+
+// Another subscription that waits for consent: nobody has read it.
+function besideOneWaiting(seen){
+ const [kept]=seen.data.projection.rows;
+ const waiting={...kept,id:'codex',name:{en:'Codex',zh:'Codex'},state:'needs_consent',consent:'unset',reason:{...kept.reason,code:'consent_required'},accounts:[]};
+ waiting.quotaDisplay=quotaTimeline(waiting,{valueState:'none',windows:[]},[],now);
+ const data={...seen.data,projection:{rows:[kept,waiting]}},rows=quotaRows(data,now);
+ assert.deepEqual(rows.map(row=>row.consent),[false,true],'the second one waits');
+ return {...seen,data,rows};
+}
+
+test('#2592 All and Glance do not call a ZCode timeout calm beside a subscription that waits for consent',()=>{
+ for(const locale of ['en','zh-CN'])for(const glance of [false,true]){
+  const html=lower(besideOneWaiting(scene()),locale,{glance}),words=said[locale],surface=locale+(glance?' glance':' deck');
+  assert.ok(html.includes(words.unread),surface+' '+html);
   assert.ok(!html.includes(words.calm),surface);
+ }
+});
+
+// A first read that timed out: the account has its reason and no window, and Go calls it failed.
+test('#2592 a timeout with no earlier reading says there is none, not that greyed numbers are from then',()=>{
+ for(const locale of ['en','zh-CN']){
+  const seen=scene(account=>{Object.assign(account,{valueState:'none',windows:[],observedAt:null,freshUntil:null});});
+  const [row]=seen.data.projection.rows,[account]=row.accounts;
+  row.state='failed';
+  account.quotaDisplay=quotaTimeline(row,account,[],now);
+  const rows=quotaRows(seen.data,now),words=said[locale];
+  assert.ok(rows[0].failed,'the verdict is failed');
+  const html=lower({...seen,rows},locale,{selected:rows[0]});
+  assert.ok(html.includes(`<p class="te-muted">${words.never}</p>`),locale+' '+html);
+  assert.ok(!html.includes(words.greyed)&&!html.includes(words.lastOk),locale+' '+html);
+ }
+});
+
+test('#2592 a reading kept through another failure draws no greyed numbers, so the block does not speak of them',()=>{
+ for(const locale of ['en','zh-CN']){
+  const seen=scene(()=>{},'after another failure the same reading reads as failed'),words=said[locale],selected=seen.rows[0];
+  assert.ok(selected.failed&&selected.account.valueState==='retained','kept, and failed');
+  const html=lower(seen,locale,{selected});
+  assert.ok(html.includes(`<small>${words.lastRead}${clock(seen.observed)}</small></h2>`),locale+' '+html);
+  assert.ok(!html.includes(words.greyed),locale+' '+html);
  }
 });
 

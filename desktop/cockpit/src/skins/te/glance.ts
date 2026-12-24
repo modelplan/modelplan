@@ -7,7 +7,7 @@ import type { WireResetEvent } from '../../../generated/wire.js';
 import { teGlanceConclusion, teQuotaWords, teShortWindow, teTapeWords } from '../../strings/te/quota.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { icon, writeKey } from './controls.js';
-import { keptAfterFailure, rowBrand } from './page.js';
+import { nothingReadable, rowBrand } from './page.js';
 import { value } from './pages/quota.js';
 import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, readingCurrent, returnsWithinQuota } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
@@ -122,7 +122,8 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const locale = c.appearance.locale, words = teGlanceConclusion[locale];
   const scope = selected ? [selected] : rows;
   // #2592: a kept reading after a failed read is no calm state either.
-  if (scope.length && scope.every(row => row.failed || keptAfterFailure(row))) return html(hasRetainedQuota(scope) ? teQuotaWords[locale].failedAll : c.text('cannotRead'));
+  if (nothingReadable(scope)) return html(teQuotaWords[locale].unreadNow);
+  if (scope.length && scope.every(row => row.failed)) return html(hasRetainedQuota(scope) ? teQuotaWords[locale].failedAll : c.text('cannotRead'));
   const { ordered, allBlocked } = quotaEvents(c, scope, now);
   const stamp = (event: QuotaEvent) => tapeEventTime(locale, event.at, now, event.kind === 'forecast', event.dateOnly).text;
   if (allBlocked) {

@@ -197,10 +197,17 @@ func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
 	}{
 		{"alone", cannot, "click its row for the reason", []sub{kept}},
 		{"beside a failed read", cannot, "click its row for the reason", []sub{kept, broken}},
+		{"beside one waiting for consent", cannot, "click its row for the reason", []sub{kept, {tool: "codex", consent: rows.ConsentUnset}}},
+		{"beside a failed read and one waiting for consent", cannot, "click its row for the reason",
+			[]sub{kept, broken, {tool: "codex", consent: rows.ConsentUnset}}},
 		{"beside a good one", calm, "", []sub{kept, gravity}},
 	} {
 		p := project(c.subs...)
 		got := at(p, now).Glance
+		waits := slices.ContainsFunc(c.subs, func(s sub) bool { return s.consent == rows.ConsentUnset })
+		if waits != slices.ContainsFunc(got.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "codex" }) {
+			t.Fatalf("%s: the fixture does not list the waiting one: %+v", c.name, got.Rows)
+		}
 		zcode := slices.IndexFunc(got.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "zai" })
 		if zcode < 0 || got.Rows[zcode].Plan.EN != "Can't read · 10:19" {
 			t.Fatalf("%s: the fixture is no kept reading: %+v", c.name, got.Rows)

@@ -8,7 +8,7 @@ import { glanceConclusion, glanceRowHTML, isTapeEstimate, tapeEventMark } from '
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
-import { bar, keptAfterFailure, observe, percent, rowBrand } from '../page.js';
+import { bar, keptAfterFailure, nothingReadable, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
 import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, quotaCells } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
@@ -215,7 +215,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   }, undefined) : undefined;
   // Keep the engine's expiry notice ahead of routine resets. A run-out still shows the notice below it.
   const event = c.tapeOffset ? current : notice && next?.kind !== 'forecast' && next?.kind !== 'overage' ? undefined : next;
-  const fallback = notice ? c.local(notice.heading) : c.rows.every(row => row.failed || keptAfterFailure(row)) ?
+  const fallback = notice ? c.local(notice.heading) : nothingReadable(c.rows) ? words.unreadNow : c.rows.every(row => row.failed) ?
     (hasRetainedQuota(c.rows) ? words.failedAll : c.text('cannotRead')) :
     c.rows.every(row => row.display.readingUsable && !row.display.available) ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today');
