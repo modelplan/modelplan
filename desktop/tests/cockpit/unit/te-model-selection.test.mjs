@@ -48,6 +48,19 @@ test('#2119 All reads the current evidence of Go only when Go left out exactly w
   assert.equal(inAll(undefined), 'working', 'nothing is hidden');
   assert.equal(inAll([HIDDEN]), 'popular', 'a reply from before the subscription was shown again');
 });
+test('#2977 a running session known only from history counts as running, by the rule of Where', () => {
+  const past = (sessionRef, model, minutes, running) => ({ ...session(model, minutes), sessionRef, running });
+  const feed = (usage, detail = []) => ({ projection: { rows: [] }, subscriptions: [{ subscriptionRef: 'sub' }],
+    details: { sessions: detail }, history: { coverage: 'local-history', usage: { measure: 'total-tokens', ...usage } } });
+  const idle = past('b', 'latest', 1, false);
+  const listed = (...sessions) => ({ recent30d: { sessions } });
+  assert.equal(choose('', keys, feed(listed(past('a', 'working', 2, true), idle))), 'working');
+  assert.equal(choose('', keys, feed({ today: { sessions: [past('a', 'working', 2, true)] }, ...listed(idle) })), 'working',
+    'a list capped for 30 days, not for today');
+  assert.equal(choose('', keys, feed(listed(past('a', 'working', 10, true), idle))), 'latest', 'ten minutes old no longer runs');
+  assert.equal(choose('', keys, feed(listed(past('a', 'working', 2, true), idle),
+    [{ ...session('working', 2, 'idle'), sessionRef: 'a' }])), 'latest', 'its detail row replaces the history flag');
+});
 test('#2119 unfamiliar tier uses its published label', () => {
   assert.equal(effortMark('extreme'), 'EXTR');
 });

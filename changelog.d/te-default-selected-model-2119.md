@@ -1,1 +1,1 @@
-TE selects the running or most recently used model on entry and keeps a listed model selected across range, page and subscription changes. Unknown destination states are blank and unfamiliar effort tiers retain their published labels.
+TE selects the running or most recently used model when the Deck or Models is opened. A model you press stays selected while it is listed, through range, page and subscription changes. Unknown destination states are blank and unfamiliar effort tiers retain their published labels.

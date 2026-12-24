@@ -63,6 +63,7 @@ export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (!key?.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.base)) return;
   if (c.tapeDrag) return;
+  c.entryUntil = 0;
   c.clearModelComparison?.();
   if (c.tapeOffset) resetTape(c, true);
   // The native knob gives its own haptic.
@@ -101,6 +102,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
 
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (!allowsAction(c, action, button)) return;
+  c.entryUntil = 0;
   const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] : undefined);
   if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
@@ -232,12 +234,14 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action.startsWith('chart-model:')) {
     const entry = c.chartModels[Number(action.slice('chart-model:'.length))];
-    if (entry) { c.modelID = entry.model.id; c.alerts = false; c.more = false; c.preview = null; }
+    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.alerts = false; c.more = false; c.preview = null; }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
-    if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
+    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.more = false; c.preview = null; }
   }
+  // #2119: opening Models makes an automatic choice again.
+  if (c.screenPage === 3 && previousPage !== 3 && !c.pickedModelID) c.modelID = '';
   keepTape(c);
   const before = snapshotGlass(c, action === 'next');
   c.refresh();

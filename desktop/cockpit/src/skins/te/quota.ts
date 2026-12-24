@@ -3,6 +3,7 @@ import { displayEffort, observedModelName } from '../../../shared/runtime/model-
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
 import { cockpitMembers, hidesExactly, memberOrder, unavailableZCodeMember } from '../../members.js';
+import { historyRunningUntil } from '../../session-activity.js';
 import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import { memberModelList } from '../../plan-models.js';
 import { providerCatalogue } from '../../../generated/providers.js';
@@ -199,9 +200,13 @@ export function selectedModelID(previous: string, keys: readonly ModelKey[], dat
   for (const session of data.details?.recentSessions ?? []) {
     if (belongs(session.subscriptionRef) && !session.modelApprox) observe(session.model, session.modelDisplay, session.lastObservedAt);
   }
-  const history = data.history?.coverage === 'local-history' && data.history.usage?.measure === 'total-tokens' ? data.history.usage.recent30d : undefined;
-  for (const session of history?.sessions ?? []) {
-    if (belongs(session.subscriptionRef) && !session.modelApprox) observe(session.model, session.modelDisplay, session.lastObservedAt);
+  const usage = data.history?.coverage === 'local-history' && data.history.usage?.measure === 'total-tokens' ? data.history.usage : undefined;
+  const history = usage?.recent30d;
+  // As on Where (#2977): a detail row for this session and subscription decides; without one the history flag runs.
+  const detailed = new Map((data.details?.sessions ?? []).map(session => [session.sessionRef, session.subscriptionRef]));
+  for (const session of [usage?.today, usage?.recent7d, history].flatMap(window => window?.sessions ?? [])) {
+    if (belongs(session.subscriptionRef) && !session.modelApprox) observe(session.model, session.modelDisplay, session.lastObservedAt,
+      detailed.get(session.sessionRef) !== session.subscriptionRef && historyRunningUntil(session, now) !== null);
   }
   for (const scope of history?.subscriptionProjects ?? []) {
     if (refs.has(scope.subscriptionRef)) for (const model of scope.models ?? []) observe(model.model, model.modelDisplay, model.lastObservedAt);

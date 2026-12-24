@@ -86,6 +86,8 @@ export interface CockpitView {
   /** Review 11-24 #11: ends an expired history hold at once; every accepted host message calls it first, so no redraw or reveal shows held history past its end. */
   expire?(now:number):void;
   active(active:boolean,now?:number):void;
+  /** The host shows a window it had closed or hidden. A covered or unfocused one is not opened again. */
+  reopened?():void;
   /** Open = visible and not occluded (key or not); plugins sample only while this is true (D124). */
   visible?(visible:boolean):void;
   /** Host plugin state; false when it does not fit this page's registry rules. */
@@ -205,6 +207,7 @@ export class CockpitBridge {
   private occluded=true;
   private key=false;
   private hidden=true;
+  private closed=false;
   private shellState:ShellState|null=null;
   private scopeMembers=new Set<string>();
   private allScopeMembers=new Set<string>();
@@ -393,11 +396,13 @@ export class CockpitBridge {
   private pendingAck:string[]|null=null;
   private pendingPins:string[]|null=null;
   private setVisibility(state:{readonly visible:boolean;readonly occluded:boolean;readonly key:boolean}):void {
+    if(this.visible&&!state.visible)this.closed=true;
     this.visible=state.visible;this.occluded=state.occluded;this.key=state.key;
     // The host already folds window visibility, miniaturisation and occlusion into this message. A prewarmed page's
     // own visibilitychange event arrives later and can still report hidden, which made the show tick fail (G3-66).
     // A host-visible window is therefore not a hidden document; the page's real event still follows and corrects it.
     if(state.visible&&!state.occluded)this.hidden=false;
+    if(this.closed&&state.visible){this.closed=false;this.view.reopened?.();}
     this.syncActive();
   }
   private syncActive():void {

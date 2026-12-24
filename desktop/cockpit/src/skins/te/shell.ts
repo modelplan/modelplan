@@ -19,6 +19,9 @@ import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
 import { countedDay, nextUsageDeadline } from './usage.js';
 
+/** #2119: how long after an open the readings still decide an automatic model choice. */
+const ENTRY_MS = 3000;
+
 export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm, port?: HardwarePort) {
   const c = createTE(root, actions, form);
   c.pages = createPages();
@@ -39,7 +42,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div><output class="te-tape-legend" data-role="te-tape-legend" hidden></output>';
   c.screen.insertAdjacentHTML('afterend', '<output class="te-tape-voice" data-role="te-tape-voice"></output>');
   c.tour = mountTETour(c.root, c.screen, () => {
-    const { page, screenPage, scope, range, modelID, preview, tapeHome, tapeHover,
+    const { page, screenPage, scope, range, modelID, pickedModelID, preview, tapeHome, tapeHover,
       alerts, openedAlertIDs, more, gap, widgetTapeMinute } = c;
     const tapeInstant = c.tapeOffset && c.model ? c.model.now + c.tapeOffset : 0;
     const wireframe = c.pages.models.wireframe;
@@ -49,7 +52,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       resetTape(c);
       c.tapeTimer?.cancel();
       const tapeOffset = c.model && tapeInstant ? Math.max(0, tapeInstant - c.model.now) : 0;
-      Object.assign(c, { page, screenPage, scope, range, modelID, preview, tapeHome, tapeHover, tapeOffset,
+      Object.assign(c, { page, screenPage, scope, range, modelID, pickedModelID, preview, tapeHome, tapeHover, tapeOffset,
         alerts, openedAlertIDs, more, gap, widgetTapeMinute });
       if (c.pages.models.wireframe !== wireframe) c.pages.models.onReselect();
       restoreTapeReading(c);
@@ -149,6 +152,12 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.readersOffText = value.readersOffText;
       c.refresh();
     },
+    reopened() {
+      c.entryUntil = performance.now() + ENTRY_MS;
+      c.refresh();
+    },
+    // A consent or store barrier: the pressed model came from readings it withdraws. A plain clear, as on a close, keeps it.
+    forgetAcked() { c.pickedModelID = ''; },
     active(value) {
       const changed = c.active !== value;
       c.active = value; c.root.inert = !value; c.root.dataset.active = String(value);
@@ -217,6 +226,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     view,
     hardware: c.hardware,
     render(value: DeckModel) {
+      // The first readings of a new or cleared page open the view too.
+      if (!c.model) c.entryUntil = performance.now() + ENTRY_MS;
       replaceModel(value);
       c.refresh();
     },

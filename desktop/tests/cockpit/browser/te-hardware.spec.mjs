@@ -632,6 +632,101 @@ test('a selected model past the third key lights More on every page, on the web 
   }
 });
 
+// #2119: the running model, else the last used one, is chosen when the Deck or the Models page is opened. A model the
+// user pressed stays while it is listed, and nothing moves the choice while the view stays open.
+test('the Deck and Models choose the running model again when opened, and keep a pressed one', async ({ page }) => {
+  // The page's monotonic clock, moved on by hand past the few seconds in which an open still takes new readings.
+  await page.addInitScript(() => {
+    const real = performance.now.bind(performance);
+    window.later = 0;
+    performance.now = () => real() + window.later;
+  });
+  const three = withModelCount(structuredClone(fixture('normal').data), 3);
+  const running = model => {
+    const data = structuredClone(three);
+    data.details.sessions = [{ sessionRef: '00000000000000e1', source: 'codex', model: 'test-model-' + model, effort: null,
+      state: 'running', subscriptionRef: null, projectLabel: null, rate: null,
+      lastObservedAt: new Date(NOW.getTime() - 60_000).toISOString() }];
+    return data;
+  };
+  const side = await open(page, { native: false, data: running(1) });
+  let revision = 3, generation = 41;
+  const send = async (type, payload) => expect(await side.receive(type,
+    { ...payload, viewRevision: String(revision), generation: String(generation) })).toBe(true);
+  const show = visible => send('visibility', { visible, occluded: !visible, key: visible });
+  const deliver = model => send('display', { data: running(model) });
+  const settle = () => page.evaluate(() => { window.later += 60_000; });
+  const press = async id => { await side.do.press(id); await side.do.release(); };
+  const selected = async (model, when) => {
+    for (const index of [1, 2, 3]) {
+      await expect(page.locator('[data-role=te-model-key]').nth(index - 1), when + ', key ' + index)
+        .toHaveAttribute('aria-pressed', String(index === model));
+    }
+  };
+  await selected(1, 'as opened');
+  await settle();
+  await deliver(2);
+  await selected(1, 'another model starts while the view stays open');
+  await show(false);
+  await show(true);
+  await selected(2, 'the Deck is opened again');
+  await settle();
+  await deliver(3);
+  await selected(2, 'another model starts in the reopened view');
+  await press('key-page-models');
+  await selected(3, 'Models is opened');
+  await deliver(1);
+  await selected(3, 'Models stays open');
+  await press('key-page-quota');
+  await selected(3, 'back to Quota');
+
+  // A covered or unfocused window was never closed.
+  await send('visibility', { visible: true, occluded: true, key: false });
+  await show(true);
+  await selected(3, 'uncovered');
+
+  // The macOS host: a close clears the page, and the open draws the reply it kept before it reads afresh.
+  const close = async () => { await show(false); revision++; await send('clear', {}); };
+  await close();
+  await show(true);
+  await deliver(3);
+  await selected(3, 'the kept reply');
+  await deliver(2);
+  await selected(2, 'the fresh reading of the open');
+  // The host can drop the hidden state on its way to the page: the clear alone then opens the view anew.
+  await settle();
+  revision++;
+  await send('clear', {});
+  await deliver(1);
+  await selected(1, 'the kept reply after an unheard close');
+  await deliver(2);
+  await selected(2, 'the fresh reading after it');
+
+  await press('key-model-1');
+  for (const id of ['key-page-usage', 'key-page-models', 'key-range-7d', 'key-all']) {
+    await press(id);
+    await selected(1, 'pressed, then ' + id);
+  }
+  await press('key-page-quota');
+  await show(false);
+  await deliver(3);
+  await show(true);
+  await selected(1, 'pressed, then opened again');
+  await close();
+  await show(true);
+  await deliver(3);
+  await selected(1, 'pressed, then closed by the macOS host');
+  await press('key-page-models');
+  await selected(1, 'pressed, then Models is opened');
+
+  // A consent or store barrier forgets the press with everything else read before it.
+  await show(false); revision++; generation++;
+  await send('clear', {});
+  await show(true);
+  await deliver(3);
+  await selected(3, 'after a barrier');
+});
+
 // #2495: beside "Try" the small display names the current tier. An unfamiliar one is up to four letters and is squeezed
 // like MAX, or the two captions print over each other.
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
