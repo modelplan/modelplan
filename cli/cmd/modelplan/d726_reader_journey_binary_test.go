@@ -5,10 +5,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,20 +24,63 @@ import (
 )
 
 type journeyCase struct {
-	Fixture          string
-	Reader           string
-	Scope            string
+	Fixture string
+	Reader  string
+	Scope   string
+	journeyQuota
+	Steps []journeyStep
+}
+
+// journeyQuota is what a reading must show. A case with one quota window names its number; a case with
+// several names every window by its role, so that each number must stand under its own window.
+type journeyQuota struct {
 	RemainingPercent *float64
-	Steps            []journeyStep
+	Remaining        map[string]float64
+}
+
+func (q journeyQuota) valid() bool {
+	inRange := func(percent float64) bool { return percent >= 0 && percent <= 100 }
+	if q.RemainingPercent != nil {
+		return q.Remaining == nil && inRange(*q.RemainingPercent)
+	}
+	for _, percent := range q.Remaining {
+		if !inRange(percent) {
+			return false
+		}
+	}
+	return len(q.Remaining) > 0
+}
+
+// sameWindows: a later step may change the numbers, never which windows it has to show.
+func (q journeyQuota) sameWindows(other journeyQuota) bool {
+	return (q.Remaining == nil) == (other.Remaining == nil) &&
+		maps.EqualFunc(q.Remaining, other.Remaining, func(float64, float64) bool { return true })
+}
+
+func (q journeyQuota) shownBy(account rows.Account) bool {
+	if q.Remaining == nil {
+		return slices.ContainsFunc(account.Windows, func(w rows.Window) bool {
+			return w.RemainingPercent != nil && *w.RemainingPercent == *q.RemainingPercent
+		})
+	}
+	left := maps.Clone(q.Remaining)
+	for _, w := range account.Windows {
+		percent, ok := left[string(w.Role)]
+		if !ok || w.RemainingPercent == nil || *w.RemainingPercent != percent {
+			return false
+		}
+		delete(left, string(w.Role))
+	}
+	return len(left) == 0
 }
 
 // journeyStep is one later vendor answer. State is a row of the approved Quota page state table.
 type journeyStep struct {
-	Answer           string
-	State            string
-	RemainingPercent *float64
-	LastFailure      string
-	NewSignIn        bool
+	Answer string
+	State  string
+	journeyQuota
+	LastFailure string
+	NewSignIn   bool
 }
 
 // journeyCredentials: what the app would hand over for a route that needs the Keychain.
@@ -104,13 +149,13 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 	seen, states := make(map[string]bool), journeyTableStates(t)
 	for _, fixture := range cases {
 		for _, step := range fixture.Steps {
-			if step.Answer == "" || step.RemainingPercent == nil || !states[step.State] ||
+			if step.Answer == "" || !step.valid() || !step.sameWindows(fixture.journeyQuota) || !states[step.State] ||
 				(step.LastFailure == "") != (step.State == "current-one") {
 				t.Fatalf("%s: invalid journey step: %+v", fixture.Fixture, step)
 			}
 		}
 		if fixture.Fixture == "" || fixture.Reader == "" || fixture.Scope == "" ||
-			fixture.RemainingPercent == nil || *fixture.RemainingPercent < 0 || *fixture.RemainingPercent > 100 || seen[fixture.Fixture] {
+			!fixture.valid() || seen[fixture.Fixture] {
 			t.Fatalf("invalid or duplicate journey fixture: %+v", fixture)
 		}
 		seen[fixture.Fixture] = true
@@ -242,10 +287,10 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 						continue
 					}
 					for _, account := range row.Accounts {
-						for _, w := range account.Windows {
-							if w.RemainingPercent != nil && *w.RemainingPercent == *tc.RemainingPercent && w.ResetsAt != nil {
-								found = true
-							}
+						// Only a window with its reset counts.
+						account.Windows = slices.DeleteFunc(slices.Clone(account.Windows), func(w rows.Window) bool { return w.ResetsAt == nil })
+						if tc.shownBy(account) {
+							found = true
 						}
 					}
 				}
@@ -328,15 +373,6 @@ func journeyReading(t *testing.T, all []rows.Row, reader string) *rows.Account {
 	return found
 }
 
-func journeyShows(account rows.Account, percent float64) bool {
-	for _, w := range account.Windows {
-		if w.RemainingPercent != nil && *w.RemainingPercent == percent {
-			return true
-		}
-	}
-	return false
-}
-
 // replayJourneyStep opens the app server again after the reader's own waiting time, with the grant and
 // the readings of the step before, and waits for what the vendor's next answer must lead to.
 func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, step journeyStep, previous rows.Account) *rows.Account {
@@ -370,7 +406,7 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, step j
 			continue
 		}
 		sameSignIn := account.SubscriptionRef != nil && previous.SubscriptionRef != nil && *account.SubscriptionRef == *previous.SubscriptionRef
-		if step.NewSignIn && !sameSignIn && !journeyShows(*account, *step.RemainingPercent) && len(account.Windows) > 0 {
+		if step.NewSignIn && !sameSignIn && !step.shownBy(*account) && len(account.Windows) > 0 {
 			t.Fatalf("the new sign-in shows a number that is not its own: %+v", *account)
 		}
 		failure := ""
@@ -378,7 +414,7 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, step j
 			failure = string(account.LastFailure.Code)
 		}
 		switch {
-		case !journeyShows(*account, *step.RemainingPercent):
+		case !step.shownBy(*account):
 			problem = "wrong number"
 		case failure != step.LastFailure:
 			problem = "wrong cause " + failure

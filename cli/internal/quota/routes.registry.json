@@ -233,12 +233,12 @@
         "cases": [
           {
             "fixture": "zcode-signin",
-            "remainingPercent": 63,
+            "remaining": { "session": 63, "weekly": 88 },
             "steps": [
-              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx" },
-              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 63, "lastFailure": "login_expired" },
-              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
-              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx" },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "login_expired" },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
             ]
           }
         ]

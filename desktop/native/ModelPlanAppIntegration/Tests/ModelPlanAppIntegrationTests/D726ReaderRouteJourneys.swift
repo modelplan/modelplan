@@ -31,8 +31,24 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let id: String
         let tool: String
         let scope: String
-        let remaining: Double
+        let quota: Quota
         let steps: [Step]
+    }
+
+    /// What a reading must show. A case with one quota window names its number; a case with several names
+    /// every window by its role, so that each number must stand under its own window.
+    private struct Quota {
+        let percent: Double?
+        let byRole: [String: Double]?
+
+        static let roles: [String: RowsRole] = ["session": .session, "daily": .daily,
+                                                "weekly": .weekly, "monthly": .monthly]
+
+        var values: [Double] { percent.map { [$0] } ?? byRole.map { Array($0.values) } ?? [] }
+        var isValid: Bool {
+            (percent == nil) != (byRole == nil) && !values.isEmpty && values.allSatisfy { (0...100).contains($0) }
+                && (byRole ?? [:]).keys.allSatisfy { Quota.roles[$0] != nil }
+        }
     }
 
     /// One later vendor answer. `state` is a row of the approved Quota page state table
@@ -40,18 +56,23 @@ private actor JourneyCredentialAgent: CredentialAgent {
     private struct Step: Decodable {
         let answer: String
         let state: String
-        let remainingPercent: Double
+        let remainingPercent: Double?
+        let remaining: [String: Double]?
         let lastFailure: String?
         let newSignIn: Bool?
+
+        var quota: Quota { Quota(percent: remainingPercent, byRole: remaining) }
     }
 
     private struct Fixture: Decodable {
         let fixture: String
-        let remainingPercent: Double
+        let remainingPercent: Double?
+        let remaining: [String: Double]?
         let steps: [Step]?
 
         func route(tool: String, scope: String) -> Route {
-            Route(id: fixture, tool: tool, scope: scope, remaining: remainingPercent / 100, steps: steps ?? [])
+            Route(id: fixture, tool: tool, scope: scope,
+                  quota: Quota(percent: remainingPercent, byRole: remaining), steps: steps ?? [])
         }
     }
 
@@ -93,7 +114,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
         XCTAssertEqual(Set(routes.map(\.id)).count, routes.count, "Fixture names must be unique")
         for route in routes {
             XCTAssertTrue(route.scope.hasPrefix(route.tool + "."), route.id)
-            XCTAssertTrue((0...1).contains(route.remaining), route.id)
+            XCTAssertTrue(route.quota.isValid, route.id)
+            for step in route.steps {
+                XCTAssertTrue(step.quota.isValid && step.remaining?.keys.sorted() == route.quota.byRole?.keys.sorted(),
+                              route.id + " " + step.answer + " must show the windows of its case")
+            }
         }
         struct TableRow: Decodable { let id: String }
         let tableURL = registryURL.appendingPathComponent("../../../../desktop/tests/shared/states/quota.json").standardizedFileURL
@@ -125,7 +150,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             (entry.journey.cases ?? []).map { $0.route(tool: entry.reader, scope: entry.scope) }
         }
         let supplementary = registry.supplementaryJourneys.map { entry in
-            Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent, steps: nil).route(tool: entry.reader, scope: entry.scope)
+            Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent, remaining: nil, steps: nil).route(tool: entry.reader, scope: entry.scope)
         }
         return registered + supplementary
     }
@@ -189,7 +214,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
             }
             try await wait(route, "rendered quota card") {
-                self.shownCard(route, in: application).map { self.shows(route.remaining, in: $0.card) } ?? false
+                self.shownCard(route, in: application).map { self.shows(route.quota, in: $0) } ?? false
             }
             if let agent {
                 let requests = await agent.count()
@@ -265,9 +290,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
             controller.canMutate && controller.facts?.scopes.first { $0.scope == route.scope }?.state == .allowed
         }
         _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
-        let remaining = step.remainingPercent / 100
         try await wait(route, name + ": card") {
-            guard let shown = self.shownCard(route, in: application), self.shows(remaining, in: shown.card),
+            guard let shown = self.shownCard(route, in: application), self.shows(step.quota, in: shown),
                   shown.member.account.lastFailure?.code.rawValue == step.lastFailure else { return false }
             return shown.member.account.valueState == (step.lastFailure == nil ? .current : .retained)
         }
@@ -305,6 +329,20 @@ private actor JourneyCredentialAgent: CredentialAgent {
         card.rows.contains { row in
             guard row.kind == .quota || row.kind == .extraQuota, let remaining = row.remainingFraction else { return false }
             return abs(remaining - expected) < 0.0001
+        }
+    }
+
+    private func shows(_ expected: Quota, in shown: ShownCard) -> Bool {
+        guard let byRole = expected.byRole else {
+            return expected.percent.map { shows($0 / 100, in: shown.card) } ?? false
+        }
+        let windows = shown.member.account.windows
+        let rows = shown.card.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
+        return windows.count == byRole.count && rows.count == byRole.count && byRole.allSatisfy { role, percent in
+            let matching = windows.filter { $0.role == Quota.roles[role] }
+            guard matching.count == 1, let row = rows.first(where: { $0.id == "quota:" + matching[0].id }),
+                  let remaining = row.remainingFraction else { return false }
+            return abs(remaining - percent / 100) < 0.0001
         }
     }
 
