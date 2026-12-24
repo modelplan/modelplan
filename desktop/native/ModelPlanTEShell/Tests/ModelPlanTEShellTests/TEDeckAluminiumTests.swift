@@ -182,8 +182,8 @@ final class TEDeckAluminiumTests: XCTestCase {
       }
       // Glance's page writes the names of its two keys on the caps drawn here.
       let glance = try TECompactPlate.render(glancePlate(dark: dark), using: r), ink = luminance(dark ? Ink.Black.grey : Ink.Silver.grey) + 0.05
-      for x in [364, 540, 660] {
-        XCTAssertGreaterThanOrEqual(ink / (luminance(mean(glance, [x, 28, 10, 12])) + 0.05), 4.5, "\(theme) Glance key at \(x)")
+      for x in [396, 572, 692] {
+        XCTAssertGreaterThanOrEqual(ink / (luminance(mean(glance, [x, 44, 10, 12])) + 0.05), 4.5, "\(theme) Glance key at \(x)")
       }
     }
   }
@@ -234,9 +234,9 @@ final class TEDeckAluminiumTests: XCTestCase {
 
   @MainActor
   private func glancePlate(dark: Bool) -> TECompactPlate.Request {
-    .init(surface: .glance, size: CGSize(width: 352, height: 396), radius: 12, dark: dark, scale: 2,
-          keys: [CGRect(x: 180, y: 12, width: 76, height: 24), CGRect(x: 264, y: 12, width: 76, height: 24)],
-          glass: CGRect(x: 10, y: 42, width: 332, height: 344), cells: [])
+    .init(surface: .glance, size: CGSize(width: 368, height: 424), radius: 12, dark: dark, scale: 2,
+          keys: [CGRect(x: 196, y: 20, width: 76, height: 24), CGRect(x: 280, y: 20, width: 76, height: 24)],
+          glass: CGRect(x: 10, y: 50, width: 348, height: 364), cells: [])
   }
 
   @MainActor
@@ -252,13 +252,13 @@ final class TEDeckAluminiumTests: XCTestCase {
     let r = try renderer()
     typealias Patch = (box: [Int], silver: [Double], black: [Double])
     let glance: [Patch] = [
-      ([20, 8, 40, 16], [213.22, 214.24, 215.26], [59.51, 60.59, 62.72]),
-      ([600, 20, 60, 12], [106.05, 106.94, 107.83], [55.38, 56.21, 59.15]),
-      ([362, 74, 80, 4], [196.60, 197.54, 198.48], [50.66, 51.61, 53.45]),
-      ([300, 0, 60, 3], [206.08, 207.03, 208.04], [95.88, 97.67, 101.15]),
-      ([2, 300, 3, 60], [211.17, 212.18, 213.19], [57.58, 58.63, 60.76]),
-      ([697, 300, 3, 60], [194.17, 195.13, 196.06], [37.62, 38.34, 39.71]),
-      ([640, 776, 40, 8], [184.72, 185.63, 186.51], [33.11, 33.67, 34.98]),
+      ([20, 8, 40, 16], [213.32, 214.34, 215.36], [59.64, 60.69, 62.87]),
+      ([632, 36, 60, 12], [105.68, 106.56, 107.45], [54.60, 55.43, 58.33]),
+      ([394, 90, 80, 4], [196.20, 197.12, 198.04], [49.77, 50.68, 52.50]),
+      ([300, 0, 60, 3], [206.33, 207.30, 208.31], [96.22, 97.96, 101.49]),
+      ([2, 300, 3, 60], [211.98, 213.01, 214.02], [58.18, 59.23, 61.38]),
+      ([729, 300, 3, 60], [193.24, 194.21, 195.13], [37.08, 37.83, 39.13]),
+      ([672, 832, 40, 8], [182.90, 183.79, 184.67], [33.12, 33.76, 34.96]),
     ]
     let widget: [Patch] = [
       ([30, 14, 40, 10], [88.30, 89.31, 90.32], [70.00, 71.03, 75.12]),

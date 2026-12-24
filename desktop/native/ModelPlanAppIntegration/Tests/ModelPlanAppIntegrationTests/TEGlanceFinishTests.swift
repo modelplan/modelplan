@@ -35,12 +35,12 @@ import ModelPlanTEShell
             for (x, y) in [(100, 0), (0, 75), (100, 25)] {
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
-            // The caps end at y=36 and x=256. The slot is the first point outside them; a key is low, so the plate is
-            // clear again at y=38.
+            // The caps end at y=44 and x=272. The slot is the first point outside them; a key is low, so the plate is
+            // clear again at y=46.
             let samples: [((Int, Int), (Int, Int), CGFloat)] = [
-                ((220, 36), (304, 36), 0.5),
-                ((256, 24), (340, 24), 0.5),
-                ((220, 37), (304, 37), 0.08),
+                ((236, 44), (320, 44), 0.5),
+                ((272, 32), (356, 32), 0.5),
+                ((236, 45), (320, 45), 0.08),
             ]
             for (alert, expand, minimumShade) in samples {
                 func relativeShade(_ sample: (Int, Int)) throws -> CGFloat {
@@ -53,9 +53,9 @@ import ModelPlanTEShell
                 XCTAssertGreaterThan(expandShade, minimumShade, "\(finish), \(expand)")
                 XCTAssertEqual(alertShade, expandShade, accuracy: 0.06, "\(finish)")
             }
-            for x in [220, 304] { XCTAssertEqual(try red(actual, x, 38), try red(reference, x, 38), accuracy: 2.0 / 255, "\(finish), \(x)") }
+            for x in [236, 320] { XCTAssertEqual(try red(actual, x, 46), try red(reference, x, 46), accuracy: 2.0 / 255, "\(finish), \(x)") }
             // The cap itself is drawn here; the page above writes only its words.
-            XCTAssertLessThan(try red(actual, 220, 24), 0.6 * (finish == .silver ? try red(reference, 220, 24) : 1), "\(finish) cap")
+            XCTAssertLessThan(try red(actual, 236, 32), 0.6 * (finish == .silver ? try red(reference, 236, 32) : 1), "\(finish) cap")
         }
     }
 
