@@ -591,7 +591,6 @@ actor WP15Engine: EngineClient {
 
     /// The engine's TE pass leaves a member without consent off the widget, so this card is built from a supplied catalogue.
     func testTECardAsksForConsentInTheDecidedWords() async throws {
-        _ = NSApplication.shared
         for language in [SettingsLanguage.english, .chinese] {
             let input = DockInstrumentInput(id: "asks", name: "Asks", windows: [])
             let row = DockContentRow(input: input, reason: "Reading permission required", nextStep: "")
@@ -616,7 +615,6 @@ actor WP15Engine: EngineClient {
     }
 
     func testTECardSaysPayAsYouGoPeakAndMainModelInTheDecidedWords() async throws {
-        _ = NSApplication.shared
         for language in [SettingsLanguage.english, .chinese] {
             let en = language == .english
             var input = DockInstrumentInput(id: "paid", name: "Paid", windows: [])
