@@ -88,11 +88,27 @@ protocol ReaderKeyItems: Sendable {
     /// `replacesUnreadable` is for a newly pasted key only. `stopped` is asked in the queue around each read and
     /// before each write; a paste is the user's own act and needs none. That act covers the new key alone: an item that
     /// was there before is read only while `mayReadEarlier`, asked there too. Otherwise it counts as unreadable.
+    /// Neither sees a scope the command line withdrew before its notification arrived, so `confirmConsent` asks the
+    /// engine itself, in the queue right before a read: for a paste (no `stopped`) before an earlier item, else before any.
     nonisolated func keep(_ key: String, for provider: String, replacesUnreadable: Bool,
                           mayReadEarlier: @escaping @Sendable () -> Bool = { true },
-                          stopped: @escaping @Sendable () -> WireCredentialOutcome? = { nil }) async -> Kept? {
-        await run { stored in
-            let items = OwnReaderKeyItems(items: AuthorizedReaderKeyItems(items: stored, stopped: stopped), mayReadEarlier: mayReadEarlier)
+                          stopped: (@Sendable () -> WireCredentialOutcome?)? = nil,
+                          confirmConsent: (@Sendable () async -> Bool)? = nil) async -> Kept? {
+        await run { stored -> Kept? in
+            let items: OwnReaderKeyItems
+            if let stopped {
+                var authorized = AuthorizedReaderKeyItems(items: stored, stopped: stopped)
+                if let confirmConsent {
+                    let check = ReaderKeyConsentCheck(confirm: confirmConsent, limit: Self.consentLimit, stopped: stopped)
+                    authorized.authorize = { check.refusal() }
+                }
+                items = OwnReaderKeyItems(items: authorized, mayReadEarlier: mayReadEarlier)
+            } else if let confirmConsent {
+                let check = ReaderKeyConsentCheck(confirm: confirmConsent, limit: Self.consentLimit, stopped: { mayReadEarlier() ? nil : .canceled })
+                items = OwnReaderKeyItems(items: stored, mayReadEarlier: mayReadEarlier, confirmEarlier: { check.refusal() == nil })
+            } else {
+                items = OwnReaderKeyItems(items: stored, mayReadEarlier: mayReadEarlier)
+            }
             let (account, before) = Self.current(provider, in: items)
             if before == .key(key) { return Kept(before: before, written: nil) }
             switch before {
@@ -112,6 +128,8 @@ protocol ReaderKeyItems: Sendable {
             }
         }
     }
+    /// How long a save or a move holds the queue for the engine's answer about the consent. No answer means no read.
+    private nonisolated static let consentLimit = Duration.seconds(5)
     /// The new item is written and read back under the free name; only then is the old one deleted. An item in
     /// use is never written over: on any failure it is still there, and the new one is taken back.
     private nonisolated static func replace(_ old: String, with key: String, for provider: String, in items: any ReaderKeyItems) -> Bool {
@@ -170,20 +188,11 @@ protocol ReaderKeyItems: Sendable {
                 if cancellation.isCanceled || !isCurrent(operation.delivery) { return .canceled }
                 return ContinuousClock.now >= operation.deadline ? .timeout : nil
             }
-            let authorize: @Sendable () -> WireCredentialOutcome? = {
-                if let outcome = stopped() { return outcome }
-                let probe = ReaderKeyConsentProbe()
-                let task = Task.detached { probe.finish(await operation.confirmConsent()) }
-                defer { task.cancel() }
-                // The queue's own thread waits here, never the main actor; cancellation and the deadline end the wait.
-                while true {
-                    let allowed = probe.wait(milliseconds: 20)
-                    if let outcome = stopped() { return outcome }
-                    if let allowed { return allowed ? nil : .denied }
-                }
-            }
             let item = await withTaskCancellationHandler {
-                await run { Self.current(request.provider, in: AuthorizedReaderKeyItems(items: $0, stopped: stopped, authorize: authorize)).item }
+                await run { stored -> ReaderKeyItem in
+                    let check = ReaderKeyConsentCheck(confirm: operation.confirmConsent, limit: nil, stopped: stopped)
+                    return Self.current(request.provider, in: AuthorizedReaderKeyItems(items: stored, stopped: stopped, authorize: { check.refusal() })).item
+                }
             } onCancel: { cancellation.cancel() }
             switch item {
             case .key(let key):
@@ -220,6 +229,37 @@ private final class ReaderKeyConsentProbe: @unchecked Sendable {
         return lock.withLock { allowed }
     }
 }
+/// The engine's live consent for one piece of work in the vault's queue, asked right before a read. A refusal or a
+/// missing answer holds for the rest of that work. Used on the queue alone, so `refused` needs no lock.
+private final class ReaderKeyConsentCheck: @unchecked Sendable {
+    private let confirm: @Sendable () async -> Bool
+    /// The longest wait for one answer. nil: `stopped` alone ends it, because it has a deadline of its own.
+    private let limit: Duration?
+    private let stopped: @Sendable () -> WireCredentialOutcome?
+    private var refused: WireCredentialOutcome?
+    init(confirm: @escaping @Sendable () async -> Bool, limit: Duration?, stopped: @escaping @Sendable () -> WireCredentialOutcome?) {
+        self.confirm = confirm; self.limit = limit; self.stopped = stopped
+    }
+    /// nil: the engine allows the read now.
+    func refusal() -> WireCredentialOutcome? {
+        if refused == nil { refused = ask() }
+        return refused
+    }
+    private func ask() -> WireCredentialOutcome? {
+        if let outcome = stopped() { return outcome }
+        let probe = ReaderKeyConsentProbe(), confirm = self.confirm
+        let task = Task.detached { probe.finish(await confirm()) }
+        defer { task.cancel() }
+        let end = limit.map { ContinuousClock.now.advanced(by: $0) }
+        // The queue's own thread waits here, never the main actor; `stopped` and the limit end the wait.
+        while true {
+            let allowed = probe.wait(milliseconds: 20)
+            if let outcome = stopped() { return outcome }
+            if let allowed { return allowed ? nil : .denied }
+            if let end, ContinuousClock.now >= end { return .timeout }
+        }
+    }
+}
 /// Items for work that needs live consent: once it was stopped, nothing is read or written and nothing read is
 /// passed on. A delete stays possible, so that a new item can still be taken back. `authorize` is asked instead of
 /// `stopped` right before a read, by work that can ask the engine itself.
@@ -238,16 +278,19 @@ private struct AuthorizedReaderKeyItems: ReaderKeyItems {
     func exists(_ provider: String) -> Bool { stopped() == nil && items.exists(provider) }
 }
 /// Items for one save. What the save wrote itself can always be read back; any other item only while
-/// `mayReadEarlier`, asked right before and after the read. Without it the item's presence is all that is looked at.
+/// `mayReadEarlier`, asked right before and after the read, and `confirmEarlier`, the engine's own answer right before
+/// it. Without them the item's presence is all that is looked at.
 /// One save uses it in the vault's queue, so `own` needs no lock.
 private final class OwnReaderKeyItems: ReaderKeyItems, @unchecked Sendable {
     private let items: any ReaderKeyItems
-    private let mayReadEarlier: @Sendable () -> Bool
+    private let mayReadEarlier: @Sendable () -> Bool, confirmEarlier: @Sendable () -> Bool
     private var own: Set<String> = []
-    init(items: any ReaderKeyItems, mayReadEarlier: @escaping @Sendable () -> Bool) { self.items = items; self.mayReadEarlier = mayReadEarlier }
+    init(items: any ReaderKeyItems, mayReadEarlier: @escaping @Sendable () -> Bool, confirmEarlier: @escaping @Sendable () -> Bool = { true }) {
+        self.items = items; self.mayReadEarlier = mayReadEarlier; self.confirmEarlier = confirmEarlier
+    }
     func read(_ provider: String) -> ReaderKeyItem {
         if own.contains(provider) { return items.read(provider) }
-        guard mayReadEarlier() else { return items.exists(provider) ? .unreadable(.denied) : .absent }
+        guard mayReadEarlier(), confirmEarlier() else { return items.exists(provider) ? .unreadable(.denied) : .absent }
         let item = items.read(provider)
         if case .key = item, !mayReadEarlier() { return .unreadable(.denied) }
         return item
