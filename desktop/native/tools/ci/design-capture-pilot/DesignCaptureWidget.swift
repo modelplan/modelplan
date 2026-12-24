@@ -153,7 +153,7 @@ import ModelPlanWire
 
     /// The widget's face with 1, 3 and 8 subscriptions: S, M and L, silver and black, en and zh-CN, at 2x. The engine of
     /// these gives no return time. Then, black only, the used-up tile with the engine's time of a quota that returns in
-    /// 140 hours, and the same widget in a time-strip preview, where the app passes no time.
+    /// 140 hours, and the same widget in a time-strip preview one hour on, where the engine counts from then.
     func testHostedDesignCapture2088WidgetFace() async throws {
         let out = try output()
         let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
@@ -191,7 +191,9 @@ import ModelPlanWire
                               to: out.appendingPathComponent("widget-face-engine140h-black-\(sizeName)-\(locale).png"))
                     dock.setTETapePreview(wall.addingTimeInterval(3600))
                     XCTAssertNotNil(dock.dockView.teTapeTimeForChecks, "No time-strip preview")
-                    XCTAssertFalse(help(ref, dock).contains(time), "The preview kept the live return time")
+                    let later = language == .chinese ? "5.8天" : "in 5.8d"
+                    for _ in 0..<500 where !help(ref, dock).contains(later) { try await Task.sleep(for: .milliseconds(10)) }
+                    XCTAssertTrue(help(ref, dock).contains(later), "The preview never showed the time from its instant")
                     try write(try draw(dock.dockView, scale: 2),
                               to: out.appendingPathComponent("widget-face-preview-black-\(sizeName)-\(locale).png"))
                 }
@@ -454,7 +456,8 @@ import ModelPlanWire
 }
 
 /// The WP-15 engine, which here also answers `surfaces/query` with the widget form of one used-up account whose quota
-/// returns in 140 hours: 5.9 days, as the engine rounds it up. Everything else is the WP-15 engine's.
+/// returns in 140 hours: 5.9 days, as the engine rounds it up, and 5.8 from a previewed instant one hour on. Everything
+/// else is the WP-15 engine's.
 private actor ReturnTimeEngine: EngineClient {
     let engine: WP15Engine, store: EngineStore, ref: String
     init(engine: WP15Engine, store: EngineStore, ref: String) {
@@ -465,15 +468,23 @@ private actor ReturnTimeEngine: EngineClient {
         let context = engine.context
         let empty = try RowsText(en: "", zh: ""), back = try RowsText(en: "back", zh: "恢复")
         let days = try RowsText(en: "d", zh: "天")
+        // A preview's query names its instant. Read and written as JSON, so this file also builds without the field.
+        let at = (try JSONSerialization.jsonObject(with: JSONEncoder().encode(query)) as? [String: Any])?["at"] as? String
+        let value = at == nil ? "5.9" : "5.8"
         let row = try WireSurfaceRow(kind: .subscription, memberId: ref, rowId: ref, markDimmed: true,
-            name: empty, plan: empty, label: back, labelLong: back, value: RowsText(en: "5.9", zh: "5.9"),
+            name: empty, plan: empty, label: back, labelLong: back, value: RowsText(en: value, zh: value),
             unit: days, detail: empty, mark: .none, emphasis: .value,
             bar: WireSurfaceBar(lit: 0), peak: false, spoken: back)
         let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
                                      rows: [row], restRows: [], days: [])
         let id = WireRequestID.string("capture-surfaces")
+        var data = try WireSurfaces(glance: widget, widget: widget)
+        if let at, var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(data)) as? [String: Any] {
+            object["at"] = at
+            data = try WireDecoder.decode(WireSurfaces.self, from: JSONSerialization.data(withJSONObject: object))
+        }
         let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
-            consentGeneration: 1, data: WireSurfaces(glance: widget, widget: widget)), delivery: context)
+            consentGeneration: 1, data: data), delivery: context)
         await store.consume(.response(requestID: id, .surfaces(reply)))
         return .init(requestID: id)
     }

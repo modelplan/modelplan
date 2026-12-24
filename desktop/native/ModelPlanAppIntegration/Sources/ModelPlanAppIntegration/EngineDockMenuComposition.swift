@@ -295,6 +295,7 @@ public struct EngineMenuRefreshResult {
         }
         self.returnTimeFeed = returnTimeFeed
         dock.teReturnTimes = { [weak returnTimeFeed] in returnTimeFeed?.returnTimes ?? [:] }
+        dock.tePreviewReturnTimes = { [weak returnTimeFeed] at, members in returnTimeFeed?.preview(at: at, members: members) }
         // G3-136: the empty ring's one line comes from the same admitted rows as the menu.
         dock.emptyStationReason = { [weak self] in
             guard let self else { return nil }

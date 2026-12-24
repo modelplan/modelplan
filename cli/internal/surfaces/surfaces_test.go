@@ -854,3 +854,51 @@ func TestWidgetOverageTileCarriesTheReturnTimeForTheClient(t *testing.T) {
 		}
 	}
 }
+
+// #2850: while the Deck's time strip previews a later instant, the widget's return times count from it. By then a limit
+// that the trusted forecast has run out is used up until its reset, as on the Glance's strip, and a reset one is back.
+func TestWidgetReturnTimesCountFromThePreviewedInstant(t *testing.T) {
+	tile := func(windows []rows.WindowInput, after time.Duration) (wire.SurfaceRow, bool) {
+		got := at(project(sub{tool: "claude", plan: "max", windows: windows}), now, func(i *Input) {
+			if after > 0 {
+				i.Params.At = in(after)
+			}
+		})
+		if after > 0 && (got.At == nil || !got.At.Equal(*in(after))) || after == 0 && got.At != nil {
+			t.Errorf("after %v the reply names %v", after, got.At)
+		}
+		row := got.Widget.Rows[0]
+		return row, row.MarkDimmed && row.Bar != nil
+	}
+	spent := []rows.WindowInput{week(0, 140*hour)}
+	paid := week(0, 140*hour)
+	paid.Forecast = &rows.WindowForecast{Pace: "full", Basis: "recent-rate"}
+	both := []rows.WindowInput{five(0, hour), runsOut(week(40, 100*hour), 2*hour)}
+	forecast := []rows.WindowInput{runsOut(week(40, 140*hour), 2*hour)}
+	for name, c := range map[string]struct {
+		windows []rows.WindowInput
+		after   time.Duration
+		used    bool
+		zh, en  string // the return time: a used-up tile's value and unit, else its detail
+	}{
+		"used up now":                    {spent, 0, true, "5.9天", "5.9d"},
+		"one hour ahead":                 {spent, hour, true, "5.8天", "5.8d"},
+		"26 hours ahead":                 {spent, 26 * hour, true, "4.8天", "4.8d"},
+		"reset by then":                  {spent, 141 * hour, false, "", ""},
+		"five hours and no run-out yet":  {both, 30 * time.Minute, true, "30分", "30m"},
+		"the week has run out by then":   {both, 3 * hour, true, "97时", "97h"},
+		"before the forecast run-out":    {forecast, hour, false, "", ""},
+		"after the forecast run-out":     {forecast, 26 * hour, true, "4.8天", "4.8d"},
+		"paid use, 26 hours ahead":       {[]rows.WindowInput{paid}, 26 * hour, false, "4.8天", "4.8d"},
+		"paid use, the quota is back by": {[]rows.WindowInput{paid}, 141 * hour, false, "", ""},
+	} {
+		row, used := tile(c.windows, c.after)
+		text := row.Detail
+		if used {
+			text = rows.Text{ZH: row.Value.ZH + row.Unit.ZH, EN: row.Value.EN + row.Unit.EN}
+		}
+		if used != c.used || text.ZH != c.zh || text.EN != c.en {
+			t.Errorf("%s: used = %v, %+v; want %v %s / %s", name, used, text, c.used, c.zh, c.en)
+		}
+	}
+}

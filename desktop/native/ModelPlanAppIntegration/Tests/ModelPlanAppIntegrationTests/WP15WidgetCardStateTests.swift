@@ -182,7 +182,7 @@ enum WP15Rows {
 
 /// An engine that serves the WP-15 rows and counts the card's "重新读取" refresh requests.
 /// The widget form `surfaces/query` gives for one used-up subscription: a dimmed mark over a bar and the return time.
-func engineUsedUp(_ ref: String, hours: Double?) throws -> WireSurfaces {
+func engineUsedUp(_ ref: String, hours: Double?, at: WireTimestamp? = nil) throws -> WireSurfaces {
     let empty = try RowsText(en: "", zh: ""), back = try RowsText(en: "back", zh: "恢复")
     let time = hours.map { String(Int($0)) } ?? "—"
     let row = try WireSurfaceRow(kind: .subscription, memberId: ref, rowId: ref, markDimmed: true,
@@ -191,7 +191,7 @@ func engineUsedUp(_ ref: String, hours: Double?) throws -> WireSurfaces {
         bar: WireSurfaceBar(lit: 0), peak: false, spoken: back)
     let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
                                  rows: [row], restRows: [], days: [])
-    return try WireSurfaces(glance: widget, widget: widget)
+    return try WireSurfaces(glance: widget, widget: widget, at: at)
 }
 
 /// The widget form for one subscription in paid use: it keeps its number and carries the return time as its detail.
@@ -214,12 +214,21 @@ actor WP15Engine: EngineClient {
     /// The `surfaces/query` reply; nil is an engine without the query.
     let finished: WireSurfaces?
     private(set) var asked: [[String]] = []
-    init(store: EngineStore, rows: WireRowsSnapshot, finished: WireSurfaces? = nil) {
-        self.store = store; self.rows = rows; self.finished = finished
+    /// The reply for a query about a previewed instant; without one, such a query is answered like any other.
+    private let previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)?
+    private(set) var previewedAt: [WireTimestamp] = []
+    init(store: EngineStore, rows: WireRowsSnapshot, finished: WireSurfaces? = nil,
+         previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)? = nil) {
+        self.store = store; self.rows = rows; self.finished = finished; self.previewed = previewed
     }
     func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
-        guard let finished else { throw EngineClientError.unsupportedCapability }
-        asked.append(query.order)
+        guard var finished else { throw EngineClientError.unsupportedCapability }
+        if let at = query.at, let previewed {
+            previewedAt.append(at)
+            finished = try previewed(at)
+        } else {
+            asked.append(query.order)
+        }
         let id = WireRequestID.string("wp15-surfaces")
         let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
             consentGeneration: 1, data: finished), delivery: context)
@@ -261,7 +270,9 @@ actor WP15Engine: EngineClient {
     private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .english,
                         sessionResetKnown: Bool = true, sessionForecastKnown: Bool = true,
                         snapshot: WireRowsSnapshot? = nil,
-                        finished: WireSurfaces? = nil) async throws -> (EngineDockMenuApplication, WP15Engine?) {
+                        finished: WireSurfaces? = nil,
+                        previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)? = nil) async throws
+        -> (EngineDockMenuApplication, WP15Engine?) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-card-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
@@ -273,7 +284,10 @@ actor WP15Engine: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
-            makeClient: { _, store in let value = WP15Engine(store: store, rows: rows, finished: finished); engine = value; return value },
+            makeClient: { _, store in
+                let value = WP15Engine(store: store, rows: rows, finished: finished, previewed: previewed)
+                engine = value; return value
+            },
             activateSettings: {})
         addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
@@ -417,6 +431,35 @@ actor WP15Engine: EngineClient {
                 dock.setTETapePreview(nil)
                 try checkForecast(minutes: 20, remaining: liveValue)
             }
+        }
+    }
+
+    /// #2850: a time-strip preview writes the engine's return time for the previewed instant, also where only the
+    /// forecast has used the quota up by then. Until the engine has answered, a known time stays and is never "—".
+    func testATimeStripPreviewWritesTheEngineReturnTimeForThatInstant() async throws {
+        let ref = WP15Rows.Member.tight.ref, tape = base.addingTimeInterval(3600)
+        let cases: [(weeklyRemaining: Double, forecastMinutes: Double?, live: String?)] = [(0, nil, "140h"), (8, 20, nil)]
+        for fixture in cases {
+            let snapshot = try WP15Rows.snapshot([.tight], base: base, sessionForecastKnown: false,
+                weeklyRemaining: fixture.weeklyRemaining, weeklyForecastMinutes: fixture.forecastMinutes)
+            let (app, engine) = try await launch([.tight], snapshot: snapshot,
+                finished: try engineUsedUp(ref, hours: 140),
+                previewed: { try engineUsedUp(ref, hours: 139, at: $0) })
+            let dock = app.composition.dock
+            func drawn() -> String? { dock.dockView.teReturnTextForChecks(ref) }
+            for _ in 0..<500 where drawn() != fixture.live { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(drawn(), fixture.live)
+
+            dock.setTETapePreview(tape)
+            XCTAssertEqual(drawn(), fixture.live, "the known time stays until the engine has answered")
+            for _ in 0..<500 where drawn() != "139h" { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(drawn(), "139h")
+            XCTAssertEqual(dock.dockView.teNumberTextForChecks(ref), "139h")
+            let previewedAt = await engine?.previewedAt
+            XCTAssertEqual(previewedAt?.last?.rawValue, ISO8601DateFormatter().string(from: tape))
+
+            dock.setTETapePreview(nil)
+            XCTAssertEqual(drawn(), fixture.live)
         }
     }
 

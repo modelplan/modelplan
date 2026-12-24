@@ -23,6 +23,8 @@ type SurfacesQueryParams struct {
 	TimeZone string `json:"timeZone" schema:"minLength=1,maxLength=64"`
 	// GlanceSlots is how many rows the display has room for: floor((usable height - 174) / 48), from 4 to 8 (D880).
 	GlanceSlots int `json:"glanceSlots" schema:"minimum=4,maximum=8"`
+	// At is the later instant the Deck's time strip previews (#2850): the widget's return times count from it.
+	At *time.Time `json:"at,omitempty" null:"forbidden"`
 }
 
 type SurfaceAlias struct {
@@ -37,6 +39,8 @@ type Surfaces struct {
 	Widget Surface `json:"widget"`
 	// NextChangeAt is the first instant at which any of this reads differently from the clock alone. Ask again then.
 	NextChangeAt *time.Time `json:"nextChangeAt,omitempty" null:"forbidden"`
+	// At repeats the query's previewed instant, so the client tells such a reply from one for now.
+	At *time.Time `json:"at,omitempty" null:"forbidden"`
 }
 
 type Surface struct {

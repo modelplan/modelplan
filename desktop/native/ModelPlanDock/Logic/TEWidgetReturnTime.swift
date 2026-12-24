@@ -16,20 +16,12 @@ public struct TEWidgetReturnTime: Equatable, Sendable {
     public func value(chinese: Bool) -> String { chinese ? valueZH : valueEN }
     public func unit(chinese: Bool) -> String { chinese ? unitZH : unitEN }
 
-    /// "5.9天后" / "in 5.9d", in a sentence; nil when the return is unknown.
+    /// "5.9天后" / "in 5.9d": in a sentence, and alone on the line under a tile in paid use, which has no room for a
+    /// verb; nil when the return is unknown.
     public func spoken(chinese: Bool) -> String? {
         let value = value(chinese: chinese)
         guard value != "—" else { return nil }
         let time = value + unit(chinese: chinese)
         return chinese ? "\(time)后" : "in \(time)"
-    }
-
-    /// The line drawn under a tile in paid use, "5.9天恢复" / "in 5.9d"; nil when the return is unknown. No "后": the
-    /// small tile's line has no room for it.
-    public func restores(chinese: Bool) -> String? {
-        let value = value(chinese: chinese)
-        guard value != "—" else { return nil }
-        let time = value + unit(chinese: chinese)
-        return chinese ? "\(time)恢复" : "in \(time)"
     }
 }

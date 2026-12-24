@@ -178,13 +178,13 @@ import AppKit
     }
 
     /// The number a tile draws when it has no return time to write. A used-up tile then writes "—", never a
-    /// percentage (#2850): before the engine's reply, after a failed query and during a time-strip preview.
+    /// percentage (#2850): before the engine's reply and after a failed query.
     func numberText(_ row: DockInstrumentReading) -> String {
         isUsedUp(row) || row.readout == "--" ? "—" : accessibilityReadout(row)
     }
 
     /// The line a tile in paid use draws under its number: the engine's time until the included quota comes back.
-    func paidUseLine(_ row: DockInstrumentReading) -> String? { overageReturnTime(row)?.restores(chinese: chinese) }
+    func paidUseLine(_ row: DockInstrumentReading) -> String? { overageReturnTime(row)?.spoken(chinese: chinese) }
 
     /// The engine's time under a tile in paid use: when the included quota comes back.
     private func overageReturnTime(_ row: DockInstrumentReading) -> TEWidgetReturnTime? {

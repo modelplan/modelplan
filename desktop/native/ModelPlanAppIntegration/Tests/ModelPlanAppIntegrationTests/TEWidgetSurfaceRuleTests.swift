@@ -74,8 +74,8 @@ import ModelPlanWire
         return input
     }
 
-    /// Before the engine's first reply, after a failed query and in a time-strip preview the table is empty: a used-up
-    /// tile then writes "—" as its number, never a percentage.
+    /// Before the engine's first reply and after a failed query the table is empty: a used-up tile then writes "—" as
+    /// its number, never a percentage, also under a time strip.
     func testWithAnEmptyReturnTimeTableNoUsedUpTileDrawsAPercentage() throws {
         var showsUsed = weekly("shows-used", remaining: 0, hours: 140)
         showsUsed.showUsedPercent = true
@@ -101,7 +101,7 @@ import ModelPlanWire
     }
 
     /// The line drawn under a tile in paid use fits the small tile in Chinese for hours, days and a monthly plan, and
-    /// ends in a complete "恢复"; the spoken sentence keeps "后".
+    /// says "in N" ("后"), as the English line does.
     func testThePaidUseReturnLineFitsTheSmallTile() throws {
         XCTAssertTrue(StaticDockPreviewHost.hasTEFont, "The line is measured in the widget's own face")
         var input = weekly("codex", remaining: 0, hours: 140)
@@ -111,7 +111,7 @@ import ModelPlanWire
         let view = DockInstrumentView(frame: .zero)
         defer { view.dispose() }
         view.presentationBackingScale = 1
-        for (time, drawn) in [("26时", "26时恢复"), ("5.9天", "5.9天恢复"), ("29.9天", "29.9天恢复")] {
+        for (time, drawn) in [("26时", "26时后"), ("5.9天", "5.9天后"), ("29.9天", "29.9天后")] {
             let engine = TEWidgetReturnTime(valueZH: time, unitZH: "", valueEN: time, unitEN: "", overage: true)
             try view.applyTEWidget([reading], layout: .init(side: 48, count: 1), dark: true, locale: "zh-Hans", marks: [:],
                 topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false,

@@ -5,10 +5,14 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 
+/// The times for a previewed instant, and whether the engine has answered for that instant.
+typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered: Bool)
+
 /// #2850: the widget writes the engine's return time of a used-up quota, rounded up in Go, and formats none itself. This
 /// asks `surfaces/query` only while a window is at 0 % (used up, or in paid use), keeps the reply by member, and asks
 /// again when the rows change or at the reply's `nextChangeAt`. A privacy clear, a lost connection or a failed query
-/// drops the values; a busy client keeps them and is asked again.
+/// drops the values; a busy client keeps them and is asked again. A time-strip preview is a second question, for the
+/// previewed instant.
 @MainActor final class TEWidgetReturnTimeFeed: EngineStoreEventSink {
     private(set) var returnTimes: [String: TEWidgetReturnTime] = [:]
     /// The wait before asking again after a failed query.
@@ -21,6 +25,11 @@ import ModelPlanWire
     private var members: [String] = []
     private var requestTask: Task<Void, Never>?
     private var wakeTask: Task<Void, Never>?
+    /// The previewed instant and members last asked about, and the engine's latest answer for any preview.
+    private var previewAsked: Preview?
+    private var previewAnswer: (question: Preview, times: [String: TEWidgetReturnTime])?
+    private var previewTask: Task<Void, Never>?
+    private struct Preview: Equatable { let at: Date, members: [String] }
 
     init(store: EngineStore, client: any EngineClient, onChange: @escaping @MainActor () -> Void) {
         self.client = client
@@ -30,7 +39,22 @@ import ModelPlanWire
 
     func stop() {
         requestTask?.cancel(); wakeTask?.cancel()
+        forgetPreview()
         members = []; returnTimes = [:]
+    }
+
+    /// The times for the instant the Deck's time strip previews; `members` are those used up or in paid use by then, and
+    /// nil ends the preview. Until the engine has answered for this instant, the latest times it gave stay, so a known
+    /// time does not blink to "—".
+    func preview(at: Date?, members: [String]) -> TEPreviewReturnTimes? {
+        guard let at else { forgetPreview(); return nil }
+        guard !members.isEmpty else { previewTask?.cancel(); previewAsked = nil; return ([:], true) }
+        // Whole seconds, so the reply's instant compares equal; rounding down never shortens a return time.
+        let question = Preview(at: Date(timeIntervalSince1970: at.timeIntervalSince1970.rounded(.down)),
+                               members: Array(members.prefix(256)))
+        if question != previewAsked { askPreview(question) }
+        if let previewAnswer, previewAnswer.question == question { return (previewAnswer.times, true) }
+        return (returnTimes.merging(previewAnswer?.times ?? [:]) { _, previewed in previewed }, false)
     }
 
     func clearPrivateViews(_ invalidation: EngineInvalidation) {
@@ -48,14 +72,22 @@ import ModelPlanWire
         guard current != delivery || rows.sequence != rowsSequence else { return }
         delivery = current; rowsSequence = rows.sequence
         members = Self.usedUpMembers(rows.projection.rows)
-        guard !members.isEmpty else { drop(); return }
-        publish(returnTimes.filter { members.contains($0.key) })
-        ask()
+        if members.isEmpty {
+            requestTask?.cancel(); wakeTask?.cancel()
+            publish([:])
+        } else {
+            publish(returnTimes.filter { members.contains($0.key) })
+            ask()
+        }
+        // A preview's answer was for the earlier rows.
+        if let previewAsked { askPreview(previewAsked) }
     }
 
     func acceptedEvent(_ event: EngineClientEvent) {
-        guard !members.isEmpty, case .response(_, let response) = event, case .surfaces(let reply) = response,
+        guard case .response(_, let response) = event, case .surfaces(let reply) = response,
               client.isCurrent(reply.delivery) else { return }
+        if let at = reply.envelope.data.at { acceptPreview(reply.envelope.data, at: at); return }
+        guard !members.isEmpty else { return }
         publish(Self.returnTimes(reply.envelope.data).filter { members.contains($0.key) })
         wakeTask?.cancel()
         guard let next = EngineResetTimestampContract.date(reply.envelope.data.nextChangeAt) else { return }
@@ -92,8 +124,15 @@ import ModelPlanWire
         onChange()
     }
 
+    private func acceptPreview(_ surfaces: WireSurfaces, at: WireTimestamp) {
+        guard let question = previewAsked, EngineResetTimestampContract.date(at) == question.at else { return }
+        previewAnswer = (question, Self.returnTimes(surfaces).filter { question.members.contains($0.key) })
+        onChange()
+    }
+
     private func drop() {
         requestTask?.cancel(); wakeTask?.cancel()
+        forgetPreview()
         members = []
         publish([:])
     }
@@ -104,15 +143,44 @@ import ModelPlanWire
         guard !order.isEmpty else { return }
         requestTask = Task { [weak self, client] in
             do {
-                // Only the values by member are read, so the display preferences that arrange rows stay out.
-                let query = try WireSurfacesQueryParams(order: order, hidden: [], aliases: [], basis: .remaining,
-                                                        timeZone: TimeZone.current.identifier, glanceSlots: 4)
-                _ = try await client.surfaces(query, timeout: nil)
+                _ = try await client.surfaces(Self.query(order: order), timeout: nil)
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.failed(error)
             }
         }
+    }
+
+    /// Only the values by member are read, so the display preferences that arrange rows stay out.
+    private nonisolated static func query(order: [String], at: WireTimestamp? = nil) throws -> WireSurfacesQueryParams {
+        try WireSurfacesQueryParams(order: order, hidden: [], aliases: [], basis: .remaining,
+                                    timeZone: TimeZone.current.identifier, glanceSlots: 4, at: at)
+    }
+
+    private func askPreview(_ question: Preview) {
+        previewTask?.cancel()
+        previewAsked = question
+        previewTask = Task { [weak self, client] in
+            while !Task.isCancelled {
+                do {
+                    let at = try WireTimestamp(ISO8601DateFormatter().string(from: question.at))
+                    _ = try await client.surfaces(Self.query(order: question.members, at: at), timeout: nil)
+                    return
+                } catch EngineClientError.localBusy {
+                    // The open Deck's own queries take the same few places; the strip may rest here, so ask again.
+                    try? await Task.sleep(for: .milliseconds(200))
+                } catch {
+                    // What is drawn stays; the next pass of the preview asks again.
+                    if !Task.isCancelled { self?.previewAsked = nil }
+                    return
+                }
+            }
+        }
+    }
+
+    private func forgetPreview() {
+        previewTask?.cancel()
+        previewAsked = nil; previewAnswer = nil
     }
 
     private func failed(_ error: any Error) {
