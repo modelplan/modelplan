@@ -684,8 +684,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			return false
 		})
 		loginRoute := zcodeLoginRoute(p, x.Provider)
-		if x.Provider == "zai" && !loginRoute {
-			zaiAttempt = zaiKeyAttemptFor(p, x.KeyEnv, generations["zai"])
+		if x.Provider == zaiVendor && !loginRoute {
+			zaiAttempt = zaiKeyAttemptFor(p, x.KeyEnv, generations[zaiVendor])
 		}
 		var key string
 		var bal *Credits
@@ -777,7 +777,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				continue
 			}
 		}
-		if x.Provider == "zai" && !loginRoute {
+		if x.Provider == zaiVendor && !loginRoute {
 			zaiAnswered, zaiAnswer = zaiKeyAnswer(p.Cache, zaiAttempt.route, observation, e, now)
 		}
 		emptyLimits := e.Status != "ok" && e.ErrorCode == zaiNoLimitsCode
@@ -964,7 +964,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 		}
 		s.Providers = kept
-		if zaiAnswered && !dropped["zai"] {
+		if zaiAnswered && !dropped[zaiVendor] {
 			// Best effort: without the verdict the refused key is asked again after its usual wait.
 			_ = recordZaiKeyAnswer(p.Cache, zaiAttempt, zaiAnswer, now)
 		}
@@ -1526,7 +1526,7 @@ func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key, s
 // minutes; docs/readers/zai.md), not a second flat 30 minutes on top (#2592). It is never shorter than the
 // normal cadence; a refusal or a rate limit keeps the longer wait.
 func zaiConfiguredRetryAt(p Paths, provider string, pasted bool, code string, now time.Time) (time.Time, bool) {
-	if provider != "zai" || pasted || !legacyConfigRoute(p, provider) || !zaiTransientFailure(code) || code == "http_429" {
+	if provider != zaiVendor || pasted || !legacyConfigRoute(p, provider) || !zaiTransientFailure(code) || code == "http_429" {
 		return time.Time{}, false
 	}
 	s := loadZaiConfigState(p.Cache)

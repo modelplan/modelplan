@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/providerdesc"
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"math"
 	"net/http"
@@ -44,21 +45,38 @@ const (
 
 type zaiAdapter struct{}
 
+// zaiVendor is the provider that owns the GLM key scope in the provider descriptor.
+var zaiVendor = func() string { d, _ := consent.Definition(consent.ScopeZaiAccountUsageAPIKey); return d.Tool }()
+
+// zaiRouteSources: the config source of each route, as the provider descriptor lists it.
+var zaiRouteSources = func() map[string]string {
+	sources := map[string]string{}
+	for _, route := range providerdesc.All().Routes {
+		if route.Owner == zaiVendor {
+			sources[route.ID] = route.ConfigSource
+		}
+	}
+	return sources
+}()
+
+// zcodeFileTool is the ZaiConfigSource.Tool of ZCode's own provider file.
+var zcodeFileTool = zaiRouteSources[routeZCodeProviderFile]
+
 func init() { registerReaderAdapter(zaiAdapter{}) }
 
-func (zaiAdapter) Vendor() string { return "zai" }
+func (zaiAdapter) Vendor() string { return zaiVendor }
 
 func (zaiAdapter) Routes() []contract.Route {
-	route := func(priority int, id, permission, source string) contract.Route {
-		return contract.Route{Owner: "zai", ID: id, Permission: permission, ConfigSource: source, Priority: priority,
+	route := func(priority int, id, permission string) contract.Route {
+		return contract.Route{Owner: zaiVendor, ID: id, Permission: permission, ConfigSource: zaiRouteSources[id], Priority: priority,
 			BudgetGroup: "zai.account", FallbackOn: []string{"missing_credential", "unauthorized", "forbidden"}}
 	}
 	return []contract.Route{
-		route(1, routeZaiManualKey, consent.ScopeZaiAccountUsageAPIKey, "manual"),
-		route(2, routeZCodeProviderFile, consent.ScopeZaiAccountUsageAPIKey, "zcode"),
-		route(3, routeZaiEnvKey, consent.ScopeZaiAccountUsageAPIKey, "env"),
-		route(4, routeZaiClaudeSettings, consent.ScopeZaiAccountUsageAPIKey, "claude-code"),
-		route(5, routeZCodeSignIn, consent.ScopeZaiAccountUsageSavedLogin, zcodeLoginTool),
+		route(1, routeZaiManualKey, consent.ScopeZaiAccountUsageAPIKey),
+		route(2, routeZCodeProviderFile, consent.ScopeZaiAccountUsageAPIKey),
+		route(3, routeZaiEnvKey, consent.ScopeZaiAccountUsageAPIKey),
+		route(4, routeZaiClaudeSettings, consent.ScopeZaiAccountUsageAPIKey),
+		route(5, routeZCodeSignIn, consent.ScopeZaiAccountUsageSavedLogin),
 	}
 }
 
@@ -78,14 +96,14 @@ func (zaiAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry
 
 // SelectedRoute names the one route this projection reads. Nothing is opened.
 func (zaiAdapter) SelectedRoute(p Paths) string {
-	if zcodeLoginRoute(p, "zai") {
+	if zcodeLoginRoute(p, zaiVendor) {
 		return routeZCodeSignIn
 	}
-	if _, pasted, err := p.pastedKey("zai"); pasted || err != nil {
+	if _, pasted, err := p.pastedKey(zaiVendor); pasted || err != nil {
 		return routeZaiManualKey
 	}
-	if g, ok := p.ReaderAccessGrant("zai"); ok && g.ConfigSource != nil {
-		if g.ConfigSource.Tool == "zcode" {
+	if g, ok := p.ReaderAccessGrant(zaiVendor); ok && g.ConfigSource != nil {
+		if g.ConfigSource.Tool == zcodeFileTool {
 			return routeZCodeProviderFile
 		}
 		return routeZaiClaudeSettings

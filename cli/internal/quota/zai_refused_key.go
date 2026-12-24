@@ -61,7 +61,7 @@ func zaiKeyRefusal(code string) bool { return code == "http_401" || code == "htt
 // pasted: the key saved now is the one that was refused. Save, Replace and Remove move its generation.
 func (r zaiRefusedKeys) pasted() bool {
 	k, ok := r.Routes[routeZaiManualKey]
-	return ok && k.Revision == manualKeyRevision(manualKeyGenerations(r.cache)["zai"])
+	return ok && k.Revision == manualKeyRevision(manualKeyGenerations(r.cache)[zaiVendor])
 }
 
 // providerFile: ZCode's provider file is the very revision whose key was refused. Metadata only.
@@ -95,7 +95,7 @@ func zaiKeyAttemptFor(p Paths, keyEnv string, generation uint64) zaiKeyAttempt {
 	case routeZaiManualKey:
 		a.revision = manualKeyRevision(generation)
 	case routeZCodeProviderFile:
-		g, _ := p.ReaderAccessGrant("zai")
+		g, _ := p.ReaderAccessGrant(zaiVendor)
 		if stamp := zcodeProviderRevision(g.ConfigSource.SettingsPath); stamp != "" {
 			a.revision = readerHash(p.Cache, zaiRefusedDomain, g.ConfigSource.SettingsPath+"\x00"+stamp)
 		}
@@ -170,7 +170,7 @@ func savedKeyFailure(code string) string {
 func applySavedKeyRefusal(r *Report, p Paths) {
 	for i := range r.Sources {
 		s := &r.Sources[i]
-		if s.Source == "native:zai" && zaiKeyRefusal(s.ErrorCode) && (zaiAdapter{}).SelectedRoute(p) == routeZaiManualKey && loadZaiRefusedKeys(p.Cache).pasted() {
+		if s.Source == "native:"+zaiVendor && zaiKeyRefusal(s.ErrorCode) && (zaiAdapter{}).SelectedRoute(p) == routeZaiManualKey && loadZaiRefusedKeys(p.Cache).pasted() {
 			s.ErrorCode = savedKeyFailure(s.ErrorCode)
 			s.Reason = s.ErrorCode
 		}
@@ -200,9 +200,9 @@ func zaiRecordHoldsRoute(r consent.Record, refused zaiRefusedKeys, pasted func()
 // variable's name with it), and the provider refused that key. ZCode's own default key then applies as if
 // no key had been entered.
 func zaiRefusedPastedBesideDefault(p Paths, state consent.State) bool {
-	r, decided := state.Tools["zai"]
+	r, decided := state.Tools[zaiVendor]
 	return decided && r.Allowed && zaiRecordChoseSource(r) && zaiStaleDefaultKeyEnv(r) &&
-		loadZaiRefusedKeys(p.Cache).pasted() && ManualKeyPresent(p.Cache, "zai")
+		loadZaiRefusedKeys(p.Cache).pasted() && ManualKeyPresent(p.Cache, zaiVendor)
 }
 
 // passOverRefusedPastedKey decides whether this projection leaves the pasted key aside: it was refused, and the
@@ -211,15 +211,15 @@ func passOverRefusedPastedKey(p *Paths, state consent.State, mode string) {
 	p.ZaiPastedKeyPassed = false
 	// The kept verdict comes first: with no refusal the key file is not opened here.
 	refused := loadZaiRefusedKeys(p.Cache)
-	if !refused.pasted() || !ManualKeyPresent(p.Cache, "zai") {
+	if !refused.pasted() || !ManualKeyPresent(p.Cache, zaiVendor) {
 		return
 	}
-	if g, ok := p.ReaderAccessGrant("zai"); ok && g.ConfigSource != nil {
+	if g, ok := p.ReaderAccessGrant(zaiVendor); ok && g.ConfigSource != nil {
 		path := g.ConfigSource.SettingsPath
-		p.ZaiPastedKeyPassed = g.ConfigSource.Tool != "zcode" || !zcodeProviderCachedKeyless(p.Cache, path) && !refused.providerFile(path)
+		p.ZaiPastedKeyPassed = g.ConfigSource.Tool != zcodeFileTool || !zcodeProviderCachedKeyless(p.Cache, path) && !refused.providerFile(path)
 		return
 	}
-	r, decided := state.Tools["zai"]
+	r, decided := state.Tools[zaiVendor]
 	value := os.Getenv(r.KeyEnv)
 	p.ZaiPastedKeyPassed = decided && r.Allowed && r.KeyEnv != "" && value != "" && !refused.environment(value) &&
 		state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode)
@@ -228,7 +228,7 @@ func passOverRefusedPastedKey(p *Paths, state consent.State, mode string) {
 // pastedKey is loadManualKeyChecked for the selected route: a refused GLM key that this projection passed over
 // is not a source of any read, and no cached reading is judged by it.
 func (p Paths) pastedKey(provider string) (ManualKey, bool, error) {
-	if provider == "zai" && p.ZaiPastedKeyPassed {
+	if provider == zaiVendor && p.ZaiPastedKeyPassed {
 		return ManualKey{}, false, nil
 	}
 	return loadManualKeyChecked(p.Cache, provider)
@@ -256,13 +256,13 @@ func zaiPassedKeyRetryAt(p Paths, budget readerAttempt) (time.Time, bool) {
 
 // ManualKeyRefusedNow: the provider refused the key saved for provider now, so it no longer works.
 func ManualKeyRefusedNow(dir, provider string) bool {
-	return provider == "zai" && loadZaiRefusedKeys(dir).pasted() && ManualKeyPresent(dir, provider)
+	return provider == zaiVendor && loadZaiRefusedKeys(dir).pasted() && ManualKeyPresent(dir, provider)
 }
 
 // acceptStoredManualKey drops the refusal after the user's own test of the saved key passed. The generation is
 // the one the test was made with; a key saved meanwhile keeps its own state.
 func acceptStoredManualKey(dir, provider string, generation uint64) {
-	if provider != "zai" {
+	if provider != zaiVendor {
 		return
 	}
 	unlock, err := lockManualKeys(dir)

@@ -27,7 +27,7 @@
         },
         {
           "path": "cli/internal/quota/zai.go",
-          "lines": "124-280",
+          "lines": "142-298",
           "covers": "quota/limit request and parse (fetchZai, parseZai)"
         }
       ],
