@@ -7209,6 +7209,10 @@
           ],
           "type": "string"
         },
+        "localUsage": {
+          "maxLength": 32,
+          "type": "string"
+        },
         "name": {
           "$ref": "#/$defs/Name"
         },

@@ -329,7 +329,8 @@
             }
           ]
         }
-      ]
+      ],
+      "localUsage": "synthetic"
     }
   ],
   "rowsSummary": {
