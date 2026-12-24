@@ -143,7 +143,10 @@ test("B1: a head refused for its base is planned by a re-run after the retarget"
   const sentence = "base is not main: retarget it to main, then re-run this run";
   assert.equal(refusal(pull("feature/below"), at), `PR #7: ${sentence}`);
   assert.equal(refusal(pull("main"), at), null);
-  for (const file of ["../merge-gates/native-stacks.mjs", "../../docs/mac-ci.md"]) assert.ok(readFileSync(new URL(file, import.meta.url), "utf8").includes(sentence), file);
+  const says = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
+  assert.ok(says("../../docs/mac-ci.md").includes(sentence));
+  // In the gate's status "this run" would not be the mac pr run, so the stack check names it.
+  assert.equal(says("../merge-gates/native-stacks.mjs").split('base is not main: retarget it to main, then re-run its "mac pr" run').length, 3);
   const gh = { get: async () => ({ workflow_runs: [macRun(10, { conclusion: "failure" })] }), all: async () => [{ name: "plan", conclusion: "failure" }] };
   assert.equal(await reused(gh, REPO, 7, H, "10", false, "pull_request", "2"), null, "nothing to take over");
   assert.equal(decide({ pr: pull("main"), paths: ["desktop/native/Package.swift"], registry: { surfaces: [] }, event: "pull_request" }).mac, true);

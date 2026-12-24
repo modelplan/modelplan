@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import resultNames from "../ci-ok/results.json" with { type: "json" };
-import { HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, onHostedMac, unassignedGroup } from "./hosted.mjs";
+import { HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, MAC_PR_WORKFLOW, onHostedMac, unassignedGroup } from "./hosted.mjs";
 
 export const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
 export const HOSTED_RETRY_WORKFLOWS = [".github/workflows/mac-compile-runner-smoke.yml", ".github/workflows/macos-updater-compile.yml", ".github/workflows/mac-compile-pr.yml"];
@@ -51,12 +51,13 @@ export const isCapacityMiss = (job, notes, eligible = unstarted) => !job?.invali
 
 // "mac pr" jobs that only report the Mac job's result: when it never got a Mac, they fail with it.
 const MAC_PR_REPORTERS = new Set(["mac / verdict", "mac pr result", "design captures (report only)"]);
-const reportsOnly = (job) => job.workflow_name === "mac pr" && job.status === "completed" && MAC_PR_REPORTERS.has(job.name);
+// Decided by the run's path: with a run-name, a job's workflow_name is the run's title, not "mac pr".
+const reportsOnly = (job, path) => String(path ?? "").split("@")[0] === MAC_PR_WORKFLOW && job.status === "completed" && MAC_PR_REPORTERS.has(job.name);
 
 // The failed-jobs endpoint retries the entire failed set. Only use the capacity budget
 // when every job it would retry is a confirmed acquisition miss.
-export async function readCapacityOnly(gh, jobs) {
-  const failed = retryJobs(jobs).filter((job) => !reportsOnly(job));
+export async function readCapacityOnly(gh, jobs, path) {
+  const failed = retryJobs(jobs).filter((job) => !reportsOnly(job, path));
   if (!failed.length || !failed.every(unstarted)) return false;
   const notes = await capacityNotes(gh, failed);
   return failed.every((job) => isCapacityMiss(job, notes));
@@ -104,7 +105,7 @@ const SHARED_SMOKE = "desktop / native-smoke";
 
 export async function classifyHostedCapacity(gh, run, jobs) {
   if (run.event === "merge_group" && isSharedRun(run, jobs)) return classifyFamilies(gh, run, jobs);
-  run.hostedCapacityOnly = await readCapacityOnly(gh, jobs);
+  run.hostedCapacityOnly = await readCapacityOnly(gh, jobs, run.path);
   if (run.hostedCapacityOnly && run.event === "merge_group" && run.path === DESKTOP_FAMILY) {
     const failed = retryJobs(jobs);
     run.nativeSmokeCapacity = failed.length === 1 && failed[0].name === "native-smoke";

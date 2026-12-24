@@ -108,7 +108,7 @@ test("decide: a head needs a compile when the pull request Mac job builds for it
   const pull = readFileSync(join(root, ".github/workflows/mac-compile-pr.yml"), "utf8");
   assert.doesNotMatch(pull, /^ +paths(-ignore)?:/m, "the job reads macAffected itself; a paths filter could leave the gate waiting");
   assert.ok(S.needsCompile(["desktop/native/a/b.swift"]));
-  assert.ok(!S.needsCompile(["desktop/cockpit/a.ts"]), "the web cockpit has its Linux checks until the merge group (#3032 review 2)");
+  assert.ok(!S.needsCompile(["desktop/cockpit/a.ts"]), "the web cockpit has its Linux checks until the main train (#3032 review 2)");
   assert.ok(!S.needsCompile(["docs/a.md", "cli/cmd/modelplan/main.go"]));
 });
 

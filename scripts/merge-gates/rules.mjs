@@ -1253,7 +1253,7 @@ export function trainScenarioGap(pr, members) {
 
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
-import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
+import { HOSTED_MAC_LEGS, MAC_PR_WORKFLOW, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
 import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, sharedQueueScope, queueFamilyRuns, queueRequiredEvidence, queueSmokeLayout, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
@@ -1265,7 +1265,7 @@ import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, shar
 const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 const ACTIVE_RUN_STATES = new Set(["queued", "in_progress", "pending", "requested", "waiting"]);
 const cancelledRun = (run) => run.status === "completed" && run.conclusion === "cancelled";
-export const MAC_PR_WORKFLOW = ".github/workflows/mac-compile-pr.yml";
+export { MAC_PR_WORKFLOW };
 
 function runChoices(runs, scope) {
   const workflows = new Map();

@@ -20,6 +20,9 @@
 //  4. No job may depend on a table job (tests/merge-gates-hosted.test.mjs reads main's workflows): a required job
 //     that waited for a hosted leg could otherwise be not yet created when its run is judged.
 
+// Here, not in rules.mjs, so that hosted-retry.mjs can name it without an import cycle; rules.mjs exports it on.
+export const MAC_PR_WORKFLOW = ".github/workflows/mac-compile-pr.yml";
+
 export const HOSTED_RUNNER_GROUP = "GitHub Actions";
 
 // Every GitHub-hosted macOS job that PRs or merge groups start, by workflow and display name (as the jobs and

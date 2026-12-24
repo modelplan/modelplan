@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import fixtures from "./fixtures/hosted-not-acquired.json" with { type: "json" };
+import macPrJobs from "./fixtures/mac-pr-jobs-51661060813.json" with { type: "json" };
 import { client } from "../merge-gates/github.mjs";
 import { NOT_ACQUIRED, capacityNotes, readCapacityOnly, isCapacityMiss, readHostedRetry, HOSTED_RETRY_WORKFLOWS } from "../merge-gates/hosted-retry.mjs";
 import { ciState, queueCommitState, QUEUE_WORKFLOWS } from "../merge-gates/rules.mjs";
@@ -652,14 +653,22 @@ test("#2613 item 2: a raced dispatch does not hide the valid acquisition retry",
   }
 });
 
+// The jobs of run 51661060813 as the API returns them: workflow_name is the run's title. Only "mac / build" is made a miss.
 test("#3032 F3: a mac pr run that got no hosted Mac is retried although its reporting jobs failed with it", async () => {
-  const { job } = fixtures.smoke;
-  const { gh } = worker(desktopRun());
-  const reporter = (name, id) => ({ ...fixtures.ran.job, id, name, workflow_name: "mac pr", status: "completed", conclusion: "failure" });
-  const missed = { ...job, name: "mac / build", workflow_name: "mac pr" };
-  const reporters = [reporter("mac / verdict", 1), reporter("mac pr result", 2), reporter("design captures (report only)", 3)];
-  assert.equal(await readCapacityOnly(gh, [missed, ...reporters]), true);
-  assert.equal(await readCapacityOnly(gh, [missed, ...reporters, reporter("plan", 4)]), false, "a failed plan is a failure of its own");
-  assert.equal(await readCapacityOnly(gh, reporters), false, "nothing was missed");
-  assert.equal(await readCapacityOnly(gh, [missed, { ...reporters[0], workflow_name: "desktop" }]), false, "only for mac pr");
+  const jobs = macPrJobs.map((job) => job.name === "mac / build"
+    ? { ...job, conclusion: "cancelled", runner_id: 0, runner_name: "", runner_group_name: "", steps: [] } : job);
+  const retried = async (path, list) => {
+    const run = desktopRun({ ...prHead, id: list[0].run_id, path, head_sha: list[0].head_sha });
+    const { gh, io, posts } = worker(run, { 1: list }, [{ number: 3107, draft: false, head: { sha: run.head_sha } }]);
+    const get = gh.get.bind(gh);
+    gh.get = async (url) => (url.startsWith("/check-runs/") ? [{ message: NOT_ACQUIRED }] : get(url));
+    await main({ ...env, RUN_ID: String(run.id) }, io);
+    return posts.includes(`/actions/runs/${run.id}/rerun-failed-jobs`);
+  };
+  assert.match(jobs[0].workflow_name, /^mac pr #3107 @ [0-9a-f]{40}$/);
+  assert.equal(await retried(".github/workflows/mac-compile-pr.yml", jobs), true);
+  const failedPlan = jobs.map((job) => (job.name === "plan" ? { ...job, conclusion: "failure" } : job));
+  assert.equal(await retried(".github/workflows/mac-compile-pr.yml", failedPlan), false, "a failed plan is a failure of its own");
+  assert.equal(await retried(".github/workflows/macos-updater-compile.yml", jobs), false, "the same names in another workflow");
+  assert.equal(await retried(".github/workflows/mac-compile-pr.yml", macPrJobs), false, "nothing was missed: the build failed");
 });
