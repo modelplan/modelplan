@@ -164,7 +164,7 @@ import ModelPlanWire
         XCTAssertEqual(declared["routes"] as? [String], [])
         XCTAssertEqual(declared["actions"] as? [String], [])
         XCTAssertEqual(tools.last?["tool"] as? String, "codex")
-        XCTAssertEqual(tools.last?["actions"] as? [String], ["retry", "dismiss"])
+        XCTAssertEqual(tools.last?["actions"] as? [String], ["move", "alias", "retry", "dismiss"])
     }
 
     func testD692SubscriptionDisclosuresNameLocalizedReadingLocations() async throws {
@@ -199,7 +199,7 @@ import ModelPlanWire
         let kiro = try XCTUnwrap(tools.first { $0["id"] as? String == "kiro" })
         XCTAssertEqual(kiro["localLocation"] as? String,
                        "Kiro 本机服务的用量接口（_kiro/account/getUsage） · Kiro 的本机状态栏读数")
-        XCTAssertEqual(kiro["actions"] as? [String], ["allow", "paths", "dismiss"])
+        XCTAssertEqual(kiro["actions"] as? [String], ["allow", "paths"])
     }
 
     func testEntryPointsReuseOneEditorAndLazySurface() async throws {
