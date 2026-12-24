@@ -282,7 +282,10 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     if (page === 1 && !facts.usage.some(([id, tokens]) => tokens === 9300 && (historyOnly || id === 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model)))) regression('Local-count Usage model and tokens');
     if (page === 2 && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Local-count Destination attribution notice');
     if (page === 3) {
-      if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Local-count Models chart');
+      // With no subscription, Models is the Quota page's empty block (#1863): nothing is drawn; the counted model keeps its key.
+      if (historyOnly) {
+        if (facts.chart.length) regression('Local-count Models chart without a subscription');
+      } else if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Local-count Models chart');
       if (!facts.keys.includes(provider.modelName)) regression('Local-count Model keys');
     }
     return;

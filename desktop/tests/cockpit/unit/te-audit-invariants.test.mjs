@@ -161,6 +161,16 @@ test('an unused published ring is not evidence that local or historic usage reac
   }
 });
 
+test('a count-only tool with no subscription owes its model key on Models, and no chart', () => {
+  const provider = { name: 'Qwen', id: 'qwen', model: 'qwen3.6-plus', modelName: 'Qwen3.6 Plus' };
+  const state = ctx({ view: { kind: 'deck', page: 3, range: 'today', scope: 'all' }, who: who({ withData: {} }), expect: { provider, variant: 'local-counts' } });
+  const facts = { chart: [], usedChart: [], keys: [provider.modelName] };
+  assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+  const details = over => judge({ ...clean(), provider: { ...facts, ...over } }, state).map(v => v.detail);
+  assert.deepEqual(details({ chart: ['Qwen3.6 Plus · Unused'] }), ['Local-count Models chart without a subscription']);
+  assert.deepEqual(details({ keys: [] }), ['Local-count Model keys']);
+});
+
 test('older Antigravity history is expected unassigned in Destination, with no notice owed there', () => {
   const provider = { name: 'Antigravity', id: 'antigravity', model: 'gemini', modelName: 'Gemini' };
   const state = ctx({ view: { kind: 'deck', page: 2, range: '30d', scope: 0 }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
@@ -355,12 +365,23 @@ for (const [scenario, spec] of Object.entries(SCENARIOS).filter(([, spec]) => sp
     const where = whereHTML(data, rows, rows, selected, '30d', { locale: 'en', showProjectNames: true }, now, now, blank).top;
     if (!/unattributed|can.t be linked to an account/i.test(where)) finding('deck', 2, 'Local-count Destination attribution notice');
     if (!keys.some(key => key.model.id === spec.provider.model)) finding('deck', 3, 'Local-count Model keys');
-    const originalDocument = globalThis.document;
-    globalThis.document = { createElement: () => ({ getContext: () => null }) };
-    try {
-      const chart = modelMap(keys, keys[0], null, false, 'en').html;
-      if (!chart.includes(spec.provider.modelName + ' · ')) finding('deck', 3, 'Local-count Models chart');
-    } finally { globalThis.document = originalDocument; }
+    if (rows.length) {
+      const originalDocument = globalThis.document;
+      globalThis.document = { createElement: () => ({ getContext: () => null }) };
+      try {
+        const chart = modelMap(keys, keys[0], null, false, 'en').html;
+        if (!chart.includes(spec.provider.modelName + ' · ')) finding('deck', 3, 'Local-count Models chart');
+      } finally { globalThis.document = originalDocument; }
+    } else {
+      // The page, not the chart function, decides: with no subscription it is the Quota page's block (#1863).
+      const { createModelsPage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/models.js');
+      const c = { glance: false, detected: [], appearance: { locale: 'en' }, text: key => key, local: value => value.en,
+        pages: { list: [{ render: () => ({ lower: 'quota-block' }) }] } };
+      const view = createModelsPage().render(c, { rows, selected, models: keys, chartModels: keys, modelKey: keys[0],
+        appearance: c.appearance, model: { data } });
+      assert.deepEqual([view.top, view.lower], ['', 'quota-block']);
+    }
+    assert.equal(rows.length === 0, spec.provider.id === 'qwen');
     const result = classify(violations, new Set([scenario]), { full: true });
     assert.deepEqual(result.unexpected, []);
     assert.deepEqual(result.flipped, [], 'remove retired local-count defects');
