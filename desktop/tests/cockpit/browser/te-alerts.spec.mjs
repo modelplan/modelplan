@@ -201,9 +201,9 @@ test('Alerts keeps the weekly column and its tighter long window when only the f
 
   for (const open of [false, true]) {
     await expect(key).toHaveAttribute('aria-pressed', String(open));
-    // Signed redesign: the Week column shows the tighter long window under its own name; the 5-hour column stays blank.
+    // #2607: the second column holds the tighter long window, a month marked as one; the 5-hour column stays blank.
     await expect(readings).toHaveCount(1);
-    await expect(readings.first()).toContainText('Month');
+    await expect(readings.first().locator('small')).toContainText(/^mo · /);
     for (const [index, text] of ['64%'].entries()) {
       const reading = readings.nth(index);
       await expect(reading.locator('[data-role=reading-number]')).toHaveText(text);
