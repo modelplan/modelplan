@@ -92,13 +92,14 @@ export function historyWaiting(data: WireCockpitData | undefined, rows: readonly
 export function historyNotCounted(data: WireCockpitData | undefined, rows: readonly QuotaRow[], locale: keyof typeof teUsageWords) {
   const names = new Map(rows.filter(row => !row.consent && historyState(data, row) === 'not_counted')
     .map(row => [row.row.id, row.row.name[locale === 'en' ? 'en' : 'zh']]));
-  return toolsNotice('te-usage-not-counted', [...names.values()], teUsageWords[locale].notCountedFor, teUsageWords[locale].notCountedCount, locale);
+  const words = teUsageWords[locale];
+  return toolsNotice('te-usage-not-counted', [...names.values()], words.notCountedFor, names.size === 1 ? words.notCountedOne : words.notCountedCount, locale, 1);
 }
 
-function toolsNotice(role: string, names: readonly string[], named: string, counted: string, locale: keyof typeof teUsageWords) {
+function toolsNotice(role: string, names: readonly string[], named: string, counted: string, locale: keyof typeof teUsageWords, compactFrom = 2) {
   const notice = names.length ? named.replace('{tools}', names.join(teUsageWords[locale].listSeparator)) : '';
   // More names than fit give way to their number (fitHistoryNotices); the title keeps every name.
-  const short = names.length > 1 ? ` data-compact="${html(counted.replace('{n}', String(names.length)))}"` : '';
+  const short = names.length >= compactFrom ? ` data-compact="${html(counted.replace('{n}', String(names.length)))}"` : '';
   const markup = notice && `<span data-role="${role}"${short} title="${html(notice)}">${html(notice)}</span>`;
   return { notice, markup };
 }

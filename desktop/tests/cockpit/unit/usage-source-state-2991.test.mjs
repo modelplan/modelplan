@@ -99,8 +99,8 @@ const all = (members, visible, locale, tokens, states, instant = now, range = '3
       usage: Object.fromEntries(['today', 'recent7d', 'recent30d'].map(key => [key, { state: 'measured', tokens, unit: 'output' }])) }] },
 }, members, visible, undefined, [], instant, now, range, locale, none, none, none);
 
-for (const [locale, one, two, count] of [['en', 'Not counted: Grok Build', 'Not counted: Grok Build, Antigravity', 'Not counted: 2 tools'],
-  ['zh-CN', '未计入：Grok Build', '未计入：Grok Build、Antigravity', '未计入：2 个工具']]) {
+for (const [locale, one, two, count, single] of [['en', 'Not counted: Grok Build', 'Not counted: Grok Build, Antigravity', 'Not counted: 2 tools', 'Not counted: 1 tool'],
+  ['zh-CN', '未计入：Grok Build', '未计入：Grok Build、Antigravity', '未计入：2 个工具', '未计入：1 个工具']]) {
   const words = teUsageWords[locale], uncounted = { grok: 'not_counted', antigravity: 'not_counted' };
   test(`review 5: All never says that nothing was recorded above rows that are not counted (${locale})`, () => {
     // Also after midnight, and beside a tool that has no record.
@@ -115,6 +115,7 @@ for (const [locale, one, two, count] of [['en', 'Not counted: Grok Build', 'Not 
     for (const tokens of [5000, 0]) {
       const first = all([codex, grok], [codex], locale, tokens, { grok: 'not_counted' });
       assert.ok(first.lower.includes(`>${one}</span>`), 'page 1 names a tool of page 2');
+      assert.ok(first.lower.includes(`data-compact="${single}" title="${one}"`), 'one name that does not fit has its number too');
       assert.match(first.lower, / data-foot>/);
       assert.ok(!first.lower.includes(words.empty));
     }
