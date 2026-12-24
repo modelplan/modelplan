@@ -228,7 +228,11 @@ export function fitQuotaConclusion(c: TE) {
   if (name && excess > 0) name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
   if (!more) return;
   more.style.display = '';
-  if (!more.querySelector('.te-tape-note')) return;
+  if (!more.querySelector('.te-tape-note')) {
+    // Design review #2785: a notice's detail is drawn whole or left out with its " · "; the hover title keeps it.
+    if (more.scrollWidth > more.clientWidth) more.style.display = 'none';
+    return;
+  }
   // A block line is cut at its end: without room left after the whole fact, that cut would reach the verb or the time.
   const fact = document.createRange();
   fact.setStart(heading, 0);

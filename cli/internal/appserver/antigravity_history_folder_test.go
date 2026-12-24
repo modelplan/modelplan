@@ -65,3 +65,38 @@ func TestAntigravityHistoryGrantFromConversationFolderOpensNoQuota(t *testing.T)
 		t.Fatalf("scopes %+v", after.Scopes)
 	}
 }
+
+// #2991: the row the Settings page reads says that the usage records wait for their own permission.
+func TestRowsCarryTheLocalUsageState(t *testing.T) {
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	cache := t.TempDir()
+	b, err := NewSharedBackend(SharedConfig{
+		Detect: func() detect.Report {
+			tool := func(id string) detect.Tool {
+				return detect.Tool{Entry: detect.Entry{ProviderID: id, ReaderID: "native:" + id, Preferred: "native"}, Detected: true}
+			}
+			return detect.Report{Tools: []detect.Tool{tool("antigravity"), tool("kiro"), tool("codex")}}
+		},
+		Paths:   func(a consent.Admission) quota.Paths { return quota.Paths{Admission: &a, Cache: cache} },
+		Cleanup: func(string, bool, consent.EraseGuard) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := b.Get(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, row := range view.Projection.Rows {
+		got[row.ID] = row.LocalUsage
+	}
+	if len(got) < 3 || got["antigravity"] != "consent_required" || got["kiro"] != "not_offered" || got["codex"] != "" {
+		t.Fatalf("local usage states: %v", got)
+	}
+}
