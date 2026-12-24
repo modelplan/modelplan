@@ -869,7 +869,8 @@ the harness files and the verifier it runs are `main`'s.
 
 1. **`plan`** (Linux) decides whether a Mac is needed. It is not only when every changed file is provably unaffected
    (`MAC_UNAFFECTED` in `scripts/merge-gates/rules.mjs`); dependencies, build settings, generators, test fixtures and
-   any unknown path count. On a pull request event it also skips a head that an earlier run of this workflow already did, and it builds the
+   any unknown path count. A change of the approved target alone needs none either (#3052,
+   `scripts/approved-target.mjs`); beside any other file a target counts like every file. On a pull request event it also skips a head that an earlier run of this workflow already did, and it builds the
    package plan (`scripts/mac-compile/pr.mjs`): the touched packages and their dependents, the test-only-SPI
    configurations, and always `desktop/native` and `ModelPlanAppIntegration`, which share one scratch.
 2. **`mac / build`** (`macos-latest`, the image's newest Xcode) checks that the head is still current, builds once,

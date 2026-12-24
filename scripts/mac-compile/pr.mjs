@@ -8,14 +8,14 @@
 //       RUN_SHA (the dispatched ref's commit), GITHUB_OUTPUT, GITHUB_STEP_SUMMARY
 //   outputs: pr, sha, mac (true|false), captures (true|false), p0 (true|false), plan (run.sh's TSV)
 //
-// No Mac only when the inputs are provably unaffected (macAffected, merge-gates/rules.mjs). A draft gets the job by itself
+// No Mac only when the inputs are provably unaffected or are the approved target alone (needsCompile, merge-gates/rules.mjs). A draft gets the job by itself
 // only with the label "pictures" and a native change; a dispatch on the branch gets it for any affected head.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { declares, missingDeclaration, visualChange } from "../design-captures-plan.mjs";
 import { client } from "../merge-gates/github.mjs";
-import { MAC_PR_WORKFLOW, macAffected } from "../merge-gates/rules.mjs";
+import { MAC_PR_WORKFLOW, macAffected, needsCompile } from "../merge-gates/rules.mjs";
 import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, toTsv, withTestTargets } from "./plan.mjs";
 
 // desktop/native and ModelPlanAppIntegration build into one scratch (the app depends on the root package), so the root
@@ -44,7 +44,7 @@ export function jobRows(rows) {
 export function decide({ pr, paths, registry, event }) {
   const native = paths.some((p) => p.startsWith(ROOT + "/") && !p.endsWith(".md"));
   const pictures = (pr.labels ?? []).some((l) => l.name === "pictures");
-  if (!paths.some(macAffected)) return { mac: false, captures: false, why: "no changed file can affect the Mac build, its tests or its captures" };
+  if (!needsCompile(paths)) return { mac: false, captures: false, why: "no changed file can affect the Mac build, its tests or its captures, or only the approved target changed (#3052)" };
   if (event === "pull_request" && pr.draft && !(pictures && native))
     return { mac: false, captures: false, why: "a draft starts no Mac job by itself (the label pictures with a native change does)" };
   const captures = declares(pr.body) || native && (pictures || visualChange(pr.body) || missingDeclaration(pr.body, paths, registry) !== null);
