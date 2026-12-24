@@ -854,15 +854,27 @@ queue. The queue's full GUI leg and the nightly stay as they are.
 
 ## Pull request Mac lanes (#3032)
 
-Three hosted Mac jobs of pull requests share three lanes, so at most three of those run at once. Merge groups,
+Three hosted Mac jobs of pull requests share four lanes, so at most four of those run at once. Merge groups,
 the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lane
 follows the last digit of the pull request number:
 
 | Last digit | Concurrency group |
 |---|---|
-| 0, 1, 2, 3 | `mac-pr-lane-0-3` |
+| 0, 1 | `mac-pr-lane-0-3` |
+| 2, 3 | `mac-pr-lane-2-3` |
 | 4, 5, 6 | `mac-pr-lane-4-6` |
 | 7, 8, 9 | `mac-pr-lane-7-9` |
+
+The key `mac-pr-lane-0-3` holds only the numbers ending in 0 or 1 and keeps its old name on purpose. A head with
+older workflow files still puts the numbers ending in 0 to 3 in that group, so old and new files share that one
+place and together never hold more places than meant.
+
+The fourth lane is a trial. Its Mac waits are measured for 24 hours after the merge. Go back to three lanes (the
+numbers ending in 0 to 3 share `mac-pr-lane-0-3` again, in all three workflows) if any of these happens:
+
+- the median wait of merge-group Mac jobs is over 10 minutes;
+- one merge-group Mac job waits over 30 minutes;
+- a Mac job of the main train waits over 30 minutes.
 
 The jobs are `compile-hosted` (`mac-compile.yml`), `design-captures` (`design-captures.yml`) and the hosted
 pull request run of `native-headless` (`desktop.yml`, also a dispatch with `pr=`). Each uses `queue: max`
