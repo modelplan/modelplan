@@ -190,3 +190,4 @@ public enum ModelSelection {
 }
 
 // Throwaway proof for #3032: replaced and withdrawn, first head.
+// Throwaway proof for #3032: second head, to be replaced.
