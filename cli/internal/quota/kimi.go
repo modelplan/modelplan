@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"math"
 	"net/http"
@@ -288,6 +289,9 @@ func collectKimiLogin(ctx context.Context, c *http.Client, r readerContext) read
 	}
 	if credentialKey == "" {
 		return fail("unavailable", "Identity key unavailable")
+	}
+	if out, hidden := hiddenAccountsOf(ctx).managed(r, toolid.Kimi, "native:kimi", "kimi-code-login:china", "kimi-code-login:china", subject, readerMetadata{CredentialKey: credentialKey}); hidden {
+		return out
 	}
 	var raw json.RawMessage
 	state, retry, code := kimiLoginGet(ctx, c, credential.Access, device, &raw, r.Now)

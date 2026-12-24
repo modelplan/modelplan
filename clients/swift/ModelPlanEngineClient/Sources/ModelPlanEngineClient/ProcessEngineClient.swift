@@ -36,6 +36,8 @@ struct ClientWrite {
     let credentialOperation: String?
     /// Set only for a frame that carries a login.
     var handover: CredentialHandover? = nil
+    /// Set only for a refresh of one named subscription (#2672).
+    var member: String? = nil
 }
 struct ClientDelivery {
     let id = UUID()
@@ -121,6 +123,8 @@ public actor ProcessEngineClient: EngineClient {
     /// SystemSignals.swift: what the app reported, and what the running engine was told of it.
     var wokeAt: ContinuousClock.Instant?, networkChangedAt: ContinuousClock.Instant?, networkLost = false
     var announcedWake: ContinuousClock.Instant?, announcedLoss = false
+    /// ReadExclusions.swift: the app's do-not-read list, and the one the running engine was told.
+    var exclusions: (members: [String], revision: UInt64)?, announcedExclusions: [String] = []
     var unlockedAt: ContinuousClock.Instant?, announcedUnlock: ContinuousClock.Instant?
 
     public init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
@@ -268,7 +272,7 @@ public actor ProcessEngineClient: EngineClient {
             LaunchTimingLog.shared.mark("engine-spawn")
             let params = try WireInitializeParams(sessionId: sessionID, protocolVersion: WireProtocol.version,
                 appVersion: configuration.applicationVersion,
-                capabilities: Self.declaredCapabilities(withCredentials: credentialAgent != nil, withReaderKeys: readerKeyAgent != nil), signals: launchSignals())
+                capabilities: Self.declaredCapabilities(withCredentials: credentialAgent != nil, withReaderKeys: readerKeyAgent != nil), signals: launchSignals(), doNotRead: launchExclusions())
             _ = try enqueue("initialize", params: wireJSON(params), purpose: .initialize, timeout: runtime.requestTimeout)
         } catch {
             failStarts(error as? EngineClientError ?? .invalidConfiguration)
@@ -427,7 +431,8 @@ public actor ProcessEngineClient: EngineClient {
             do { try await sleep(method, timeout); try Task.checkCancellation(); await self?.timedOut(key, child: token) } catch {}
         }
         pending[key] = entry
-        let message = ClientWrite(data: data, key: key, credentialOperation: nil)
+        var message = ClientWrite(data: data, key: key, credentialOperation: nil)
+        if method == "refresh/request" { message.member = Self.memberID(of: params) }
         if control { controlWrites.append(message) } else { writes.append(message) }
         pumpWriter()
         return key
@@ -444,8 +449,12 @@ public actor ProcessEngineClient: EngineClient {
                 }
                 let delivery = message.handover?.operation.delivery
                 do {
-                    let wrote = try await process.send(message.data, admit: { delivery.map(authority.isCurrent) ?? true })
+                    let member = message.member
+                    let wrote = try await process.send(message.data, admit: {
+                        (delivery.map(authority.isCurrent) ?? true) && !(member.map(authority.isHidden) ?? false)
+                    })
                     if wrote { await self?.writeCompleted(message, child: process.id) }
+                    else if message.member != nil { await self?.hiddenWithdrawn(message, child: process.id) }
                     else { await self?.handoverWithdrawn(message, child: process.id) }
                 }
                 catch { await self?.ended(process.id, protocolFault: false); return }

@@ -552,6 +552,27 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		var e codexbarEntry
 		n := nativeReaders[x.Provider]
+		if named, stampScope, hidden := hiddenNative(ctx, p, x, state.Fence()); hidden {
+			if stampScope == "" {
+				stampScope = captureScope(p, x.Provider, false)
+			}
+			named.Provider, named.Source, named.ObservedAt = x.Provider, "api", now.UTC()
+			named.Region, named.KeyEnv = x.Region, x.KeyEnv
+			named.Admission, named.ReadingGeneration = state.CaptureStamp(stampScope), legacyReadingGeneration(p, x.Provider)
+			if ManualKeyProvider(x.Provider) {
+				named.ManualKeyGeneration = generations[x.Provider]
+			}
+			// The entry it replaces may still hold the next read back.
+			if next, err := legacyNativeNext(p.Cache, x.Provider, previous[x.Provider]); err != nil {
+				return err
+			} else if !next.IsZero() {
+				named.NativeNextAttemptAt = &next
+			}
+			delete(s.Balances, x.Provider)
+			delete(s.BalanceMarks, x.Provider)
+			s.Providers = append(s.Providers, named)
+			continue
+		}
 		roundCtx, bb := ctx, (*blackbox.Round)(nil)
 		if route := nativeBlackboxRoute(p, x); route != "" {
 			roundCtx, bb = blackbox.Begin(ctx, p.Cache, x.Provider, blackboxTrigger(ctx))
@@ -691,6 +712,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// P2-54: a key the app holds in the Keychain is asked for here and dropped after this read.
 				if held, code := manualKeyForRead(attemptCtx, p, x.Provider, mk); code != "" {
 					key, e = "", codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC()}
+				} else if named, hidden := hiddenManualKey(ctx, p, x, held, now); hidden {
+					e, key = named, held.Key
 				} else {
 					e, key = fetchManualKey(keyCtx, nativeClient, x.Provider, held, now), held.Key
 				}
@@ -822,10 +845,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// still the old one, so the key itself shows that the kept reading is another account's.
 				sameAccount = false
 			}
-			e = decideNativeWindows(old, e, now, displayBoundary{
-				accountChanged: !sameAccount || len(old.Windows) > 0 && !captureAllowed(p, x.Provider, old.Admission, false),
-				consentRevoked: e.ErrorCode == "consent_required",
-			})
+			if !e.Withheld { // nothing of an earlier reading stays with a hidden account
+				e = decideNativeWindows(old, e, now, displayBoundary{
+					accountChanged: !sameAccount || len(old.Windows) > 0 && !captureAllowed(p, x.Provider, old.Admission, false),
+					consentRevoked: e.ErrorCode == "consent_required",
+				})
+			}
 		}
 
 		if x.Provider == "kiro" {
@@ -1245,7 +1270,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 				!now.Before(bal.ObservedAt.Add(QuotaWindowKeep)) {
 				account.Credits = bal
 			}
-			if expired || account.Credits != nil {
+			if expired || account.Credits != nil || e.Withheld {
 				r.expiredAccounts = append(r.expiredAccounts, account)
 			}
 		}
