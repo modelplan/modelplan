@@ -115,6 +115,8 @@ export const teGlanceConclusion = {
     announced: (time: string) => ['announced reset', time, '(unconfirmed)'].filter(Boolean).join(' '),
     // The compact form of an overflowing line: the event's mark says it is only announced, the title keeps the full text.
     announcedShort: (time: string) => ['announced reset', time].filter(Boolean).join(' '),
+    // The preview's shortest form; its time is on the plate.
+    announcedBrief: 'announced',
     confirmed: (time: string) => ['extra reset', time, '(confirmed)'].filter(Boolean).join(' '),
     page: (page: number) => ` (page ${page})`,
   },
@@ -128,6 +130,7 @@ export const teGlanceConclusion = {
     reset: (window: string, time: string) => `${window ? window + '额' : ''}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
     announced: (time: string) => time ? `官宣 ${time} 重置（待确认）` : '官宣重置（待确认）',
     announcedShort: (time: string) => time ? `官宣 ${time} 重置` : '官宣重置',
+    announcedBrief: '官宣重置',
     confirmed: (time: string) => `${time ? time + ' ' : ''}额外重置（已确认）`,
     page: (page: number) => `（第 ${page} 页）`,
   },

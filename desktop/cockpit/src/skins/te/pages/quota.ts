@@ -240,9 +240,12 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const compact = event?.kind === 'forecast' ? events.forecast('', when(true)).split(/ ?[（(]/)[0] :
     event?.kind === 'reset' && event.window ? events.reset('', when()) + pageNote :
       event?.kind === 'announced' ? events.announcedShort(when()) + pageNote : '';
+  // #2919: what the preview's announced line may still give up, in this order (fitQuotaConclusion). The title keeps all.
+  const announced = event?.kind !== 'announced' ? '' : ' data-announced' + (c.tapeOffset ?
+    ` data-unpaged="${html(events.announcedShort(''))}" data-brief="${html(events.announcedBrief)}"` : '');
   const eventHTML = event && eventText ? `<i class="te-tape-event-mark" data-mark="${tapeEventMark(event.kind)}" aria-hidden="true"></i>${
     selected ? '' : `<button type="button" class="te-tape-event-name" data-act="tape-member" data-member="${html(event.row.id)}" title="${html(eventName)}">${html(eventName)}</button> `
-  }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''}${event.kind === 'announced' ? ' data-announced' : ''} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
+  }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''}${announced} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
     basisAt < 0 ? '' : `<small>${html(eventText.slice(basisAt))}</small>`}` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
   // #2702: previewing a date-only announcement itself, the plate says its day without a clock.

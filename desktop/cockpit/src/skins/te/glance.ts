@@ -138,7 +138,7 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const detail = (windowEvent ? words[kind](window, time) : words[kind](time)) + pageNote;
   const compact = windowEvent ? words[kind]('', time) : kind === 'announced' ? words.announcedShort(time) : '';
   const short = compact ? ` data-compact="${html(compact + pageNote)}" title="${html(detail)}"` +
-    (kind === 'announced' ? ' data-announced' : '') : '';
+    (kind === 'announced' ? ` data-announced${pageNote ? ` data-unpaged="${html(compact)}"` : ''}` : '') : '';
   const name = selected ? '' : c.local(event.row.row.name);
   const mark = tapeEventMark(event.kind);
   return `<i aria-hidden="true">${mark}</i>${name ? nameHTML(name, 'b') + ' ' : ''}<span data-estimate="${isTapeEstimate(event)}"${short}>${html(detail)}</span>`;
@@ -158,9 +158,23 @@ export function fitGlanceConclusion(lower: HTMLElement) {
   detail.textContent = detail.title;
   detail.removeAttribute('data-tight');
   const name = line.querySelector('b');
-  const cut = () => line.scrollWidth > line.clientWidth || (!!name && name.scrollWidth > name.clientWidth);
+  // Measured with the name at its full width and in fractions: a cut of under a point already draws "…", and
+  // scrollWidth, a whole number, can miss it.
+  const cut = () => {
+    if (name) name.style.flexShrink = '0';
+    const over = detail.getBoundingClientRect().right > line.getBoundingClientRect().right + .05;
+    if (name) name.style.flexShrink = '';
+    return over;
+  };
   if (!cut()) return;
-  detail.textContent = detail.dataset.compact!;
-  // #2919: beside a long name such as "Claude Code" the short announced sentence is still a few points too long.
-  if (detail.hasAttribute('data-announced') && cut()) detail.setAttribute('data-tight', '');
+  // #2919: a long name such as "Claude Code" needs the short announced sentence one size down, and "(page 2)" goes
+  // before the name is cut.
+  for (const text of [detail.dataset.compact!, detail.dataset.unpaged]) {
+    if (text === undefined) return;
+    detail.removeAttribute('data-tight');
+    detail.textContent = text;
+    if (!detail.hasAttribute('data-announced') || !cut()) return;
+    detail.setAttribute('data-tight', '');
+    if (!cut()) return;
+  }
 }

@@ -216,9 +216,12 @@ export function fitQuotaConclusion(c: TE) {
     detail.textContent = detail.title;
     if (cut()) {
       detail.textContent = detail.dataset.compact!;
-      // #2919: beside the plate and the arrows "announced reset" still takes the name's room. The plate and "Back to now"
-      // already say this is a preview, so the word goes before the subscription's name does.
-      if (previewWord && detail.hasAttribute('data-announced') && cut()) previewWord.hidden = true;
+      // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
+      // The plate and "Back to now" already say this is a preview, so the word "Preview" goes last.
+      if (previewWord && detail.hasAttribute('data-announced')) {
+        for (const shorter of [detail.dataset.unpaged!, detail.dataset.brief!]) if (cut()) detail.textContent = shorter;
+        if (cut()) previewWord.hidden = true;
+      }
     }
   }
   const excess = heading.scrollWidth - heading.clientWidth;

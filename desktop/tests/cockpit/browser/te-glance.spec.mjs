@@ -533,14 +533,15 @@ test('D895 x51: Glance names the local day of a forecast and reset', async ({ br
   }
 });
 
-// #2919: the whole sentence does not fit 352 pt beside any name, so the line keeps the name and drops "(unconfirmed)".
+// #2919: the whole sentence does not fit 352 pt beside any name, so the line keeps the name and drops "(unconfirmed)",
+// and for a row on the other page also "(page 2)" when that would cut the name or the sentence.
 for (const theme of ['day', 'night']) {
   test(`#2919: the Glance announced-reset line keeps the name and the time uncut (${theme})`, async ({ browser }, testInfo) => {
     const page = await browser.newPage({ baseURL: testInfo.project.use.baseURL, timezoneId: 'UTC' });
     try {
       const { receive } = await open(page, theme);
       const line = page.locator('[data-role=glance-conclusion]');
-      for (const name of ['Codex', 'Claude Code']) {
+      for (const [name, bank] of [['Codex', 1], ['Claude Code', 1], ['Codex', 2], ['Claude Code', 2]]) {
         // Monday midnight is the widest weekday and time the seven days ahead of this fixed Wednesday can name.
         for (const [precision, at, shown] of [['deadline', '2026-11-05T20:42:00Z', 'Thu 20:42'],
           ['deadline', '2026-11-09T00:00:00Z', 'Mon 00:00'], ['date', '2026-11-05T00:00:00Z', 'Thu']]) {
@@ -553,13 +554,22 @@ for (const theme of ['day', 'night']) {
           }
           data.details.forecasts = [];
           data.projection.unread = { records: [] };
+          // A fifth row ahead of the announced one puts it on the second page.
+          if (bank === 2) {
+            const filler = structuredClone(data.projection.rows[1]);
+            Object.assign(filler, { id: 'filler', vendorKey: 'filler', name: { en: 'Filler', zh: 'Filler' } });
+            data.projection.rows.push(filler, data.projection.rows.shift());
+          }
+          const note = bank === 2 ? ' (page 2)' : '';
           data.details.resetEvents = [{ version: 1, id: 'announced', rowId: 'codex', provider: 'openai', kind: 'direct_reset',
             status: 'announced', publishedAt: now.toISOString(), expiresAt: '2026-11-11T00:00:00Z',
             schedule: { from: at, through: at, precision }, source: { kind: 'publication', publicationId: '0123456789abcdef01234567' } }];
           expect(await receive('display', { data })).toBe(true);
           const sentence = line.locator('span[data-compact]');
-          await expect(sentence).toHaveText('announced reset ' + shown);
-          await expect(sentence).toHaveAttribute('title', `announced reset ${shown} (unconfirmed)`);
+          // The note stays where there is room for it: "Codex" with a date alone. It never fits beside the longer cases.
+          const kept = bank === 2 && name === 'Codex' && precision === 'date' ? note : '';
+          await expect(sentence).toHaveText(`announced reset ${shown}${kept}`);
+          await expect(sentence).toHaveAttribute('title', `announced reset ${shown} (unconfirmed)${note}`);
           await expect(line.locator('b')).toHaveText(name);
           // Neither the line nor the name is clipped, and the sentence's last letter is inside the line.
           expect(await line.evaluate(node => {
@@ -571,7 +581,7 @@ for (const theme of ['day', 'night']) {
             const bold = node.querySelector('b'), text = node.querySelector('[data-compact]');
             return [node.scrollWidth <= node.clientWidth, width(bold).width <= bold.getBoundingClientRect().width + 0.05,
               width(text).right <= node.getBoundingClientRect().right];
-          }), `${name}, ${shown}`).toEqual([true, true, true]);
+          }), `${name}, ${shown}, page ${bank}`).toEqual([true, true, true]);
         }
       }
     } finally {
