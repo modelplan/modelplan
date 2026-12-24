@@ -28,20 +28,34 @@ func TestWrapperScriptIntoAppBundleIsRefused(t *testing.T) {
 	if err := os.Symlink(inner, linked); err != nil {
 		t.Fatal(err)
 	}
+	// An ordinary macOS path holds a space: the word must stay whole to be followed.
+	spaced := filepath.Join(home, "Library", "Application Support", "kiro")
+	if err := os.MkdirAll(filepath.Dir(spaced), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(inner, spaced); err != nil {
+		t.Fatal(err)
+	}
+	escaped := strings.ReplaceAll(spaced, " ", `\ `)
 	rest := "/Applications/Kiro.app/Contents/Resources/app/bin/kiro-cli"
 	for name, body := range map[string]string{
-		"absolute":             "#!/bin/sh\nexec \"" + inner + "\" \"$@\"\n",
-		"$HOME":                "#!/bin/sh\nexec \"$HOME" + rest + "\" \"$@\"\n",
-		"${HOME}":              "#!/bin/bash\nexec \"${HOME}" + rest + "\" \"$@\"\n",
-		"tilde":                "#!/bin/sh\nexec ~" + rest + " \"$@\"\n",
-		"quoted bundle":        "#!/bin/sh\nexec \"/Applications/Kiro.app\"/Contents/MacOS/kiro \"$@\"\n",
-		"cd into Contents":     "#!/bin/sh\ncd /Applications/Kiro.app/Contents && exec ./MacOS/kiro \"$@\"\n",
-		"letter case":          "#!/bin/sh\nexec /applications/kiro.APP/contents/MacOS/kiro \"$@\"\n",
-		"through a link":       "#!/bin/sh\nexec " + linked + " \"$@\"\n",
-		"through a $HOME link": "#!/bin/sh\nexec \"$HOME/opt/kiro\" \"$@\"\n",
-		"interpreter":          "#!/Applications/Kiro.app/Contents/MacOS/Electron\nprocess.exit(0)\n",
-		"interpreter link":     "#!" + linked + "\n",
-		"node launcher":        "#!/usr/bin/env node\nrequire('child_process').spawn('/Applications/Kiro.app/Contents/MacOS/kiro')\n",
+		"absolute":                       "#!/bin/sh\nexec \"" + inner + "\" \"$@\"\n",
+		"$HOME":                          "#!/bin/sh\nexec \"$HOME" + rest + "\" \"$@\"\n",
+		"${HOME}":                        "#!/bin/bash\nexec \"${HOME}" + rest + "\" \"$@\"\n",
+		"tilde":                          "#!/bin/sh\nexec ~" + rest + " \"$@\"\n",
+		"quoted bundle":                  "#!/bin/sh\nexec \"/Applications/Kiro.app\"/Contents/MacOS/kiro \"$@\"\n",
+		"cd into Contents":               "#!/bin/sh\ncd /Applications/Kiro.app/Contents && exec ./MacOS/kiro \"$@\"\n",
+		"letter case":                    "#!/bin/sh\nexec /applications/kiro.APP/contents/MacOS/kiro \"$@\"\n",
+		"through a link":                 "#!/bin/sh\nexec " + linked + " \"$@\"\n",
+		"through a $HOME link":           "#!/bin/sh\nexec \"$HOME/opt/kiro\" \"$@\"\n",
+		"spaced link in double quotes":   "#!/bin/sh\nexec \"" + spaced + "\" \"$@\"\n",
+		"spaced link in single quotes":   "#!/bin/sh\nexec '" + spaced + "' \"$@\"\n",
+		"spaced link with escaped space": "#!/bin/sh\nexec " + escaped + " \"$@\"\n",
+		"spaced link under $HOME":        "#!/bin/bash\n# the user's copy\nexec \"${HOME}/Library/Application Support/kiro\" \"$@\"\n",
+		"spaced link after =":            "#!/bin/sh\nKIRO=\"$HOME/Library/Application Support/kiro\"\nexec \"$KIRO\"\n",
+		"interpreter":                    "#!/Applications/Kiro.app/Contents/MacOS/Electron\nprocess.exit(0)\n",
+		"interpreter link":               "#!" + linked + "\n",
+		"node launcher":                  "#!/usr/bin/env node\nrequire('child_process').spawn('/Applications/Kiro.app/Contents/MacOS/kiro')\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

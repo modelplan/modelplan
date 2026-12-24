@@ -75,7 +75,7 @@ func judgeScript(p string) scriptVerdict {
 	shebang, _, _ := strings.Cut(string(b), "\n")
 	if len(b) > scriptMax-2 || bytes.IndexByte(b, 0) >= 0 {
 		switch {
-		case textNamesBundle(plainScriptText(shebang)):
+		case textNamesBundle(plainScriptText(shebang)) || linksIntoBundle(shellWords(shebang)):
 			return scriptIntoBundle
 		case shellShebang(shebang):
 			return scriptUnjudged
@@ -84,7 +84,7 @@ func judgeScript(p string) scriptVerdict {
 	}
 	text := plainScriptText(string(b))
 	switch {
-	case textNamesBundle(text):
+	case textNamesBundle(text) || linksIntoBundle(shellWords(string(b))):
 		return scriptIntoBundle
 	case bundleBuilt.MatchString(asciiLower(text)):
 		return scriptUnjudged
@@ -95,7 +95,11 @@ func judgeScript(p string) scriptVerdict {
 // plainScriptText drops quoting and expands $HOME and a leading ~, so a path reads as the shell
 // would see it.
 func plainScriptText(s string) string {
-	s = strings.NewReplacer(`"`, "", `'`, "", `\`, "").Replace(s)
+	return plainHome(strings.NewReplacer(`"`, "", `'`, "", `\`, "").Replace(s))
+}
+
+// plainHome expands $HOME and a leading ~.
+func plainHome(s string) string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return s
@@ -117,7 +121,12 @@ func textNamesBundle(text string) bool {
 			return true
 		}
 	}
-	for _, word := range strings.FieldsFunc(text, isScriptWordBreak) {
+	return linksIntoBundle(strings.FieldsFunc(text, isScriptWordBreak))
+}
+
+// linksIntoBundle: one of the words is an absolute path that links into another app's bundle.
+func linksIntoBundle(words []string) bool {
+	for _, word := range words {
 		if !filepath.IsAbs(word) {
 			continue
 		}
@@ -126,6 +135,46 @@ func textNamesBundle(text string) bool {
 		}
 	}
 	return false
+}
+
+// shellWords splits a script at the word breaks the shell would act on, so that a quoted or escaped path keeps its
+// spaces; $HOME and a leading ~ are expanded in each word. Lines are read one by one, so an unmatched quote (a comment,
+// a here-document) reaches no further than its line. It adds to the plain split, which still reads every part.
+func shellWords(script string) []string {
+	var words []string
+	var word strings.Builder
+	end := func() {
+		if word.Len() > 0 {
+			words = append(words, plainHome(word.String()))
+			word.Reset()
+		}
+	}
+	// "${HOME}" would otherwise break at its braces when it is not quoted.
+	script = strings.ReplaceAll(strings.ReplaceAll(script, "\\\n", ""), "${HOME}", "$HOME")
+	for _, line := range strings.Split(script, "\n") {
+		var quote byte
+		for i := 0; i < len(line); i++ {
+			switch c := line[i]; {
+			case quote != 0 && c == quote:
+				quote = 0
+			case c == '\\' && quote != '\'' && i+1 < len(line) && (quote == 0 || strings.IndexByte("$`\"\\", line[i+1]) >= 0):
+				i++
+				word.WriteByte(line[i])
+			case quote != 0:
+				word.WriteByte(c)
+			case c == '"' || c == '\'':
+				quote = c
+			case c == '#' && word.Len() == 0:
+				i = len(line)
+			case isScriptWordBreak(rune(c)):
+				end()
+			default:
+				word.WriteByte(c)
+			}
+		}
+		end()
+	}
+	return words
 }
 
 // shellShebang: the #! line (without "#!") starts a shell, directly or through env.
