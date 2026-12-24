@@ -1,6 +1,5 @@
 {
   "schemaVersion": 1,
-  "hostedGuiLeg": "disabled",
   "_comment": "Classes listed under headless run on the ordinary self-hosted Mac runner; every other class, including new ones, runs on the GUI runner. A headless class's file may not use window-server APIs and must build every Dock/entry factory with createsNativePanels: false (checked by native_test_partition.py check).",
   "windowServerMarkers": [
     "\\bNSWindow\\s*\\(",
@@ -128,6 +127,10 @@
         "D41KeychainJourneyTests",
         "DockAccessibilityFrameTests"
       ],
+      "ownerGuiReasons": {
+        "D41KeychainJourneyTests": "signature, Keychain or a system permission of the signed app",
+        "DockAccessibilityFrameTests": "signature, Keychain or a system permission of the signed app"
+      },
       "allowedSkips": {
         "CockpitD88AttachmentTests/testD88AttachedOffersDetachAndAnOutsideClickClosesIt": {
           "leg": "gui",
@@ -243,11 +246,13 @@
         },
         "CommunityCockpitEntryTests/testG313RealCLIRecoversRetainedWeeklyCard": {
           "leg": "gui",
-          "reason": "requires the synthetic real CLI supplied and required by the U11 workflow"
+          "reason": "requires the synthetic real CLI supplied and required by the U11 workflow",
+          "ownMacSkipsToo": true
         },
         "CommunityCockpitEntryTests/testNormalEntryRejectsOutdatedCLI": {
           "leg": "gui",
-          "reason": "needs the real synthetic-test CLI, which the native job does not build; U11 builds and supplies it"
+          "reason": "needs the real synthetic-test CLI, which the native job does not build; U11 builds and supplies it",
+          "ownMacSkipsToo": true
         },
         "CommunityCockpitEntryTests/testNormalEntryReceivesCockpitDetailsFromRealAppServer": {
           "leg": "gui",
@@ -259,51 +264,63 @@
         },
         "CommunityCockpitEntryTests/testProductionPinsAdmitCanonicalBundles": {
           "leg": "gui",
-          "reason": "needs both canonical cockpit editions built and their generated pins compiled in (check-bundle-pins.py), which U11 native supplies"
+          "reason": "needs both canonical cockpit editions built and their generated pins compiled in (check-bundle-pins.py), which U11 native supplies",
+          "ownMacSkipsToo": true
         },
         "G1SettingsJourneys/testG1_SET_9_04_NativeLoginItemOperation": {
           "leg": "gui",
-          "reason": "G1 partial journey; deferred: native SMAppService operations and denial require a separately admitted system test"
+          "reason": "G1 partial journey; deferred: native SMAppService operations and denial require a separately admitted system test",
+          "ownMacSkipsToo": true
         },
         "G1SettingsJourneys/testG1_SET_9_06_RealShortcutOperationAndPersistence": {
           "leg": "gui",
-          "reason": "G1 partial journey; deferred: global shortcut input and resulting host actions require an admitted GUI session"
+          "reason": "G1 partial journey; deferred: global shortcut input and resulting host actions require an admitted GUI session",
+          "ownMacSkipsToo": true
         },
         "G1SettingsJourneys/testG1_SET_9_10_DockNumbersAndEventPresentation": {
           "leg": "gui",
-          "reason": "G1 partial journey; deferred: actual widget values, event dots, per-member pin and relaunch remain unverified"
+          "reason": "G1 partial journey; deferred: actual widget values, event dots, per-member pin and relaunch remain unverified",
+          "ownMacSkipsToo": true
         },
         "G1SettingsJourneys/testG1_SET_9_11_DockPositionAndDisplayBehaviour": {
           "leg": "gui",
-          "reason": "G1 partial journey; deferred: multi-display placement and actual fullscreen/capture behaviour require an admitted GUI session"
+          "reason": "G1 partial journey; deferred: multi-display placement and actual fullscreen/capture behaviour require an admitted GUI session",
+          "ownMacSkipsToo": true
         },
         "G1SettingsJourneys/testG1_SET_9_12_CaptureVisibilityPersists": {
           "leg": "gui",
-          "reason": "G1 partial journey; deferred: actual widget sharing state and relaunch require an admitted GUI session"
+          "reason": "G1 partial journey; deferred: actual widget sharing state and relaunch require an admitted GUI session",
+          "ownMacSkipsToo": true
         },
         "G1SettingsJourneys/testG1_SET_9_15_AppearanceAndAccessibilityApplyLive": {
           "leg": "gui",
-          "reason": "G1 partial journey; deferred: theme and accessibility effects on all open surfaces and relaunch remain unverified"
+          "reason": "G1 partial journey; deferred: theme and accessibility effects on all open surfaces and relaunch remain unverified",
+          "ownMacSkipsToo": true
         },
         "G1SettingsJourneys/testG1_SET_9_18_NotificationKindsDispatch": {
           "leg": "gui",
-          "reason": "G1 partial journey; deferred: notification authorization and matching/nonmatching delivery require an admitted system test"
+          "reason": "G1 partial journey; deferred: notification authorization and matching/nonmatching delivery require an admitted system test",
+          "ownMacSkipsToo": true
         },
         "G1SettingsJourneys/testG1_SET_9_24_SettingsDiagramMotionAndReduceMotion": {
           "leg": "gui",
-          "reason": "G1 partial journey; deferred: actual hover, focus, value-change timing and Reduce Motion require controlled GUI input"
+          "reason": "G1 partial journey; deferred: actual hover, focus, value-change timing and Reduce Motion require controlled GUI input",
+          "ownMacSkipsToo": true
         },
         "G1SettingsJourneys/testG1_SET_9_27_SettingsPersistAcrossRestart": {
           "leg": "gui",
-          "reason": "G1 partial journey; deferred: one actual edit per pane, relaunch and all downstream consumers remain unverified"
+          "reason": "G1 partial journey; deferred: one actual edit per pane, relaunch and all downstream consumers remain unverified",
+          "ownMacSkipsToo": true
         },
         "G1SettingsJourneys/testG1_SET_9_28_SignedBuildNoticeApplicability": {
           "leg": "gui",
-          "reason": "G1 partial journey; deferred: signed/unsigned packaged build comparison requires separately authorized signed artifacts"
+          "reason": "G1 partial journey; deferred: signed/unsigned packaged build comparison requires separately authorized signed artifacts",
+          "ownMacSkipsToo": true
         },
         "G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral": {
           "leg": "gui",
-          "reason": "requires the output directory and head metadata set by the hosted design-captures workflow"
+          "reason": "requires the output directory and head metadata set by the hosted design-captures workflow",
+          "ownMacSkipsToo": true
         },
         "NativeDeckDefaultTests/testD695DeckPageDefaultsToNativeRegardlessOfObsoleteShellSettings": {
           "leg": "gui",
@@ -315,11 +332,13 @@
         },
         "NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales": {
           "leg": "gui",
-          "reason": "needs the canonical official cockpit build; the hosted cockpit-spi-tests job builds it and requires this test to pass"
+          "reason": "needs the canonical official cockpit build; the hosted cockpit-spi-tests job builds it and requires this test to pass",
+          "ownMacSkipsToo": true
         },
         "NativeDeckMountTests/testMountedOfficialPage": {
           "leg": "gui",
-          "reason": "opt-in native window proof: runs only with TE_DECK_PROOF naming a proof directory, which no CI leg supplies"
+          "reason": "opt-in native window proof: runs only with TE_DECK_PROOF naming a proof directory, which no CI leg supplies",
+          "ownMacSkipsToo": true
         },
         "S1GalleryTests/testProduceOffscreenGallery": {
           "leg": "headless",
@@ -343,7 +362,8 @@
         },
         "TEGeneralSectionTests/testCaptureGeneralWhenRequested": {
           "leg": "gui",
-          "reason": "opt-in capture of the TE Settings pages: runs only with TEGENERAL_OUTPUT naming an output directory, which no CI leg supplies"
+          "reason": "opt-in capture of the TE Settings pages: runs only with TEGENERAL_OUTPUT naming an output directory, which no CI leg supplies",
+          "ownMacSkipsToo": true
         },
         "TEGlanceFinishTests/testBothFinishesUseTheDeckHullAndMatchingFunctionKeyPits": {
           "leg": "gui",
@@ -351,7 +371,8 @@
         },
         "TEGlanceMountTests/testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply": {
           "leg": "gui",
-          "reason": "requires the canonical official cockpit and generated pins supplied by the hosted desktop cockpit tests"
+          "reason": "requires the canonical official cockpit and generated pins supplied by the hosted desktop cockpit tests",
+          "ownMacSkipsToo": true
         },
         "U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame": {
           "leg": "gui",

@@ -471,6 +471,8 @@ struct DockHelpInteraction: Equatable {
     }
     private var workingSignals: [String: DockWorkingSignal] = [:]
     private var workingDriver: DockWorkingEffects?
+    /// The reading that the working effects were installed with, so the lamp and the effects follow one source (#3053).
+    private var systemReduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var workingFrameProvider: (any EffectFrameProvider)?
     private var workingInstallationError: Error?
     public private(set) var lastWorkingEffectError: Error?
@@ -1520,6 +1522,7 @@ struct DockHelpInteraction: Equatable {
                                        onBattery: @escaping () -> Bool = DockPowerSource.onBattery) {
         guard !retired else { return }
         workingInstallationError = nil
+        self.systemReduceMotion = systemReduceMotion
         workingDriver?.stop(); workingDriver = DockWorkingEffects(pool: pool, systemReduceMotion: systemReduceMotion, onBattery: onBattery)
         workingFrameProvider = provider; inputGeneration &+= 1; rebuild()
     }
@@ -1822,7 +1825,7 @@ struct DockHelpInteraction: Equatable {
                                    marks: marks, topMark: Self.teWidgetTopMark, peakIDs: peakIDs,
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
                                    deckOpen: teWindowOpen, unread: teUnread, showsPercentages: oriented.showPercentages,
-                                   reduceMotion: (application?.effective.reduceMotion ?? false) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                                   reduceMotion: (application?.effective.reduceMotion ?? false) || systemReduceMotion(),
                                    steadyLamp: oriented.te.runLamp == .steady,
                                    tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
                                    retainedFailureReadAt: retainedFailureReadAt)

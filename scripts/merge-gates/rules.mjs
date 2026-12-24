@@ -1806,7 +1806,7 @@ export const requiredGuiClasses = (paths, maps, { truncated = false } = {}) => (
 //   required set itself. Anything else (no record, a smaller or other set, the map changed since) waits for a re-run.
 // The gate's maps are main's plus the head's (evaluate.mjs), the same union the run selects with, so the hashes agree.
 // The ownerGui class list of a native-test-partition manifest, or null when every GUI class must count as owner-leg work:
-// with the hosted GUI leg disabled (manifest hostedGuiLeg) the owner leg runs the whole GUI share, so none is skippable.
+// with the hosted GUI leg disabled (hostedGuiLeg, in manifests older than #3053) the owner leg runs the whole GUI share.
 export function ownerGuiList(manifest) {
   if (manifest?.hostedGuiLeg === "disabled") return null;
   return Object.values(manifest?.packages ?? {}).flatMap((p) => p?.ownerGui ?? []);

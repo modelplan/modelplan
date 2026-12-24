@@ -16,7 +16,7 @@
       "route": "self-hosted",
       "via": "trusted-mac",
       "os": "macos-latest",
-      "reason": "ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts)",
+      "reason": "ownerGui classes cannot pass on a hosted Mac (signature, Keychain or a system permission of the signed app)",
       "snapshot": "2bbabfa728b8f70d"
     },
     {
