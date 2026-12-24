@@ -66,11 +66,15 @@ import XCTest
 
     private func texts(_ picture: Picture) -> [String] { picture.lines.map(\.text) }
 
-    /// The channel of the pixel at a point of the approved screen.
-    private func red(_ picture: Picture, _ x: CGFloat, _ y: CGFloat) throws -> CGFloat {
-        try XCTUnwrap(picture.bitmap.colorAt(x: Int((x + TEGlanceFace.screen.minX) * 2), y: Int((y + TEGlanceFace.screen.minY) * 2))?
-            .usingColorSpace(.sRGB)).redComponent * 255
+    /// The stored sRGB bytes of the pixel at a point of the approved screen. Not `colorAt`: it names another
+    /// colour space for them, and converting that back to sRGB makes a dark grey lighter than it was drawn.
+    private func channels(_ picture: Picture, _ x: CGFloat, _ y: CGFloat) -> [Int] {
+        var samples = [Int](repeating: 0, count: max(4, picture.bitmap.samplesPerPixel))
+        picture.bitmap.getPixel(&samples, atX: Int((x + TEGlanceFace.screen.minX) * 2), y: Int((y + TEGlanceFace.screen.minY) * 2))
+        return Array(samples.prefix(3))
     }
+
+    private func red(_ picture: Picture, _ x: CGFloat, _ y: CGFloat) -> Int { channels(picture, x, y)[0] }
 
     func testEverySceneDrawsOnlyTheObjectsWordsInsideTheApprovedSize() throws {
         XCTAssertEqual(TEGlanceFace.size, CGSize(width: 368, height: 424))
@@ -130,10 +134,10 @@ import XCTest
         XCTAssertTrue(texts(drawn).contains(surface.sentence.en))
         for day in surface.days { XCTAssertTrue(texts(drawn).contains(day.label.en), day.label.en) }
         // The first segment of a white number's bar is lit, the last one is not.
-        XCTAssertGreaterThan(try red(drawn, 151, 67), 200)
-        XCTAssertLessThan(try red(drawn, 228, 67), 90)
+        XCTAssertGreaterThan(red(drawn, 151, 67), 200)
+        XCTAssertLessThan(red(drawn, 228, 67), 90)
         // The first lane starts usable, right of the line of now.
-        XCTAssertGreaterThan(try red(drawn, 110, 292.5), 200)
+        XCTAssertGreaterThan(red(drawn, 110, 292.5), 200)
     }
 
     func testUsedUpSaysWhenItReturnsAndWarnsOfNothing() throws {
@@ -150,7 +154,7 @@ import XCTest
             XCTAssertFalse(texts(drawn).contains("!"))
             XCTAssertFalse(texts(drawn).contains("?"))
             // No lit segment in the first row's week.
-            XCTAssertLessThan(try red(drawn, 247, 67), 90)
+            XCTAssertLessThan(red(drawn, 247, 67), 90)
         }
     }
 
@@ -166,8 +170,8 @@ import XCTest
             }
         }
         XCTAssertFalse(texts(drawn).contains("?"))
-        let lane = try red(drawn, 110, 292.5)
-        XCTAssertTrue((90...125).contains(lane), "a kept lane is grey, not \(lane)")
+        let lane = channels(drawn, 110, 292.5)
+        XCTAssertTrue(zip(lane, [106, 106, 102]).allSatisfy { abs($0 - $1) <= 2 }, "a kept lane is grey, not \(lane)")
     }
 
     /// Without an engine there are no numbers: the cause stands beside "?".
