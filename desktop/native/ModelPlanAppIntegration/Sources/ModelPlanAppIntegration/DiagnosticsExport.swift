@@ -251,9 +251,12 @@ public enum DiagnosticsBundle {
 }
 
 /// Settings → Diagnostics → Export diagnostics…: say what is included, let the user pick where to save, then
-/// write the file off the main thread and offer to show it in Finder.
+/// write the file off the main thread. #2997: every dialog is a sheet on the window the export was started from, and a
+/// saved file asks nothing: `saved` gets it, and Settings says so in one line.
 @MainActor public enum DiagnosticsExportFlow {
-    public static func present(language: SettingsLanguage, inputs: @escaping @Sendable () -> DiagnosticsBundleInputs) {
+    public static func present(language: SettingsLanguage, window: NSWindow?, dialogs: DialogSurface = .live,
+                               inputs: @escaping @Sendable () -> DiagnosticsBundleInputs,
+                               saved: @escaping @MainActor (URL) -> Void) {
         NSApplication.shared.activate()
         let alert = NSAlert()
         alert.icon = NSApplication.shared.applicationIconImage
@@ -261,17 +264,27 @@ public enum DiagnosticsBundle {
         alert.informativeText = DiagnosticsBundle.disclosure.value(language)
         alert.addButton(withTitle: DiagnosticsBundle.chooseLocation.value(language))
         alert.addButton(withTitle: DiagnosticsBundle.cancel.value(language))
-        guard alert.runModal() == .alertFirstButtonReturn else {
-            DiagnosticsLog.shared.info("settings", "diagnostics export cancelled at disclosure"); return
+        dialogs.alert(alert, window) { reply in
+            guard reply == .alertFirstButtonReturn else {
+                DiagnosticsLog.shared.info("settings", "diagnostics export cancelled at disclosure"); return
+            }
+            let panel = NSSavePanel()
+            panel.title = DiagnosticsBundle.title.value(language)
+            panel.allowedContentTypes = [.zip]
+            panel.canCreateDirectories = true
+            panel.nameFieldStringValue = DiagnosticsBundle.defaultName() + ".zip"
+            dialogs.save(panel, window) { destination in
+                guard let destination else {
+                    DiagnosticsLog.shared.info("settings", "diagnostics export cancelled at save panel"); return
+                }
+                write(to: destination, language: language, window: window, dialogs: dialogs, inputs: inputs, saved: saved)
+            }
         }
-        let panel = NSSavePanel()
-        panel.title = DiagnosticsBundle.title.value(language)
-        panel.allowedContentTypes = [.zip]
-        panel.canCreateDirectories = true
-        panel.nameFieldStringValue = DiagnosticsBundle.defaultName() + ".zip"
-        guard panel.runModal() == .OK, let destination = panel.url else {
-            DiagnosticsLog.shared.info("settings", "diagnostics export cancelled at save panel"); return
-        }
+    }
+
+    private static func write(to destination: URL, language: SettingsLanguage, window: NSWindow?, dialogs: DialogSurface,
+                              inputs: @escaping @Sendable () -> DiagnosticsBundleInputs,
+                              saved: @escaping @MainActor (URL) -> Void) {
         DiagnosticsLog.shared.notice("settings", "diagnostics export started")
         Task.detached(priority: .userInitiated) {
             let started = Date()
@@ -280,7 +293,7 @@ public enum DiagnosticsBundle {
                 let ms = Int(Date().timeIntervalSince(started) * 1000)
                 await MainActor.run {
                     DiagnosticsLog.shared.notice("settings", "diagnostics export finished files=\(files.count) ms=\(ms)")
-                    presentCompletion(destination: destination, language: language)
+                    saved(destination)
                 }
             } catch {
                 await MainActor.run {
@@ -288,26 +301,9 @@ public enum DiagnosticsBundle {
                     let failure = NSAlert()
                     failure.alertStyle = .warning
                     failure.messageText = DiagnosticsBundle.failed.value(language)
-                    failure.runModal()
+                    dialogs.alert(failure, window) { _ in }
                 }
             }
         }
     }
-
-    private static func presentCompletion(destination: URL, language: SettingsLanguage) {
-        let english = language == .english
-        let alert = NSAlert()
-        alert.icon = NSApplication.shared.applicationIconImage
-        alert.messageText = english ? "Diagnostics file saved" : "诊断包已存好"
-        let folder = destination.deletingLastPathComponent()
-        let folderName = (try? folder.resourceValues(forKeys: [.localizedNameKey]))?.localizedName ?? folder.lastPathComponent
-        alert.informativeText = destination.lastPathComponent + "\n" +
-            (english ? "In the “\(folderName)” folder" : "在“\(folderName)”文件夹")
-        alert.addButton(withTitle: english ? "OK" : "好")
-        alert.addButton(withTitle: english ? "Show in Finder" : "在访达中显示")
-        if alert.runModal() == .alertSecondButtonReturn {
-            NSWorkspace.shared.activateFileViewerSelecting([destination])
-        }
-    }
-
 }

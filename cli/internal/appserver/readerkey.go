@@ -165,8 +165,9 @@ func ReaderKeyHandlers(c ReaderKeyConfig) map[string]Handler {
 				return wire.ReaderKeyUnreachable
 			}
 			// With no key in the call, the stored key is tested, wherever it is kept, while its scope is allowed.
+			// The grant just before it may have started an automatic read, so the app's key is asked for in turn (#2979).
 			if p.Key == "" {
-				return wire.ReaderKeyOutcome(quota.TestStoredManualKey(ctx, c.Client, c.Dir, string(p.Provider), c.now(), c.AskApp))
+				return wire.ReaderKeyOutcome(quota.TestStoredManualKey(inCredentialTurn(ctx), c.Client, c.Dir, string(p.Provider), c.now(), c.AskApp))
 			}
 			return wire.ReaderKeyOutcome(quota.TestManualKey(ctx, c.Client, string(p.Provider), p.Key, region, c.now()))
 		}),

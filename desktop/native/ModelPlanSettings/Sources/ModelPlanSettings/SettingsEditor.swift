@@ -390,6 +390,9 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
         case .exportDiagnostics:
             guard context.capabilities.diagnosticsExportAvailable else { throw SettingsEditorError.actionUnavailable }
             intent = .exportDiagnostics
+        case .showExportedDiagnostics:
+            guard context.diagnosticsExportFile != nil else { throw SettingsEditorError.actionUnavailable }
+            intent = .showExportedDiagnostics
         }
         onHostRequest(.init(revision: snapshot.revision, intent: intent))
     }

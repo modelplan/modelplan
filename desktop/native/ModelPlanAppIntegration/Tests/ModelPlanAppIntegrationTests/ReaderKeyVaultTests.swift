@@ -290,6 +290,33 @@ private actor VaultEngine: EngineClient {
         let left = await s.engine.fileKey
         XCTAssertEqual(left, keyA)
     }
+    /// #2979: the command line withdraws the scope while the move waits in the queue, and no notification has arrived: the
+    /// handoff's delivery still counts as current. Only the engine's own answer, asked on the queue, stops the read.
+    func testAQueuedMoveAsksTheEngineAgainWhenNoNotificationArrived() async throws {
+        for state: WireConsentState? in [.denied, nil, .allowed] as [WireConsentState?] {
+            let s = setup(fileKey: keyA, item: keyB), vault = s.vault, backend = s.backend
+            let gate = s.items.holdNextRead()
+            async let other = vault.read("opencodego") // occupies the queue
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().async { gate.entered.wait(); done.resume() }
+            }
+            let move = Task { await backend.moveFileKeys() }
+            try await Task.sleep(for: .milliseconds(100)) // the key was handed over and the move is queued
+            XCTAssertTrue(s.journal.take().contains("readerkey/handoff"))
+            await s.engine.setConsent(state)
+            gate.release.signal()
+            _ = await other
+            await move.value
+            let allowed = state == .allowed
+            XCTAssertTrue(s.engine.live.isCurrent, "the delivery never ended")
+            XCTAssertEqual(s.items.readAccounts.contains("zai"), allowed, "the protected item was read")
+            XCTAssertEqual(s.journal.take().contains { $0.hasPrefix("write") || $0.hasPrefix("delete") || $0 == "readerkey/moved" }, allowed)
+            XCTAssertEqual(s.items.key("zai"), allowed ? nil : keyB)
+            XCTAssertEqual(s.items.key(spare), allowed ? keyA : nil)
+            let left = await s.engine.fileKey
+            XCTAssertEqual(left, allowed ? nil : keyA)
+        }
+    }
     func testConsentWithdrawnDuringTheMoveTakesTheNewItemBackWithoutReadingIt() async {
         let s = setup(fileKey: keyA), live = s.engine.live
         s.items.duringWrite { live.revoke() }
@@ -662,6 +689,29 @@ private actor VaultEngine: EngineClient {
         _ = await save.value
         XCTAssertFalse(s.items.readAccounts.contains("zai"), "the earlier key was read")
         XCTAssertEqual(s.items.key(spare), keyA)
+    }
+    /// #2979: the same without a notification: the delivery still counts as current, and only the engine's own answer,
+    /// asked on the queue, stops the read of the earlier key. The new key is stored either way.
+    func testAQueuedPasteAsksTheEngineAgainWhenNoNotificationArrived() async throws {
+        for state: WireConsentState? in [.denied, nil, .allowed] as [WireConsentState?] {
+            let s = setup(item: keyB, inKeychain: true), vault = s.vault, backend = s.backend
+            let gate = s.items.holdNextRead()
+            async let other = vault.read("opencodego") // occupies the queue
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().async { gate.entered.wait(); done.resume() }
+            }
+            let save = Task { await backend.set(.zai, key: keyA, region: .global) }
+            try await Task.sleep(for: .milliseconds(100)) // consent was asked and the save is queued
+            await s.engine.setConsent(state)
+            gate.release.signal()
+            _ = await other
+            let reply = await save.value
+            XCTAssertTrue(s.engine.live.isCurrent, "the delivery never ended")
+            XCTAssertEqual(reply.outcome, .saved)
+            XCTAssertEqual(s.items.readAccounts.contains("zai"), state == .allowed, "the earlier key was read")
+            XCTAssertEqual(s.items.key(spare), keyA)
+            XCTAssertNil(s.items.key("zai"))
+        }
     }
     func testConsentWithdrawnDuringTheReadOfAnEarlierKeyDropsIt() async {
         let s = setup(item: keyB, inKeychain: true), live = s.engine.live
