@@ -67,7 +67,8 @@ export function reservationPlan({ runs, sha, verdict, policy = POLICY }) {
   const candidate = train.find((r) => matchesRequestedSha(r) && r.head_sha === sha);
   if (!candidate) return { run: null, dispatch: true, sha };
   if (candidate.status !== "completed") return { run: null, why: "candidate train is already active" };
-  if (verdict?.state === "pass") return { run: null, why: "candidate already has full proof" };
+  // #3053: a release candidate owes the owner evidence that a hosted Mac cannot give, so a pass that owes any may run again.
+  if (verdict?.state === "pass" && !verdict.deferred?.length) return { run: null, why: "candidate already has full proof" };
   return { run: candidate.id, attempt: candidate.run_attempt, sha };
 }
 

@@ -508,6 +508,8 @@ private actor G1RowsClient: EngineClient {
                 dock.refreshPresence(); clock.advance(0.151)
                 XCTAssertEqual(dock.edgePresentation?.state, .expanded)
                 environment.pointer = CGPoint(x: 720, y: 450); dock.refreshPresence(); clock.advance(1)
+                XCTAssertEqual(dock.edgePresentation?.state, .sliver)
+                clock.advance(0.2) // Past the 120 ms in which a return to the widget reverses the collapse.
                 environment.pointer = edge == .bottom ? CGPoint(x: wake.maxX + 0.5, y: wake.midY) : CGPoint(x: wake.midX, y: wake.maxY + 0.5)
                 dock.refreshPresence(); clock.advance(1)
                 XCTAssertEqual(dock.edgePresentation?.state, .sliver)
