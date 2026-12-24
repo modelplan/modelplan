@@ -872,6 +872,9 @@ does not guarantee their order. Every other run of these jobs gets its own group
 `desktop` and `design-captures` cancel an outdated head with the workflow-level group of its pull request.
 `mac-compile` cancels none, so the compile of an outdated head finishes in its lane first.
 
+A draft starts no `design-captures` job unless it carries the label `pictures`
+([design-captures.md](design-captures.md#pictures-of-a-draft), #3044).
+
 ## Mac compile pools
 
 `mac-compile.yml` builds a native PR head and runs the touched packages' test classes. The hosted report
