@@ -49,14 +49,14 @@ import XCTest
         var asked: [CockpitPluginClosePrompt] = []
         var changes = 0
         model.onChange = { _ in changes += 1 }
-        closer.presenter = { asked.append($0); return false }
+        closer.presenter = { prompt, _ in asked.append(prompt); return false }
         let cancelled = await closer.requestClose("resources")
         XCTAssertFalse(cancelled)
         XCTAssertEqual(asked.map(\.messageText), ["关闭资源占用？"])
         XCTAssertEqual(changes, 0, "Cancel changes nothing")
         XCTAssertTrue(model.preferences.enabledIDs(model.catalogue).contains("resources"))
 
-        closer.presenter = { asked.append($0); return true }
+        closer.presenter = { prompt, _ in asked.append(prompt); return true }
         let closed = await closer.requestClose("resources")
         XCTAssertTrue(closed)
         XCTAssertEqual(changes, 1)

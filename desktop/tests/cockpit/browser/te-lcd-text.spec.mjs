@@ -12,7 +12,7 @@ async function open(page, { name = 'normal', locale = 'en', theme = 'day', form 
   const { scene, mut } = FIXTURES[name].skin;
   const made = scenes[scene]();
   const data = given ?? (mut ? mut(made.data) : made.data);
-  await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+  await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.goto('/?skin=te' + (form === 'glance' ? '&form=glance' : '') + '&pageId=' + pageId);
   await page.waitForFunction(() => typeof window.modelPlanCockpit?.receive === 'function');
@@ -53,7 +53,9 @@ for (const theme of ['day', 'night']) {
     expect((await box(page, '.te-screen-title > b')).x).toBeCloseTo(138, 0);
     await open(page, { form: 'glance', theme });
     await expect(page.locator('[data-role=te-deck]')).toHaveCSS('-webkit-font-smoothing', 'antialiased');
-    await expect(page.locator('.te-screen-title > b')).toHaveCSS('font-size', '14px');
+    // #2607: one glass, one title size.
+    await expect(page.locator('.te-screen-title > b')).toHaveCSS('font-size', '11px');
+    await expect(page.locator('.te-screen-title > b')).toHaveCSS('font-weight', '700');
   });
 
   test('LCD C/D/E/F/G: used-up, baselines, marks, bar cells and the lines (' + theme + ')', async ({ page }) => {

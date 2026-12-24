@@ -122,6 +122,9 @@ public protocol EngineClient: Actor {
     func retry() async throws -> EngineDeliveryContext
     /// Reports a wake, an unlock or a network change, also while no engine runs. Never waits for the engine.
     func system(_ signal: EngineSystemSignal, at instant: ContinuousClock.Instant) async
+    /// Replaces the list of subscriptions the engine must not read (hidden in the app), also while no engine runs.
+    /// A request made after this returns is sent after the list. Never waits for the engine.
+    func exclude(_ members: [String], revision: UInt64) async
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion
     func consent(timeout: Duration?) async throws -> EngineRequestCompletion
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?,
@@ -170,6 +173,7 @@ extension EngineClient {
     }
     public func supportsCapability(_ capability: String) async -> Bool { false }
     public func system(_ signal: EngineSystemSignal, at instant: ContinuousClock.Instant) async {}
+    public func exclude(_ members: [String], revision: UInt64) async {}
     public func acceptedServerVersion() async -> String? { nil }
     public func historyImportStart(_ request: WireHistoryImportStartParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     public func historyImportStatus(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }

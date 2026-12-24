@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanEngineClient
 import WebKit
 
 /// W1 (architecture step, D800): the page's outbound delivery, moved out of `CockpitWindowController` unchanged. It owns
@@ -127,13 +128,15 @@ import WebKit
   /// `onRejected` runs when the page refused a delivered message; returning true means the caller recovers
   /// (a retry). Otherwise `pageRejected` classifies the refusal: only a refused load or clear, or a page that unloaded
   /// itself, ends the page. `dropped` runs when the ordered queue refuses the message before delivery: the caller
-  /// undoes its wait and marks what to resend.
+  /// undoes its wait and marks what to resend. `receipt` is the diagnostics of a display: installed only when the queue
+  /// admits it, and marked rejected, failed or dropped when it does not get through (#2273).
   func send(_ raw: String, clear: Bool = false, bootstrap: Bool = false, coalesce: String? = nil,
+            receipt: DeliveryTrace.DisplayReceipt? = nil,
             isCurrent: (() -> Bool)? = nil, onAccepted: (() -> Void)? = nil,
             onRejected: (() -> Bool)? = nil, onFailed: (() -> Void)? = nil, dropped: (() -> Void)? = nil) {
     let web = host.web()
     let noWindowTest = web == nil && host.fake() != nil
-    guard web != nil || noWindowTest else { host.report(.pageAPIUnavailable, #function, #line); return }
+    guard web != nil || noWindowTest else { receipt?.abandoned(.dropped); host.report(.pageAPIUnavailable, #function, #line); return }
     let context = bridge.context, revision = bridge.viewRevision
     // JSON is an argument, never interpolated into executable JavaScript.
     let body = clear
@@ -148,7 +151,10 @@ import WebKit
       let targetMatches = noWindowTest ? (self.host.web() == nil && self.host.fake() != nil) : (web != nil && self.host.web() === web)
       return targetMatches && !self.host.ending() && self.bridge.context == context &&
         self.bridge.viewRevision == revision && (isCurrent?() ?? true)
+    }, admitted: { receipt?.installed() }, lapsed: { result in
+      if let result { receipt?.delivered(result) } else { receipt?.abandoned(.dropped) }
     }, completed: { [weak self] result in
+      receipt?.delivered(result)
       guard let self else { return }
       defer { self.hardwareLink?.deliveryAdvanced() }
       switch result {
@@ -169,6 +175,7 @@ import WebKit
       }
     }) }
     guard !submitted else { return }
+    receipt?.abandoned(.dropped)
     // G3-86 (14c C-01): a full queue used to end the cockpit as `localEncoding` after about a minute open. A refused
     // update is skipped and resent when the queue moves. Recovery contract: a queue that stays full is a page that is
     // not answering, which the probes decide; a count of refusals never ends the page.

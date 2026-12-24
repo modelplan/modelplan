@@ -217,7 +217,7 @@ extension FrozenRocketCockpitTests {
             // D376 / CKP-PLG-54: Remove asks first through the app's closer (deterministic seam in place of the NSAlert).
             let closer = try XCTUnwrap(plugins.closer, "the factory installs the closer whatever the sampling state")
             var asked = 0, confirm = false
-            closer.presenter = { _ in asked += 1; return confirm }
+            closer.presenter = { _, _ in asked += 1; return confirm }
             try await click("[data-pm-remove=\"placeholder\"]", .leftMouseDown, .leftMouseUp)
             try await eventually("Remove asks for confirmation") { asked == 1 }
             try await Task.sleep(for: .milliseconds(200))
