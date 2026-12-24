@@ -49,12 +49,16 @@ func (copilotAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarE
 	return parseCopilot(raw, now)
 }
 
+const copilotProgram = "copilot"
+
+func (copilotAdapter) programKind() string { return installedKind(copilotBin(), copilotProgram) }
+
 var copilotBin = func() string {
 	if p := os.Getenv("MODELPLAN_COPILOT"); p != "" && filepath.IsAbs(p) {
 		return p
 	}
 	home, _ := os.UserHomeDir()
-	return toolcli.Find(home, "copilot")
+	return toolcli.Find(home, copilotProgram)
 }
 
 func fetchCopilot(ctx context.Context, _ *http.Client, _, _ string, now time.Time) codexbarEntry {
