@@ -10,5 +10,10 @@
       "kind": "wake",
       "agoMs": 1
     }
-  ]
+  ],
+  "doNotRead": {
+    "members": [
+      "synthetic"
+    ]
+  }
 }

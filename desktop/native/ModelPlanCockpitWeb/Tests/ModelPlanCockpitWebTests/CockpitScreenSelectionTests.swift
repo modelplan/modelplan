@@ -677,6 +677,42 @@ import XCTest
     XCTAssertEqual(presence.last, false, "the presence is re-read for the attached panel")
   }
 
+  /// Owner finding of 2026-12-24: the panel was closed on A, then asked for on B. It opens at its place on B (the record
+  /// there, else under the mark), also while the close on A still runs; A's place is kept.
+  func testAPanelClosedOnOneDisplayAndAskedForOnAnotherOpensAtThatDisplaysPlace() throws {
+    let homeA = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
+    let onA = CGPoint(x: 200, y: homeA.minY + 5), onB = CGPoint(x: 2000, y: 300)
+    for placeOnB in [false, true] {
+      let session = CockpitShellSession()
+      session.remember(onA, arrangement: key(a))
+      if placeOnB { session.remember(onB, arrangement: key(b)) }
+      session.detached = true
+      var target = a.frame
+      let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic", generation: 1)
+      let icon = self.icon
+      let page = CockpitWindowController(bundle: try bundle(), context: context,
+        appearance: .init(theme: .night, locale: .en, profile: .full), shellSession: session, anchor: { icon },
+        statusScreen: { target }, openPoint: { nil })
+      let displays = [a, b]
+      page.screens = { displays }
+      defer { page.discard() }
+      page.open()
+      XCTAssertTrue(session.detached, "fixture: open at A's place")
+      let left = try XCTUnwrap(page.window).frame.origin
+      page.requestClose()
+      XCTAssertTrue(page.isClosing, "fixture: the close still runs")
+      target = b.frame
+      page.open()
+      XCTAssertFalse(page.isClosing)
+      XCTAssertEqual(session.detached, placeOnB, "a place on B is used, none means under the mark")
+      XCTAssertEqual(session.origin(for: key(a)), left, "A's place is kept")
+      let underMarkOnB = try XCTUnwrap(CockpitShellLayout.fit(usable: b.visibleFrame,
+        anchor: CockpitShellLayout.menuBarEdgeAnchor(screen: b), shutterClosed: false, screenWidth: b.frame.width,
+        basis: page.sizeBasis())).frame.origin
+      XCTAssertEqual(try XCTUnwrap(page.placement()).frame.origin, placeOnB ? onB : underMarkOnB, "at its place on B")
+    }
+  }
+
   #if MODELPLAN_TEST_ONLY_SPI
   /// Rules 3 and 5: dragging a panel grown from Glance makes where it is dropped the user's own place. Window server: GUI leg.
   func testADragOfAGrownPanelMakesTheDropItsPlace() throws {

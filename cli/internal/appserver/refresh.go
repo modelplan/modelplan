@@ -65,8 +65,12 @@ type refreshJob struct {
 	stamp      Stamp
 	member     *wire.RefreshMember
 	automatic  bool
+	// exclusions is the do-not-read list this job was checked against (read_exclusions.go).
+	exclusions uint64
 }
 type RefreshScheduler struct {
+	// shown: per scope, the account just shown again that its next read takes (read_exclusions.go).
+	shown          map[string]shownAccount
 	credentialWait map[string]bool
 	config         RefreshConfig
 	ctx            context.Context
@@ -95,6 +99,9 @@ type RefreshScheduler struct {
 	networkLostAt time.Time        // zero while there is a route
 	asked         map[string]Stamp // consent stamp of a user request made during a read
 	parked        func(idle bool)  // tests: the worker is about to wait
+	// The do-not-read list (read_exclusions.go), guarded by mu; replaced as a whole, never changed.
+	excluded         map[string]bool
+	excludedRevision uint64
 	// unlockEnds: sources whose pace came from a temporary Keychain failure, so an unlock ends it.
 	unlockEnds map[string]bool
 	unlockedAt atomic.Pointer[time.Time] // the latest reported unlock; read without mu
@@ -255,6 +262,7 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 		allowed[scope] = true
 	}
 	paths := s.paths(admission, ticket)
+	excluded, _ := s.exclusions()
 	now := s.now()
 	result := []wire.RefreshScheduled{}
 	enqueued := false
@@ -266,6 +274,8 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 			disable(wire.RefreshOffline)
 		case s.config.ReadOnly || s.config.Run == nil:
 			disable(wire.RefreshReadOnly)
+		case !readable(paths, view, scope, excluded):
+			disable(wire.RefreshWithheld)
 		default:
 			plan, err := s.plan(paths, scope, now)
 			switch {
@@ -606,6 +616,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	keepPending := false
 	attempted := false
 	held := false
+	hidden := false
 	defer func() {
 		if !keepPending {
 			currentFence := stampOfFence(consent.Capture().Fence()) == job.stamp
@@ -613,8 +624,9 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			// One section owns the flag and the slot: between them a request would see the slot
 			// taken, leave its flag and be lost when the slot is released.
 			s.mu.Lock()
-			if held && s.requested[job.key] {
-				// A request arrived while this job was being held: it runs now instead.
+			if (held || hidden) && s.requested[job.key] {
+				// A request arrived while this job was being held, or the subscription was shown
+				// again while it was being dropped: it runs now instead.
 				delete(s.requested, job.key)
 				job.automatic, job.at = false, now
 				s.scheduled[job.key] = job
@@ -627,7 +639,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			// replacement, admitted after a credential wait expired. Its
 			// pending guard belongs to it, not to the completing job.
 			if _, replaced := s.scheduled[job.key]; !replaced {
-				if !attempted && !held && currentFence && s.paceStamp == job.stamp {
+				if !attempted && !held && !hidden && currentFence && s.paceStamp == job.stamp {
 					s.autoNext[job.key] = now.Add(10 * time.Minute)
 					s.autoReason[job.key] = wire.MemberRefreshBudget
 				}
@@ -637,6 +649,8 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			s.mu.Unlock()
 			if held {
 				s.decisions.add(now, job.scope, refreshDeferred, refreshInFlight)
+			} else if hidden {
+				s.decisions.add(now, job.scope, refreshNotAttempted, refreshWithheld)
 			} else if !attempted {
 				s.decisions.add(now, job.scope, refreshNotAttempted, refreshUnavailable)
 			}
@@ -675,6 +689,25 @@ func (s *RefreshScheduler) run(job refreshJob) {
 		if scope != job.scope {
 			return
 		}
+	} else if excluded, revision := s.exclusions(); len(excluded) > 0 {
+		// The list may have changed while the job waited. Without the rows it cannot be applied, so
+		// nothing is read.
+		view, err := s.config.Backend.Get(s.ctx)
+		if err != nil || view.Stamp != job.stamp {
+			return
+		}
+		narrowed, ok := withoutExcluded(paths, view, job.scope, excluded)
+		if !ok {
+			hidden = true
+			return
+		}
+		paths, job.exclusions = narrowed, revision
+	} else {
+		job.exclusions = revision
+	}
+	var shown *shownAccount
+	if job.member == nil {
+		paths, shown = s.preferred(paths, job.scope)
 	}
 	plan, err := s.plan(paths, job.scope, s.now())
 	if err != nil || !plan.Admitted || !plan.BudgetKnown || plan.PolicyPending {
@@ -748,7 +781,7 @@ func (s *RefreshScheduler) run(job refreshJob) {
 			s.credentialWait[job.key] = true
 			s.pending[job.key] = s.now().Add(wire.RequestTimeout)
 			s.mu.Unlock()
-			_, err := s.config.CredentialRequest(CredentialNeed{Provider: "claude", Scope: job.scope, manualRefresh: manual})
+			_, err := s.config.CredentialRequest(CredentialNeed{Provider: "claude", Scope: job.scope, manualRefresh: manual, member: job.member != nil})
 			keepPending = err == nil
 		}
 		return
@@ -779,10 +812,16 @@ func (s *RefreshScheduler) run(job refreshJob) {
 	}
 	started := s.now()
 	attempted = true
+	if job.member == nil {
+		ctx = s.withHiddenAccounts(ctx, paths)
+	}
 	err = s.config.Run(ctx, paths, job.scope, started)
 	outcome, reason := refreshNotAttempted, refreshUnavailable
 	// Lost to another reader before reading anything: nothing failed, so try again soon.
 	busy := errors.Is(err, consent.ErrReaderBusy) || errors.Is(err, consent.ErrBusy)
+	if shown != nil && !busy {
+		s.served(job.scope, *shown)
+	}
 	if busy {
 		outcome, reason = refreshDeferred, refreshBudget
 	} else if err != nil {
@@ -918,6 +957,17 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 		return nil
 	}
 	paths := s.paths(admission, ticket)
+	if excluded, _ := s.exclusions(); len(excluded) > 0 && !need.member {
+		// The subscription may have been hidden while the app read the credential.
+		view, err := s.config.Backend.Get(ctx)
+		if err != nil || view.Stamp != stamp {
+			return nil
+		}
+		var ok bool
+		if paths, ok = withoutExcluded(paths, view, need.Scope, excluded); !ok {
+			return nil
+		}
+	}
 	now := s.now()
 	plan, err := s.plan(paths, need.Scope, now)
 	if err != nil || !plan.Admitted || !plan.BudgetKnown || plan.PolicyPending || plan.Deadline(need.manualRefresh).After(now) {
@@ -959,6 +1009,9 @@ func (s *RefreshScheduler) AcceptCredential(ctx context.Context, stamp Stamp, ne
 	grant.Credential = func(context.Context) ([]byte, string) { return payload, status }
 	paths.ReaderAccess.Grants["claude"] = grant
 	defer func() { payload, result.AccessToken = nil, nil }()
+	if !need.member {
+		ctx = s.withHiddenAccounts(ctx, paths)
+	}
 	run := func(ctx context.Context, started time.Time) error {
 		return s.config.Run(ctx, paths, need.Scope, started)
 	}

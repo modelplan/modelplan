@@ -10,7 +10,8 @@ import Foundation
 ///    place on the display that was clicked. Places are kept per display; a display without one uses rule 1.
 /// 3. Glance grows into the panel where it stands: the top edge stays, the panel is tucked into the display when it
 ///    does not fit. This place is never written to a record.
-/// 4. A panel that is already open is only brought to the front: its frame is returned unchanged.
+/// 4. A panel that is already open on the display of the press is only brought to the front: its frame is returned
+///    unchanged. A press on another display moves it there; that is the app's entry rule (#2624), not this function's.
 /// 5. Only the user's own drag writes a record (the callers write; this function never does). A put back clears the
 ///    record of the display the panel was on.
 /// 6. A record that lies mostly off screen is pulled into the visible area of the clicked display (D635). A record of

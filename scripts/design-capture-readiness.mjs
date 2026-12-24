@@ -10,7 +10,8 @@
 //  - Only a successful run of main's definition (or a pull_request run of a PR that leaves the workflow alone) with the
 //    images still stored counts, and only for the set its latest attempt proved with
 //    design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>. Results for an older head never count.
-//  - MAX_ATTEMPTS failed runs end a key; MAX_IN_FLIGHT caps the captures queued or running.
+//  - A scenario that failed is the head's own result and is not run again. Any other failed run (no runner, a failed
+//    checkout or upload) gets one retry: MAX_ATTEMPTS such runs end a key. MAX_IN_FLIGHT caps the captures queued or running.
 //  - A dispatch is sent once, right after the head is read again. When the request fails, the run is looked for; with none
 //    to show, nothing else is sent until the next sweep.
 //  - Capture failures of two PRs with no success between them are a shared harness fault: one issue is opened (that run
@@ -18,7 +19,7 @@
 // `node scripts/design-capture-readiness.mjs dedupe` is design-captures.yml's own check of the same key.
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { parseDeclaration } from "./design-captures-plan.mjs";
+import { declares, missingDeclaration, parseDeclaration, visualChange } from "./design-captures-plan.mjs";
 import { compileResult } from "./mac-compile/result.mjs";
 import { client } from "./merge-gates/github.mjs";
 import { isTrusted, needsCompile, prPaths } from "./merge-gates/rules.mjs";
@@ -36,10 +37,6 @@ const HEAD_STEP = "Verify the current PR head";
 const PLAN_STEP = "Read the Design-captures declaration";
 const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
 const TITLE = /^design-captures PR #([1-9][0-9]*) @ ([0-9a-f]{40})$/;
-const DECLARED = /^\s*design-captures\s*:/im;
-// A Visual-change line that declares something: bold or code marks aside, a value that does not start with "none".
-const visualChange = (body) => String(body ?? "").split("\n")
-  .some((line) => /^\s*Visual-change\s*:[ \t]*(?!none\b)[^\s]/i.test(line.replace(/[*`]/g, "")));
 
 export const setKey = (ids) => [...ids].sort().join("+");
 const imagesName = (pr, sha) => `design-captures-pr-${pr}-${sha}`;
@@ -92,7 +89,12 @@ async function activeRuns(gh) {
 
 // The scenario ids this PR needs captured, or null.
 function wanted(pr, paths, registry, log) {
-  if (!DECLARED.test(pr.body ?? "") && (!visualChange(pr.body) || !needsCompile(paths))) return null;
+  if (!declares(pr.body) && (!visualChange(pr.body) || !needsCompile(paths))) return null;
+  const missing = missingDeclaration(pr.body, paths, registry);
+  if (missing) {
+    log(`::warning::#${pr.number}: ${missing}`);
+    return null;
+  }
   const parsed = parseDeclaration(pr.body, registry);
   if (parsed.error) log(`::warning::#${pr.number}: ${parsed.error}`);
   return parsed.ids ?? null;
@@ -119,12 +121,17 @@ async function failedRuns(gh) {
 // Failed runs of this key. A run that stopped before recording its set (a failed head read included) counts for every
 // set of its head; a run that read the head and found it moved counts for none. Only runs trustedDefinition accepts count:
 // artifact names and run titles are whatever the producing workflow wrote.
-async function attempts(gh, repo, failures, paths, pr, sha, ids) {
+// scenario: one of them failed in the capture step, so a retry would repeat it. A run created up to `since`, when the last
+// shared harness fault was closed, may have failed for that fault and is only an attempt.
+async function attempts(gh, repo, failures, paths, pr, sha, ids, since) {
   const failed = new Set();
+  let scenario = false;
   for (const id of await recordedRuns(gh, setName(pr, sha, ids))) {
     const run = await gh.get(`/actions/runs/${id}`);
     if (run.status !== "completed" || !(FAILED.has(run.conclusion) || run.conclusion === "cancelled")) continue;
-    if (trustedDefinition(run, repo, paths)) failed.add(run.id);
+    if (!trustedDefinition(run, repo, paths)) continue;
+    failed.add(run.id);
+    scenario ||= Date.parse(run.created_at) > since && conclusionOf(await stepsOf(gh, run), CAPTURE_STEP) === "failure";
   }
   for (const run of failures) {
     const [, n, head] = TITLE.exec(run.display_title ?? "") ?? [];
@@ -133,7 +140,7 @@ async function attempts(gh, repo, failures, paths, pr, sha, ids) {
     const steps = await stepsOf(gh, run);
     if (conclusionOf(steps, HEAD_STEP) !== "failure" && conclusionOf(steps, RECORD_STEP) !== "success") failed.add(run.id);
   }
-  return failed.size;
+  return { tried: failed.size, scenario };
 }
 
 // A run is evidence about the harness only when trustedDefinition accepts it. The repository is checked before the
@@ -168,13 +175,14 @@ async function sharedFault(gh, repo, recent, since) {
   return null;
 }
 
-// Returns { suspended, newFault } or true when an open issue or a new fault stops dispatching.
+// Returns { suspended, newFault, since }; since: when the last suspension issue was closed (0: never).
 async function suspension(gh, repo, recent, dryRun) {
   const issues = (await gh.all(`/issues?state=all&creator=${encodeURIComponent(BOT.login)}`))
     .filter((i) => i.user?.id === BOT.id && i.body?.includes(SUSPENDED));
   if (issues.some((i) => i.state === "open")) return { suspended: true, newFault: false };
-  const evidence = await sharedFault(gh, repo, recent, Math.max(0, ...issues.map((i) => Date.parse(i.closed_at))));
-  if (!evidence) return { suspended: false, newFault: false };
+  const since = Math.max(0, ...issues.map((i) => Date.parse(i.closed_at)));
+  const evidence = await sharedFault(gh, repo, recent, since);
+  if (!evidence) return { suspended: false, newFault: false, since };
   const list = evidence.map((r) => `- https://github.com/${repo}/actions/runs/${r.id} (${r.display_title})`).join("\n");
   if (!dryRun) {
     // No retry: a gateway failure can answer a request GitHub already accepted, and a second send would open a second
@@ -204,7 +212,7 @@ export async function reconcile({ gh, repo, registry, only = null, dryRun = fals
   for (const pr of await gh.all("/pulls?state=open&base=main")) {
     if (only && !(only.pr === pr.number || only.sha === pr.head.sha)) continue;
     if (pr.draft || !isTrusted(pr.user) || pr.head.repo?.full_name !== repo) continue;
-    if (!DECLARED.test(pr.body ?? "") && !visualChange(pr.body)) continue;
+    if (!declares(pr.body) && !visualChange(pr.body)) continue;
     const sha = pr.head.sha;
     const say = (why) => log(`design-captures: #${pr.number} @ ${sha.slice(0, 12)}: ${why}`);
     try {
@@ -221,7 +229,8 @@ export async function reconcile({ gh, repo, registry, only = null, dryRun = fals
       }
       if (done) { say(`${setKey(ids)} is captured`); continue; }
       failures ??= await failedRuns(gh);
-      const tried = await attempts(gh, repo, failures, paths, pr.number, sha, ids);
+      const { tried, scenario } = await attempts(gh, repo, failures, paths, pr.number, sha, ids, state.since);
+      if (scenario) { say(`::warning::a scenario of ${setKey(ids)} failed at this head; push a fix or dispatch design-captures by hand`); continue; }
       if (tried >= MAX_ATTEMPTS) { say(`::warning::${setKey(ids)} failed ${tried} times; push a fix or dispatch design-captures by hand`); continue; }
       if (active >= MAX_IN_FLIGHT) { say(`waiting: ${active} captures are queued or running`); continue; }
       // The list of PRs is as old as this sweep.

@@ -24,6 +24,14 @@ final class TESettingsContentTests: XCTestCase {
         XCTAssertEqual(saved.te.runLamp, .steady)
     }
 
+    func testKeySoundSwitchStaysHiddenUntilSamplesShip() throws {
+        var preferences = SettingsPreferences()
+        preferences.te.keySounds = true
+        let rows = try SettingsCatalogue.rows(preferences: preferences, context: .init(), structure: .te)
+        XCTAssertFalse(rows.contains { $0.key == .teKeySounds })
+        XCTAssertTrue(rows.contains { $0.key == .teHaptics })
+    }
+
     func testD831RevealDelayIsOnlyShownWithAutoHide() throws {
         var preferences = SettingsPreferences()
         XCTAssertFalse(try SettingsCatalogue.rows(preferences: preferences, context: .init(), structure: .te)

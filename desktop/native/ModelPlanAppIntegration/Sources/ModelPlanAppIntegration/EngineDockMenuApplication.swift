@@ -424,6 +424,7 @@ struct StatusNoticePresentation {
             case .readOnly: why = ("read-only mode", "只读模式")
             case .offline: why = ("offline", "离线")
             case .policyPending: why = ("waiting for update rules", "等待更新规则")
+            case .withheld: why = ("hidden", "已隐藏")
             case .unknown: why = ("not available", "暂不可用")
             }
             english.append("Skipped (\(why.0)): \(reasons.count)"); chinese.append("\(why.1)，跳过 \(reasons.count) 项")
@@ -565,7 +566,10 @@ struct StatusNoticePresentation {
             guard let self else { return }
             let supported = await self.composition.client.supportsCapability("memberRefreshV1")
             guard !self.terminating, self.composition.client.isCurrent(delivery), self.memberRefreshAdapter == nil else { return }
-            if supported { self.memberRefreshAdapter = AppServerMemberRefreshAdapter(client: self.composition.client, store: self.composition.store) }
+            guard supported else { return }
+            let adapter = AppServerMemberRefreshAdapter(client: self.composition.client, store: self.composition.store)
+            adapter.isHidden = { [weak self] id in self?.composition.isHidden(id) ?? true }
+            self.memberRefreshAdapter = adapter
         }
     }
     /// D90: the manual key area shows only while the connected engine negotiated `reader_key`.
@@ -928,11 +932,13 @@ struct StatusNoticePresentation {
         // Opened before the lifecycle started: its launch pause hides the console, so the ready reopens it.
         if !lifecycleEverReady { launchOpen = (rackEntrance, openPoint); launchActed = acted }
         cockpitOpenPoint = openPoint
-        if console?.isDetached == true, kept == nil || console?.isShowing == true {
+        // A Deck whose close still runs is closed, as the entry rule counts it: this open aims at its own display.
+        let showing = console?.isShowing == true && console?.isClosing != true
+        if console?.isDetached == true, kept == nil || showing {
             // D627: a detached cockpit's attached home (put back, catch zone, rack) is the widget's display, whatever
             // opened it.
             cockpitActed = nil
-        } else if console?.isShowing != true || cockpitActed == nil {
+        } else if !showing || cockpitActed == nil {
             // macrev2-1362-2: bringing a shown cockpit forward (shortcut, menu, reopen) keeps the display it was opened on.
             // D627: the trigger's display (a click: the clicked one; the red button: the widget's; else the widget's).
             cockpitActed = chooseTarget(acted)
@@ -1246,6 +1252,7 @@ struct StatusNoticePresentation {
             guard let self, !self.lifecyclePaused else { return }
             self.composition.resumeDeadlines()
         }
+        coordinator.beforeStart = { [weak self] in await self?.announceReadExclusions() }
         composition.heldReadingDidChange = { [weak self] in self?.heldReadingChanged() }
         coordinator.setActivityPaused(activityPaused)
         coordinator.observeSystem(workspace: workspace, local: local, lockEvents: lockEvents, displayIDs: displayIDs,
@@ -1254,6 +1261,15 @@ struct StatusNoticePresentation {
         }
         withdrawForLifecycle()
         if !preparing { coordinator.finishPreparation() }
+    }
+
+    /// The engine may start while preparation still runs, before Settings has loaded: read the saved choice then.
+    private func announceReadExclusions() async {
+        if !composition.hasReadExclusions {
+            let saved = await foundationStore.snapshot().preferences.subscriptions.hiddenIDs
+            if !composition.hasReadExclusions { composition.updateReadExclusions(saved) }
+        }
+        await composition.sendReadExclusions()
     }
 
     private func applyLifecycle(previous: AppLifecycleState, current: AppLifecycleState) {
@@ -2178,6 +2194,7 @@ struct StatusNoticePresentation {
         if let button = status?.button {
             let unread = teUpdateReminder != nil || (!cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread,
                 hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? []))
+            composition.dock.teUnread = unread
             configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }
