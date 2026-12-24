@@ -42,7 +42,7 @@ on:
   workflow_dispatch:
     inputs:
       expected_sha:
-        description: "Full main commit SHA of the approved release candidate"
+        description: "Full SHA of the approved release candidate: a main commit with full train proof, at or behind the head"
         required: true
         type: string
       version:
@@ -72,6 +72,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # #3059: main moves on while a train proves a commit, so the release commit may lie behind the head. This job, which
+  # holds no environment and no secret, runs main's own checks (github.sha) and accepts one commit: on main's first-parent
+  # history, with its own full train proof and, for a build that can be published, a higher build number than the live feed
+  # offers. Every later job checks out exactly outputs.sha (scripts/workflow-policy.mjs, releaseCommitProblems).
   candidate:
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     permissions:
@@ -80,14 +84,16 @@ jobs:
       checks: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.accept.outputs.sha }}
     steps:
-      - name: Require the dispatched candidate SHA
+      - name: Require a full commit SHA
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
-          if [[ "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
-            echo "::error::expected_sha must equal the full dispatched main commit SHA"
+          if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::expected_sha must be the full 40-character lowercase commit SHA"
             exit 1
           fi
 
@@ -99,16 +105,50 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
+      - name: Require a commit of main's first-parent history
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          # No grep -q: it would end the pipe early and fail under pipefail. A merged pull request's own commits are not
+          # main commits, so ancestry alone is not enough.
+          if [ -z "$(git rev-list --first-parent "$GITHUB_SHA" | grep -xF -- "$EXPECTED_SHA")" ]; then
+            echo "::error::$EXPECTED_SHA is not on main's first-parent history at $GITHUB_SHA"
+            exit 1
+          fi
+          # The signing script of the accepted commit writes the receipt; an older one would record this run's head instead.
+          if ! git grep -qF -e "'--source-commit'" "$EXPECTED_SHA" -- desktop/native/tools/distribution/developer_id.py; then
+            echo "::error::$EXPECTED_SHA predates --source-commit in developer_id.py (#3059), so its receipt would name another commit; choose a newer proven commit"
+            exit 1
+          fi
       - name: Require full train proof at the release commit
         env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
           GITHUB_TOKEN: ${{ github.token }}
           INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }} # as train-ok.yml: both judge a train by the same rules
           OWNER_TEST: ${{ inputs.owner_test }}
         # A public release needs the owner hardware evidence too. The private owner test build does not; the step names what was not run (#3053).
         run: |
+          set -euo pipefail
           owed=()
           [ "$OWNER_TEST" != true ] || owed=(--allow-owed)
-          node scripts/train/train.mjs verify --sha "$GITHUB_SHA" "${owed[@]}"
+          node scripts/train/train.mjs verify --sha "$EXPECTED_SHA" "${owed[@]}" || { echo "::error::$EXPECTED_SHA has no full train proof"; exit 1; }
+      - name: Require a higher build number than the published one, then accept the commit
+        id: accept
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          CHANNEL: ${{ inputs.channel }}
+          OWNER_TEST: ${{ inputs.owner_test }}
+        run: |
+          set -euo pipefail
+          # The build job's number at this commit. An owner test package never enters a feed, so it has no such order.
+          if [ "$OWNER_TEST" != true ]; then
+            build=$(git rev-list --count "$EXPECTED_SHA")
+            python3 desktop/native/tools/distribution/update_publish.py check-build --build "$build" --channel "$CHANNEL" \
+              || { echo "::error::build $build of $EXPECTED_SHA may not be published on the $CHANNEL channel (reason above)"; exit 1; }
+          fi
+          echo "sha=$EXPECTED_SHA" >> "$GITHUB_OUTPUT"
+          echo "Accepted release commit: $EXPECTED_SHA (workflow from $GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: candidate
@@ -128,7 +168,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: ${{ github.sha }}
+          ref: ${{ needs.candidate.outputs.sha }}
           fetch-depth: 0
       - name: Check the version, channel and release notes
         id: version
@@ -137,6 +177,7 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           UPDATER: ${{ inputs.updater }}
           OWNER_TEST: ${{ inputs.owner_test }}
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$ ]] || { echo "::error::version must be x.y.z or x.y.z-beta.N"; exit 1; }
@@ -154,7 +195,10 @@ jobs:
               done
             fi
           fi
-          # Monotonic on main, so every published build number is higher than the last, so Sparkle offers each new build.
+          # An empty checkout ref would silently mean the dispatched head.
+          [ "$(git rev-parse HEAD)" = "$SOURCE_COMMIT" ] || { echo "::error::the checkout is not the accepted release commit"; exit 1; }
+          # It grows along main's first-parent history, and candidate compared it with the live feed, so every published
+          # build number is higher than the last and Sparkle offers each new build.
           echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         # The cockpit page is built for the owner test parts and for the beta channel package (D770).
@@ -279,7 +323,7 @@ jobs:
           retention-days: 1
 
   sign:
-    needs: build
+    needs: [candidate, build]
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     permissions:
       # The owner test draft goes to the private repository with its own token; this job writes nothing here.
@@ -290,6 +334,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ needs.candidate.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -379,12 +424,13 @@ jobs:
           UPDATER: ${{ inputs.updater }}
           OWNER_TEST: ${{ inputs.owner_test }}
           CHANNEL: ${{ inputs.channel }}
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
         run: |
           set -euo pipefail
           owner=; [ "$OWNER_TEST" = true ] && owner=--owner-test
           [ "$OWNER_TEST" != true ] && [ "$CHANNEL" = beta ] && owner=--beta-cockpit
           feed=; [ "$UPDATER" = true ] && feed="$MODELPLAN_UPDATE_FEED_URL"
-          python3 desktop/native/tools/distribution/developer_id.py notarize --app "$RUNNER_TEMP/release-app/ModelPlan.app" --output "$RUNNER_TEMP/signed-artifact" ${owner:+"$owner"} ${feed:+--update-feed-url "$feed"}
+          python3 desktop/native/tools/distribution/developer_id.py notarize --app "$RUNNER_TEMP/release-app/ModelPlan.app" --output "$RUNNER_TEMP/signed-artifact" --source-commit "$SOURCE_COMMIT" ${owner:+"$owner"} ${feed:+--update-feed-url "$feed"}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         # Release package only: Actions artifacts of this public repository are readable by any signed-in reader.
         if: ${{ !inputs.owner_test }}
@@ -401,6 +447,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}
           OWNER_TEST_RELEASE_REPO: ${{ vars.OWNER_TEST_RELEASE_REPO }}
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
         run: |
           set -euo pipefail
           [ -n "$GH_TOKEN" ] || { echo "::error::OWNER_TEST_RELEASE_TOKEN is not set in the macos-release environment"; exit 1; }
@@ -411,7 +458,7 @@ jobs:
           gh release create "owner-test-$GITHUB_RUN_ID" ModelPlan-owner-test-arm64.zip build-receipt.json SHA256SUMS \
             -R "$OWNER_TEST_RELEASE_REPO" --draft \
             --title "ModelPlan owner test build (signed, run $GITHUB_RUN_ID)" \
-            --notes "Owner test package (D617, D665) from modelplan/modelplan $GITHUB_SHA, run $GITHUB_RUN_ID: cockpit open, Developer ID signed and notarized; with the updater it reads its channel's feed but is never in one. Draft only; never publish."
+            --notes "Owner test package (D617, D665) from modelplan/modelplan $SOURCE_COMMIT, run $GITHUB_RUN_ID: cockpit open, Developer ID signed and notarized; with the updater it reads its channel's feed but is never in one. Draft only; never publish."
           {
             echo "### Owner test package: private draft owner-test-$GITHUB_RUN_ID"
             echo '```'
@@ -423,7 +470,7 @@ jobs:
         run: python3 desktop/native/tools/distribution/developer_id.py cleanup
 
   feed:
-    needs: [build, sign]
+    needs: [candidate, build, sign]
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.updater && !inputs.owner_test }}
     # Never for an owner test package (D665; its receipt is not an update candidate either, and update_publish.py receipt
     # takes only updateCandidate receipts).
@@ -437,6 +484,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ needs.candidate.outputs.sha }}
           persist-credentials: false
           sparse-checkout: |
             desktop/native/tools/distribution
@@ -507,11 +555,12 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           ARCHIVE: ${{ steps.archive.outputs.name }}
           BUILD: ${{ needs.build.outputs.build_number }}
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/update-artifact"
           # ghglm-1393-7: the tag names the build, so dispatching the same version again from a later commit never collides.
           gh release create "macos-v$VERSION-b$BUILD" "$ARCHIVE" appcast*.xml SHA256SUMS build-receipt.json -R "$GITHUB_REPOSITORY" \
-            --draft --target "$GITHUB_SHA" --title "ModelPlan $VERSION (build $BUILD) for macOS ($CHANNEL)" \
+            --draft --target "$SOURCE_COMMIT" --title "ModelPlan $VERSION (build $BUILD) for macOS ($CHANNEL)" \
             --notes-file "$GITHUB_WORKSPACE/desktop/native/update/notes/$VERSION.en.md"
 
