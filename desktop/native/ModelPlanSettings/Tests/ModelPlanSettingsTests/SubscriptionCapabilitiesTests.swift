@@ -79,9 +79,12 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         XCTAssertEqual(s.cells[0].word.chinese, "读数过期")
         XCTAssertNil(s.fix, "nothing to press: it reads once the app is open")
         XCTAssertEqual(s.line?.chinese.hasSuffix("打开后会自动读取"), true)
-        let running = status("antigravity", scopes: [], code: "runtime_missing")
-        XCTAssertNil(running.fix)
-        XCTAssertEqual(running.line?.chinese, "额度读不到 · 打开后会自动读取")
+        let closed = status("antigravity", scopes: [], code: "runtime_missing")
+        XCTAssertNil(closed.fix)
+        XCTAssertEqual(closed.line, SettingsText("Open Antigravity to read the quota", "打开 Antigravity 后读取额度"))
+        XCTAssertFalse(closed.hasProblem, "D943: a tool that is not open is no error")
+        XCTAssertFalse(closed.cells.contains(where: \.isProblem))
+        XCTAssertTrue(status("codex", scopes: [], code: "runtime_missing").hasProblem)
     }
 
     func testReaderFactsForHistoryAndSessionsOverrideTheToolLevelState() {

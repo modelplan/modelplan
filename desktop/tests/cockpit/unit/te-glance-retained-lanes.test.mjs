@@ -122,9 +122,9 @@ test('a failed lane keeps the announced reset, as the Glance did for a stale one
  assert.deepEqual(classes(deck(data)[0]),['retained','retained-reset','retained-reset','announced']);
 });
 
-test('a failed read with no last value: the lane says it cannot read, and draws nothing else',()=>{
+test('a key refused after an earlier reading, with no last value: the lane says it cannot read, and draws nothing else',()=>{
  const data=failedRead((value,row,account)=>{
-  Object.assign(account,{valueState:'none',windows:[],observedAt:null});
+  Object.assign(account,{route:'unknown',valueState:'none',windows:[],observedAt:null});
   value.details.resetEvents=[announced(row)];
  });
  for(const [locale,word] of [['en','Can&#39;t read'],['zh-CN','读不到']]){

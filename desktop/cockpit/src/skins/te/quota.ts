@@ -125,7 +125,9 @@ function planDisplay(display: WireQuotaDisplay, windows: readonly QuotaWindow[])
 }
 
 export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false): QuotaRow[] {
-  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
+  // D943: once a kept reading runs out after a failed read there is no number to show, so the place goes with it.
+  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now))
+    .filter(({ account, display }) => !(display.state === 'none' && account?.lastFailure && account.quotaDisplay?.length));
   // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
   if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
     if (account !== undefined && unavailableMember(account)) return true;

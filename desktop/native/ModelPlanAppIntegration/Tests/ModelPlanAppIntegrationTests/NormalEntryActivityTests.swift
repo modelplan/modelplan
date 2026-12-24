@@ -227,7 +227,7 @@ private actor ActivityJourneyEngine: EngineClient {
     func testEstablishedZCodeRingRendersAfterFailedAndEmptyReads() async throws {
         try await checkEstablishedRing(tool: "zai", readable: [first])
     }
-    /// D942 (#2990): the engine's placeholder keeps its ring for every tool, not only for ZCode.
+    /// D943 (#2990): the engine's placeholder keeps its ring for every tool, not only for ZCode.
     func testEstablishedClaudeRingRendersAfterFailedAndEmptyReads() async throws {
         try await checkEstablishedRing(tool: "claude", readable: [first, second])
     }

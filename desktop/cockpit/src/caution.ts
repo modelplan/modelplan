@@ -18,7 +18,7 @@ import {withoutConfirmedAnnouncements} from './reset-events.js';
 import {exactMoment} from './reset-lifecycle.js';
 import {dayOffset} from './calendar-time.js';
 import {currentWindow,runOutMinutes,windowIsFull} from './prototype-data-adapter.js';
-import {adviceAction,alertSentence,isUnreadable,openSettingsAction,resetsAvailable,unreadableCauseKey,type Both} from '../shared/runtime/alert-sentence.js';
+import {adviceAction,alertSentence,isUnreadable,notOpen,openSettingsAction,resetsAvailable,unreadableCauseKey,type Both} from '../shared/runtime/alert-sentence.js';
 import {quotaColour} from '../shared/runtime/quota-colour.js';
 import {tables} from '../shared/runtime/i18n.js';
 import {relativeMoment,dhm,hm,wd,md} from '../shared/runtime/mfd-pages/fmt.js';
@@ -117,6 +117,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
   grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,at:Date.parse(account?.lastFailure?.at??''),settings:true,detail:openSettingsAction(),text:s.text,short:s.short,readFailure});
  };
  for(const {key,row,account,unstable} of members){
+  if(account.valueState!=='current'&&notOpen(account.lastFailure?.code??row.reason.code,row.id))continue; // D943: no reminder for a tool that is not open
   if(account.valueState==='retained'){
    const at=account.observedAt?Date.parse(account.observedAt):NaN,age=Number.isFinite(at)?span((now-at)/60000):null;
    grey.push({id:JSON.stringify(['stale',key]),stable:JSON.stringify(['stale',key]),level:'grey',topic:'read',kind:'stale',member:key,who:subscription(row),at,settings:true,detail:openSettingsAction(),text:age?both('host.alStaleAge',lang=>({s:nameOf(row,lang),age})):both('host.alStale',lang=>({s:nameOf(row,lang)}))});
@@ -125,7 +126,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
   if(account.valueState==='none'){
    // b8-owner-61: a member with no value always says why; the row's reason stands in when the account has no failure.
    const code=account.lastFailure?.code??row.reason.code??null;
-   if(code&&isUnreadable(code))addUnreadable(row,key,code,account);
+   if(code&&isUnreadable(code,row.id))addUnreadable(row,key,code,account);
    continue;
   }
   const extra=available(key,unstable),detail=extra?{detail:resetsAvailable(extra.partial?null:extra.n)}:{};
@@ -162,7 +163,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    const ref=account?.subscriptionRef,key=ref&&verified.has(ref)?ref:`${row.id}#${account?.route??'row'}`;
    if(taken.has(key))continue;
    const code=account?.lastFailure?.code??row.reason.code;
-   if(!code||!isUnreadable(code))continue;
+   if(!code||!isUnreadable(code,row.id))continue;
    taken.add(key);
    addUnreadable(row,key,code,account);
   }
@@ -224,7 +225,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
  }
  // D474 decision 3: a subscription never read on this Mac has no column, but its grey line still says why.
  for(const {key,row,account} of unseenMembers(data)){
-  if(account.valueState!=='none')continue;const code=account.lastFailure?.code??row.reason.code??null;if(!code||!isUnreadable(code))continue;
+  if(account.valueState!=='none')continue;const code=account.lastFailure?.code??row.reason.code??null;if(!code||!isUnreadable(code,row.id))continue;
   addUnreadable(row,key,code,account);
  }
  // D474 §3.3: the counted rows first (red, amber; the reserve after the quota amber), then 新消息, 时段, 读取 uncounted.

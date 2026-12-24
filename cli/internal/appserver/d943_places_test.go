@@ -16,10 +16,10 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
-// D942 (#2990), through the production rows backend and with Kiro, the tool of the report: its first
-// failed read has no place, a failed read after a good one keeps the place, a new engine still knows it,
-// signing out hides it and withdrawing the permission forgets it.
-func TestD942KiroKeepsItsPlaceAfterAGoodRead(t *testing.T) {
+// D943 (#2990), through the production rows backend and with Kiro, the tool of the report: a first failed read has no
+// place. After a good read, a closed service has none either and comes back with the next good read; an ended sign-in keeps
+// the place with "?", a new engine still knows it, signing out hides it and withdrawing the permission forgets it.
+func TestD943KiroFollowsTheCauseAfterAGoodRead(t *testing.T) {
 	testenv.IsolateHome(t)
 	t.Setenv("MODELPLAN_READERS", "")
 	if _, err := consent.EnsureStore(consent.Path()); err != nil {
@@ -56,7 +56,7 @@ func TestD942KiroKeepsItsPlaceAfterAGoodRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	grant("d942-allow", []string{scope}, nil)
+	grant("d943-allow", []string{scope}, nil)
 	if err := quota.SetConnection(paths(consent.Capture()).ConnectionsFile, quota.QuotaSource{Provider: "kiro", Backend: quota.BackendNative, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestD942KiroKeepsItsPlaceAfterAGoodRead(t *testing.T) {
 	if r := row(engine(true)); !hasDockSurface(r) {
 		t.Fatalf("good read: %+v", r)
 	}
-	write("error", "closed")
+	write("error", "login_expired")
 	if r := row(backend); hasDockSurface(r) {
 		t.Fatal("a read-only engine recorded the reading")
 	}
@@ -104,22 +104,31 @@ func TestD942KiroKeepsItsPlaceAfterAGoodRead(t *testing.T) {
 		t.Fatalf("good read: %+v", r)
 	}
 	write("error", "closed")
+	if r := row(backend); r.ID == "" || hasDockSurface(r) {
+		t.Fatalf("read before, service closed: %+v", r)
+	}
+	write("ok", "", month)
+	if r := row(backend); !hasDockSurface(r) || *r.Accounts[0].SubscriptionRef != ref {
+		t.Fatalf("back with the next good read: %+v", r)
+	}
+	write("error", "login_expired")
 	backend = engine(false) // the app was started again
 	r := row(backend)
-	if !hasDockSurface(r) || len(r.Accounts) != 1 || r.Accounts[0].ValueState != rows.ValueStateNone || r.Accounts[0].LastFailure == nil {
-		t.Fatalf("read before, failed read: %+v", r)
+	if !hasDockSurface(r) || len(r.Accounts) != 1 || r.Accounts[0].ValueState != rows.ValueStateNone || r.Accounts[0].LastFailure == nil ||
+		r.Accounts[0].QuotaDisplay[0].State != rows.QuotaStateFailed {
+		t.Fatalf("read before, sign-in expired: %+v", r)
 	}
 	write("error", "not_signed_in")
 	if r := row(backend); r.Reason.Code != rows.CodeNotSignedIn || hasDockSurface(r) {
 		t.Fatalf("signed out: %+v", r)
 	}
-	write("error", "closed")
+	write("error", "login_expired")
 	if r := row(backend); !hasDockSurface(r) {
 		t.Fatalf("signed in again: %+v", r)
 	}
-	grant("d942-deny", nil, []string{scope})
-	grant("d942-allow-again", []string{scope}, nil)
-	write("error", "closed")
+	grant("d943-deny", nil, []string{scope})
+	grant("d943-allow-again", []string{scope}, nil)
+	write("error", "login_expired")
 	if r := row(backend); r.ID == "" || hasDockSurface(r) {
 		t.Fatalf("a withdrawn permission left the place: %+v", r)
 	}

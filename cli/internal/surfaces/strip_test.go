@@ -51,7 +51,6 @@ func TestTheStripDrawsTheRunOutAndReturnOfTheRow(t *testing.T) {
 		{"two run-outs that meet are one", "+1 -98 + | 98", sub{tool: "claude", windows: []rows.WindowInput{runsOut(five(20, 3*hour), hour), runsOut(weekly(10, 98*hour), 2*hour)}}},
 		{"back after the range", "-", sub{tool: "cursor", windows: []rows.WindowInput{month(0, 310*hour)}}},
 		{"out after the range", "+", sub{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}},
-		{"waiting for consent", "-", sub{tool: "codex", consent: rows.ConsentUnset}},
 		{"a failed reading does not show availability", "- | 120", sub{tool: "codex", failed: "login_expired", windows: []rows.WindowInput{weekly(70, 120*hour)}}},
 		{"a wallet with money", "+", wallet},
 	} {

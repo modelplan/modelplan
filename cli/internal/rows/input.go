@@ -28,10 +28,10 @@ type Input struct {
 	DeclaredPlanIDs   []string          `json:"-"`
 	DeclaredPlanNames map[string]string `json:"-"` // explicit labels by declaration ID
 	KeychainBlocks    []KeychainBlock   `json:"-"`
-	// Established (D942; b8-owner-61, after Pulse AppSettings+Accounts.shownAccounts): the tools that
+	// Established (D943; b8-owner-61, after Pulse AppSettings+Accounts.shownAccounts): the tools that
 	// were read before on this Mac, keyed by canonical tool id. An entry is the proof; it can outlive
-	// the windows, the account identity and the detection. A row that keeps its ring with no reading
-	// carries the entry's references, so every surface keeps the members it showed before.
+	// the windows, the account identity and the detection. A row that keeps its place while the user must
+	// act carries the entry's references, so every surface keeps the members it showed before.
 	Established map[string]Established `json:"-"`
 }
 

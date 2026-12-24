@@ -40,7 +40,7 @@ func TestSurfacesAnswerBeforeAnyConsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := reply.Data.(wire.Surfaces); got.Glance.State != wire.SurfaceConsent || len(got.Glance.Rows) != 1 || len(got.Widget.Rows) != 1 {
+	if got := reply.Data.(wire.Surfaces); got.Glance.State != wire.SurfaceEmpty || len(got.Glance.Rows) != 1 || len(got.Widget.Rows) != 1 {
 		t.Fatalf("surfaces: %+v", got)
 	}
 	stale := stamp

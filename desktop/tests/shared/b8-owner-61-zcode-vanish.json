@@ -19,17 +19,9 @@
     },
     {
      "step": "provider file rewritten",
-     "dock": true,
+     "dock": false,
      "reason": "other",
-     "accounts": [
-      {
-       "route": "unknown",
-       "valueState": "none",
-       "verified": true,
-       "lastFailure": "other",
-       "windows": 0
-      }
-     ]
+     "accounts": []
     },
     {
      "step": "failed read",
@@ -55,6 +47,20 @@
        "valueState": "current",
        "verified": true,
        "windows": 1
+      }
+     ]
+    },
+    {
+     "step": "key refused, no reading left",
+     "dock": true,
+     "reason": "http_401",
+     "accounts": [
+      {
+       "route": "unknown",
+       "valueState": "none",
+       "verified": true,
+       "lastFailure": "http_401",
+       "windows": 0
       }
      ]
     }
@@ -106,17 +112,9 @@
     },
     {
      "step": "no good read for a day",
-     "dock": true,
-     "reason": "not_read_yet",
-     "accounts": [
-      {
-       "route": "unknown",
-       "valueState": "none",
-       "verified": true,
-       "lastFailure": "other",
-       "windows": 0
-      }
-     ]
+     "dock": false,
+     "reason": "http_5xx",
+     "accounts": []
     }
    ]
   }

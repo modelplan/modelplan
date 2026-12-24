@@ -12,7 +12,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
-func d942Projection(tool string, surfaces []rows.Surface, state rows.ValueState, refs ...string) rows.Projection {
+func d943Projection(tool string, surfaces []rows.Surface, state rows.ValueState, refs ...string) rows.Projection {
 	row := rows.Row{ID: tool, Kind: rows.KindTool, Surfaces: surfaces}
 	for i := range refs {
 		row.Accounts = append(row.Accounts, rows.Account{SubscriptionRef: &refs[i], ValueState: state})
@@ -20,11 +20,11 @@ func d942Projection(tool string, surfaces []rows.Surface, state rows.ValueState,
 	return rows.Projection{Rows: []rows.Row{row}}
 }
 
-var d942Dock = []rows.Surface{rows.SurfaceDock, rows.SurfaceSettings}
+var d943Dock = []rows.Surface{rows.SurfaceDock, rows.SurfaceSettings}
 
-// D942: every withdrawal of any scope of a tool, its local history included, erases "read before on this
+// D943: every withdrawal of any scope of a tool, its local history included, erases "read before on this
 // Mac" with the history it is derived from, and leaves other tools' facts alone.
-func TestD942EveryWithdrawalErasesReadBefore(t *testing.T) {
+func TestD943EveryWithdrawalErasesReadBefore(t *testing.T) {
 	const ref = "00000000000000a1"
 	for _, definition := range consent.Definitions() {
 		for _, forget := range []bool{false, true} {
@@ -35,8 +35,8 @@ func TestD942EveryWithdrawalErasesReadBefore(t *testing.T) {
 				isolateHome(t)
 				cache := t.TempDir()
 				fence := consent.Capture().Fence()
-				RememberReadBefore(cache, d942Projection(definition.Tool, d942Dock, rows.ValueStateCurrent, ref), fence)
-				RememberReadBefore(cache, d942Projection("no-such-tool-kept", d942Dock, rows.ValueStateCurrent, ref), fence)
+				RememberReadBefore(cache, d943Projection(definition.Tool, d943Dock, rows.ValueStateCurrent, ref), fence)
+				RememberReadBefore(cache, d943Projection("no-such-tool-kept", d943Dock, rows.ValueStateCurrent, ref), fence)
 				if e, ok := loadReadBefore(cache, definition.Tool); !ok || !slices.Equal(e.SubscriptionRefs, []string{ref}) {
 					t.Fatalf("not recorded: %+v %t", e, ok)
 				}
@@ -54,7 +54,7 @@ func TestD942EveryWithdrawalErasesReadBefore(t *testing.T) {
 	}
 }
 
-func TestD942ReadBeforeIsWrittenOnlyFromAPlacedReadingUnderItsConsent(t *testing.T) {
+func TestD943ReadBeforeIsWrittenOnlyFromAPlacedReadingUnderItsConsent(t *testing.T) {
 	isolateHome(t)
 	if _, err := consent.EnsureStore(consent.Path()); err != nil {
 		t.Fatal(err)
@@ -64,28 +64,28 @@ func TestD942ReadBeforeIsWrittenOnlyFromAPlacedReadingUnderItsConsent(t *testing
 	fence := consent.Capture().Fence()
 	refs := func() []string { e, _ := loadReadBefore(cache, "kimi"); return e.SubscriptionRefs }
 
-	RememberReadBefore(cache, d942Projection("kimi", d942Dock, rows.ValueStateNone, a), fence)
+	RememberReadBefore(cache, d943Projection("kimi", d943Dock, rows.ValueStateNone, a), fence)
 	if _, ok := loadReadBefore(cache, "kimi"); ok {
 		t.Fatal("a failed first read was recorded")
 	}
-	RememberReadBefore(cache, d942Projection("kimi", []rows.Surface{rows.SurfaceSettings}, rows.ValueStateCurrent, a), fence)
+	RememberReadBefore(cache, d943Projection("kimi", []rows.Surface{rows.SurfaceSettings}, rows.ValueStateCurrent, a), fence)
 	if _, ok := loadReadBefore(cache, "kimi"); ok {
 		t.Fatal("a reading without a place was recorded")
 	}
-	RememberReadBefore(cache, d942Projection("kimi", d942Dock, rows.ValueStateRetained, a, b), fence)
+	RememberReadBefore(cache, d943Projection("kimi", d943Dock, rows.ValueStateRetained, a, b), fence)
 	if got := refs(); !slices.Equal(got, []string{a, b}) {
 		t.Fatalf("recorded %v", got)
 	}
 	// A failed read keeps the record as it is; one account that fails beside another keeps its reference.
-	RememberReadBefore(cache, d942Projection("kimi", d942Dock, rows.ValueStateNone, a), fence)
-	mixed := d942Projection("kimi", d942Dock, rows.ValueStateCurrent, a, b)
+	RememberReadBefore(cache, d943Projection("kimi", d943Dock, rows.ValueStateNone, a), fence)
+	mixed := d943Projection("kimi", d943Dock, rows.ValueStateCurrent, a, b)
 	mixed.Rows[0].Accounts[1].ValueState = rows.ValueStateNone
 	RememberReadBefore(cache, mixed, fence)
 	if got := refs(); !slices.Equal(got, []string{a, b}) {
 		t.Fatalf("a failure changed the record: %v", got)
 	}
 	// Another account took over: the old reference goes.
-	RememberReadBefore(cache, d942Projection("kimi", d942Dock, rows.ValueStateCurrent, b), fence)
+	RememberReadBefore(cache, d943Projection("kimi", d943Dock, rows.ValueStateCurrent, b), fence)
 	if got := refs(); !slices.Equal(got, []string{b}) {
 		t.Fatalf("the previous account stayed: %v", got)
 	}
@@ -101,29 +101,39 @@ func TestD942ReadBeforeIsWrittenOnlyFromAPlacedReadingUnderItsConsent(t *testing
 	}
 
 	// The tool moved to a plan without a place: nothing is left to keep.
-	RememberReadBefore(cache, d942Projection("kimi", []rows.Surface{rows.SurfaceSettings}, rows.ValueStateCurrent, b), fence)
+	RememberReadBefore(cache, d943Projection("kimi", []rows.Surface{rows.SurfaceSettings}, rows.ValueStateCurrent, b), fence)
 	if _, ok := loadReadBefore(cache, "kimi"); ok {
 		t.Fatal("a tool without a place kept the fact")
 	}
 
 	// A view built before a consent change writes nothing after it.
 	state := consent.Capture().State()
-	if _, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "d942-withdraw", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+	if _, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "d943-withdraw", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
 		ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeKimiAccountUsageSavedLogin}},
 		consent.GrantHooks{Cleanup: func(string, bool) error { return nil }}); err != nil {
 		t.Fatal(err)
 	}
-	RememberReadBefore(cache, d942Projection("kimi", d942Dock, rows.ValueStateCurrent, a), fence)
+	RememberReadBefore(cache, d943Projection("kimi", d943Dock, rows.ValueStateCurrent, a), fence)
 	if _, ok := loadReadBefore(cache, "kimi"); ok {
 		t.Fatal("a view from before the withdrawal wrote the fact back")
 	}
 
 	fence = consent.Capture().Fence()
-	RememberReadBefore(cache, d942Projection("claude", d942Dock, rows.ValueStateCurrent, a), fence)
+	RememberReadBefore(cache, d943Projection("claude", d943Dock, rows.ValueStateCurrent, a), fence)
 	if err := EraseAllReadSchedules(cache); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Dir(readBeforePath(cache, "claude"))); !os.IsNotExist(err) {
 		t.Fatalf("a reset kept the fact: %v", err)
+	}
+}
+
+// Every error a reader can report has a class, so none can fall outside the display rule.
+func TestD943EveryReaderErrorHasAClass(t *testing.T) {
+	for _, code := range readerErrorCodes {
+		outcome, known := rows.MapSignal(rows.SignalError, code)
+		if !known || outcome.Class == "" || outcome.Class == rows.ClassReading {
+			t.Errorf("%s: %+v, known %t", code, outcome, known)
+		}
 	}
 }

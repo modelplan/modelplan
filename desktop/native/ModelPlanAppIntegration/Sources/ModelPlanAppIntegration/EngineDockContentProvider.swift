@@ -344,10 +344,10 @@ public enum EngineDeadlineFacts {
             let hasReading = member.account.valueState == .current || member.account.valueState == .retained
             let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
-            // D942: the engine's placeholder of a subscription that is on, was read before on this Mac and cannot be read
-            // now. The engine decides that for every tool; it keeps its ring and shows "?".
+            // D943: the engine's placeholder of a subscription that was read before on this Mac and needs the user now. The
+            // engine decides that by the cause, for every tool; it keeps its ring and shows "?".
             let establishedPlaceholder = member.account.route.rawValue == "unknown" &&
-                member.account.valueState == .none
+                member.account.valueState == .none && (member.account.quotaDisplay?.first.map { $0.state == .failed } ?? true)
             if teWidgetEnabled {
                 let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
                     row.reason.code.rawValue == "consent_changed"

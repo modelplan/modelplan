@@ -150,6 +150,14 @@ func readFailed(row Row, a Account) bool {
 		a.LastFailure != nil && a.LastFailure.Code != CodeOK
 }
 
+// failureClass is the class of the account's own failure, else of the row's.
+func failureClass(row Row, a Account) Class {
+	if a.LastFailure != nil && a.LastFailure.Code != CodeOK {
+		return Describe(a.LastFailure.Code).Class
+	}
+	return Describe(row.Reason.Code).Class
+}
+
 // judged is one window at one instant. horizon is when it stops the user: now at 0 %, its trusted run-out, or never.
 type judged struct {
 	Window
@@ -195,6 +203,8 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 
 func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDisplay {
 	consent, failed := waitsForConsent(row), readFailed(row, a)
+	// D943: with nothing for the user to do, a kept reading stays as an old one. It still does not count as usable (D712).
+	keptOld := failed && !consent && a.ValueState == ValueStateRetained && failureClass(row, a) != ClassUserMustAct
 	old := func(observed *time.Time) bool { return observed != nil && !at.Before(observed.Add(StaleHintAfter)) }
 	// Freshness is the account's own: a row reads stale as soon as any one of its accounts does. A row in any other state
 	// (retired, off) shows no current value, and after a failed read only a kept one.
@@ -215,6 +225,8 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 				j.horizon = 0
 			}
 			switch {
+			case keptOld:
+				j.state = QuotaStateStale
 			case failed:
 				j.state = QuotaStateFailed
 			case recentRetained && !old(w.ObservedAt):
@@ -288,8 +300,10 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 	switch {
 	case consent:
 		out.State = QuotaStateConsent
-	case failed:
-		out.State = QuotaStateFailed
+	case keptOld && (len(out.Windows) != 0 || credits):
+		out.State = QuotaStateStale
+	case failed && !keptOld && (a.ValueState != ValueStateNone || a.keepsPlace):
+		out.State = QuotaStateFailed // "?"; a failed read without a value and without a place has nothing to show
 	case a.ValueState == ValueStateNone || len(out.Windows) == 0 && !credits:
 		out.State = QuotaStateNone
 	case !fresh && !recentRetained:
@@ -313,7 +327,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 	}
 	expired := plan == 0 && expiredPlan ||
 		plan > 0 && out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
-	out.AvailabilityNotice = quotaAvailabilityNotice(out, expired)
+	out.AvailabilityNotice = quotaAvailabilityNotice(out, expired && !failed)
 	out.Order = quotaOrder(out.PayAsYouGo, api, horizon, strength)
 	return out
 }
@@ -328,7 +342,7 @@ func quotaAvailabilityNotice(d QuotaDisplay, expired bool) *QuotaAvailabilityNot
 		return nil
 	case d.State == QuotaStateUsedUp:
 		return &QuotaAvailabilityNotice{Priority: 1, Heading: Text{EN: "Nothing available right now", ZH: "现在没有能用的订阅"}}
-	case expired && d.State != QuotaStateFailed:
+	case expired:
 		return &QuotaAvailabilityNotice{Priority: 3, ShowWithAvailable: true, Heading: Text{EN: "Readings are out of date", ZH: "读数已过期"},
 			Detail: &Text{EN: "Updates after the next successful read.", ZH: "下次成功读取后更新"}}
 	default:

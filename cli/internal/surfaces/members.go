@@ -68,7 +68,7 @@ func (m member) displayUsedUp() bool { return m.left != nil && *m.left <= 0 && !
 
 // known: the reading, fresh or old, still says something (prototype known26).
 func (m member) known() bool {
-	return m.State != rows.QuotaStateConsent && m.State != rows.QuotaStateFailed && m.State != rows.QuotaStateNone
+	return m.State != rows.QuotaStateFailed && m.State != rows.QuotaStateNone
 }
 
 // risk is a trusted early run-out of the limiting window. A failed, old or waiting subscription never has one.
@@ -91,15 +91,9 @@ func (b *builder) members() []member {
 	// The identity rule of the Deck and of Settings: the verified reference, else row and route, numbered when shared.
 	positions, taken := map[string]int{}, map[string]bool{}
 	for seat, row := range b.in.Projection.Rows {
-		none := rows.Account{ValueState: rows.ValueStateNone}
-		if len(row.Accounts) == 0 && row.Kind == rows.KindTool && row.State == rows.StateNeedsConsent && row.Consent != rows.ConsentDenied {
-			// D26 7.6: a sign-in found on this Mac is listed while it waits for consent. One the user refused is not.
-			candidates = append(candidates, member{id: "consent:" + row.ID, seat: seat, row: row, account: none, QuotaDisplay: b.verdict(row.QuotaDisplay)})
-			continue
-		}
 		if !dock(row) {
 			if firstRead(row) {
-				candidates = append(candidates, member{reading: true, seat: seat, row: row, account: none, QuotaDisplay: rows.QuotaDisplay{State: rows.QuotaStateNone}})
+				candidates = append(candidates, member{reading: true, seat: seat, row: row, account: rows.Account{ValueState: rows.ValueStateNone}, QuotaDisplay: rows.QuotaDisplay{State: rows.QuotaStateNone}})
 			}
 			continue
 		}
@@ -136,8 +130,8 @@ func (b *builder) members() []member {
 			out = append(out, b.facts(m))
 		}
 	}
-	// A first read has no slot beside a subscription that was read before, readable now or not (D76, D942).
-	if slices.ContainsFunc(out, func(m member) bool { return !m.reading && m.State != rows.QuotaStateConsent }) {
+	// A first read has no slot beside a subscription that was read before, readable now or not (D76, D943).
+	if slices.ContainsFunc(out, func(m member) bool { return !m.reading }) {
 		out = slices.DeleteFunc(out, func(m member) bool { return m.reading })
 	}
 	rank := func(m member) int {
@@ -151,27 +145,25 @@ func (b *builder) members() []member {
 }
 
 // firstRead: an allowed tool that is being read for the first time. It is what a first run has to show. A tool that failed
-// and was never read is in Settings only (D942).
+// is in Settings only, or has the engine's place with "?" (D943).
 func firstRead(row rows.Row) bool {
 	allowed := row.Consent == rows.ConsentAllowed || row.Consent == rows.ConsentImplicit || row.Consent == rows.ConsentNotRequired
 	return row.Kind == rows.KindTool && allowed && row.State == rows.StatePending
 }
 
-// shows is the membership the widget and the Deck already share (D76, D474, D942): no slot before the first good reading,
-// and a "?" in the slot when a subscription that was read before cannot be read now.
+// shows is the membership the widget and the Deck already share (D76, D474, D943): no slot before the first good reading, none
+// for a failed read without a valid reading or a tool without permission, and a "?" in the slot of a subscription that was read before and needs the user.
 func (b *builder) shows(m member) bool {
-	if m.State == rows.QuotaStateConsent || m.reading {
+	if m.reading {
 		return true
 	}
 	reading := m.account.ValueState == rows.ValueStateCurrent || m.account.ValueState == rows.ValueStateRetained
-	// D942: the engine's placeholder of a subscription that is on and was read before on this Mac.
-	established := m.account.Route == rows.RouteUnknown && m.account.ValueState == rows.ValueStateNone
 	switch {
-	case established:
+	case m.State == rows.QuotaStateFailed && !reading: // D943: the engine's placeholder. The cause decides who gets one; nothing here knows a tool.
 		return true
-	case m.row.State == rows.StateUnsupported,
+	case m.State == rows.QuotaStateConsent, m.row.State == rows.StateUnsupported,
 		m.row.State == rows.StateOff && !(m.row.Reason.Code == rows.CodeOK && reading),
-		m.State == rows.QuotaStateFailed && !reading:
+		m.State == rows.QuotaStateNone && m.account.LastFailure != nil: // no value, or its last kept one has just run out
 		return false
 	}
 	return b.in.Params.Seen == nil || slices.Contains(*b.in.Params.Seen, m.id) || reading || m.hasExpiredNotice()

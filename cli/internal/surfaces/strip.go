@@ -55,8 +55,8 @@ func (b *builder) lane(m member) *wire.SurfaceLane {
 }
 
 // outages are the times in which the subscription cannot be used, in order and apart from each other: now until the
-// return of what is used up, then each projected run-out until that window's reset. What cannot be read, or waits for
-// consent, is not known to be usable at any time.
+// return of what is used up, then each projected run-out until that window's reset. What cannot be read
+// is not known to be usable at any time.
 func (b *builder) outages(m member) []outage {
 	if !m.ReadingUsable || !m.api() && m.left == nil || m.api() && !m.Available {
 		return []outage{{}}

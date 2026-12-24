@@ -11,7 +11,7 @@ const confirmations = { history: 'confirmHistory', revoke: 'confirmRevoke', remo
   'key-consent': 'confirmKeyConsent', 'store-consent': 'confirmStoreConsent', 'store-decline': 'confirmStoreDecline' } as const;
 const confirmAction = (action: keyof typeof confirmations) => action === 'revoke' || action === 'remove' ? 'confirm' : 'confirm-' + action;
 const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove', 'paths', 'dismiss', 'restore', 'key-consent', 'store-consent', 'store-decline'] as const;
-const states = ['reading', 'waiting', 'failed', 'signed-out', 'not-found'] as const;
+const states = ['reading', 'waiting', 'failed', 'signed-out', 'not-found', 'not-open'] as const;
 type Route = typeof routes[number];
 type Action = typeof actions[number];
 type Tool = {
@@ -99,7 +99,7 @@ export function subscriptionPanel(post: (message: string) => void) {
     const actionFor = (tool: Tool) => {
       if (tool.status === 'signed-out') return tool.actions.includes('retry') ? 'retry' : undefined;
       if (tool.status === 'failed') return tool.actions.find(action => action === 'retry' || action === 'permissions' || action === 'update');
-      if (tool.status === 'reading') return undefined;
+      if (tool.status === 'reading' || tool.status === 'not-open') return undefined;
       return tool.actions.find(action => action === 'allow' || action === 'key');
     };
     const empty = (message: string, tip = '') => `<div class="te-sub-empty"><b>${message}</b><small>${tip}</small></div>`;
@@ -125,9 +125,9 @@ export function subscriptionPanel(post: (message: string) => void) {
         const signIn = tool.status === 'signed-out';
         const declared = isDeclared(tool);
         const status = declared ? (tool.status === 'reading' ? tool.age || tool.last || words.dash : words.noManualReading) :
-          tool.status === 'failed' ? failure(tool) : tool.status !== 'reading' ? words[tool.status] :
+          tool.status === 'failed' ? failure(tool) : tool.status === 'not-open' ? tool.reasonLabel || words['not-open'] : tool.status !== 'reading' ? words[tool.status] :
             [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
-        const plate = tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' ? '·' : '?'}</i>`;
+        const plate = tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' ? '·' : '?'}</i>`;
         const currentRoute = tool.activeRoute ?? tool.routes[0];
         const routeLabel = declared ? tool.location : currentRoute ? routeName(currentRoute) : words.noRoute;
         const disclosure = selected ? `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}"><dl>

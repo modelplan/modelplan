@@ -9,11 +9,11 @@ import type { WireCockpitData,WireRow,WireAccount } from '../generated/wire.js';
 // membership even when a reading is unavailable (cli/internal/rows/build.go). Rows without this surface get no tab, column,
 // HUD row or caution. Fallback keys are numbered over the same rows as the native catalogue.
 export const dockRows=(data:WireCockpitData):readonly WireRow[]=>data.projection.rows.filter(row=>row.surfaces.includes('dock'));
-/** The engine's placeholder (D942): a subscription of any tool that is on and was read before on this Mac, with no reading
- *  now. The engine decides that; this page only recognises it. It carries no numbers, a failure code, and the last verified subscriptionRef when one is known
+/** The engine's placeholder (D943): a subscription of any tool that was read before on this Mac and needs the user now. The
+ *  engine decides that by the cause; this page only recognises it. It carries no numbers, the verdict "failed", a failure code, and the last verified subscriptionRef when one is known
  *  (b8-owner-61; Pulse AppSettings+Accounts.shownAccounts keeps an enabled account's slot). */
 export function unavailableMember(account:WireAccount):boolean{
- return account.route==='unknown'&&account.valueState==='none';
+ return account.route==='unknown'&&account.valueState==='none'&&(account.quotaDisplay?.[0]?.state??'failed')==='failed';
 }
 // D244 (owner 2026-11-13): one saved order for the widget, the cockpit and Settings (Settings › Subscriptions).
 // Members the saved order names come first, in that order; the rest keep the emitted order after them — the same
@@ -48,6 +48,8 @@ export function setSeenSubscriptions(ids:readonly string[]|null):boolean{
  *  empty set until fresh seen state arrives; a page that never got one keeps today's rule. */
 export function forgetSeenSubscriptions():boolean{return seenSubscriptions!==null&&seenSubscriptions.size>0?setSeenSubscriptions([]):false;}
 const goodReading=(account:WireAccount)=>account.valueState==='current'||account.valueState==='retained';
+/** D943: a failed read left no value and the engine kept no place: it is in Settings only, also beside another account of its tool. */
+const withoutPlace=(account:WireAccount)=>account.valueState==='none'&&!!account.lastFailure&&account.lastFailure.code!=='ok'&&!unavailableMember(account);
 /** Whether decision 3 lets this member have a column (and a ring); always true without a host seen set. b8-owner-61: the
  *  engine's established placeholder was read on this Mac by proof (its membership), so it keeps its column even when its
  *  key was never in the host's set (without a verified ref its key is a session fallback). The native
@@ -55,12 +57,13 @@ const goodReading=(account:WireAccount)=>account.valueState==='current'||account
 export function seenMember({key,account}:{key:string;row:WireRow;account:WireAccount}):boolean {
   // The first Go verdict describes the snapshot, including a reading already withdrawn at rebuild.
   const expiredReading = account.quotaDisplay?.[0]?.availabilityNotice?.showWithAvailable === true;
+  if (withoutPlace(account)) return false;
   return seenSubscriptions === null || seenSubscriptions.has(key) || goodReading(account) ||
     expiredReading || unavailableMember(account);
 }
 /** Members kept out by decision 3 (never read on this Mac): the alert list still gives them their grey line. */
 export function unseenMembers(data:WireCockpitData):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[]{
- return seenSubscriptions===null?[]:emittedMembers(data).filter(m=>!hiddenMembers.has(m.key)&&!seenMember(m));
+ return emittedMembers(data).filter(m=>!hiddenMembers.has(m.key)&&!seenMember(m));
 }
 export function hasHiddenMembers(data:WireCockpitData):boolean {
  return emittedMembers(data).some(member=>hiddenMembers.has(member.key));

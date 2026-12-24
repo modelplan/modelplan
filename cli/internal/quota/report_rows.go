@@ -177,7 +177,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 	}
 }
 
-// readBefore is the fact "this tool was read before on this Mac" (D942). It holds the local references
+// readBefore is the fact "this tool was read before on this Mac" (D943). It holds the local references
 // of the subscriptions that had a reading and nothing else: no value, time, plan or account name. It
 // lies beside the read schedule, so every withdrawal, Forget and reset erases both.
 type readBefore struct {

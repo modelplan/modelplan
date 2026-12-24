@@ -493,7 +493,7 @@ var zcodeRouteCases = []struct {
 		at := start.Add(time.Minute)
 		// Before B is read: none of A's numbers, and B's sessions do not bind to A.
 		data, _ := captureZCodeCard(t, z.cache, at, zcodeCardRef)
-		if facts := zcodeCardFacts(data); !strings.HasSuffix(facts, " accounts=1 none at=never") || bound(at) != "" {
+		if facts := zcodeCardFacts(data); !strings.HasSuffix(facts, " accounts=0") || bound(at) != "" {
 			t.Fatalf("A survived the switch: card %q, binding %q", facts, bound(at))
 		}
 		captures["switched-unread"] = data
@@ -501,7 +501,7 @@ var zcodeRouteCases = []struct {
 		z.status.Store(http.StatusServiceUnavailable)
 		_ = replayScope(t, z.cache, consent.ScopeZaiAccountUsageSavedLogin, at, false)
 		data, failed := captureZCodeCard(t, z.cache, at, zcodeSwitchedRef)
-		wantZCodeCard(t, data, "failed/http_5xx accounts=1 none at=never")
+		wantZCodeCard(t, data, "failed/http_5xx accounts=0")
 		if failed != "" || bound(at) != "" {
 			t.Fatalf("a failed read restored an identity: card %q, binding %q", failed, bound(at))
 		}

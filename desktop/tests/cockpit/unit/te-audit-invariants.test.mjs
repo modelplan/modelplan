@@ -228,9 +228,8 @@ test('ZCode sign-in route cases decode without borrowing a reading', async () =>
   for (const state of ['selected-key', 'keyless-leftover']) assert.deepEqual(facts(decode(state, '2026-11-04T12:00:00Z')), [[first, true, [60, 0]]], state);
   assert.ok(decode('expired', '2026-11-04T12:00:00Z').every(row => !readingCurrent(row) && row.windows.length === 0), 'expired');
   assert.deepEqual(facts(decode('expired-after-reading', '2026-11-04T12:10:00Z')), [[first, false, [60, 0]]]);
-  // The placeholder's identity is the engine's to choose; the decoder must only show no reading for it.
-  const unread = decode('switched-unread', '2026-11-04T12:01:00Z');
-  assert.deepEqual(unread.map(row => [readingCurrent(row), row.windows]), [[false, []]]);
+  // The new account's read hit a provider error: nothing for the user to do, so no place until its first reading (D943).
+  assert.deepEqual(facts(decode('switched-unread', '2026-11-04T12:01:00Z')), []);
   assert.deepEqual(facts(decode('switched', '2026-11-04T14:01:00Z')), [[second, true, [80, 0]]]);
 });
 
@@ -434,7 +433,7 @@ test('mixed Codex accounts preserve current and retained quota independently', a
   const retainedExpiry = Date.parse(retained.windows[0].wire.displayUntil);
   const afterRetained = quotaRows(data, retainedExpiry);
   assert.equal(afterRetained[0].windows[0].remaining, 75);
-  assert.equal(afterRetained[1].windows[0].remaining, null);
+  assert.equal(afterRetained.length, 1, 'after a failed read the place goes with its last valid reading (D943)');
   assert.match(quotaRowsHTML({ ...c, rows: afterRetained }, undefined, afterRetained, retainedExpiry, true), /data-reading-value="75"/);
   const staleAt = Date.parse(current.account.quotaDisplay.find(entry => entry.state === 'stale').from);
   const aged = quotaRows(data, staleAt);
@@ -446,7 +445,7 @@ test('mixed Codex accounts preserve current and retained quota independently', a
   const expiry = Date.parse(current.windows[0].wire.displayUntil);
   const expired = quotaRows(data, expiry);
   assert.equal(expired[0].windows[0].remaining, null);
-  assert.equal(expired[1].windows[0].remaining, null);
+  assert.equal(expired.length, 1);
   assert.doesNotMatch(quotaRowsHTML({ ...c, rows: expired }, undefined, expired, expiry, true), /data-remaining=/);
 });
 
