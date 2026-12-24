@@ -325,13 +325,17 @@ test("the job's declaration step fails before any capture on a missing declarati
     fs.cpSync(new URL(`../../${file}`, import.meta.url), path.join(dir, "trusted", file));
   }
   const output = path.join(dir, "output");
-  for (const [body, status] of [["Visual-change: deck", 1], ["Visual-change: none", 0], ["Design-captures: 2487-te-settings", 0]]) {
+  // The head check step of the job records when it started.
+  const now = Math.floor(Date.now() / 1000);
+  for (const [body, status, started = now] of [["Visual-change: deck", 1], ["Visual-change: none", 0], ["Design-captures: 2487-te-settings", 0],
+    ["Design-captures: 2487-te-settings", 1, now - 5460]]) {
     fs.writeFileSync(output, "");
     fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\ncase "$*" in *"/pulls/7/files"*) echo ${SETTINGS};; *) echo '${body}';; esac\n`, { mode: 0o755 });
     const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], { cwd: dir, encoding: "utf8",
-      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", PR: "7", ...stepEnv(dir) } });
+      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", PR: "7", STARTED: String(started), ...stepEnv(dir) } });
     assert.equal(r.status, status, body + r.stdout + r.stderr);
-    assert.equal(/^::error::This PR changes .*Design-captures: <id>/m.test(r.stdout), status === 1, r.stdout);
+    assert.equal(/^::error::This PR changes .*Design-captures: <id>/m.test(r.stdout), body === "Visual-change: deck", r.stdout);
+    assert.equal(/^::error::no time left for captures/m.test(r.stdout), started !== now, r.stdout);
     assert.equal(fs.readFileSync(output, "utf8").includes("plan="), status === 0);
   }
 });

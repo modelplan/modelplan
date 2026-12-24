@@ -92,6 +92,20 @@ jobs:
       plan: ${{ needs.plan.outputs.plan }}
       captures: ${{ needs.plan.outputs.captures }}
 
+  # The captures' own visible result. It is a report: red here fails neither the run nor any required check.
+  captures:
+    name: design captures (report only)
+    needs: [plan, mac]
+    if: ${{ !cancelled() && needs.plan.outputs.captures == 'true' && needs.mac.result != 'skipped' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          MADE: ${{ needs.mac.outputs.captures }}
+        run: '[ "$MADE" = made ] || { echo "::error::the design captures of this head were not made; see the Mac job"; exit 1; }'
+
   # Red when the Mac job was needed and failed, was cancelled or did not run.
   result:
     name: mac pr result

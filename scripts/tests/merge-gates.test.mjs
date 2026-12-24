@@ -8269,3 +8269,32 @@ test("#2791: the trusted account's change request, approval and dismissal start 
   }
   assert.equal(probeIf(ev("submitted", "commented", R.TRUSTED.login, "OWNER")), false, "a comment changes nothing");
 });
+
+test("#3032: the gate script reads the mac pr build-and-test job and the reviewer App's approval of a changed proof file", async () => {
+  const APP = { login: R.REVIEWER_APP.login, id: R.REVIEWER_APP.id, type: "Bot" };
+  for (const proof of [false, true]) {
+    await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, first }) => {
+      setCompiled(first);
+      let conclusion = "failure", reviews = [];
+      const mac = run(R.MAC_PR_WORKFLOW, "success", 9000, "completed", { head_sha: first, run_attempt: 1, display_title: `mac pr #7 @ ${first}` });
+      intercept((path, query) => {
+        if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: first }), mac] };
+        if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{ id: 1, run_id: 9000, head_sha: first, name: "mac / build", status: "completed", conclusion, run_attempt: 1, steps: [{ name: "Build", conclusion: "success" }] }] };
+        if (path === "/issues/7/comments") return [{ ...comment(v("merge", first, "macrev2")), created_at: "2026-11-04T00:00:00Z" }];
+        if (path === "/pulls/7/reviews") return reviews;
+        if (path.startsWith("/compare/") && path.endsWith(`...${first}`)) return { files: [file(proof ? "scripts/mac-compile/run.sh" : "desktop/native/Package.swift", { patch: "@@ -1 +1 @@\n-a\n+b" })] };
+      });
+      const judged = async () => {
+        const result = await replay();
+        assert.equal(result.code, 0, result.out);
+        return `${posts.get(first)} ${statuses.get(first)?.description}`;
+      };
+      assert.match(await judged(), /^failure .*mac build and tests failure at this head/);
+      conclusion = "success";
+      if (!proof) return assert.match(await judged(), /^success /);
+      assert.match(await judged(), /^pending .*needs the reviewer App's approval of this head/);
+      reviews = [{ id: 1, user: APP, state: "APPROVED", commit_id: first, submitted_at: "2026-11-04T01:00:00Z", body: `CODEX-TRANSLATOR: ${"f".repeat(64)}` }];
+      assert.match(await judged(), /^success /);
+    });
+  }
+});

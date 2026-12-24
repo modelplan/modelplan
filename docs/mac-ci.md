@@ -868,21 +868,45 @@ and one build. Branches of this repository only; a fork never reaches it. It run
 runs the pull request's own definition, with no secret and no self-hosted runner. The scripts, the capture registry,
 the harness files and the verifier it runs are `main`'s.
 
-1. **`plan`** (Linux) decides whether a Mac is needed. It is not only when every changed file is provably unaffected
-   (`MAC_UNAFFECTED` in `scripts/merge-gates/rules.mjs`); dependencies, build settings, generators, test fixtures and
-   any unknown path count. A change of the approved target alone needs none either (#3052,
-   `scripts/approved-target.mjs`); beside any other file a target counts like every file. On a pull request event it also skips a head that an earlier run of this workflow already did, and it builds the
+1. **`plan`** (Linux) decides whether a Mac is needed, with the same function as the merge gate (`needsMac` in
+   `scripts/merge-gates/rules.mjs`). It is not needed only when every changed file is provably unaffected
+   (`MAC_UNAFFECTED`) and the body declares no capture. The web cockpit (`desktop/cockpit/`, not its `build.mjs`) is
+   among them: its Linux checks judge it until the merge group. Shared schemas, generators, build settings, test fixtures and any unknown
+   path count, and so does a list of 3000 or more files, which GitHub cuts off. A change of the approved target alone
+   needs none either (#3052, `scripts/approved-target.mjs`); beside any other file a target counts like every file. On
+   a pull request event it also skips a head that an earlier run for this pull request already did, and it builds the
    package plan (`scripts/mac-compile/pr.mjs`): the touched packages and their dependents, the test-only-SPI
-   configurations, and always `desktop/native` and `ModelPlanAppIntegration`, which share one scratch.
-2. **`mac / build`** (`macos-latest`, the image's newest Xcode) checks that the head is still current, builds once,
-   runs the headless leg and the `desktop/native` checks, the tests of the touched packages, and then the
-   [design captures](design-captures.md) when the pull request needs them.
+   configurations, and always `desktop/native` and `ModelPlanAppIntegration`, which share one scratch. A run that did
+   nothing is passed over, and nothing older than a build that did not succeed is reused.
+2. **`mac / build`** (`macos-latest`, the image's newest Xcode, named in the run summary) checks again that the head is
+   current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
+   It builds once, runs the headless leg and the `desktop/native` checks and the tests of the touched packages, and then
+   makes the [design captures](design-captures.md) when the pull request needs them. Compile, contract checks and tests
+   block. Captures are a report: none of their steps fails this job, and they have 35 minutes of their own on top of the
+   90 for compile and tests.
 3. **`mac / verdict`** (Linux, the only job with `statuses: write`, runs no repository code) watches the `Build` step
-   and posts the commit status `mac-compile` as soon as it ends. `modelplan-gates` requires that status for every head
-   whose change needs the Mac; a missing one is waited for, a failed one blocks. Tests and captures that fail after a
-   good build leave the status green and turn the run red.
+   and posts the commit status `mac-compile` as soon as it ends.
+4. **`design captures (report only)`** shows whether the captures were made. Red there fails nothing else.
 
-**Drafts.** A draft starts the job by itself only with the label `pictures` and a change under `desktop/native`.
+**What the gate asks for.** For a head that needs the Mac, `modelplan-gates` requires the status `mac-compile` and,
+because that status comes right after the build, the success of the newest `mac / build` job of this pull request and
+head that did something. A later run that built nothing does not replace a failed one. A `mac-compile` success that the
+owner compile Mac posted (`mac-compile.yml`) counts where no `mac / build` job exists for the head; it never clears a
+failed one.
+
+**Who defines the proof.** The job runs the pull request's own workflow file. A pull request that changes
+`mac-compile-pr.yml`, `mac-compile-pr-job.yml`, `scripts/mac-compile/` or `scripts/design-captures-plan.mjs` therefore
+also needs the reviewer App's approval of exactly that head: the connector's
+translation, or a `(ghsol)` or `(ghclaude)` merge. The gate's status says so while it is missing.
+
+**Heads that are open when this arrives.** A `pull_request` run takes its workflow files from the merge of the head into
+`main`, so a branch without the new workflow gets it on its next push, `ready_for_review` or reopen. A label does not
+start it on a pull request that is ready. A head that already has a `mac-compile` success keeps it. A head without one
+and without a new event waits: update its branch, or put it back to draft and ready again. The hand start below needs
+the workflow file on the branch itself; the owner compile Mac can also prove such a head.
+
+**Drafts.** A draft starts the job by itself only with the label `pictures` and a change under `desktop/native` or a
+declared capture.
 
 **Starting by hand.** For one head, dispatch on the pull request's own branch; a dispatch from `main` is refused:
 
@@ -896,9 +920,10 @@ group of its own and replaces nothing. A run that waits for a lane counts as run
 ends without building once it reaches the front, and the newer run follows it. Cancel a run to free its lane earlier.
 
 **Back in draft or closed.** `mac-compile-pr-withdraw.yml` cancels the pull request's runs of that head that are older than the
-event and whose `mac / build` job has not started, when the pull request is closed without merge, or is still a draft
-without the label `pictures` at that moment. It is the one job with `actions: write`, and it runs no repository code.
-A running build is left alone (one that starts between the read and the cancel is cancelled too).
+event and whose `mac / build` job has not started. It does so only for an open draft without the label `pictures`, or a
+pull request closed and not merged, and it reads the pull request again directly before each cancel. It is the one job
+with `actions: write`, and it runs no repository code. A running build is left alone (one that starts between the read
+and the cancel is cancelled too).
 
 **A failed verdict.** "Re-run failed jobs" builds again and judges the new build. When the build step did not run to an
 end (a lost runner, a failed checkout), no status is posted.

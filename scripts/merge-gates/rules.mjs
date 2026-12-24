@@ -11,6 +11,7 @@
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
 import { isTarget } from "../approved-target.mjs";
+import { declares } from "../design-captures-plan.mjs";
 import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, pictureChanged, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
@@ -147,8 +148,8 @@ const TIER0_RE = /^docs\/|\.md$|^NOTICE|^LICEN|\.(png|jpe?g|svg|webp|woff2?|ttf|
 // Stricter: the gate's own rules and workflows are tier 2, so a PR cannot loosen the gate that judges it
 // with less review than a seam change gets. The tier table counts too: it decides which scenarios need evidence.
 // So do the workflow reviewers (pr-review.yml, pr-review-sol.yml and scripts/pr-review/): they write verdicts and
-// hold review credentials. approved-target.mjs too: needsCompile reads its list.
-const GATE_SELF_RE = /^scripts\/merge-gates\/|^scripts\/approved-target\.mjs$|^\.github\/workflows\/merge-gates[^/]*$|^desktop\/native\/verification\/scenario-tiers\.tsv$|^\.github\/workflows\/pr-review(-sol)?\.yml$|^scripts\/pr-review\//;
+// hold review credentials. approved-target.mjs and design-captures-plan.mjs too: needsMac reads them.
+const GATE_SELF_RE = /^scripts\/merge-gates\/|^scripts\/(approved-target|design-captures-plan)\.mjs$|^\.github\/workflows\/merge-gates[^/]*$|^desktop\/native\/verification\/scenario-tiers\.tsv$|^\.github\/workflows\/pr-review(-sol)?\.yml$|^scripts\/pr-review\//;
 
 export function tierOverride(items) {
   let t = null;
@@ -191,6 +192,9 @@ export const MAC_UNAFFECTED = Object.freeze([
   /(^|\/)(AGENTS|CLAUDE|README)(\.[\w-]+)?\.md$/,
   /^(docs|data|reader|changelog\.d|claude-code|skills|\.claude-plugin|\.agents)\//,
   /^codex\/(?!cli-pin\.json$)/,
+  // The web cockpit: its Linux checks judge it until the merge group (#3032 review point 2). Its build script stays: it is
+  // a build setting, and Swift tests look for it.
+  /^desktop\/cockpit\/(?!build\.mjs$)/,
   /^cli\/(?!go\.(mod|sum)$|internal\/(snapshot|digest|desktopcontract|contracttest|detect)\/|internal\/quota\/routes\.registry\.json$)/,
   /^\.github\/(?!workflows\/(mac-compile|desktop\.yml$|trusted-mac\.yml$)|actions\/)/,
   // Of scripts/, only what a build or the Mac job reads counts: its own scripts, the generators and the pack checks.
@@ -202,7 +206,49 @@ export const macAffected = (path) => !MAC_UNAFFECTED.some((re) => re.test(path))
 // Except a PR of the approved target alone (#3052): it needs no Mac job. Swift tests read some state tables, so this holds
 // only for the change as a whole; beside any other file a target counts like every file.
 export const needsCompile = (paths) => !paths.every(isTarget) && paths.some(macAffected);
+// The one answer for the planner (mac-compile/pr.mjs) and this gate: a change that needs the Mac, a capture the body asks
+// for, or a file list GitHub cut off. listed: the number of changed files GitHub reports.
+export const needsMac = ({ paths, body = "", listed = paths.length }) => listed >= FILE_LIST_LIMIT || declares(body) || needsCompile(paths);
 export const COMPILE_CONTEXT = "mac-compile";
+
+// The pull request runs its own definition of the job, so these files decide what its mac-compile verdict means. A head
+// that changes one needs the reviewer App's approval as well (appApprovedImportant).
+export const MAC_PROOF_FILES = /^(\.github\/workflows\/mac-compile-pr(-job)?\.yml|scripts\/mac-compile\/.+|scripts\/design-captures-plan\.mjs)$/;
+const TRANSLATOR_RE = /^CODEX-TRANSLATOR: [0-9a-f]{64}$/;
+// The App's latest opinion of exactly this head is an approval that counts on an IMPORTANT pull request: the connector's
+// translation, (ghsol) or (ghclaude). (ghglm) never decides there.
+export function appApprovedImportant(reviews, head) {
+  const latest = (reviews ?? []).filter((r) => r?.submitted_at && isReviewerApp(r.user) && r.commit_id === head && OPINIONS.includes(r.state))
+    .sort((a, b) => Date.parse(a.submitted_at) - Date.parse(b.submitted_at)).at(-1);
+  if (latest?.state !== "APPROVED") return false;
+  return TRANSLATOR_RE.test(String(latest.body ?? "").split("\n")[0].replace(/\r$/, "")) || ["(ghsol)", CLAUDE_LANE].includes(appReviewVerdict(latest)?.lane);
+}
+
+// ---- The pull request Mac job's build-and-test job (#3032 review point 7) ----
+export const MAC_BUILD_JOB = /(^|\/ )build$/;
+export const MAC_HEAD_CHECK_STEP = "Check that this is still the pull request's head";
+// The job of the latest attempt that did something. One that was skipped, refused by the head check, or cancelled before
+// any step ran says nothing about the head.
+export function macBuildJob(jobs) {
+  const did = (j) => j.conclusion !== "skipped"
+    && !(j.steps ?? []).some((s) => s.name === MAC_HEAD_CHECK_STEP && s.conclusion === "failure")
+    && !(j.conclusion === "cancelled" && !(j.steps ?? []).some((s) => s.conclusion && s.conclusion !== "skipped"));
+  return (jobs ?? []).filter((j) => MAC_BUILD_JOB.test(j.name) && did(j)).sort((a, b) => (b.run_attempt ?? 1) - (a.run_attempt ?? 1))[0] ?? null;
+}
+// The "mac pr" runs of this pull request at this head, newest first. The run title names both.
+export function macPrRunsOf(runs, { number, head, repo }) {
+  return runs.filter((r) => String(r.path ?? "").split("@")[0] === MAC_PR_WORKFLOW && r.head_sha === head && r.head_repository?.full_name === repo
+    && r.display_title === `mac pr #${number} @ ${head}` && !["skipped", "action_required"].includes(r.conclusion)).sort((a, b) => b.id - a.id);
+}
+// The build-and-test job that decides: the newest one that did something, so a later run that did nothing replaces no
+// result. jobsOf(run): that run's jobs, of earlier attempts too when the latest one built nothing.
+export async function newestMacBuild(runs, jobsOf) {
+  for (const run of runs) {
+    const job = macBuildJob(await jobsOf(run));
+    if (job) return { run, job };
+  }
+  return null;
+}
 
 export function prPaths(files) {
   const out = [];
@@ -1399,7 +1445,7 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null }) {
   const head = pr.head.sha;
   const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
@@ -1534,6 +1580,10 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const ci = ciState(policyRuns.filter((r) => !isPrGuiRun(r)), statuses, { scope: prRunScope(pr), hosted: extra.hostedExempt, required });
   if (ci.info) notes.push(ci.info);
   if (ci.state === FAILURE) return res(FAILURE, say(ci.why), extra);
+  // #3032 review point 7: the status comes right after the build, so the build-and-test job itself has to have passed.
+  const built = dataSync ? null : macBuild?.job;
+  if (built && built.status === "completed" && built.conclusion !== "success")
+    return res(FAILURE, say(`mac build and tests ${built.conclusion} at this head`), extra);
   const readyPending = readyOnlyPending(runs, pr);
   if (readyPending.length) {
     const checksInProgress = ci.checksInProgress || readyPending.some((run) => ACTIVE_RUN_STATES.has(run.status));
@@ -1563,8 +1613,18 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (missing.length) return res(PENDING, say(claudeHead && !claude && claudeWait || `tier ${tier}: needs ${missing.join(", ")}`), extra);
   // D374: a native head (or one whose file list was cut off) needs mac-compile at this head. ciState already
   // judges a recorded status. A missing status must still block group admission when other checks are running.
-  if (!dataSync && (needsCompile(paths) || files.length >= FILE_LIST_LIMIT) && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT))
-    return res(PENDING, say("waiting for mac-compile at this head"), extra);
+  const mac = !dataSync && needsMac({ paths, body: pr.body, listed: files.length });
+  if (mac && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT))
+    return res(PENDING, say(`waiting for mac-compile at this head${needsCompile(paths) || files.length >= FILE_LIST_LIMIT ? "" : " (Design-captures asks: re-run mac pr)"}`), extra);
+  if (!dataSync && macBuild?.unreadable) return res(PENDING, say("the mac pr jobs cannot be read"), extra);
+  if (built && built.status !== "completed") return res(PENDING, say("waiting for the mac build and tests at this head"), { ...extra, checksInProgress: true });
+  // A success posted by a "mac pr" run is its early one: without that run's build-and-test job it proves nothing yet.
+  const early = (s) => s.context === COMPILE_CONTEXT && runs.some((r) => String(r.path ?? "").split("@")[0] === MAC_PR_WORKFLOW && String(s.target_url ?? "").endsWith(`/actions/runs/${r.id}`));
+  if (!dataSync && !built && (statuses ?? []).some(early))
+    return res(PENDING, say("waiting for the mac build-and-test job of this pull request and head"), { ...extra, checksInProgress: true });
+  // The list is whole: evaluate.mjs reads a comparison past GitHub's cap from git, so a proof file cannot hide behind it.
+  if (mac && paths.some((p) => MAC_PROOF_FILES.test(p)) && !appApprovedImportant(reviews, head))
+    return res(PENDING, say("mac proof files changed: needs the reviewer App's approval of this head (important)"), extra);
   // D489 R11: a report for another base than the current merge ref's waits for a U11 re-run.
   if (vis?.state === PENDING) return res(PENDING, say(vis.why), extra);
   if (ci.state === PENDING) return res(PENDING, say(ci.why), { ...extra, checksInProgress: ci.checksInProgress });

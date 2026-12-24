@@ -8,21 +8,22 @@
 //       RUN_SHA (the dispatched ref's commit), GITHUB_OUTPUT, GITHUB_STEP_SUMMARY
 //   outputs: pr, sha, mac (true|false), captures (true|false), p0 (true|false), plan (run.sh's TSV)
 //
-// No Mac only when the inputs are provably unaffected or are the approved target alone (needsCompile, merge-gates/rules.mjs). A draft gets the job by itself
-// only with the label "pictures" and a native change; a dispatch on the branch gets it for any affected head.
+// Whether a head needs the Mac is needsMac (merge-gates/rules.mjs), the merge gate's own answer. A draft gets the job by itself
+// only with the label "pictures" and a native change or a declared capture; a dispatch on the branch gets it for any such head.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { declares, missingDeclaration, visualChange } from "../design-captures-plan.mjs";
 import { client } from "../merge-gates/github.mjs";
-import { MAC_PR_WORKFLOW, macAffected, needsCompile } from "../merge-gates/rules.mjs";
+import { MAC_PR_WORKFLOW, macAffected, macBuildJob, macPrRunsOf, needsMac } from "../merge-gates/rules.mjs";
 import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, toTsv, withTestTargets } from "./plan.mjs";
 
 // desktop/native and ModelPlanAppIntegration build into one scratch (the app depends on the root package), so the root
 // modules compile once; the headless leg, the root checks and the captures use those products.
 export const SHARED_SCRATCH = "headless";
-export const BUILD_JOB = /(^|\/ )build$/;
 export const CAPTURE_STEP = "Capture the declared scenarios";
+// Runs only when the captures were made and kept: the capture steps themselves never fail the job.
+export const CAPTURES_DONE_STEP = "The captures are made and kept";
 const REGISTRY = "desktop/native/tools/ci/design-capture-registry.json";
 const ROCKET = "desktop/tests/cockpit/rocket-frozen.json";
 const TREES = [ROOT, "clients/swift", "desktop/official-visuals", "desktop/third-party"];
@@ -44,27 +45,29 @@ export function jobRows(rows) {
 export function decide({ pr, paths, registry, event }) {
   const native = paths.some((p) => p.startsWith(ROOT + "/") && !p.endsWith(".md"));
   const pictures = (pr.labels ?? []).some((l) => l.name === "pictures");
-  if (!needsCompile(paths)) return { mac: false, captures: false, why: "no changed file can affect the Mac build, its tests or its captures, or only the approved target changed (#3052)" };
-  if (event === "pull_request" && pr.draft && !(pictures && native))
-    return { mac: false, captures: false, why: "a draft starts no Mac job by itself (the label pictures with a native change does)" };
+  if (!needsMac({ paths, body: pr.body, listed: pr.changed_files ?? paths.length }))
+    return { mac: false, captures: false, why: "no changed file can affect the Mac build or its tests (the web cockpit has its Linux checks), or only the approved target changed (#3052), and no capture is declared" };
+  if (event === "pull_request" && pr.draft && !(pictures && (native || declares(pr.body))))
+    return { mac: false, captures: false, why: "a draft starts no Mac job by itself (the label pictures with a native change or a declared capture does)" };
   const captures = declares(pr.body) || native && (pictures || visualChange(pr.body) || missingDeclaration(pr.body, paths, registry) !== null);
-  return { mac: true, captures, why: "a changed file can affect the Mac build" };
+  return { mac: true, captures, why: "a changed file can affect the Mac build, or a capture is declared" };
 }
 
 // A pull request labelled priority:P0 takes a free Mac directly instead of waiting in its lane.
 export const takesNoLane = (pr) => (pr.labels ?? []).some((l) => l.name === "priority:P0");
 
-// The successful earlier run of this workflow at this head that already did this job, or null. ready_for_review and the
-// label follow a push or a hand start of the same head; one Mac job per head.
-export async function doneBy(gh, repo, sha, runId, captures) {
+// The earlier run of this workflow that already did this job for this pull request at this head, or null.
+// ready_for_review and the label follow a push or a hand start of the same head; one Mac job per head. Newest first:
+// a run that did nothing is passed over, and nothing older than a build that did not succeed is reused.
+export async function doneBy(gh, repo, number, sha, runId, captures) {
   const file = MAC_PR_WORKFLOW.split("/").pop();
-  const { workflow_runs: runs = [] } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&status=success&per_page=20`);
-  for (const run of runs) {
-    if (run.id === Number(runId) || run.head_sha !== sha || run.head_repository?.full_name !== repo) continue;
-    const jobs = await gh.all(`/actions/runs/${run.id}/jobs?filter=latest`, "jobs");
-    const job = jobs.find((j) => BUILD_JOB.test(j.name) && j.conclusion === "success");
+  const { workflow_runs: runs = [] } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&per_page=100`);
+  for (const run of macPrRunsOf(runs, { number, head: sha, repo })) {
+    if (run.id === Number(runId)) continue;
+    const job = macBuildJob(await gh.all(`/actions/runs/${run.id}/jobs?filter=all`, "jobs"));
     if (!job) continue;
-    if (!captures || job.steps?.some((s) => s.name === CAPTURE_STEP && s.conclusion === "success")) return run.id;
+    if (job.conclusion !== "success") return null;
+    if (!captures || job.steps?.some((s) => s.name === CAPTURES_DONE_STEP && s.conclusion === "success")) return run.id;
   }
   return null;
 }
@@ -93,7 +96,7 @@ async function main() {
   const registry = JSON.parse(readFileSync(REGISTRY, "utf8"));
   let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
   if (mac && EVENT === "pull_request" && RUN_ATTEMPT === "1") {
-    const done = await doneBy(gh, repo, SHA, RUN_ID, captures);
+    const done = await doneBy(gh, repo, Number(PR), SHA, RUN_ID, captures);
     if (done) { mac = false; captures = false; why = `run ${done} already did this job for this head`; }
   }
   let tsv = "";

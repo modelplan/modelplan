@@ -3,8 +3,9 @@
 The last steps of the [pull request Mac job](mac-ci.md#pull-request-mac-job-3032) (`mac-compile-pr.yml`) render the
 production windows of a pull request head on hosted macOS and upload the images as the artifact
 `design-captures-pr-<pr>-<full head sha>` (14 days). They reuse the job's one build; a scenario with its own compile
-flags builds apart. No capture is a required check, and no capture changes the `mac-compile` verdict, which is posted
-after the build. A failed capture turns the `mac pr` run red.
+flags builds apart. Captures are a report: a failed declaration, capture or upload fails neither the `mac / build` job
+nor the run, and no capture changes the `mac-compile` verdict. The job `design captures (report only)` of the run turns
+red instead. Captures have their own time limit, 35 minutes on top of the 90 of compile and tests.
 
 The job captures a head when its body has a `Design-captures:` line, or when it changes `desktop/native` and has a
 `Visual-change:` line other than `none`, carries the label `pictures`, or has a [missing
@@ -82,14 +83,14 @@ and builds the TE shell package for the second one.
 
 `surfaces` in the registry lists the source directories whose windows the scenarios show, each with the scenarios to
 choose from. A PR that changes a file there needs a `Design-captures:` line, or a `Visual-change: none` line when nothing
-visible changes. With neither, `node scripts/preflight.mjs` fails on the body draft, the `mac pr` run fails
-at the declaration step, after the build. The message names the directories and the ids. No capture is a required check,
-so this does not block a merge. Cockpit web sources, the Dock, and the menu-bar and other
+visible changes. With neither, `node scripts/preflight.mjs` fails on the body draft, and in the `mac pr` run the
+declaration step reports it, after the build. The message names the directories and the ids. No capture is a required
+check, so this does not block a merge. Cockpit web sources, the Dock, and the menu-bar and other
 `ModelPlanAppIntegration` sources are not listed.
 
 ## When a run fails
 
-The failed `mac / build` job carries one error annotation, `Design capture <id>: <reason>`: the first compile or test error, the
+The `mac / build` job carries one error annotation, `Design capture <id>: <reason>`: the first compile or test error, the
 verifier's last line, or the missing output. Scenarios after the failed one do not run; the images of those that passed
 before it are uploaded as `design-captures-partial-pr-<pr>-<sha>`, which is not a complete capture. A job that never got a hosted
 runner has no such line; GitHub's own annotation says so, and a re-run is enough.

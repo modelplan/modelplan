@@ -313,6 +313,9 @@ test("#3044: the policy accepts the pull request Mac job's conditions only as re
     ["a wider write", "      statuses: write\n", "      statuses: write\n      contents: write\n"],
     ["a writing plan job", "      actions: read\n    outputs:\n", "      actions: read\n      statuses: write\n    outputs:\n"],
     ["persisted credentials", "          filter: blob:none\n          persist-credentials: false\n", "          filter: blob:none\n"],
+    ["a captures job that can turn the run red", "    continue-on-error: true\n", ""],
+    ["a captures job with a token", "    permissions: {}\n", "    permissions:\n      contents: read\n"],
+    ["a captures job that runs an action", "      - env:\n          MADE:", "      - uses: actions/checkout@v4\n      - env:\n          MADE:"],
   ]) {
     assert.ok(text.includes(from), why);
     assert.ok(macPrProblems(text.replace(from, to), MAC_PR_PATH).length > 0, why);

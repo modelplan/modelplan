@@ -901,10 +901,12 @@ export function macPrProblems(text, path) {
   if (jobs.some((j) => writesOf(j).length && (j.name !== writer || writesOf(j).join() !== "statuses: write")) || /permissions:\s*write-all/.test(live)) problems.push(`${file} may ask only for statuses: write, in the ${writer} job`);
   if (path === MAC_PR_PATH) {
     if (onKeys(text).join(",") !== "pull_request,workflow_dispatch") problems.push("mac-compile-pr.yml may start only from pull_request and workflow_dispatch");
-    if (jobs.map((j) => j.name).join(",") !== "plan,mac,result") problems.push("mac-compile-pr.yml has exactly the jobs plan, mac and result");
+    if (jobs.map((j) => j.name).join(",") !== "plan,mac,captures,result") problems.push("mac-compile-pr.yml has exactly the jobs plan, mac, captures and result");
     if (jobLine(job("plan"), /^    if:/) !== MAC_PR_PLAN_IF) problems.push("the plan job's condition must be exactly MAC_PR_PLAN_IF: this repository's branches only, a draft only with the label pictures");
     if (jobLine(job("mac"), /^    if:/) !== MAC_PR_MAC_IF || jobLine(job("mac"), /^    needs:/) !== "needs: plan" || jobLine(job("mac"), /^    uses:/) !== MAC_PR_CALL) problems.push("the mac job calls mac-compile-pr-job.yml only when the plan asks for it");
-    for (const name of ["plan", "result"]) if (jobLine(job(name), /^    runs-on:/) !== "runs-on: ubuntu-latest") problems.push(`the ${name} job runs on ubuntu-latest`);
+    const report = job("captures");
+    if (jobLine(report, /^    continue-on-error:/) !== "continue-on-error: true" || jobLine(report, /^    permissions:/) !== "permissions: {}" || report.lines.some((l) => /^\s*(?:-\s*)?(?:uses|working-directory):/.test(l))) problems.push("the captures job is a report: continue-on-error, no permissions, no repository code");
+    for (const name of ["plan", "captures", "result"]) if (jobLine(job(name), /^    runs-on:/) !== "runs-on: ubuntu-latest") problems.push(`the ${name} job runs on ubuntu-latest`);
   } else {
     if (onKeys(text).join(",") !== "workflow_call") problems.push("mac-compile-pr-job.yml may start only from workflow_call");
     if (jobs.map((j) => j.name).join(",") !== "build,verdict") problems.push("mac-compile-pr-job.yml has exactly the jobs build and verdict");
