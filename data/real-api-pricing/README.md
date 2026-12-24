@@ -26,3 +26,9 @@ The producer SourceHub polls at six-hour source cadence. It first fetches the Gi
 Source changes append content-addressed added/updated/withdrawn events to private durable SourceHub state and their strict public projection. Repeated captures do not duplicate events. A changed calculation convention or large catalogue drop is quarantined against the current baseHash and appears as review-required. Continue publishing the previous complete catalogue until reviewed with the existing `scripts/review-snapshot.ts` command. Mapping revisions require a code/data PR. The public event history is bounded to the latest 2000 records; immutable publications and private source snapshots preserve prior releases.
 
 Catalogue observations never modify official `plans`, `coverage`, rules, Index coordinates, native effort recommendations or local quota/account state. Actual scheduled publication is delivered by the separate CI ticket; this adapter does not turn on a production schedule.
+
+## Daily cross-check (#799)
+
+Each refresh compares our reviewed plans with this catalogue and with Awesome Coding Plan (`server/plan-crosscheck.ts`). A difference in monthly price, models, official allowance or weekly cap, or a plan we do not list, is a review-queue lead that carries both values and the official page; it cannot be approved into plan data. Mappings live in `data/plan-crosscheck-map.json`; a third-party value found wrong is recorded in `data/plan-crosscheck-decisions.json` so it is not raised again. Real API Pricing's token figures are measured estimates and are not compared with official allowances.
+
+At most 10 findings are raised as new leads per UTC day, highest priority first; raised leads stay listed while the difference lasts. The repair triage skips them: they create no repair-agent item and no owner mention. An Awesome Coding Plan README that parses to less than half the rows of the last accepted one is refused.
