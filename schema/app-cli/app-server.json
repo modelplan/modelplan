@@ -1545,6 +1545,70 @@
       ],
       "type": "object"
     },
+    "CockpitMainModel": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "coverage": {
+          "type": "string"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "recommended": {
+          "type": "boolean"
+        },
+        "sessionCount": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tokenSessionCount": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "totalTokens": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "validUntil": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "windowSessionCount": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "name",
+        "effort",
+        "recommended",
+        "sessionCount",
+        "totalTokens",
+        "windowSessionCount",
+        "tokenSessionCount",
+        "basis",
+        "coverage",
+        "validUntil"
+      ],
+      "type": "object"
+    },
     "CockpitModelCost": {
       "additionalProperties": false,
       "properties": {
@@ -2491,6 +2555,9 @@
               "type": "null"
             }
           ]
+        },
+        "mainModel": {
+          "$ref": "#/$defs/CockpitMainModel"
         },
         "reportedModels": {
           "items": {
