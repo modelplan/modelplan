@@ -137,6 +137,64 @@ final class DiagnosticsBundleTests: XCTestCase {
         XCTAssertFalse(output.contains("private-key") || output.contains("synthetic-user") || output.contains("other-secret"))
     }
 
+    /// #2986: the export dropped `zcodeLogin` and `routes`, so a file could not show which GLM credential was used.
+    /// Both are fixed words of `doctor readers --json`; anything else in their place, a key or a token, is dropped.
+    func testExportKeepsTheZCodeSignInBranchAndTheRoutes() throws {
+        let raw = """
+        {"readers":[
+          {"provider":"zai","zcodeLogin":"env_or_pasted_key","routes":[
+            {"route":"pasted-key","scope":"zai.account_usage.api_key","consent":"granted","presence":"present","admitted":true,"reason":"ready"},
+            {"route":"saved-login","scope":"zai.account_usage.saved_login","consent":"unset","presence":"present","admitted":false,"reason":"consent_required"},
+            {"route":"history","scope":"zai.local_history","consent":"outdated","presence":"unknown","admitted":false,"reason":"consent_outdated"}
+          ]},
+          {"provider":"opencodego","routes":[
+            {"route":"stored-key","scope":"opencodego.account_usage.opencode_store","consent":"denied","presence":"absent","admitted":false,"reason":"consent_denied"}
+          ]},
+          {"provider":"zai","zcodeLogin":"sk-ant-api03-SYNTHETICsecretvalue0001","routes":[
+            {"route":"synthetic-bearer-value-0002","scope":"ghp_SYNTHETICgithubtoken000000000003","consent":"synthetic-cookie-value-0004",
+             "presence":"c3ludGhldGljOnNhbXBsZQ","admitted":"synthetic-account-123","reason":"synthetic private words",
+             "key":"synthetic-array-one","token":"synthetic-nested-id"}
+          ]}
+        ]}
+        """
+        let output = try XCTUnwrap(DiagnosticsBundleFilter.doctor(raw))
+        let document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any])
+        let readers = try XCTUnwrap(document["readers"] as? [[String: Any]])
+        let source = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+        let given = try XCTUnwrap(source["readers"] as? [[String: Any]])
+        XCTAssertEqual(readers[0]["zcodeLogin"] as? String, "env_or_pasted_key", output)
+        for index in 0..<2 {
+            let kept = try XCTUnwrap(readers[index]["routes"] as? [[String: Any]], output)
+            XCTAssertEqual(kept as NSArray, try XCTUnwrap(given[index]["routes"] as? [[String: Any]]) as NSArray, output)
+        }
+        XCTAssertNil(readers[2]["zcodeLogin"], output)
+        XCTAssertEqual((readers[2]["routes"] as? [[String: Any]])?.map(\.count), [0], output)
+        for secret in secrets { XCTAssertFalse(output.contains(secret), "\(secret) reached doctor-readers.json:\n\(output)") }
+    }
+
+    /// The sign-in branches and route reasons the engine can name (cli/internal/quota production.go and
+    /// doctor_readers.go) all reach the file.
+    func testEverySignInBranchAndRouteReasonSurvivesTheExport() throws {
+        let branches = ["configured_source", "no_home", "not_automatic", "no_login", "login_file_missing:setting.json",
+                        "login_file_missing:config.json", "login_file_missing:credentials.json", "provider_key_route",
+                        "configured_key_route", "glm_decision", "env_or_pasted_key", "login_dir_not_local", "consent_denied",
+                        "consent_undecided", "keychain_unset", "keychain_denied", "consent_withdrawn", "login_stamp_unkeyed",
+                        "selected", "selected_unresolved"]
+        let reasons = ["not_detected", "privacy_off", "cleanup_pending", "consent_denied", "consent_outdated", "privacy_passive",
+                       "consent_required", "ready", "native_off", "not_selected", "file_unreadable", "keychain_required",
+                       "last_login_expired", "history_off"]
+        for branch in branches {
+            let output = try XCTUnwrap(DiagnosticsBundleFilter.doctor(#"{"readers":[{"zcodeLogin":"\#(branch)"}]}"#))
+            XCTAssertTrue(output.contains("\"\(branch)\""), "\(branch) lost:\n\(output)")
+        }
+        for reason in reasons {
+            let output = try XCTUnwrap(DiagnosticsBundleFilter.doctor(#"{"readers":[{"routes":[{"route":"api-key","scope":"opencodego.local_history","reason":"\#(reason)"}]}]}"#))
+            for word in ["api-key", "opencodego.local_history", reason] { XCTAssertTrue(output.contains("\"\(word)\""), "\(word) lost:\n\(output)") }
+        }
+        let other = try XCTUnwrap(DiagnosticsBundleFilter.doctor(#"{"readers":[{"routes":[{"scope":"opencodego.account_usage.api_key"}]}]}"#))
+        XCTAssertTrue(other.contains("\"opencodego.account_usage.api_key\""), other)
+    }
+
     func testStagedBundleHoldsTheExpectedFilesAndNoSecrets() throws {
         let staged = try folder("diagnostics-staged").appendingPathComponent("ModelPlan-diagnostics-test")
         let files = try DiagnosticsBundle.stage(try inputs(helper: try doctorHelper(),
