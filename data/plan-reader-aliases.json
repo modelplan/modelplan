@@ -89,7 +89,7 @@
           "planId": "claude-max-20x",
           "confidence": "exact",
           "evidence": "Claude OAuth subscriptionType + rateLimitTier (Token Monitor b6b5548 src/shared/providers/claude/limits.js:167; CodexBar ClaudePlan.swift); public reader cli/internal/quota/claudeaccount.go:273",
-          "note": "Anthropic now sells Max 20x as Claude Ultra (#691); the tier id is unchanged."
+          "note": "Anthropic now sells Max 20x as Claude Ultra; the tier id is unchanged."
         },
         {
           "match": {
