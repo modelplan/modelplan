@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -124,6 +125,11 @@ var scenarios = map[string]func(*testing.T, *session) map[string]map[string]stri
 		return map[string]map[string]string{"kiro": {"readsThatStartedIt": strconv.Itoa(s.startingReads(8, "kiro"))}}
 	},
 	"installed-inside-another-app": func(t *testing.T, s *session) map[string]map[string]string {
+		// Without this the answer "not run" would also come from a program that cannot run at all.
+		_ = exec.Command(filepath.Join(s.root, "bin", "kiro-cli")).Run()
+		if s.lines("kiro-starts") != 1 {
+			t.Fatal("the launcher does not reach the program inside the other app")
+		}
 		ran := "no"
 		if s.startingReads(1, "kiro") > 0 {
 			ran = "yes"

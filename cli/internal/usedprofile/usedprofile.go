@@ -29,7 +29,8 @@ type Profile struct {
 	Name  string `json:"-"`
 	About string `json:"about"`
 	// Files are keyed by "home/...", "config/...", "cache/..." or "bin/...". A JSON string is
-	// written as is (a script, or a damaged record); any other value is written as JSON.
+	// written as is (a script, or a damaged record); any other value is written as JSON. A script
+	// (it starts with "#!") is written executable.
 	Files map[string]json.RawMessage `json:"files"`
 	// Env adds variables to the ones every profile gets.
 	Env    map[string]string `json:"env,omitempty"`
@@ -142,7 +143,7 @@ func (p *Profile) Write(root string, now time.Time) (map[string]string, error) {
 			return nil, err
 		}
 		mode := os.FileMode(0o600)
-		if area == "bin" || strings.Contains(rest, ".app/Contents/MacOS/") {
+		if strings.HasPrefix(content, "#!") {
 			mode = 0o700
 		}
 		if err := os.WriteFile(path, []byte(content), mode); err != nil {

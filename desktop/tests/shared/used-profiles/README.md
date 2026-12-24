@@ -13,9 +13,10 @@ same rules.
 | `home/` | `HOME` |
 | `config/` | `<MODELPLAN_PROFILE_ROOT>/engine/config` |
 | `cache/` | `<MODELPLAN_PROFILE_ROOT>/engine/cache` |
-| `bin/` | a directory first on `PATH`, executable |
+| `bin/` | a directory first on `PATH` |
 
 A string value is written as it is (a script, or a damaged record). Any other value is written as JSON.
+A script (it starts with `#!`) is written executable.
 `config/consent.json` gets its empty `consent.json.lock` beside it. `env` adds variables.
 
 ## Tokens

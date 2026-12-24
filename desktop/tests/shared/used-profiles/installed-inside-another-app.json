@@ -74,12 +74,6 @@
    "table": "issue:#2985",
    "want": {
     "ranProgramInsideAnotherApp": "no"
-   },
-   "pending": {
-    "ranProgramInsideAnotherApp": {
-     "today": "yes",
-     "waitsFor": "#2985: a launcher script into another app is not run"
-    }
    }
   }
  ]
