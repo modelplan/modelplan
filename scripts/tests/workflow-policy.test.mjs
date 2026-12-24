@@ -2017,27 +2017,14 @@ test("test-build-walkthrough resolves its subject once to a full sha before any 
   assert.doesNotMatch(text.split("\n  walkthrough:\n")[1], /steps\.find\.outputs/, "the jobs read the resolved outputs, not their own");
 });
 
-// #3091: the daily run leaves hosted Macs to others (two legs at a time, geometry after them); a dispatch is release
-// evidence somebody waits for and takes what it takes today. `needs` cannot be an expression, so geometry has two forms.
+// #3091: the daily run walks one leg at a time, so it holds two hosted Macs at most (geometry runs beside it). A
+// dispatch is release evidence somebody waits for and is not limited.
 test("test-build-walkthrough: only the scheduled run is throttled (#3091)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
   const parsed = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8"));
   assert.ok(parsed.doc, parsed.error ?? "no parsed document");
-  const { walkthrough, "notch-geometry": dispatched, "notch-geometry-scheduled": scheduled } = parsed.doc.jobs;
-  const value = (expression, event) => new Function("github", `return ${/^\$\{\{(.*)\}\}$/.exec(expression)[1]}`)({ event_name: event });
-  assert.equal(value(walkthrough.strategy["max-parallel"], "schedule"), 2);
-  assert.equal(value(walkthrough.strategy["max-parallel"], "workflow_dispatch"), 256, "256 is the most legs a matrix can have");
-
-  assert.equal(dispatched.needs, "resolve", "a dispatch starts geometry beside the legs");
-  assert.equal(dispatched.if, "${{ needs.resolve.outputs.busy != 'true' && github.event_name == 'workflow_dispatch' }}");
-  assert.deepEqual(scheduled.needs, ["resolve", "walkthrough"]);
-  // !cancelled(): a failed leg does not take the geometry evidence with it.
-  assert.equal(scheduled.if, "${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.busy != 'true' && github.event_name == 'schedule' }}");
-  for (const key of ["runs-on", "timeout-minutes", "steps"]) assert.deepEqual(scheduled[key], dispatched[key], key);
-  // build-check reads exactly one "notch-geometry" record: the form that does not run must not carry that name.
-  for (const [job, own, other] of [[dispatched, "workflow_dispatch", "schedule"], [scheduled, "schedule", "workflow_dispatch"]]) {
-    assert.equal(value(job.name, own), "notch-geometry");
-    assert.notEqual(value(job.name, other), "notch-geometry");
-  }
+  const limit = parsed.doc.jobs.walkthrough.strategy["max-parallel"];
+  assert.equal(limit, "${{ github.event_name == 'schedule' && 1 || 256 }}", "256 is the most legs a matrix can have");
+  assert.equal(parsed.doc.jobs["notch-geometry"].needs, "resolve", "geometry runs beside the legs");
 });
 
 test("D587 WP2: only a push-to-main/dispatch workflow may use the coalescing main-train group", () => {

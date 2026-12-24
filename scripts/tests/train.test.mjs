@@ -727,9 +727,7 @@ test("#2552: a green walkthrough run counts only when its synthetic walk and geo
   const { jobs: walkthrough } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8")).doc;
   assert.equal(walkthrough.walkthrough.name, "walkthrough (${{ matrix.leg }})");
   assert.ok(walkthrough.walkthrough.strategy.matrix.include.some((m) => m.leg === "synthetic"));
-  // #3091: the geometry job has one form per event; each names itself notch-geometry in the event it runs in.
-  for (const [id, event] of [["notch-geometry", "workflow_dispatch"], ["notch-geometry-scheduled", "schedule"]])
-    assert.ok(walkthrough[id].name.startsWith("${{ github.event_name == '" + event + "' && 'notch-geometry' || "), id);
+  assert.ok(walkthrough["notch-geometry"] && !walkthrough["notch-geometry"].name);
 });
 
 test("#2552: a rerun of the failed walkthrough job is judged with the jobs that passed in earlier attempts", async () => {
