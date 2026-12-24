@@ -723,6 +723,7 @@ enum SettingsWords {
     var orderControl: SettingsOrderControl? { rows[.order]?.order }
     var hintsResetControl: SettingsActionControl? { rows[.resetHints]?.resetHints }
     func actionControl(key: SettingKey) -> SettingsActionControl? { rows[key]?.surfaceAction }
+    func revealControl(key: SettingKey) -> SettingsActionControl? { rows[key]?.revealAction }
     /// Wait for the accepted transaction and its UI acknowledgment, not just its store receipt.
     func waitForPendingSave() async { await pendingSaveTask?.value }
 }

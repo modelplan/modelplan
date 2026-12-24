@@ -512,6 +512,62 @@ test('D895 x51: Glance names the local day of a forecast and reset', async ({ br
   }
 });
 
+// #2919: where the whole sentence does not fit, the line keeps the name and drops "(unconfirmed)". With the bracket at 10 pt
+// (#2067) it fits only beside "Codex" with a day alone. The Glance lists every subscription on one page, so the fifth one's
+// announcement carries no page note either.
+for (const theme of ['day', 'night']) {
+  test(`#2919: the Glance announced-reset line keeps the name and the time uncut (${theme})`, async ({ browser }, testInfo) => {
+    const page = await browser.newPage({ baseURL: testInfo.project.use.baseURL, timezoneId: 'UTC' });
+    try {
+      const { receive } = await open(page, theme);
+      const line = page.locator('[data-role=glance-conclusion]');
+      for (const [name, place] of [['Codex', 1], ['Claude Code', 1], ['Codex', 5], ['Claude Code', 5]]) {
+        // Monday midnight is the widest weekday and time the seven days ahead of this fixed Wednesday can name.
+        for (const [precision, at, shown] of [['deadline', '2026-11-05T20:42:00Z', 'Thu 20:42'],
+          ['deadline', '2026-11-09T00:00:00Z', 'Mon 00:00'], ['date', '2026-11-05T00:00:00Z', 'Thu']]) {
+          const data = readings();
+          data.projection.rows[0].name = { en: name, zh: name };
+          // The announcement is the next event: every measured reset comes after it.
+          for (const row of data.projection.rows) for (const account of row.accounts) {
+            account.windows = [{ ...account.windows.find(window => window.role === 'weekly') ?? account.windows[0],
+              full: false, remainingPercent: 50, resetsAt: '2026-11-10T12:00:00Z' }];
+          }
+          data.details.forecasts = [];
+          data.projection.unread = { records: [] };
+          // A fourth row moved ahead of the announced one makes it the fifth.
+          if (place === 5) {
+            const filler = structuredClone(data.projection.rows[1]);
+            Object.assign(filler, { id: 'filler', vendorKey: 'filler', name: { en: 'Filler', zh: 'Filler' } });
+            data.projection.rows.push(filler, data.projection.rows.shift());
+          }
+          data.details.resetEvents = [{ version: 1, id: 'announced', rowId: 'codex', provider: 'openai', kind: 'direct_reset',
+            status: 'announced', publishedAt: now.toISOString(), expiresAt: '2026-11-11T00:00:00Z',
+            schedule: { from: at, through: at, precision }, source: { kind: 'publication', publicationId: '0123456789abcdef01234567' } }];
+          expect(await receive('display', { data })).toBe(true);
+          const sentence = line.locator('span[data-compact]');
+          const whole = name === 'Codex' && precision === 'date' ? ' (unconfirmed)' : '';
+          await expect(sentence).toHaveText('announced reset ' + shown + whole);
+          await expect(sentence).toHaveAttribute('title', `announced reset ${shown} (unconfirmed)`);
+          await expect(line.locator('b')).toHaveText(name);
+          // Neither the line nor the name is clipped, and the sentence's last letter is inside the line.
+          expect(await line.evaluate(node => {
+            const width = element => {
+              const range = document.createRange();
+              range.selectNodeContents(element);
+              return range.getBoundingClientRect();
+            };
+            const bold = node.querySelector('b'), text = node.querySelector('[data-compact]');
+            return [node.scrollWidth <= node.clientWidth, width(bold).width <= bold.getBoundingClientRect().width + 0.05,
+              width(text).right <= node.getBoundingClientRect().right];
+          }), `${name}, ${shown}, row ${place}`).toEqual([true, true, true]);
+        }
+      }
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 test('Codex review #1716: Glance reads the plan-wide window, never a model-scoped one in its place', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
@@ -1379,8 +1435,10 @@ test.describe('#2067 Glance conclusion and row states', () => {
         };
         const words = (status, time) => {
           const bracket = status === 'announced' ? (zh ? '（待确认）' : ' (unconfirmed)') : (zh ? '（已确认）' : ' (confirmed)');
-          return { full: (status === 'announced' ? (zh ? `官宣 ${time} 重置` : `announced reset ${time}`) : (zh ? `${time} 额外重置` : `extra reset ${time}`)) + bracket,
-            short: (zh ? `${time} 重置` : `reset ${time}`) + bracket };
+          // #2919: a cut announced line drops its bracket ("announced" says it); a cut confirmed line keeps it and drops "extra".
+          const announced = status === 'announced';
+          const sentence = announced ? (zh ? `官宣 ${time} 重置` : `announced reset ${time}`) : (zh ? `${time} 额外重置` : `extra reset ${time}`);
+          return { full: sentence + bracket, bracket, short: announced ? sentence : (zh ? `${time} 重置` : `reset ${time}`) + bracket };
         };
         const fit = () => line.evaluate(node => {
           const name = node.querySelector('b'), bracket = node.querySelector('small').getBoundingClientRect();
@@ -1389,21 +1447,24 @@ test.describe('#2067 Glance conclusion and row states', () => {
         });
         for (const status of ['announced', 'confirmed']) for (const name of ['Codex', 'Claude Code', 'Gemini CLI']) for (const [day, at, time] of days) {
           await show(status, name, at, `${status}-${day}-${name.length}`);
-          const { full, short } = words(status, time), scene = `${status} ${name} ${day}`;
+          const { full, short, bracket } = words(status, time), scene = `${status} ${name} ${day}`;
           await expect(line.locator('b'), scene).toHaveText(name);
           await expect(text, scene).toHaveAttribute('title', full);
-          expect(await fit(), scene).toEqual({ nameWhole: true, lineWhole: true, statusShown: true });
           expect([full, short], scene).toContain(await text.textContent());
+          const statusShown = status === 'confirmed' || await text.textContent() === full;
+          expect(await fit(), scene).toEqual({ nameWhole: true, lineWhole: true, statusShown });
           await expect(line, scene).toHaveAccessibleName(`${name} ${full}`);
           // A word is dropped only when the whole sentence does not fit beside the name.
-          if (await text.textContent() === short) expect(await text.evaluate((node, whole) => {
-            const words = node.firstChild, shown = words.textContent, bracket = node.querySelector('small').textContent;
-            words.textContent = whole.slice(0, -bracket.length);
+          if (await text.textContent() === short) expect(await text.evaluate((node, [whole, bracket]) => {
+            const words = node.firstChild, small = node.querySelector('small'), shown = [words.textContent, small.textContent, node.hasAttribute('data-tight')];
+            [words.textContent, small.textContent] = [whole.slice(0, -bracket.length), bracket];
+            node.removeAttribute('data-tight');
             const heading = node.closest('h2'), name = heading.querySelector('b');
             const cut = heading.scrollWidth > heading.clientWidth || name.scrollWidth > name.clientWidth;
-            words.textContent = shown;
+            [words.textContent, small.textContent] = shown;
+            node.toggleAttribute('data-tight', shown[2]);
             return cut;
-          }, full), scene).toBe(true);
+          }, [full, bracket]), scene).toBe(true);
           if (name === 'Codex' && day === 'today') await page.screenshot({
             path: testInfo.outputPath(`conclusion-${status}-reset-${theme === 'day' ? 'silver' : 'black'}-${zh ? 'zh' : 'en'}.png`) });
         }
@@ -1413,7 +1474,7 @@ test.describe('#2067 Glance conclusion and row states', () => {
           await show(status, long, days[1][1], `${status}-long`);
           const { full, short } = words(status, days[1][2]);
           await expect(text, status).toHaveText(short);
-          expect(await fit(), status).toEqual({ nameWhole: false, lineWhole: true, statusShown: true });
+          expect(await fit(), status).toEqual({ nameWhole: false, lineWhole: true, statusShown: status === 'confirmed' });
           await expect(line, status).toHaveAccessibleName(`${long} ${full}`);
         }
       });

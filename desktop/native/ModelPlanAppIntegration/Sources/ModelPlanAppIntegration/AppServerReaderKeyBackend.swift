@@ -19,10 +19,13 @@ import ModelPlanWire
     private var found: Set<ReaderKeyProvider> = []
     /// Providers whose key only the signed app reads, as this build (without a stable signature) last saw it.
     private var signedAppKeys: Set<ReaderKeyProvider> = []
+    /// Saved keys the engine last reported as refused by their provider (#2986).
+    private var refused: Set<ReaderKeyProvider> = []
     /// Filled only while `takeFileKey` waits for its own answer.
     private var handoffs: [String: (WireReaderKeyHandoff, EngineDeliveryContext)]?
-    /// Filled only while `earlierKeyAccess` waits for its own answer.
-    private var consents: [String: (WireConsentFacts, EngineDeliveryContext)]?
+    /// Filled only while `liveConsent` waits for an answer of its own.
+    private var consents: [String: (WireConsentFacts, EngineDeliveryContext)] = [:]
+    private var consentWaits = 0
 
     /// `allow` grants one consent scope through the existing grant path.
     /// `vault`: nil when this engine session did not agree to keep pasted keys in the Keychain.
@@ -47,12 +50,13 @@ import ModelPlanWire
             let id = key(completion.requestID)
             defer { replies.removeValue(forKey: id) }
             guard let (reply, delivery) = replies[id], client.isCurrent(delivery) else { return nil }
+            if reply.present && reply.refused == true { refused.insert(provider) } else { refused.remove(provider) }
             return reply
         } catch { return nil }
     }
     private func reply(_ result: WireReaderKeyResult?, fallback: ReaderKeyOutcome = .failed) -> ReaderKeyReply {
         guard let result else { return .init(outcome: fallback, status: .init(present: false, region: nil)) }
-        return .init(outcome: outcome(result.outcome), status: .init(present: result.present, region: region(result.region), otherKeyFound: result.otherKeyFound, inKeychain: result.inKeychain))
+        return .init(outcome: outcome(result.outcome), status: .init(present: result.present, region: region(result.region), otherKeyFound: result.otherKeyFound, inKeychain: result.inKeychain, refused: result.present && result.refused == true))
     }
 
     /// The engine's record compared with the app's own item. An item without a record is what a save leaves that
@@ -80,6 +84,7 @@ import ModelPlanWire
     }
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { found.contains(provider) }
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { signedAppKeys.contains(provider) }
+    func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { refused.contains(provider) }
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply {
         guard let vault, vault.keepsKeys else {
             let result = await call(.set, provider, key: key, region: region)
@@ -94,7 +99,8 @@ import ModelPlanWire
             return .init(outcome: .notAccepted, status: await current(provider))
         }
         let mayReadEarlier = await earlierKeyAccess(provider)
-        guard let kept = await vault.keep(key, for: wire(provider).rawValue, replacesUnreadable: true, mayReadEarlier: mayReadEarlier) else {
+        guard let kept = await vault.keep(key, for: wire(provider).rawValue, replacesUnreadable: true, mayReadEarlier: mayReadEarlier,
+                                          confirmConsent: consentQuestion(provider)) else {
             return .init(outcome: .keychainUnavailable, status: await current(provider))
         }
         // No answer is not a refusal: the engine may have recorded the key, so the checked item stays.
@@ -105,14 +111,31 @@ import ModelPlanWire
         return .init(outcome: outcome(result.outcome), status: await compared(provider, result))
     }
     /// Whether a save may read the key it replaces: only while the engine's live consent allows the key's own scope.
-    /// The answer holds as long as its delivery is current, which a consent change ends; no answer means no.
+    /// The answer holds as long as its delivery is current, which a consent change ends; no answer means no. That end
+    /// arrives as a notification, so the vault also asks `consentQuestion` right before it reads.
     private func earlierKeyAccess(_ provider: ReaderKeyProvider) async -> @Sendable () -> Bool {
-        consents = [:]
-        defer { consents = nil }
-        guard let completion = try? await client.consent(timeout: nil), let (facts, delivery) = consents?[key(completion.requestID)],
-              facts.scopes.contains(where: { $0.scope == scope(provider) && $0.state == .allowed }) else { return { false } }
+        guard let delivery = await liveConsent(provider) else { return { false } }
         let client = self.client
         return { client.isCurrent(delivery) }
+    }
+    /// The engine's answer now, for work that waited in the vault's queue. No answer means no.
+    private func consentQuestion(_ provider: ReaderKeyProvider) -> @Sendable () async -> Bool {
+        return { [weak self] in
+            let delivery = await self?.liveConsent(provider)
+            return delivery != nil
+        }
+    }
+    /// The delivery of a fresh engine answer that allows the key's own scope; nil without one.
+    private func liveConsent(_ provider: ReaderKeyProvider) async -> EngineDeliveryContext? {
+        consentWaits += 1
+        defer {
+            consentWaits -= 1
+            if consentWaits == 0 { consents = [:] }
+        }
+        guard let completion = try? await client.consent(timeout: nil), let (facts, delivery) = consents[key(completion.requestID)],
+              client.isCurrent(delivery),
+              facts.scopes.contains(where: { $0.scope == scope(provider) && $0.state == .allowed }) else { return nil }
+        return delivery
     }
     /// Finishes a save that ended before the engine recorded it: recorded for the chosen region, allowed, then tested
     /// as a saved key. The app reads no key here. The engine takes it only while its own scope is allowed, and checks
@@ -187,10 +210,12 @@ import ModelPlanWire
     }
     private func moveFileKey(_ provider: ReaderKeyProvider, to vault: ReaderKeyVault) async {
         guard let (held, delivery) = await takeFileKey(provider) else { return }
-        // The move may wait in the vault's queue: it goes on only while the handoff's own delivery is current.
+        // The move may wait in the vault's queue: it goes on only while the handoff's own delivery is current, and the
+        // engine confirms the consent there before each read.
         let client = self.client
         guard let kept = await vault.keep(held, for: wire(provider).rawValue, replacesUnreadable: false,
-                                          stopped: { client.isCurrent(delivery) ? nil : .canceled }),
+                                          stopped: { client.isCurrent(delivery) ? nil : .canceled },
+                                          confirmConsent: consentQuestion(provider)),
               let result = await call(.moved, provider, key: "", region: nil) else { return }
         // Refused, for example because reading was denied after the handoff: the file still has the key, so the
         // item goes back to what it was. When the engine records a key held here, the item may be its only copy.
@@ -217,10 +242,10 @@ import ModelPlanWire
         switch response {
         case .readerKey(let reply) where client.isCurrent(reply.delivery): replies[key(id)] = (reply.envelope.data, reply.delivery)
         case .readerKeyHandoff(let reply) where client.isCurrent(reply.delivery): handoffs?[key(id)] = (reply.envelope.data, reply.delivery)
-        case .consent(let reply) where client.isCurrent(reply.delivery): consents?[key(id)] = (reply.envelope.data, reply.delivery)
+        case .consent(let reply) where consentWaits > 0 && client.isCurrent(reply.delivery): consents[key(id)] = (reply.envelope.data, reply.delivery)
         default: break
         }
     }
-    func clearPrivateViews(_ invalidation: EngineInvalidation) { replies.removeAll(); handoffs?.removeAll(); consents?.removeAll() }
+    func clearPrivateViews(_ invalidation: EngineInvalidation) { replies.removeAll(); handoffs?.removeAll(); consents.removeAll() }
     func apply(_ snapshot: EngineStoreSnapshot) {}
 }

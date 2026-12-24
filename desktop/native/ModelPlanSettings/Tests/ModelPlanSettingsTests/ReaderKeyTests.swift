@@ -66,6 +66,23 @@ private let fakeKey = "fake-test-key-0001"
         XCTAssertTrue(button(view, "test").isEnabled); XCTAssertTrue(button(view, "save").isEnabled)
         XCTAssertFalse(button(view, "remove").isEnabled, "nothing is saved yet")
     }
+    /// #2986: a refused saved key says so once and offers Replace and Remove; a key saved in its place clears it.
+    func testRefusedSavedKeyOffersReplaceAndRemove() async {
+        for (language, line, replace, remove) in [(SettingsLanguage.english, "The saved key no longer works", "Replace", "Remove"),
+                                                  (.chinese, "保存的密钥已失效", "更换", "移除")] {
+            let backend = FakeKeyBackend(stored: .init(present: true, region: .global, otherKeyFound: true, refused: true))
+            let view = made(.zai, backend, language: language)
+            await view.entry.load()
+            let refused = find(view, "readerkey.zai.refused", as: NSTextField.self)!
+            XCTAssertEqual(refused.stringValue, line); XCTAssertFalse(refused.isHidden)
+            XCTAssertEqual(button(view, "save").title, replace); XCTAssertEqual(button(view, "remove").title, remove)
+            XCTAssertTrue(button(view, "remove").isEnabled)
+            XCTAssertTrue(find(view, "readerkey.zai.otherkey", as: NSTextField.self)!.isHidden, "the entered key is not in use")
+            type(view, fakeKey)
+            await view.entry.save()
+            XCTAssertTrue(refused.isHidden); XCTAssertNotEqual(button(view, "save").title, replace)
+        }
+    }
     func testOpenCodeGoHasNoRegionPicker() {
         let view = made(.opencodego, FakeKeyBackend())
         XCTAssertNil(find(view, "readerkey.opencodego.region", as: NSPopUpButton.self))
@@ -149,6 +166,37 @@ private let fakeKey = "fake-test-key-0001"
         XCTAssertEqual(button(zh, "save").title, "保存")
         let go = made(.opencodego, FakeKeyBackend(), language: .english)
         XCTAssertTrue(descendants(go).compactMap { ($0 as? NSTextField)?.stringValue }.contains("Stored on this Mac and sent only to opencode.ai to read plan usage"))
+    }
+    /// #2986: a saved key was shown as "Add a key (optional)" over an empty field, as if nothing were saved.
+    func testTheKeyFieldSaysThatAKeyIsSaved() async {
+        let words: [(SettingsLanguage, add: String, paste: String, saved: String, replace: String)] = [
+            (.english, "Add a key (optional)", "Paste your API key", "A key is saved", "Paste a new key to replace it"),
+            (.chinese, "添加密钥（可选）", "粘贴你的密钥", "已保存密钥", "粘贴新密钥可替换"),
+        ]
+        for (language, add, paste, saved, replace) in words {
+            let backend = FakeKeyBackend(stored: .init(present: true, region: .global))
+            let view = ReaderKeyEntryView(entry: .init(provider: .zai, backend: backend), language: language, inline: true)
+            let texts = { self.descendants(view).compactMap { ($0 as? NSTextField)?.stringValue } }
+            let field = find(view, "readerkey.zai.field", as: NSSecureTextField.self)!
+            await view.entry.load()
+            XCTAssertTrue(texts().contains(saved), "\(texts())"); XCTAssertFalse(texts().contains(add), "\(texts())")
+            XCTAssertEqual(field.placeholderString, replace)
+            XCTAssertEqual(field.stringValue, "", "the saved key is never put back into the field")
+            await view.entry.remove()
+            XCTAssertTrue(texts().contains(add), "\(texts())"); XCTAssertFalse(texts().contains(saved), "\(texts())")
+            XCTAssertEqual(field.placeholderString, paste)
+            type(view, fakeKey); await view.entry.save()
+            XCTAssertTrue(texts().contains(saved), "\(texts())"); XCTAssertEqual(field.placeholderString, replace)
+        }
+        // The full entry keeps the provider as its heading; its field says the same.
+        let full = made(.opencodego, FakeKeyBackend(stored: .init(present: true, region: nil)))
+        await full.entry.load()
+        XCTAssertTrue(descendants(full).compactMap { ($0 as? NSTextField)?.stringValue }.contains(ReaderKeyProvider.opencodego.title.english))
+        XCTAssertEqual(find(full, "readerkey.opencodego.field", as: NSSecureTextField.self)?.placeholderString, "Paste a new key to replace it")
+        // A key the Keychain holds without a record is not in use, so the field does not call it saved.
+        let found = made(.zai, FakeKeyBackend(stored: .init(present: false, region: nil, foundInKeychain: true)))
+        await found.entry.load()
+        XCTAssertEqual(find(found, "readerkey.zai.field", as: NSSecureTextField.self)?.placeholderString, "Paste your API key")
     }
     func testInlineEntryNamesTheActionNotTheProvider() {
         let section = ReaderKeySection(backend: FakeKeyBackend(), language: .english)

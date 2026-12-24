@@ -98,7 +98,7 @@ final class CockpitPluginBridgeTests: XCTestCase {
         XCTAssertTrue(bridge.model.preferences.enabledIDs().contains("resources"), "the resource plugin is on by default")
         let closer = CockpitPluginCloser(model: bridge.model, language: { .english })
         var asked: [CockpitPluginClosePrompt] = [], answer = false
-        closer.presenter = { asked.append($0); return answer }
+        closer.presenter = { prompt, _ in asked.append(prompt); return answer }
         bridge.closer = closer
         coordinator.onPluginClose?("resources")
         for _ in 0..<50 where asked.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
