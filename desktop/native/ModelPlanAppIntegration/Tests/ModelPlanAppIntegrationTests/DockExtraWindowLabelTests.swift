@@ -2,6 +2,7 @@
 import AppKit
 import XCTest
 import ModelPlanWire
+import ModelPlanSettings
 @_spi(DockResourceChecks) import ModelPlanDock
 @testable import ModelPlanAppIntegration
 
@@ -23,8 +24,25 @@ import ModelPlanWire
         XCTAssertEqual(quota(.weekly, "main", false, "Weekly", false), "每周", "Antigravity's Gemini pool is the general weekly window")
         XCTAssertEqual(quota(.session, "five_hour", false, "5 hours", true), "5h")
         XCTAssertEqual(quota(.session, "five_hour", false, "5 小时", false), "5小时")
-        XCTAssertEqual(quota(.other, "other", false, "其他限额", false), "额外", "only a truly unknown window stays generic")
+        XCTAssertEqual(quota(.other, "other", false, "其他额度", false), "额外", "only a truly unknown window stays generic")
         XCTAssertEqual(quota(.other, "other", false, "Other limit", true), "Extra")
+    }
+
+    /// #2988: two names the engine had to number stay apart in the card's column.
+    func testNumberedWindowNamesKeepTheirNumber() {
+        let quota = EngineDockContentProvider.rowLabel
+        XCTAssertEqual(quota(.other, "other", false, "Other limit 1", true), "Extra 1")
+        XCTAssertEqual(quota(.other, "other", false, "Other limit 2", true), "Extra 2")
+        XCTAssertEqual(quota(.weekly, "reserve", false, "每周 2", false), "额外 2")
+        XCTAssertEqual(quota(.session, "main", true, "5 小时 2", false), "额外 2")
+        XCTAssertEqual(quota(.session, "main", false, "5 hours", true), "5h")
+    }
+
+    /// #2988: the used-up line never doubles 额.
+    func testUsedUpLineNeverDoublesQuota() {
+        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .other, label: "其他额度", resetMinutes: nil).chinese, "其他额度已用完")
+        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .other, label: "其他额度 2", resetMinutes: nil).chinese, "其他额度 2已用完")
+        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .week, label: "每周", resetMinutes: nil).chinese, "每周额度已用完")
     }
 
     private func fields(in view: NSView) -> [NSTextField] {

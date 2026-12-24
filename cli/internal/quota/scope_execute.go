@@ -40,7 +40,7 @@ func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Ti
 		return errors.New("scope unavailable")
 	}
 	admission := admissionFor(p)
-	if adapter := readerAdapters[definition.Tool]; adapter != nil && definition.Class != consent.Local && !adapterAllowsScopeRefresh(definition.Tool, scope, admission.State(), admission.Mode()) {
+	if adapter := readerAdapters[definition.Tool]; adapter != nil && definition.Class != consent.Local && !adapterAllowsScopeRefresh(p, definition.Tool, scope, admission.State(), admission.Mode()) {
 		return errors.New("reader scope does not match selected adapter")
 	}
 	if !admission.State().AllowsScope(scope, admission.Mode()) || !consent.CurrentFence(admission.Fence()) {

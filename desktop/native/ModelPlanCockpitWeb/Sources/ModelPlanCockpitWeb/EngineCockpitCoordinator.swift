@@ -307,6 +307,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private var scopeMembers = Set<String>()
   private var hiddenMembers = Set<String>()
+  /// The hidden members the engine knows by reference; a fallback key (tool#route) names none. At most 128 (the wire's limit).
+  private var hiddenReferences: [String] {
+    Array(hiddenMembers.filter { $0 != "all" && !$0.contains("#") && CockpitMemberScopes.isValidKey($0) }.sorted().prefix(128))
+  }
   private struct ReplyScope {
     let key: String
     let replyID: UUID
@@ -1010,6 +1014,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private var lastAppearance: CockpitAppearance?
   public func updateAppearance(_ appearance: CockpitAppearance) {
+    let previouslyHidden = hiddenReferences
     hiddenMembers = Set(appearance.hiddenMembers)
     if hiddenMembers.contains(selectedScope) {
       selectedScope = "all"; scopeMemory?.save(nil); page?.updateScope("all"); glancePage?.updateScope("all")
@@ -1018,6 +1023,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     lastAppearance = appearance
     page?.updateAppearance(appearance)
     if let glance = glancePage { glance.updateAppearance(glanceAppearance(appearance)) }
+    // The engine ranks "all" without the hidden subscriptions, so a change asks again (AUD-05).
+    if hiddenReferences != previouslyHidden { refresh() }
   }
   /// WP-22 (macrevb-1062-3): the enlarged field's selection reaches the cockpit page (HUD, faders, porthole).
   public func selectModel(_ id: String?) { page?.selectModel(id) }
@@ -1080,10 +1087,11 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if let mark = deliveryTrace?.queryStarted(for: delivery, surface: surface) {
       requestTrace = (mark, surface)
     }
+    let hiddenSubscriptions = hiddenReferences
     trace("query.start")
     if presented, busyTimer == nil { armBusy() }
     request = Task { @MainActor [weak self] in
-      do { _ = try await client.cockpit(timeout: .seconds(10)) }
+      do { _ = try await client.cockpit(hiddenSubscriptions: hiddenSubscriptions, timeout: .seconds(10)) }
       catch EngineClientError.featureDecode(.cockpit) {
         // ProcessEngineClient pairs this completion with the ordered feature
         // event. That event alone owns the notice, in either scheduling order.

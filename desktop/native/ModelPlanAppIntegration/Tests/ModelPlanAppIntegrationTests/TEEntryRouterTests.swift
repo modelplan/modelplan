@@ -382,6 +382,16 @@ import XCTest
             XCTAssertEqual(coordinator(world).handle(press, display: left), [effect])
         }
     }
+    /// From #2386 (P2-50 rule 3): while the Deck's close still runs, Glance's keys and the menu grow the Deck from Glance.
+    func testP250GlanceGrowsTheDeckWhileItsCloseStillRuns() {
+        for (press, scope) in [(TEEntry.glanceToDeck, .all), (.glanceOpenMember("a"), Self.a), (.glanceTearOff, nil),
+                               (.menuOpenDeck, nil)] as [(TEEntry, TEDeckScope?)] {
+            let world = World(); world.deckShowing = true; world.deckDisplay = left; world.deckClosing = true
+            let entry = coordinator(world)
+            XCTAssertEqual(entry.handle(.markClick, display: left), [.showGlance(offersDeck: false)], "\(press)")
+            XCTAssertEqual(entry.handle(press, display: left), [.expandGlance(scope: scope)], "\(press)")
+        }
+    }
     func testD695MenuCloseClosesEverythingAndIsDisabledWithNothingOpen() {
         let world = World(); world.deckShowing = true; world.deckVisible = true; world.deckDisplay = right
         let entry = coordinator(world)
@@ -403,9 +413,12 @@ import XCTest
     }
     func testD695WithoutAGlanceSurfaceTheMarkClickIsConsumedAndDeckEntriesStillWork() {
         let world = World(), entry = coordinator(world, glance: false)
+        var opened: [CGRect?] = []
+        entry.performers.openDeck = { _, _, display in opened.append(display) }
         XCTAssertEqual(entry.handle(.markClick, display: left), [])
         XCTAssertFalse(entry.canHandle(.menuOpenGlance))
         XCTAssertEqual(entry.handle(.menuOpenDeck, display: left), [.openDeck(scope: nil)])
+        XCTAssertEqual(opened, [left], "the menu's display reaches the open")
     }
     func testD695GlanceClosedByItselfIsForgotten() {
         let world = World(), entry = coordinator(world)

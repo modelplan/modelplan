@@ -69,7 +69,7 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
       const needle = baseCells > 0 ? baseCells - 1 : undefined;
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>
           ${bar(cells / 12 * 100, 12, needle)}${needle === undefined ? '' : `<em data-role="comparison-now"${recommended ? ' class="te-recommended-basis"' : ''} data-now-left="${needle * 11 + 5}">${marker}${baseStar}${base}</em>`}
-          <small>${basis}${words.captions[index]}</small></div>`;
+          <small title="${html(basis + words.captions[index])}">${basis}${words.captions[index]}</small></div>`;
     }).join('')}</div>`;
 }
 

@@ -3,6 +3,7 @@ package speed
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -323,5 +324,130 @@ func TestCheckUsageReadsZstdRollouts(t *testing.T) {
 	cutZst(t, z)
 	if n, state := check(); n != 0 || state != "FAIL" {
 		t.Fatalf("damaged: %d sessions, state %q", n, state)
+	}
+	os.WriteFile(z, nil, 0o600)
+	if n, state := check(); n != 0 || state != "FAIL" {
+		t.Fatalf("empty: %d sessions, state %q", n, state)
+	}
+}
+
+// #2978: an owed log that this run also lists for a new interval is one log, also when Codex
+// compresses it after either listing. Read as two, the owed pass replaced the new interval's usage
+// while that interval was marked covered.
+func TestImportKeepsNewUsageOfAnOwedLogCompressedDuringTheRun(t *testing.T) {
+	for _, when := range []string{"between the listings", "after the listings"} {
+		t.Run(when, func(t *testing.T) {
+			f := newFixture(t)
+			dir := filepath.Join(f.home, "sessions", "2026", "10")
+			p := f.metaLog(dir, "rollout-owed.jsonl", -3, -2)
+			end := f.now
+			open, walk := importOpen, importWalkDir
+			t.Cleanup(func() { importOpen, importWalkDir = open, walk })
+			importOpen = func(string) (*os.File, error) { return nil, os.ErrPermission }
+			f.now = t0
+			f.run(30, both()) // covers up to t0; the log is owed
+			importOpen = open
+			f.now = end
+			// The thread goes on in the new interval.
+			writeLines(t, p, cxTurnLines(dayS, `{"model":"codex-fixture","effort":"high"}`, 30, req{out: 300, gen: 10, ttft: 1})...)
+			os.Chtimes(p, f.now, f.now)
+
+			moved := false
+			compress := func() {
+				if !moved {
+					moved = true
+					zstOf(t, f, p, strings.TrimSuffix(p, ".jsonl"))
+					os.Remove(p)
+				}
+			}
+			o := ImportOptions{Days: 30, Now: f.now, Admission: both(), Codex: &ImportRoot{Dir: f.home}}
+			if when == "after the listings" {
+				o.Progress = func(int, int) { compress() } // first called once every log is listed
+			} else {
+				sessions := 0
+				importWalkDir = func(root string, fn fs.WalkDirFunc) error {
+					if filepath.Base(root) == "sessions" {
+						if sessions++; sessions == 2 { // the second listing looks for the owed logs
+							compress()
+						}
+					}
+					return walk(root, fn)
+				}
+			}
+			if _, err := Import(context.Background(), f.cache, o); err != nil {
+				t.Fatal(err)
+			}
+			if !moved {
+				t.Fatal("the log was not compressed during the run")
+			}
+			if n := codexResponses(f.cache); n != 3 {
+				t.Fatalf("usage has %d responses, want 3 (2 owed + 1 new)", n)
+			}
+			l, _ := LoadImported(f.cache)
+			if n := importedCodex(f); n != 3 || len(l.Coverage["codex"].Retry) != 0 {
+				t.Fatalf("turn rows have %d requests, want 3; retry %+v", n, l.Coverage["codex"].Retry)
+			}
+		})
+	}
+}
+
+// #2978: the turn rows and the folder names count a thread once too when a copy of it lies in
+// archived_sessions, and a copy that goes further still adds its later turns.
+func TestImportCountsArchivedCopyOnceInTurnRows(t *testing.T) {
+	const name = "rollout-a-0199aaaa-0000-7000-8000-000000000001"
+	for _, compressed := range []bool{false, true} {
+		f := newFixture(t)
+		arch := filepath.Join(f.home, "archived_sessions")
+		os.MkdirAll(arch, 0o700)
+		live := f.metaLog(filepath.Join(f.home, "sessions", "2026", "10"), name+".jsonl", -4, -3, -2)
+		p := f.metaLog(arch, name+".jsonl", -4, -3)
+		if compressed {
+			for _, c := range []string{live, p} {
+				zstOf(t, f, c, strings.TrimSuffix(c, ".jsonl"))
+				os.Remove(c)
+			}
+		}
+		res := f.run(30, both())
+		if n := importedCodex(f); n != 3 || res.Sources[1].Turns != 3 {
+			t.Fatalf("compressed %v: turn rows have %d requests, result %+v, want 3", compressed, n, res.Sources[1])
+		}
+		l, _ := LoadImported(f.cache)
+		turns := 0
+		for _, r := range l.Projects {
+			turns += r.Turns
+		}
+		if turns != 3 {
+			t.Fatalf("compressed %v: folder rows have %d turns, want 3", compressed, turns)
+		}
+	}
+}
+
+// #2978: an interrupted write can leave a compressed log with no bytes. Even an empty log has a
+// zstd frame, so this is a damaged one: it stays owed and is counted once restored.
+func TestImportRetriesAnEmptyZstdRollout(t *testing.T) {
+	f := newFixture(t)
+	p := f.codexLog("rollout-empty.jsonl", -3, -2)
+	z := zstOf(t, f, p, strings.TrimSuffix(p, ".jsonl"))
+	os.Remove(p)
+	whole, _ := os.ReadFile(z)
+	for _, size := range []int{0, 1, 3} {
+		if err := os.WriteFile(z, whole[:size], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readWhole(func() error { return nil }, z, newCodex()); err == nil {
+			t.Fatalf("a compressed log cut to %d bytes read as a complete one", size)
+		}
+	}
+	os.WriteFile(z, nil, 0o600)
+	f.run(30, both())
+	l, _ := LoadImported(f.cache)
+	if n := importedCodex(f); n != 0 || len(l.Coverage["codex"].Retry) != 1 {
+		t.Fatalf("empty log: %d requests, retry %+v", n, l.Coverage["codex"].Retry)
+	}
+	os.WriteFile(z, whole, 0o600)
+	f.run(30, both())
+	l, _ = LoadImported(f.cache)
+	if n := importedCodex(f); n != 2 || len(l.Coverage["codex"].Retry) != 0 {
+		t.Fatalf("restored log: %d requests, retry %+v", n, l.Coverage["codex"].Retry)
 	}
 }

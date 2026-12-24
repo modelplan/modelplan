@@ -15,6 +15,7 @@ import ModelPlanOfficialDock
 import ModelPlanDockResources
 import ModelPlanCommunityHost
 import ModelPlanEngineClient
+import ModelPlanWire
 
 /// Geometry returned by an injected appearance, already scaled in view-local points.
 struct DockHoverStation {
@@ -1267,13 +1268,8 @@ struct DockHelpInteraction: Equatable {
         return NSImage(cgImage: glyph, size: NSSize(width: CGFloat(glyph.width) * k, height: CGFloat(glyph.height) * k))
     }
     static func teVendorMark(_ vendor: String, zaiMarkEnabled: Bool) -> NSImage? {
-        let resource: String
-        switch vendor {
-        case "glm", "zai", "zhipu": resource = zaiMarkEnabled ? "logo-zai-white" : "logo-zhipu"
-        case "opencode": resource = "logo-opencode-outline"
-        default: resource = "logo-\(vendor)"
-        }
-        return cardMark(resource, zaiMarkEnabled: zaiMarkEnabled)
+        // The provider table (#2987); a maker mark no provider row declares (x, xiaomi) is named by its own key.
+        cardMark(ProviderMarks.resource(vendor, zaiMarkEnabled: zaiMarkEnabled) ?? "logo-\(vendor)", zaiMarkEnabled: zaiMarkEnabled)
     }
     /// The visible mark's longest side: the card title's line height.
     static var cardMarkSize: CGFloat { DockCardStyle.titleMarkSize(nameFontSize: QuotaWidgetCardMaterial.nameFontSize) }

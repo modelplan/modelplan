@@ -78,7 +78,7 @@ func ReaderKeyHandlers(c ReaderKeyConfig) map[string]Handler {
 			provider := string(p.Provider)
 			result := wire.ReaderKeyResult{SchemaVersion: 1, Provider: p.Provider, Outcome: outcome,
 				Present: quota.ManualKeyPresent(c.Dir, provider), InKeychain: quota.ManualKeyInKeychain(c.Dir, provider), Region: wireRegion(quota.ManualKeyRegion(c.Dir, provider)),
-				OtherKeyFound: quota.ManualKeyOtherKeyFound(c.Dir, provider)}
+				OtherKeyFound: quota.ManualKeyOtherKeyFound(c.Dir, provider), Refused: quota.ManualKeyRefusedNow(c.Dir, provider)}
 			return Reply{Stamp: stamp, Data: result, Receipt: true}, nil
 		}}
 	}
