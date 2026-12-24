@@ -24,19 +24,29 @@ def git(repo, *args):
                           stderr=subprocess.PIPE, text=True, check=False)
 
 
-def requires_check(repo, event):
+def first_parent(repo, merge):
+    """The base the pull request is judged against: the first parent of the checked merge commit of this head."""
+    if not re.fullmatch(r'[0-9a-f]{40}', merge or ''):
+        raise ValueError('missing pull request merge commit')
+    listed = git(repo, 'rev-list', '--parents', '-n', '1', merge)
+    head = git(repo, 'rev-parse', '--verify', 'HEAD')
+    commits = listed.stdout.split()
+    if listed.returncode or head.returncode or len(commits) != 3 or commits[2] != head.stdout.strip():
+        raise ValueError('merge commit is not a merge of the checked out pull request head')
+    return commits[1]
+
+
+def requires_check(repo, event, merge):
     pr = event.get('pull_request')
     if not isinstance(pr, dict):
         raise ValueError('missing pull request context')
-    base = pr.get('base', {}).get('sha', '')
-    if not re.fullmatch(r'[0-9a-f]{40}', base):
-        raise ValueError('missing pull request base commit')
     labels = {x.get('name') for x in pr.get('labels', []) if isinstance(x, dict)}
     branch = pr.get('head', {}).get('ref', '')
     title = pr.get('title', '').strip().lower()
     candidate = ('release-candidate' in labels or branch.startswith(('candidate/', 'release-candidate/'))
                  or title.startswith(('release candidate:', 'release-candidate:')))
-    diff = git(repo, 'diff', '--quiet', base + '...HEAD', '--', PIN)
+    # Not the event's base.sha: it can predate a re-pin on main that the head has since merged.
+    diff = git(repo, 'diff', '--quiet', first_parent(repo, merge) + '...HEAD', '--', PIN)
     if diff.returncode not in (0, 1):
         raise ValueError('cannot compare pull request pin against base')
     return candidate or diff.returncode == 1
@@ -188,6 +198,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--repo', type=Path, default=Path(__file__).resolve().parents[4])
     parser.add_argument('--event', type=Path)
+    parser.add_argument('--merge', help='with --event: the checked merge commit of the pull request head')
     parser.add_argument('--force', action='store_true')
     parser.add_argument('--release-candidate', action='store_true',
                         help='enforce the source tree gate for an official release candidate')
@@ -208,7 +219,7 @@ def main():
             raise ValueError('--require-release-identity needs --app')
         if not enforce and args.event is None:
             raise ValueError('missing pull request event')
-        if not enforce and not requires_check(args.repo, json.loads(args.event.read_text())):
+        if not enforce and not requires_check(args.repo, json.loads(args.event.read_text()), args.merge):
             print('not a release candidate or native CLI pin change')
             return 0
         print(assert_pin_matches(args.repo, args.pin))

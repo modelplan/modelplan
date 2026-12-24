@@ -4371,6 +4371,9 @@
           },
           "type": "array"
         },
+        "doNotRead": {
+          "$ref": "#/$defs/ReadExclusions"
+        },
         "protocolVersion": {
           "type": "string"
         },
@@ -5376,6 +5379,22 @@
       ],
       "type": "object"
     },
+    "ReadExclusions": {
+      "additionalProperties": false,
+      "properties": {
+        "members": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "type": "array"
+        }
+      },
+      "required": [
+        "members"
+      ],
+      "type": "object"
+    },
     "ReaderKeyHandoff": {
       "additionalProperties": false,
       "properties": {
@@ -5709,7 +5728,8 @@
             "budget",
             "in_flight",
             "unavailable",
-            "completed"
+            "completed",
+            "withheld"
           ],
           "type": "string"
         },
@@ -5851,7 +5871,8 @@
                 "cooldown",
                 "read_only",
                 "offline",
-                "policy_pending"
+                "policy_pending",
+                "withheld"
               ],
               "type": "string"
             },
@@ -6364,6 +6385,30 @@
             },
             "params": {
               "$ref": "#/$defs/ReaderKeyParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "reads/exclude"
+            },
+            "params": {
+              "$ref": "#/$defs/ReadExclusions"
             }
           },
           "required": [

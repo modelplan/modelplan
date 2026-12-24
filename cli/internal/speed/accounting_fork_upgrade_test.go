@@ -16,6 +16,27 @@ import (
 // storeWithoutOwnership rewrites the ledger as an engine that did not read ownership stored it.
 func storeWithoutOwnership(t *testing.T, cache string, imported bool) {
 	t.Helper()
+	editStoredLogs(t, cache, func(f map[string]any) {
+		delete(f, "ownership")
+		delete(f, "markers")
+		if imported {
+			delete(f, "liveObserved")
+		}
+		for _, record := range f["records"].([]any) {
+			r := record.(map[string]any)
+			for _, field := range []string{"own", "prior", "copied"} {
+				delete(r, field)
+			}
+			if imported {
+				r["imported"] = true
+			}
+		}
+	})
+}
+
+// editStoredLogs changes each stored log of the ledger file, as another engine could have written it.
+func editStoredLogs(t *testing.T, cache string, edit func(map[string]any)) {
+	t.Helper()
 	raw, err := os.ReadFile(accountingPath(cache))
 	if err != nil {
 		t.Fatal(err)
@@ -34,20 +55,7 @@ func storeWithoutOwnership(t *testing.T, cache string, imported bool) {
 		t.Fatal(err)
 	}
 	for _, file := range ledger["files"].(map[string]any) {
-		f := file.(map[string]any)
-		delete(f, "ownership")
-		if imported {
-			delete(f, "liveObserved")
-		}
-		for _, record := range f["records"].([]any) {
-			r := record.(map[string]any)
-			for _, field := range []string{"own", "prior", "copied"} {
-				delete(r, field)
-			}
-			if imported {
-				r["imported"] = true
-			}
-		}
+		edit(file.(map[string]any))
 	}
 	if raw, err = json.Marshal(ledger); err != nil {
 		t.Fatal(err)

@@ -3083,6 +3083,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "doNotRead",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -3260,6 +3268,14 @@
         "code",
         "message",
         "data"
+      ]
+    },
+    {
+      "file": "WireReadExclusions.json",
+      "type": "WireReadExclusions",
+      "optional": [],
+      "required": [
+        "members"
       ]
     },
     {

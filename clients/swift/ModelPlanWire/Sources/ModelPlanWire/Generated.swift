@@ -6818,19 +6818,22 @@ public struct WireInitializeParams: Codable, Sendable {
     public let `appVersion`: String
     public let `capabilities`: [String]
     public let `signals`: [WireSystemSignal]?
+    public let `doNotRead`: WireReadExclusions?
     private enum CodingKeys: String, CodingKey {
         case `sessionId`
         case `protocolVersion`
         case `appVersion`
         case `capabilities`
         case `signals`
+        case `doNotRead`
     }
-    public init(`sessionId`: String, `protocolVersion`: String, `appVersion`: String, `capabilities`: [String], `signals`: [WireSystemSignal]? = nil) throws {
+    public init(`sessionId`: String, `protocolVersion`: String, `appVersion`: String, `capabilities`: [String], `signals`: [WireSystemSignal]? = nil, `doNotRead`: WireReadExclusions? = nil) throws {
         self.`sessionId` = `sessionId`
         self.`protocolVersion` = `protocolVersion`
         self.`appVersion` = `appVersion`
         self.`capabilities` = `capabilities`
         self.`signals` = `signals`
+        self.`doNotRead` = `doNotRead`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -6841,6 +6844,8 @@ public struct WireInitializeParams: Codable, Sendable {
         self.`capabilities` = try c.decode([String].self, forKey: .`capabilities`)
         if c.contains(.`signals`), try c.decodeNil(forKey: .`signals`) { throw WireDecodeError.invalidIdentity }
         self.`signals` = try? c.decodeIfPresent([WireSystemSignal].self, forKey: .`signals`)
+        if c.contains(.`doNotRead`), try c.decodeNil(forKey: .`doNotRead`) { throw WireDecodeError.invalidIdentity }
+        self.`doNotRead` = try? c.decodeIfPresent(WireReadExclusions.self, forKey: .`doNotRead`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -6851,6 +6856,7 @@ public struct WireInitializeParams: Codable, Sendable {
         try c.encode(`appVersion`, forKey: .`appVersion`)
         try c.encode(`capabilities`, forKey: .`capabilities`)
         try c.encodeIfPresent(`signals`, forKey: .`signals`)
+        try c.encodeIfPresent(`doNotRead`, forKey: .`doNotRead`)
     }
     private func validate() throws {
         try WireValidation.identity(`sessionId`)
@@ -7401,6 +7407,29 @@ public struct WireRPCError: Codable, Sendable {
     }
 }
 
+public struct WireReadExclusions: Codable, Sendable {
+    public let `members`: [String]
+    private enum CodingKeys: String, CodingKey {
+        case `members`
+    }
+    public init(`members`: [String]) throws {
+        self.`members` = `members`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`members` = try c.decode([String].self, forKey: .`members`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`members`, forKey: .`members`)
+    }
+    private func validate() throws {
+    }
+}
+
 public struct WireReaderKeyHandoff: Codable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     public let `schemaVersion`: Int
     public let `provider`: WireReaderKeyProvider
@@ -7788,6 +7817,7 @@ public enum WireRefreshDecisionReason: Codable, Sendable, Equatable {
     case `inFlight`
     case `unavailable`
     case `completed`
+    case `withheld`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -7801,6 +7831,7 @@ public enum WireRefreshDecisionReason: Codable, Sendable, Equatable {
         case "in_flight": self = .`inFlight`
         case "unavailable": self = .`unavailable`
         case "completed": self = .`completed`
+        case "withheld": self = .`withheld`
         default: self = .unknown(rawValue)
         }
     }
@@ -7816,6 +7847,7 @@ public enum WireRefreshDecisionReason: Codable, Sendable, Equatable {
         case .`inFlight`: return "in_flight"
         case .`unavailable`: return "unavailable"
         case .`completed`: return "completed"
+        case .`withheld`: return "withheld"
         case .unknown(let value): return value
         }
     }
@@ -7889,6 +7921,7 @@ public enum WireRefreshDisabledReason: Codable, Sendable, Equatable {
     case `readOnly`
     case `offline`
     case `policyPending`
+    case `withheld`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -7896,6 +7929,7 @@ public enum WireRefreshDisabledReason: Codable, Sendable, Equatable {
         case "read_only": self = .`readOnly`
         case "offline": self = .`offline`
         case "policy_pending": self = .`policyPending`
+        case "withheld": self = .`withheld`
         default: self = .unknown(rawValue)
         }
     }
@@ -7905,6 +7939,7 @@ public enum WireRefreshDisabledReason: Codable, Sendable, Equatable {
         case .`readOnly`: return "read_only"
         case .`offline`: return "offline"
         case .`policyPending`: return "policy_pending"
+        case .`withheld`: return "withheld"
         case .unknown(let value): return value
         }
     }
