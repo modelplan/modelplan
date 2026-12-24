@@ -30,7 +30,7 @@ a build is right. These still come from version 2:
 | Which surface opens, where, Esc at the outermost level, dragging | #2624 |
 | Order of conclusions, empty and not-yet-allowed states, monthly-only quota, motion | #2607, second version |
 
-The contradictions that #2630 lists as decided override older rules too. Plate, keys, knob and edge are separate work (#2981, which replaces #2597); no page work
+The contradictions that #2630 lists as decided override older rules too. Plate, keys, knob and edge are separate work (#2597); no page work
 changes them.
 
 ## One place per fact (#3052)
