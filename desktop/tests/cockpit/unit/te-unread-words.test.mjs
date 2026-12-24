@@ -48,7 +48,7 @@ test('failed-reading-user-must-act: "?", the cause, the last good read, grey num
  for(const locale of locales){
   const seen=scene('old reading, login_expired'),{upper,lower}=page(seen,locale,{selected:seen.rows[0]});
   assert.equal(flat(lower),words[locale]);
-  assert.match(upper,/te-home-single stale/);
+  assert.match(upper,/te-home-single (?:te-home-window-scroll )?stale/);
   assert.match(upper,/data-remaining="40"/,'the numbers stay on the page');
   assert.doesNotMatch(upper+lower,/data-reading-value=|te-warning|even pace|用得比时间|data-role="quota-tape"/);
  }

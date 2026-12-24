@@ -189,9 +189,12 @@ const STATES = {
       await expect(d.page.locator('[data-role=te-quota-gap]')).toBeVisible();
     }),
     check('the usage row opens Usage', async d => {
-      await d.open(one());
-      await d.page.locator('[data-role=quota-home-single-usage] button').click();
-      await expect(d.page.locator(TITLE)).toContainText(usageWord(d.locale));
+      // #2501: the table's "today and 7-day usage" are two rows; each opens Usage.
+      for (const range of ['today', '7d']) {
+        await d.open(one());
+        await d.page.locator(`[data-role=quota-home-single-usage][data-range="${range}"] button`).click();
+        await expect(d.page.locator(TITLE)).toContainText(usageWord(d.locale));
+      }
     }),
   ],
   'conclusion-calm': [
@@ -211,7 +214,7 @@ const STATES = {
     check('window, estimated time and basis', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await d.says(fill(words('conclusion-run-out', d.locale)[0], 'Codex'));
-    }, zh(CHANGE)),
+    }),
     check('"!" on the window, no calm sentence', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await expect(d.page.locator('[data-reading$=":week"] .te-warning').first()).toHaveText('!');
@@ -382,7 +385,7 @@ const STATES = {
     check('a tool can be opened for review', async d => {
       await d.open(firstRun());
       expect(await d.page.locator('[data-act^="consent-review:"]').count()).toBeGreaterThan(0);
-    }, both(CHANGE)),
+    }),
     check('no quota numbers', async d => {
       await d.open(firstRun());
       await d.count('[data-role=quota-value]', 0);
@@ -635,7 +638,7 @@ const STATES = {
     check('the line with the time', async d => {
       await d.open(nextReset('announced'));
       await d.says(words('announced-reset', d.locale)[0]);
-    }, zh(CHANGE)),
+    }),
     check('a mark on the lane, previous and next event', async d => {
       await d.open(nextReset('announced'));
       await d.count('.te-tape-announced', 1);
@@ -932,7 +935,8 @@ test('rule: a total agrees with the parts under it, or says what is missing', as
   expect(tokens).toHaveLength(2);
   expect(usage[2]).toContain('No record');
   await d.openRow();
-  const [, share, of] = (await d.glass()).match(/(\d+)% of (\d+) subscriptions/);
+  // #2501: the page has a Today row and a 7 days row; the amounts compared above are the seven days'.
+  const [, share, of] = (await d.texts('[data-role=quota-home-single-usage][data-range="7d"]')).join(' ').match(/(\d+)% of (\d+) subscriptions/);
   expect(Number(of)).toBe(tokens.length);
   expect(Math.abs(Number(share) - 100 * tokens[0] / (tokens[0] + tokens[1]))).toBeLessThanOrEqual(3);
 });

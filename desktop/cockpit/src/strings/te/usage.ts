@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 export const teUsageWords = {
   en: {
-    today: "Today · hourly", "7d": "7 days · daily", "30d": "30 days · weekly", now: "Today",
+    now: "Today",
     allCount: "All {count}", allTotal: "All {count}",
     asOf: "As of {date}",
     share: "Share ", estimate: "est.",
@@ -12,7 +12,7 @@ export const teUsageWords = {
     waiting: "Waiting for consent", estimateLabel: "Est.", peak: "Hatch = peak", priceStale: "Prices may be out of date",
   },
   "zh-CN": {
-    today: "今天 · 每小时", "7d": "7天 · 每天", "30d": "30天 · 每周", now: "今",
+    now: "今",
     allCount: "全部 {count} 家", allTotal: "{count} 家合计",
     asOf: "截至 {date}",
     share: "占 ", estimate: "估算",
