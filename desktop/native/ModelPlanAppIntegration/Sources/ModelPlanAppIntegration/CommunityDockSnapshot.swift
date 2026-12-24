@@ -3,6 +3,7 @@ import Foundation
 import ModelPlanCore
 import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanWire
 
 /// Read-only adaptation of the existing store view. This value owns no reader, clock or preferences.
 public struct CommunityDockSnapshot: Sendable {
@@ -79,9 +80,7 @@ public struct CommunityDockSnapshot: Sendable {
                 }
             }
             var input = DockInstrumentInput(id: id, name: name, windows: windows)
-            let vendors = sources.compactMap { source in
-                ["codex": "openai", "openai": "openai", "claude": "claude", "cursor": "cursor", "copilot": "copilot", "kimi": "kimi", "glm": "glm", "opencode": "opencode"][source.lowercased()]
-            }
+            let vendors = sources.compactMap { ProviderMarks.vendorKey(CommunityUnboundDockRows.canonical($0)) }
             if vendors.count == sources.count, Set(vendors).count == 1 { input.vendorResourceKey = vendors.first }
             input.dataState = !readable ? .stale : windows.isEmpty ? .unavailable : hasCurrentReading ? .fresh : .stale
             // A running session does not prove newly observed output. Do not invent working/jet evidence.

@@ -50,8 +50,13 @@ func ProviderOutputs(root string) (map[string][]byte, error) {
 			return nil, fmt.Errorf("invalid provider %q", p.ID)
 		}
 		index[p.ID] = p
-		if p.LogoKey != "" {
-			if _, err := os.Stat(filepath.Join(root, "desktop/third-party/dock-resources/Resources/Marks", p.LogoKey+".svg")); err != nil {
+		// logoKey is the one mark table every surface reads, so each provider names a mark file (#2987).
+		if p.LogoKey == "" {
+			return nil, fmt.Errorf("missing logo for %s", p.ID)
+		}
+		marks := filepath.Join(root, "desktop/third-party/dock-resources/Resources/Marks")
+		if _, err := os.Stat(filepath.Join(marks, p.LogoKey+".svg")); err != nil {
+			if _, raster := os.Stat(filepath.Join(marks, p.LogoKey+".png")); raster != nil {
 				return nil, fmt.Errorf("unknown logo %s: %w", p.LogoKey, err)
 			}
 		}

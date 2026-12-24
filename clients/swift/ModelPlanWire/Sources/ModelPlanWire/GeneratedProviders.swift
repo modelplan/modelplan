@@ -457,7 +457,7 @@ public enum GeneratedProviders {
       "en": "Gemini CLI",
       "zh": "Gemini CLI",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "gemini",
       "defaultMakers": [
         "google"
       ],
@@ -550,7 +550,7 @@ public enum GeneratedProviders {
       "en": "Grok Build",
       "zh": "Grok Build",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "grok",
       "defaultMakers": [
         "xai"
       ],
@@ -843,7 +843,7 @@ public enum GeneratedProviders {
       "en": "Qwen",
       "zh": "Qwen",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "qwen",
       "defaultMakers": [
         "alibaba"
       ],
@@ -1036,7 +1036,7 @@ public enum GeneratedProviders {
       "en": "Kiro",
       "zh": "Kiro",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "kiro",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1117,7 +1117,7 @@ public enum GeneratedProviders {
       "en": "Amp",
       "zh": "Amp",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "amp",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1198,7 +1198,7 @@ public enum GeneratedProviders {
       "en": "Droid",
       "zh": "Droid",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "droid",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1281,7 +1281,7 @@ public enum GeneratedProviders {
       "en": "Antigravity",
       "zh": "Antigravity",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "antigravity",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1363,7 +1363,7 @@ public enum GeneratedProviders {
       "en": "MiniMax",
       "zh": "MiniMax",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "minimax",
       "defaultMakers": [
         "minimax"
       ],
@@ -1443,7 +1443,7 @@ public enum GeneratedProviders {
       "en": "DeepSeek API",
       "zh": "DeepSeek API",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "deepseek",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],

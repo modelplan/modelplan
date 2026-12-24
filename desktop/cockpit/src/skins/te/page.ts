@@ -3,7 +3,8 @@ import type { Appearance } from '../../bridge.js';
 import type { DeckModel } from '../../deck-model.js';
 import type { CockpitRange } from '../../range.js';
 import { tePageNames } from '../../strings/te/common.js';
-import { brand, brandMarks } from './brand.js';
+import { providerMarkFile } from '../../provider-marks.js';
+import { brand } from './brand.js';
 import type { TEForm } from './index.js';
 import { lastReadFailed, type ModelKey, type QuotaRow } from './quota.js';
 import type { TE } from './state.js';
@@ -74,7 +75,7 @@ export const bar = (value: number, count = 12, needle?: number) =>
   `<span class="te-bar" aria-hidden="true">${Array.from({length: count}, (_, index) =>
     `<i class="${index < Math.round(percent(value) * count / 100) ? 'lit' : ''}${needle === index ? ' needle' : ''}"></i>`).join('')}</span>`;
 
-export const brandID = (row: QuotaRow) => row.row.vendorKey && Object.hasOwn(brandMarks, row.row.vendorKey) ? row.row.vendorKey : row.row.id;
+export const brandID = (row: QuotaRow) => row.row.vendorKey && providerMarkFile(row.row.vendorKey) ? row.row.vendorKey : row.row.id;
 export const rowBrand = (c: TE, row: QuotaRow) => brand(brandID(row), c.local(row.row.name));
 
 /** Calendar days, not 24 hours. */
