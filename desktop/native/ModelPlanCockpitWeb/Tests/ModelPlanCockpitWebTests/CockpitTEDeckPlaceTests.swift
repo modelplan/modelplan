@@ -9,11 +9,20 @@ import XCTest
 /// per display, changed only by the user's drag; let go near the place under the mark it counts as never dragged; a press on
 /// another display brings the open Deck to its place there; an unplugged display. The pure rules: `CockpitDeckPlacementTests`.
 @MainActor final class CockpitTEDeckPlaceTests: XCTestCase {
+  /// The two synthetic displays stand right of every real one. On top of a real display that is shorter than A, AppKit keeps
+  /// the window below that display's menu bar (`CockpitPanel.constrainFrameRect` judges the real displays), so a drop near
+  /// the top of A ended elsewhere: the hosted Mac did that.
+  private static let left = ((NSScreen.screens.map(\.frame.maxX).max() ?? 0) + 100).rounded(.up)
   /// A: the built-in display with the mark. B: a larger display to its right.
-  private let a = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 949), identity: "A")
-  private let b = CockpitScreen(frame: CGRect(x: 1512, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: 1512, y: 0, width: 2560, height: 1415), identity: "B")
-  private let mark = CGRect(x: 700, y: 949, width: 28, height: 24)
-  private let placeOnA = CGPoint(x: 100, y: 100), placeOnB = CGPoint(x: 2000, y: 300)
+  private var a: CockpitScreen {
+    .init(frame: CGRect(x: Self.left, y: 0, width: 1512, height: 982), visibleFrame: CGRect(x: Self.left, y: 0, width: 1512, height: 949), identity: "A")
+  }
+  private var b: CockpitScreen {
+    .init(frame: CGRect(x: Self.left + 1512, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: Self.left + 1512, y: 0, width: 2560, height: 1415), identity: "B")
+  }
+  private var mark: CGRect { CGRect(x: Self.left + 700, y: 949, width: 28, height: 24) }
+  private var placeOnA: CGPoint { CGPoint(x: Self.left + 100, y: 100) }
+  private var placeOnB: CGPoint { CGPoint(x: Self.left + 2000, y: 300) }
 
   /// What the app tells the controller: the connected displays and the display of the press (`cockpitStatusScreen`).
   @MainActor private final class Desk {
@@ -60,6 +69,7 @@ import XCTest
     let drop = CGPoint(x: grab.x + frame.minX - start.minX, y: grab.y + frame.maxY - start.maxY)
     page.titleDrag(.began, point: grab)
     page.titleDrag(.moved, point: drop)
+    XCTAssertEqual(try XCTUnwrap(page.window).frame, frame, "fixture: the window is where the pointer took it")
     page.titleDrag(.ended, point: drop)
   }
 
@@ -146,7 +156,7 @@ import XCTest
   /// "pull the Glance down | becomes the Deck where you let go, and remembers it": from a closed Deck, and with the Deck open on
   /// the other display.
   func testAPulledGlanceIsRememberedWhereItWasLetGo() throws {
-    let released = CGRect(x: 2600, y: 800, width: 368, height: 424)
+    let released = CGRect(x: Self.left + 2600, y: 800, width: 368, height: 424)
     for open in [false, true] {
       let desk = Desk([a, b], target: a), session = CockpitShellSession()
       let page = try deck(desk, session)
@@ -164,10 +174,10 @@ import XCTest
     }
   }
 
-  /// A removed display: the open Deck takes its own place on the display that is left, also when that one moves to the origin
-  /// of the arrangement, and nothing is written; the display that comes back has its place again.
+  /// A removed display: the open Deck takes its own place on the display that is left, also when that one moves to where
+  /// the lost one stood, and nothing is written; the display that comes back has its place again.
   func testAnUnpluggedDisplayGivesTheDeckBackToTheOtherDisplaysPlace() throws {
-    let moved = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: 0, y: 0, width: 2560, height: 1415), identity: "B")
+    let moved = CockpitScreen(frame: CGRect(x: Self.left, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: Self.left, y: 0, width: 2560, height: 1415), identity: "B")
     let desk = Desk([a, b], target: a), session = CockpitShellSession()
     remember(placeOnA, on: a, in: session); remember(placeOnB, on: b, in: session)
     let page = try deck(desk, session)
