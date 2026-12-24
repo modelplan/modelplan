@@ -124,7 +124,7 @@ func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence
 	}
 	e = codexbarEntry{Status: "ok", Withheld: true}
 	key := ""
-	manual, pasted, err := loadManualKeyChecked(p.Cache, x.Provider)
+	manual, pasted, err := p.pastedKey(x.Provider)
 	g, granted := p.ReaderAccessGrant(x.Provider)
 	switch {
 	case err != nil:

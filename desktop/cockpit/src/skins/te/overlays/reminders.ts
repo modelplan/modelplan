@@ -6,7 +6,7 @@ import { unreadableCause, unreadableCauseKey } from '../../../../shared/runtime/
 import { tables } from '../../../../shared/runtime/i18n.js';
 import { relativeMoment } from '../../../../shared/runtime/mfd-pages/fmt.js';
 import { teCommonWords, teDuration } from '../../../strings/te/common.js';
-import { teEventMonthDay, teQuotaWords } from '../../../strings/te/quota.js';
+import { teEventMonthDay, teQuotaNoun, teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
 import { readAt } from '../page.js';
@@ -98,11 +98,13 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     } else if (item.announced) {
       const { name: subscription, schedule, relative } = item.announced;
       // A quoted time is the published one. Only the middle of a range is rounded, as the tape and the calendar round it;
-      // that, and a time published as approximate, is marked. A date-only schedule has no time to show.
+      // that, and a time published as approximate, is marked. A date-only schedule has no time to show; it may name
+      // several days (the last one counts whole), and the row shows the first, so more than one is marked too.
       const from = Date.parse(schedule.from), point = Date.parse(schedule.through) === from;
       const dated = schedule.precision === 'date';
       const at = point && !dated ? from : relative?.middle ?? effectiveAt(schedule)!;
-      const about = !dated && (!point || schedule.precision === 'approximate');
+      const about = dated ? new Date(from).toDateString() !== new Date(schedule.through).toDateString() :
+        !point || schedule.precision === 'approximate';
       if (relative) {
         const time = relativeMoment(at, { now, lang: locale });
         sentence = String(tables[locale][relative.key]).replace('{s}', subscription[lang])
@@ -121,7 +123,10 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
           words.runOut.replace('{time}', moment(Math.floor(Math.round(now + runOutMinutes * 60_000) / (HOUR / 4)) * (HOUR / 4))) :
           words.remaining.replace('{pct}', remaining < 1 ? '<1' : String(Math.round(remaining))) +
             (resetMinutes === null ? '' : words.restore.replace('{time}', duration(resetMinutes)));
-      sentence = name + ' ' + condition.replace('{window}', words.windows[window[lang]] ?? window[lang]);
+      // #2988: the name takes 额 unless it says it already or is numbered; a number keeps a space before 约.
+      const noun = teQuotaNoun(locale, words.windows[window[lang]] ?? window[lang]);
+      const gap = remaining > 0 && runOutMinutes !== null && /\d$/.test(noun) ? words.runOutGap : '';
+      sentence = name + ' ' + condition.replace('{window}', noun + gap);
     } else if (name && item.peak && item.at != null) {
       sentence = name + ' ' + (item.at > now ? words.peakSoon.replace('{time}', duration((item.at - now) / 60_000)) : words.peakNow);
       if (item.at > now && item.peak.endsAt !== null) {

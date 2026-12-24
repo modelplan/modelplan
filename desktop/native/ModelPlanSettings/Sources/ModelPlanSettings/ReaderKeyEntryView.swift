@@ -15,6 +15,8 @@ import AppKit
     private let otherKey = NSTextField(wrappingLabelWithString: "")
     /// P2-54: a key found in the Keychain without a record, or one that only the signed app reads.
     private let keychain = NSTextField(wrappingLabelWithString: "")
+    /// #2986: the provider refused the saved key; Replace and Remove are the steps.
+    private let refused = NSTextField(wrappingLabelWithString: "")
     private var useFound: ConnectionButton!
     private var test: ConnectionButton!
     private var save: ConnectionButton!
@@ -59,7 +61,9 @@ import AppKit
         remove = ConnectionButton(title: "", identifier: id + ".remove") { [weak self] in
             guard let entry = self?.entry else { return }; Task { @MainActor in await entry.remove() }
         }
+        refused.font = .systemFont(ofSize: 12); refused.setAccessibilityIdentifier(id + ".refused")
         addArrangedSubview(title)
+        addArrangedSubview(refused)
         addArrangedSubview(otherKey)
         addArrangedSubview(keychain)
         if entry.provider.hasRegion { addArrangedSubview(picker) }
@@ -107,7 +111,10 @@ import AppKit
             if region == entry.region { picker.selectItem(at: index) }
         }
         test.title = language == .english ? "Test" : "测试"
-        save.title = language == .english ? "Save" : "保存"
+        let isRefused = entry.status.present && entry.status.refused
+        refused.stringValue = isRefused ? ReaderCauseTable.savedKeyRefused.value(language) : ""
+        refused.isHidden = !isRefused
+        save.title = isRefused ? SettingsWords.text("Replace", "更换", language) : language == .english ? "Save" : "保存"
         useFound.title = language == .english ? "Use this key" : "使用这个密钥"
         remove.title = language == .english ? "Remove" : "移除"
         getKey?.title = language == .english ? "Get a key" : "获取 key"
@@ -119,7 +126,7 @@ import AppKit
         help.stringValue = entry.provider.help.value(language)
         result.stringValue = entry.isBusy ? (language == .english ? "Checking…" : "检查中…") : (entry.message?.value(language) ?? "")
         result.isHidden = result.stringValue.isEmpty
-        otherKey.stringValue = entry.status.present && entry.status.otherKeyFound ? ReaderKeyStatus.otherKeyLine.value(language) : ""
+        otherKey.stringValue = entry.status.present && entry.status.otherKeyFound && !isRefused ? ReaderKeyStatus.otherKeyLine.value(language) : ""
         otherKey.isHidden = otherKey.stringValue.isEmpty
     }
 }

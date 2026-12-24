@@ -61,6 +61,9 @@ provider until 15 seconds after that read and is reported as deferred; a request
 only for the read, and takes over an automatic job already in the provider's slot. A Keychain Allow holds the provider from before the consent commit, so a
 background read cannot take the operation and drop the user's prompt. Background requests are
 non-interactive; foreground requests arise only from an explicit Keychain grant.
+The app shows one macOS prompt at a time, so one interactive operation is open at a time: when a grant
+allows two saved logins, the second request is sent only after the first has its answer, a refusal too, and
+its operation then gets a full time limit. The wait ends with the grant request's own limit.
 
 `Handler` is the seam for the refresh/plugin and cockpit/history units. Results
 carry their admission stamp; private queries also carry scopes. Results are

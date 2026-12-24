@@ -59,7 +59,7 @@ const OPEN=new Set([
 ]);
 // Approved forms of the TE Alerts rows (#2068, ruled on #2072): part of the glossary, not open items. Each allows one exact
 // string in one row; any other banned variant there, and the same words anywhere else, still fail. The Chinese run-out,
-// {window}额约 {time} 用完, needs no entry.
+// {window}约 {time} 用完, needs no entry.
 const APPROVED=[
  // Not "{window} {time} est. run-out": "weekly Fri 17:30" reads as every Friday.
  ['te/reminders.teReminderWords.runOut','en','{window} runs out ~{time}'],

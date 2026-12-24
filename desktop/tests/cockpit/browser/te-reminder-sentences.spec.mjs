@@ -122,6 +122,10 @@ test('#2068: each sentence only says what is known', async ({ page }) => {
   expect(weekly).toEqual(['Codex weekly quota down to 40%']);
   await expect(list.locator('li').filter({ hasText: 'Cursor' }).getByRole('button', { name: 'Retry' })).toBeVisible();
   expect(await wrapped(list)).toEqual([]);
+  cursor.accounts[0].lastFailure.code = 'login_expired';
+  expect(await receive('display', { data })).toBe(true);
+  await expect.poll(() => sentences(list)).toContain('Cursor signed out, quota unreadable');
+  await expect(row(list, 'Cursor').getByRole('button', { name: 'Retry' })).toBeVisible();
 
   cards.state = 'partial';
   cursor.accounts[0].lastFailure.code = 'not_signed_in';
@@ -144,6 +148,42 @@ test('#2068: each sentence only says what is known', async ({ page }) => {
   Object.assign(data.details.resetEvents[0], { kind: 'direct_reset', schedule: { ...day, precision: 'date' } });
   expect(await receive('display', { data })).toBe(true);
   await expect.poll(() => sentences(list)).toContain('Antigravity announced reset Nov 6');
+  // A date-only schedule over several days shows its first one, marked.
+  data.details.resetEvents[0].schedule = { from: day.from, through: '2026-11-08T12:00:00Z', precision: 'date' };
+  expect(await receive('display', { data })).toBe(true);
+  await expect.poll(() => sentences(list)).toContain('Antigravity announced reset ~Nov 6');
+});
+
+// One published day in the publisher's zone: unmarked there; where it straddles two local days, the first is marked.
+for (const [zone, want] of [['Asia/Shanghai', 'Antigravity announced reset Nov 6'],
+  ['America/Los_Angeles', 'Antigravity announced reset ~Nov 5'], ['Pacific/Kiritimati', 'Antigravity announced reset ~Nov 6']]) {
+  test(`#2068: a published day reads by the local calendar in ${zone}`, async ({ browser }) => {
+    const page = await browser.newPage({ timezoneId: zone });
+    try {
+      const data = listFixture();
+      data.details.resetEvents[0].schedule = { from: '2026-11-06T00:00:00+08:00', through: '2026-11-06T23:59:00+08:00', precision: 'date' };
+      const { list } = await openList(page, data, 'en');
+      await expect.poll(() => sentences(list)).toContain(want);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+// #2988: a name that says 额 already, or is numbered, takes no second one, and a number keeps a space before 约.
+test('#2068: the zh-CN list never doubles 额 in a window name', async ({ page }) => {
+  const data = listFixture();
+  const [session, week] = data.projection.rows[0].accounts[0].windows;
+  session.label = { en: 'Other limit', zh: '其他额度' };
+  week.label = { en: 'Weekly 2', zh: '每周 2' };
+  const { list, receive } = await openList(page, data, 'zh-CN');
+  const codex = async (...lines) => expect.poll(() => sentences(list)).toEqual(expect.arrayContaining(lines));
+  await codex('Codex 其他额度只剩 8% · 2时后恢复', 'Codex 每周 2 约 五 17:30 用完');
+  Object.assign(session, { remainingPercent: 0, resetsAt: null });
+  Object.assign(week, { remainingPercent: 0, resetsAt: null });
+  expect(await receive('display', { data })).toBe(true);
+  await codex('Codex 其他额度已用完', 'Codex 每周 2已用完');
+  expect(await wrapped(list)).toEqual([]);
 });
 
 const row = (list, name) => list.locator('li').filter({ hasText: name });
@@ -196,6 +236,7 @@ const schedules = {
   approximate: { from: '2026-11-06T20:42:00Z', through: '2026-11-06T20:42:00Z', precision: 'approximate' },
   // Today, so that "in …" shows the minutes that rounding would lose.
   exact: { from: '2026-11-04T20:42:00Z', through: '2026-11-04T20:42:00Z', precision: 'deadline' },
+  roughly: { from: '2026-11-04T20:42:00Z', through: '2026-11-04T20:42:00Z', precision: 'approximate' },
   point: { from: '2026-11-04T20:42:00Z', through: '2026-11-04T20:42:00Z', precision: 'window' },
   later: { from: '2026-11-04T20:00:00Z', through: '2026-11-04T21:30:00Z', precision: 'window' },
 };
@@ -205,12 +246,14 @@ for (const [locale, cases] of Object.entries({
     ['direct_reset', 'exact', 'Antigravity official reset · 20:42 · announced'],
     ['reset_credit', 'exact', 'Antigravity official banked reset · 20:42 · announced'],
     ['reset_credit', 'point', 'Antigravity official banked reset · in 8h12 · announced'],
+    ['reset_credit', 'roughly', 'Antigravity official banked reset · ~in 8h12 · announced'],
     ['reset_credit', 'later', 'Antigravity official banked reset · ~in 8h30 · announced']],
   'zh-CN': [['direct_reset', 'range', 'Antigravity 官宣约 五 20:30 重置'],
     ['direct_reset', 'approximate', 'Antigravity 官宣约 五 20:42 重置'],
     ['direct_reset', 'exact', 'Antigravity 官方额度重置 · 20:42 · 已公告'],
     ['reset_credit', 'exact', 'Antigravity 官方额外重置 · 20:42 · 已公告'],
     ['reset_credit', 'point', 'Antigravity 官方额外重置 · 8h12后 · 已公告'],
+    ['reset_credit', 'roughly', 'Antigravity 官方额外重置 · 约 8h12后 · 已公告'],
     ['reset_credit', 'later', 'Antigravity 官方额外重置 · 约 8h30后 · 已公告']],
 })) {
   test(`#2068: the ${locale} list marks an announced time that was not announced as such`, async ({ page }) => {
