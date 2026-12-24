@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import XCTest
+import ModelPlanSettings
 @_spi(DockResourceChecks) @testable import ModelPlanDock
 @testable import ModelPlanAppIntegration
 
@@ -46,12 +47,14 @@ import XCTest
     private func apply(_ view: DockInstrumentView, _ rows: [DockInstrumentReading], side: CGFloat, chinese: Bool,
                        hoveredID: String? = nil, deckOpen: Bool = false, reduceMotion: Bool = false,
                        failed: Set<String> = [], consent: Set<String> = [], waiting: Set<String> = [],
-                       paidToday: [String: String] = [:], planWords: [String: String] = [:]) throws {
+                       paidToday: [String: String] = [:], planWords: [String: String] = [:], marks: [String: NSImage] = [:],
+                       retainedFailureReadAt: [String: Date] = [:], returnTimes: [String: TEWidgetReturnTime] = [:],
+                       empty: TEWidgetEmpty = .noSubscriptions) throws {
         try view.applyTEWidget(rows, layout: TEWidgetLayout(side: side, count: rows.count), dark: true,
-                               locale: chinese ? "zh" : "en", marks: [:], topMark: nil, peakIDs: [], failedIDs: failed,
+                               locale: chinese ? "zh" : "en", marks: marks, topMark: nil, peakIDs: [], failedIDs: failed,
                                consentIDs: consent, waitingIDs: waiting, now: now, deckOpen: deckOpen,
-                               reduceMotion: reduceMotion, hoveredID: hoveredID, paidToday: paidToday,
-                               planWords: planWords)
+                               reduceMotion: reduceMotion, hoveredID: hoveredID, retainedFailureReadAt: retainedFailureReadAt,
+                               paidToday: paidToday, planWords: planWords, returnTimes: returnTimes, empty: empty)
     }
 
     /// Every state of the issue's table. The large tile adds the reset below the window, in one unit.
@@ -122,17 +125,18 @@ import XCTest
         }
         // At size S these stand in full, with their normal spacing.
         let small = TEWidgetFace.captionRect(in: CGRect(x: 0, y: 0, width: 48, height: 48))
+        XCTAssertEqual(small.minX, 4 + 11 + 2, "2 pt after the mark")
         for words in ["5时", "back"] {
             XCTAssertEqual(TEWidgetFace.captionKern(words, font: font, width: small.width), 0, words)
         }
     }
 
-    private func pixels(_ view: DockInstrumentView) throws -> NSBitmapImageRep {
-        let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width), height: Int(view.bounds.height),
-            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+    private func pixels(_ view: DockInstrumentView, scale: CGFloat = 1) throws -> NSBitmapImageRep {
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width * scale),
+            height: Int(view.bounds.height * scale), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.translateBy(x: 0, y: view.bounds.height)
-        context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: 0, y: view.bounds.height * scale)
+        context.scaleBy(x: scale, y: -scale)
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
@@ -142,6 +146,131 @@ import XCTest
 
     private func colour(_ image: NSBitmapImageRep, _ point: CGPoint) throws -> NSColor {
         try XCTUnwrap(image.colorAt(x: Int(point.x), y: Int(point.y))?.usingColorSpace(.sRGB))
+    }
+
+    /// Whether a pixel is a word, a number or a mark rather than the black tile.
+    private func inked(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) -> Bool {
+        guard let ink = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+        return max(ink.redComponent, ink.greenComponent, ink.blueComponent) > 0.3
+    }
+
+    /// The runs of inked pixel rows of one tile above its bar, at 2x.
+    private func inkRows(_ image: NSBitmapImageRep, _ tile: CGRect) -> [ClosedRange<Int>] {
+        let columns = Int((tile.minX + 4) * 2)..<Int((tile.maxX - 4) * 2)
+        let bar = tile.maxY - (tile.width > 56 ? 13 : 8)
+        var runs: [ClosedRange<Int>] = []
+        for y in Int((tile.minY + 3) * 2)..<Int(bar * 2) where columns.contains(where: { inked(image, $0, y) }) {
+            if let last = runs.last, last.upperBound == y - 1 {
+                runs[runs.count - 1] = last.lowerBound...y
+            } else {
+                runs.append(y...y)
+            }
+        }
+        return runs
+    }
+
+    private let noMark = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in true }
+
+    /// Two caption lines and the number never touch: three separate runs of ink with at least 2 empty pixel rows between.
+    func testTwoCaptionLinesStandClearOfEachOtherAndOfTheNumber() throws {
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let back = TEWidgetReturnTime(valueZH: "26", unitZH: "时", valueEN: "26", unitEN: "h")
+        let cases: [(side: CGFloat, row: DockInstrumentReading, plan: String?)] = try [
+            (64, reading("week"), nil),
+            (64, reading("five", .fiveHour, resetsIn: 2 * 3600), nil),
+            (64, reading("month", .month, resetsIn: 12 * 86_400), nil),
+            (64, reading("out", runsOut: true), nil),
+            (56, reading("week"), "Max"),
+            (56, reading("used", remaining: 0, resetsIn: 26 * 3600), "Pro"),
+            (56, reading("stale", state: .stale), "Pro"),
+        ]
+        for (side, row, plan) in cases {
+            for chinese in [true, false] {
+                let id = row.subscriptionID
+                try apply(view, [row], side: side, chinese: chinese, planWords: plan.map { [id: $0] } ?? [:], marks: [id: noMark], returnTimes: [id: back])
+                let tile = TEWidgetLayout(side: side, count: 1).tiles[0]
+                let runs = inkRows(try pixels(view, scale: 2), tile)
+                let message = "\(id) \(side) \(chinese ? "zh" : "en") \(runs)"
+                XCTAssertEqual(runs.count, 3, "line, line, number: \(message)")
+                for (above, below) in zip(runs, runs.dropFirst()) {
+                    XCTAssertGreaterThanOrEqual(below.lowerBound - above.upperBound - 1, 2, message)
+                }
+            }
+        }
+    }
+
+    /// The small tile's word stands clear of its mark: at least 4 empty pixel columns at 2x, as at M and L.
+    func testTheSmallCaptionStandsClearOfTheMark() throws {
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let square = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+            NSColor.white.setFill(); rect.fill(); return true
+        }
+        let tile = TEWidgetLayout(side: 48, count: 1).tiles[0]
+        let rows = try [reading("week"), reading("five", .fiveHour), reading("used", remaining: 0), reading("stale", state: .stale)]
+        for row in rows {
+            for chinese in [true, false] {
+                for plan in [nil, "Pro"] as [String?] {
+                    let id = row.subscriptionID
+                    try apply(view, [row], side: 48, chinese: chinese, planWords: plan.map { [id: $0] } ?? [:], marks: [id: square])
+                    let image = try pixels(view, scale: 2)
+                    let mark = Int((tile.minX + 15) * 2), lines = Int((tile.minY + 3) * 2)..<Int((tile.minY + 14) * 2)
+                    let word = (mark..<Int(tile.maxX * 2)).first { x in lines.contains { inked(image, x, $0) } }
+                    XCTAssertGreaterThanOrEqual(try XCTUnwrap(word) - mark, 4, "\(id) \(chinese) \(plan ?? "")")
+                }
+            }
+        }
+    }
+
+    /// A reading kept after a failed refresh says "old" on the small tile; the larger ones say when it was read.
+    func testAKeptReadingAfterAFailedRefreshSaysOldOnTheSmallTile() throws {
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let read = now.addingTimeInterval(-3900)
+        for chinese in [true, false] {
+            for side in sides {
+                try apply(view, [reading("kept")], side: side, chinese: chinese, failed: ["kept"],
+                          retainedFailureReadAt: ["kept": read])
+                XCTAssertEqual(view.teTileWordsForChecks("kept"),
+                               side <= 48 ? [chinese ? "旧" : "old"] : [TEWidgetTime.lastRead(read, now: now, chinese: chinese)],
+                               "\(side)")
+            }
+            try apply(view, [reading("kept")], side: 48, chinese: chinese, failed: ["kept"], planWords: ["kept": "Pro"],
+                      retainedFailureReadAt: ["kept": read])
+            XCTAssertEqual(view.teTileWordsForChecks("kept"), ["Pro"], "a plan word still wins")
+        }
+    }
+
+    /// The widget with no subscription: only "no subscriptions" offers to add one.
+    func testAnEmptyWidgetOffersToAddOnlyWithoutSubscriptions() throws {
+        let cases: [(SettingsText, TEWidgetEmpty)] = [
+            (WidgetCardText.noSubscriptions, .noSubscriptions), (WidgetCardText.stillReading, .reading),
+            (WidgetCardText.noReadingYet, .held), (EngineRowsText.paused, .held),
+        ]
+        for (reason, expected) in cases {
+            for language in [SettingsLanguage.english, .chinese] {
+                XCTAssertEqual(StaticDockPreviewHost.teEmpty(reason.value(language)), expected, reason.english)
+            }
+        }
+        XCTAssertEqual(StaticDockPreviewHost.teEmpty(nil), .held)
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        for side in sides {
+            let tile = TEWidgetLayout(side: side, count: 0).tiles[0]
+            var drawn: [Data] = []
+            for empty in [TEWidgetEmpty.noSubscriptions, .reading, .held] {
+                try apply(view, [], side: side, chinese: false, empty: empty)
+                XCTAssertEqual(view.teEmptyForChecks, empty)
+                let image = try pixels(view, scale: 2)
+                let word = (Int((tile.maxY - 14) * 2)..<Int((tile.maxY - 2) * 2)).contains { y in
+                    (Int((tile.minX + 4) * 2)..<Int((tile.maxX - 4) * 2)).contains { inked(image, $0, y) }
+                }
+                XCTAssertEqual(word, empty != .held, "\(side) \(empty): a held widget says no word")
+                drawn.append(try XCTUnwrap(image.representation(using: .png, properties: [:])))
+            }
+            XCTAssertEqual(Set(drawn).count, 3, "\(side)")
+        }
     }
 
     /// #2645: at most one cell carries the orange line, and pointing at a cell lights it.

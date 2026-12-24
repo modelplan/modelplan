@@ -39,6 +39,29 @@ public enum TEWidgetCaption {
     }
 }
 
+/// Issue #2088: why the widget has no subscription to draw. "+ Add" is for no subscriptions only.
+public enum TEWidgetEmpty: Equatable, Sendable {
+    case noSubscriptions, reading, held
+
+    /// The sign in the cell; nil draws the three reading dots.
+    public var sign: String? {
+        switch self {
+        case .noSubscriptions: return "+"
+        case .reading: return nil
+        case .held: return "—"
+        }
+    }
+
+    /// The word under the sign; a held widget has none.
+    public var caption: TEWidgetCaption.State? {
+        switch self {
+        case .noSubscriptions: return .empty
+        case .reading: return .reading
+        case .held: return nil
+        }
+    }
+}
+
 /// Issue #2088: the hover card's decided lines that are built from readings. The card states facts and never advises.
 public enum TEWidgetCardWords {
     /// The part of the window still ahead; nil without a future reset and a length.

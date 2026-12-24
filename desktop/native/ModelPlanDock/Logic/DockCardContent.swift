@@ -63,6 +63,8 @@ public struct DockCardContent:Equatable,Sendable {
     public let cockpitLabel:String,cockpitTarget:String
     /// Master spec header (D474): the age ("2 小时前更新") is ink-3 once the reading is over an hour old.
     public var sourceAndAgeDimmed=false
+    /// #2088: the plan text carries an old reading's age, so the name gives way to it, not the other way round.
+    public var planKeepsWidth=false
     public init(subscriptionID:String,revision:UInt64=0,name:String,plan:String="",sourceAndAge:String="",stateLabel:String="",rows:[DockCardRow],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String=""){
         self.cockpitLabel=cockpitLabel;self.cockpitTarget=cockpitTarget
         self.subscriptionID=subscriptionID;self.revision=revision;self.name=name;self.plan=plan;self.sourceAndAge=sourceAndAge;self.stateLabel=stateLabel

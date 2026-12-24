@@ -487,7 +487,8 @@ enum DockGripInk {
                               retainedFailureReadAt: [String: Date] = [:],
                               paidToday: [String: String] = [:], planWords: [String: String] = [:],
                               refills: [String: TEWidgetRefillFact] = [:], playsRefills: Bool = false,
-                              returnTimes: [String: TEWidgetReturnTime] = [:]) throws {
+                              returnTimes: [String: TEWidgetReturnTime] = [:],
+                              empty: TEWidgetEmpty = .noSubscriptions) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
         var face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                                 marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
@@ -501,6 +502,7 @@ enum DockGripInk {
         face.pointedID = tePointedID
         face.paidToday = paidToday
         face.planWords = planWords
+        face.empty = empty
         let running = teRefill // applyCommunity resets every motion
         try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale, showsPercentages: showsPercentages, face: face)
         admitTERefills(rows, face: face, facts: refills, plays: playsRefills, running: running)
@@ -554,6 +556,8 @@ enum DockGripInk {
     }
     @_spi(DockResourceChecks) public var teMarkedSubscriptionIDForChecks: String? { teFace?.markedSubscriptionID }
     @_spi(DockResourceChecks) public var tePointedIDForChecks: String? { teFace?.pointedID }
+    /// Why the drawn face has no subscription; nil while it shows any.
+    @_spi(DockResourceChecks) public var teEmptyForChecks: TEWidgetEmpty? { readings.isEmpty ? teFace?.empty : nil }
     /// The words a tile shows, beside the mark first, as drawn now.
     @_spi(DockResourceChecks) public func teTileWordsForChecks(_ id: String) -> [String]? {
         guard let teFace, let reading = readings[id], let side = teFace.layout.tiles.first?.width else { return nil }

@@ -62,7 +62,8 @@ import ModelPlanShell
             try presentSyntheticHostCard(host, id: id)
             let field = try XCTUnwrap(descendants(host.card).compactMap{$0 as? NSTextField}.first{$0.accessibilityIdentifier()=="dock.card.text.plan"})
             XCTAssertFalse(field.isHidden)
-            XCTAssertEqual(field.stringValue, "上次 " + TEWidgetTime.lastRead(now.addingTimeInterval(-7200), now: now, chinese: true))
+            XCTAssertTrue(field.stringValue.hasSuffix("上次 " + TEWidgetTime.lastRead(now.addingTimeInterval(-7200), now: now, chinese: true)),
+                          field.stringValue)
             XCTAssertFalse(field.stringValue.contains("7200s"))
             XCTAssertNil(host.nativePanel); XCTAssertNil(host.dockView.window)
         }}

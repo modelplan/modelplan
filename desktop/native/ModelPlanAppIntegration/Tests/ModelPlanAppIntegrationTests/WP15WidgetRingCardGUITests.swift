@@ -557,7 +557,7 @@ import ModelPlanWire
                 XCTAssertTrue(texts.contains("5时额剩 9%，时间还剩 40%"))
                 XCTAssertTrue(texts.contains("2时后"))
             case .keptOld:
-                XCTAssertTrue(texts.contains { $0.hasPrefix("上次 ") }); XCTAssertTrue(texts.contains("63%"))
+                XCTAssertTrue(texts.contains { $0.contains("上次 ") }); XCTAssertTrue(texts.contains("63%"))
             default:
                 XCTFail("Unexpected visible subscription: \(member)")
             }

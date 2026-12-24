@@ -35,6 +35,8 @@ import AppKit
     var planWords: [String: String] = [:]
     /// #2392: the bar that fills after a confirmed reset, as drawn in this one frame; nil draws every bar as it stands.
     var refill: (id: String, cells: [Double])?
+    /// #2088: why the widget has no subscription to draw.
+    var empty = TEWidgetEmpty.noSubscriptions
 
     private let light = DockInstrumentView.teWidgetLegendInk
     private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
@@ -98,9 +100,15 @@ import AppKit
                     CGRect(x: tile.minX, y: tile.minY + 8, width: 3, height: tile.height - 16).fill()
                 }
             } else {
-                label("+", at: CGRect(x: tile.minX, y: tile.midY - 18, width: tile.width, height: 24), size: 19,
-                      ink: muted, weight: .medium)
-                if let word = TEWidgetCaption.text(.empty, period: nil, chinese: chinese) { bottomWord(word, in: tile) }
+                let place = CGRect(x: tile.minX, y: tile.midY - 18, width: tile.width, height: 24)
+                if let sign = empty.sign {
+                    label(sign, at: place, size: 19, ink: muted, weight: .medium)
+                } else {
+                    drawReadingDots(at: CGPoint(x: tile.midX, y: place.midY))
+                }
+                if let state = empty.caption, let word = TEWidgetCaption.text(state, period: nil, chinese: chinese) {
+                    bottomWord(word, in: tile)
+                }
             }
         }
         // widget18's .grip is a transparent 16 × 3 strip with two 1 pt rules.
@@ -165,6 +173,9 @@ import AppKit
         let state = state(row)
         let underNumber = state == .consent || state == .waiting || state == .failed
         var words = underNumber ? nil : word(row)
+        if words == nil, state == .retainedFailure, side <= 48 {
+            words = TEWidgetCaption.text(.stale, period: nil, chinese: chinese)
+        }
         if words == nil, side > 48 {
             // A kept reading names when it was read; another window keeps its own label.
             if state == .retainedFailure {
@@ -319,7 +330,11 @@ import AppKit
         }
         let restore = returnTime(row)
         let value = paid ?? numberText(row)
-        let readout = readoutRect(in: tile)
+        // Two caption lines need room: M moves the number down 2 pt; L also parts the lines and moves it 3 pt.
+        let lines = overage ? [] : captionLines(row, side: side)
+        let stacked = lines.count > 1
+        let drop: CGFloat = !stacked ? 0 : side > 56 ? 3 : 2
+        let readout = readoutRect(in: tile).offsetBy(dx: 0, dy: drop)
         switch state {
         case .failed:
             label("—", at: readout, size: type, ink: muted, weight: .semibold)
@@ -327,10 +342,7 @@ import AppKit
         case .consent:
             label("—", at: readout, size: type, ink: muted, weight: .semibold)
         case .waiting:
-            muted.setFill()
-            for dot in -1...1 {
-                NSBezierPath(ovalIn: CGRect(x: readout.midX + CGFloat(dot) * 7 - 2, y: readout.midY - 2, width: 4, height: 4)).fill()
-            }
+            drawReadingDots(at: CGPoint(x: readout.midX, y: readout.midY))
         case .ready where overage:
             if showsPercentages {
                 let numeralSize: CGFloat = side <= 48 ? 13 : type
@@ -353,7 +365,7 @@ import AppKit
             }
             if runsOut {
                 drawBadge("!", at: TEWidgetLayout.warningBadge(side: side, numberWidth: numberWidth)
-                    .offsetBy(dx: tile.minX, dy: tile.minY))
+                    .offsetBy(dx: tile.minX, dy: tile.minY + drop))
             }
         }
         let barY = tile.maxY - (overage ? 4 : side > 56 ? 12 : 7)
@@ -365,12 +377,14 @@ import AppKit
                 fittedLabel(time, at: line, sizes: Self.paidUseSizes, room: line.width, ink: muted, alignment: .left)
             }
         } else {
-            let lines = captionLines(row, side: side)
             var rect = Self.captionRect(in: tile)
+            if stacked, side > 56 { rect.origin.y -= 1 }
             for (index, words) in lines.prefix(2).enumerated() {
                 // On the small tile a working lamp sits in the caption's corner; the words stop before it.
                 let room = side <= 48 && showsActivity(row) ? lampRect(in: tile).minX - rect.minX + 0.5 : rect.width
-                if index == 1 { rect = CGRect(x: rect.minX, y: tile.minY + 13, width: rect.width, height: 11) }
+                if index == 1 {
+                    rect = CGRect(x: rect.minX, y: tile.minY + (side > 56 ? 15 : 13), width: rect.width, height: 11)
+                }
                 fittedLabel(words, at: rect, sizes: index == 0 ? [Self.captionSize, 9, 8] : [9, 8], room: room,
                             ink: captionInk, alignment: .left)
             }
@@ -443,6 +457,13 @@ import AppKit
         return (size, Self.captionKern(words, font: typeface(size, .medium), width: room))
     }
 
+    private func drawReadingDots(at centre: CGPoint) {
+        muted.setFill()
+        for dot in -1...1 {
+            NSBezierPath(ovalIn: CGRect(x: centre.x + CGFloat(dot) * 7 - 2, y: centre.y - 2, width: 4, height: 4)).fill()
+        }
+    }
+
     private func drawBadge(_ sign: String, at rect: CGRect) {
         light.setFill()
         NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2).fill()
@@ -458,11 +479,11 @@ import AppKit
 
     static let captionSize: CGFloat = 11
 
-    /// Beside the mark. The small tile has no gap to spare, so its caption starts at the mark's edge.
+    /// Beside the mark, 2 pt after it at every size.
     static func captionRect(in tile: CGRect) -> CGRect {
         let side = tile.width
         let markSide: CGFloat = side <= 48 ? 11 : side <= 56 ? 13 : 15
-        let x = tile.minX + 4 + markSide + (side <= 48 ? 0 : 2)
+        let x = tile.minX + 4 + markSide + 2
         return CGRect(x: x, y: tile.minY + 3, width: tile.maxX - x - 1, height: 14)
     }
 

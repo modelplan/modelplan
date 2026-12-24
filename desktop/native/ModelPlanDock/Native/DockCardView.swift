@@ -634,9 +634,12 @@ import CryptoKit
         }
         let name = field("name", value.name, x: titleX, y: 24, width: right - titleX, size: 14, weight: .bold, colour: style.ink)
         if !value.plan.isEmpty {
-            let planX = min(right - 76, titleX + ceil(name.fittingSize.width) + 8)
+            let plan = field("plan", value.plan, x: right - 76, y: 27, width: 76, colour: style.muted)
+            let room = value.planKeepsWidth ? max(76, ceil(plan.fittingSize.width)) : 76
+            let fitted = min(right - room, titleX + ceil(name.fittingSize.width) + 8)
+            let planX = value.planKeepsWidth ? max(titleX + 40, fitted) : fitted
             name.frame.size.width = planX - titleX - 6
-            _ = field("plan", value.plan, x: planX, y: 27, width: right - planX, colour: style.muted)
+            plan.frame = CGRect(x: planX, y: plan.frame.minY, width: right - planX, height: plan.frame.height)
         }
         line(48)
         var y: CGFloat = 55

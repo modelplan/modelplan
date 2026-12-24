@@ -417,7 +417,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             var oldCard: DockCardContent?
             for _ in 0..<300 {
                 if let member = app.composition.accountMembers.members.first(where: { $0.rowID == "codex" }),
-                   let card = try app.composition.dock.cardContent(for: member.id), card.plan.hasPrefix("last ") {
+                   let card = try app.composition.dock.cardContent(for: member.id), card.plan.contains("last ") {
                     memberID = member.id; oldCard = card; break
                 }
                 try await Task.sleep(for: .milliseconds(50))
@@ -442,9 +442,9 @@ final class CommunityCockpitEntryTests:XCTestCase {
             let openedCard = try hoveredCard()
             let weekly = try XCTUnwrap(before.rows.first { $0.label == "Week" && $0.value == "20%" })
             XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: openedCard), "20%")
-            // WP-15 (DOCK-3.8-50, DOCK-3.2-50): the header is the age only, no stale badge, and the kept weekly reading
+            // WP-15 (DOCK-3.8-50, DOCK-3.2-50): the header says the age, no stale badge, and the kept weekly reading
             // stays (dim after an hour) until its window resets.
-            XCTAssertTrue(before.plan.hasPrefix("last "), before.plan)
+            XCTAssertTrue(before.plan.contains("last "), before.plan)
             XCTAssertEqual(before.sourceAndAge, "")
             XCTAssertEqual(before.stateLabel, "")
             XCTAssertTrue(before.rows.contains { $0.id == weekly.id && $0.value == "20%" && $0.tone == .unknown }, "the retained card keeps its dim weekly reading")

@@ -1879,7 +1879,8 @@ struct DockHelpInteraction: Equatable {
                                    refills: refills,
                                    playsRefills: view === dockView && isWidgetShown && !teWindowOpen && tape == nil
                                        && !changedWhilePressed && !edge.isBackgroundPressed,
-                                   returnTimes: returnTimes)
+                                   returnTimes: returnTimes,
+                                   empty: samples.isEmpty ? Self.teEmpty(statedEmptyReason) : .noSubscriptions)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
@@ -3016,9 +3017,17 @@ struct DockHelpInteraction: Equatable {
         } else if overage {
             conclusion = english ? "Available: \(shown.name) (PAYG)" : "现在能用：\(shown.name)（按量）"
             reason = TEWidgetOverage.detail(until: paidWindow?.resetsAt, now: at, chinese: !english)
+        } else if stale {
+            // An old reading comes before "used up": the headline is the last value; the header says when it was read.
+            if let remaining = reading.remainingPercent {
+                let left = Int(remaining.rounded())
+                conclusion = english ? "\(openingName(window)) was \(left)%" : "\(quotaName(window))上次剩 \(left)%"
+            } else {
+                conclusion = english ? "Last reading" : "上次读数"
+            }
+            reason = ""
         } else if usedUp {
-            // The sentence follows the state even on an old reading. The window that comes back last holds the limit;
-            // one without a reset time leaves the time unknown.
+            // The window that comes back last holds the limit; one without a reset time leaves the time unknown.
             let exhausted = shown.windows.filter {
                 $0.isGeneral && !mayRunOver.contains($0.id)
                     && DockInstrumentProjection.admittedRemaining($0, in: shown, now: at) == 0
@@ -3042,15 +3051,6 @@ struct DockHelpInteraction: Equatable {
                 conclusion = estimate
             }
             reason = quotaAndTime(early)
-        } else if stale {
-            // The headline is the last value; the header beside the name says when it was read.
-            if let remaining = reading.remainingPercent {
-                let left = Int(remaining.rounded())
-                conclusion = english ? "\(openingName(window)) was \(left)%" : "\(quotaName(window))上次剩 \(left)%"
-            } else {
-                conclusion = english ? "Last reading" : "上次读数"
-            }
-            reason = ""
         } else if reading.remainingPercent != nil {
             // "Lasts" is said only when the engine says it of every general window; its silence is not that claim.
             let general = shown.windows.filter(\.isGeneral)
@@ -3102,12 +3102,12 @@ struct DockHelpInteraction: Equatable {
         let leading = [
             DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)
         ] + (reason.isEmpty ? [] : [.init(id: "te.basis", kind: .footnote, label: "", value: reason)])
-        // An old reading says its age where the plan name stands, and says it once.
+        // An old reading says its age once, beside the plan name in the header.
         let observed = row.cardObservedAt(selectedWindowID: live.selectedWindowID)
         let headerAge = stale && !failed && !loading && !awaitingConsent
             ? observed.flatMap { Self.teReadingAge(observedAt: $0, now: now, english: english) } : nil
-        let content = try DockCardProjection.content(input: shown, selectedWindowID: reading.selectedWindowID,
-            revision: application?.snapshot.revision ?? 0, plan: headerAge ?? row.plan,
+        var content = try DockCardProjection.content(input: shown, selectedWindowID: reading.selectedWindowID,
+            revision: application?.snapshot.revision ?? 0, plan: [row.plan, headerAge ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
             sourceAndAge: headerAge != nil ? "" : loading ? WidgetCardText.reading.value(preferences.language)
                 : row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: live.selectedWindowID),
             windowDetails: details,
@@ -3118,6 +3118,7 @@ struct DockHelpInteraction: Equatable {
             actionLabel: !failed && action == readAgain ? "" : action,
             redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, teOverageCopy: !stale && !loading && !failed,
             teTimeMarkers: true, usedUpText: english ? "used" : "用完", neverUsedUp: mayRunOver, at: at)
+        content.planKeepsWidth = headerAge != nil
         return loading ? Self.withCardWindowPlaceholders(content) : content
     }
 
@@ -3158,12 +3159,24 @@ struct DockHelpInteraction: Equatable {
     /// G3-136 (owner 11-18): why the widget is an empty ring, from the composition ("Still reading", "<tool> · Reading
     /// permission needed", "No subscriptions yet"). Nil leaves the empty ring without a reason card.
     public var emptyStationReason: (() -> String?)?
+    /// #2587: while the lifecycle holds the widget, that is why the ring is empty, not any one reader.
+    private var statedEmptyReason: String? {
+        lifecycleSuspended ? statedSuspension.value(preferences.language) : emptyStationReason?()
+    }
+    /// #2088: what an empty TE widget draws for that reason. Only "no subscriptions" offers to add one; a reason that
+    /// is neither that nor a read in progress, or none at all, is held.
+    static func teEmpty(_ reason: String?) -> TEWidgetEmpty {
+        func says(_ text: SettingsText) -> Bool {
+            reason == text.value(.english) || reason == text.value(.chinese)
+        }
+        if says(WidgetCardText.noSubscriptions) { return .noSubscriptions }
+        return says(WidgetCardText.stillReading) ? .reading : .held
+    }
     /// G3-136: the empty ring's card, one line saying why there is no data. Only while no subscription has a ring.
     public func emptyCardContent() throws -> DockCardContent? {
         guard !retired, model?.inputs.isEmpty ?? true else { return nil }
         let language = preferences.language
-        // #2587: while the lifecycle holds the widget, that is why the ring is empty, not any one reader.
-        let stated = lifecycleSuspended ? statedSuspension.value(language) : emptyStationReason?()
+        let stated = statedEmptyReason
         guard let reason = stated, !reason.isEmpty else { return nil }
         // Master spec §3.4 (D474): with no good reading at all the card says what to do, and its button opens Subscriptions.
         let noReading = reason == WidgetCardText.noReadingYet.value(language)
@@ -3242,9 +3255,12 @@ struct DockHelpInteraction: Equatable {
     }
     /// D371 B4e: with the cockpit entry unavailable (release builds) no card shows the footer row, plugin cards included.
     static func withoutCockpitRow(_ c: DockCardContent) -> DockCardContent {
-        DockCardContent(subscriptionID: c.subscriptionID, revision: c.revision, name: c.name, plan: c.plan, sourceAndAge: c.sourceAndAge,
-                        stateLabel: c.stateLabel, rows: c.rows, links: c.links, enterLabel: c.enterLabel, dismissLabel: c.dismissLabel,
-                        actionLabel: c.actionLabel, cockpitLabel: "", cockpitTarget: "")
+        var copy = DockCardContent(subscriptionID: c.subscriptionID, revision: c.revision, name: c.name, plan: c.plan,
+                                   sourceAndAge: c.sourceAndAge, stateLabel: c.stateLabel, rows: c.rows, links: c.links,
+                                   enterLabel: c.enterLabel, dismissLabel: c.dismissLabel, actionLabel: c.actionLabel,
+                                   cockpitLabel: "", cockpitTarget: "")
+        copy.planKeepsWidth = c.planKeepsWidth
+        return copy
     }
     private func isPluginCard(_ id: String) -> Bool { model?.inputs.first(where: { $0.id == id })?.pluginRing != nil }
     /// D65: one plain line per general window at 0 % (shown numbers only), under the readout.

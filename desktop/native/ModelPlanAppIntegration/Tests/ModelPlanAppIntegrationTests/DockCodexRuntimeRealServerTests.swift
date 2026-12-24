@@ -198,9 +198,8 @@ import XCTest
         XCTAssertEqual(window.source, .runtime)
         let weekly = "row.quota:" + window.id
         XCTAssertEqual(dockCardText(weekly + ".value", in: card), "20%", "A retained reading whose producer-stated reset has not passed stays on the card (macrevb-1051-1)")
-        // DOCK-3.8-50: the header is age-only; the complete field value must equal the age text, so a source label fails.
-        // Issue #2088: an old reading says its age once, where the plan name stands.
-        XCTAssertTrue(dockCardText("plan", in: card)?.hasPrefix("last ") == true, "Retained window header must be age-only")
+        // DOCK-3.8-50: the header names no source. Issue #2088: an old reading says its age once, after the plan name.
+        XCTAssertTrue(dockCardText("plan", in: card)?.contains("last ") == true, "Retained window header carries the age, never a source")
         XCTAssertNil(dockCardText("source", in: card))
         try await wait { FileManager.default.fileExists(atPath: requested.path) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: requested.path), "The normal session started the runtime RPC")

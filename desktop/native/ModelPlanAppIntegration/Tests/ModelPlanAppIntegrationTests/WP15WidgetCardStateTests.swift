@@ -618,7 +618,8 @@ actor WP15Engine: EngineClient {
     func testKeptCardsShowTheirNumbersAndAgeWithoutBadgeOrAlert() async throws {
         let (app, _) = try await launch([.keptRecent, .keptOld, .keptReset], language: .chinese)
         let recent = try card(app, .keptRecent)
-        XCTAssertEqual(recent.plan, "30 分钟前读到", "the age stands where the plan name was")
+        XCTAssertEqual(recent.plan, "Pro · 30 分钟前读到", "the header keeps the plan beside the age")
+        XCTAssertTrue(recent.planKeepsWidth, "the name gives way to them")
         XCTAssertEqual(recent.sourceAndAge, "", "and is said once"); XCTAssertEqual(recent.stateLabel, "")
         let week = try XCTUnwrap(recent.rows.first { $0.id == "quota:" + WP15Rows.weekly })
         XCTAssertEqual(week.value, "63%"); XCTAssertEqual(week.tone, .unknown); XCTAssertEqual(week.detail, "5天5时后")
@@ -630,7 +631,7 @@ actor WP15Engine: EngineClient {
         XCTAssertFalse(recent.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
         XCTAssertEqual(recent.actionLabel, "")
         let old = try card(app, .keptOld)
-        XCTAssertEqual(old.plan, "上次 " + TEWidgetTime.lastRead(base.addingTimeInterval(-3 * 3600), now: base, chinese: true),
+        XCTAssertEqual(old.plan, "Pro · 上次 " + TEWidgetTime.lastRead(base.addingTimeInterval(-3 * 3600), now: base, chinese: true),
                        "a clock time after the first hour")
         XCTAssertEqual(old.sourceAndAge, "")
         let oldWeek = try XCTUnwrap(old.rows.first { $0.id == "quota:" + WP15Rows.weekly })
@@ -681,6 +682,84 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(content.rows.first?.value, resetKnown ? "周额已用完，2天10时后恢复" : "用完")
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, resetKnown ? "这是确定的" : "时间未知")
             XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, "用完")
+        }
+    }
+
+    /// The TE card of one supplied row.
+    private func suppliedCard(_ row: DockContentRow, language: SettingsLanguage) async throws -> DockCardContent {
+        let subscription = SettingsSubscription(id: row.input.id, name: .init(row.input.name, row.input.name))
+        let provider = FixedDockContent(.init(snapshot: .init(inputs: [row.input], subscriptions: [subscription],
+                                                              presentationRows: [row.input.id: row])))
+        let wall = base
+        let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, contentProvider: provider,
+                                         usesTEWidget: true)
+        addTeardownBlock { @MainActor in host.close() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-supplied-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
+        _ = try await store.update { $0.language = language }
+        let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
+        await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
+        return try XCTUnwrap(host.cardContent(for: row.input.id, at: wall))
+    }
+
+    /// An old reading comes before "used up": at 0 % it says what it was, never that this is certain.
+    func testTECardSaysAnOldReadingAtZeroAsOldNotAsCertain() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let en = language == .english
+            let reset = base.addingTimeInterval(2 * 86_400)
+            var week = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 0,
+                                            resetsAt: reset, durationSeconds: 604_800)
+            week.validity = .retained(observedAt: base.addingTimeInterval(-1800), until: reset)
+            let input = DockInstrumentInput(id: "kept", name: "Kept", windows: [week])
+            let row = DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro", cardReadingState: .stale)
+            let content = try await suppliedCard(row, language: language)
+            XCTAssertEqual(content.rows.first?.value, en ? "Weekly was 0%" : "周额上次剩 0%")
+            XCTAssertNil(content.rows.first { $0.id == "te.basis" }, "nothing is certain about an old reading")
+            XCTAssertEqual(content.plan, en ? "Pro · read 30 min ago" : "Pro · 30 分钟前读到")
+        }
+    }
+
+    /// The header of an old card shows the whole plan and reading time; a long name is what gets cut.
+    func testTECardHeaderCutsTheNameBeforeThePlanAndTheReadingTime() throws {
+        for (plan, keeps) in [("Max · read 25 min ago", true), ("Max · 25 分钟前读到", true), ("Max · read 25 min ago", false)] {
+            var content = DockCardContent(subscriptionID: "kept", name: "A subscription with a very long name", plan: plan,
+                                          rows: [.init(id: "te.conclusion", kind: .event, label: "", value: "Weekly was 0%")])
+            content.planKeepsWidth = keeps
+            let view = DockCardView(frame: .zero)
+            var style = DockCardStyle()
+            style.width = 240
+            style.teFont = StaticDockPreviewHost.teWidgetFont
+            try view.apply(content, style: style)
+            func field(_ id: String, in root: NSView) -> NSTextField? {
+                if let field = root as? NSTextField, field.accessibilityIdentifier() == "dock.card.text." + id { return field }
+                return root.subviews.lazy.compactMap { field(id, in: $0) }.first
+            }
+            let shown = try XCTUnwrap(field("plan", in: view)), name = try XCTUnwrap(field("name", in: view))
+            XCTAssertEqual(shown.frame.width >= shown.fittingSize.width, keeps, "\(plan) \(keeps)")
+            XCTAssertLessThan(name.frame.width, name.fittingSize.width, "the name is what gets cut")
+            XCTAssertLessThanOrEqual(name.frame.maxX, shown.frame.minX)
+        }
+    }
+
+    /// A widget with no rows draws what its stated reason allows: "+ Add" only for no subscriptions.
+    func testAnEmptyTEWidgetDrawsItsReason() async throws {
+        let wall = base
+        let cases: [(String?, TEWidgetEmpty)] = [
+            (WidgetCardText.noSubscriptions.value(.english), .noSubscriptions), (WidgetCardText.stillReading.value(.english), .reading),
+            (WidgetCardText.noReadingYet.value(.english), .held), (nil, .held),
+        ]
+        for (reason, expected) in cases {
+            let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false,
+                                             contentProvider: FixedDockContent(.init(snapshot: .init(inputs: []))), usesTEWidget: true)
+            defer { host.close() }
+            host.emptyStationReason = { reason }
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-empty-" + UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+            let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
+            let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
+            await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
+            XCTAssertEqual(host.dockView.teEmptyForChecks, expected, reason ?? "no stated reason")
         }
     }
 
