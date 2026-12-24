@@ -6,6 +6,9 @@ import ModelPlanCore
 @testable import ModelPlanAppIntegration
 
 @MainActor final class CancellationPresentationTests: XCTestCase {
+    // Throwaway proof for #3032: a deliberate failure in the headless leg.
+    func testDeliberateHeadlessFailure3032() { XCTFail("deliberate headless failure for #3032") }
+
     private final class Port: CommunityConsentCommandPort {
         let value: ConsentPreview
         var reads = 0, mutations = 0

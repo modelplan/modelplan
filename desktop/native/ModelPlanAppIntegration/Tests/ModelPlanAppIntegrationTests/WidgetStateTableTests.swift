@@ -362,17 +362,25 @@ import ModelPlanWire
             for state in states {
                 let scene = try await launch(state.subs, language: language, autoHide: true, unread: state.unread)
                 let strip = try sliver(scene)
-                let roles = strip.quotaSegmentColorRolesForChecks.map(\.quotaRole)
-                if state.id == "strip-run-out" { XCTAssertEqual(roles, [.warning]) }
-                if state.id == "strip-used-up" { XCTAssertEqual(roles, [.critical]) }
+                // #2859: the strip has monochrome marks only, so the state is in the mark's kind, not in a colour.
+                XCTAssertTrue(strip.quotaSegmentColorRolesForChecks.isEmpty, state.id)
+                if state.id == "strip-run-out" { XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.runsOut]) }
+                if state.id == "strip-used-up" { XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.usedUp]) }
                 let label = plain(strip.accessibilityLabel() ?? "")
                 XCTAssertFalse(label.isEmpty)
                 let holds = try contains(label, state.id, language)
-                if state.id == "strip-keyboard-focus" {
-                    check(state.id, language, repair: "#2859", holds && strip.acceptsFirstResponder)
-                } else {
-                    check(state.id, language, repair: "#2859", holds)
+                // What still differs from the table. The strip is spoken as Quota Bar, the table says Widget (#3051). The
+                // unread count reaches the widget through the status item, which this setup does not install. A kept
+                // reading draws no "?" yet (#2864), so the strip does not mark it.
+                let repair: String?
+                switch state.id {
+                case "strip-keyboard-focus": repair = "#3051"
+                case "strip-failed": repair = "#2864"
+                case "strip-unread", "strip-label": repair = "follow-up of #3020"
+                default: repair = nil
                 }
+                check(state.id, language, repair: repair,
+                      holds && (state.id != "strip-keyboard-focus" || strip.acceptsFirstResponder))
                 XCTAssertTrue(strip.accessibilityPerformPress(), state.id)
                 XCTAssertEqual(scene.app.composition.dock.edgePresentation?.state, .expanded, state.id)
             }
@@ -381,6 +389,7 @@ import ModelPlanWire
                                        language: language, autoHide: true)
             check("strip-old", language, repair: nil,
                   try sliver(old).quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil })
+            XCTAssertEqual(try sliver(old).teStrip?.marks, [], "an old reading has no mark")
         }
     }
 
