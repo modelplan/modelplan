@@ -1,0 +1,316 @@
+# SPDX-License-Identifier: MIT
+# #3034, PREPARATION: one workflow that calls every present CI workflow, and one last job that judges them from `needs`.
+#
+# NOT LIVE. Its only trigger is workflow_call and nothing calls it. It goes live after #3036 and #2565, never before, with the
+# edits listed in docs/one-checks-result.md. The live triggers are then:
+#   pull_request: types [opened, synchronize, reopened, ready_for_review]
+#   merge_group:  types [checks_requested]
+# Until ci.yml has lost its own family calls (same change), a merge group would run every family twice.
+name: checks
+on:
+  workflow_call:
+permissions:
+  contents: read
+# A called workflow applies its own concurrency group too. While a family still has its own pull_request trigger, both runs of a
+# pull request share that group and cancel each other, so the two cannot run side by side on pull requests.
+concurrency:
+  group: checks-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  # The one scope decision for a pull request or a merge group, bound to the exact commit under test.
+  scope:
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ci-run: ${{ steps.scope.outputs.ci-run }}
+      repo-checks-run: ${{ steps.scope.outputs.repo-checks-run }}
+      desktop-run: ${{ steps.scope.outputs.desktop-run }}
+      desktop-smoke_mac: ${{ steps.scope.outputs.desktop-smoke_mac }}
+      desktop-gui: ${{ steps.scope.outputs.desktop-gui }}
+      desktop-hosted: ${{ steps.scope.outputs.desktop-hosted }}
+      desktop-headless: ${{ steps.scope.outputs.desktop-headless }}
+      official-visuals-run: ${{ steps.scope.outputs.official-visuals-run }}
+      transport-fuzz-run: ${{ steps.scope.outputs.transport-fuzz-run }}
+      u10-candidate-run: ${{ steps.scope.outputs.u10-candidate-run }}
+      u11-cockpit-run: ${{ steps.scope.outputs.u11-cockpit-run }}
+      u11-cockpit-visual: ${{ steps.scope.outputs.u11-cockpit-visual }}
+      u11-cockpit-rocket_frozen_base: ${{ steps.scope.outputs.u11-cockpit-rocket_frozen_base }}
+      u11a-aggregate-run: ${{ steps.scope.outputs.u11a-aggregate-run }}
+      u14-engine-drive-run: ${{ steps.scope.outputs.u14-engine-drive-run }}
+      u14-harness-run: ${{ steps.scope.outputs.u14-harness-run }}
+      u4-swift-wire-run: ${{ steps.scope.outputs.u4-swift-wire-run }}
+      u4b-engine-client-run: ${{ steps.scope.outputs.u4b-engine-client-run }}
+      u6-engine-store-core-run: ${{ steps.scope.outputs.u6-engine-store-core-run }}
+      dock-host-port-run: ${{ steps.scope.outputs.dock-host-port-run }}
+      macos-distribution-run: ${{ steps.scope.outputs.macos-distribution-run }}
+      official-dock-run: ${{ steps.scope.outputs.official-dock-run }}
+      u11-native-run: ${{ steps.scope.outputs.u11-native-run }}
+      u14-macos-run: ${{ steps.scope.outputs.u14-macos-run }}
+      u7-credential-agent-run: ${{ steps.scope.outputs.u7-credential-agent-run }}
+      u7-helper-producer-run: ${{ steps.scope.outputs.u7-helper-producer-run }}
+      verification-pointer-helper-run: ${{ steps.scope.outputs.verification-pointer-helper-run }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            .github
+            scripts/ci-ok
+          persist-credentials: false
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          GROUP_SHA: ${{ github.event.merge_group.head_sha }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          QUEUE_MAC_MODE: ${{ vars.QUEUE_MAC_MODE }}
+        run: node scripts/ci-ok/queue-scope.mjs
+
+  # The job IDs are the workflow file names. The permissions are the ones each workflow asks for; its own jobs narrow them.
+  # Always runs: cli, codex and checks, judged by its own "ci result" job. checks and issues are only needed while ci.yml still
+  # holds the family calls; the switch removes both.
+  ci:
+    needs: scope
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      issues: write
+    uses: ./.github/workflows/ci.yml
+
+  repo-checks:
+    needs: scope
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/repo-checks.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.repo-checks-run }}
+
+  # On a pull request desktop.yml decides its own scope: its Mac jobs there hang on its local queue-scope job (#3032 changes them).
+  # Its decision must then agree with the one above.
+  desktop:
+    needs: scope
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      issues: write
+    uses: ./.github/workflows/desktop.yml
+    with:
+      queue_run: ${{ github.event_name == 'merge_group' && needs.scope.outputs.desktop-run || '' }}
+      queue_smoke_mac: ${{ github.event_name == 'merge_group' && needs.scope.outputs.desktop-smoke_mac || '' }}
+      queue_gui: ${{ github.event_name == 'merge_group' && needs.scope.outputs.desktop-gui || '' }}
+      queue_hosted: ${{ github.event_name == 'merge_group' && needs.scope.outputs.desktop-hosted || '' }}
+      queue_headless: ${{ github.event_name == 'merge_group' && needs.scope.outputs.desktop-headless || '' }}
+
+  official-visuals:
+    needs: scope
+    permissions:
+      contents: read
+    uses: ./.github/workflows/official-visuals.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.official-visuals-run }}
+
+  transport-fuzz:
+    needs: scope
+    permissions:
+      contents: read
+    uses: ./.github/workflows/transport-fuzz.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.transport-fuzz-run }}
+
+  u10-candidate:
+    needs: scope
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u10-candidate.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.u10-candidate-run }}
+
+  u11-cockpit:
+    needs: scope
+    permissions:
+      contents: read
+    uses: ./.github/workflows/u11-cockpit.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.u11-cockpit-run }}
+      queue_visual: ${{ needs.scope.outputs.u11-cockpit-visual }}
+      queue_rocket_frozen_base: ${{ needs.scope.outputs.u11-cockpit-rocket_frozen_base }}
+
+  u11a-aggregate:
+    needs: scope
+    permissions:
+      contents: read
+    uses: ./.github/workflows/u11a-aggregate.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.u11a-aggregate-run }}
+
+  u14-engine-drive:
+    needs: scope
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u14-engine-drive.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.u14-engine-drive-run }}
+
+  u14-harness:
+    needs: scope
+    permissions:
+      contents: read
+    uses: ./.github/workflows/u14-harness.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.u14-harness-run }}
+
+  u4-swift-wire:
+    needs: scope
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u4-swift-wire.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.u4-swift-wire-run }}
+
+  u4b-engine-client:
+    needs: scope
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    uses: ./.github/workflows/u4b-engine-client.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.u4b-engine-client-run }}
+
+  u6-engine-store-core:
+    needs: scope
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    uses: ./.github/workflows/u6-engine-store-core.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.u6-engine-store-core-run }}
+
+  # Mac families: merge groups only, as in ci.yml today. On pull requests they keep their own path-filtered triggers.
+  dock-host-port:
+    needs: scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/dock-host-port.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.dock-host-port-run }}
+
+  macos-distribution:
+    needs: scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/macos-distribution.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.macos-distribution-run }}
+
+  official-dock:
+    needs: scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/official-dock.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.official-dock-run }}
+
+  u11-native:
+    needs: scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u11-native.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.u11-native-run }}
+
+  u14-macos:
+    needs: scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u14-macos.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.u14-macos-run }}
+
+  u7-credential-agent:
+    needs: scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u7-credential-agent.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.u7-credential-agent-run }}
+
+  u7-helper-producer:
+    needs: scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/u7-helper-producer.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.u7-helper-producer-run }}
+
+  verification-pointer-helper:
+    needs: scope
+    if: ${{ github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/verification-pointer-helper.yml
+    with:
+      queue_run: ${{ needs.scope.outputs.verification-pointer-helper-run }}
+
+  # The one required result. A draft reports under another name, so the required one stays open until the pull request is ready.
+  # It reads `needs` only: 0 API requests.
+  result:
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'checks result (draft)' || 'checks result' }}
+    needs: [scope, ci, repo-checks, desktop, official-visuals, transport-fuzz, u10-candidate, u11-cockpit, u11a-aggregate, u14-engine-drive, u14-harness, u4-swift-wire, u4b-engine-client, u6-engine-store-core, dock-host-port, macos-distribution, official-dock, u11-native, u14-macos, u7-credential-agent, u7-helper-producer, verification-pointer-helper]
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          # Main's verdict judges the change, never the change's own copy.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-ok
+      - name: Every called workflow and every expected job ended as expected
+        env:
+          EVENT: ${{ github.event_name }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci-ok/needs-verdict.mjs

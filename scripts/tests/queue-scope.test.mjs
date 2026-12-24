@@ -4,7 +4,7 @@
 // the gate judges the job names, conditions and result verdicts that these files produce.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,12 +17,13 @@ import * as Tail from "../merge-gates/mac-tail.mjs";
 import * as Gui from "../merge-gates/gui-defer.mjs";
 import { allJobs, collectDeferrals } from "../ci-pool/deferrals.mjs";
 import { finalVerdict } from "../ci-ok/final.mjs";
+import { JOBS, MAC, needsVerdict } from "../ci-ok/needs-verdict.mjs";
 import { matches, pathList } from "../ci-ok/queue-scope.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const SCRIPT = join(root, "scripts/ci-ok/queue-scope.mjs");
-const CI = ".github/workflows/ci.yml";
+const CI = ".github/workflows/ci.yml", CHECKS = ".github/workflows/checks.yml";
 const REPO = "modelplan/modelplan";
 const wfText = (path) => readFileSync(join(root, path), "utf8");
 const familyOf = (path) => path.slice(".github/workflows/".length, -".yml".length);
@@ -189,14 +190,16 @@ const PINNED = /^modelplan\/modelplan\/(\.github\/workflows\/[\w-]+\.yml)@[0-9a-
 
 // Replays every job of ci.yml for a merge group: decisions are the shared script's outputs, `results` maps a listed job name to
 // a conclusion other than success. Returns the jobs as the Actions jobs API lists them.
-function replay(decisions, { mode = "train", results = {}, stepsOf = (steps) => steps } = {}) {
+// top, event and pull (#3034): the same replay of checks.yml, for a merge group or for a pull request.
+function replay(decisions, { mode = "train", results = {}, stepsOf = (steps) => steps, top = CI, event = "merge_group", pull = null, docFor = docOf } = {}) {
+  const shared = top === CI ? Q.SHARED_SCOPE_JOB : "scope";
   const listed = [];
-  const github = { event_name: "merge_group", event: { merge_group: { head_sha: G, base_sha: QUEUE_BASE }, repository: { default_branch: "main" } }, sha: G,
+  const github = { event_name: event, event: { ...(pull ? { action: "synchronize", pull_request: pull } : { merge_group: { head_sha: G, base_sha: QUEUE_BASE } }), repository: { default_branch: "main" } }, sha: G,
     repository: REPO, ref: `refs/heads/gh-readonly-queue/main/pr-7-${QUEUE_BASE}`, run_id: 1, run_attempt: 1, workflow_ref: `${REPO}/${CI}@refs/heads/gh-readonly-queue/main/pr-7-${QUEUE_BASE}` };
   const add = (name, conclusion, labels = [], extra = {}) => { listed.push({ id: 1000 + listed.length, name, status: "completed", conclusion, labels, runner_group_name: "GitHub Actions",
     steps: [], run_id: 1, run_attempt: 1, head_sha: G, created_at: new Date(T0 - 60000).toISOString(), started_at: new Date(T0 - 60000).toISOString(), ...extra }); return conclusion; };
   const call = (path, prefix, inputs) => {
-    const { jobs } = docOf(path), done = {};
+    const { jobs } = docFor(path), done = {};
     const needsOf = (job) => [job.needs ?? []].flat();
     const ancestors = (id, seen = new Set()) => { for (const n of needsOf(jobs[id])) if (!seen.has(n)) { seen.add(n); ancestors(n, seen); } return seen; };
     const visit = (id) => {
@@ -225,24 +228,28 @@ function replay(decisions, { mode = "train", results = {}, stepsOf = (steps) => 
           return nested;
         }
         let conclusion = results[name] ?? "success", steps = [];
-        if (id === Q.SHARED_SCOPE_JOB && !prefix) {
+        if (id === shared && !prefix) {
           at.steps = context({ scope: { outputs: decisions } });
           steps = stepsOf((job.steps ?? []).filter((s) => s.name).map((s) => ({ name: expand(s.name, at), status: "completed", conclusion: !s.if || evaluate(whole(s.if), at) ? "success" : "skipped" })));
         }
         const judge = (job.steps ?? []).find((s) => s.run === "node scripts/ci-ok/final.mjs");
-        if (judge) conclusion = finalVerdict(JSON.parse(judge.env.NEEDS.includes("toJSON") ? JSON.stringify(Object.fromEntries(needsOf(job).map((n) => [n, { result: done[n].result }]))) : expand(judge.env.NEEDS, at)), JSON.parse(expand(judge.env.EXPECT, at))).ok ? "success" : "failure";
+        if (judge && !results[name]) conclusion = finalVerdict(JSON.parse(judge.env.NEEDS.includes("toJSON") ? JSON.stringify(Object.fromEntries(needsOf(job).map((n) => [n, { result: done[n].result }]))) : expand(judge.env.NEEDS, at)), JSON.parse(expand(judge.env.EXPECT, at))).ok ? "success" : "failure";
+        if ((job.steps ?? []).some((s) => s.run === "node scripts/ci-ok/needs-verdict.mjs"))
+          conclusion = needsVerdict({ event, needs: Object.fromEntries(needsOf(job).map((n) => [n, done[n]])) }).ok ? "success" : "failure";
         add(name, conclusion, [expand(job["runs-on"], at)].flat(), { steps });
-        return { result: conclusion, outputs: id === Q.SHARED_SCOPE_JOB ? decisions : {} };
+        // On a pull request desktop.yml still decides for itself.
+        const local = id === "queue-scope" && conclusion === "success" ? { run: decisions[`${familyOf(path)}-run`] } : {};
+        return { result: conclusion, outputs: id === shared && conclusion === "success" ? decisions : local };
       });
       const result = all.every((r) => r.result === "skipped") ? "skipped" : all.find((r) => !["success", "skipped"].includes(r.result))?.result ?? "success";
       done[id] = { result, outputs: all[0].outputs };
     };
     Object.keys(jobs).forEach(visit);
     const values = Object.values(done).map((d) => d.result);
-    const outputs = Object.fromEntries(Object.entries((docOf(path).on ?? docOf(path).true)?.workflow_call?.outputs ?? {}).map(([key, o]) => [key, evaluate(whole(o.value), { jobs: context(done), github: context(github), inputs: context(inputs) })]));
+    const outputs = Object.fromEntries(Object.entries((docFor(path).on ?? docFor(path).true)?.workflow_call?.outputs ?? {}).map(([key, o]) => [key, evaluate(whole(o.value), { jobs: context(done), github: context(github), inputs: context(inputs) })]));
     return { result: values.find((r) => !["success", "skipped"].includes(r)) ?? "success", outputs };
   };
-  call(CI, "", {});
+  call(top, "", {});
   return listed;
 }
 const groupRun = (jobs, over = {}) => ({ id: 1, workflow_id: 1, path: CI, name: "ci", event: "merge_group", status: "completed",
@@ -367,7 +374,7 @@ test("#2312 every nested call is covered by its caller's token permissions", { s
       if (job.uses.startsWith("./")) walk(target, asked ?? granted, at);
     }
   };
-  for (const top of [CI, ".github/workflows/train.yml"]) {
+  for (const top of [CI, CHECKS, ".github/workflows/train.yml"]) {
     unique.clear();
     walk(top, null, []);
     // GitHub's limits for one run: 50 reusable workflows, ten levels.
@@ -377,7 +384,7 @@ test("#2312 every nested call is covered by its caller's token permissions", { s
 });
 
 test("#2312 the called workflows share no concurrency group, so none cancels another in the one run", { skip: !HAVE_YAML }, () => {
-  const groups = R.QUEUE_WORKFLOWS.map((path) => docOf(path).concurrency.group.split("${{")[0]);
+  const groups = [...R.QUEUE_WORKFLOWS, CHECKS].map((path) => docOf(path).concurrency.group.split("${{")[0]);
   assert.ok(groups.every(Boolean));
   assert.equal(new Set(groups).size, groups.length);
 });
@@ -559,4 +566,147 @@ test("#2312 the nightly alert finds owner GUI deferrals on every page of a share
   const get = async (path) => ({ total_count: 101, jobs: pages[Number(/&page=(\d+)/.exec(path)[1]) - 1] });
   const run = { id: 5, event: "merge_group", created_at: "2026-12-22T00:00:00Z", head_branch: `gh-readonly-queue/main/pr-8-${QUEUE_BASE}`, head_sha: later };
   assert.deepEqual(await collectDeferrals({ runs: [run], jobsOf: (r) => allJobs(get, r.id) }), [{ pr: 8, sha: later, run: 5 }]);
+});
+
+// ---- #3034, preparation: checks.yml calls every workflow and its last job reads `needs` ----
+// ci.yml as the switch leaves it: cli, codex, checks, their draft reuse, their macOS leg and their result. Everything a merge
+// group shares moves to checks.yml. docs/one-checks-result.md lists this edit.
+const switchedCi = (() => {
+  const GROUP = "(github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true')";
+  const kept = ["queue-reuse", "cli", "codex", "checks", "mac-tail", "claude-code-macos", "result"];
+  const text = wfText(CI).replaceAll(GROUP, "true").replace(/"shared-queue-scope": "[^"]*",\s*/, "").replaceAll("needs.shared-queue-scope.outputs.ci-run", "'true'");
+  const doc = parseWorkflowYaml(text).doc;
+  if (!doc) return null;
+  doc.jobs = Object.fromEntries(kept.map((id) => [id, { ...doc.jobs[id], needs: [doc.jobs[id].needs ?? []].flat().filter((n) => n !== Q.SHARED_SCOPE_JOB) }]));
+  return doc;
+})();
+const RESULT = "checks result", ONE = { top: CHECKS, docFor: (path) => (path === CI ? switchedCi : docOf(path)) };
+const PULL = { ...ONE, event: "pull_request", pull: { number: 7, draft: false, head: { sha: "d".repeat(40), repo: { full_name: REPO } } } };
+const verdictOf = (jobs, name = RESULT) => { const found = jobs.filter((j) => j.name === name); assert.equal(found.length, 1, name); return found[0].conclusion; };
+
+test("#3034 checks.yml is not live, calls every queue workflow and judges exactly the jobs the merge gate requires", { skip: !HAVE_YAML }, () => {
+  const doc = docOf(CHECKS), { jobs } = doc;
+  assert.deepEqual(Object.keys(doc.on ?? doc.true), ["workflow_call"]);
+  assert.ok(!readdirSync(join(root, ".github/workflows")).some((f) => wfText(`.github/workflows/${f}`).includes("uses: ./" + CHECKS)), "nothing calls it");
+  const called = Object.keys(jobs).filter((id) => jobs[id].uses);
+  assert.deepEqual([...called].sort(), R.QUEUE_WORKFLOWS.map(familyOf).sort());
+  assert.deepEqual([...called].sort(), [...Object.keys(JOBS), ...MAC].sort());
+  for (const id of called) { assert.equal(jobs[id].uses, `./.github/workflows/${id}.yml`); assert.equal(jobs[id].needs, "scope", id); }
+  assert.deepEqual([...jobs.result.needs].sort(), ["scope", ...called].sort(), "no call is left out of the verdict");
+  assert.match(jobs.result.if, /^\$\{\{ always\(\) && /);
+  const at = jobs.result.steps.find((s) => s.uses).with;
+  assert.equal(at.ref, "${{ github.event.repository.default_branch }}");
+  assert.doesNotMatch(JSON.stringify(jobs.result), /token|gh api|curl/i, "it asks GitHub for nothing");
+  // The gate's table without the scope jobs and without the native smoke, which desktop.yml does not report yet.
+  const required = Q.TRAIN_REQUIRED.filter((e) => !["queue-scope", "queue-reuse", "native-smoke"].includes(e.key) && e.workflow !== CI)
+    .map((e) => `${familyOf(e.workflow)} ${e.key} ${e.gate.out ?? "run"}`);
+  assert.deepEqual(Object.entries(JOBS).flatMap(([name, list]) => Object.entries(list).map(([job, out]) => `${name} ${job} ${out}`)).sort(), required.sort());
+  // Every job it judges is an output of the called workflow, and every decision it hands on is one of its scope job.
+  for (const [name, list] of Object.entries(JOBS)) for (const job of Object.keys(list)) assert.ok((docOf(jobs[name].uses.slice(2)).on ?? docOf(jobs[name].uses.slice(2)).true).workflow_call.outputs[job], `${name} ${job}`);
+  for (const m of wfText(CHECKS).matchAll(/needs\.scope\.outputs\.([\w-]+)/g)) assert.ok(Object.hasOwn(jobs.scope.outputs, m[1]), m[1]);
+  // What ci.yml hands each family in a merge group today, unchanged.
+  for (const id of called.filter((id) => id !== "ci")) assert.deepEqual(Object.keys(jobs[id].with).sort(), Object.keys(docOf(CI).jobs[id].with).sort(), id);
+});
+
+test("#3034 the one result is green when all ran as decided, on pull requests and in merge groups", { skip: !HAVE_YAML }, () => {
+  for (const base of [ONE, PULL]) for (const scope of [UNRELATED, DESKTOP_CHANGE, PRODUCER]) {
+    const jobs = replay(scope, base);
+    assert.equal(verdictOf(jobs), "success");
+    // Every family's own jobs ran under "<family> / <job>", and none of the thirteen names is reported at the top level.
+    assert.equal(jobs.find((j) => j.name === "u14-harness / engine").conclusion, scope === PRODUCER ? "success" : "skipped");
+    assert.ok(!jobs.some((j) => RESULTS.includes(j.name)));
+    // No job runs twice.
+    const ran = jobs.filter((j) => j.conclusion !== "skipped").map((j) => j.name);
+    assert.equal(new Set(ran).size, ran.length);
+  }
+});
+
+test("#3034 every judged job turns the one result red when it fails, is cancelled or is skipped", { skip: !HAVE_YAML }, () => {
+  for (const base of [ONE, PULL]) {
+    const ran = replay(PRODUCER, base).filter((j) => j.conclusion === "success" && j.name !== RESULT).map((j) => j.name);
+    for (const name of ["scope", "ci / cli", "ci / codex", "ci / checks", "repo-checks / checks", "desktop / cockpit-pins", "u11-cockpit / visual", "u14-engine-drive / engine-drive (ubuntu-latest)"]) assert.ok(ran.includes(name), name);
+    const optional = new Set(ran.filter((name) => /^(?:draft-proof|ci \/ draft-proof)$/.test(name)));
+    for (const name of ran.filter((n) => !optional.has(n))) for (const conclusion of ["failure", "cancelled"])
+      assert.equal(verdictOf(replay(PRODUCER, { ...base, results: { [name]: conclusion } })), "failure", `${name} ${conclusion}`);
+  }
+});
+
+const good = (event = "merge_group") => ({ scope: { result: "success", outputs: { ...PRODUCER } },
+  ...Object.fromEntries(Object.entries(JOBS).map(([name, list]) => [name, { result: "success", outputs: Object.fromEntries(Object.keys(list).map((job) => [job, "success"])) }])),
+  ...Object.fromEntries(MAC.map((name) => [name, { result: event === "merge_group" ? "success" : "skipped", outputs: {} }])) });
+
+test("#3034 job missing, cancelled, skipped, wrong scope: each blocks the one result", () => {
+  const judge = (change, event = "merge_group") => { const needs = good(event); change(needs); return needsVerdict({ event, needs }); };
+  const red = (change, text, event) => { const v = judge(change, event); assert.equal(v.ok, false, text); assert.ok(v.problems.some((p) => p.includes(text)), `${text}: ${v.problems}`); };
+  for (const event of ["merge_group", "pull_request"]) assert.deepEqual(judge(() => {}, event).problems, [], event);
+  for (const [name, list] of Object.entries(JOBS)) {
+    red((n) => { delete n[name]; }, `${name}: missing`);
+    for (const result of ["failure", "cancelled"]) red((n) => { n[name].result = result; }, `${name}: ${result}`);
+    red((n) => { n[name].result = "skipped"; }, `${name}: skipped although it had to run`);
+    for (const job of Object.keys(list)) {
+      red((n) => { delete n[name].outputs[job]; }, `${name} / ${job}: expected but not needed`);
+      red((n) => { n[name].outputs[job] = ""; }, `${name} / ${job}: expected but not needed`);
+      // The called workflow itself reports success here: only the job's own result shows the skip.
+      red((n) => { n[name].outputs[job] = "skipped"; }, `${name} / ${job}: skipped although it had to run`);
+      red((n) => { n[name].outputs[job] = "cancelled"; }, `${name} / ${job}: cancelled`);
+    }
+    red((n) => { delete n.scope.outputs[`${name}-run`]; }, `${name}: scope decision unreadable`);
+  }
+  red((n) => { n.scope.outputs["u14-harness-run"] = "false"; }, "ran although the scope says skip");
+  red((n) => { n.scope.outputs["ci-run"] = "false"; }, "ci: wrong scope");
+  red((n) => { delete n.scope.outputs["u11-cockpit-visual"]; }, "u11-cockpit / visual: expectation unreadable");
+  for (const result of ["failure", "cancelled", "skipped"]) red((n) => { n.scope.result = result; }, `scope: ${result}`);
+  red((n) => { delete n.scope; }, "scope: missing");
+  red((n) => { n.extra = { result: "success" }; }, "extra: called but not judged");
+  red((n) => { n["u11-native"].result = "failure"; }, "u11-native: failure");
+  red((n) => { n["u11-native"].result = "cancelled"; }, "u11-native: cancelled", "pull_request");
+  assert.equal(needsVerdict({ event: "push", needs: good() }).ok, false);
+  for (const needs of [null, undefined, [], "x"]) assert.equal(needsVerdict({ event: "merge_group", needs }).ok, false);
+  // An unneeded family counts whether GitHub calls the empty call success or skipped.
+  for (const result of ["success", "skipped"]) assert.equal(judge((n) => { n.scope.outputs["u14-harness-run"] = "false"; n["u14-harness"] = { result, outputs: { engine: "skipped" } }; }).ok, true, result);
+});
+
+test("#3034 a draft reports under another name, so it never fills the required one", { skip: !HAVE_YAML }, () => {
+  const jobs = replay(UNRELATED, { ...PULL, pull: { ...PULL.pull, draft: true } });
+  assert.equal(verdictOf(jobs, `${RESULT} (draft)`), "success");
+  assert.ok(!jobs.some((j) => j.name === RESULT));
+  assert.equal(jobs.filter((j) => /^desktop \//.test(j.name) && j.conclusion !== "skipped").length, 0);
+});
+
+test("#3034 a pull request is scoped as each family scopes it, on the exact merge commit only", (t) => {
+  const s = scratch(t);
+  const families = Object.keys(JOBS).filter((name) => !["ci", "repo-checks"].includes(name));
+  const bodyOf = (name) => {
+    const text = wfText(`.github/workflows/${name}.yml`), lines = text.slice(text.indexOf("\n  queue-scope:\n")).split("\n      - id: scope\n")[1].split("\n"), body = [];
+    for (const line of lines.slice(lines.findIndex((l) => /^ {8}run: \|$/.test(l)) + 1)) { if (line.trim() && !line.startsWith("          ")) break; body.push(line.slice(10)); }
+    return { body: body.join("\n"), env: Object.fromEntries(["QUEUE_PATHS", "VISUAL_PATHS", "MAC_PATHS"].map((key) => [key, new RegExp(`^ +${key}: (.+)$`, "m").exec(text)?.[1] ?? ""])) };
+  };
+  const steps = families.map((name) => [name, bodyOf(name)]);
+  let last;
+  for (const files of [["docs/a.txt"], ["scripts/merge-gates/rules.mjs"], ["desktop/native/a.swift", "docs/ü.txt"], ["desktop/native/README.md"], ["cli/internal/quota/x.go"], ["desktop/cockpit/x.ts"], ["clients/swift/ModelPlanWire/x.swift"]]) {
+    s.git("checkout", "-qB", "topic", s.main);
+    const head = s.commit(...files);
+    s.git("checkout", "-qB", "merge", s.main);
+    s.git("merge", "-q", "--no-ff", "-m", "merge", head);
+    last = { EVENT: "pull_request", PR_HEAD: head, DRAFT: "false", GROUP_SHA: "", BASE: "" };
+    const r = s.run(last);
+    assert.equal(r.status, 0, r.log);
+    for (const [name, { body, env }] of steps) {
+      const out = join(s.repo, ".git", "family");
+      writeFileSync(out, "");
+      const own = spawnSync("bash", ["-e", "-c", body], { cwd: s.repo, encoding: "utf8", env: { ...process.env, ...env, BASE: "HEAD^1", EVENT: "pull_request", GITHUB_WORKSPACE: root, GITHUB_OUTPUT: out, RUNNER_TEMP: join(s.repo, ".git"), QUEUE_MAC_MODE: "train" } });
+      assert.equal(own.status, 0, `${name}: ${own.stderr}`);
+      const said = Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split("=")));
+      for (const key of ["run", ...(name === "u11-cockpit" ? ["visual"] : [])]) assert.equal(r.outputs[`${name}-${key}`], said[key], `${files[0]}: ${name}.${key}`);
+    }
+    const draft = s.run({ ...last, DRAFT: "true" }).outputs;
+    assert.deepEqual(Object.keys(draft).filter((key) => draft[key] === "true").sort(), ["ci-run", "repo-checks-run"]);
+  }
+  for (const [label, over] of [["stale head", { PR_HEAD: s.main }], ["another commit in the run", { GITHUB_SHA: s.main }], ["no draft state", { DRAFT: "" }], ["unreadable head", { PR_HEAD: "x" }]]) {
+    const r = s.run({ ...last, ...over });
+    assert.notEqual(r.status, 0, label);
+    assert.equal(r.text, "", label);
+  }
+  s.git("checkout", "-q", "topic");
+  assert.notEqual(s.run(last).status, 0, "the head itself instead of its merge");
 });

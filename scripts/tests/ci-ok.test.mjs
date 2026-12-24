@@ -3,10 +3,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { finalVerdict } from "../ci-ok/final.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
-import { changeScope, checksVerdict, DRAFT_TITLE, FAMILIES, newestRuns, NO_MARKDOWN, readCommit, shardsOf, testedCommit } from "../ci-ok/checks.mjs";
+import { changeScope, checksVerdict, DRAFT_TITLE, FAMILIES, newestRuns, readCommit, shardsOf, testedCommit } from "../ci-ok/checks.mjs";
+import { NO_MARKDOWN } from "../ci-ok/queue-scope.mjs";
 import { compare, oldResults } from "../ci-ok/checks-compare.mjs";
 import { requiredJobNames, SHARED_SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SHARED_SCOPE_SHA, TRAIN_REQUIRED, WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
 import { DRAFT_DEFERRED_TITLE } from "../merge-gates/rules.mjs";
@@ -208,15 +209,8 @@ test("#3034: the newest run decides, and an unreadable read is never green", asy
   assert.throws(() => testedCommit("pull_request", HEAD, [run({})]), /no single tested merge/);
 });
 
-test("#3034: nothing is live: the draft workflow starts by hand only and reports under a name no rule asks for", () => {
-  const text = file(".github/workflows/checks-draft.yml");
-  assert.deepEqual([.../^on:\n((?: {2}.*\n)+)/m.exec(text)[1].matchAll(/^ {2}(\w+):/gm)].map((m) => m[1]), ["workflow_dispatch"]);
-  assert.match(text, /^permissions:\n {2}contents: read\n {2}actions: read\njobs:/m);
-  const name = /^ {4}name: (.*)$/m.exec(text)[1];
-  assert.ok(!["checks", ...Object.values(resultNames)].includes(name));
-  for (const path of FAMILIES) assert.doesNotMatch(file(path), /checks\.mjs/, path);
-  // Why the name matters: today two jobs already report "checks", so the final name needs them renamed first.
-  for (const path of [CI, ".github/workflows/repo-checks.yml"]) assert.match(file(path), /^ {2}checks:\n(?! {4}name:)/m, path);
+test("#3034: no workflow runs the verdict that reads other runs over the API", () => {
+  for (const name of readdirSync(new URL(".github/workflows/", root))) assert.doesNotMatch(file(`.github/workflows/${name}`), /ci-ok\/checks(?:-compare)?\.mjs/, name);
 });
 
 test("#3034: the comparison names what each side called red", () => {

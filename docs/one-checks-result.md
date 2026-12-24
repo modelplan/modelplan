@@ -1,55 +1,103 @@
 # One required result for all checks (#3034)
 
-**Preparation. Nothing here is live.** No ruleset, required check, job name or trigger has changed. Landing is not before
-2026-12-26 22:00Z, only after the architecture review, and never on the same day as #3036. State of the repository described
-here: main at `d64600881`.
+**Draft. Nothing here is live.** No ruleset, required check, job name, trigger or existing workflow file has changed. By the
+decision of 2026-12-24 on the issue, it is built the native way: one workflow calls the present ones and its last job reads
+`needs`. It goes live after #3036, not before. Order: lanes and native auto-merge (#2565), then the review result (#3036), then
+this. State of the repository described here: main at `d64600881`.
 
 ## What exists now
 
 | File | What it does |
 |---|---|
-| `scripts/ci-ok/checks.mjs` | The verdict: compares the jobs a change needs with the jobs that ran on one commit |
-| `scripts/ci-ok/checks-compare.mjs` | Puts the verdict beside the thirteen old results, for the replay and for the day both run |
-| `.github/workflows/checks-draft.yml` | Starts the verdict by hand (`workflow_dispatch` only), as "checks (draft, not required)" |
-| `scripts/tests/ci-ok.test.mjs` | The negative tests; repo-checks already runs this file |
+| `.github/workflows/checks.yml` | The one workflow. One scope job, a call of `ci.yml` and of the 20 family workflows, and the last job `checks result`. Its only trigger is `workflow_call`, and nothing calls it |
+| `scripts/ci-ok/needs-verdict.mjs` | The verdict of the last job, from `needs` alone: **0 API requests** |
+| `scripts/ci-ok/queue-scope.mjs` | Today's scope script of merge groups. New: it can also decide a pull request, only when asked with `PR_HEAD`; no live workflow asks |
+| `scripts/tests/queue-scope.test.mjs` | Replays the real workflow files as one run, for a pull request and a merge group, and holds the negative tests |
+| `scripts/ci-ok/checks.mjs`, `checks-compare.mjs` | Proof only: an independent verdict over finished runs, for the replay. No workflow runs them |
 
-The expected jobs come from the table the merge gate uses (`TRAIN_REQUIRED` and `WEBKIT_SHARDS` in
-`scripts/merge-gates/queue-mac.mjs`), so there is no second list. The scope is read twice: as each run recorded it, and
-computed again from the change and the path lists of the tested commit.
+The earlier `checks-draft.yml`, which read other runs over the API, is gone.
 
-| Finding | Verdict |
+| Finding | The one result |
 |---|---|
-| A needed job is missing, failed, was cancelled, was skipped or appears twice | failure, with the job's name |
-| A run recorded "not needed" although the change needs the family | failure, "wrong scope" |
-| A family ran although it was not needed | accepted |
-| A job has not finished, or a draft defers it | pending |
-| GitHub's data cannot be read | the command fails |
+| A called workflow is missing, failed or was cancelled | red |
+| A job behind a required result failed, was cancelled, is missing, or was skipped although it had to run | red, with the job's name |
+| A job ran although the scope said it was not needed | red, scope and job conditions disagree |
+| The scope job failed, looked at another commit, or left a decision unreadable | red |
+| A Mac family has a red leg in a merge group | red (see point 3 below) |
+| The pull request is a draft | reported as `checks result (draft)`, so the required name stays open |
 
-Only success ends with exit code 0. Every job keeps its own name and log; the verdict only reads them.
+A stale commit cannot be judged: `needs` only holds jobs of the same run, and the scope job stops when the checkout is not the
+event's own commit. Main's copy of the verdict judges the change, not the change's own copy.
 
-The desktop native smoke is reported but not judged. `modelplan-gates` judges it today and waits for a retry when no hosted Mac
-was free. A red required check would instead drop the group from the queue.
+## What the switch changes
 
-## Must be settled before landing
+All in one change. Existing workflow files edited for this draft: **none**.
 
-1. **The name "checks" is taken.** `ci.yml` and `repo-checks.yml` each have a job that already reports a check called `checks`
-   from the same app. A ruleset that asks for `checks` would accept either of them. Use another name, for example
-   `checks result` (recommended), or rename both jobs first, which also touches `TRAIN_REQUIRED`, `draft-proof.mjs` and the
-   repo-checks reuse marker.
-2. **Some families are not in the train.** `train.yml` does not call official-visuals, transport-fuzz, u11-cockpit,
-   u11a-aggregate or u14-harness, and it runs only the macOS side of u4b-engine-client and u6-engine-store-core. If these leave
-   the merge group first, their assertions no longer run on every combined commit. Add them to `train.yml` and
-   `scripts/train/policy.json` before that. The runs on main pushes do not replace this: they are filtered by path and the
-   train proof does not read them.
-3. **The replay contradicts "eight families failed 0 times".** See the replay below: u14-engine-drive, u14-harness and
-   u10-candidate did fail in merge groups that week. Check the reason for each before its family leaves the merge group.
-4. **Where the live result lives.** It has to be a direct job of `ci.yml` that needs every family and always runs. A check
-   inside a called workflow is named "caller / job" and would not match a plain name.
-5. **Metadata events.** repo-checks also runs when a PR body or label changes. Those checks (rows 18 and 63 to 66) need a
-   required result on these events too.
-6. **The gate changes in the same landing**, because it expects the jobs of the merge group: `queue-mac.mjs`, `rules.mjs`
-   (1945-1955), `hosted-retry.mjs`, `unfinished.mjs`, `draft-proof.mjs` in `scripts/merge-gates/`, `decide.mjs` and `shadow.mjs`
-   in `scripts/auto-merge/`, `scripts/ci-ok/results.json`, and their tests.
+**Names**
+
+| Today | After the switch |
+|---|---|
+| 13 required results (`scripts/ci-ok/results.json`) | one, `checks result`, bound to the GitHub Actions app |
+| Pull request jobs `cli`, `engine`, `webkit-shard / 1` and so on | `ci / cli`, `u14-harness / engine`, `u11-cockpit / webkit-shard / 1`, as merge groups show the families today |
+| Workflow names `ci`, `desktop`, `repo checks` and the others on pull requests | one run named `checks`; the old names stay for main pushes and manual starts |
+
+The name is not `checks` alone: `ci.yml` and `repo-checks.yml` have a job of that name, and every head tested before the switch
+already carries a green check called `checks` that would satisfy the rule.
+
+**Inputs.** No workflow gets a new input. On pull requests the families now receive the same `queue_run` (and `queue_visual`,
+`queue_rocket_frozen_base`) as in merge groups, so their own scope and result jobs skip. `desktop.yml` is the exception: its Mac
+jobs on pull requests hang on its own scope job, so it keeps deciding there, and both decisions must agree. New output:
+`native-smoke` in `desktop.yml` (point 3).
+
+**Concurrency groups.** New: `checks-pr-<number>`, cancelled by a newer head; `checks-<run id>` for merge groups. The groups of
+the called workflows stay, because GitHub applies them to called workflows as well. Two consequences:
+
+- While a family still has its own `pull_request` trigger, its run and the called one share a group and cancel each other. Old
+  and new cannot run side by side on pull requests. In merge groups the group is the run id, so there they could, at twice the cost.
+- A newer head now also cancels the older head's repo-checks, which today run to the end.
+
+**Permissions.** The top level is `contents: read`. Each call grants what `ci.yml` grants it today, including `issues: write`
+for `desktop.yml` (only its nightly alert uses it, but GitHub checks the grant before a run starts). New on pull requests: that
+grant is now part of a pull request run; a pull request from a fork still gets a read-only token. The call of `ci.yml` also
+grants `checks: read` and `issues: write`, but only until its family calls are gone.
+
+**Files edited at the switch**
+
+| File | Edit |
+|---|---|
+| `checks.yml` | add the triggers `pull_request` (opened, synchronize, reopened, ready_for_review) and `merge_group` |
+| `ci.yml` | remove both triggers, `shared-queue-scope`, the 20 family calls and the 12 `<family>-result` jobs; drop the scope condition from cli, codex and checks. The tests replay `ci.yml` with exactly this edit |
+| the 12 family workflows with a required result | remove `pull_request`; remove the `result` job, and the `queue-scope` job where nothing else reads it (not in `desktop.yml`) |
+| `desktop.yml` | add the output `native-smoke` |
+| `needs-verdict.mjs` | judge `native-smoke` |
+| `draft-proof.mjs`, the reuse step in `repo-checks.yml` | both look for earlier runs of their own workflow. Until they look for `checks.yml`, they find none and run everything again: safe, but slower |
+| `codex-review.yml`, `pr-review.yml`, `pr-review-sol.yml`, `design-capture-readiness.yml`, `rerun-once.yml`, and the scripts in `scripts/pr-review/` that read runs of `ci.yml` | they wait for the old workflow names on pull requests |
+| `data-sync.yml` | starts `ci.yml` and `repo-checks.yml` by hand for its own pull request; it needs a start of `checks.yml` |
+| `queue-mac.mjs`, `rules.mjs`, `hosted-retry.mjs`, `unfinished.mjs`, `scripts/auto-merge/` | they know the old names; what #3036 has not removed by then has to change here |
+
+**Files deleted at the switch:** `scripts/ci-ok/results.json`, `scripts/ci-ok/checks.mjs`, `scripts/ci-ok/checks-compare.mjs` and
+their tests in `scripts/tests/ci-ok.test.mjs`. `final.mjs` stays, the new verdict uses it. No workflow file is deleted: main
+pushes, the train and manual starts still use them.
+
+## Must be settled before the switch
+
+1. **Metadata events.** `repo-checks.yml` also runs when a title, body or label changes (rows 18 and 63 to 66). A run of only
+   those checks must not replace a red `checks result` on the same head, and `needs` cannot see the earlier run. Recommended:
+   these five rows move into the review result of #3036, which reads head, body and labels again before it publishes. Until then
+   `repo-checks result` has to stay required beside the one result.
+2. **How long reviews wait.** Reviews start when `ci` is green. In one run they would wait for all families. Either they
+   read the `ci / ci result` job, or the caller takes the path `ci.yml` and today's three jobs move to a new file. The second
+   leaves every reader of `ci.yml` as it is, but still makes them wait for the whole run.
+3. **Native smoke and Mac legs.** Today `modelplan-gates` judges them and waits for a retry when no hosted Mac was free. #3036
+   removes that gate. The one result is red when the smoke fails or is cancelled, so a group without a free Mac drops out of the
+   queue. A smoke that was wrongly skipped is seen only with the new `desktop.yml` output. #3032 edits that file now, so the
+   output is left for the switch.
+4. **Some families are not in the train.** `train.yml` does not call official-visuals, transport-fuzz, u11-cockpit,
+   u11a-aggregate or u14-harness, and it runs only the macOS side of u4b-engine-client and u6-engine-store-core. This change keeps
+   the whole coverage of the merge group. Before any of them leaves the group later, it must be added to `train.yml` and
+   `scripts/train/policy.json`, or its assertions are lost.
+5. **The replay contradicts "eight families failed 0 times".** u14-engine-drive, u14-harness and u10-candidate did fail in merge
+   groups that week (see the replay). This too only matters when families leave the merge group.
 
 ## Every assertion of today
 
@@ -189,7 +237,9 @@ Assertions that the thirteen results do not cover, listed so that they are not l
 | Go tests of the release tag | CLI candidate | `release.yml` |
 | Distribution tests, reviewed CLI pin, app name and edition, bundled helper, private SPI scan, signing and notarization | macOS candidate | `macos-release.yml` |
 
-## Target for the merge group
+## Later target for the merge group
+
+Not part of this change, which keeps the present coverage.
 
 Stays: ci, repo-checks, the desktop pins, compile, native partition and smoke when affected, affected browser tests
 (u11-cockpit) and engine tests (u14-harness, u14-engine-drive), and the u10-candidate contracts until its two failures are
@@ -197,7 +247,27 @@ explained. Leaves, for the head and the train: official-visuals, transport-fuzz,
 u4b-engine-client and u6-engine-store-core. This leaves six families, not the eight the issue counts; the engine families stay
 because the issue wants affected engine tests in the group and because they (and u10-candidate) did fail there.
 
-## Replay of 2026-12-17 to 2026-12-24
+## Replay through the new verdict
+
+The job records already read were also put through `needs-verdict.mjs`, without any new request. 132 merge groups had records
+of all 13 workflows; 78 more were incomplete and are not counted.
+
+| Old results | New result | Groups |
+|---|---|---:|
+| green | green | 70 |
+| red | red | 39 |
+| green | red | 20 |
+| red | green | 3 |
+
+- **20 stricter.** In 5 the native smoke was cancelled, which the thirteen do not judge. In 9 a job had failed or been cancelled
+  in a family that did not report a result job yet. In 6 `ci.yml` had skipped its jobs under the old reuse rule for equal trees,
+  which no longer exists.
+- **3 less strict** (`a19705c9f`, `638656026`, `0eb09b376`): only old result jobs had been cancelled; every needed job had passed.
+- **Not covered:** all 132 are from the time of separate runs. No record of the present layout, where one `ci.yml` run calls the
+  families (since 2026-12-23T05:12Z), was complete in the data. Pull request heads were not put through this verdict, because the
+  scope of their tested merge commit is not in the data.
+
+## Replay of 2026-12-17 to 2026-12-24 with the independent verdict
 
 **Incomplete.** Nine of the 14 half-day windows were read in full: 2026-12-17 to 2026-12-19, 2026-12-20 from 12:00, 2026-12-21
 until 12:00 and 2026-12-22 until 12:00. The hourly API budget ended the replay; the rest will be delivered as a file.
@@ -255,33 +325,26 @@ Needed for these windows, for every commit that has a listed attempt, from all 1
 
 - per run: `id`, `path`, `event`, `head_sha`, `head_branch`, `head_repository.full_name`, `display_title`, `run_number`, `run_attempt`, `status`, `conclusion`, `created_at`, `referenced_workflows` (`ref`, `sha`);
 - per attempt: `status`, `conclusion`, `updated_at`;
+- for the present layout: merge group runs of `ci.yml` from 2026-12-23T05:12Z on, with all their jobs (more than 100 per run);
 - per job of each attempt: `run_id`, `head_sha`, `name`, `status`, `conclusion`, and `steps` (`name`, `conclusion`).
 
-## To delete later
+## Steps to delete later
 
-Not in this change, and only after the ruleset asks for the one result.
+After the switch has held for seven days. No assertion is lost: each runs elsewhere on the same commit.
 
 | What | Where | Condition |
 |---|---|---|
-| Each family's own result job | the 13 files named in `scripts/ci-ok/results.json` | the ruleset no longer asks for the 13 names |
-| The `<family>-result` jobs | `ci.yml` | same |
-| The local `queue-scope` jobs and the families' own `pull_request` triggers | the 12 family workflows | `ci.yml` calls the families at the PR head too |
 | Repeated `check-source-policy.mjs` steps (rows 73, 76, 82, 105, 109, 111 and the part in row 98) | official-visuals, transport-fuzz, u11-cockpit, u4-swift-wire, u4b-engine-client, u6-engine-store-core, u10-candidate | repo-checks (row 19) runs it on the same commit |
 | Visual and font pack checks inside row 98 | u10-candidate | official-visuals is in the train |
-| `checks-draft.yml`, `checks-compare.mjs` | this preparation | the parallel day is over |
 
-No family workflow file can go: `ci.yml` and the train call them, and the jobs keep their names and logs.
+## Order and way back
 
-## Landing order
+1. #2565, then #3036.
+2. Architecture review, and a decision on points 1 to 3 above.
+3. The missing replay data is judged, and injected faults (missing, cancelled, wrongly skipped, wrong scope, stale commit) block on
+   GitHub itself, not only in the tests.
+4. Export ruleset 26672630. Make the switch, then replace the 13 contexts with `checks result`.
 
-1. Architecture review, and a decision on points 1 to 3 above.
-2. Add the missing families to the train and see one full green train.
-3. From 2026-12-26 22:00Z at the earliest: run the one result beside the thirteen for 24 hours and compare them with
-   `checks-compare.mjs`. Any difference stops the landing. That tool can use up the hourly API budget that other tools of the
-   same login need: use short windows and a high `--reserve`, or give it delivered data.
-   The missing replay windows must be judged before this step.
-4. Export ruleset 26672630, then replace its 13 CI contexts with the one result. `modelplan-gates` stays required.
-5. Change the merge group and the gate together, then delete what is listed above.
-
-**Way back:** restore the exported ruleset. The thirteen result jobs must stay until the one result has proved itself, because
-the restored ruleset asks for them.
+**Way back:** restore the exported ruleset first, then revert the switch. The restored ruleset asks for the 13 old results, and
+the switch removes their jobs, so a pull request needs the revert before it can merge. To have the old jobs ready for seven days,
+as the issue asks, remove only the triggers at the switch and delete the jobs a week later. Rehearse the way back first.

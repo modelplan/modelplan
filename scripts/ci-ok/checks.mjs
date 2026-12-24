@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// #3034: one result for the thirteen required ones. PREPARATION: nothing requires or triggers this verdict yet.
+// #3034, PROOF ONLY: no workflow runs this. The one result is built from checks.yml and needs-verdict.mjs, which read `needs` and
+// ask GitHub for nothing. This independent verdict judges finished runs of the thirteen workflows for the replay.
 //
 // It compares the jobs a change needs with the jobs that ran on one commit, read from GitHub's own job records, and names every
 // job that failed, was cancelled, is missing or was skipped although it had to run. Three sources must agree:
@@ -21,7 +22,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import resultNames from "./results.json" with { type: "json" };
 import { touchesProducerScope } from "./producer-scope.mjs";
-import { matches, pathList } from "./queue-scope.mjs";
+import { matches, NO_MARKDOWN, pathList } from "./queue-scope.mjs";
 import { queueFamilyRuns, requiredJobNames, scopeDecision, sharedQueueScope, TRAIN_REQUIRED, WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
 
 const CI = ".github/workflows/ci.yml", REPO_CHECKS = ".github/workflows/repo-checks.yml", DESKTOP = ".github/workflows/desktop.yml";
@@ -34,9 +35,6 @@ const CI_JOBS = ["cli", "codex", "checks"];
 const short = (path) => path.slice(path.lastIndexOf("/") + 1, -".yml".length);
 const entriesOf = (path) => TRAIN_REQUIRED.filter((e) => e.workflow === path && e.key !== "native-smoke");
 const done = (job, conclusion) => job.status === "completed" && job.conclusion === conclusion;
-
-// Families whose pull-request scope job leaves Markdown files out. checks.test keeps this equal to the workflows.
-export const NO_MARKDOWN = Object.freeze(["desktop", "u10-candidate", "u14-engine-drive", "u4-swift-wire", "u4b-engine-client", "u6-engine-store-core"]);
 
 // The scope of a change: Map("<workflow>:<output>" -> must run). workflowText(path): the workflow file of the tested commit.
 export function changeScope({ event, paths, workflowText }) {

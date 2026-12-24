@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-// #3034: puts the one result (checks.mjs) beside the thirteen old results, for a replay of finished runs and for the day both
-// stand side by side. Read-only. Each failed or cancelled attempt of the thirteen workflows in the window is one case, judged
-// with the newest run of every other workflow that had started by the time that attempt ended. --green adds that many of the
+// #3034, PROOF ONLY: puts the independent verdict (checks.mjs) beside the thirteen old results, for the replay of finished runs.
+// Read-only. Each failed or cancelled attempt of the thirteen workflows in the window is one case, judged with the newest run of every other workflow that had started by the time that attempt ended. --green adds that many of the
 // newest green commits per event, which must stay green. A commit is held to the cockpit shard list of its own workflow, because
 // that list grew during the replayed week; the live verdict holds it to main's. For commits from before today's scope rule the
 // recorded scope is taken as it is (scopeRecomputed: false).
