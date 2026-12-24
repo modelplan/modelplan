@@ -122,6 +122,11 @@ func antigravityAgyDefaultLookup() string {
 	return p
 }
 
+func (antigravityAdapter) programKind() string {
+	home, _ := os.UserHomeDir()
+	return installedKind(antigravityAgyLookup(), "agy", filepath.Join(home, ".gemini", "bin", "agy"))
+}
+
 // antigravityAgyIdentity identifies one executable file (resolved path, size, mtime), so a version or a block
 // follows the file.
 type antigravityAgyIdentity struct {

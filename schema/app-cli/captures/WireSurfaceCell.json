@@ -1,0 +1,24 @@
+{
+  "value": {
+    "en": "Weekly",
+    "zh": "周"
+  },
+  "unit": {
+    "en": "Weekly",
+    "zh": "周"
+  },
+  "detail": {
+    "en": "Weekly",
+    "zh": "周"
+  },
+  "detailShort": {
+    "en": "Weekly",
+    "zh": "周"
+  },
+  "mark": "warning",
+  "emphasis": "value",
+  "bar": {
+    "lit": 7,
+    "needle": 0.5
+  }
+}

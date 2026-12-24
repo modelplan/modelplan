@@ -374,9 +374,8 @@ whose `walkthrough (synthetic)` and `notch-geometry` jobs ran and passed (#2552)
 the train runs and the walkthrough run again, and refuses when the walkthrough's attempt changed or it is no longer green (#2818).
 
 For a macOS release, record the exact candidate SHA and its own current passing train run and attempt. The
-[release runbook](../desktop/native/update/README.md#releasing) freezes landing only for selecting that SHA and dispatching
-the release workflow with `expected_sha`; once the dispatch head matches, ordinary landing resumes while evidence is
-collected. A newer `green` alone does not establish proof for the candidate.
+[release runbook](../desktop/native/update/README.md#releasing) dispatches the release workflow with `expected_sha`; the
+commit may lie behind main's head, so landing does not pause for it. A newer `green` alone does not establish proof for the candidate.
 
 A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
 on the same commit. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
@@ -852,6 +851,28 @@ queue. The queue's full GUI leg and the nightly stay as they are.
   no GUI leg (its selection disagreed with the gate's), fails it. A PR GUI run never counts as the PR's own `desktop` run
   in the CI check, and a `desktop` dispatch run with that title re-evaluates the PR it names (`merge-gates.yml`). PRs
   with no mapped class are unaffected.
+
+## Pull request Mac lanes (#3032)
+
+Three hosted Mac jobs of pull requests share three lanes, so at most three of those run at once. Merge groups,
+the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lane
+follows the last digit of the pull request number:
+
+| Last digit | Concurrency group |
+|---|---|
+| 0, 1, 2, 3 | `mac-pr-lane-0-3` |
+| 4, 5, 6 | `mac-pr-lane-4-6` |
+| 7, 8, 9 | `mac-pr-lane-7-9` |
+
+The jobs are `compile-hosted` (`mac-compile.yml`), `design-captures` (`design-captures.yml`) and the hosted
+pull request run of `native-headless` (`desktop.yml`, also a dispatch with `pr=`). Each uses `queue: max`
+without `cancel-in-progress`: GitHub keeps up to 100 waiting jobs in a group and cancels further ones, and it
+does not guarantee their order. Every other run of these jobs gets its own group. A lane cancels nothing:
+`desktop` and `design-captures` cancel an outdated head with the workflow-level group of its pull request.
+`mac-compile` cancels none, so the compile of an outdated head finishes in its lane first.
+
+A draft starts no `design-captures` job unless it carries the label `pictures`
+([design-captures.md](design-captures.md#pictures-of-a-draft), #3044).
 
 ## Mac compile pools
 

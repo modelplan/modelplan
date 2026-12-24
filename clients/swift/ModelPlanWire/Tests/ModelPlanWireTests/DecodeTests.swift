@@ -636,16 +636,21 @@ extension DecodeTests {
         struct Scenes: Decodable { struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }; let scenes: [Scene] }
         let url = captures.appendingPathComponent("../surfaces/scenes.json").standardizedFileURL
         let scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes
-        XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine"])
+        XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine", "months", "week_and_month", "mcp"])
         for scene in scenes {
             for surface in [scene.surfaces.glance, scene.surfaces.widget] {
                 XCTAssertTrue(surface.state.isKnown, scene.name)
                 XCTAssertTrue((1...8).contains(surface.rows.count), scene.name)
+                XCTAssertTrue(surface.restRows.isEmpty, scene.name)
                 for row in surface.rows + surface.restRows {
                     XCTAssertFalse(row.spoken.en.isEmpty || row.spoken.zh.isEmpty, scene.name)
                     XCTAssertTrue(row.kind.isKnown, scene.name)
                     XCTAssertTrue(row.mark.isKnown, scene.name)
                     XCTAssertTrue(row.emphasis.isKnown, scene.name)
+                    for cell in [row.short, row.long].compactMap({ $0 }) {
+                        XCTAssertTrue(cell.mark.isKnown && cell.emphasis.isKnown, scene.name)
+                        XCTAssertFalse(cell.value.en.isEmpty || cell.value.zh.isEmpty, scene.name)
+                    }
                 }
             }
         }

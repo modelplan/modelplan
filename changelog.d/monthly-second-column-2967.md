@@ -1,0 +1,1 @@
+The engine's rows for the native Glance and widget (`surfaces/query`) carry two quotas per subscription, five hours and the week or month, call a monthly quota "month", never use ZCode's MCP call count as the main number, and name the others in the last row from nine subscriptions on.

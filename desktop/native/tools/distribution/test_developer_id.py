@@ -38,6 +38,10 @@ MACHO = b'\xcf\xfa\xed\xfe'
 FAT = b'\xca\xfe\xba\xbe'
 
 
+# The accepted release commit (#3059); GITHUB_SHA below is the head the run was dispatched at.
+SOURCE = 'c' * 40
+
+
 def trusted_env(**changes):
     env = dict(SECRETS, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/main',
                GITHUB_REPOSITORY='modelplan/modelplan', GITHUB_SHA='b' * 40, GITHUB_RUN_ID='1',
@@ -572,7 +576,7 @@ class Notarization(unittest.TestCase):
 
     def test_accepted_stapled_build_gets_a_truthful_receipt(self):
         mac = FakeMac(self.app); self.signed(mac)
-        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin)
+        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE)
         receipt = json.loads((self.output / 'build-receipt.json').read_text())
         self.assertEqual(receipt['signing'], 'Developer ID Application')
         self.assertEqual(receipt['teamID'], TEAM)
@@ -581,7 +585,7 @@ class Notarization(unittest.TestCase):
         self.assertEqual(receipt['notaryRequestID'], '11111111-2222-4333-8444-555555555555')
         self.assertEqual(receipt['bundleIdentifier'], 'ai.modelplan.app')
         self.assertEqual(receipt['architectures'], ['arm64'])
-        self.assertEqual(receipt['sourceCommit'], 'b' * 40)
+        self.assertEqual(receipt['sourceCommit'], SOURCE)
         sums = (self.output / 'SHA256SUMS').read_text()
         self.assertIn('  ModelPlan-arm64.zip\n', sums)
         self.assertIn(sha(self.output / 'ModelPlan-arm64.zip'), sums)
@@ -629,7 +633,7 @@ class Notarization(unittest.TestCase):
 
                 with patch.object(mac, 'dispatch', side_effect=fail_check):
                     with self.assertRaisesRegex(devid.StageError, 'synthetic archive check failure'):
-                        devid.notarize_app(self.app, output, trusted_env(), self.root, mac, pin_file=self.pin)
+                        devid.notarize_app(self.app, output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE)
                 self.assertTrue((output / 'ModelPlan-arm64.zip').is_file())
                 self.assertFalse((output / 'build-receipt.json').exists())
                 self.assertFalse((output / 'SHA256SUMS').exists())
@@ -644,7 +648,7 @@ class Notarization(unittest.TestCase):
                 if not (self.root / devid.STATE / 'signing-record.json').exists():
                     self.signed(mac)
                 with self.assertRaisesRegex(devid.StageError, 'notari'):
-                    devid.notarize_app(self.app, output, trusted_env(), self.root, mac, pin_file=self.pin)
+                    devid.notarize_app(self.app, output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE)
                 self.assertFalse((output / 'build-receipt.json').exists())
                 self.assertFalse((output / 'ModelPlan-arm64.zip').exists())
                 self.assertFalse(any(path.suffix == '.p8' for path in self.root.rglob('*')))
@@ -652,19 +656,26 @@ class Notarization(unittest.TestCase):
     def test_gatekeeper_must_name_a_notarized_developer_id_source(self):
         mac = FakeMac(self.app, spctl_source='Developer ID'); self.signed(mac)
         with self.assertRaisesRegex(devid.StageError, 'Gatekeeper'):
-            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin)
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE)
         self.assertFalse((self.output / 'build-receipt.json').exists())
 
     def test_notarization_needs_a_signed_record(self):
         with self.assertRaises(devid.StageError):
-            devid.notarize_app(self.app, self.output, trusted_env(), self.root, FakeMac(self.app), pin_file=self.pin)
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, FakeMac(self.app), pin_file=self.pin, source_commit=SOURCE)
+
+    def test_3059_the_receipt_needs_the_accepted_commit_never_the_dispatched_head(self):
+        mac = FakeMac(self.app); self.signed(mac)
+        for source in (None, '', 'c' * 12, 'C' * 40, 'main'):
+            with self.subTest(source=source), self.assertRaisesRegex(devid.StageError, '--source-commit'):
+                devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=source)
+        self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
 
     def test_helper_changed_after_signing_is_refused(self):
         mac = FakeMac(self.app); self.signed(mac)
         helper = self.app / 'Contents/Helpers/modelplan-credential-agent'
         helper.write_bytes(helper.read_bytes() + b'tampered')
         with self.assertRaises(devid.StageError):
-            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin)
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE)
         self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
 
 
@@ -711,7 +722,7 @@ class UpdaterBuild(unittest.TestCase):
         self.assertLess(order.index(version / 'Updater.app/Contents/MacOS/Updater'), order.index(version / 'Updater.app'))
         self.assertEqual(order[-1], self.app)
         self.assertFalse(any(path.is_symlink() for path in order))
-        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=self.update())
+        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE, update=self.update())
         receipt = json.loads((self.output / 'build-receipt.json').read_text())
         self.assertIs(receipt['updateCandidate'], True)
         self.assertEqual(receipt['updateFeedURL'], self.FEED)
@@ -735,7 +746,7 @@ class UpdaterBuild(unittest.TestCase):
     def test_notarizing_with_another_update_configuration_is_refused(self):
         mac = FakeMac(self.app); self.sign(mac, self.update())
         with self.assertRaisesRegex(devid.StageError, 'update configuration'):
-            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=None)
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE, update=None)
         self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
 
     def test_missing_or_linked_public_key_file_is_refused(self):
@@ -768,7 +779,7 @@ class BetaCockpitPackage(unittest.TestCase):
         devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=lambda: SYNTH_CA)
         record = devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin, update=self.update(),
                                 beta_cockpit=beta_cockpit)
-        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=self.update(),
+        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE, update=self.update(),
                            beta_cockpit=beta_cockpit)
         return record, json.loads((self.output / 'build-receipt.json').read_text())
 
@@ -824,7 +835,7 @@ class BetaCockpitPackage(unittest.TestCase):
         record = json.loads(record_file.read_text())
         record_file.write_text(json.dumps(dict(record, cockpitEntry='closed')))
         with self.assertRaisesRegex(devid.StageError, 'cockpit entry'):
-            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=self.update(),
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE, update=self.update(),
                                beta_cockpit=True)
 
     def test_the_workflow_opens_the_entry_only_for_the_beta_channel_release_package(self):
@@ -858,7 +869,7 @@ class OwnerTestPackage(unittest.TestCase):
         record = self.sign(mac, True)
         self.assertIs(record['ownerTestBuild'], True)
         self.assertEqual(mac.signed[-1], self.app)
-        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, owner_test=True)
+        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE, owner_test=True)
         receipt = json.loads((self.output / 'build-receipt.json').read_text())
         self.assertIs(receipt['ownerTestBuild'], True)
         self.assertIs(receipt['updateCandidate'], False)
@@ -888,8 +899,8 @@ class OwnerTestPackage(unittest.TestCase):
         self.assertIs(record['ownerTestBuild'], True)
         self.assertEqual(record['updateFeedURL'], UpdaterBuild.FEED)
         with self.assertRaisesRegex(devid.StageError, 'update configuration'):
-            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=None, owner_test=True)
-        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=update, owner_test=True)
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE, update=None, owner_test=True)
+        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE, update=update, owner_test=True)
         receipt = json.loads((self.output / 'build-receipt.json').read_text())
         self.assertIs(receipt['ownerTestBuild'], True)
         self.assertIs(receipt['updateCandidate'], False)
@@ -923,7 +934,7 @@ class OwnerTestPackage(unittest.TestCase):
     def test_notarizing_with_another_package_kind_than_signed_is_refused(self):
         mac = FakeMac(self.app); self.sign(mac, True)
         with self.assertRaises(devid.StageError):
-            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, owner_test=False)
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, source_commit=SOURCE, owner_test=False)
         self.assertFalse(any(c[:3] == ['xcrun', 'notarytool', 'submit'] for c in mac.calls))
 
 
@@ -963,7 +974,7 @@ class WorkflowShape(unittest.TestCase):
         # D665: the sign job also holds the private owner test repository's token, read only by the delivery step.
         self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['sign'])), set(devid.ALL_SECRETS) | {'OWNER_TEST_RELEASE_TOKEN'})
         self.assertEqual(set(re.findall(r'secrets\.([A-Z0-9_]+)', jobs['feed'])), {'SPARKLE_ED25519_PRIVATE_KEY'})
-        self.assertIn('needs: [build, sign]', jobs['feed'])
+        self.assertIn('needs: [candidate, build, sign]', jobs['feed'])
         self.assertIn('inputs.updater', re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1))
         self.assertIn('--draft', jobs['feed'])
         # CR-1796701374: nothing is uploaded to the update host by CI; the owner uploads the reviewed draft by hand.
@@ -983,6 +994,20 @@ class WorkflowShape(unittest.TestCase):
                 runner = 'ubuntu-latest' if name == 'candidate' else r'macos-(?:\d+|latest)'
                 self.assertRegex(text, rf'(?m)^    runs-on: {runner}$')
                 self.assertNotIn('self-hosted', text)
+
+    def test_3059_every_later_job_uses_the_accepted_commit(self):
+        ref = '${{ needs.candidate.outputs.sha }}'
+        for name, text in self.jobs().items():
+            if name == 'candidate':
+                continue
+            with self.subTest(job=name):
+                self.assertEqual(text.count('uses: actions/checkout@'), 1)
+                self.assertEqual(re.findall(r'^          ref: (.*)$', text, re.M), [ref])
+                self.assertNotIn('GITHUB_SHA', text)
+                self.assertNotIn('github.sha', text)
+        self.assertIn('--source-commit "$SOURCE_COMMIT"', self.jobs()['sign'])
+        self.assertIn('modelplan/modelplan $SOURCE_COMMIT, run', self.jobs()['sign'])
+        self.assertIn('--target "$SOURCE_COMMIT"', self.jobs()['feed'])
 
     def test_keychain_is_always_deleted_and_checkouts_hold_no_credentials(self):
         sign = self.jobs()['sign']
@@ -1079,6 +1104,7 @@ class WorkflowShape(unittest.TestCase):
                     log = Path(directory) / 'log'
                     result = subprocess.run(['bash', '-c', stub + script], capture_output=True, text=True,
                                             env={'OWNER_TEST': owner, 'UPDATER': updater, 'CHANNEL': channel, 'LOG': str(log), 'RUNNER_TEMP': directory,
+                                                 'SOURCE_COMMIT': SOURCE,
                                                  'MODELPLAN_UPDATE_FEED_URL': 'https://updates.modelplan.ai/macos/appcast.xml', 'PATH': os.environ['PATH']})
                     self.assertEqual(result.returncode, 0, (head, owner, result.stderr))
                     calls = log.read_text().splitlines()
@@ -1093,6 +1119,8 @@ class WorkflowShape(unittest.TestCase):
                 if 'package-neutral.sh' in call:
                     # D665: the build job packages only the owner test parts; the sign job assembles the app.
                     self.assertEqual(call.endswith(' --owner-test-parts'), owner == 'true', (head, owner, call))
+                if 'developer_id.py notarize' in call:
+                    self.assertIn(f'--source-commit {SOURCE}', call)  # #3059
                 if 'developer_id.py' in call:
                     self.assertEqual('--update-feed-url https://updates.modelplan.ai/macos/appcast.xml' in call,
                                      updater == 'true', (head, owner, updater, call))

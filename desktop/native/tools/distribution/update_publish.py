@@ -7,6 +7,10 @@ Runs only in the feed job of .github/workflows/macos-release.yml (environment ma
   receipt  check the sign job's build receipt (Developer ID, notarized, stapled, this version and build, this feed)
            and copy the archive under its never-reused feed name ModelPlan-<version>-<build>-arm64.zip
 
+In that workflow's candidate job, before anything is built (#3059):
+
+  check-build  the build number of the commit to release must be higher than every build the channel's own live feed offers
+
 Uploading to the update host is manual for now (CR-1796701374). Before any write to the bucket the owner runs, on
 their own Mac:
 
@@ -212,6 +216,26 @@ def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DO
                 continue  # A stable release older than the live beta leaves the beta feed alone.
         plan.append({'file': draft / name, 'key': f'macos/{name}', 'url': url, 'contentType': CONTENT_TYPES['xml']})
     return plan
+
+
+def check_build(build, channel, fetch_live, *, feed=FEED_URL):
+    """#3059: the newest build the channel's own live feed offers (None without one), or PublishError unless build is higher.
+
+    Only the channel's own feed counts, as in check_upload: a stable release may repeat or trail the live beta's number.
+    A feed the host does not have passes here; check_upload still wants --first-publication for it."""
+    feeds = _feed_module()
+    name, url = feeds.feed_files(feed, channel)[0]
+    live = fetch_live(url)
+    if live is None:
+        return None
+    try:
+        live_builds = [each.findtext(f'{{{feeds.NS}}}version') for each in feeds.items(feeds.parse_feed(live, url))]
+        newest = max(live_builds, key=feeds.build_version, default=None)
+    except (ValueError, feeds.ET.ParseError) as error:
+        raise PublishError(f'the live {name} is not a valid feed: {error}') from None
+    if newest is not None and feeds.build_version(str(build)) <= feeds.build_version(newest):
+        raise PublishError(f'build {build} is not higher than build {newest}, which the live {name} already offers')
+    return newest
 
 
 def _gh(args):
@@ -444,6 +468,9 @@ def main(argv=None):
     c.add_argument('--run-id', required=True, help='the owner-approved macos-release run that made this draft')
     c.add_argument('--first-publication', action='append', default=[], metavar='NAME',
                    help='a feed file that has never been published (appcast.xml or appcast-beta.xml)')
+    b = sub.add_parser('check-build', help='read-only: refuse a build number that is not higher than the published one')
+    b.add_argument('--build', required=True)
+    b.add_argument('--channel', choices=('beta', 'stable'), required=True)
     sub.add_parser('publication', help='read-only: the publication record of every signed build; fails when a step is overdue')
     args = parser.parse_args(argv)
     if args.stage == 'publication':
@@ -453,6 +480,11 @@ def main(argv=None):
             print(f'::error::{problem}', file=sys.stderr)
         if problems:
             raise PublishError(f'{len(problems)} publication step(s) need attention')
+        return
+    if args.stage == 'check-build':
+        newest = check_build(args.build, args.channel, fetch_public)
+        print(f'build {args.build} is higher than the published build {newest}' if newest is not None else
+              f'no published {args.channel} build yet; check-upload asks for --first-publication')
         return
     if args.stage == 'check-upload':
         approved = approved_from_run(args.run_id)
