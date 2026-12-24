@@ -266,7 +266,7 @@ export function sharedQueueScope(runs, sha) {
 // scripts/tests/workflow-policy.test.mjs keeps the two equal. A group that lists fewer shards than main names here fails.
 export const WEBKIT_SHARDS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
 
-function requiredJobNames(entry) {
+export function requiredJobNames(entry) {
   const task = { "transport-linux": "transport", "sequences-linux": "sequences" }[entry.key];
   if (task) return [`${entry.label} / ${task}`];
   if (entry.key === "webkit-shard") return WEBKIT_SHARDS.map((n) => `${entry.label} / ${n}`);
