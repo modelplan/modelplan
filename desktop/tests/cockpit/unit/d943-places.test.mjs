@@ -37,13 +37,13 @@ function withHost(seen,run){
  try{setSeenSubscriptions(seen);setMemberOrder([NEIGHBOURS[0],ref,NEIGHBOURS[1]]);return run();}
  finally{setSeenSubscriptions(null);setMemberOrder([]);}
 }
-const placeOf=row=>row===undefined?'none':row.failed?'question':row.display.state==='stale'?'number':row.display.state;
+const placeOf=row=>row===undefined?'none':row.failed?(row.windows.some(w=>w.remaining!==null)?'number_asking':'question'):row.display.state==='stale'?'number':row.display.state;
 
 test('the catalogue has its tools',()=>{assert.ok(ids.length>10&&ids.includes('kiro')&&ids.includes('zai'));});
 
 test('the fixture covers every class and every place',()=>{
  assert.deepEqual([...new Set(fixture.cases.map(c=>c.class))].sort(),['not_applicable','nothing_to_do','user_must_act']);
- assert.deepEqual([...new Set(fixture.cases.map(c=>c.place))].sort(),['none','number','question']);
+ assert.deepEqual([...new Set(fixture.cases.map(c=>c.place))].sort(),['none','number','number_asking','question']);
 });
 
 for(const c of fixture.cases)test(`${c.name}: ${c.place} on the Deck, for every tool`,()=>{

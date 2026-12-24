@@ -23,8 +23,9 @@ const placesPath = "../../../desktop/tests/shared/reading-places.json"
 
 const (
 	placeNone     = "none"
-	placeNumber   = "number"   // the last valid reading with its "old" mark
-	placeQuestion = "question" // "?"
+	placeNumber   = "number"        // the last valid reading with its "old" mark
+	placeQuestion = "question"      // "?"
+	placeAsking   = "number_asking" // that number, and the subscription's own page says "?" with the cause
 )
 
 // placeCase is one cause for any tool: what the engine's row holds, and what the three forms must show for it.
@@ -54,9 +55,10 @@ func placeInputs() []placeInput {
 			out = append(out, placeInput{name: name + ", " + code, code: code, consent: rows.ConsentAllowed, before: before, kept: kept, want: want})
 		}
 	}
-	mustAct := []string{"http_401", "login_expired", "keychain_denied"}
-	nothing := []string{"runtime_missing", "closed", "timeout", "network", "http_5xx", "rpc_error"}
+	mustAct := []string{"http_401", "login_expired", "keychain_denied", "file_unreadable"}
+	nothing := []string{"runtime_missing", "closed", "timeout", "network", "http_5xx", "rpc_error", "schema_changed"}
 	add(placeQuestion, "read before", true, 0, mustAct...)
+	add(placeAsking, "old reading", true, hour, mustAct...)
 	add(placeNone, "never read", false, 0, mustAct...)
 	add(placeNumber, "old reading", true, hour, nothing...)
 	add(placeNone, "read before", true, 0, nothing...)
@@ -92,7 +94,7 @@ func placeProjection(tool string, c placeInput) rows.Projection {
 	}
 	input.Profiles = []rows.ProfileState{profile}
 	if c.before {
-		input.Established = map[string]rows.Established{tool: {SubscriptionRefs: []string{ref}}}
+		input.Established = map[string]rows.Established{tool: {SubscriptionRefs: []string{ref}, ReadAt: map[string]time.Time{ref: *in(-6 * 24 * hour)}}}
 	}
 	return rows.Build(input)
 }
@@ -142,9 +144,16 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 				// The saved order names it first. The host's memory of good reads does not know it: the engine's proof is enough.
 				s := at(p, now, func(in *Input) { in.Params.Seen, in.Params.Order = &[]string{}, []string{placeRef} })
 				for form, list := range map[string][]wire.SurfaceRow{"Glance": s.Glance.Rows, "widget": s.Widget.Rows} {
+					want := c.want
+					if want == placeAsking {
+						// The Glance has room for the grey number; the widget's tile and a refused balance say "?".
+						if want = placeQuestion; form == "Glance" && !prepaid(tool) {
+							want = placeNumber
+						}
+					}
 					where := fmt.Sprintf("%s, %s, beside another %t, %s", tool, c.name, beside, form)
-					if got := placeOf(t, where, list, tool); got != c.want {
-						t.Errorf("%s: %s, want %s", where, got, c.want)
+					if got := placeOf(t, where, list, tool); got != want {
+						t.Errorf("%s: %s, want %s", where, got, want)
 					}
 				}
 			}

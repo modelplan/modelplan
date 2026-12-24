@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/rows"
@@ -93,10 +94,29 @@ func TestD943ReadBeforeIsWrittenOnlyFromAPlacedReadingUnderItsConsent(t *testing
 		t.Fatalf("the record holds more than references: %s", raw)
 	}
 
+	// The time of the last good reading stands beside its reference; a failed read and an older reading leave it.
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	readAt := func(state rows.ValueState, observed time.Time) {
+		p := d943Projection("kimi", d943Dock, state, b)
+		p.Rows[0].Accounts[0].ObservedAt = &observed
+		RememberReadBefore(cache, p, fence)
+	}
+	readAt(rows.ValueStateCurrent, at)
+	readAt(rows.ValueStateNone, at.Add(time.Minute))
+	readAt(rows.ValueStateRetained, at.Add(-time.Hour))
+	if e, _ := loadReadBefore(cache, "kimi"); len(e.ReadAt) != 1 || !e.ReadAt[b].Equal(at) {
+		t.Fatalf("last read at %v, want %v", e.ReadAt, at)
+	}
+	stands := rows.Input{Consents: []rows.ConsentRecord{{ToolID: "kimi"}}, Established: map[string]rows.Established{"kimi": {SubscriptionRefs: []string{b}}, "claude": {}}}
+	AddReadBefore(&stands, cache)
+	if !stands.Established["kimi"].ReadAt[b].Equal(at) {
+		t.Fatalf("an account the report proved lost its time: %+v", stands.Established)
+	}
+
 	// A changed login or grant proves nothing about the account: the place stays, the reference does not.
 	input := rows.Input{Consents: []rows.ConsentRecord{{ToolID: "kimi"}}, Profiles: []rows.ProfileState{{ToolID: "kimi", LoginChanged: true}}}
 	AddReadBefore(&input, cache)
-	if e, ok := input.Established["kimi"]; !ok || len(e.SubscriptionRefs) != 0 {
+	if e, ok := input.Established["kimi"]; !ok || len(e.SubscriptionRefs) != 0 || len(e.ReadAt) != 0 {
 		t.Fatalf("after a login change: %+v %t", e, ok)
 	}
 

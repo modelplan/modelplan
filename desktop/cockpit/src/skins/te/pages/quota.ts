@@ -8,11 +8,11 @@ import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teGlanceWords
 import { glanceCells, glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
-import { hiddenState } from '../../../members.js';
+import { hasConnected, hiddenState } from '../../../members.js';
 import { unread } from '../overlays/empty.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { columnRead, displayedWindow, hasRetainedQuota, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, quotaCells } from '../quota.js';
+import { columnRead, displayedWindow, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, quotaCells } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -229,22 +229,24 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // macrevb-1785-1: nothing to show while the host says the engine is busy (a restart after a crash, a slow first read):
   // a quiet waiting line, not the empty "no subscriptions" state. The host decides busy; this only displays it.
   if (!c.rows.length && c.engineBusy) return `<h2 data-role="te-engine-busy">${teEdgeWords[c.appearance.locale].busy}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].busyNote}</p>`;
-  if (hidden) return hiddenBlock('te-some-hidden', teEdgeWords[c.appearance.locale].someHidden, teEdgeWords[c.appearance.locale].someHiddenNote);
+  if (hidden) return hiddenBlock('te-some-hidden', teEdgeWords[c.appearance.locale].noQuota, teEdgeWords[c.appearance.locale].someHiddenNote);
+  if (!c.rows.length && c.model && hasConnected(c.model.data)) return `<h2 data-role="te-no-quota">${teEdgeWords[c.appearance.locale].noQuota}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   if (!c.rows.length) return `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   if (c.glance) return glanceConclusion(c, glanceSingle(c.rows), visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
   const { current, next } = eventNeighbours(c);
   const locale = c.appearance.locale, words = teQuotaWords[locale], events = teGlanceConclusion[locale];
-  const notice = !selected ? c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
+  // #2990: kept numbers of failed reads give no run-out, reset or availability conclusion.
+  const unreadable = !selected && nothingReadable(c.rows);
+  const notice = !selected && !unreadable ? c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
     const candidate = row.consent ? undefined : row.display.availabilityNotice;
     return candidate && (candidate.showWithAvailable || !c.rows.some(item => item.display.available)) &&
       (!best || candidate.priority > best.priority) ? candidate : best;
   }, undefined) : undefined;
   // Keep the engine's expiry notice ahead of routine resets. A run-out still shows the notice below it.
-  const event = c.tapeOffset ? current : notice && next?.kind !== 'forecast' && next?.kind !== 'overage' ? undefined : next;
-  const fallback = notice ? c.local(notice.heading) : nothingReadable(c.rows) ? words.unreadNow : c.rows.every(row => row.failed) ?
-    (hasRetainedQuota(c.rows) ? words.failedAll : c.text('cannotRead')) :
+  const event = c.tapeOffset ? current : unreadable ? undefined : notice && next?.kind !== 'forecast' && next?.kind !== 'overage' ? undefined : next;
+  const fallback = notice ? c.local(notice.heading) : unreadable ? words.unreadNow :
     c.rows.every(row => row.display.readingUsable && !row.display.available) ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today');
   const eventName = event && c.local(event.row.row.name);
@@ -295,8 +297,8 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
 
 type Reserve = ReturnType<typeof cardFacts>;
 
-/** Q2: a subscription that has never been read. The number place holds one inverted "?"; no "!", no bar, no time. */
-const neverRead = (row: QuotaRow) => row.failed && !Number.isFinite(row.observed) && row.windows.length === 0;
+/** Q2, D943: a subscription that lost its last valid reading. The number place holds one inverted "?"; no "!", no bar, no time. */
+const lostReading = (row: QuotaRow) => row.failed && row.windows.every(window => window.remaining === null);
 const neverReadMark = () => '<span class="te-value te-secondary" data-role="never-read"><span class="te-reading-clip"><b><i class="te-badge" aria-hidden="true">?</i></b></span></span>';
 
 function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
@@ -349,7 +351,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
         ${nameHTML(name, 'span', 'te-reading-name')}
         ${nameHTML(status, 'small')}</span></strong>`;
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
-    if (selected && row.failed) return `<div class="te-reading" role="row">${summary}</div>`;
+    if (selected && lostReading(row)) return `<div class="te-reading" role="row">${summary}</div>`;
     if (selected && !row.consent) {
       if (!usage) return `<div class="${readingClass} te-window-list" role="rowgroup">
         <div role="row">${summary}</div>${row.windows.map(window => windowRow(c, window, row, now)).join('')}</div>`;
@@ -366,7 +368,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}
           ${consentLocationsHTML(c, row.row.id)}</button>` :
         payg ? (usage ? payg.map((cell, index) => `<div class="${index === 2 ? 'te-home-usage-value' : 'te-home-quota-cell'}" role="cell"${index === 2 ? ' data-role="quota-home-usage"' : ''}>${cell}</div>`).join('') : payg.join('')) :
-        fields.map((window, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && neverRead(row) ? neverReadMark() : value(c, window, row, now, cellLabel(window, index), window === tightest, '', index === 1 || (!!fields[1] && fields[1].remaining !== null))}</div>`).join('') +
+        fields.map((window, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && lostReading(row) ? neverReadMark() : value(c, window, row, now, cellLabel(window, index), window === tightest, '', index === 1 || (!!fields[1] && fields[1].remaining !== null))}</div>`).join('') +
           (usage?.column(row) ?? '')}</div>`;
   }).join('') + (c.glance ? glanceRestHTML(c) : '');
 }

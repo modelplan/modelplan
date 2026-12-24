@@ -169,9 +169,9 @@ test('CKP-08: only a narrow row shortens a failed reading, whatever its age', ()
   }
 });
 
-for (const [locale, stale, success, labels] of [
-  ['en', 'Last ', 'Last successful read ', { today: '09:00', yesterday: 'yesterday', earlier: '12/14' }],
-  ['zh-CN', '上次 ', '上次成功 ', { today: '09:00', yesterday: '昨天', earlier: '12/14' }],
+for (const [locale, stale, success, last, labels] of [
+  ['en', 'Last ', 'Last successful read ', 'last ok ', { today: '09:00', yesterday: 'yesterday', earlier: '12/14' }],
+  ['zh-CN', '上次 ', '上次成功 ', '上次成功 ', { today: '09:00', yesterday: '昨天', earlier: '12/14' }],
 ]) {
   test('CKP-08: a retained reading says its calendar day: ' + locale, () => {
     for (const [at, day] of days) {
@@ -183,8 +183,8 @@ for (const [locale, stale, success, labels] of [
   test('CKP-08: a failed read dates its last successful reading: ' + locale, () => {
     for (const [at, day] of days) {
       const observed = at.getTime();
-      const selected = { observed, account: { lastFailure: { code: 'network' } }, row: { reason: {} } };
-      assert.ok(unread(context(locale), selected, now).includes(`<small>${success}${labels[day]}</small>`), day);
+      const selected = { observed, failed: true, stale: true, windows: [], account: { lastFailure: { code: 'network' } }, row: { reason: {} } };
+      assert.ok(unread(context(locale), selected, now).includes(`<small>${last}${labels[day]}</small>`), day);
       const item = { level: 'grey', kind: 'read', text: { en: 'Codex', zh: 'Codex' },
         readFailure: { cause: 'causeNetwork', lastSuccessfulAt: observed } };
       const list = remindersHTML(context(locale), { reminders: [item], unreadCount: 0, unreadLabel: '' }, now, []);

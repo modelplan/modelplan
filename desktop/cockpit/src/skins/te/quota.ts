@@ -124,10 +124,14 @@ function planDisplay(display: WireQuotaDisplay, windows: readonly QuotaWindow[])
     availabilityNotice: available && !display.available ? undefined : display.availabilityNotice };
 }
 
+/** The account's last read failed. The wire also carries the code "ok" for a read that did not. */
+export const lastReadFailed = (account: WireAccount | undefined): boolean => (account?.lastFailure?.code ?? 'ok') !== 'ok';
+
 export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false): QuotaRow[] {
   // D943: once a kept reading runs out after a failed read there is no number to show, so the place goes with it.
   const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now))
-    .filter(({ account, display }) => !(display.state === 'none' && account?.lastFailure && account.quotaDisplay?.length));
+    .filter(({ row, account, display }) => !(display.state === 'none' && account?.quotaDisplay?.length &&
+      (lastReadFailed(account) || ['failed', 'needs_action', 'needs_keychain'].includes(row.state))));
   // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
   if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
     if (account !== undefined && unavailableMember(account)) return true;
@@ -228,11 +232,6 @@ export const quotaCells = (row: QuotaRow) => ({
 /** A column of plan readings (0: the short one, 1: the long one) is titled only when one of these rows has a reading in it. */
 export const columnRead = (rows: readonly QuotaRow[], index: number, cells = displayCells) => rows.some(row =>
   !row.consent && row.account?.kind !== 'api' && (cells(row)[index]?.remaining ?? null) !== null);
-
-/** An all-failed conclusion can refer to grey readings only if one is still displayed. */
-export function hasRetainedQuota(rows: readonly QuotaRow[]): boolean {
-  return rows.some(row => row.account?.valueState === 'retained' && row.windows.some(window => window.remaining !== null));
-}
 
 /** A reading that still carries conclusions: not waiting, failed or old, and not a kept one. */
 export const readingCurrent = (row: QuotaRow): boolean =>

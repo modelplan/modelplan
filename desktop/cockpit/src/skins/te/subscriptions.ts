@@ -96,6 +96,8 @@ export function subscriptionPanel(post: (message: string) => void) {
       if (['schema_changed', 'parse_error', 'update_required'].includes(tool.reason ?? '')) return words.changed;
       return tool.reasonLabel || words.failed;
     };
+    // D943: "?" asks for something. After a failure the user can do nothing about, a subscription that was read before has none.
+    const nothingToDo = (tool: Tool) => tool.status === 'failed' && !!tool.last && [words.network, words.changed].some(text => text === failure(tool));
     const actionFor = (tool: Tool) => {
       if (tool.status === 'signed-out') return tool.actions.includes('retry') ? 'retry' : undefined;
       if (tool.status === 'failed') return tool.actions.find(action => action === 'retry' || action === 'permissions' || action === 'update');
@@ -141,9 +143,10 @@ export function subscriptionPanel(post: (message: string) => void) {
         const signIn = tool.status === 'signed-out';
         const declared = isDeclared(tool);
         const status = declared ? (tool.status === 'reading' ? tool.age || tool.last || words.dash : words.noManualReading) :
-          tool.status === 'failed' ? failure(tool) : tool.status === 'not-open' ? tool.reasonLabel || words['not-open'] : tool.status !== 'reading' ? words[tool.status] :
+          tool.status === 'failed' ? failure(tool) : tool.status === 'not-open' ? tool.reasonLabel || words['not-open'] : tool.status === 'signed-out' && tool.reason === 'not_signed_in' ? words.signedOut :
+            tool.status !== 'reading' ? words[tool.status] :
             [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
-        const plate = tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' ? '·' : '?'}</i>`;
+        const plate = tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
         const disclosure = selected ? `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}"><dl>
           ${definition(words.reads, routeDetails(tool, currentRoute(tool)))}${definition(words.keeps, words.storage)}
           ${definition(words.last, tool.last || words.dash)}

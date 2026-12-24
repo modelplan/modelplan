@@ -147,7 +147,9 @@ test('a kept value past its display deadline is no last value: that window lane 
 
 test('a failed pay-as-you-go read keeps the band of its last balance, without reset markers',()=>{
  const api=balance=>failedRead((value,row,account)=>Object.assign(account,
-  {kind:'api',windows:[],credits:balance===null?null:{balance,unit:'money',currency:'USD'}}));
+  {kind:'api',windows:[],credits:balance===null?null:{balance,unit:'money',currency:'USD'},
+  // With no balance left only a cause the user must act on keeps the place (D943).
+  ...(balance===null?{lastFailure:{code:'http_401',at:at(-1)}}:{})}));
  assert.deepEqual(classes(deck(api(12))[0]),['retained']);
  assert.deepEqual(classes(deck(api(null))[0]),['unread']);
 });

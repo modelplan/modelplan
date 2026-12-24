@@ -31,13 +31,15 @@ async function open(page, scenario, theme, locale, edit, form = 'deck') {
 
 test.use({ timezoneId: 'UTC' });
 
-test('Q-10 selected failure hides retained quota while All keeps it', async ({ page }) => {
+test('Q-10, #2990: a selected failure keeps the last valid numbers in grey, as All does', async ({ page }) => {
   await open(page, 'read-failed', 'day', 'zh-CN');
   const claude = page.locator('.te-quota-home-row').filter({ hasText: 'Claude Code' });
   await expect(claude.locator(role('reading-number'))).toHaveCount(2);
   await page.keyboard.press('2');
   await expect(page.locator('.te-lower')).toContainText('没有读取权限');
-  await expect(page.locator('.te-top').locator(role('reading-number'))).toHaveCount(0);
+  await expect(page.locator('.te-lower')).toContainText('上面是那时读到的数，已经变灰');
+  await expect(page.locator('.te-top .te-home-single.stale').locator(role('reading-number'))).toHaveCount(2);
+  await expect(page.locator('.te-top [data-reading-value]')).toHaveCount(0);
 });
 
 test('Q-16 Enter opens the detected subscription disclosure', async ({ page }) => {

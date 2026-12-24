@@ -118,6 +118,9 @@ func TestD943KiroFollowsTheCauseAfterAGoodRead(t *testing.T) {
 		r.Accounts[0].QuotaDisplay[0].State != rows.QuotaStateFailed {
 		t.Fatalf("read before, sign-in expired: %+v", r)
 	}
+	if last := r.Accounts[0].ObservedAt; last == nil || !last.Equal(at) {
+		t.Fatalf("the place says %v for the last good read, want %v", last, at)
+	}
 	write("error", "not_signed_in")
 	if r := row(backend); r.Reason.Code != rows.CodeNotSignedIn || hasDockSurface(r) {
 		t.Fatalf("signed out: %+v", r)

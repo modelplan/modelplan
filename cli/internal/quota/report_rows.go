@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -178,10 +179,13 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 }
 
 // readBefore is the fact "this tool was read before on this Mac" (D943). It holds the local references
-// of the subscriptions that had a reading and nothing else: no value, time, plan or account name. It
-// lies beside the read schedule, so every withdrawal, Forget and reset erases both.
+// of the subscriptions that had a reading and when each was last read, which the "?" of a lost reading
+// says ("last ok 12/18"). It holds nothing else: no value, plan or account name. It lies beside the read
+// schedule, so every withdrawal, Forget and reset erases both.
 type readBefore struct {
 	SubscriptionRefs []string `json:"subscriptionRefs"`
+	// ReadAt is keyed by the reference; "" is a subscription without one.
+	ReadAt map[string]time.Time `json:"readAt,omitempty"`
 }
 
 const readBeforeMaxRefs = 16
@@ -215,7 +219,7 @@ func loadReadBefore(cache, tool string) (rows.Established, bool) {
 		return rows.Established{}, false
 	}
 	refs := slices.DeleteFunc(record.SubscriptionRefs, func(ref string) bool { return !readBeforeRef.MatchString(ref) })
-	return rows.Established{SubscriptionRefs: refs[:min(len(refs), readBeforeMaxRefs)]}, true
+	return rows.Established{SubscriptionRefs: refs[:min(len(refs), readBeforeMaxRefs)], ReadAt: record.ReadAt}, true
 }
 
 // AddReadBefore adds the recorded tools to in.Established. An entry the report proved itself stands: it
@@ -224,11 +228,16 @@ func loadReadBefore(cache, tool string) (rows.Established, bool) {
 func AddReadBefore(in *rows.Input, cache string) {
 	for _, record := range in.Consents {
 		tool := rows.CanonicalTool(record.ToolID)
-		if _, proven := in.Established[tool]; proven {
-			continue
-		}
 		e, ok := loadReadBefore(cache, tool)
 		if !ok {
+			continue
+		}
+		if proven, ok := in.Established[tool]; ok {
+			proven.ReadAt = e.ReadAt
+			if len(proven.SubscriptionRefs) == 0 {
+				proven.ReadAt = nil // the reading may be another account's
+			}
+			in.Established[tool] = proven
 			continue
 		}
 		if slices.ContainsFunc(in.Profiles, func(p rows.ProfileState) bool {
@@ -255,10 +264,20 @@ func RememberReadBefore(cache string, projection rows.Projection, fence consent.
 			continue
 		}
 		known, exists := loadReadBefore(cache, row.ID)
-		refs, reading := []string{}, false
+		refs, reading, readAt := []string{}, false, map[string]time.Time{}
 		for _, a := range row.Accounts {
 			valued := a.ValueState != rows.ValueStateNone
 			reading = reading || valued
+			ref := ""
+			if a.SubscriptionRef != nil {
+				ref = *a.SubscriptionRef
+			}
+			if at, ok := known.ReadAt[ref]; ok {
+				readAt[ref] = at
+			}
+			if valued && a.ObservedAt != nil && a.ObservedAt.After(readAt[ref]) {
+				readAt[ref] = a.ObservedAt.UTC()
+			}
 			if a.SubscriptionRef != nil && !slices.Contains(refs, *a.SubscriptionRef) &&
 				(valued || slices.Contains(known.SubscriptionRefs, *a.SubscriptionRef)) {
 				refs = append(refs, *a.SubscriptionRef)
@@ -266,9 +285,10 @@ func RememberReadBefore(cache string, projection rows.Projection, fence consent.
 		}
 		slices.Sort(refs)
 		refs = refs[:min(len(refs), readBeforeMaxRefs)]
+		maps.DeleteFunc(readAt, func(ref string, _ time.Time) bool { return ref != "" && !slices.Contains(refs, ref) })
 		// A reading without a place (a free plan, D322) is no place to keep.
 		placed := slices.Contains(row.Surfaces, rows.SurfaceDock)
-		if !reading || placed && exists && slices.Equal(refs, known.SubscriptionRefs) || !placed && !exists {
+		if !reading || placed && exists && slices.Equal(refs, known.SubscriptionRefs) && maps.EqualFunc(readAt, known.ReadAt, time.Time.Equal) || !placed && !exists {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -276,7 +296,7 @@ func RememberReadBefore(cache string, projection rows.Projection, fence consent.
 			if !placed {
 				return eraseReadBefore(cache, row.ID)
 			}
-			return writeReadBefore(readBeforePath(cache, row.ID), readBefore{SubscriptionRefs: refs})
+			return writeReadBefore(readBeforePath(cache, row.ID), readBefore{SubscriptionRefs: refs, ReadAt: readAt})
 		})
 		cancel()
 	}

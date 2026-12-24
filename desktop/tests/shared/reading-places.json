@@ -18,7 +18,7 @@
      "beta": false,
      "credits": null,
      "valueState": "none",
-     "observedAt": null,
+     "observedAt": "2026-12-09T02:30:00Z",
      "freshUntil": null,
      "lastFailure": {
       "code": "http_401",
@@ -67,7 +67,7 @@
      "beta": false,
      "credits": null,
      "valueState": "none",
-     "observedAt": null,
+     "observedAt": "2026-12-09T02:30:00Z",
      "freshUntil": null,
      "lastFailure": {
       "code": "login_expired",
@@ -116,7 +116,7 @@
      "beta": false,
      "credits": null,
      "valueState": "none",
-     "observedAt": null,
+     "observedAt": "2026-12-09T02:30:00Z",
      "freshUntil": null,
      "lastFailure": {
       "code": "keychain_denied",
@@ -133,6 +133,487 @@
        "cells": [
         {},
         {}
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "read before, file_unreadable",
+   "class": "user_must_act",
+   "code": "file_unreadable",
+   "place": "question",
+   "state": "failed",
+   "dock": true,
+   "accounts": [
+    {
+     "route": "unknown",
+     "subscriptionRef": "00000000000000a1",
+     "accountLocator": null,
+     "plan": {
+      "id": "unknown"
+     },
+     "beta": false,
+     "credits": null,
+     "valueState": "none",
+     "observedAt": "2026-12-09T02:30:00Z",
+     "freshUntil": null,
+     "lastFailure": {
+      "code": "file_unreadable",
+      "at": "2026-12-15T02:30:00Z"
+     },
+     "windows": [],
+     "quotaDisplay": [
+      {
+       "state": "failed",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "old reading, http_401",
+   "class": "user_must_act",
+   "code": "http_401",
+   "place": "number_asking",
+   "state": "stale",
+   "dock": true,
+   "accounts": [
+    {
+     "resetCards": {
+      "state": "unknown",
+      "count": null,
+      "truncated": false,
+      "sources": []
+     },
+     "route": "saved_login_api",
+     "subscriptionRef": "00000000000000a1",
+     "accountLocator": null,
+     "plan": {
+      "id": "unknown"
+     },
+     "beta": false,
+     "credits": null,
+     "valueState": "retained",
+     "observedAt": "2026-12-15T00:30:00Z",
+     "freshUntil": null,
+     "lastFailure": {
+      "code": "http_401",
+      "at": "2026-12-15T02:30:00Z"
+     },
+     "windows": [
+      {
+       "id": "weekly:604800:main:main",
+       "role": "weekly",
+       "durationSeconds": 604800,
+       "label": {
+        "en": "Weekly",
+        "zh": "每周"
+       },
+       "limitKey": "main",
+       "poolKey": "main",
+       "resetMode": "fixed",
+       "remainingPercent": 40,
+       "resetsAt": "2026-12-15T03:30:00Z",
+       "observedAt": "2026-12-15T00:30:00Z",
+       "current": false,
+       "validUntil": null,
+       "displayUntil": "2026-12-15T03:30:00Z",
+       "displayEnds": "reset",
+       "nextChangeAt": "2026-12-15T03:30:00Z"
+      }
+     ],
+     "nextChangeAt": "2026-12-15T03:30:00Z",
+     "quotaDisplay": [
+      {
+       "state": "failed",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000060.00",
+       "limitingWindowId": "weekly:604800:main:main",
+       "tightestWindowId": "weekly:604800:main:main",
+       "cells": [
+        {},
+        {
+         "windowId": "weekly:604800:main:main"
+        }
+       ],
+       "windows": [
+        {
+         "id": "weekly:604800:main:main",
+         "state": "failed"
+        }
+       ],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      },
+      {
+       "from": "2026-12-15T03:30:00Z",
+       "state": "failed",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {
+         "windowId": "weekly:604800:main:main"
+        }
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "old reading, login_expired",
+   "class": "user_must_act",
+   "code": "login_expired",
+   "place": "number_asking",
+   "state": "stale",
+   "dock": true,
+   "accounts": [
+    {
+     "resetCards": {
+      "state": "unknown",
+      "count": null,
+      "truncated": false,
+      "sources": []
+     },
+     "route": "saved_login_api",
+     "subscriptionRef": "00000000000000a1",
+     "accountLocator": null,
+     "plan": {
+      "id": "unknown"
+     },
+     "beta": false,
+     "credits": null,
+     "valueState": "retained",
+     "observedAt": "2026-12-15T00:30:00Z",
+     "freshUntil": null,
+     "lastFailure": {
+      "code": "login_expired",
+      "at": "2026-12-15T02:30:00Z"
+     },
+     "windows": [
+      {
+       "id": "weekly:604800:main:main",
+       "role": "weekly",
+       "durationSeconds": 604800,
+       "label": {
+        "en": "Weekly",
+        "zh": "每周"
+       },
+       "limitKey": "main",
+       "poolKey": "main",
+       "resetMode": "fixed",
+       "remainingPercent": 40,
+       "resetsAt": "2026-12-15T03:30:00Z",
+       "observedAt": "2026-12-15T00:30:00Z",
+       "current": false,
+       "validUntil": null,
+       "displayUntil": "2026-12-15T03:30:00Z",
+       "displayEnds": "reset",
+       "nextChangeAt": "2026-12-15T03:30:00Z"
+      }
+     ],
+     "nextChangeAt": "2026-12-15T03:30:00Z",
+     "quotaDisplay": [
+      {
+       "state": "failed",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000060.00",
+       "limitingWindowId": "weekly:604800:main:main",
+       "tightestWindowId": "weekly:604800:main:main",
+       "cells": [
+        {},
+        {
+         "windowId": "weekly:604800:main:main"
+        }
+       ],
+       "windows": [
+        {
+         "id": "weekly:604800:main:main",
+         "state": "failed"
+        }
+       ],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      },
+      {
+       "from": "2026-12-15T03:30:00Z",
+       "state": "failed",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {
+         "windowId": "weekly:604800:main:main"
+        }
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "old reading, keychain_denied",
+   "class": "user_must_act",
+   "code": "keychain_denied",
+   "place": "number_asking",
+   "state": "stale",
+   "dock": true,
+   "accounts": [
+    {
+     "resetCards": {
+      "state": "unknown",
+      "count": null,
+      "truncated": false,
+      "sources": []
+     },
+     "route": "saved_login_api",
+     "subscriptionRef": "00000000000000a1",
+     "accountLocator": null,
+     "plan": {
+      "id": "unknown"
+     },
+     "beta": false,
+     "credits": null,
+     "valueState": "retained",
+     "observedAt": "2026-12-15T00:30:00Z",
+     "freshUntil": null,
+     "lastFailure": {
+      "code": "keychain_denied",
+      "at": "2026-12-15T02:30:00Z"
+     },
+     "windows": [
+      {
+       "id": "weekly:604800:main:main",
+       "role": "weekly",
+       "durationSeconds": 604800,
+       "label": {
+        "en": "Weekly",
+        "zh": "每周"
+       },
+       "limitKey": "main",
+       "poolKey": "main",
+       "resetMode": "fixed",
+       "remainingPercent": 40,
+       "resetsAt": "2026-12-15T03:30:00Z",
+       "observedAt": "2026-12-15T00:30:00Z",
+       "current": false,
+       "validUntil": null,
+       "displayUntil": "2026-12-15T03:30:00Z",
+       "displayEnds": "reset",
+       "nextChangeAt": "2026-12-15T03:30:00Z"
+      }
+     ],
+     "nextChangeAt": "2026-12-15T03:30:00Z",
+     "quotaDisplay": [
+      {
+       "state": "failed",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000060.00",
+       "limitingWindowId": "weekly:604800:main:main",
+       "tightestWindowId": "weekly:604800:main:main",
+       "cells": [
+        {},
+        {
+         "windowId": "weekly:604800:main:main"
+        }
+       ],
+       "windows": [
+        {
+         "id": "weekly:604800:main:main",
+         "state": "failed"
+        }
+       ],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      },
+      {
+       "from": "2026-12-15T03:30:00Z",
+       "state": "failed",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {
+         "windowId": "weekly:604800:main:main"
+        }
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "old reading, file_unreadable",
+   "class": "user_must_act",
+   "code": "file_unreadable",
+   "place": "number_asking",
+   "state": "stale",
+   "dock": true,
+   "accounts": [
+    {
+     "resetCards": {
+      "state": "unknown",
+      "count": null,
+      "truncated": false,
+      "sources": []
+     },
+     "route": "saved_login_api",
+     "subscriptionRef": "00000000000000a1",
+     "accountLocator": null,
+     "plan": {
+      "id": "unknown"
+     },
+     "beta": false,
+     "credits": null,
+     "valueState": "retained",
+     "observedAt": "2026-12-15T00:30:00Z",
+     "freshUntil": null,
+     "lastFailure": {
+      "code": "file_unreadable",
+      "at": "2026-12-15T02:30:00Z"
+     },
+     "windows": [
+      {
+       "id": "weekly:604800:main:main",
+       "role": "weekly",
+       "durationSeconds": 604800,
+       "label": {
+        "en": "Weekly",
+        "zh": "每周"
+       },
+       "limitKey": "main",
+       "poolKey": "main",
+       "resetMode": "fixed",
+       "remainingPercent": 40,
+       "resetsAt": "2026-12-15T03:30:00Z",
+       "observedAt": "2026-12-15T00:30:00Z",
+       "current": false,
+       "validUntil": null,
+       "displayUntil": "2026-12-15T03:30:00Z",
+       "displayEnds": "reset",
+       "nextChangeAt": "2026-12-15T03:30:00Z"
+      }
+     ],
+     "nextChangeAt": "2026-12-15T03:30:00Z",
+     "quotaDisplay": [
+      {
+       "state": "failed",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000060.00",
+       "limitingWindowId": "weekly:604800:main:main",
+       "tightestWindowId": "weekly:604800:main:main",
+       "cells": [
+        {},
+        {
+         "windowId": "weekly:604800:main:main"
+        }
+       ],
+       "windows": [
+        {
+         "id": "weekly:604800:main:main",
+         "state": "failed"
+        }
+       ],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      },
+      {
+       "from": "2026-12-15T03:30:00Z",
+       "state": "failed",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {
+         "windowId": "weekly:604800:main:main"
+        }
        ],
        "windows": [],
        "availabilityNotice": {
@@ -285,6 +766,61 @@
      "freshUntil": null,
      "lastFailure": {
       "code": "keychain_denied",
+      "at": "2026-12-15T02:30:00Z"
+     },
+     "windows": [],
+     "quotaDisplay": [
+      {
+       "state": "none",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "never read, file_unreadable",
+   "class": "user_must_act",
+   "code": "file_unreadable",
+   "place": "none",
+   "state": "failed",
+   "dock": false,
+   "accounts": [
+    {
+     "resetCards": {
+      "state": "unknown",
+      "count": null,
+      "truncated": false,
+      "sources": []
+     },
+     "route": "unknown",
+     "subscriptionRef": null,
+     "accountLocator": null,
+     "plan": {
+      "id": "unknown"
+     },
+     "beta": false,
+     "credits": null,
+     "valueState": "none",
+     "observedAt": null,
+     "freshUntil": null,
+     "lastFailure": {
+      "code": "file_unreadable",
       "at": "2026-12-15T02:30:00Z"
      },
      "windows": [],
@@ -959,6 +1495,112 @@
    ]
   },
   {
+   "name": "old reading, schema_changed",
+   "class": "nothing_to_do",
+   "code": "schema_changed",
+   "place": "number",
+   "state": "stale",
+   "dock": true,
+   "accounts": [
+    {
+     "resetCards": {
+      "state": "unknown",
+      "count": null,
+      "truncated": false,
+      "sources": []
+     },
+     "route": "saved_login_api",
+     "subscriptionRef": "00000000000000a1",
+     "accountLocator": null,
+     "plan": {
+      "id": "unknown"
+     },
+     "beta": false,
+     "credits": null,
+     "valueState": "retained",
+     "observedAt": "2026-12-15T00:30:00Z",
+     "freshUntil": null,
+     "lastFailure": {
+      "code": "schema_changed",
+      "at": "2026-12-15T02:30:00Z"
+     },
+     "windows": [
+      {
+       "id": "weekly:604800:main:main",
+       "role": "weekly",
+       "durationSeconds": 604800,
+       "label": {
+        "en": "Weekly",
+        "zh": "每周"
+       },
+       "limitKey": "main",
+       "poolKey": "main",
+       "resetMode": "fixed",
+       "remainingPercent": 40,
+       "resetsAt": "2026-12-15T03:30:00Z",
+       "observedAt": "2026-12-15T00:30:00Z",
+       "current": false,
+       "validUntil": null,
+       "displayUntil": "2026-12-15T03:30:00Z",
+       "displayEnds": "reset",
+       "nextChangeAt": "2026-12-15T03:30:00Z"
+      }
+     ],
+     "nextChangeAt": "2026-12-15T03:30:00Z",
+     "quotaDisplay": [
+      {
+       "state": "stale",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000060.00",
+       "limitingWindowId": "weekly:604800:main:main",
+       "tightestWindowId": "weekly:604800:main:main",
+       "cells": [
+        {},
+        {
+         "windowId": "weekly:604800:main:main"
+        }
+       ],
+       "windows": [
+        {
+         "id": "weekly:604800:main:main",
+         "state": "stale"
+        }
+       ],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      },
+      {
+       "from": "2026-12-15T03:30:00Z",
+       "state": "none",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
    "name": "read before, runtime_missing",
    "class": "nothing_to_do",
    "code": "runtime_missing",
@@ -1289,6 +1931,61 @@
    ]
   },
   {
+   "name": "read before, schema_changed",
+   "class": "nothing_to_do",
+   "code": "schema_changed",
+   "place": "none",
+   "state": "failed",
+   "dock": false,
+   "accounts": [
+    {
+     "resetCards": {
+      "state": "unknown",
+      "count": null,
+      "truncated": false,
+      "sources": []
+     },
+     "route": "unknown",
+     "subscriptionRef": null,
+     "accountLocator": null,
+     "plan": {
+      "id": "unknown"
+     },
+     "beta": false,
+     "credits": null,
+     "valueState": "none",
+     "observedAt": null,
+     "freshUntil": null,
+     "lastFailure": {
+      "code": "schema_changed",
+      "at": "2026-12-15T02:30:00Z"
+     },
+     "windows": [],
+     "quotaDisplay": [
+      {
+       "state": "none",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
    "name": "never read, runtime_missing",
    "class": "nothing_to_do",
    "code": "runtime_missing",
@@ -1591,6 +2288,61 @@
      "freshUntil": null,
      "lastFailure": {
       "code": "rpc_error",
+      "at": "2026-12-15T02:30:00Z"
+     },
+     "windows": [],
+     "quotaDisplay": [
+      {
+       "state": "none",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "never read, schema_changed",
+   "class": "nothing_to_do",
+   "code": "schema_changed",
+   "place": "none",
+   "state": "failed",
+   "dock": false,
+   "accounts": [
+    {
+     "resetCards": {
+      "state": "unknown",
+      "count": null,
+      "truncated": false,
+      "sources": []
+     },
+     "route": "unknown",
+     "subscriptionRef": null,
+     "accountLocator": null,
+     "plan": {
+      "id": "unknown"
+     },
+     "beta": false,
+     "credits": null,
+     "valueState": "none",
+     "observedAt": null,
+     "freshUntil": null,
+     "lastFailure": {
+      "code": "schema_changed",
       "at": "2026-12-15T02:30:00Z"
      },
      "windows": [],

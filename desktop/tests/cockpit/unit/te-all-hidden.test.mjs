@@ -23,7 +23,7 @@ const COPY = {
   'zh-CN': { hidden: '订阅已全部隐藏', restore: '在订阅管理里恢复显示', button: '订阅管理',
     empty: '还没有订阅', add: '在订阅管理里接入一家',
     panelHint: '恢复一个就会重新显示', panelAdd: '按右上「接入…」加一家',
-    some: '没有可显示的额度', check: '有订阅已隐藏，到订阅管理里查看',
+    some: '没有额度可以显示', check: '有订阅已隐藏，到订阅管理里查看',
     folded: '已隐藏的订阅', status: '已隐藏', reading: '读取中', line: 'Pro · 本机登录', other: 'Team · API 密钥' },
 };
 const now = Date.parse('2026-11-04T12:00:00Z');
@@ -41,6 +41,7 @@ const lower = c => conclusions(c, undefined, [], now, false);
 const emptyHTML = words => `<h2>${words.empty}</h2><p class="te-muted">${words.add}</p><button type="button" data-primary data-act="subscriptions">${words.button}</button>`;
 const hiddenHTML = words => `<h2 data-role="te-all-hidden">${words.hidden}</h2><p class="te-muted">${words.restore}</p><button type="button" data-primary data-act="subscriptions">${words.button}</button>`;
 const someHTML = words => `<h2 data-role="te-some-hidden">${words.some}</h2><p class="te-muted">${words.check}</p><button type="button" data-primary data-act="subscriptions">${words.button}</button>`;
+const noneHTML = words => `<h2 data-role="te-no-quota">${words.some}</h2><button type="button" data-primary data-act="subscriptions">${words.button}</button>`;
 /** The lower half the Models page shows when it has no column. */
 const models = c => {
   const view = { ...c, pages: { list: [{ render: () => ({ lower: lower(c) }) }] }, scope: 'all', screenPage: 3, text: () => '', local: () => '' };
@@ -120,6 +121,19 @@ for (const [locale, words] of Object.entries(COPY)) {
     });
   });
 
+  test(`${locale}: connected subscriptions without information, none hidden, say there is no quota to show`, () => {
+    const known = () => { const data = nothing(); data.projection.rows = [accountless(capture(), 'failed', 'allowed').projection.rows.at(-1)]; return data; };
+    for (const data of [neverRead(), known()]) hiding([], () => {
+      for (const glance of [false, true]) assert.equal(lower(deck(locale, data, { glance })), noneHTML(words));
+      assert.equal(models(deck(locale, data)), noneHTML(words));
+    });
+    // A tool that is only found, or refused, is not connected.
+    for (const consent of ['unset', 'denied']) hiding([], () => {
+      const data = nothing(); data.projection.rows = [accountless(capture(), 'needs_consent', consent).projection.rows.at(-1)];
+      assert.equal(lower(deck(locale, data)), emptyHTML(words));
+    });
+  });
+
   for (const { name, data, detected = [], seen = null, tools, verdict } of CASES) {
     test(`${locale}: ${name} reads the same on the Deck, Glance, Models page and window`, () => {
       hiding(members, () => {
@@ -191,6 +205,6 @@ test('a hidden tool id does not hide a subscription with its own key', () => {
   const tool = capture().projection.rows[0].id;
   hiding([tool], () => {
     assert.deepEqual(cockpitMembers(capture()).map(member => member.key), members);
-    assert.equal(lower(deck('en', capture())), emptyHTML(COPY.en), 'nothing counts as hidden');
+    assert.equal(lower(deck('en', capture())), noneHTML(COPY.en), 'nothing counts as hidden');
   });
 });

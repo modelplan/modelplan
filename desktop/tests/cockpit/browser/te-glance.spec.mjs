@@ -549,8 +549,8 @@ test('#2644: waiting, failed and pay-as-you-go rows keep to the columns and neve
   const data = scene([codex, max, antigravity, kimi]);
   const [, claude, failed, api] = data.projection.rows;
   claude.consent = 'unset'; claude.accounts = [];
-  Object.assign(failed, { state: 'failed' });
-  Object.assign(failed.accounts[0], { valueState: 'none', windows: [], observedAt: null, lastFailure: { code: 'network', at: '2026-11-04T11:59:00Z' } });
+  Object.assign(failed, { state: 'needs_action' });
+  Object.assign(failed.accounts[0], { route: 'unknown', valueState: 'none', windows: [], observedAt: null, lastFailure: { code: 'login_expired', at: '2026-11-04T11:59:00Z' } });
   Object.assign(api.accounts[0], { kind: 'api', windows: [], credits: { unit: 'money', currency: 'USD', balance: 3.4 } });
   expect(await receive('display', { data })).toBe(true);
   const row = name => page.locator('.te-glance-row').filter({ hasText: name });

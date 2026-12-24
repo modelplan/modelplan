@@ -73,7 +73,7 @@ var outcomes = map[Code]Outcome{
 	CodeKeychainTemporarilyUnavailable: {State: StateFailed, Class: ClassNothingToDo, Code: CodeKeychainTemporarilyUnavailable, Action: ActionRefresh, Text: Text{EN: "The Keychain is temporarily unavailable; it will retry on its own", ZH: "钥匙串暂时不可用，稍后自动重试"}},
 	CodeKeychainConfirmationNeeded:     {State: StateNeedsKeychain, Class: ClassUserMustAct, Code: CodeKeychainConfirmationNeeded, Action: ActionOpenSettingsKeychain, Text: Text{EN: "Keychain confirmation is needed", ZH: "需要确认钥匙串访问"}},
 	CodeFileMissing:                    {State: StateFailed, Class: ClassNothingToDo, Code: CodeFileMissing, Action: ActionRefresh, Text: Text{EN: "The saved reading input is missing", ZH: "缺少已保存的读取输入"}},
-	CodeFileUnreadable:                 {State: StateFailed, Class: ClassNothingToDo, Code: CodeFileUnreadable, Action: ActionRefresh, Text: Text{EN: "The saved reading input is unreadable", ZH: "无法读取已保存的输入"}},
+	CodeFileUnreadable:                 {State: StateFailed, Class: ClassUserMustAct, Code: CodeFileUnreadable, Action: ActionRefresh, Text: Text{EN: "The saved reading input is unreadable", ZH: "无法读取已保存的输入"}},
 	CodeParseError:                     {State: StateFailed, Class: ClassNothingToDo, Code: CodeParseError, Action: ActionRefresh, Text: Text{EN: "The reader could not parse the response", ZH: "读取器无法解析响应"}},
 	CodeSchemaChanged:                  {State: StateFailed, Class: ClassNothingToDo, Code: CodeSchemaChanged, Action: ActionRefresh, Text: Text{EN: "The reader input format has changed", ZH: "读取输入格式已更改"}},
 	CodeHTTP403:                        {State: StateFailed, Class: ClassUserMustAct, Code: CodeHTTP403, Action: ActionRefresh, Text: Text{EN: "The provider denied the request", ZH: "服务商拒绝了请求"}},

@@ -38,7 +38,7 @@ for (const [locale, title] of Object.entries(COPY)) for (const form of ['deck', 
   });
 }
 
-const MIXED = { en: 'No quota to show', 'zh-CN': '没有可显示的额度' };
+const MIXED = { en: 'No quota to show', 'zh-CN': '没有额度可以显示' };
 
 for (const [locale, title] of Object.entries(MIXED)) for (const form of ['deck', 'glance']) {
   test(`some hidden (${locale}, ${form}): not called all hidden or a first run`, async ({ page }) => {

@@ -40,6 +40,8 @@ type Established struct {
 	// SubscriptionRefs are the last verified references; empty when the route keeps none or the
 	// reading may belong to another account.
 	SubscriptionRefs []string
+	// ReadAt is when each was last read successfully, by its reference; "" is a subscription without one.
+	ReadAt map[string]time.Time
 }
 
 // ActivityInput is admitted session provenance, not a provider-level working flag.
