@@ -1172,6 +1172,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-home-window-row,.te-usage-row,.te-snapshot-usage-row) .te-value :is(small,sup) { color:var(--te-muted) }
 /* #1849: the label gives way, the time never does. */
 .te-deck .te-value small.te-label-reset { display:flex; padding-right:8px; /* gutter before the next column's text */ }
+/* Usage is the last column: nothing follows it, so the line needs no gutter. */
+.te-deck .te-home-usage-value .te-value small.te-label-reset { padding-right:0 }
 .te-deck .te-label-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .te-deck .te-label-time { flex:none; white-space:pre }
 .te-deck .te-home-quota-cell:has(+ .te-home-quota-cell > .te-missing) :is(.te-overage-reset,.te-label-reset,.te-kept-line) {
@@ -1182,9 +1184,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 /* The grid of Quota, Usage and Where, from the glass's top left corner: mark 8, name 30, columns 150 / 246 / 342, right edge 442.
    Rows are 48 high from y 40; rules run from 30 to 442 on the first point under a row. Models keeps its own chart layout. */
 #cockpit.te-deck[data-form=deck] { --te-columns:120px 96px 96px 100px }
-.te-deck :is(.te-column-labels,.te-usage-labels,.te-snapshot-usage-labels,.te-where-labels) {
+/* The Glance's column titles keep their own box; :where leaves the specificity as it was. */
+.te-deck :is(.te-column-labels,.te-usage-labels,.te-snapshot-usage-labels,.te-where-labels):where(:not(.te-glance-labels)) {
   position:absolute; left:30px; top:.5px; width:412px; height:40px; display:grid; grid-template-columns:var(--te-columns); gap:0; align-items:center; pointer-events:none }
-.te-deck :is(.te-column-labels,.te-usage-labels,.te-snapshot-usage-labels,.te-where-labels) small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
+.te-deck :is(.te-column-labels,.te-usage-labels,.te-snapshot-usage-labels,.te-where-labels):where(:not(.te-glance-labels)) small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
 .te-deck .te-last-column { display:flex; flex-wrap:wrap; justify-content:space-between; column-gap:10px; height:1.2em; overflow:hidden }
 .te-deck .te-last-column .te-column-plan { max-width:none }
 .te-deck :is(.te-quota-home-row,.te-home-window-row,.te-usage-row,.te-snapshot-usage-row,.te-where-session) {
