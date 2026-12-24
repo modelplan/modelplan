@@ -203,10 +203,16 @@ test('CKP-ENG-04 All and vendor keys share scope and the neutral underline geome
 test('CKP-MFD-10 subscription header and quota windows use delivered reading and relative reset',async({page})=>{
  const data=visualFixture().data;data.projection.rows=data.projection.rows.slice(0,1);data.projection.rows[0].vendorKey=null;const account=data.projection.rows[0].accounts[0];account.observedAt='2026-11-04T11:55:00Z';account.windows[0].resetsAt='2026-11-04T13:00:00Z';
  await open(page,data);await page.getByRole('button',{name:'Plans',exact:true}).click();await page.locator('.eng-keys [data-role=scope-key][data-sub]').first().click();
- // An unknown vendor has no mark (as on the engine keys); c-subscription-header.spec.mjs covers a known vendor's mark.
- await expect(page.locator('.sp-h .mg')).toHaveCount(0);await expect(page.locator('.sp-h b')).toHaveText(data.projection.rows[0].name.en);await expect(page.locator('.sp-sub .pl')).toContainText(account.plan.name.en);
+ // #2987: a row without a vendor key is named by its tool ID, so a declared tool keeps its mark here as on the engine keys.
+ await expect(page.locator('.sp-h .mg')).toHaveCount(1);await expect(page.locator('.sp-h b')).toHaveText(data.projection.rows[0].name.en);await expect(page.locator('.sp-sub .pl')).toContainText(account.plan.name.en);
  await expect(page.locator('.sp-sub .src')).toContainText('5');await expect(page.locator('.sp-sub .src')).toHaveAttribute('title','modelplan CLI');
  const w=page.locator('.sp-w').filter({hasText:'75%'}).first();await expect(w.locator('.v')).toHaveText('75%');await expect(w.locator('.sg i')).toHaveCount(10);await expect(w.locator('em.rst')).toContainText('1h');await expect(w).not.toContainText('2026');await expect(w.locator('.td i')).toHaveCount(10);
+});
+
+test('CKP-MFD-10 a subscription of a tool the provider table does not declare has no mark in its header',async({page})=>{
+ const data=visualFixture().data;data.projection.rows=data.projection.rows.slice(0,1);const row=data.projection.rows[0];row.vendorKey=null;row.id='synthetic-tool';
+ await open(page,data);await page.getByRole('button',{name:'Plans',exact:true}).click();await page.locator('.eng-keys [data-role=scope-key][data-sub]').first().click();
+ await expect(page.locator('.sp-h b')).toHaveText(row.name.en);await expect(page.locator('.sp-h .mg')).toHaveCount(0);
 });
 
 test('CKP-MFD-03 / D667 screen option keys remain in one row with choices and active indicator (blank caps are not drawn)',async({page})=>{
