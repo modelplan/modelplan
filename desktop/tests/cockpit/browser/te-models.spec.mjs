@@ -621,7 +621,9 @@ test('D698: Models includes unbound and unscored session models without attribut
   await page.keyboard.press('Escape');
   await unscored.click();
   await expect(page.locator('.te-lower h2')).toHaveText('Unscored Aurora');
+  await expect(page.locator('.te-lower .te-unlisted')).toHaveText('· Unlisted');
   await expect(page.getByText('No published scores', { exact: true })).toBeVisible();
+  await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Effort preview' })).toBeDisabled();
   await expect(page.locator('.te-map-header')).not.toContainText('Turn to compare');
   await expect(map.locator('title').filter({ hasText: 'Unscored Aurora' })).toHaveCount(0);
@@ -632,6 +634,16 @@ test('D698: Models includes unbound and unscored session models without attribut
   await expect(page.getByTitle(models[1].name, { exact: true })).toHaveCount(0);
   await page.getByTitle('Unscored Nova', { exact: true }).click();
   await expect(page.locator('.te-lower h2')).toHaveText('Unscored Nova');
+  await expect(page.locator('.te-lower .te-unlisted')).toHaveText('· Unlisted');
+  await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveCount(0);
+  // A model listed in the publication without effort scores keeps all three dash values.
+  const listed = { ...models[0], id: 'listed-unscored', name: 'Listed Nova', efforts: [], recommended: '' };
+  data.details.publication.models.push(listed);
+  data.history.usage.recent30d.subscriptionProjects[0].models[1].model = listed.id;
+  expect(await receive('display', { data })).toBe(true);
+  await page.getByTitle(listed.name, { exact: true }).click();
+  await expect(page.locator('.te-lower h2 .te-compare-name')).toHaveText(listed.name);
+  await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveText(['—', '—', '—']);
   await page.getByRole('button', { name: 'Today', exact: true }).click();
   await expect(page.getByTitle('Unscored Nova', { exact: true })).toHaveCount(0);
   await expect(page.getByTitle('Unlisted Foreign', { exact: true })).toHaveCount(0);
@@ -801,7 +813,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await show(listed(6).map((entry, index) => index < 3 ? entry : { ...entry, subscriptionRef: null }),
         reasons.map(reason => ({ source: first.source, state: 'unbound', subscriptionRef: null, sessions: 1, reason,
           pricedTokens: 0, tokens: first.tokens, costUsd: null })));
-      await expect(page.locator('[data-role=te-where-more]')).toBeVisible();
+      await expect(page.locator('[data-role=te-where-account]')).toBeVisible();
       await capture('where-overflow-notice');
     });
   }
@@ -1344,8 +1356,8 @@ test('te-native-review-10-14: title 11/700, soft light, no title tint, quiet rul
   expect(await receive('display', { data: made.data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   const title = page.locator('.te-screen > .te-top > .te-screen-title');
-  const style = await title.evaluate(node => { const b = getComputedStyle(node.querySelector('b')), s = getComputedStyle(node);
-    return { size: b.fontSize, weight: b.fontWeight, spacing: b.letterSpacing, bg: s.backgroundColor, rule: s.borderBottomColor, width: s.borderBottomWidth }; });
+  const style = await title.evaluate(node => { const b = getComputedStyle(node.querySelector('b')), s = getComputedStyle(node), rule = getComputedStyle(node, '::after');
+    return { size: b.fontSize, weight: b.fontWeight, spacing: b.letterSpacing, bg: s.backgroundColor, rule: rule.backgroundColor, width: rule.height }; });
   expect(style).toMatchObject({ size: '11px', weight: '700', bg: 'rgba(0, 0, 0, 0)', rule: 'rgb(34, 34, 33)', width: '1px' });
   expect(style.spacing === 'normal' || parseFloat(style.spacing) === 0).toBe(true);
   const light = await page.locator('.te-screen').evaluate(node => { const s = getComputedStyle(node, '::after'); return { image: s.backgroundImage, events: s.pointerEvents }; });
@@ -1789,10 +1801,10 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
   const check = async state => {
     const m = await measure();
     expect(m.rule.color, state).toBe('rgb(34, 34, 33)');
-    expect([m.rule.left, m.rule.right, m.rule.top, m.rule.height], state + ' rule').toEqual([0, 448, 233, 1]);
+    expect([m.rule.left, m.rule.right, m.rule.top, m.rule.height], state + ' rule').toEqual([0, 448, 237, 1]);
     near(m.plate.top, 240, state + ' plate top'); near(m.plate.bottom, 255, state + ' plate bottom');
     near(m.gap, 10, state + ' plate to name');
-    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 348 };
+    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 344 };
     for (const [part, y] of Object.entries(want)) near(m.baselines[part], y, state + ' baseline ' + part);
     near(m.bar.top, 314, state + ' bar top'); near(m.bar.bottom, 319, state + ' bar bottom');
     near(m.frame.top, 312.5, state + ' frame top'); near(m.frame.bottom, 320.5, state + ' frame bottom');
@@ -1809,7 +1821,7 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
   await check('3d');
 });
 
-test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), baselines unchanged, plate text at 251.5 in a box that does not move', async ({ page }) => {
+test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), caption at y 344, plate text at 251.5 in a box that does not move', async ({ page }) => {
   const { data } = ownerModels();
   await openOwnerModels(page, withEffortComparisons(data));
   await page.getByRole('button', { name: 'Models', exact: true }).click();
@@ -1840,7 +1852,7 @@ test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plat
     for (const list of [m.titles, m.notes]) { expect(list.length, state).toBe(3); for (const f of list) expect(f, state).toEqual(['11px', '500']); }
     for (const f of m.nows) expect(f, state + ' now').toEqual(['11px', '500']);
     expect(m.nows.length, state).toBeGreaterThan(0);
-    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 348, state + ' note baseline');
+    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 344, state + ' note baseline');
   };
   await check('rest');
   await dial.focus();
@@ -1920,10 +1932,11 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(page.locator('[data-role=te-where-sessions]')).toContainText('Session 1');
       await capture('where-eight');
       expect(await receive('display', { data: teEdgeFixture('where-notices') })).toBe(true);
-      await expect(page.locator('[data-role=te-where-sessions] .te-muted')).toBeVisible();
+      // #2501: with four rows listed, the account sentence stands under the projects, not over a row.
+      await expect(page.locator('[data-role=te-where-account]')).toBeVisible();
       await capture('where-notices');
       expect(await receive('display', { data: teEdgeFixture('where-other-sessions') })).toBe(true);
-      await expect(page.locator('[data-role=te-where-sessions] .te-muted')).toContainText(locale === 'en' ? 'More sessions fall outside this list' : '还有会话未列出');
+      await expect(page.locator('[data-role=te-where-sessions] .te-muted')).toContainText(locale === 'en' ? 'More not listed' : '还有会话未列出');
       await capture('where-other-sessions');
       expect(await receive('display', { data: teEdgeFixture('usage-unpublished') })).toBe(true);
       await page.locator('[data-role=te-subscription]').first().click();
@@ -2060,11 +2073,14 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
 
       await pageKeys.nth(0).click();
       const home = deck.locator('.te-home-usage-detail');
-      await expect(home.locator('.te-unlisted')).toHaveText(marker);
-      expect(await home.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
-      await expect(home.locator('.te-home-line-one .te-name')).toHaveText(new RegExp('Aurora$'));
-      expect(await home.locator('.te-home-line-two').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-      await expect(home.locator('.te-home-line-one')).toHaveAttribute('title', 'Aurora ' + marker);
+      await expect(home).toHaveCount(2);
+      for (const detail of await home.all()) {
+        await expect(detail.locator('.te-unlisted')).toHaveText(marker);
+        expect(await detail.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+        await expect(detail.locator('.te-home-line-one .te-name')).toHaveText(new RegExp('Aurora$'));
+        expect(await detail.locator('.te-home-line-two').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await expect(detail.locator('.te-home-line-one')).toHaveAttribute('title', 'Aurora ' + marker);
+      }
 
       await pageKeys.nth(1).click();
       const rows = deck.locator('[data-role=te-usage-rows]');
@@ -2076,10 +2092,11 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
         await expect(header.getByTitle(full, { exact: true })).toHaveCSS('text-overflow', 'ellipsis');
         await expect(header.locator('.te-unlisted')).toHaveText(marker);
         expect(await header.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
-        expect(await header.evaluate(node => node.offsetWidth)).toBe(100);
+        expect(await header.evaluate(node => node.offsetWidth)).toBe(120);
         await expect(header.locator('..').locator('.star')).toHaveCount(0);
       }
-      expect(await rows.getByTitle('GLM-5.3-Flash', { exact: true }).evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+      // The 120 point name column holds this name whole.
+      expect(await rows.getByTitle('GLM-5.3-Flash', { exact: true }).evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 
       await pageKeys.nth(3).click();
       await deck.locator('[data-role=te-model-key]').and(page.getByTitle('Aurora', { exact: true })).click();
@@ -2087,6 +2104,7 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
       await expect(lower.locator('h2')).toHaveText('Aurora');
       await expect(lower.locator('h2 .te-name')).toHaveAttribute('title', 'Aurora ' + marker);
       expect(await lower.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+      expect(await deck.locator('.te-screen > .te-lower').evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(0);
       await expect(deck.locator('.te-dot text.note')).toHaveText(marker);
       await expect(deck.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', 'Aurora ' + marker);
 
@@ -2094,6 +2112,7 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
       const extra = deck.locator('button[data-act="extra:0"]');
       await expect(extra.locator('.te-name')).toHaveText('Aurora Frontier');
       expect(await extra.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+      expect(await deck.locator('.te-screen > .te-lower').evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(0);
       await deck.getByRole('button', { name: /^(More|更多)/ }).click();
     }
   }
@@ -2120,7 +2139,8 @@ test('TE display visual evidence: unlisted models and long names', async ({ page
       await expect(deck).toHaveAttribute('data-finish', finish);
       const pageKeys = deck.locator('[data-role=te-page-key]');
       await pageKeys.nth(0).click();
-      await expect(deck.locator('.te-home-usage-detail .te-unlisted')).toBeVisible();
+      await expect(deck.locator('.te-home-usage-detail .te-unlisted')).toHaveCount(2);
+      for (const marker of await deck.locator('.te-home-usage-detail .te-unlisted').all()) await expect(marker).toBeVisible();
       await shoot(`home-${finish}-${locale}`);
       await pageKeys.nth(1).click();
       await expect(deck.locator('.te-screen > .te-top .te-screen-title > b')).toHaveAttribute('title', heading);

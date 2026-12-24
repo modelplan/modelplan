@@ -269,7 +269,7 @@ extension G1SettingsJourneys {
             images.append(try await image("where-notices"))
             fixture = try edgeData("where-other-sessions", clock: clock)
             coordinator.refresh()
-            let omittedNotice = locale == "en-US" ? "More sessions fall outside this list" : "还有会话未列出"
+            let omittedNotice = locale == "en-US" ? "More not listed" : "还有会话未列出"
             try await waitDOM("document.querySelector('[data-role=te-where-sessions] .te-muted')?.textContent.includes('\(omittedNotice)')")
             images.append(try await image("where-other-sessions"))
         case "usage":

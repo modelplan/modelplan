@@ -89,7 +89,7 @@ test('#2095 Destination preserves the session cap notice for older snapshots', (
   delete usage.subscriptionProjects;
   usage.otherSessions.count = 1;
   const { top } = where(data);
-  assert.match(top, /More sessions fall outside this list/);
+  assert.match(top, /More not listed/);
   assert.doesNotMatch(top, /ZCode history can’t be linked to an account/);
 });
 
@@ -123,24 +123,31 @@ test('#2609 Quota never calls a subscription unused while its tool has unassigne
     ['zh-CN', '本机未用', '本机在此范围内未用', '历史未归属', /历史无法归到账号/],
   ]) {
     const readings = () => {
-      const home = renderHomeUsage({ appearance: { locale }, range: '30d', model: { data }, rows: [row], models: [] }, true, now);
-      // The All column and the selected account's own row.
-      return [home.column(row), home.detailRow(row)];
+      const home = renderHomeUsage({ appearance: { locale }, range: '30d', model: { data }, rows: [row], models: [] }, true, now, now);
+      // The All column and the selected account's own Today and 7 days rows.
+      return [home.column(row), ...home.detailRows(row)];
     };
-    data.history.usage.recent30d.bindings = [unboundEntry('zcode')];
+    // Each reading looks at its own range, so the three ranges get the same history.
+    const history = bindings => {
+      for (const window of ['today', 'recent7d', 'recent30d']) data.history.usage[window].bindings = bindings;
+    };
+    history([unboundEntry('zcode')]);
     for (const html of readings()) {
       assert.ok(html.includes(label), locale + ' says the history is unassigned');
       assert.match(html, title);
       assert.ok(!html.includes(none) && !html.includes(noneTitle), locale + ' does not claim there was no use');
     }
     // Sessions without a token count are still use.
-    data.history.usage.recent30d.bindings = [unboundEntry('zcode', { tokens: { total: 0, output: 0, complete: false } })];
+    history([unboundEntry('zcode', { tokens: { total: 0, output: 0, complete: false } })]);
     for (const html of readings()) assert.ok(html.includes(label));
     // Another tool's history, or none at all in this range, leaves the measured zero as it was.
     for (const bindings of [[unboundEntry('claude-code')], []]) {
-      data.history.usage.recent30d.bindings = bindings;
+      history(bindings);
       for (const html of readings()) assert.ok(html.includes(none) && !html.includes(label));
     }
+    // Unassigned history in the 7 days alone marks that row only.
+    data.history.usage.recent7d.bindings = [unboundEntry('zcode')];
+    assert.deepEqual(readings().map(html => html.includes(label)), [false, false, true]);
   }
 });
 
@@ -193,11 +200,15 @@ test('#2592 the usage column describes usage only: a failed ZCode read is neithe
   for (const [locale, noRecord, notReported, cannotRead] of [
     ['en', 'No record', 'Not reported', "Can't read"], ['zh-CN', '没有记录', '这家不给用量', '读不到'],
   ]) {
-    const { column, detailRow } = renderHomeUsage({ appearance: { locale }, range: 'today', rows: [row] }, true, now);
+    const { column, detailRows } = renderHomeUsage({ appearance: { locale }, range: 'today', rows: [row] }, true, now, now);
+    const detailRow = item => detailRows(item).join('');
     for (const draw of [column, detailRow]) {
       // #2590: ZCode has a history source, so a gap never says that the vendor reports none; Kiro has no source.
       assert.ok(draw(row).includes(noRecord) && !draw(row).includes(notReported), locale + ' names the gap only');
       assert.ok(draw({ ...row, row: { ...row.row, id: 'kiro' } }).includes(notReported), locale + ' keeps the vendor label');
+      // #2501: a vendor with neither local history nor model usage keeps the label too.
+      const walletOnly = { ...row, row: { id: 'deepseek', kind: 'tool', name: { en: 'DeepSeek', zh: 'DeepSeek' } } };
+      assert.ok(draw(walletOnly).includes(notReported), locale + ' keeps the usual missing-usage label');
       for (const failed of [timedOut, firstFailure]) {
         const html = draw(failed).replaceAll('&#39;', "'");
         assert.ok(html.includes(noRecord), locale + ' says there is no usage record');
@@ -264,7 +275,17 @@ function allData(readings, bindings) {
 }
 const allUsage = (data, range, locale = 'en', instant = now, deliveredAt = now) =>
   usageHTML(data, allRows, allRows, undefined, [], instant, deliveredAt, range, locale, () => '', () => '', () => '');
-const heading = view => /<h2>[^<]*<small>(.*?)<\/small><\/h2>/s.exec(view.lower)[1];
+// #2501: the conclusion line states the range and its total; what qualifies it stands grey beside it.
+const heading = view => /<h2>(.*?) <small>/s.exec(view.lower)[1];
+const qualifiers = view => /<h2>.*?<small>(.*?)<\/small><\/h2>/s.exec(view.lower)[1];
+const rangeName = (range, locale = 'en') =>
+  ({ en: { today: 'Today', '7d': '7 days', '30d': '30 days' }, 'zh-CN': { today: '今天', '7d': '7天', '30d': '30天' } })[locale][range];
+// The visible date leaves out the year; the hover text keeps it.
+function retainedDate(instant, locale) {
+  const asOf = options => (locale === 'en' ? 'As of ' : '截至 ') + new Date(instant).toLocaleDateString(locale, options);
+  return `<span data-role="te-usage-retained" title="${asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${
+    asOf({ month: 'short', day: 'numeric' })}</span>`;
+}
 const rowSum = view => [...view.top.matchAll(/data-reading-value="(\d+)"/g)].reduce((sum, match) => sum + Number(match[1]), 0);
 const noRecorded = /No recorded usage|没有用量记录/;
 const noBreakdown = { en: /No time breakdown/, 'zh-CN': /没有时间明细/ };
@@ -278,7 +299,7 @@ test('#2590 Usage All totals readings that have no time buckets', () => {
       const view = allUsage(data, range, locale);
       assert.equal(/usage:\w+:unbound:loose/.test(view.top), !!bindings);
       assert.equal(rowSum(view), sum);
-      assert.equal(heading(view), total + (locale === 'en' ? ' tokens' : ' token'));
+      assert.equal(heading(view), rangeName(range, locale) + ' ' + total + (locale === 'en' ? ' tokens' : ' token'));
       assert.match(view.lower, noBreakdown[locale]);
       assert.doesNotMatch(view.lower, noRecorded);
     }
@@ -292,7 +313,7 @@ test('#2590 Usage All shows a total of zero when every reading is a measured zer
       const view = allUsage(data, range);
       assert.equal(rowSum(view), 0);
       assert.equal([...view.top.matchAll(/data-reading-value="0"/g)].length, 2);
-      assert.equal(heading(view), unit === 'total' ? '0 tokens' : '0 output tokens');
+      assert.equal(heading(view), rangeName(range) + (unit === 'total' ? ' 0 tokens' : ' 0 output tokens'));
       assert.match(view.labels, unit === 'total' ? />tokens</ : />output tokens</);
       // #2512: a measured zero is a complete breakdown of nothing, so its zero bars are drawn.
       assert.match(view.lower, /te-usage-bars/);
@@ -309,13 +330,13 @@ test('#2590 Usage All leaves a missing row with bound observations out of its to
     const view = allUsage(data, range);
     assert.match(view.top, /No record/);
     assert.equal(rowSum(view), 9000);
-    assert.equal(heading(view), '9K tokens');
+    assert.equal(heading(view), rangeName(range) + ' 9K tokens');
     assert.doesNotMatch(view.lower, noRecorded);
   }
   // With no reading at all, and nothing unbound, the page has no usage to total.
   const none = allUsage(allData([reading(0, 'not-reported'), reading(0, 'not-reported')],
     [binding('account-0', 5000, 'source-0')]), '7d');
-  assert.equal(heading(none), 'tokens');
+  assert.equal(heading(none), '7 days');
   assert.match(none.lower, noRecorded);
 });
 
@@ -323,20 +344,19 @@ test('#2590 retained Usage figures carry their delivery date', () => {
   const delivered = new Date(2026, 10, 4, 12).getTime(), nextDay = new Date(2026, 10, 5, 12).getTime();
   for (const tokens of [8000, 0]) for (const locale of ['en', 'zh-CN']) for (const range of ['7d', '30d']) {
     const data = allData([reading(tokens), reading(0)]);
-    const date = new Date(delivered).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' });
-    const asOf = (locale === 'en' ? 'As of ' : '截至 ') + date;
     const view = allUsage(data, range, locale, nextDay, delivered);
     assert.match(view.top, /data-role="reading-number">0/);
-    assert.ok(heading(view).startsWith((tokens ? '8K ' : '0 ') + (locale === 'en' ? 'tokens' : 'token')));
-    assert.ok(heading(view).includes(`data-role="te-usage-retained">${asOf}<`));
+    assert.equal(heading(view), rangeName(range, locale) + (tokens ? ' 8K ' : ' 0 ') + (locale === 'en' ? 'tokens' : 'token'));
+    assert.ok(qualifiers(view).includes(retainedDate(delivered, locale)));
     const unknown = allUsage(data, range, locale, nextDay, NaN);
     assert.doesNotMatch(unknown.top, /data-reading=/, 'no figure without a known delivery day');
-    assert.doesNotMatch(heading(unknown), /\d|te-usage-retained/);
+    assert.equal(heading(unknown), rangeName(range, locale), 'no total without a known delivery day');
+    assert.doesNotMatch(qualifiers(unknown), /\d|te-usage-retained/);
   }
   // A selected account can list model figures without any total.
   const view = usageHTML(fixture(), [row], [row], row, [], nextDay, delivered, '30d', 'en', () => '', () => '', () => '');
   assert.match(view.top, /data-role="reading-number">1\.9/);
-  assert.match(heading(view), /data-role="te-usage-retained">As of /);
+  assert.ok(qualifiers(view).includes(retainedDate(delivered, 'en')));
 });
 
 test('#2590 a bound zero-output observation never keeps a total-token figure under output tokens', async () => {
@@ -355,7 +375,7 @@ test('#2590 a bound zero-output observation never keeps a total-token figure und
       const view = allUsage(data, key);
       assert.match(view.top, /data-reading-value="0" data-reading-unit="output:"/);
       assert.equal(rowSum(view), 500);
-      assert.equal(heading(view), '500 output tokens');
+      assert.equal(heading(view), rangeName(key) + ' 500 output tokens');
       for (const [locale, unit, unused] of [['en', 'output', /None on this Mac/], ['zh-CN', '输出', /本机未用/]]) {
         assert.ok(column(data, locale, range).includes(`>0 <sup>${unit}</sup>`));
         assert.doesNotMatch(column(data, locale, range), unused, 'input tokens were used');

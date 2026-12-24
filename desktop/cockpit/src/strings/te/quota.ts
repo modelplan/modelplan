@@ -118,11 +118,11 @@ export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: 
 
 export const teQuotaWords = {
   en: {
-    unknownReset: 'Time unknown', unknownAfterLabel: 'unknown',
+    unknownReset: 'Time unknown', unknownAfterLabel: 'unknown', noNewReading: 'No current reading',
     slowerPace: 'Below even pace',
     fasterPace: 'Above even pace',
     waitForReset: 'Wait for the reset',
-    failedAll: "Can't read the latest quota · the greyed numbers are the last read",
+    failedAll: "Can't read quota · greyed numbers are the last read",
     unreadNow: 'Nothing can be read right now',
     backToNow: 'Back to now',
     dragHelp: 'Drag or press ▶ to look ahead',
@@ -144,11 +144,11 @@ export const teQuotaWords = {
     openSystemSettings: 'Open System Settings',
   },
   'zh-CN': {
-    unknownReset: '时间未知', unknownAfterLabel: '时间未知',
+    unknownReset: '时间未知', unknownAfterLabel: '时间未知', noNewReading: '没有当前读数',
     slowerPace: '用得比时间慢',
     fasterPace: '用得比时间快',
     waitForReset: '等它恢复',
-    failedAll: '读不到最新额度 · 下面是上次读到的数（已变灰）',
+    failedAll: '读不到最新额度 · 灰色的是上次读到的数',
     unreadNow: '现在都读不到',
     backToNow: '回到现在',
     dragHelp: '拖动或按 ▶ 看以后',
@@ -189,6 +189,8 @@ export const teGlanceConclusion = {
     // An empty time is the preview's form: the plate before the text already says when (spec section 5).
     restore: (time: string) => ['back', time].filter(Boolean).join(' '),
     overage: (time: string) => ['back within quota', time, '(pay-as-you-go now)'].filter(Boolean).join(' '),
+    overageShort: (time: string) => ['back within quota', time, '(PAYG now)'].filter(Boolean).join(' '),
+    overageTight: (time: string) => time ? `PAYG until ${time}` : 'PAYG now',
     forecast: (window: string, time: string) => [window, 'runs out', time && `~${time}`, '(at current pace)'].filter(Boolean).join(' '),
     reset: (window: string, time: string) => [window, 'resets', time].filter(Boolean).join(' '),
     announced: (time: string) => ['announced reset', time, '(unconfirmed)'].filter(Boolean).join(' '),
@@ -211,6 +213,8 @@ export const teGlanceConclusion = {
     none: (range: string) => `${range}内没有已知变化`,
     restore: (time: string) => [time, '恢复'].filter(Boolean).join(' '),
     overage: (time: string) => [time, '回到额度内（现在按量）'].filter(Boolean).join(' '),
+    overageShort: (time: string) => `${[time, '回到额度内'].filter(Boolean).join(' ')}（现在按量）`,
+    overageTight: (time: string) => time ? `按量中，${time} 恢复` : '现在按量',
     forecast: (window: string, time: string) => `${teZhQuota(window)}${time ? `${/\d$/.test(window) ? ' ' : ''}约 ${time} ` : ''}用完（按当前速度）`,
     reset: (window: string, time: string) => `${teZhQuota(window)}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
     announced: (time: string) => time ? `官宣 ${time} 重置（待确认）` : '官宣重置（待确认）',
@@ -320,14 +324,14 @@ export const teHomeQuotaWords = {
     allowInSettings: 'See Settings', readEmpty: 'None in 30 days', recordsExist: 'Has records', historyNotFound: 'No history found', formatUnknown: 'Unknown format',
     mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
     seeUsage: 'See {page}',
-    reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
+    reserve: 'Reserve', reserveUnit: '×', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },
   'zh-CN': {
     noUsageSource: '这家不给用量', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
     unassignedHistory: '历史未归属',
     allowInSettings: '在设置里允许', readEmpty: '近 30 天没有', recordsExist: '本机有记录', historyNotFound: '没找到历史', formatUnknown: '格式不支持',
     mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
-    reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
+    reserve: '储备', reserveUnit: ' 次', reserveExpires: '{when}后到期', windows: '额度窗口',
   },
 } as const;
 
