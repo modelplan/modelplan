@@ -101,8 +101,8 @@
         "label^:Alerts": "label^:提醒",
         "label^:Preview ": "label^:预演 ",
         "label^:Preview GPT-6.1 Sol ": "label^:预演 GPT-6.1 Sol ",
-        "title^:7 days · daily": "title^:7天 · 每天",
-        "title^:Projects": "title^:项目",
+        "title^:7 days": "title^:7天",
+        "value~: session": "value~:个会话",
         "value~:Compare only, nothing changes": "value~:只是比较，不改任何设置",
         "value:No projects recorded": "value:没有项目记录"
       }
