@@ -868,8 +868,9 @@ follows the last digit of the pull request number:
 The jobs are `compile-hosted` (`mac-compile.yml`), `design-captures` (`design-captures.yml`) and the hosted
 pull request run of `native-headless` (`desktop.yml`, also a dispatch with `pr=`). Each uses `queue: max`
 without `cancel-in-progress`: GitHub keeps up to 100 waiting jobs in a group and cancels further ones, and it
-does not guarantee their order. Every other run of these jobs gets its own group. An outdated head is cancelled
-by the workflow-level group of its pull request, never by a lane.
+does not guarantee their order. Every other run of these jobs gets its own group. A lane cancels nothing:
+`desktop` and `design-captures` cancel an outdated head with the workflow-level group of its pull request.
+`mac-compile` cancels none, so the compile of an outdated head finishes in its lane first.
 
 ## Mac compile pools
 
@@ -886,11 +887,8 @@ PR code, with read-only permissions and no persisted credentials.
   of runnable time in the owner queue it clears redundant pending requests, then rechecks the owner job. It requests
   owner cancellation only while the job appears unassigned. A hosted replacement requires confirmed
   cancellation without a runner and a fresh PR check. A job observed with a runner stays on the owner pool.
-- PR runs use one concurrency group per pull request across both pools. The run of a successful trigger cancels
-  the run before it, so an outdated head stops. A dispatch waits and cancels nothing; the newest pending one
-  replaces an older pending one. The overflow replacement is dispatched after its predecessor has left that group.
-  Do not re-run the trigger-started run of an outdated head: it would cancel the current one.
-  The plan and Sol read the status history and use evidence
+- PR runs use one concurrency group per head across both pools. The replacement is dispatched after
+  its predecessor has left that group. The plan and Sol read the status history and use evidence
   tied to the PR head by its run title. An Actions rerun can retry a failure. Cancelled jobs publish
   no result.
 - GitHub's cancellation endpoint has no queue-state precondition. If GitHub assigns a runner between

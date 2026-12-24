@@ -134,10 +134,9 @@ test("D486/D736, 49880621626: queued overflow leaves exactly one live run", asyn
   assert.deepEqual([...f.live], ["hosted"]);
   const workflow = readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   const group = /^  group: .*$/m.exec(workflow)[0];
-  assert.match(group, /format\('pr-\{0\}', inputs\.pr\)/);
-  assert.match(group, /format\('pr-\{0\}', github\.event\.workflow_run\.pull_requests\[0\]\.number\)/);
-  // Only a trigger's run cancels (#3032): the dispatched hosted replacement waits.
-  assert.match(workflow, /^  cancel-in-progress: \$\{\{ github\.event_name == 'workflow_run' \}\}$/m);
+  assert.match(group, /format\('head-\{0\}', inputs\.sha\)/);
+  assert.match(group, /workflow_run\.head_sha/);
+  assert.match(workflow, /^  cancel-in-progress: false$/m);
 });
 
 test("1947: a pending duplicate cannot prevent a confirmed hosted handoff", async () => {

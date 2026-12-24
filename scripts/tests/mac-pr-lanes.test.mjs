@@ -81,7 +81,7 @@ test("#3032: only those three jobs use a lane", () => {
   }
 });
 
-test("#3032: an outdated head is cancelled per pull request, not by a lane", () => {
+test("#3032: a lane cancels nothing; outdated heads are handled by the workflow groups, unchanged here", () => {
   const desktop = topGroup("desktop.yml"), captures = topGroup("design-captures.yml");
   const context = pr(3032);
   context.github.ref_type = "branch";
@@ -89,17 +89,10 @@ test("#3032: an outdated head is cancelled per pull request, not by a lane", () 
   assert.deepEqual(desktop(context), { group: "public-desktop-pr-3032", cancel: true });
   assert.deepEqual(captures(context), { group: "design-captures-pr-3032", cancel: true });
 
+  // mac-compile groups by head and never cancels: a second successful trigger of one head must not stop its compile.
   const compile = topGroup("mac-compile.yml");
   const sha = "a".repeat(40);
-  const triggered = (conclusion, number, head = sha) => ({ github: { event_name: "workflow_run", run_id: 90,
-    event: { workflow_run: { conclusion, head_sha: head, pull_requests: number ? [{ number }] : [] } } } });
-  assert.deepEqual(compile(triggered("success", 3032)), { group: "mac-compile-pr-3032", cancel: true });
-  assert.equal(compile(triggered("success", 3032, "b".repeat(40))).group, "mac-compile-pr-3032", "the next head, same group");
-  // A skipped or cancelled trigger (a body edit, a draft push) must not cancel a compile (#1393).
-  for (const conclusion of ["skipped", "cancelled", "failure"]) assert.equal(compile(triggered(conclusion, 3032)).group, "mac-compile-90");
-  assert.equal(compile(triggered("success", null)).group, "mac-compile-90");
-  // A dispatch may carry a stale sha, so it waits instead of cancelling.
-  assert.deepEqual(compile(dispatch({ pr: "3032", sha })), { group: "mac-compile-pr-3032", cancel: false });
-  assert.deepEqual(compile(dispatch({ seed: true })), { group: "mac-compile-seed", cancel: false });
-  assert.deepEqual(compile(event("schedule")), { group: "mac-compile-seed", cancel: false });
+  const triggered = { github: { event_name: "workflow_run", run_id: 90, event: { workflow_run: { head_sha: sha } } } };
+  assert.deepEqual(compile(triggered), { group: "mac-compile-head-" + sha, cancel: false });
+  assert.deepEqual(compile(dispatch({ pr: "3032", sha })), { group: "mac-compile-head-" + sha, cancel: false });
 });
