@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import XCTest
+import ModelPlanWire
 @testable import ModelPlanEngineClient
 
 final class DeclaredCapabilityTests: XCTestCase {
@@ -21,6 +22,42 @@ final class DeclaredCapabilityTests: XCTestCase {
         XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("credentials"))
     }
 
+    /// P2-54: the pasted keys' vault is its own opt-in; it never opens the other tools' saved logins.
+    func testTheKeyVaultIsDeclaredOnItsOwnAndNamesOnlyItsOwnScopes() throws {
+        let vault = ProcessEngineClient.declaredCapabilities(withCredentials: false, withReaderKeys: true)
+        XCTAssertTrue(vault.contains("readerKeyVaultV1")); XCTAssertFalse(vault.contains("credentials"))
+        XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("readerKeyVaultV1"))
+        func own(_ provider: String, _ scope: String) throws -> Bool {
+            ProcessEngineClient.isOwnKey(try .init(operationId: "op", provider: provider, scope: scope, interactive: false))
+        }
+        XCTAssertTrue(try own("zai", "zai.account_usage.api_key"))
+        XCTAssertTrue(try own("opencodego", "opencodego.account_usage.api_key"))
+        XCTAssertFalse(try own("zai", "zai.account_usage.saved_login"))
+        XCTAssertFalse(try own("zai", "opencodego.account_usage.api_key"))
+        XCTAssertFalse(try own("claude", "claude.account_usage.saved_login"))
+    }
+
+    /// The consent of an own key's scope is enough; another tool's login still needs its own Keychain choice.
+    func testOnlyAnOwnKeyIsPermittedWithoutAKeychainChoice() throws {
+        func permits(_ provider: String, _ path: String, state: WireConsentState = .allowed, keychain: WireKeychainChoice? = nil, asked: String? = nil) throws -> Bool {
+            let scope = provider + "." + path
+            return ProcessEngineClient.permits(
+                try .init(operationId: "op", provider: provider, scope: asked ?? scope, interactive: false),
+                by: try .init(scope: scope, tool: provider, route: .apiKeyApi, detected: true, retired: false, state: state, defaultCheck: true,
+                              keychain: keychain, cleanupPending: false))
+        }
+        for provider in ["zai", "opencodego"] {
+            XCTAssertTrue(try permits(provider, "account_usage.api_key"))
+            XCTAssertFalse(try permits(provider, "account_usage.api_key", state: .denied))
+            XCTAssertFalse(try permits(provider, "account_usage.api_key", state: .unset))
+        }
+        XCTAssertFalse(try permits("zai", "account_usage.saved_login"))
+        XCTAssertFalse(try permits("zai", "account_usage.saved_login", asked: "zai.account_usage.api_key"))
+        XCTAssertFalse(try permits("claude", "account_usage.saved_login"))
+        XCTAssertFalse(try permits("claude", "account_usage.saved_login", keychain: .deny))
+        XCTAssertTrue(try permits("claude", "account_usage.saved_login", keychain: .allow))
+    }
+
     /// Issue #2157: only a client that can answer a credential request declares its temporary outcome.
     func testCredentialRecoveryIsDeclaredWithCredentials() {
         XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: false).contains(ProcessEngineClient.credentialRecovery))
@@ -28,7 +65,7 @@ final class DeclaredCapabilityTests: XCTestCase {
     }
 
     func testDeclaredCapabilitiesHaveNoDuplicates() {
-        let list = ProcessEngineClient.declaredCapabilities(withCredentials: true)
+        let list = ProcessEngineClient.declaredCapabilities(withCredentials: true, withReaderKeys: true)
         XCTAssertEqual(list.count, Set(list).count)
     }
 }

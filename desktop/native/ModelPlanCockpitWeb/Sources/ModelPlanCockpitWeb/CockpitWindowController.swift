@@ -1184,12 +1184,11 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       for path in dropped.prefix(8) { CockpitFailureLog.record("display-non-finite path=\(path) count=\(dropped.count)") }
       guard let id = bridge.currentDisplayRequest else { throw CockpitBridgeError.unavailable }
       deliveryDisplayTrace = trace
-      trace?.installed()
       if bridge.awaitsDisplayReceipt(id), renderWatchdog.currentID == nil { renderWatchdog.wait(for: id) }
       // Recovery step 3: one active display plus the latest replacement. A newer display replaces a queued older one
       // at the back of the queue, so a reply stream never fills it; host sequence order is kept (the newest message
       // carries the highest sequence).
-      delivery.send(raw, coalesce: "display", isCurrent: { [weak self] in self?.bridge.isCurrentDisplay(id) == true }, onRejected: { [weak self] in
+      delivery.send(raw, coalesce: "display", receipt: trace, isCurrent: { [weak self] in self?.bridge.isCurrentDisplay(id) == true }, onRejected: { [weak self] in
         // Recovery contract: a refused display leaves the last rendered data in place; no receipt is awaited for it.
         guard let self else { return false }
         if self.receiptWatchdog.currentID == id { self.receiptWatchdog.cancel() }
@@ -1913,7 +1912,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let resized = value.size != appearance.size
     if value.hiddenMembers.contains(scope) { scope = "all" }
     appearance = CockpitAppearance(theme: displayTheme(value), locale: value.locale, profile: appearance.profile,
-      reduceMotion: value.reduceMotion, reduceTransparency: value.reduceTransparency, shutterClosed: appearance.shutterClosed, detached: shellSession.detached, redBelow: value.redBelow, yellowBelow: value.yellowBelow, showProjectNames: value.showProjectNames, showUsedPercent: value.showUsedPercent, showAllModels: value.showAllModels, size: value.size, memberOrder: value.memberOrder, hiddenMembers: value.hiddenMembers, skin: value.skin, teContrast: value.teContrast, teKeySounds: value.teKeySounds, teSelfTest: value.teSelfTest, teMotionOff: value.teMotionOff, teTour: value.teTour, teCanUpdate: value.teCanUpdate)
+      reduceMotion: value.reduceMotion, reduceTransparency: value.reduceTransparency, shutterClosed: appearance.shutterClosed, detached: shellSession.detached, redBelow: value.redBelow, yellowBelow: value.yellowBelow, showProjectNames: value.showProjectNames, showUsedPercent: value.showUsedPercent, showAllModels: value.showAllModels, size: value.size, memberOrder: value.memberOrder, hiddenMembers: value.hiddenMembers, skin: value.skin, teContrast: value.teContrast, teKeySounds: value.teKeySounds, teSelfTest: value.teSelfTest, teMotionOff: value.teMotionOff, teTour: value.teTour, teCanUpdate: value.teCanUpdate, teSteadyLamp: value.teSteadyLamp)
     deck?.update(appearance)
     applyPresentationTraits()
     updateDeckShadow()
@@ -2083,7 +2082,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     (window as? CockpitPanel)?.bottomOverhang = fit.hullBottomInset
     (window as? CockpitPanel)?.reachHandle = fit.scaledTitleDragFrame
     appearance = .init(theme: displayTheme(appearance), locale: appearance.locale, profile: fit.profile,
-      reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, shutterClosed: fit.shutterClosed, detached: shellSession.detached, redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers, skin: appearance.skin, teContrast: appearance.teContrast, teKeySounds: appearance.teKeySounds, teSelfTest: appearance.teSelfTest, teMotionOff: appearance.teMotionOff, teTour: appearance.teTour, teCanUpdate: appearance.teCanUpdate)
+      reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, shutterClosed: fit.shutterClosed, detached: shellSession.detached, redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers, skin: appearance.skin, teContrast: appearance.teContrast, teKeySounds: appearance.teKeySounds, teSelfTest: appearance.teSelfTest, teMotionOff: appearance.teMotionOff, teTour: appearance.teTour, teCanUpdate: appearance.teCanUpdate, teSteadyLamp: appearance.teSteadyLamp)
     // G3-108: the web view keeps the open canvas on the window's bottom edge and the page keeps the body at one place on
     // it, open or closed. So the page's own relayout, whenever its message lands, never moves the body; only the window
     // frame does, and only where the owner wants it to (attached: the bottom edge, top pinned under the icon;

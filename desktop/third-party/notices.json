@@ -2,6 +2,79 @@
   "schemaVersion": 1,
   "components": [
     {
+      "id": "go:github.com/klauspost/compress",
+      "kind": "go-module",
+      "name": "github.com/klauspost/compress",
+      "version": "v1.18.0",
+      "licenseSpdxId": "Apache-2.0 AND BSD-3-Clause AND MIT",
+      "copyright": [
+        "Copyright (c) 2012 The Go Authors. All rights reserved.",
+        "Copyright (c) 2019 Klaus Post. All rights reserved."
+      ],
+      "licenseTextPath": "licenses/go/github.com/klauspost/compress/LICENSE",
+      "licenseFiles": [
+        {
+          "path": "licenses/go/github.com/klauspost/compress/LICENSE",
+          "sourceFile": "LICENSE",
+          "sha256": "0d9e582ee4bff57bf1189c9e514e6da7ce277f9cd3bc2d488b22fbb39a6d87cf"
+        }
+      ],
+      "source": "https://pkg.go.dev/github.com/klauspost/compress@v1.18.0",
+      "usedBy": [
+        "Go CLI and the App bundled modelplan helper"
+      ],
+      "paths": [
+        "cli/go.mod"
+      ],
+      "targets": [
+        "darwin/arm64",
+        "darwin/arm64",
+        "darwin/arm64",
+        "darwin/arm64",
+        "darwin/arm64",
+        "darwin/arm64",
+        "darwin/arm64",
+        "darwin/amd64",
+        "darwin/amd64",
+        "darwin/amd64",
+        "darwin/amd64",
+        "darwin/amd64",
+        "darwin/amd64",
+        "darwin/amd64",
+        "darwin/amd64",
+        "linux/arm64",
+        "linux/arm64",
+        "linux/arm64",
+        "linux/arm64",
+        "linux/arm64",
+        "linux/arm64",
+        "linux/arm64",
+        "linux/amd64",
+        "linux/amd64",
+        "linux/amd64",
+        "linux/amd64",
+        "linux/amd64",
+        "linux/amd64",
+        "linux/amd64",
+        "linux/amd64",
+        "windows/amd64",
+        "windows/amd64",
+        "windows/amd64",
+        "windows/amd64",
+        "windows/amd64",
+        "windows/amd64",
+        "windows/amd64",
+        "windows/amd64",
+        "windows/arm64",
+        "windows/arm64",
+        "windows/arm64",
+        "windows/arm64",
+        "windows/arm64",
+        "windows/arm64",
+        "windows/arm64"
+      ]
+    },
+    {
       "id": "go:github.com/dustin/go-humanize",
       "kind": "go-module",
       "name": "github.com/dustin/go-humanize",

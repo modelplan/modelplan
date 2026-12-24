@@ -175,6 +175,7 @@ def session_key(session_id):
 
 
 def read_claude_code(cache, session="", now=None):
+    clock = now  # retention is judged on the caller's clock, as report() gives it
     now = now or dt.datetime.now(dt.timezone.utc)
     st = {"source": "claude-code"}
     raw, status = read_bounded(os.path.join(cache, "observed", "claude-code.json"), 64 << 10)
@@ -222,6 +223,10 @@ def read_claude_code(cache, session="", now=None):
             newest = max(known, key=lambda f: int(f[2]))[4]
             names = [""] + [p.get("endpoint") or "" for p in [top] + (s.get("pools") or []) if isinstance(p, dict)]
             endpoint = next((e for e in names if session_key(e) == newest), None)
+        # Its reading was dropped after it ran on a custom endpoint, or may have been: not known.
+        if session and not own and (session_key(session)[:8] in (s.get("elsewhere") or "").split()
+                                    or not known and s.get("elsewhereFull") is True):
+            endpoint = None
         if endpoint != (top.get("endpoint") or ""):
             src = next((p for p in s.get("pools") or [] if isinstance(p, dict) and (p.get("endpoint") or "") == endpoint), {})
             observed = parse_time(src.get("observedAt")) or observed
@@ -254,14 +259,20 @@ def read_claude_code(cache, session="", now=None):
             # Disputed by an open session, or recorded under another account: never surplus.
             x["_disputed"], x["_from_session"] = src.get("conflict") is True or other_account, True
             windows.append(x)
-        if windows:  # the age of the last response, not of the last render
-            observed = max((x["observedAt"] for x in windows if x["observedAt"]), default=observed)
+        # A window goes at its own reset or 24 hours after its observation, whichever is first.
+        held = windows
+        if clock:
+            windows = [x for x in windows if not (x["resetsAt"] and x["resetsAt"] <= clock)
+                       and not (x["observedAt"] and (clock - x["observedAt"]).total_seconds() >= 24 * 3600)]
+        if held:  # the age of the last response, not of the last render, also once all are withdrawn
+            observed = max((x["observedAt"] for x in windows or held if x["observedAt"]), default=observed)
     except (ValueError, AssertionError, AttributeError, TypeError):
         st["status"] = "invalid"
         return [], st
     st["status"] = "ok"
     if not windows:
-        st["reason"] = "Claude Code reported no usage windows (API key or not yet a response this session)"
+        st["reason"] = "Claude Code's last reading is older than 24 hours or its window has reset" if held else \
+            "Claude Code reported no usage windows (API key or not yet a response this session)"
     acct = {"source": "claude-code", "observedAt": observed, "harness": harness, "windows": windows}
     # The subscription the CLI's status line recorded (a random local reference, never an identity):
     # the account these windows were recorded under, while it is the signed-in one. A custom endpoint's

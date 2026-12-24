@@ -14,12 +14,14 @@ export const SERVE_TRIES = 3, NOTHING_TO_DO = SERVE_TRIES + 1;
 // GitHub's lists and GraphQL answers may miss what happened less than this ago (measured: a few seconds). The notice names every
 // wake served in this time: about 50 at 520 wakes an hour.
 export const LAG_MS = 5 * 60_000;
-const LIST_LIMIT = 1000; // GitHub returns no more runs than this for a filtered list, so each hour is a list of its own.
+const LIST_LIMIT = 1000; // GitHub returns no more runs than this for a filtered list.
 
 export const PROGRESS_TITLE = "merge-gates drain";
 const PROGRESS = /^served through (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z), tries:((?: \d+\.\d+=[1-3])*)$/;
 const NOTICE_RUNS = 200; // The runner cuts a notice at 4096 characters.
-const EARLIER_DRAINS = 3; // A lost runner leaves no notice.
+// #2889: a lost runner leaves no notice, and many listed runs were no drain, so the search for the last one goes this many job
+// reads back. On 2026-12-23 it lay up to 33 back.
+const NOTICE_JOB_READS = 50;
 const PULL_PAGES = 5;
 
 const runKey = (run) => `${run.id}.${run.run_attempt ?? 1}`;
@@ -40,10 +42,14 @@ export function progressNotice(progress, runs, left, listedAt) {
   return `served through ${new Date(Math.max(0, through)).toISOString()}, tries:${entries.slice(0, NOTICE_RUNS).map(({ run, tries }) => ` ${runKey(run)}=${tries}`).join("")}`;
 }
 
-// The notice of the last drain that left one; an older one only says less. One that cannot be read throws.
-async function readProgress(gh, runs) {
-  for (const run of runs.sort((a, b) => endedAt(b) - endedAt(a)).slice(0, EARLIER_DRAINS)) {
-    for (const job of (await gh.runJobs(run, 100, { historical: true })).filter(({ name }) => /^gates\b/.test(name))) {
+// The notice of the last drain that left one; an older one only says less. One that cannot be read throws. search counts the
+// job reads.
+async function readProgress(gh, runs, search) {
+  for (const run of runs.sort((a, b) => endedAt(b) - endedAt(a)).slice(0, NOTICE_JOB_READS)) {
+    search.jobReads++;
+    const jobs = (await gh.runJobs(run, 100, { historical: true })).filter(({ name }) => /^gates\b/.test(name));
+    // A skipped gate job ran no step, so it left no notice: a run for a group that left the queue (group-gone.mjs).
+    for (const job of jobs.filter(({ conclusion }) => conclusion !== "skipped")) {
       const notices = (await gh.all(`/check-runs/${job.id}/annotations`, null, 100)).filter(({ title }) => title === PROGRESS_TITLE);
       if (!notices.length) continue;
       const [, through, list] = PROGRESS.exec(notices[0].message) ?? [];
@@ -59,17 +65,21 @@ async function readProgress(gh, runs) {
 export async function waitingRuns(gh, log, now = Date.now()) {
   const iso = (ago) => new Date(now - ago).toISOString();
   const list = (status, created, max) => gh.pages(`/actions/workflows/merge-gates.yml/runs?branch=main&status=${status}${created}`, "workflow_runs", max);
-  const hours = [`&created=>=${iso(WAITING_MS / 2)}`, `&created=${iso(WAITING_MS)}..${iso(WAITING_MS / 2)}`];
+  // Only the replaced runs are many enough to need a list per hour; each list costs at least one request in every drain.
+  const both = [`&created=>=${iso(WAITING_MS)}`], hours = [`&created=>=${iso(WAITING_MS / 2)}`, `&created=${iso(WAITING_MS)}..${iso(WAITING_MS / 2)}`];
   const [succeeded, ...lists] = await Promise.all([list("success", "", 100),
-    ...["cancelled", "failure", "timed_out"].flatMap((status) => hours.map((created) => list(status, created, LIST_LIMIT)))]);
+    ...[["cancelled", hours], ["failure", both], ["timed_out", both]].flatMap(([status, times]) => times.map((created) => list(status, created, LIST_LIMIT)))]);
   if (lists.some(({ items, complete }) => !complete || items.length >= LIST_LIMIT)) throw new Error("list of waiting runs incomplete");
   const wakes = (items) => items.filter((run) => ["workflow_run", "issue_comment"].includes(run.event)); // The others keep their own path.
   const runs = [...new Map(wakes(lists.flatMap(({ items }) => items)).map((run) => [run.id, run])).values()];
-  const progress = await readProgress(gh, [...wakes(succeeded.items), ...runs.filter((run) => run.conclusion === "failure")]).catch((e) => {
-    log({ warning: "served wakes unknown", why: String(e).slice(0, 160) });
-    return { through: 0, tries: new Map() };
+  const earlier = [...wakes(succeeded.items), ...runs.filter((run) => run.conclusion === "failure")];
+  const search = { jobReads: 0, listed: earlier.length };
+  const found = await readProgress(gh, earlier, search).catch((e) => {
+    log({ warning: "served wakes unknown", why: String(e).slice(0, 160), ...search });
+    return null;
   });
-  return { runs, progress };
+  if (found) log({ drainNotice: "found", ...search });
+  return { runs, progress: found ?? { through: 0, tries: new Map() } };
 }
 
 // A run of desktop.yml with the exact title of a PR GUI run is about that PR; every other run is about its own head. The run

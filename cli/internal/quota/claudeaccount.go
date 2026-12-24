@@ -26,6 +26,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 type claudeAdapter struct{}
@@ -287,6 +288,9 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 			binding = r.Previous.Account.Subscription
 		}
 	}
+	if binding != nil && HiddenAccount(ctx, binding.Ref) || binding == nil && hiddenAccountsOf(ctx).unverified(toolid.Claude) {
+		return hiddenOutcome(r, toolid.ClaudeCodeSource, binding, meta)
+	}
 	meta.FromKeychain = !fromFile
 	var usage json.RawMessage
 	state, retry, code := claudeGet(ctx, c, "/api/oauth/usage", oauth.AccessToken, usable, &usage, r.Now)
@@ -302,6 +306,12 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		out := claudeFailure("unsupported_schema", "Claude usage is not supported yet")
 		out.Invalidate = changed
 		out.Entry.ErrorCode = reading.ErrorCode
+		return out
+	}
+	// #2891: the requests took time, so the file is opened again only while the permission stands.
+	if (fromFile || expiredFileKey != "") && !claudeGrantLive(r) {
+		out := claudeFailure("unavailable", "Claude Code access changed during the read", "other")
+		out.Invalidate = true
 		return out
 	}
 	// The saved login may be replaced or removed while the requests run. A reading made with a
@@ -371,11 +381,16 @@ func readClaudeKeychain(ctx context.Context, r readerContext) ([]byte, readerOut
 	return k.Value, readerOutcome{}, true
 }
 
+// claudeGrantLive: the permission this read was admitted under has not been withdrawn since.
+func claudeGrantLive(r readerContext) bool {
+	return r.Grant.StillValid == nil || r.Grant.StillValid()
+}
+
 // claudeKeychainReadable: the Keychain item belongs to the default profile only, and reading it for
 // an expired file needs the permission the user already gave, still in force now.
 func claudeKeychainReadable(r readerContext) bool {
 	profiles := claudeProfiles()
-	return r.Grant.Keychain && (r.Grant.StillValid == nil || r.Grant.StillValid()) &&
+	return r.Grant.Keychain && claudeGrantLive(r) &&
 		os.Getenv("CLAUDE_CONFIG_DIR") == "" && len(profiles) == 1 && profiles[0].Root == r.Profile.Root
 }
 
@@ -395,9 +410,10 @@ func claudeKeychainLogin(ctx context.Context, r readerContext) (*claudeOAuthLogi
 
 // ClaudeFileLoginExpired reports a supported saved-login file whose login has expired. The app
 // server asks it, with the Keychain permission already checked, whether the app's Keychain
-// operation is needed; nothing but the answer leaves this function.
-func ClaudeFileLoginExpired(root string, now time.Time) bool {
-	if claudeLoginUnsupported(root) != "" {
+// operation is needed; nothing but the answer leaves this function. live is the grant's own live
+// check, asked again after the settings file was read and right before the login file is opened.
+func ClaudeFileLoginExpired(root string, now time.Time, live func() bool) bool {
+	if claudeLoginUnsupported(root) != "" || !live() {
 		return false
 	}
 	b, status := readBounded(filepath.Join(root, ".credentials.json"), 64<<10)

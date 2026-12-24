@@ -29,7 +29,7 @@ const placement = { "owner-gui": OWNER_GUI, "owner-nongui": OWNER_NONGUI, "poole
 
 let nextId = 1000;
 function run(head, over = {}) {
-  return { id: nextId++, path: ".github/workflows/train.yml", head_sha: head, head_branch: "main", event: "push", status: "completed", conclusion: "success", run_attempt: 1, html_url: "https://x/run", ...over };
+  return { id: nextId++, path: ".github/workflows/train.yml", head_sha: head, head_branch: "main", event: "push", status: "completed", conclusion: "success", run_attempt: 1, created_at: "2026-01-01T00:00:00Z", html_url: "https://x/run", ...over };
 }
 function jobs(r, over = {}) {
   const out = [{ name: "plan", status: "completed", conclusion: "success", run_attempt: r.run_attempt, head_sha: r.head_sha, ...HOSTED, labels: ["ubuntu-latest"] }];
@@ -167,7 +167,8 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   assert.equal(groups.length + standalone.length, 3);
   const actionDoc = (step) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + step.uses.slice(2) + "/action.yml", import.meta.url), "utf8")).doc;
   for (const job of groups) {
-    const checks = plan[job].steps.slice(1);
+    assert.deepEqual([0, 1, -1].map((i) => plan[job].steps.at(i).name), ["Free disk at start", "Check out train actions at this commit", "Free disk at end"]);
+    const checks = plan[job].steps.slice(2, -1);
     assert.deepEqual(checks.slice(0, job === SHARED_MAC_CHECKS ? 2 : 1).map((s) => s.name),
       job === SHARED_MAC_CHECKS ? ["cockpit-spi-tests", "geometry"] : ["app-smoke"]);
     const members = Object.entries(SHARED_MAC_LEGS).filter(([, l]) => l.job === job);
@@ -201,6 +202,39 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   for (const [key, limit] of [["neutral-build", 25], ["u10-candidate", 35], ["u14-macos-skeleton", 45]]) {
     const step = plan[SHARED_MAC_EVIDENCE].steps.find((s) => s.name === key);
     assert.equal(step["timeout-minutes"], limit);
+  }
+});
+
+test("#2540: every Mac job of train.yml logs its free disk first and last, and the reading cannot fail the job", (t) => {
+  const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
+  assert.ok(doc, error);
+  const macs = Object.entries(doc.jobs).filter(([, j]) => String(j["runs-on"]).startsWith("macos-"));
+  for (const id of ["perf-hosted", SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) assert.ok(macs.some(([name]) => name === id), id);
+  const dir = fs.mkdtempSync(join(tmpdir(), "free-disk-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // df as macOS prints it with -Pk: 1 KiB blocks, the free space in column 4.
+  const fake = (name, body) => {
+    fs.mkdirSync(join(dir, name));
+    fs.writeFileSync(join(dir, name, "df"), "#!/bin/bash\n" + body, { mode: 0o755 });
+    return join(dir, name) + ":" + process.env.PATH;
+  };
+  const good = fake("good", `[ "$*" = "-Pk $GITHUB_WORKSPACE" ] || exit 9
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk3s5 335544320 293601280 41943040 88% /System/Volumes/Data"
+`);
+  const bad = fake("bad", "exit 1\n");
+  const sh = (step, PATH, summary) => spawnSync("bash", ["-e", "-c", step.run], { encoding: "utf8", env: { PATH, GITHUB_WORKSPACE: dir, GITHUB_STEP_SUMMARY: summary } });
+  for (const [id, job] of macs) for (const [at, step] of [["start", job.steps[0]], ["end", job.steps.at(-1)]]) {
+    const label = id + " " + at, summary = join(dir, id + at), line = "Free disk at " + at + ": 40.0 GiB of 320.0 GiB\n";
+    assert.equal(step.name, "Free disk at " + at, label);
+    assert.equal(step.if, at === "end" ? "${{ always() }}" : undefined, label + " also reads after a failed check");
+    assert.equal(step["continue-on-error"], true, label);
+    assert.equal(step["timeout-minutes"], 1, label);
+    const ok = sh(step, good, summary);
+    assert.deepEqual([ok.status, ok.stdout, fs.readFileSync(summary, "utf8")], [0, line, line], label);
+    assert.equal(sh(step, bad, summary).status, 0, label + " without a reading");
+    const unwritable = sh(step, good, join(dir, "missing", "summary"));
+    assert.deepEqual([unwritable.status, unwritable.stdout], [0, line], label + " without a summary file");
   }
 });
 
@@ -718,6 +752,27 @@ test("#2552: a rerun of the failed walkthrough job is judged with the jobs that 
     assert.equal((await check(attempt(1, [rerun], { conclusion: "failure" }), attempt(2, [rerun]))).ok, false, kept + " never ran");
     assert.equal((await check(first, [...attempt(2, [rerun]), ...attempt(2, [rerun])])).ok, false, "two records of the newest attempt");
     assert.equal((await check(first, attempt(undefined, [rerun]))).ok, false, "records that cannot be ordered");
+  }
+});
+
+test("#2818: a walkthrough rerun after its jobs were read withholds the build", async () => {
+  const ra = run(A), first = { ...walkOf(A), run_attempt: 1 };
+  const check = async (later) => {
+    const runsById = { 77: first };
+    const gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), ...walksOf(first) }, green: A, runsById });
+    const all = gh.all;
+    gh.all = async (path, ...rest) => {
+      const out = await all(path, ...rest);
+      if (path.startsWith("/actions/runs/77/jobs")) runsById[77] = { ...first, ...later };
+      return out;
+    };
+    return buildCheck({ gh, git: lineGit([A, G0]), sha: A, walkthroughRun: "77" });
+  };
+  assert.equal((await check({})).ok, true, "control: nothing moved");
+  for (const later of [{ run_attempt: 2, status: "queued", conclusion: null }, { run_attempt: 2 }]) {
+    const b = await check(later);
+    assert.equal(b.ok, false, JSON.stringify(later));
+    assert.match(b.problems.join(" "), /walkthrough run 77 changed after it was read/);
   }
 });
 
@@ -1282,6 +1337,38 @@ test("#2282: a successful run without train proof (MAIN_TRAIN off, every job ski
     };
     assert.equal((await reserveCandidate({ gh, sha: A })).run, reserved ? candidate.id : null);
     assert.deepEqual(writes, reserved ? [`/actions/runs/${candidate.id}/rerun`] : []);
+  }
+});
+
+test("#2283: a missing pinned Xcode on app-smoke is not a product test failure; a failed smoke check still is", async () => {
+  const { dailyRates } = await import("../train/outcomes.mjs");
+  const { doc } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8"));
+  // The names come from the workflow, so renaming the step there cannot silently bring the misclassification back.
+  const steps = doc.jobs["app-smoke"].steps;
+  const pin = steps.find((s) => s.run?.includes("is not installed on this runner"))?.name;
+  const checks = steps.filter((s) => s.run?.includes("desktop/native/tools/app-smoke")).map((s) => s.name);
+  assert.ok(pin, "app-smoke still fails explicitly when the pinned Xcode is missing");
+  assert.equal(checks.length, 2);
+  const judge = (step) => {
+    const r = run(A, { conclusion: "failure", created_at: "2026-12-18T12:00:00Z" });
+    const records = jobs(r, { "desktop:app-smoke": { conclusion: "failure", steps: [
+      { number: 1, name: "Set up job", conclusion: "success" }, { number: 2, name: step, conclusion: "failure" }] } });
+    const verdict = trainVerdict({ run: r, jobs: records, sha: A });
+    assert.deepEqual(verdict.failed.map((f) => [f.key, f.cls]), [["desktop:app-smoke", "product"]]);
+    return { record: classifyOutcome({ run: r, verdict, jobs: records, notes: new Map() }), red: evidence(verdict, records) };
+  };
+
+  const setup = judge(pin);
+  assert.equal(setup.record.outcome, "incomplete evidence");
+  assert.deepEqual(setup.record.failures, [{ key: "desktop:app-smoke", stage: pin, tests: [], outcome: "incomplete evidence" }]);
+  assert.equal(dailyRates([setup.record])[0].counts["test failure"], 0);
+  assert.deepEqual(setup.red.map((f) => [f.cls, f.step]), [["infrastructure", pin]]);
+
+  for (const step of checks) {
+    const product = judge(step);
+    assert.equal(product.record.outcome, "test failure", step);
+    assert.equal(dailyRates([product.record])[0].counts["test failure"], 1, step);
+    assert.deepEqual(product.red.map((f) => [f.cls, f.step]), [["product", step]]);
   }
 });
 

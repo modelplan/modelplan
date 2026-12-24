@@ -222,8 +222,13 @@ func (s ccSnapshot) binding(p ccPool) *Binding {
 
 // endpointOf is the endpoint of a session whose harness entry is gone, from its newest reading. ok is
 // false when it was on an endpoint that has no windows here: the latest writer's are not its own. A
-// session without any reading is not known at all; it is answered as the latest writer.
+// session whose reading was dropped after it ran on a custom endpoint is not answered either, nor is
+// any session without a reading once too many were dropped to tell them apart. Any other session
+// without a reading was never seen, or last seen on Claude's own; it is answered as the latest writer.
 func (s ccSnapshot) endpointOf(key, latest string) (endpoint string, ok bool) {
+	if slices.Contains(strings.Fields(s.Elsewhere), elsewhereKey(key)) {
+		return "", false // also when an older reading of it, on another endpoint, is still here
+	}
 	var newest *ccSessionReading
 	for i := range s.Readings {
 		if r := &s.Readings[i]; r.Key == key && (newest == nil || r.ObservedAt.After(newest.ObservedAt)) {
@@ -231,7 +236,7 @@ func (s ccSnapshot) endpointOf(key, latest string) (endpoint string, ok bool) {
 		}
 	}
 	if newest == nil {
-		return latest, true
+		return latest, !s.ElsewhereFull
 	}
 	if newest.Endpoint == "" {
 		return "", true
@@ -396,8 +401,9 @@ func windowOf(ws []Window, kind string) *Window {
 
 func expired(reset *time.Time, now time.Time) bool { return reset != nil && !now.Before(*reset) }
 
-// shareReading settles which windows the snapshot shares. snap carries the rendering session's own
-// windows; on return it carries those of its endpoint's pool, with their history and evidence.
+// shareReading collects what one render is evidence of and applies decideDisplay's answer. snap
+// carries the rendering session's own windows; on return it carries those of its endpoint's pool,
+// with their history and evidence.
 func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 	own := snap.Windows
 	seen := now.UTC().Truncate(time.Millisecond) // the precision a reading is saved with
@@ -412,18 +418,18 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 	if endpoint == "" {
 		ref = account // the signed-in Claude account pays for nothing on another endpoint
 	}
-	base := ccPool{}
+	base, switched := ccPool{Endpoint: endpoint}, false
 	var readings []ccSessionReading
 	if prev != nil {
 		readings = prev.Readings
 		for _, p := range prev.pools() {
+			// Another subscription, also when another endpoint is the first to render under it: its
+			// predecessor's numbers and history say nothing about it.
+			changed := p.Endpoint == "" && p.Ref != "" && account != "" && p.Ref != account
 			switch {
-			case p.Endpoint == "" && p.Ref != "" && account != "" && p.Ref != account:
-				// Another subscription, also when another endpoint is the first to render under it: its
-				// predecessor's numbers and history say nothing about it.
 			case p.Endpoint == endpoint:
-				base = p
-			case len(p.Windows) > 0 && now.Sub(p.ObservedAt) < ccSessionAge && len(snap.Pools) < ccPoolsKept:
+				base, switched = p, changed
+			case !changed && len(p.Windows) > 0 && now.Sub(p.ObservedAt) < ccSessionAge && len(snap.Pools) < ccPoolsKept:
 				snap.Pools = append(snap.Pools, p.stored())
 			}
 		}
@@ -471,114 +477,33 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 			}
 		}
 	}
-	// Another account's numbers, or ones reported before any account was known, are not this one's.
-	current := ref == "" || reading.Ref == ref
-
-	evidence := map[string]ccEvidence{}
-	shared, kept := []Window{}, false
-	for _, kind := range []string{"five_hour", "weekly", "spend"} {
-		cur, w := windowOf(base.Windows, kind), windowOf(own, kind)
-		ev := base.Evidence[kind]
-		take, agree := false, false
+	said := map[string]windowSaid{}
+	for _, kind := range ccKinds {
 		switch {
-		case w == nil:
-			// A session without this window (no response yet) says nothing about
-			// it; a new response that omits it says the window is not running.
-			if fresh && len(own) > 0 {
-				if cur != nil {
-					ev = ccEvidence{Dropped: true, DroppedReset: cur.ResetsAt}
-				}
-				if ev.Dropped {
-					ev.Since = seen
-				}
-			}
-			if ev.Dropped {
-				evidence[kind] = ev
-			}
-			if cur == nil || ev.Dropped || expired(cur.ResetsAt, now) || now.Sub(cur.ObservedAt) > ccSessionAge {
-				continue
-			}
-		case cur == nil:
-			// current is false for numbers of another or an unknown account, repeated under this one.
-			take = current
-			if ev.Dropped && !fresh {
-				later := w.ResetsAt != nil && (ev.DroppedReset == nil || w.ResetsAt.After(*ev.DroppedReset)) && !sameCycle(w.ResetsAt, ev.DroppedReset)
-				take = take && (repeat && reading.Since.After(ev.Since) || !repeat && later && !expired(w.ResetsAt, now))
-			}
-			if !take {
-				if ev.Dropped {
-					evidence[kind] = ev
-				}
-				continue
-			}
-			ev = ccEvidence{Since: ev.Since}
-		case reportedUsage(*w).same(reportedUsage(*cur)):
-			take, agree = fresh, !fresh // a repeat is no response: the reading keeps its age
-		case fresh:
-			take = !expired(w.ResetsAt, now) || expired(cur.ResetsAt, now)
-		case repeat:
-			take = current && !reading.Unproven && reading.Since.After(ev.Since)
-		default:
-			take = canOnlyBeNewer(*w, *cur, ev, now)
-			reading.Unproven = reading.Unproven || !take
+		case windowOf(own, kind) != nil && fresh:
+			said[kind] = saidResponse
+		case windowOf(own, kind) != nil && repeat:
+			said[kind] = saidRepeat
+		case windowOf(own, kind) != nil:
+			said[kind] = saidFirstSight
+		case fresh && len(own) > 0:
+			said[kind] = saidOmitted
 		}
-		out, older := Window{}, Window{}
-		if cur != nil {
-			older = *cur
-		}
-		older.recent = base.recent[kind]
-		if take {
-			out = *w
-			u := reportedUsage(out)
-			if cur != nil && rise(reportedUsage(*cur), u) > PaceMargin {
-				// Repeats since the last response said nothing about use, so a large step to this one
-				// is a rise over the whole time between the two, not a burst since the last repeat.
-				older.recent = slices.DeleteFunc(slices.Clone(older.recent), func(x Sample) bool { return x.At.After(cur.ObservedAt) })
-			}
-			if cur == nil || !u.same(reportedUsage(*cur)) {
-				fell := cur != nil && u.below(reportedUsage(*cur))
-				if fell && rise(u, reportedUsage(*cur)) >= recentMinRise {
-					ev.Lowered, ev.LoweredReset = true, out.ResetsAt
-					older = Window{} // the readings before an early reset are another cycle's
-				} else if ev.Lowered && !sameOrUnknownCycle(ev.LoweredReset, out.ResetsAt) {
-					ev.Lowered, ev.LoweredReset = false, nil
-				}
-				if ev.FirstSeen && cur != nil && rise(reportedUsage(*cur), u) >= recentMinRise {
-					older = withoutValue(older, *cur)
-				}
-				ev.Since, ev.FirstSeen = reading.Since, !fresh && !repeat && reading.Key != ""
-			}
-		} else {
-			out, kept = *cur, true
-			if w != nil && !repeat && !fresh && !agree {
-				// First seen repeating an old value, as after an update from a version that
-				// recorded it: what it left in the history goes too.
-				older.recent = withoutValue(older, *w).recent
-			}
-		}
-		if fresh {
-			ev.Since, ev.FirstSeen = seen, false // a new response vouches for the numbers it leaves unchanged too
-		}
-		out.recent = nil
-		sampled := out
-		sampled.ObservedAt = seen // repeats stay in the history, for the day rate, after the reading's own time
-		out.recent = withHistory(sampled, older).recent
-		if n := len(out.recent); agree && seen.Sub(out.ObservedAt) >= sampleEvery && (n == 0 || seen.Sub(out.recent[n-1].At) >= sampleEvery) && out.UsedPercent != nil {
-			out.recent = append(out.recent, Sample{At: seen, Used: *out.UsedPercent, ResetsAt: out.ResetsAt})
-		}
-		out.recent = trueSamples(out)
-		evidence[kind] = ev
-		shared = append(shared, out)
-	}
-	if base.Ref == "" && kept && !fresh {
-		// Recorded before any account was known; only a response under this one binds them.
-		snap.WindowsRef, snap.Unbound = "", ref != ""
 	}
 	if fresh {
 		// A new response settles what was open: numbers first seen before it are older.
 		for i := range others {
 			others[i].Unproven = others[i].Unproven && others[i].Endpoint != reading.Endpoint
 		}
+	}
+
+	decided := decideDisplay(base.reading(), displayAttempt{ok: true, windows: own, observedAt: seen, endpoint: endpoint,
+		sessions: &sessionEvidence{said: said, report: reading, others: others, subscription: ref}},
+		now, displayBoundary{accountChanged: switched})
+	reading.Unproven = reading.Unproven || decided.unordered
+	if base.Ref == "" && decided.carried && !fresh {
+		// Recorded before any account was known; only a response under this one binds them.
+		snap.WindowsRef, snap.Unbound = "", ref != ""
 	}
 	if reading.Key != "" {
 		others, reading.Key = makeRoom(others, reading, mine != nil, now)
@@ -587,19 +512,84 @@ func shareReading(prev *ccSnapshot, snap *ccSnapshot, now time.Time) {
 		snap.Readings = append(snap.Readings, reading)
 	}
 	snap.Readings = append(snap.Readings, others...)
-	reading.Key = snap.SessionKey
-	snap.Conflict = disputes(reading, shared, ref, now) || slices.ContainsFunc(others, func(r ccSessionReading) bool {
-		return r.Endpoint == reading.Endpoint && disputes(r, shared, ref, now)
-	})
-	snap.Windows, snap.Evidence, snap.Recent = shared, evidence, nil
-	for i := range shared {
-		if len(shared[i].recent) > 0 {
+	rememberElsewhere(prev, snap)
+	snap.Windows, snap.Evidence, snap.Conflict, snap.Recent = decided.windows, decided.backing, decided.disputed, nil
+	for _, w := range decided.windows {
+		if len(w.recent) > 0 {
 			if snap.Recent == nil {
 				snap.Recent = map[string][]Sample{}
 			}
-			snap.Recent[shared[i].Kind] = shared[i].recent
+			snap.Recent[w.Kind] = w.recent
 		}
 	}
+}
+
+// ccElsewhereKept is about 5 KB of the snapshot's budget.
+const ccElsewhereKept = 512
+
+// elsewhereKey is the part of a session key that Elsewhere holds. Two sessions sharing it is
+// improbable, and costs the second its windows, never the first its answer.
+func elsewhereKey(key string) string { return key[:min(8, len(key))] }
+
+// rememberElsewhere notes in snap.Elsewhere the sessions last seen on a custom endpoint whose reading
+// there snap no longer holds, so that they are not taken for sessions never seen and given Claude's
+// windows (issue 2825). A session leaves the list when it renders again and its reading is kept, or
+// when it renders on Claude's own endpoint. The oldest go when the list is full, and from then on a
+// session without a reading may be one of them.
+func rememberElsewhere(prev, snap *ccSnapshot) {
+	var seen []ccSessionReading // the newest of each session
+	see := func(r ccSessionReading) {
+		i := slices.IndexFunc(seen, func(x ccSessionReading) bool { return x.Key == r.Key })
+		switch {
+		case r.Key == "":
+		case i < 0:
+			seen = append(seen, r)
+		case r.ObservedAt.After(seen[i].ObservedAt):
+			seen[i] = r
+		}
+	}
+	var list []string
+	if prev != nil {
+		snap.ElsewhereFull = prev.ElsewhereFull
+		list = strings.Fields(prev.Elsewhere)
+		for _, r := range prev.Readings {
+			if r.Key != snap.SessionKey {
+				see(r)
+			}
+		}
+		for _, x := range prev.Sessions { // also a session whose reading was never kept
+			if x.Key != snap.SessionKey {
+				see(ccSessionReading{Key: x.Key, ObservedAt: x.ObservedAt, Endpoint: SessionKey(x.Harness.Endpoint)})
+			}
+		}
+	}
+	see(ccSessionReading{Key: snap.SessionKey, ObservedAt: snap.ObservedAt, Endpoint: SessionKey(snap.Harness.Endpoint)})
+	for _, r := range seen {
+		key := elsewhereKey(r.Key)
+		dropped := r.Endpoint != "" && !slices.ContainsFunc(snap.Readings, r.is)
+		listed := slices.Contains(list, key)
+		if dropped && !listed {
+			list = append(list, key)
+		} else if listed && !dropped && r.Key == snap.SessionKey {
+			list = slices.DeleteFunc(list, func(x string) bool { return x == key })
+		}
+	}
+	if n := len(list) - ccElsewhereKept; n > 0 {
+		list, snap.ElsewhereFull = list[n:], true
+	}
+	snap.Elsewhere = strings.Join(list, " ")
+}
+
+// ccKinds are the windows Claude Code reports, in the order they are shared.
+var ccKinds = []string{"five_hour", "weekly", "spend"}
+
+// reading is p as decideDisplay takes it, each window with its history.
+func (p ccPool) reading() displayReading {
+	ws := slices.Clone(p.Windows)
+	for i := range ws {
+		ws[i].recent = p.recent[ws[i].Kind]
+	}
+	return displayReading{windows: ws, endpoint: p.Endpoint, backing: p.Evidence}
 }
 
 // makeRoom keeps at most ccReadingsKept readings, r's included; an empty key means r is not kept.

@@ -34,9 +34,7 @@ import ModelPlanAppIntegration
     }
     private static func record(_ step: Int, _ facts: [String: Any]) {
         var value = facts; value["step"] = step
-        let allowed = observedConsent?.journeyAllowedTools?.map { id -> String in
-            switch id { case "claude-code": return "claude"; case "zcode": return "zai"; case "opencode": return "opencodego"; default: return id }
-        }.sorted()
+        let allowed = observedConsent?.journeyAllowedTools?.map { ProviderIdentity.tool(harness: $0) }.sorted()
         let rows = observedDock?.journeyRows ?? []
         let counts = Dictionary(uniqueKeysWithValues: (allowed ?? []).map { tool in
             (tool, rows.filter { ($0["providers"] as? [String])?.contains(tool) == true }.count)

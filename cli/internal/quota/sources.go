@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/klauspost/compress/zstd"
 	"github.com/modelplan/modelplan/cli/internal/confine"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
@@ -86,6 +87,10 @@ type ccSnapshot struct {
 	// other endpoints in use; Windows, Recent, Evidence and Conflict are the latest writer's.
 	WindowsRef string   `json:"windowsRef,omitempty"`
 	Pools      []ccPool `json:"pools,omitempty"`
+	// Elsewhere: shortened one-way keys, separated by spaces, of the sessions last seen on a custom
+	// endpoint whose reading is no longer in Readings. ElsewhereFull: some no longer fit here either.
+	Elsewhere     string `json:"elsewhere,omitempty"`
+	ElsewhereFull bool   `json:"elsewhereFull,omitempty"`
 	// Unbound: the windows are Claude's own, but were recorded before the account in Identity was
 	// known. Without it, Claude's windows that name no subscription belong to Identity.
 	Unbound bool `json:"windowsUnbound,omitempty"`
@@ -278,7 +283,8 @@ func AttachRecent(cache string, a *Account) {
 	if len(a.Windows) == 0 && s.reading(s.SessionKey, endpoint) == nil {
 		return
 	}
-	_, shared := s.windowsFor(s.SessionKey, endpoint)
+	pool, held := s.windowsFor(s.SessionKey, endpoint)
+	shared := visibleQuotaWindows(held, pool.ObservedAt, a.ObservedAt) // a.ObservedAt: the render's time
 	a.Windows = append([]Window{}, shared...)
 	a.ObservedAt = answeredAt(shared, a.ObservedAt)
 }
@@ -351,15 +357,27 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 			a.Harness.Attribution = "recent-thread"
 		}
 	}
+	withdrawn := false
 	if resolved {
-		pool, shared := s.windowsFor(SessionKey(session), endpoint)
-		a.ObservedAt, a.Windows, a.Subscription = answeredAt(shared, pool.ObservedAt), shared, s.binding(pool)
+		pool, held := s.windowsFor(SessionKey(session), endpoint)
+		shared := visibleQuotaWindows(held, pool.ObservedAt, now)
+		// With every window withdrawn the account keeps the age of the last response, not of the render.
+		a.ObservedAt, a.Windows, a.Subscription = answeredAt(shared, answeredAt(held, pool.ObservedAt)), shared, s.binding(pool)
+		if len(shared) < len(held) {
+			// Retention, not a new observation, took a window away (as for the other sources).
+			withdrawn = len(shared) == 0
+			a.RevisionWindows = held
+			a.expiredQuotaReading = expiredQuotaWindows(held, pool.ObservedAt, now, "", true)
+		}
 	}
 	if a.Windows == nil {
 		a.Windows = []Window{}
 	}
 	st.Status = "ok"
-	if len(a.Windows) == 0 {
+	switch {
+	case withdrawn:
+		st.Reason = "Claude Code's last reading is older than 24 hours or its window has reset"
+	case len(a.Windows) == 0:
 		st.Reason = "Claude Code reported no usage windows (API key or not yet a response this session)"
 	}
 	return []Account{a}, st
@@ -1217,7 +1235,16 @@ func ThreadOrigin(path string) string {
 	defer fh.Close()
 	idlework.Open()
 	idlework.Decode()
-	first, _ := bufio.NewReaderSize(idlework.Reader(io.LimitReader(fh, codexHead)), 64<<10).ReadBytes('\n')
+	var src io.Reader = fh
+	if strings.HasSuffix(path, ".jsonl.zst") {
+		dec, err := zstd.NewReader(fh, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(256<<20))
+		if err != nil {
+			return ""
+		}
+		defer dec.Close()
+		src = dec
+	}
+	first, _ := bufio.NewReaderSize(idlework.Reader(io.LimitReader(src, codexHead)), 64<<10).ReadBytes('\n')
 	var l rolloutLine
 	var meta struct {
 		Source json.RawMessage `json:"source"`

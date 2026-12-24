@@ -44,8 +44,14 @@ type ImportController struct {
 	cancelAsked bool
 	// timers: retries waiting for their delay; Cancel and Close stop them. retryGen: bumped by
 	// Cancel and Close, so a timer already firing from before does nothing (macrevd-967-4).
-	timers   []*time.Timer
+	timers   []retryTimer
 	retryGen int
+}
+
+// retryTimer is one scheduled retry; done closes once its check was decided or stopped.
+type retryTimer struct {
+	*time.Timer
+	done chan struct{}
 }
 
 func NewImportController(e ImportEngine) *ImportController {
@@ -64,6 +70,10 @@ func (c *ImportController) Close() {
 	}
 	c.wg.Wait()
 }
+
+// Wait returns once no import runs, including the follow-ups a finished run starts at once. A
+// retry still waiting for its delay is not a run.
+func (c *ImportController) Wait() { c.wg.Wait() }
 
 func (c *ImportController) status() wire.HistoryImportStatus {
 	st := c.engine.State()
@@ -118,24 +128,29 @@ const anyGen = -1
 var testHookRetryDue func(start func())
 
 // StartOwedAfter checks for an owed import after delay, off the launch or grant path (owner
-// condition: the retry never disturbs). Cancel and Close stop a retry still waiting.
-func (c *ImportController) StartOwedAfter(delay time.Duration, days int) {
-	c.startOwedAfter(anyGen, delay, days)
+// condition: the retry never disturbs). Cancel and Close stop a retry still waiting. The returned
+// channel closes once this check has started or queued an import, found none to start, or was
+// stopped: an event to wait on, however late the timer fires.
+func (c *ImportController) StartOwedAfter(delay time.Duration, days int) <-chan struct{} {
+	return c.startOwedAfter(anyGen, delay, days)
 }
 
 // startOwedAfter schedules a retry under generation gen (anyGen: the current one). A retry whose
 // generation was cancelled or closed meanwhile never starts: the start re-checks gen under the
 // same lock that starts the run, so a Cancel cannot land between the check and the start.
-func (c *ImportController) startOwedAfter(gen int, delay time.Duration, days int) {
+func (c *ImportController) startOwedAfter(gen int, delay time.Duration, days int) <-chan struct{} {
+	done := make(chan struct{})
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if gen == anyGen {
 		gen = c.retryGen
 	}
 	if c.closed || gen != c.retryGen {
-		return
+		close(done)
+		return done
 	}
-	c.timers = append(c.timers, time.AfterFunc(delay, func() {
+	c.timers = append(c.timers, retryTimer{time.AfterFunc(delay, func() {
+		defer close(done)
 		c.mu.Lock()
 		stale := c.closed || gen != c.retryGen
 		c.mu.Unlock()
@@ -148,13 +163,16 @@ func (c *ImportController) startOwedAfter(gen int, delay time.Duration, days int
 			return
 		}
 		start()
-	}))
+	}), done})
+	return done
 }
 
 // stopRetriesLocked stops every scheduled retry and invalidates one already firing.
 func (c *ImportController) stopRetriesLocked() {
 	for _, t := range c.timers {
-		t.Stop()
+		if t.Stop() {
+			close(t.done) // its function never runs; one already firing closes it itself
+		}
 	}
 	c.timers, c.owedPending = nil, 0
 	c.retryGen++

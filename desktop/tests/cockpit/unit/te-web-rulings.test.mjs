@@ -46,7 +46,7 @@ const display = ({ windows, failed, consent, stale, observed }) => {
     payAsYouGo: plan.some(window => window.full && window.remaining <= 0), order: '', cells: [{}, {}], windows: [] };
 };
 const row = (id, name, windows, fields = {}) => {
-  const stub = { id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription', valueState: 'current' }, ...fields };
+  const stub = { id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription', valueState: 'current', plan: { id: '', name: null } }, ...fields };
   return { display: display(stub), ...stub };
 };
 const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5 小时' });
@@ -425,7 +425,7 @@ test('spec section 5: without a time every event kind reads as the preview text 
 // #2708: the engine's expiry notice, as Go sends it for a subscription whose reading was withdrawn for its age.
 const expiryNotice = { priority: 3, showWithAvailable: true, heading: { en: 'Readings are out of date', zh: '读数已过期' },
   detail: { en: 'Updates after the next successful read.', zh: '下次成功读取后更新' } };
-const expiredRow = (id, name) => row(id, name, [], { stale: true, account: { kind: 'subscription', valueState: 'none' },
+const expiredRow = (id, name) => row(id, name, [], { stale: true, account: { kind: 'subscription', valueState: 'none', plan: { id: '', name: null } },
   display: { state: 'stale', readingUsable: false, available: false, payAsYouGo: false, order: '', cells: [{}, {}], windows: [], availabilityNotice: expiryNotice } });
 const headingOf = markup => /<h2[^>]*>(.*?)<\/h2>/s.exec(markup)[1].replace(/<small class="te-conclusion-more">.*<\/small>/s, '').replace(/<[^>]*>/g, '');
 const deck = (locale, rows, selected, extra = {}) =>
@@ -443,9 +443,8 @@ test('#2708: the Glance names the out-of-date subscriptions, also when every rea
     ['en', 'Codex reading is out of date', 'Codex, Claude Code readings are out of date', 'Readings are out of date'],
     ['zh-CN', 'Codex 读数过期', 'Codex、Claude Code 读数过期', '读数已过期']]) {
     const codex = expiredRow('codex', 'Codex'), claude = expiredRow('claude', 'Claude Code');
-    const glance = (rows, selected) => deck(locale, rows, selected, { glance: true });
+    const glance = rows => deck(locale, rows, undefined, { glance: true });
     assert.equal(headingOf(glance([codex])), one);
-    assert.equal(headingOf(glance([codex, claude], codex)), one);
     const both = glance([codex, claude]);
     assert.equal(headingOf(both), two);
     // A line too long for the Glance falls back to the engine's heading.

@@ -112,6 +112,20 @@ import ModelPlanWire
       XCTAssertNil(page.window); page.discard()
     }
   }
+  /// #2608: the controller rebuilds the appearance it sends; the lamp choice must survive that copy.
+  func testSteadyLampChoiceSurvivesTheControllersAppearanceCopy() throws {
+    let page = try page(edition: "official", ownerSkin: .teSystem); var sent: [(String, (CockpitDeliveryResult) -> Void)] = []
+    page.verificationNoWindowClock = { 1_000 }
+    page.verificationNoWindowArm = { _, _ in {} }
+    page.verificationNoWindowDelivery = { raw, complete in sent.append((raw, complete)) }
+    page.onFailure = { failure in XCTFail("Unexpected no-window controller failure: \(failure)") }
+    try prepare(page)
+    page.updateAppearance(.init(theme: .night, locale: .en, profile: .full, skin: .teSystem, teSteadyLamp: true))
+    let raw = try XCTUnwrap(sent.map(\.0).last { self.type($0) == "appearance" })
+    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+    XCTAssertEqual(object["teSteadyLamp"] as? Bool, true)
+    page.discard()
+  }
   func testPendingReplacementKeepsPriorDeadlineUntilNewReport() throws {
     let page = try page(); var sent: [(String, (CockpitDeliveryResult) -> Void)] = []
     var now: UInt64 = 1_000, timers: [(UInt64, @MainActor () -> Void)] = []
