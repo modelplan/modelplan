@@ -270,7 +270,7 @@ func PoolMember(limit, name string) (string, bool) {
 }
 
 // genericLimitLabel names a limit nothing else identifies.
-var genericLimitLabel = Text{EN: "Other limit", ZH: "其他限额"}
+var genericLimitLabel = Text{EN: "Other limit", ZH: "其他额度"}
 var fiveHourLabel = Text{EN: "5 hours", ZH: "5 小时"}
 
 // distinctLabels keeps two windows of one account from sharing a name (#2988). Every unnamed limit is numbered when

@@ -65,7 +65,7 @@ enum EngineRowsText {
         case .month: name = SettingsText("Monthly", "每月")
         case .other: name = SettingsText(label, label)
         }
-        // #2988: a name that already says 额 ("其他限额", "其他限额 2") takes no second one.
+        // #2988: a name that already says 额 ("其他额度", "其他额度 2") takes no second one.
         let saysQuota = name.chinese.range(of: "额度?( [0-9]+)?$", options: .regularExpression) != nil
         let english = name.english + " quota used up", chinese = name.chinese + (saysQuota ? "已用完" : "额度已用完")
         guard let minutes = resetMinutes, minutes >= 0 else { return SettingsText(english, chinese) }

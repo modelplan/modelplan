@@ -70,7 +70,7 @@ func TestWindowsOfOneAccountHaveDistinctNames(t *testing.T) {
 	for _, w := range ws {
 		got[w.Label.EN+"/"+w.Label.ZH] = true
 	}
-	for _, want := range []string{"Monthly/每月", "Other limit 1/其他限额 1", "Other limit 2/其他限额 2"} {
+	for _, want := range []string{"Monthly/每月", "Other limit 1/其他额度 1", "Other limit 2/其他额度 2"} {
 		if !got[want] {
 			t.Fatalf("missing %q in %v", want, got)
 		}

@@ -917,9 +917,9 @@ public enum EngineDeadlineFacts {
         guard let space = name.lastIndex(of: " "), let number = Int(name[name.index(after: space)...]) else { return nil }
         // Compared without spaces: the engine and the app's own words space "5 hours" differently.
         let base = name[..<space].filter { $0 != " " }
-        guard ["Otherlimit", "其他限额", "5hours", "5小时", "Session", "会话", "Daily", "每日",
+        guard ["Otherlimit", "其他额度", "5hours", "5小时", "Session", "会话", "Daily", "每日",
                "Weekly", "每周", "Monthly", "每月"].contains(String(base)) else { return nil }
-        return (english ? "Extra" : "额外") + String(number)
+        return (english ? "Extra " : "额外 ") + String(number)
     }
     private static func quotaLabel(_ role:RowsRole, english:Bool) -> String {
         switch role {

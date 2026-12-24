@@ -11683,7 +11683,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "premium_interactions",
                     "poolKey": "main",
@@ -11873,7 +11873,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "premium_interactions",
                     "poolKey": "main",
@@ -12057,7 +12057,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "premium_interactions",
                     "poolKey": "main",
@@ -12247,7 +12247,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "premium_interactions",
                     "poolKey": "main",
@@ -13718,7 +13718,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "other",
                     "poolKey": "main",
@@ -13905,7 +13905,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "other",
                     "poolKey": "main",
@@ -14086,7 +14086,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "other",
                     "poolKey": "main",
@@ -14273,7 +14273,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "other",
                     "poolKey": "main",

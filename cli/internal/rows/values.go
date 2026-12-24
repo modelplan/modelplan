@@ -178,7 +178,7 @@ func role(kind string) (Role, Text) {
 	case "monthly":
 		return RoleMonthly, Text{EN: "Monthly", ZH: "每月"}
 	default:
-		return RoleOther, Text{EN: "Other limit", ZH: "其他限额"}
+		return RoleOther, Text{EN: "Other limit", ZH: "其他额度"}
 	}
 }
 

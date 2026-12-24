@@ -39,8 +39,9 @@ export function teGapSpan(locale: keyof typeof teCopy, milliseconds: number): st
 }
 
 /** A subscription's monthly quota has one name everywhere (#2607). "MCP" is only ZCode's call count. */
-/** A window's name as a Chinese quota noun: 周额. A name that already says 额 (其他限额, 其他限额 2) takes no second one. */
-export const teZhQuota = (name: string, noun = '额') => !name || /额度?( \d+)?$/.test(name) ? name : name + noun;
+/** A window's name as a Chinese quota noun: 周额. A name that already says 额 (其他额度, 其他额度 2) takes no second one, and a
+ *  numbered name (每周 2) stands as it is. */
+export const teZhQuota = (name: string, noun = '额') => !name || /额度?( \d+)?$| \d+$/.test(name) ? name : name + noun;
 /** The same in a sentence of either language: English takes the name as it is. */
 export const teQuotaNoun = (locale: 'en' | 'zh-CN', name: string, full = false) => locale === 'zh-CN' ? teZhQuota(name, full ? '额度' : '额') : name;
 
@@ -187,7 +188,7 @@ export const teGlanceConclusion = {
     none: (range: string) => `${range}内没有已知变化`,
     restore: (time: string) => [time, '恢复'].filter(Boolean).join(' '),
     overage: (time: string) => [time, '回到额度内（现在按量）'].filter(Boolean).join(' '),
-    forecast: (window: string, time: string) => `${teZhQuota(window)}${time ? `约 ${time} ` : ''}用完（按当前速度）`,
+    forecast: (window: string, time: string) => `${teZhQuota(window)}${time ? `${/\d$/.test(window) ? ' ' : ''}约 ${time} ` : ''}用完（按当前速度）`,
     reset: (window: string, time: string) => `${teZhQuota(window)}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
     announced: (time: string) => time ? `官宣 ${time} 重置（待确认）` : '官宣重置（待确认）',
     confirmed: (time: string) => `${time ? time + ' ' : ''}额外重置（已确认）`,
@@ -279,7 +280,7 @@ export function teReserveText(locale: keyof typeof teCopy, count: number) {
 /** D759: the estimate and its smaller pace qualifier share one conclusion line. */
 export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time: string) {
   if (locale === 'zh-CN') {
-    return { detail: `${teZhQuota(window)}约 ${time} 用完`, basis: '（按当前速度）' };
+    return { detail: `${teZhQuota(window)}${/\d$/.test(window) ? ' ' : ''}约 ${time} 用完`, basis: '（按当前速度）' };
   }
   return { detail: `${window ? window + ' ' : ''}runs out ~${time}`, basis: ' (at current pace)' };
 }
