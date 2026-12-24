@@ -62,7 +62,10 @@ export function consentLocationsHTML(c: TE, tool: string) {
 }
 
 export function focusedConsentHTML(c: TE) {
-  return `<div class="te-focused-consent" role="row">${c.text('consentHint')}</div>`;
+  const words = teConsentWords[c.appearance.locale];
+  // #2501: with the review open there is no key left to press; Alerts and More cover it, so the key hint stays there.
+  const line = c.alerts || c.more ? c.text('consentHint') : c.managedSubscriptions ? words.consentInSettings : words.chooseInWindow;
+  return `<div class="te-focused-consent" role="row">${line}</div>`;
 }
 
 export function consentPanel(c: TE) {
@@ -78,7 +81,10 @@ export function consentPanel(c: TE) {
   const from = locations.map(source => sourceLabel(c, tool.id, source, false)).filter(Boolean).join(' · ') ||
     teConsentWords[c.appearance.locale].unknownSource;
   const settingsPrimary = !sources.length && !c.managedSubscriptions;
-  const manage = `<button type="button" ${settingsPrimary ? 'data-primary' : 'class="te-outline"'} data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}${settingsPrimary ? '<span aria-hidden="true"> ⏎</span>' : ''}</button>`;
+  // #2501: managed subscriptions consent in Settings, so the filled plate names it. It is not the primary: Enter opens nothing.
+  const plate = settingsPrimary ? ' data-primary' : c.managedSubscriptions ? '' : ' class="te-outline"';
+  const manage = `<button type="button"${plate} data-act="subscriptions">${c.managedSubscriptions ? teConsentWords[c.appearance.locale].allowInSettings :
+    teCommonWords[c.appearance.locale].subscriptions}${settingsPrimary ? '<span aria-hidden="true"> ⏎</span>' : ''}</button>`;
   // #1756: Glance has no consent confirmation of its own (the grant needs the Deck in front); its primary key hands
   // the disclosure to the Deck instead, so the shown button always works.
   const confirm = sources.length && c.glance ?

@@ -55,7 +55,7 @@ test('Q-16 Enter opens the detected subscription disclosure', async ({ page }) =
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-role=consent-title]')).toContainText('Codex');
   expect(await page.evaluate(() => window.sent.filter(item => item.action))).toEqual([]);
-  await page.getByRole('button', { name: '订阅管理', exact: true }).click();
+  await page.getByRole('button', { name: '去设置里允许', exact: true }).click();
   expect(await page.evaluate(() => window.sent.filter(item => item.action).map(item => [item.action, item.key])))
     .toEqual([['openSettingsRow', 'codex']]);
 });

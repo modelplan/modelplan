@@ -639,7 +639,7 @@ test('D732 Where pages the listed sessions while keeping the full six-subscripti
   today.sessions = today.sessions.slice(0, 2);
   today.otherSessions = { ...other, count: 2, tokens: tokens(14_000) };
   expect(await receive('display', { data })).toBe(true);
-  await expect.soft(sessions).toContainText('本页可能还有会话未列出', { timeout: 1500 });
+  await expect.soft(sessions).toContainText('可能还有未列出', { timeout: 1500 });
   await expect(sessions).not.toContainText('没有会话记录');
   await expect.soft(names).toHaveCount(0, { timeout: 1500 });
   await expect(bank).toHaveText('2/2');
@@ -868,10 +868,9 @@ test('#2044: unassigned sessions count towards the visible range and can be reac
   const rows = sessions.getByRole('row');
   await expect(rows).toHaveCount(6);
   await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 6');
-  // The long notice keeps to the fourth row's second line; it never covers that row's first line.
-  await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
-  const notice = await box(page.locator('[data-role=te-where-more]')), fourth = await box(rows.nth(3));
-  expect(notice.y).toBeGreaterThanOrEqual(fourth.y + fourth.height / 2);
+  // The account sentence stands under the projects, not over a row.
+  await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-where-account]')).toContainText('3 unassigned sessions');
   await page.keyboard.press('End');
   await expectInList(sessions, rows.last());
 });
@@ -931,7 +930,7 @@ function noticeData(fixture) {
   return data;
 }
 
-for (const fixture of ['unassigned', 'unlisted', 'running']) {
+for (const fixture of ['unlisted', 'running']) {
   for (const [theme, locale] of [['day', 'en'], ['day', 'zh-CN'], ['night', 'en'], ['night', 'zh-CN']]) {
     test(`#2044: the floating Where notice covers no row text: ${fixture}, ${theme}, ${locale}`, async ({ page }) => {
       const { receive, sessions } = await openWhere(page, noticeData(fixture));
@@ -1124,7 +1123,7 @@ for (const count of [1, 3, 12]) {
     await expect(sessions.getByRole('row')).toHaveCount(4);
     await expect(more).toHaveText('More not listed');
     // The counted and unknown forms of All stand in the same box.
-    for (const words of [null, `${count} not listed`, 'Some not listed']) {
+    for (const words of [null, `${count} not listed`, 'May not be all']) {
       if (words) await more.evaluate((node, text) => { node.textContent = text; }, words);
       expect(await more.evaluate(node => node.scrollWidth - node.clientWidth), words ?? 'More not listed').toBeLessThanOrEqual(0);
     }
@@ -1145,5 +1144,69 @@ for (const range of ['7d', '30d']) {
     await expect(date).toHaveAttribute('title', /^As of Nov \d+, 2026$/);
     const [own, grey] = await Promise.all([date.boundingBox(), page.locator('[data-role=te-where-projects] h2 small').boundingBox()]);
     expect(own.x + own.width).toBeLessThanOrEqual(grey.x + grey.width + 0.5);
+  });
+}
+
+// #2501 design round 2: the account sentences have the full line under the projects, whole, in both languages.
+const accountWords = {
+  en: { plain: 'History can’t be linked to an account · 3 unassigned sessions', zcode: 'ZCode history can’t be linked to an account · 3 unassigned sessions',
+    reason: 'Used under two accounts', may: 'May not be all', more: 'More not listed' },
+  'zh-CN': { plain: '历史无法归到账号 · 3 个会话未归属', zcode: 'ZCode 历史无法归到账号 · 3 个会话未归属',
+    reason: '使用过两个账号', may: '可能还有未列出', more: '还有会话未列出' },
+};
+/** The line is whole, has no ellipsis to use, stands in the glass under the projects and covers none of them. */
+async function expectWholeLine(page, line) {
+  await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+  await page.evaluate(() => document.fonts.ready.then(() => 0));
+  expect(await line.evaluate(node => [node.scrollWidth - node.clientWidth, getComputedStyle(node).textOverflow])).toEqual([0, 'clip']);
+  const own = await box(line), glass = await box(page.locator('[data-role=te-screen]'));
+  const last = await box(page.locator('.te-where-projects li').last());
+  expect(own.y).toBeGreaterThanOrEqual(last.y + last.height);
+  expect(own.y + own.height).toBeLessThanOrEqual(glass.y + glass.height);
+  expect(own.x + own.width).toBeLessThanOrEqual(glass.x + glass.width);
+}
+for (const [locale, words] of Object.entries(accountWords)) {
+  for (const source of ['claude', 'zcode']) {
+    test(`#2501: four listed sessions with unassigned ${source} history show the sentence whole (${locale})`, async ({ page }) => {
+      const data = manySessions(4);
+      data.history.usage.today.bindings = ['signed_out_at_read', 'two_accounts', 'imported_without_session'].map(reason => ({
+        source: source === 'zcode' ? 'zcode' : 'claude', state: 'unbound', subscriptionRef: null, sessions: 1, reason,
+        pricedTokens: 0, tokens: tokens(4_000), costUsd: null }));
+      const { receive, sessions } = await openWhere(page, data);
+      expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+      await expect(sessions.getByRole('row')).toHaveCount(4);
+      await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
+      const line = page.locator('[data-role=te-where-account]');
+      await expect(line).toHaveText(source === 'zcode' ? words.zcode : words.plain);
+      await expect(line).toHaveAttribute('title', new RegExp(words.reason));
+      await expectWholeLine(page, line);
+      // With more sessions than the history lists, the box says only that and the sentence keeps its line.
+      data.history.usage.today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
+      expect(await receive('display', { data })).toBe(true);
+      const more = page.locator('[data-role=te-where-more]');
+      await expect(more).toHaveText(words.more);
+      expect(await more.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+      await expectWholeLine(page, line);
+    });
+  }
+
+  test(`#2501: All over one page with an unknown count says "may" and keeps the account sentence whole (${locale})`, async ({ page }) => {
+    const data = pagedWhereData();
+    const today = data.history.usage.today;
+    const codex = today.sessions[1];
+    today.sessions.push(...[1, 2].map(index => ({ ...codex, sessionRef: '00000000000000c' + index })));
+    today.otherSessions = { ...other, count: 2, tokens: tokens(14_000) };
+    today.bindings = [{ source: 'claude', state: 'unbound', subscriptionRef: null, sessions: 3, reason: 'two_accounts',
+      pricedTokens: 0, tokens: tokens(4_000), costUsd: null }];
+    const { receive, sessions } = await openWhere(page, data);
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await expect(page.locator('[data-role=page-index]')).toHaveText(/1\/2/);
+    expect(await sessions.getByRole('row').count()).toBeGreaterThanOrEqual(4);
+    const more = page.locator('[data-role=te-where-more]');
+    await expect(more).toHaveText(words.may);
+    expect(await more.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+    const line = page.locator('[data-role=te-where-account]');
+    await expect(line).toHaveText(words.plain);
+    await expectWholeLine(page, line);
   });
 }

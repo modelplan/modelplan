@@ -812,7 +812,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await show(listed(6).map((entry, index) => index < 3 ? entry : { ...entry, subscriptionRef: null }),
         reasons.map(reason => ({ source: first.source, state: 'unbound', subscriptionRef: null, sessions: 1, reason,
           pricedTokens: 0, tokens: first.tokens, costUsd: null })));
-      await expect(page.locator('[data-role=te-where-more]')).toBeVisible();
+      await expect(page.locator('[data-role=te-where-account]')).toBeVisible();
       await capture('where-overflow-notice');
     });
   }

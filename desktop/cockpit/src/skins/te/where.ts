@@ -195,6 +195,9 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     sessionNotice = countUnknown ? words.sessionsMayBeUnlisted : omitted === 0 ? '' :
       (omitted === 1 ? words.oneSessionNotListed : words.sessionsNotListed).replace('{n}', String(omitted));
   }
+  // #2501: what the 100 wide box at the list's foot can hold; the account sentences need the full line under the projects.
+  const listClause = sessionNotice;
+  let accountNotice: { line: string; full: string } | undefined;
   // #2610: with an account selected, only history from its tool's sources concerns it.
   const unbound = usage?.bindings?.filter(binding => binding.subscriptionRef === null &&
     (!selected || sessionTool(binding.source) === selected.row.id)) ?? [];
@@ -205,6 +208,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     // Imported history has tokens but no session identity, so it adds nothing to the count.
     const countLabel = n > 0 ? (n === 1 ? words.unboundOne : words.unboundCount).replace('{n}', String(n)) : '';
     const notice = [reason, countLabel, ...reasons].filter(Boolean).join(' · ');
+    // The line states the sentence and the count; the reasons are read on hover, so nothing is ever cut.
+    accountNotice = { line: [reason, countLabel].filter(Boolean).join(' · '), full: notice };
     sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');
   } else if (!usage?.bindings && dated && !legacyCapped && !sessions && sessionCount === 0) {
     const bindings = usageSourceBindings(data, rows);
@@ -226,7 +231,6 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   }
   // All names the tools still waiting for history permission: their sessions are unknown, not zero.
   const { notice: waiting, markup: waitingHTML } = historyWaiting(selected ? undefined : data, rows, appearance.locale, selected ? [] : detected);
-  const otherNotice = sessionNotice;
   if (waiting) sessionNotice = [waiting, sessionNotice].filter(Boolean).join(' · ');
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
   // The waiting tools come first in a notice and keep their own markup.
@@ -239,7 +243,9 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   // projects, unless the projects' own empty sentence already names them.
   const waitingLine = !!waiting && listedRows.length >= rowsInView &&
     !(!projectTotal && !otherProjects && !legacyCapped && !historyNotice);
-  const lines = projectLines - (otherProjects && partial ? 1 : 0) - (waitingLine ? 1 : 0);
+  // Once rows fill the list, the account sentence stands there too.
+  const accountLine = listedRows.length >= rowsInView ? accountNotice : undefined;
+  const lines = projectLines - (otherProjects && partial ? 1 : 0) - (accountLine ? 1 : 0) - (waitingLine ? 1 : 0);
   const shownProjects = projectReadings.length > lines || unlistedProjects ? projectReadings.slice(0, lines - 1) : projectReadings;
   const rest = projectReadings.slice(shownProjects.length);
   const projects = shownProjects.map(project =>
@@ -270,13 +276,19 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   // Unassigned rows are listed too, so count the rows drawn, not the subscriptions' tallies.
   const listed = listedRows.length;
   const overflow = listed > rowsInView;
-  const fixedNotice = listed >= rowsInView ? otherNotice : '';
+  const fixedNotice = listed >= rowsInView ? listClause : '';
   const listNotice = listed < rowsInView ? sessionNotice : '';
   const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
   // The floating notice never covers text of any session row (#2044): it keeps to the second line of the last column, the only
   // one empty there. A cut one is read on hover.
   // It is the list's last child, held at its foot, so the wheel over it still scrolls the rows.
   const floating = fixedNotice ? `<div class="te-where-foot"><p class="te-muted te-where-more" data-role="te-where-more" title="${html(fixedNotice)}">${html(fixedNotice)}</p></div>` : '';
+  // The lines under the projects stack up from the glass's foot, the waiting tools last.
+  const notes = [
+    otherProjects && partial ? `<p class="te-muted">${words.moreProjects}</p>` : '',
+    accountLine ? `<p class="te-muted" data-role="te-where-account" title="${html(accountLine.full)}">${html(accountLine.line)}</p>` : '',
+    waitingLine ? `<p class="te-muted" data-role="te-where-waiting">${waitingHTML}</p>` : '',
+  ].join('');
   return {
     header: overflow ? (marker: string) => `<span class="te-where-title-markers"><small data-role="te-where-position">1–${rowsInView} / ${listed}</small>${marker}</span>` : undefined,
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
@@ -288,8 +300,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
         `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : historyNotice ??
           (waiting ? waitingHTML : currentDay ? words.noProjects : words.noToday)}</p>`}
-      ${otherProjects && partial ? `<p class="te-muted">${words.moreProjects}</p>` : ''}
-      ${waitingLine ? `<p class="te-muted" data-role="te-where-waiting">${waitingHTML}</p>` : ''}</section>`,
+      ${notes ? `<div class="te-where-notes">${notes}</div>` : ''}</section>`,
     labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(words.tokens, overflow ? undefined : selected, appearance.locale)}</div>`,
   };
 }

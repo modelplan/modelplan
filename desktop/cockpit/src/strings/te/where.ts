@@ -12,7 +12,7 @@ export const teWhereWords = {
     moreSessions: "More not listed", moreProjects: "More projects fall outside this list",
     projectCount: "{n} projects", oneProject: "1 project", otherProjects: "{n} other projects", oneOtherProject: "1 other project", idle: "All idle",
     oneSessionNotListed: "1 not listed", sessionsNotListed: "{n} not listed",
-    sessionsMayBeUnlisted: "Some not listed", listedSessionCount: "{count} listed",
+    sessionsMayBeUnlisted: "May not be all", listedSessionCount: "{count} listed",
   },
   "zh-CN": {
     unlistedModel: ' · 未收录', unknownModel: '未知型号', noLinkedSessions: '会话无法归到账号',
@@ -26,6 +26,6 @@ export const teWhereWords = {
     moreSessions: "还有会话未列出", moreProjects: "还有项目未列出",
     projectCount: "{n} 个项目", oneProject: "1 个项目", otherProjects: "其余 {n} 个项目", oneOtherProject: "其余 1 个项目", idle: "都空闲",
     oneSessionNotListed: "1 个会话未列出", sessionsNotListed: "{n} 个会话未列出",
-    sessionsMayBeUnlisted: "本页可能还有会话未列出", listedSessionCount: "已列出 {count}",
+    sessionsMayBeUnlisted: "可能还有未列出", listedSessionCount: "已列出 {count}",
   },
 } as const;

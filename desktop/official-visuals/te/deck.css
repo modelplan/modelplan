@@ -753,10 +753,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-where-projects li > :is(span,small), .te-deck .te-where-projects .te-where-rest > * { color:var(--te-muted) }
 .te-deck .te-where-projects li > small { grid-column:3 }
 .te-deck .te-where-projects li > strong { grid-column:4; margin-right:0 }
-.te-deck .te-where-projects ul ~ p { position:absolute; left:30px; top:98px; margin:0; line-height:14px }
-/* #2709: the waiting tools' line stands last; "more projects" moves up one line to make room. */
-.te-deck .te-where-projects ul + p:has(+ p) { top:82px }
-.te-deck .te-where-projects [data-role=te-where-waiting] { width:412px; overflow:hidden; white-space:nowrap }
+/* #2501/#2709: the full lines under the projects, stacked from the foot of the glass. */
+.te-deck .te-where-projects .te-where-notes { position:absolute; left:30px; top:32px; width:412px; height:80px; display:flex; flex-direction:column; justify-content:flex-end; gap:2px; pointer-events:none }
+.te-deck .te-where-projects .te-where-notes > p { margin:0; line-height:14px; white-space:nowrap; pointer-events:auto }
 .te-deck .te-lock-hint { animation:te-lock-hint 3090ms linear both }
 @keyframes te-lock-hint { 0%,100% { opacity:0 } 2.912621%,97.087379% { opacity:1 } }
 .te-deck[data-reduce-motion=true] .te-lock-hint { animation:none }

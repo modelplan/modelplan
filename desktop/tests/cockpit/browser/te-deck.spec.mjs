@@ -1878,7 +1878,7 @@ test('D692 audit: the managed consent status fits and Enter opens Subscriptions 
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }] })).toBe(true);
   await page.getByRole('button', { name: '1 · Codex', exact: true }).press('Enter');
-  const hint = page.getByText('Waiting for consent · select the key to review', { exact: true }).first();
+  const hint = page.getByText('Waiting for consent · choose in the open window', { exact: true });
   const fits = await hint.evaluate(node => {
     const bounds = node.closest('.te-top').getBoundingClientRect();
     const text = document.createRange();
@@ -2914,8 +2914,11 @@ test.describe('#2087 Deck page details', () => {
     });
   }
 
-  test('no history distinguishes a vendor without usage from a supported subscription', async ({ page }) => {
-    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true } });
+  for (const [locale, none, unreported] of [['zh-CN', '没有记录', '这家不给用量'], ['en', 'No record', 'Not reported']]) test(`no history distinguishes a vendor without usage from a supported subscription (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    const name = row => row.name[locale === 'en' ? 'en' : 'zh'];
+    // #2501: both sentences are whole where they stand.
+    const whole = lines => lines.evaluateAll(nodes => nodes.map(node => node.scrollWidth - node.clientWidth));
     const data = quotaHomeDesignFixture();
     delete data.history;
     const [codexRow, , , walletRow] = data.projection.rows;
@@ -2925,13 +2928,20 @@ test.describe('#2087 Deck page details', () => {
     Object.assign(wallet, { kind: 'api', route: 'api_key_api', credits: null });
     subscription.accounts[0].tool = walletRow.id;
     expect(await receive('display', { data })).toBe(true);
-    const codex = page.getByRole('row').filter({ hasText: codexRow.name.zh });
-    const deepseek = page.getByRole('row').filter({ hasText: walletRow.name.zh });
-    await expect.soft(codex.locator('[data-role=quota-home-usage] small')).toHaveText(['没有记录']);
-    await expect.soft(deepseek.locator('[data-role=quota-home-usage] small')).toHaveText(['没有记录', '这家不给用量']);
+    const codex = page.getByRole('row').filter({ hasText: name(codexRow) });
+    const deepseek = page.getByRole('row').filter({ hasText: name(walletRow) });
+    await expect.soft(codex.locator('[data-role=quota-home-usage] small')).toHaveText([none]);
+    await expect.soft(deepseek.locator('[data-role=quota-home-usage] small')).toHaveText([none, unreported]);
+    expect(await whole(deepseek.locator('[data-role=quota-home-usage] small')), 'All').toEqual([0, 0]);
     await page.locator('[data-role=te-page-key][data-act=page1]').click();
-    await expect.soft(codex.getByRole('cell').nth(1)).toHaveText('没有记录');
-    await expect(deepseek.getByRole('cell').nth(1)).toHaveText('没有记录这家不给用量');
+    await expect.soft(codex.getByRole('cell').nth(1)).toHaveText(none);
+    await expect(deepseek.getByRole('cell').nth(1)).toHaveText(none + unreported);
+    // The vendor's own Quota page draws the same two sentences in its Today and 7 days rows.
+    await page.locator('[data-role=te-page-key][data-act=page0]').click();
+    await deepseek.click();
+    const own = page.locator('[data-role=quota-home-single-usage] .te-home-usage-value small');
+    await expect(own).toHaveText([none, unreported, none, unreported]);
+    expect(await whole(own), 'own page').toEqual([0, 0, 0, 0]);
   });
 
   test('Deck and Glance have no pointing-hand cursor and Esc leaves an unfocused strip alone', async ({ page, context }) => {
@@ -3029,3 +3039,41 @@ test('a history notice that names Settings opens Settings from Usage and Models'
       .toEqual(Array(pressed).fill('antigravity'));
   }
 });
+
+// #2501 design round 2: the open review says where the choice is made, and managed subscriptions name Settings on a filled plate.
+for (const [locale, open_, settings, plate] of [
+  ['en', 'Waiting for consent · choose in the open window', 'Waiting for consent · allow in Settings', 'Allow in Settings'],
+  ['zh-CN', '等你同意 · 在打开的窗口里选', '等你同意 · 去设置里允许', '去设置里允许'],
+]) {
+  for (const managed of [true, false]) {
+    test(`#2501: an open consent review never asks to select a key, ${managed ? 'managed' : 'unmanaged'} (${locale})`, async ({ page }) => {
+      const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+      const data = readings();
+      data.projection.rows = data.projection.rows.slice(0, 2).map(row =>
+        ({ ...row, accounts: [], consent: 'unset', state: 'needs_consent' }));
+      expect(await receive('display', { data })).toBe(true);
+      expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true, quotaLocations: ['saved-login'] }] })).toBe(true);
+      if (managed) expect(await receive('seen', { ids: [] })).toBe(true);
+      for (const pageKey of ['page1', 'page0']) {
+        await page.locator(`[data-role=te-page-key][data-act=${pageKey}]`).click();
+        // The white key opens the review the All page offers.
+        if (pageKey === 'page1') await page.locator('[data-act="consent-disclosure:codex"]').click();
+        await expect(page.locator('[data-role=consent-title]')).toBeVisible();
+        const line = page.locator('.te-top .te-focused-consent');
+        await expect(line).toHaveText(managed ? settings : open_);
+        expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+        await expect(page.locator('[data-role=te-screen]')).not.toContainText(locale === 'en' ? 'select the key' : '按编号');
+        if (managed) {
+          const filled = page.locator('.te-lower button:not(.te-outline)');
+          await expect(filled).toHaveText([plate]);
+          await expect(filled).toHaveAttribute('data-act', 'subscriptions');
+          await expect(page.locator('.te-lower [data-primary]')).toHaveCount(0);
+          const sent = await page.evaluate(() => window.sent.length);
+          await page.locator('[data-role=consent-title]').focus();
+          await page.keyboard.press('Enter');
+          expect(await page.evaluate(start => window.sent.slice(start).filter(message => message.type === 'action'), sent)).toEqual([]);
+        }
+      }
+    });
+  }
+}
