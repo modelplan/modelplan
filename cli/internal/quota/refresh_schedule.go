@@ -62,7 +62,7 @@ func signedInAgain(p Paths, tool string) bool {
 		return false
 	}
 	_, again := state.earlyAt(p, tool, grant)
-	return again
+	return again || state.signedInSince(p, tool, grant)
 }
 
 func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, error) {

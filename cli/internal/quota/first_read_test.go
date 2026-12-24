@@ -331,3 +331,115 @@ func TestPausedToolReadsTheSourceThatTakesOverFromARefusedKey(t *testing.T) {
 		t.Fatalf("not paused after the one try: %+v, %v", plan, err)
 	}
 }
+
+// The app did not give the pasted key, so nothing was asked of the provider: it is no failed read.
+func TestPastedKeyTheKeychainDidNotGiveIsNotCounted(t *testing.T) {
+	for _, c := range []struct{ name, provider, key, host, body string }{
+		{"GLM", "zai", fakeZaiKey, "api.z.ai", zaiOKBody},
+		{"OpenCode Go", "opencodego", fakeGoKey, "opencode.ai", goOKBody},
+	} {
+		// Locked, not answering, refused.
+		for _, status := range []string{"temporarily_unavailable", "timeout", "denied"} {
+			t.Run(c.name+" "+status, func(t *testing.T) {
+				isolateHome(t)
+				t.Setenv("Z_AI_API_KEY", "")
+				t.Setenv("OPENCODE_API_KEY", "")
+				ks := &keyServer{body: c.body}
+				useClient(t, ks.serve(t), c.host)
+				p := nativePaths(t)
+				if err := KeepManualKeyInKeychain(p.Cache, c.provider, ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: c.provider, Backend: BackendNative, Enabled: true}); err != nil {
+					t.Fatal(err)
+				}
+				app := &appKeychain{key: c.key, status: status}
+				p.ManualKeychain = app.read
+				at := time.Now().UTC()
+				read := func() {
+					at = at.Add(2 * time.Hour)
+					_ = RefreshNative(context.Background(), p, at)
+				}
+				for range FirstReadLimit {
+					read()
+				}
+				if app.asked != FirstReadLimit || len(ks.seen()) != 0 {
+					t.Fatalf("locked rounds: the app was asked %d times, %d requests", app.asked, len(ks.seen()))
+				}
+				app.status = "ok"
+				read()
+				if a := ks.seen(); len(a) != 1 || a[0] != "Bearer "+c.key {
+					t.Fatalf("the round after the unlock did not ask the provider: %d requests", len(a))
+				}
+			})
+		}
+	}
+}
+
+// A new sign-in or grant ends the pause after any failure, a rate limit too. The provider's Retry-After
+// still holds: the read follows at that deadline, not before.
+func TestNewSignInEndsThePauseAfterARateLimit(t *testing.T) {
+	for _, change := range []string{"sign-in", "grant"} {
+		t.Run(change, func(t *testing.T) {
+			p := grokTestPaths(t)
+			root := p.ReaderAccess.Grants["grok"].Profiles[0].Root
+			touchGrokAuth(t, root, grokNow.Add(-time.Hour))
+			mode, hits := "limited", 0
+			grokTestServer(t, &mode, &hits)
+			p = g3103Desktop(t, "grok", p)
+			at := grokNow
+			read := func(now time.Time) {
+				t.Helper()
+				if err := refreshManaged(context.Background(), p, "grok", now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range FirstReadLimit {
+				at = at.Add(3 * time.Hour)
+				read(at)
+			}
+			deadline := at.Add(2 * time.Hour) // the server's Retry-After
+			plan := func() ScopeRefreshPlan {
+				t.Helper()
+				plan, err := PlanScopeRefresh(p, consent.ScopeGrokAccountUsageSavedLogin, at.Add(10*time.Minute))
+				if err != nil || !plan.Admitted || !plan.BudgetKnown {
+					t.Fatalf("plan = %+v, %v", plan, err)
+				}
+				return plan
+			}
+			if hits != FirstReadLimit || !plan().Paused || managedDue(p, "grok", deadline) {
+				t.Fatalf("five rate limits did not pause: hits=%d", hits)
+			}
+			if change == "sign-in" {
+				touchGrokAuth(t, root, at.Add(time.Minute))
+			} else {
+				g := p.ReaderAccess.Grants["grok"]
+				g.Generation = "synthetic-grant-002"
+				p.ReaderAccess.Grants["grok"] = g
+			}
+			if got := plan(); got.Paused || !got.At.Equal(deadline) {
+				t.Fatalf("planned paused=%v at %v, want the deadline %v", got.Paused, got.At, deadline)
+			}
+			before := deadline.Add(-time.Second)
+			if managedDue(p, "grok", before) {
+				t.Fatal("due before the provider's deadline")
+			}
+			read(before)
+			if hits != FirstReadLimit {
+				t.Fatalf("read before the provider's deadline: hits=%d", hits)
+			}
+			if !managedDue(p, "grok", deadline) {
+				t.Fatal("not due at the deadline")
+			}
+			read(deadline)
+			if hits != FirstReadLimit+1 {
+				t.Fatalf("not read at the deadline: hits=%d", hits)
+			}
+			// It was limited again: one read for that change, and the pause holds.
+			read(deadline.Add(3 * time.Hour))
+			if hits != FirstReadLimit+1 || managedDue(p, "grok", deadline.Add(3*time.Hour)) {
+				t.Fatalf("read again without a new sign-in: hits=%d", hits)
+			}
+		})
+	}
+}

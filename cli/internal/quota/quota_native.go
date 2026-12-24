@@ -722,7 +722,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		var key string
 		var bal *Credits
 		retainedBalance := false
-		var hasManual, keychainHeld bool
+		var hasManual, keychainHeld, keyNotGiven bool
 		var stampScope string // the scope the read was sent under, when the route decides it (D529)
 		if loginRoute {
 			e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
@@ -752,6 +752,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// the only one used; it goes only to the compiled official host of its region.
 				// P2-54: a key the app holds in the Keychain is asked for here and dropped after this read.
 				if held, code := manualKeyForRead(attemptCtx, p, x.Provider, mk); code != "" {
+					keyNotGiven = true // the credential stage: nothing was asked of the provider
 					key, e = "", codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC()}
 				} else if named, hidden := hiddenManualKey(ctx, p, x, held, now); hidden {
 					e, key = named, held.Key
@@ -961,6 +962,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		s.Providers = append(s.Providers, e)
 		outcome := firstReadCode(e.Status, e.ErrorCode)
+		if keyNotGiven {
+			outcome = manualKeychainCode // shown as e.ErrorCode; counted as no failed read (#3001)
+		}
 		reading.outcome = &outcome
 		if bb != nil {
 			if !bb.Asked() && e.ErrorCode != "network" && e.ErrorCode != "timeout" {
