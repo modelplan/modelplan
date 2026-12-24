@@ -14,10 +14,11 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const permission = code === 'file_unreadable';
   const format = ['schema_changed', 'parse_error', 'update_required'].includes(code);
   const signedOut = ['login_expired', 'not_signed_in', 'http_401'].includes(code);
-  const label = keychain ? teQuotaWords[c.appearance.locale].keychainAccess : (permission || privacy) ? c.text('permissions') :
+  const savedKey = code === 'saved_key_refused';
+  const label = savedKey ? teQuotaWords[c.appearance.locale].savedKeyRefused : keychain ? teQuotaWords[c.appearance.locale].keychainAccess : (permission || privacy) ? c.text('permissions') :
     format ? c.text('vendorFormat') : signedOut ? c.text('signedOut') : c.text('network');
-  const action = keychain || privacy || (format && !c.appearance.teCanUpdate) ? 'subscriptions' : permission ? 'permission' : format ? 'update' : 'retry';
-  const hint = keychain ? teQuotaWords[c.appearance.locale].keychainHint : privacy ? teQuotaWords[c.appearance.locale].subscriptionPermissionsHint :
+  const action = savedKey || keychain || privacy || (format && !c.appearance.teCanUpdate) ? 'subscriptions' : permission ? 'permission' : format ? 'update' : 'retry';
+  const hint = savedKey ? teQuotaWords[c.appearance.locale].savedKeyHint : keychain ? teQuotaWords[c.appearance.locale].keychainHint : privacy ? teQuotaWords[c.appearance.locale].subscriptionPermissionsHint :
     permission ? teQuotaWords[c.appearance.locale].permissionHint : format ?
       (c.appearance.teCanUpdate ? teQuotaWords[c.appearance.locale].updateHint : teEdgeWords[c.appearance.locale].formatSettings) :
     signedOut ? teQuotaWords[c.appearance.locale].signInHint : teQuotaWords[c.appearance.locale].networkHint;
