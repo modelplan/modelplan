@@ -15,6 +15,8 @@ The admitted local scope reads assistant-message native input/output/cache-read/
 - [Pulse@78eddaaf](https://github.com/qunqin24/Pulse/blob/78eddaaf9f19bc17c5a5446aee8d98724961b8f9/Sources/Pulse/Usage/Readers/AmpSessionReader.swift): local message usage plus other thread-cost evidence and deduplication. ModelPlan selects native counters only; cost conversion and extra sources are not adopted.
 - [CodexBar@ee890b5f](https://github.com/steipete/CodexBar/blob/ee890b5f392e70d6e20162d3e95cf9f1be265b60/Sources/CodexBarCore/Providers/Amp/AmpCLIProbe.swift): runs the owning CLI's `usage` command and parses displayed balances. Its process success is not a native-executable no-refresh/write audit and cannot admit ModelPlan's held helper.
 
+When `usageLedger` records usage, the ledger alone is counted, as ccusage (the primary reference) does. The comparison in #2515 shows Pulse, the secondary reference, reporting more for a thread with both (150/15 against 100/10). ModelPlan keeps the lower count on purpose: nothing in the thread proves that a message no event points to is an extra call (`TestAmpLedgerIsNotExtendedByUnreferencedMessages`).
+
 ## Candidate paths
 
 | Path | Carrier | Auth | Endpoint status | Side effects | Red-line check |

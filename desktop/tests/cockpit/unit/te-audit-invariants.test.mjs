@@ -28,6 +28,14 @@ test('D863: unreadable, consent-less and unknown-reset rows may not draw usable 
   assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx({ who: who({ api: ['A'] }) }))), ['api-no-reset']);
   assert.deepEqual(judge({ ...clean(), lanes }, ctx({ who: who({ failed: ['B'] }) })), []);
 });
+test('#2837: a failed lane keeps reset and announced marks only beside the retained band of its last value', () => {
+  const failed = ctx({ who: who({ failed: ['A'] }) });
+  const marks = ['te-tape-retained-reset', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed'];
+  assert.deepEqual(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-retained', ...marks] }] }, failed), []);
+  assert.equal(judge({ ...clean(), lanes: [{ label: 'A', classes: marks }] }, failed).length, marks.length);
+  const current = ['te-tape-available', 'te-tape-reset', 'te-tape-peak', 'te-tape-gap'];
+  assert.equal(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-retained', ...current] }] }, ctx({ who: who({ failed: ['A'], peak: ['A'] }) })).length, current.length);
+});
 test('D863: a selected subscription owns every lane of the page, whatever the lane is labelled', () => {
   const lanes = [{ label: 'Week', classes: ['te-tape-available'] }];
   const view = { kind: 'deck', page: 0, range: 'today', scope: 0, selected: 'A' };
@@ -153,18 +161,22 @@ test('an unused published ring is not evidence that local or historic usage reac
   }
 });
 
-test('older Antigravity history is expected unassigned in Destination', () => {
+test('older Antigravity history is expected unassigned in Destination, with no notice owed there', () => {
   const provider = { name: 'Antigravity', id: 'antigravity', model: 'gemini', modelName: 'Gemini' };
   const state = ctx({ view: { kind: 'deck', page: 2, range: '30d', scope: 0 }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
-    expect: { provider, variant: 'older-session' } });
+    expect: { provider, variant: 'older-session', readerModel: provider.model } });
   const facts = { sessions: [], whereNotice: ['History can’t be linked to an account'] };
   assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
   assert.deepEqual(judge({ ...clean(), provider: { ...facts, sessions: ['member'] } }, state), [{
     invariant: 'provider-data-visible', detail: 'Destination privacy (older-session history attributed to account): Antigravity has no matching rendered data',
   }]);
-  assert.deepEqual(judge({ ...clean(), provider: { ...facts, whereNotice: ['No sessions recorded'] } }, state), [{
-    invariant: 'provider-field-regression', detail: 'Older-session Destination attribution notice',
-  }]);
+  // #2151: Where lists only real session records.
+  assert.deepEqual(judge({ ...clean(), provider: { ...facts, whereNotice: [] } }, state), []);
+  // Usage and Models still owe the older session.
+  const on = (page, provided) => judge({ ...clean(), provider: provided },
+    { ...state, view: { ...state.view, page } }).map(v => v.detail);
+  assert.deepEqual(on(1, { usage: [] }), ['Historic Usage model and tokens']);
+  assert.deepEqual(on(3, { usedChart: [], keys: [] }), ['Historic Models chart', 'Historic Model keys']);
 });
 
 // Render the engine-ranked list rather than a hand-built list of display models.
@@ -294,7 +306,7 @@ for (const [scenario, fixture, variant, model] of [
     } else if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
     assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'history is not attributed to the verified account');
-    if (!/unattributed|can.t be linked to an account/i.test(where)) finding(2, (variant === 'imported' ? 'Imported' : 'Older-session') + ' Destination attribution notice');
+    if (variant === 'imported' && !/unattributed|can.t be linked to an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
     if (keys.some(key => key.model.id === model) === explicitImport) finding(3, 'Historic Model keys');
     const originalDocument = globalThis.document;
     globalThis.document = { createElement: () => ({ getContext: () => null }) };

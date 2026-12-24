@@ -10,7 +10,7 @@
 // description's "info:" part); device evidence moved to the build gate. There is no stale-base check (owner 2026-11-07): a PR need not contain the latest main, because the queue's own CI on
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
-import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
+import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, pictureChanged, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
@@ -100,6 +100,19 @@ export function appReviewVerdict(r) {
   const m = APP_REVIEW_RE.exec(String(r.body ?? "").split("\n")[0].replace(/\r$/, ""));
   if (!m || m[1] !== want || m[2] !== r.commit_id || !APP_REVIEW_LANES.includes(`(${m[3]})`)) return null;
   return { verdict: want, sha: r.commit_id, lane: `(${m[3]})` };
+}
+
+// #2791: the accounts whose native "changes requested" review stands: the trusted account and the reviewer App, nobody else
+// (author_association does not say who may write). Per account the latest approval, change request or dismissal counts; a
+// comment leaves it in place. The trusted account's request stays across pushes until it approves or the request is
+// dismissed, as GitHub does it. The reviewer App judges one commit, so only its reviews of the current head count.
+const OPINIONS = ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"];
+export function changesRequestedBy(reviews = [], head) {
+  const latest = new Map();
+  for (const r of reviews.filter((x) => x?.submitted_at && OPINIONS.includes(x.state)).sort((a, b) => (a.submitted_at < b.submitted_at ? -1 : a.submitted_at > b.submitted_at ? 1 : 0))) {
+    if (isReviewerApp(r.user) ? r.commit_id === head : isTrusted(r.user)) latest.set(r.user.id, r);
+  }
+  return [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED").map((r) => r.user.login);
 }
 
 // Comments and reviews as one time-ordered list of {kind, user, body, at}. A review without a
@@ -212,7 +225,8 @@ function changedLines(patch) {
 // GitHub lists at most 3000 files for a PR; a list that long may be cut, so it counts as design-touching.
 export const FILE_LIST_LIMIT = 3000;
 
-export function designTouch(files, conf) {
+export function designTouch(files, conf, complete = true) {
+  if (!complete || !Array.isArray(files) || files.some((f) => typeof f?.filename !== "string" || !f.filename || (f.status === "renamed" && !f.previous_filename)) || new Set(files.map((f) => f.filename)).size !== files.length) return { touching: true, surfaces: ["file-list-incomplete"] };
   if (files.length >= FILE_LIST_LIMIT) return { touching: true, surfaces: ["file-list-truncated"] };
   const surfaces = new Set();
   const consider = (path, patch) => {
@@ -648,9 +662,9 @@ export function gptFallbackVerdict(items, head) {
 export const gptLabelled = (pr) => (pr?.labels ?? []).some((l) => l?.name === GPT_LABEL);
 
 // ---- GLM-out fallback (owner 2026-11-09: "GLM fails -> there must be a fallback; mix them") ----
-// D243: GLMREV and DESIGN no longer gate. The rules below still decide which marker the description reports.
+// D243: GLMREV no longer gates. The rules below still decide which marker the description reports.
 // While the GLM quota is out, a Claude Sonnet reviewer stands in for GLM under its own label:
-// "DESIGN (sonnet): pass|fail @ <sha>" and "GLMREV (sonnet): OK|ISSUES @ <sha>". A (sonnet) pass/OK counts only
+// "GLMREV (sonnet): OK|ISSUES @ <sha>". A (sonnet) pass/OK counts only
 // inside a time-boxed window (the repository variable GLM_FALLBACK_UNTIL, the GLM reset time) and only when it was
 // posted before the window closed; a (sonnet) fail/ISSUES always counts. Outside the window, only GLM markers count.
 export const GLM_FALLBACK_MAX_MS = 8 * 24 * 3600 * 1000;
@@ -669,30 +683,24 @@ const fallbackCounts = (fb, x) => !!fb && fb.until != null && fb.now < fb.until 
 // fail/ISSUES always counts and stays blocking against a later GLM pass/OK; only GLMREV-ACCEPTED (the coordinator's
 // explicit lift) clears an ISSUES. GLM-only sequences keep "latest wins".
 
-// "DESIGN: pass|fail @ <40 hex>" counts only in a trusted comment or review whose body starts with
-// "Design-conformance review"; latest wins; carries over the same verified edges as verdicts.
-// "DESIGN (sonnet): ..." is the GLM-out fallback form (see above).
-export function designVerdict(items, head, carried, fb = null) {
-  const at = new Set([head, ...carried]);
-  let r = null, src = null, failSeen = false, sonnetFail = false;
-  const lift = new RegExp(`^DESIGN-ACCEPTED @ ${head}(\\s|$)`);
+// Only the configured trusted account's issue comments can supply design evidence.
+export function designVerdict(items, head) {
+  let pass = false;
   for (const x of items) {
-    // Coordinator lift (owner decision 2026-11-09): a trusted comment that starts with "DESIGN-ACCEPTED @ <head>"
-    // clears every earlier GLM or (sonnet) fail at that exact head (never carried); a later fail wins again.
-    if (x.kind === "comment" && lift.test(x.body)) { r = "pass"; src = "accepted"; failSeen = sonnetFail = false; continue; }
-    if (!x.body.startsWith("Design-conformance review")) continue;
-    for (const l of lines(x.body)) {
-      const m = /^DESIGN( \(sonnet\))?: (pass|fail) @ ([0-9a-f]{40})\b/.exec(l);
-      if (!m || !at.has(m[3])) continue;
-      const sonnet = !!m[1];
-      if (m[2] === "fail") { r = "fail"; src = sonnet ? "sonnet" : "glm"; failSeen = true; sonnetFail ||= sonnet; continue; }
-      if (sonnet ? m[3] !== head || failSeen || !fallbackCounts(fb, x) : sonnetFail) continue;
-      r = "pass"; src = sonnet ? "sonnet" : "glm";
-    }
+    if (x.kind !== "comment" || !isTrusted(x.user)) continue;
+    const body = lines(x.body);
+    // The designer writes the heading as Markdown; the bare line counts too.
+    if (body[0].replace(/^## /, "") !== "Design-conformance review") continue;
+    const markers = body.filter((line) => line.trimStart().startsWith("DESIGN:"));
+    const evidence = body.filter((line) => line.trimStart().startsWith("EVIDENCE:"));
+    const verdict = markers.length === 1 && /^DESIGN: (pass|fail) @ ([0-9a-f]{40})$/.exec(markers[0]);
+    // A verdict that clearly names another head says nothing about this one, however it is filled in.
+    if (verdict && verdict[2] !== head) continue;
+    if (!verdict || evidence.length !== 1 || !/^EVIDENCE: \S.*$/.test(evidence[0])) return "ambiguous";
+    if (verdict[1] === "fail") return "fail";
+    pass = true;
   }
-  if (r === "pass" && src === "sonnet") fb?.used?.push("DESIGN (sonnet)");
-  if (r === "pass" && src === "accepted") fb?.used?.push("DESIGN-ACCEPTED");
-  return r;
+  return pass ? "pass" : "missing";
 }
 
 // GLM cross-review (merge-when.sh): a trusted comment that starts with "GLMREV: OK|ISSUES @ <head>" or
@@ -1366,7 +1374,7 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, claudeWait = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null }) {
   const head = pr.head.sha;
   const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
@@ -1388,7 +1396,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     if (problem) return res(FAILURE, dataSyncRunId(pr) ? `data-sync PR not admitted: ${problem}` : "not a trusted same-repository PR; coordinator decides");
     dataSync = true;
   }
-  const design = designTouch(files, conf);
+  const design = designTouch(files, conf, filesComplete);
+  const designDecision = design.touching ? designVerdict(items, head) : "not-required";
   const paths = prPaths(files);
   const override = tierOverride(items);
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
@@ -1446,10 +1455,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     const g = glmVerdict(items, head, fb);
     if (g) notes.push(`GLMREV ${g}`);
   }
-  if (design.touching) {
-    const d = designVerdict(items, head, stack ? [] : carried, fb);
-    if (d) notes.push(`DESIGN ${d}`);
-  }
+  // Shadow keeps the advisory note, so a status reads as it did before enforcement; the decision itself is only logged.
+  if (designMode !== "enforce" && ["pass", "fail"].includes(designDecision)) notes.push(`DESIGN ${designDecision}`);
   // D243 step 2 (amends D2/D3/D97 at PR level): device evidence moved to the build gate; a missing or unreadable
   // Scenarios line or evidence line is reported only.
   const evidence = evidenceState(pr, items, head, tiers, { designTouching: design.touching });
@@ -1458,7 +1465,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (gap) notes.push(gap);
   const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync, items });
   for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
-  const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
+  const extra = { designMode, designDecision, picture: pictureChanged(visual, head), tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
   if (pr.draft) return res(PENDING, say("draft"), extra);
   // D493: only for heads that contain the commit that added decision-tests.mjs (evaluate.mjs decides decisionTests).
@@ -1467,19 +1474,24 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const blocked = [...lanes].filter(([, v]) => v === "block").map(([l]) => l);
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
   if (body.pending) return res(PENDING, say(body.pending), extra);
+  if (designMode === "enforce" && design.touching && designDecision !== "pass") return res(FAILURE, `DESIGN ${designDecision}: exact-head designer pass required`, extra);
 
+  // #2695: the flag is held by a finding whose clearance does not count here. Name it and the next step: codex-request.mjs never asks the
+  // connector on a head Claude reviews, only once the label hands it over; on every other head it asks once by itself.
+  const cleanCodex = !codex?.staleClearance ? null
+    : `fresh Codex review (${codex.why}): ${claude ? "add label review:codex" : highRisk ? "asked once, else push" : "asked once, then fallback"}`;
   const missing = [];
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
   if (rv.connectorOnly) {
-    if (!merged([CODEX_LANE]) && !claudeAdmits) missing.push(claude ? `readable Codex findings (${codex?.why ?? "not read"})` : "clean Codex review at the exact head");
+    if (!merged([CODEX_LANE]) && !claudeAdmits) missing.push(cleanCodex ?? (claude ? `readable Codex findings (${codex?.why ?? "not read"})` : "clean Codex review at the exact head"));
   } else if (lo && !highRisk && (tier === 1 || tier === 2)) {
     // D870: both results at the exact head. Connector: clean (or its own timeout passed, so the local verdict alone decides); local: a local Sol merge.
     const local = eligibleLanes(tier, glmTiers, route.cls, "local");
     if (!merged(local)) missing.push(`VERDICT ${local.join(" or ")} merge at the exact head`);
-    if (!rv.connectorWaived && lanes.get(CODEX_LANE) !== "merge") missing.push("clean Codex review at the exact head");
+    if (!rv.connectorWaived && lanes.get(CODEX_LANE) !== "merge") missing.push(cleanCodex ?? "clean Codex review at the exact head");
   } else if (highRisk) {
     if (verdicts(items, head, []).get("(macrevb)") !== "merge") missing.push("macrevb VERDICT merge at the exact head");
-    if (codex?.state !== "pass") missing.push("clean Codex review at the exact head");
+    if (codex?.state !== "pass") missing.push(cleanCodex ?? "clean Codex review at the exact head");
   } else if ((tier === 2 || tier === 1 && (!dataSync || connectorScope)) && !merged(eligible) && !claudeAdmits) {
     const choices = tier === 1 ? [...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES] : eligible;
     missing.push(`VERDICT ${choices.join(" or ")} merge`);

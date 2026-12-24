@@ -407,10 +407,13 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		default:
 			return fail("reset mode")
 		}
+		if w.ExpiresAt != nil && (w.ResetsAt != nil || w.ResetMode != ResetModeUnknown || PlanWide(w)) {
+			return fail("one-time window")
+		}
 		if w.RemainingPercent != nil && finite(w.RemainingPercent, 0, 100) == nil {
 			return fail("percentage")
 		}
-		for _, at := range []*time.Time{w.ResetsAt, w.ObservedAt, w.ValidUntil, w.DisplayUntil, w.NextChangeAt} {
+		for _, at := range []*time.Time{w.ResetsAt, w.ExpiresAt, w.ObservedAt, w.ValidUntil, w.DisplayUntil, w.NextChangeAt} {
 			if at != nil && !validTime(at) {
 				return fail("window time")
 			}

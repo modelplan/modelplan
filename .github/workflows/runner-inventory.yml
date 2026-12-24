@@ -2,8 +2,9 @@
 # #2430: reads GitHub's live runner inventory for the Mac pool selectors.
 #
 # Trust boundary: RUNNER_INVENTORY_TOKEN exists only in the environment runner-inventory (deployments from main only) and
-# reaches one step, which runs main's scripts/ci-pool/inventory.mjs. Callers get sanitized counts as an output, never the
-# token. A pull request, a merge group or another branch skips the read, and its selector then picks a hosted Mac.
+# reaches one step, which runs main's scripts/ci-pool/inventory.mjs. Callers get sanitized counts and the numeric runner IDs
+# of the compile seed slots (#2259) as an output, never the token. A pull request, a merge group or another branch skips the
+# read, and its selector then picks a hosted Mac.
 #
 # Switch: vars.MAC_POOL_INVENTORY == 'on'. Unset: no caller reads the inventory and automatic routing stays hosted. Only
 # runner-inventory-proof.yml works without the switch; it routes nothing.

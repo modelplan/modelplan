@@ -94,7 +94,8 @@ type historyCursor struct {
 	Align         bool `json:"align,omitempty"`
 }
 type historyState struct {
-	AmpDecoder              int                      `json:"ampDecoder,omitempty"` // 0 before event-ledger and total support
+	AmpDecoder              int                      `json:"ampDecoder,omitempty"`  // 0 before event-ledger and total support
+	QwenDecoder             int                      `json:"qwenDecoder,omitempty"` // 0 before usage without a uuid was read
 	Admission               *consent.CaptureStamp    `json:"admission,omitempty"`
 	ValidationBytes         int64                    `json:"validationBytes"`
 	SchemaVersion           int                      `json:"schemaVersion"`
@@ -831,6 +832,14 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			s.Files[k] = c
 		}
 		s.AmpDecoder = 1
+	}
+	if tool == toolid.Qwen && s.QwenDecoder == 0 {
+		// Read reachable logs once more from the start for usage without a uuid.
+		// Entries are keyed, so what is already stored is replaced, not added.
+		for k := range s.Files {
+			s.Files[k] = historyCursor{}
+		}
+		s.QwenDecoder = 1
 	}
 	// Migrate schema-1 readings while their original safe scope cursor still
 	// exists, before discovery may prune it. No new provenance is guessed.

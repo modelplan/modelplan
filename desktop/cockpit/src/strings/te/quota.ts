@@ -176,6 +176,11 @@ export function teResetText(locale: keyof typeof teCopy, duration: string, deple
     (depleted ? 'Resets in ' : 'In ') + duration;
 }
 
+/** A one-time grant's end. It lapses then; nothing resets or comes back. */
+export function teExpiryText(locale: keyof typeof teCopy, duration: string) {
+  return locale === 'zh-CN' ? duration + '后到期' : 'Expires in ' + duration;
+}
+
 /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; null without a duration. */
 export function teShortWindow(locale: keyof typeof teCopy, seconds: number | null): string | null {
   if (!seconds) return null;

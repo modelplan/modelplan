@@ -298,6 +298,83 @@ import ModelPlanDock
         XCTAssertEqual(port.grants, 0); XCTAssertNil(view.window)
     }
 
+    /// #2617 at the production widget: a drop away from every edge stays there, is saved, and Settings says so.
+    /// Fails before: the widget jumped to the nearest edge on release.
+    func testTheProductionWidgetDroppedMidScreenStaysFloatingAndIsSaved() async throws {
+        let store = try store()
+        try await store.update { $0.dockEdge = .right; $0.dockDisplayID = "fixture"; $0.autoHide = false }
+        let screen = DockDisplayArea(id: "fixture", frame: .init(x: 0, y: 0, width: 1200, height: 900), visibleFrame: .init(x: 0, y: 0, width: 1200, height: 900))
+        var now: TimeInterval = 0
+        var presence = DockPresence()
+        var pointer = CGPoint(x: 1180, y: 450)
+        let host = ProductionDockFactory.community(createsNativePanels: false,
+            nativeEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "fixture", pointer: pointer, presence: presence) },
+            elapsedClock: { now }, edgeScheduling: Scheduler())
+        defer { host.close() }
+        let app = SettingsApplicationCoordinator(store: store) { host.apply($0) }
+        let base = CommunitySettingsSession(application: app, canPresent: { false })
+        let entry = try CommunityApplicationFactory.connectSettings(base: base, application: app, backend: backend(Port()),
+            placementSource: host, canPresent: { false })
+        defer { entry.flow.dispose() }
+        await entry.restorePreferences(); host.setPresentationAllowed(true)
+        host.requestAutoCollapse = { _ in }
+        now = 1; host.refreshPresence()
+        let placement = try XCTUnwrap(host.edgePresentation?.placement)
+        let handler = try XCTUnwrap(host.dockView.backgroundDragDelegate)
+        let bounds = host.dockView.bounds
+        let candidates = (0..<Int(bounds.height)).lazy.flatMap { y in
+            (0..<Int(bounds.width)).lazy.map { x in CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5) }
+        }
+        let local = try XCTUnwrap(candidates.first { handler.backgroundCanDrag(local: $0) && host.dockView.isPainted(atLocal: $0) })
+        let start = CGPoint(x: placement.frame.minX + local.x, y: placement.frame.maxY - local.y)
+        pointer = start; presence.mouseButtonDown = true
+        XCTAssertTrue(handler.beginBackgroundMove(local: local, global: start))
+        let drop = CGPoint(x: 600, y: 450)
+        pointer = drop; handler.updateBackgroundMove(global: drop)
+        let carried = try XCTUnwrap(host.edgePresentation?.paintedFrame)
+        presence.mouseButtonDown = false; handler.endBackgroundMove(global: drop)
+        for _ in 0..<1000 where app.editor.snapshot?.preferences.dockFloating == nil { await Task.yield() }
+        host.refreshPresence()
+        let rested = try XCTUnwrap(host.edgePresentation?.placement)
+        XCTAssertEqual(rested.frame.minX, carried.minX, accuracy: 0.5)
+        XCTAssertEqual(rested.frame.minY, carried.minY, accuracy: 0.5)
+        let saved = await store.snapshot()
+        XCTAssertEqual(saved.preferences.dockFloating, true)
+        XCTAssertEqual(try XCTUnwrap(saved.preferences.dockFloatingSpot).x, Double(carried.minX), accuracy: 0.5)
+        let row = try XCTUnwrap(try SettingsCatalogue.rows(preferences: saved.preferences, context: app.editor.context).first { $0.key == .dockEdge })
+        XCTAssertTrue(row.subtitle.english.contains("Currently floating"))
+
+        // Auto-collapse cannot apply while floating: the menu item and the row are off and say why, until it docks.
+        // Fails before: both stayed enabled.
+        func menuItem(_ id: String) -> NSMenuItem? { host.menu().items.first { $0.accessibilityIdentifier() == id } }
+        func autoCollapseRow() throws -> SettingsRow {
+            let preferences = try XCTUnwrap(app.editor.snapshot).preferences
+            return try XCTUnwrap(try SettingsCatalogue.rows(preferences: preferences, context: app.editor.context).first { $0.key == .autoHide })
+        }
+        XCTAssertEqual(try XCTUnwrap(menuItem("dock.menu.autoCollapse")).isEnabled, false)
+        XCTAssertEqual(menuItem("dock.menu.autoCollapse.reason")?.title,
+                       SettingsDockPlacementText.unavailableWhileFloating.value(saved.preferences.language))
+        XCTAssertEqual(try autoCollapseRow().availability, .unavailableWhileFloating)
+        _ = try await app.editor.commit(SettingsB21Edit.dockEdge(.left)) // not the pre-drop edge
+        for _ in 0..<1000 where app.editor.context.dockPlacementObservation?.floating != false { host.refreshPresence(); await Task.yield() }
+        XCTAssertEqual(try XCTUnwrap(menuItem("dock.menu.autoCollapse")).isEnabled, true)
+        XCTAssertNil(menuItem("dock.menu.autoCollapse.reason"))
+        XCTAssertEqual(try autoCollapseRow().availability, .available)
+
+        // Free float chosen in Settings: the widget floats at the saved edge and height, with no spot.
+        XCTAssertTrue(app.editor.context.capabilities.dockFloatingAvailable, "the TE widget host offers Free float")
+        let left = try XCTUnwrap(host.edgePresentation?.placement)
+        _ = try await app.editor.commit(SettingsB21Edit.dockMode(edge: nil, floating: true))
+        for _ in 0..<1000 where app.editor.context.dockPlacementObservation?.floating != true { host.refreshPresence(); await Task.yield() }
+        let free = try XCTUnwrap(host.edgePresentation?.placement)
+        XCTAssertNotNil(free.floating)
+        XCTAssertEqual(free.frame.minX, left.frame.minX, accuracy: 0.5)
+        XCTAssertEqual(free.frame.minY, left.frame.minY, accuracy: 0.5)
+        XCTAssertEqual(try autoCollapseRow().availability, .unavailableWhileFloating)
+        let freed = await store.snapshot()
+        XCTAssertNil(freed.preferences.dockFloatingSpot)
+    }
+
     func testRealCommunityFactoryRegistersTheGestureHandlerAndPersistsItsDropWithOfficialSkinWithoutAWindow() async throws {
         let store = try store()
         try await store.update { $0.dockEdge = .right; $0.dockDisplayID = "fixture"; $0.autoHide = false }

@@ -848,9 +848,9 @@ test('an unavailable model key or More key is blank: no print, no window, no lam
   for (const [disabled, dark] of drawn) expect(dark).toBe(disabled);
 });
 
-for (const [locale, name, reason, more, shown] of [
-  ['zh-CN', '模型 3', '没有更多型号', '更多型号', ' · 中 · 推荐档'],
-  ['en', 'Models 3', 'No more models', 'More models', ' · Medium · Recommended'],
+for (const [locale, name, reason, moreReason, more, shown] of [
+  ['zh-CN', '模型 3', '这个位置还没有型号', '没有更多型号', '更多型号', ' · 中 · 推荐档'],
+  ['en', 'Models 3', 'No model in this slot yet', 'No more models', 'More models', ' · Medium · Recommended'],
 ]) {
   test(`a blank model key or More key keeps a name and a disabled reason in the accessibility tree (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale } });
@@ -866,7 +866,7 @@ for (const [locale, name, reason, more, shown] of [
     await expect(keys.nth(3)).toBeDisabled();
     await expect(keys.nth(3)).toHaveText('');
     await expect(keys.nth(3)).toHaveAccessibleName(more);
-    await expect(keys.nth(3)).toHaveAccessibleDescription(reason);
+    await expect(keys.nth(3)).toHaveAccessibleDescription(moreReason);
     await expect(enabled).toBeEnabled();
     await expect(enabled.locator('b')).toHaveText('★M');
     await expect(enabled).toHaveAccessibleName('GPT-6 Astra' + shown);
@@ -1509,6 +1509,24 @@ test('D703: only verified recent activity lights a steady lamp in Reduce Motion'
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await receive('appearance', { ...appearance, reduceMotion: true })).toBe(true);
   expect(await key.locator('.te-running-lamp').evaluate(node => getComputedStyle(node).animationName)).toBe('none');
+});
+
+test('#2608 line 3: the steady activity lamp choice stops the running lamp from breathing, and breathing brings it back', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { receive } = await open(page, 'day');
+  const data = readings();
+  const account = data.projection.rows[0].accounts[0];
+  account.activity = [{ subscriptionRef: account.subscriptionRef, sessionRef: '00000000000000a1',
+    bindingVerified: true, phase: 'model', recordAt: '2026-11-04T11:58:00Z', expiresAt: '2026-11-04T12:09:00Z' }];
+  expect(await receive('display', { data })).toBe(true);
+  const lamp = page.getByRole('button', { name: /1 · Codex/ }).locator('.te-running-lamp');
+  const animation = () => lamp.evaluate(node => getComputedStyle(node).animationName);
+  expect(await animation()).toBe('te-breathe');
+  expect(await receive('appearance', { ...appearance, teSteadyLamp: true })).toBe(true);
+  expect(await animation()).toBe('none');
+  expect(await lamp.evaluate(node => getComputedStyle(node).opacity)).toBe('1');
+  expect(await receive('appearance', { ...appearance, teSteadyLamp: false })).toBe(true);
+  expect(await animation()).toBe('te-breathe');
 });
 
 test('TE empty quota offers the real Subscriptions action', async ({ page }) => {
@@ -2492,5 +2510,37 @@ test('Antigravity unset history offers confirmation on Usage and Models', async 
     await panel.getByRole('button', { name: 'Allow history…', exact: true }).click();
     expected.push('antigravity');
     expect(await requests()).toEqual(expected);
+  }
+  // #2709: in both finishes the sentence stands 8 pt off its key, on one centre line.
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    expect(await receive('appearance', { ...appearance, theme })).toBe(true);
+    await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+    const [sentence, key] = await Promise.all(['p', 'button'].map(part => panel.locator('.te-focused-consent ' + part).boundingBox()));
+    expect(key.x - sentence.x - sentence.width).toBeCloseTo(8, 0);
+    expect(key.y + key.height / 2).toBeCloseTo(sentence.y + sentence.height / 2, 0);
+  }
+});
+
+// #2709: "Allow local history in Settings" has a key that opens that tool's Settings row.
+test('a history notice that names Settings opens Settings from Usage and Models', async ({ page }) => {
+  const { receive } = await open(page);
+  const fixtures = JSON.parse(readFileSync(new URL('../../shared/provider-surfaces.json', import.meta.url)));
+  const data = fixtures['antigravity-quota-only'].display;
+  const entity = { entities: 0, top: [], totalObservedOutputTokens: 0 };
+  const ranking = { attribution: 'source', measure: 'observed-output-tokens', recent7d: entity, recent30d: entity };
+  data.history = { version: 1, coverage: 'unavailable', dailyFrom: null, recordingSince: null, cycles: [], daily: [], hourly: [],
+    sources: [], subscriptions: [], models: ranking, tools: ranking, projects: { recent7d: [], recent30d: [] },
+    providerHistory: [{ tool: 'antigravity', availability: 'consent_required' }] };
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true }] })).toBe(true);
+  await page.getByRole('button', { name: /Antigravity/ }).first().click();
+  const screen = page.locator('[data-role=te-screen]');
+  let pressed = 0;
+  for (const name of ['Usage', 'Models']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await screen.getByRole('button', { name: 'Subscriptions', exact: true }).click();
+    pressed++;
+    expect(await page.evaluate(() => window.sent.filter(m => m.action === 'openSettingsRow').map(m => m.key)))
+      .toEqual(Array(pressed).fill('antigravity'));
   }
 });

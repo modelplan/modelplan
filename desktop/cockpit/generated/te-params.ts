@@ -523,7 +523,7 @@ export const teParams = {
     tierDY: [0.1, 0.1, -10, 0.1, 0.1],
     exhaustedBrandOpacity: 0.52,
     emptyNumberOpacity: 0.35,
-    note: "D26 frozen d26-final-v2.html, P2-23 review 1, items 1-9. Icon paths from the prototype (PI21 and close/next/alert), transcribed as absolute coordinates per section A.2. Top-left origin, point units. Model SVG text inherits 0.22 pt letter spacing from .k7 in WebKit, with no additional tracking. The star path uses the reviewed radius and a quarter-point rounded edge to match the antialiased tips at 2x. Ink on the hull (silver range and tier; black brand, tier and current) follows the approved aluminium hull, read from its computed styles in WebKit.",
+    note: "D26 frozen prototype, P2-23 review 1, items 1-9. Icon paths from the prototype (PI21 and close/next/alert), transcribed as absolute coordinates per section A.2. Top-left origin, point units. Model SVG text inherits 0.22 pt letter spacing from .k7 in WebKit, with no additional tracking. The star path uses the reviewed radius and a quarter-point rounded edge to match the antialiased tips at 2x. Ink on the hull (silver range and tier; black brand, tier and current) follows the approved aluminium hull, read from its computed styles in WebKit.",
     brandBaseline: 43.24,
     brandTracking: 0.065,
     medium: 500,

@@ -68,13 +68,15 @@ import WebKit
         knobTracking = area
     }
 
+    var allowsKnobHint: Bool { lastFrame?.tour == nil && input.knob.enabled }
+
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseExited(with event: NSEvent) {
         input.hoverTier(at: nil)
         dismissKnobHint()
     }
     override func mouseMoved(with event: NSEvent) {
-        guard NSEvent.pressedMouseButtons == 0, input.knob.enabled, let knob = input.parts["knob"] else {
+        guard NSEvent.pressedMouseButtons == 0, allowsKnobHint, let knob = input.parts["knob"] else {
             input.hoverTier(at: nil)
             dismissKnobHint()
             return
@@ -96,7 +98,7 @@ import WebKit
         knobHintTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Int(delay)))
             guard !Task.isCancelled, let self, self.knobHintTarget == target,
-                  self.input.knob.enabled, let window = self.window, window.isKeyWindow else { return }
+                  self.allowsKnobHint, let window = self.window, window.isKeyWindow else { return }
             self.showKnobHint(self.knobHintText(target, english: self.presentation.locale == .en), in: window)
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
@@ -240,7 +242,7 @@ import WebKit
         presentation = appearance
         controls.presentation = appearance
         input.setKeySounds(appearance.teKeySounds)
-        input.knob.reduceMotion = appearance.reduceMotion || appearance.teMotionOff
+        input.knob.reduceMotion = appearance.reduceMotion
         input.lever.reduceMotion = input.knob.reduceMotion
         if let lastFrame { paint(lastFrame) }
     }
@@ -265,7 +267,7 @@ import WebKit
             input.clear()
             controls.legends = []
         }
-        if frame.currentTier != previous?.currentTier || frame.previewTier != previous?.previewTier ||
+        if frame.tour != previous?.tour || frame.currentTier != previous?.currentTier || frame.previewTier != previous?.previewTier ||
             frame.recommendedTier != previous?.recommendedTier || frame.fallbackTier != previous?.fallbackTier ||
             frame.disabled != previous?.disabled { dismissKnobHint() }
         knobLearned = knobLearned || frame.previewTier != nil
@@ -280,7 +282,7 @@ import WebKit
            previous.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .off,
            frame.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .white,
            !controls.disabled.contains("key-alert"), window?.isVisible == true,
-           !presentation.reduceMotion, !presentation.teMotionOff {
+           !presentation.reduceMotion {
             controls.pulseAlert()
         }
     }
@@ -306,10 +308,10 @@ import WebKit
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
         controls.paintRangePreview(frame.sliderPreview, lever: input.lever.position,
-                                   reduceMotion: presentation.reduceMotion || presentation.teMotionOff)
+                                   reduceMotion: presentation.reduceMotion)
         metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: angle,
                     leverPosition: input.lever.position, focus: input.focusRing,
-                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blankModelKeys)
+                    reduceMotion: presentation.reduceMotion, blankKeys: blankModelKeys)
     }
 
     // A physical model key is empty only when the page marks it unavailable and supplies no legend.

@@ -77,7 +77,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
       `<header><h1>${title}</h1>${subscriptionView?.add ?? ''}${closeButton}</header>`;
     root.innerHTML = header +
       (subscriptionView ? subscriptionView.body : !state ? '' : kind === 'settings' ? `<div class="te-panel-rows">
-        ${toggle('keySounds')}${toggle('haptics')}${toggle('selfTest')}
+        ${/* #2608: the key sound switch returns when samples ship. */''}${toggle('haptics')}${toggle('selfTest')}
         ${row('motion', [words.system, words.on, words.off])}${row('contrast', [words.standard, words.more])}
         ${row('appearance', [words.system, words.day, words.night])}
         ${state.canUpdate ? row('channel', [words.stable, words.beta]) : ''}

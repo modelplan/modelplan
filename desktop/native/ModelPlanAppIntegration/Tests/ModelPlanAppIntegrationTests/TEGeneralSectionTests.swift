@@ -130,7 +130,7 @@ import ModelPlanTEWindowLayout
         section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
         section.page.layoutSubtreeIfNeeded()
         let rockers = section.page.controls.compactMap { $0 as? NSSegmentedControl }
-        XCTAssertEqual(rockers.count, 7, "appearance, contrast, motion, run lamp, key sound, haptics, self test")
+        XCTAssertEqual(rockers.count, 6, "appearance, contrast, motion, run lamp, haptics, self test; no key sound (#2608)")
         rockers[0].selectedSegment = 2 // Black · Night
         _ = rockers[0].sendAction(rockers[0].action, to: rockers[0].target)
         try await waitUntil { editor.snapshot?.preferences.te.appearance == .night }

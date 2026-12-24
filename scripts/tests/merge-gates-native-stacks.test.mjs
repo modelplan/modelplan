@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ANCHOR_WORKFLOW, QUEUE_WORKFLOWS, TRUSTED, evaluatePr, parseDesignConf } from "../merge-gates/rules.mjs";
-import { SCOPE_DECISION, TRAIN_REQUIRED } from "../merge-gates/queue-mac.mjs";
+import { SCOPE_DECISION, TRAIN_REQUIRED, WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
 
 const run = promisify(execFile);
 const script = (name) => fileURLToPath(new URL(`../merge-gates/${name}.mjs`, import.meta.url));
@@ -67,7 +67,7 @@ async function fixture(t) {
     const outputs = requirements.filter((e) => e.gate.out).map((e) => e.gate.out);
     const steps = [...new Set(["run", ...outputs])].map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" }));
     const jobNames = requirements.flatMap(({ key, label }) => {
-      if (key === "webkit-shard") return [1, 2, 3, 4].map((shard) => `${label} / ${shard}`);
+      if (key === "webkit-shard") return WEBKIT_SHARDS.map((shard) => `${label} / ${shard}`);
       if (key === "transport-linux") return [`${label} / transport`];
       if (key === "sequences-linux") return [`${label} / sequences`];
       return [label];
@@ -306,11 +306,11 @@ test("native stack design evidence stays bound to its own head across a verified
   const verdict = (designSha, stack = admission) => evaluatePr({ pr, admission: stack,
     conf: parseDesignConf("include cockpit ^desktop/cockpit/src/"), files: [{ filename: "desktop/cockpit/src/field-page.ts" }],
     runs: [], statuses: [], verifiedEdge: () => true,
-    items: [comment(`VERDICT-CARRY: ${old} -> ${head}`), comment(`Design-conformance review\nDESIGN: pass @ ${designSha}`)],
+    items: [comment(`VERDICT-CARRY: ${old} -> ${head}`), comment(`Design-conformance review\nDESIGN: pass @ ${designSha}\nEVIDENCE: capture/123`)],
   });
   const stale = verdict(old);
   assert.deepEqual(stale.carried, [old]);
-  assert.ok(!stale.notes.includes("DESIGN pass"));
-  assert.ok(verdict(head).notes.includes("DESIGN pass"));
-  assert.ok(verdict(old, null).notes.includes("DESIGN pass"), "standalone design evidence retains its legacy behavior");
+  assert.equal(stale.designDecision, "missing");
+  assert.equal(verdict(head).designDecision, "pass");
+  assert.equal(verdict(old, null).designDecision, "missing", "standalone design approval never carries");
 });

@@ -22,7 +22,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case loginSystemSettings, notificationSystemSettings
 }
 public enum SettingAvailability: Equatable, Sendable {
-    case available, readOnly, unsupportedCaptureHiding, cliOwned, serviceUnavailable, cacheUnavailable
+    case available, readOnly, unsupportedCaptureHiding, cliOwned, serviceUnavailable, cacheUnavailable, unavailableWhileFloating
 }
 public enum SubscriptionSourceState: String, Sendable {
     case fresh, stale, unavailable, denied, readerDisabled
@@ -399,8 +399,11 @@ public enum SettingsCatalogue {
                     }
                     guard baseMatches || (perSubscription && !subs.isEmpty) else { return nil }
                     let subtitle: SettingsText
+                    let rowAvailability = availability(key, c)
                     if let reason = c.unavailableControls[key] {
                         subtitle = reason
+                    } else if rowAvailability == .unavailableWhileFloating {
+                        subtitle = SettingsDockPlacementText.unavailableWhileFloating
                     } else if isTE && key == .fullscreen {
                         subtitle = .init("Hide the Quota Bar while an app is in full screen.", "应用全屏时隐藏额度条。")
                     } else if isTE && key == .dockEdge {
@@ -414,7 +417,7 @@ public enum SettingsCatalogue {
                     } else { subtitle = d.subtitle }
                     return .init(key: key, paneID: pane.id, groupID: group.id,
                                  groupTitle: group.title, title: title, subtitle: subtitle,
-                                 availability: availability(key, c), value: value(key, p, c, subs, isTE: isTE))
+                                 availability: rowAvailability, value: value(key, p, c, subs, isTE: isTE))
                 }
             }
         }
@@ -426,6 +429,8 @@ public enum SettingsCatalogue {
         if c.unavailableControls[k] != nil { return .serviceUnavailable }
         switch k {
         case .captureHiding: return .unsupportedCaptureHiding
+        // A floating widget never auto-collapses; the saved choice returns when it docks.
+        case .autoHide: return c.dockPlacementObservation?.floating == true ? .unavailableWhileFloating : .available
         case .retention, .clearCLI: return .cliOwned
         case .exportDiagnostics, .updateChannelSummary, .source, .detectedReaders, .privacyStatement, .appVersion, .cliStatus, .architecture, .diagnostics, .readerDetails, .refreshHistory, .licenses: return .readOnly
         case .login: return .available // The local choice stays editable even when service actions are unavailable.

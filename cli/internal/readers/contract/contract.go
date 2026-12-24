@@ -64,7 +64,8 @@ type Window struct {
 	UsedPercent        *float64
 	WindowMinutes      int
 	ResetsAt           *time.Time
-	ResetMode          string
+	ResetMode          string     // fixed | rolling | none (a one-time grant) | unknown
+	ExpiresAt          *time.Time // when a one-time grant lapses; never a reset
 	DurationUnreported bool
 	ObservedAt         time.Time
 	UsedUSD            *float64
