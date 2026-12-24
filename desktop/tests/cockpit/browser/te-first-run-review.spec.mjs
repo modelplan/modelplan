@@ -53,7 +53,8 @@ async function quota(page, form, detected = true, locale = 'zh-CN', managed = tr
 }
 
 test('P2-44 B empty 1 places a 48 pt first row and 18 pt action under the title in both forms', async ({ page }) => {
-  for (const [form, y] of [['glance', 81], ['deck', 96]]) {
+  // The Glance glass sits at y 52 since main's two-column Glance; the row keeps its place inside it.
+  for (const [form, y] of [['glance', 89], ['deck', 96]]) {
     await quota(page, form);
     const intro = page.locator('.te-empty-intro');
     await expect(intro).toBeVisible();
@@ -73,6 +74,9 @@ test('P2-44 B empty 2 keeps only the left title in both headers', async ({ page 
     await expect(title).toHaveText('额度');
     expect(await title.evaluate(node => getComputedStyle(node, '::before').content)).toBe('none');
     await expect(page.locator('.te-quota-home-labels')).toHaveCount(0);
+    // The title starts on the same left edge as the block under it.
+    const left = async locator => (await locator.boundingBox()).x;
+    expect(await left(title.locator('b')), form).toBe(await left(page.locator('.te-empty-intro h2')));
   }
 });
 
