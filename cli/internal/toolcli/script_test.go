@@ -98,12 +98,14 @@ func TestScriptsOutsideAppBundlesStillRun(t *testing.T) {
 	codexApp := filepath.Join(home, "Applications", "Codex.app", "Contents", "Resources", "codex")
 	putExecutable(t, codexApp, "#!/bin/sh\nexec "+mention+"\n")
 	for name, p := range map[string]string{
-		"plain wrapper":  "#!/bin/sh\nexec /usr/bin/true \"$@\"\n",
-		"pnpm shim":      "#!/bin/sh\nbasedir=$(dirname \"$0\")\nexec node \"$basedir/../pkg/cli.js\" \"$@\"\n",
-		"own bundle":     "#!/bin/sh\nexec \"$HOME/Applications/ModelPlan.app/Contents/MacOS/modelplan\" \"$@\"\n",
-		"not a script":   "\x7fELF\x00 " + mention + "\n",
-		"large program":  "#!/usr/bin/env node\n// " + mention + "\n" + strings.Repeat("//\n", scriptMax),
-		"app.config use": "#!/usr/bin/env node\nconst c = app.contents; load(\"my.app/content\")\n",
+		"plain wrapper":        "#!/bin/sh\nexec /usr/bin/true \"$@\"\n",
+		"pnpm shim":            "#!/bin/sh\nbasedir=$(dirname \"$0\")\nexec node \"$basedir/../pkg/cli.js\" \"$@\"\n",
+		"own bundle":           "#!/bin/sh\nexec \"$HOME/Applications/ModelPlan.app/Contents/MacOS/modelplan\" \"$@\"\n",
+		"words, no split path": "#!/bin/sh\n# starts Kiro.app/ from Contents/MacOS\ndir=$(dirname \"$0\")\necho \"contents of $dir\"\nexec \"$dir/true\" \"$@\" 2>/dev/null || exec /usr/bin/true\n",
+		"an app, no variable":  "#!/bin/sh\nexec /usr/bin/true -a Preview.app\n",
+		"not a script":         "\x7fELF\x00 " + mention + "\n",
+		"large program":        "#!/usr/bin/env node\n// " + mention + "\n" + strings.Repeat("//\n", scriptMax),
+		"app.config use":       "#!/usr/bin/env node\nconst c = app.contents; load(\"my.app/content\")\n",
 	} {
 		file := filepath.Join(root, strings.ReplaceAll(name, " ", "-"))
 		putExecutable(t, file, p)
@@ -125,12 +127,17 @@ func TestUnjudgedScriptRunsOnlyWhenTheUserAsks(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	for name, body := range map[string]string{
-		"bundle in a variable":   "#!/bin/sh\nAPP=/Applications/Kiro.app\nexec \"$APP/Contents/MacOS/kiro\" \"$@\"\n",
-		"braced variable":        "#!/bin/sh\nexec \"${KIRO_APP}/Contents/MacOS/kiro\" \"$@\"\n",
-		"command substitution":   "#!/bin/sh\nexec \"$(mdfind kiro)/Contents/MacOS/kiro\" \"$@\"\n",
-		"path under the bundle":  "#!/bin/sh\nD=Contents/MacOS\nexec \"/Applications/Kiro.app/$D/kiro\" \"$@\"\n",
-		"large shell script":     "#!/bin/bash\n" + strings.Repeat("# filler\n", scriptMax),
-		"shell with binary data": "#!/usr/bin/env bash\nexit 0\n\x00\x01",
+		"bundle in a variable":     "#!/bin/sh\nAPP=/Applications/Kiro.app\nexec \"$APP/Contents/MacOS/kiro\" \"$@\"\n",
+		"braced variable":          "#!/bin/sh\nexec \"${KIRO_APP}/Contents/MacOS/kiro\" \"$@\"\n",
+		"command substitution":     "#!/bin/sh\nexec \"$(mdfind kiro)/Contents/MacOS/kiro\" \"$@\"\n",
+		"path under the bundle":    "#!/bin/sh\nD=Contents/MacOS\nexec \"/Applications/Kiro.app/$D/kiro\" \"$@\"\n",
+		"split into two variables": "#!/bin/sh\nAPP=/Applications/Kiro.app\nBIN=Contents/MacOS/kiro\nexec \"$APP/$BIN\" \"$@\"\n",
+		"split with braces":        "#!/bin/bash\nAPP=\"/Applications/Kiro.app/\"\nBIN=./Contents/MacOS/kiro\nexec ${APP}${BIN}\n",
+		"bundle, then any part":    "#!/bin/sh\nAPP=/Applications/Kiro.app\nexec \"$APP/$1\"\n",
+		"inner part, then any app": "#!/bin/sh\nexec \"$KIRO/$(cat part)\" Contents/MacOS/kiro\n",
+		"cd into the app":          "#!/bin/sh\ncd /Applications/Kiro.app && exec ./Contents/MacOS/kiro \"$@\"\n",
+		"large shell script":       "#!/bin/bash\n" + strings.Repeat("# filler\n", scriptMax),
+		"shell with binary data":   "#!/usr/bin/env bash\nexit 0\n\x00\x01",
 	} {
 		t.Run(name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "tool")

@@ -41,8 +41,13 @@ var (
 	// bundleBuilt: a path into a bundle put together from parts: a variable or substitution before
 	// "/Contents", or one right after "<name>.app/".
 	bundleBuilt = regexp.MustCompile(`(?:\$[a-z_][a-z0-9_]*|\$[0-9@*]|[})])/+contents(?:$|[^a-z0-9_.-])|\.app/+\$`)
-	homeVar     = regexp.MustCompile(`\$\{HOME\}|\$HOME\b`)
-	homeTilde   = regexp.MustCompile(`(^|[\s=:(])~/`)
+	// The two halves of a bundle path split over words: a value ending in "<name>.app", one starting at "Contents".
+	bundleHead = regexp.MustCompile(`\.app/*$`)
+	bundleTail = regexp.MustCompile(`^(?:\./+)*contents(?:/|$)`)
+	// joinedVar: a variable or substitution used as a part of a path.
+	joinedVar = regexp.MustCompile(`\$[{(]?[a-z_0-9@*]*[})]?/|/\$`)
+	homeVar   = regexp.MustCompile(`\$\{HOME\}|\$HOME\b`)
+	homeTilde = regexp.MustCompile(`(^|[\s=:(])~/`)
 )
 
 const scriptWordBreaks = " \t\r\n;|&=:<>(){}`,"
@@ -83,13 +88,28 @@ func judgeScript(p string) scriptVerdict {
 		return scriptClean
 	}
 	text := plainScriptText(string(b))
+	words := shellWords(string(b))
 	switch {
-	case textNamesBundle(text) || linksIntoBundle(shellWords(string(b))):
+	case textNamesBundle(text) || linksIntoBundle(words):
 		return scriptIntoBundle
-	case bundleBuilt.MatchString(asciiLower(text)):
+	case bundleBuilt.MatchString(asciiLower(text)) || splitBundlePath(words):
 		return scriptUnjudged
 	}
 	return scriptClean
+}
+
+// splitBundlePath: the words hold a path into another app's bundle in pieces that the shell may put together: both
+// halves of it, or one half beside a path joined from a variable. Comments are not among the words.
+func splitBundlePath(words []string) bool {
+	head, tail, joined := false, false, false
+	own := ownBundle()
+	for _, word := range words {
+		lower := asciiLower(word)
+		head = head || bundleHead.MatchString(lower) && (own == "" || bundleRoot(strings.TrimRight(lower, "/")+"/contents/") != own)
+		tail = tail || bundleTail.MatchString(lower)
+		joined = joined || joinedVar.MatchString(lower)
+	}
+	return head && tail || (head || tail) && joined
 }
 
 // plainScriptText drops quoting and expands $HOME and a leading ~, so a path reads as the shell
