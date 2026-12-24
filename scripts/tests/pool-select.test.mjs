@@ -846,6 +846,43 @@ for (const [workflow, key, event] of pooledMacFamilies) {
   });
 }
 
+test("#2284: with the non-GUI runner offline and nothing queued or running, a dispatch keeps transport and sequences hosted", async (t) => {
+  t.mock.method(Date, "now", () => now);
+  let hosted = [];
+  // The only Actions jobs are hosted ones: the owner pool has no queued or running job.
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const u = new URL(url);
+    return { ok: true, json: async () => (u.pathname.endsWith("/jobs") ? { jobs: hosted } : { workflow_runs: hosted.length && u.searchParams.get("status") === "in_progress" ? [{ id: 1 }] : [] }) };
+  });
+  // What inventory.mjs makes of GitHub's runner list with this one non-GUI runner.
+  const listed = async (status) => JSON.stringify(await readInventory({ token: "synthetic-token", now: () => now, fetch: async (url) => {
+    const runners = url.includes("/runner-groups/3/") ? [{ status, busy: false, labels: POOLS[macPoolLabel].labels.map((name) => ({ name })) }] : [];
+    return { ok: true, json: async () => ({ total_count: runners.length, runners }) };
+  } }));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-2284-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // The runner label each caller then passes to trusted-mac.yml: its own os expression over the selector's output.
+  const callerOs = (workflow, key, pool) => {
+    const expression = /^      os: \$\{\{ (.+) \}\}$/m.exec(job_(read(".github/workflows/" + workflow), key))[1];
+    return new Function("needs", "github", `return (${expression.replaceAll("needs.nongui-pool", 'needs["nongui-pool"]')});`)({ "nongui-pool": { outputs: { pool, attempt: "1" } } }, { run_attempt: 1 });
+  };
+  const route = async (RUNNER_INVENTORY) => {
+    const output = path.join(dir, "output");
+    fs.writeFileSync(output, "");
+    await main({ LABEL: macPoolLabel, OWNER_NONGUI_RUNNER_MODE: "self-hosted", RUNNER_INVENTORY, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_OUTPUT: output });
+    const pool = /^pool=(.*)$/m.exec(fs.readFileSync(output, "utf8"))[1];
+    return [pool, callerOs("u4b-engine-client.yml", "transport", pool), callerOs("u6-engine-store-core.yml", "sequences", pool)];
+  };
+  const stayHosted = ["hosted", "macos-15", "macos-15"];
+  // Quiet repository, then all hosted Mac slots full: the one case that may choose the owner Mac at all.
+  for (const load of [[], hostedLoad(HOSTED_MAC_LIMIT)]) {
+    hosted = load;
+    assert.deepEqual(await route(await listed("offline")), stayHosted, `offline, ${load.length} hosted job(s)`);
+    assert.deepEqual(await route(""), stayHosted, `no runner list (a branch dispatch), ${load.length} hosted job(s)`);
+  }
+  assert.deepEqual(await route(await listed("online")), ["owner", "macos-latest", "macos-latest"], "control: only the runner's status differs");
+});
+
 test("#2459: train native-headless selects idle owner capacity and falls back on offline or saturated evidence", async (t) => {
   t.mock.method(Date, "now", () => now);
   let activeJob, fiveJobs = null;

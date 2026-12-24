@@ -17,7 +17,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-range-left:188px; --te-range-top:20px; --te-range-width:244px; --te-range-height:24px;
   --te-range-radius:5px; --te-range-inset:2px; --te-range-thumb-width:80px; --te-range-thumb-height:20px;
   --te-range-type:500 11px var(--te-font);
-  --te-range-label:#5f6061; --te-range-label-selected:#f2f2ee;
+  --te-range-label:#5f6061; --te-range-label-selected:#f2f2ee; --te-range-ink:#515254; --te-range-ink-lit:#fff;
   --te-range-track-shadow:inset 0 1px 1.5px rgba(0,0,0,.25),0 0 0 .5px rgba(0,0,0,.2);
   --te-range-thumb-shadow:inset 0 -1px 0 #525355,0 .5px 1px rgba(0,0,0,.25);
   --te-range-motion:150ms var(--te-key-ease);
@@ -71,7 +71,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 }
 #cockpit.te-deck[data-finish=black] {
   --te-focus-ink:var(--te-focus-light);
-  --te-range-label:#b9bbbe; --te-range-label-selected:var(--te-range-label);
+  --te-range-label:#b9bbbe; --te-range-label-selected:var(--te-range-label); --te-range-ink:#b9bbbe;
   --te-range-track-shadow:inset 0 1px 1.5px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.10);
   --te-range-thumb-shadow:inset 0 .5px 0 rgba(255,255,255,.12),0 .5px 1px rgba(0,0,0,.5);
   --te-plate:#2a2c2f; --te-plate-base:#232528; --te-plate-light:.06;
@@ -244,7 +244,17 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-range .te-key { position:relative; flex:1; height:var(--te-range-height); padding:0;
   display:flex; align-items:center; justify-content:center; font:var(--te-range-type);
   background:none; color:var(--te-range-label); border-radius:0; box-shadow:none; transform:none }
+/* P2-60 (TE-D26-129): the real labels stay for hit-testing and assistive technology; two ink layers draw them, dark outside the thumb
+   and white (600) inside it, both clipped to the thumb's live position. */
+.te-deck .te-range .te-key { -webkit-text-fill-color:transparent }
 .te-deck .te-range .te-key[aria-pressed=true] { color:var(--te-range-label-selected) }
+.te-deck .te-range-ink { position:absolute; left:0; top:0; width:var(--te-range-width); height:var(--te-range-height); display:flex;
+  pointer-events:none; font:var(--te-range-type); color:var(--te-range-ink) }
+.te-deck .te-range-ink span { flex:1; display:flex; align-items:center; justify-content:center }
+.te-deck .te-range-lit { position:absolute; inset:0; overflow:hidden; border-radius:inherit }
+.te-deck .te-range-lit .te-range-ink { left:calc(-1 * var(--te-range-inset)); top:calc(-1 * var(--te-range-inset)); color:var(--te-range-ink-lit);
+  font-weight:600; transform:translateX(calc(var(--te-range-index,0) * -1 * var(--te-range-thumb-width))); transition:transform var(--te-range-motion) }
+.te-deck[data-reduce-motion=true] .te-range-lit .te-range-ink { transition:none }
 .te-deck .te-range-thumb { position:absolute; left:var(--te-range-inset); top:var(--te-range-inset);
   width:var(--te-range-thumb-width); height:var(--te-range-thumb-height); border-radius:var(--te-key-radius);
   background:var(--te-lever); box-shadow:var(--te-range-thumb-shadow); pointer-events:none;
@@ -667,9 +677,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-dot .preview .off { fill:#cfcfca }
 .te-deck .te-dot .preview .slot { stroke:#b9b9b4 }
 .te-deck .te-dot .preview circle.star { fill:#111 }
-.te-reading-progress { display:flex; gap:4px; padding:8px }
-.te-reading-progress i { width:4px; height:4px; background:#959592 }
-.te-deck[data-reduce-motion=false] .te-reading-progress i { animation:te-reading-cell 240ms step-end both }
+/* P2-60 (TE-D26-082): three 3 x 3 squares 2 apart; the first is lit at once, one more every 240 ms, all lit stays; reduced motion shows three static grey squares. */
+.te-reading-progress { display:flex; gap:2px; padding:8px }
+.te-reading-progress i { width:3px; height:3px; background:#959592 }
+.te-deck[data-reduce-motion=false] .te-reading-progress i { background:#3c3c3a; animation:te-reading-cell 1ms step-end both }
 .te-deck[data-reduce-motion=false] .te-reading-progress i:nth-child(2) { animation-delay:240ms }
 .te-deck[data-reduce-motion=false] .te-reading-progress i:nth-child(3) { animation-delay:480ms }
 @keyframes te-reading-cell { to { background:#f0f0ec } }
@@ -898,7 +909,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   font:500 11px/14px var(--te-font); color:var(--te-print) }
 
 .te-tour-shade, .te-tour-border { position:absolute; border-radius:6px; pointer-events:none }
-.te-tour-shade { z-index:15; box-shadow:0 0 0 800px rgb(4 7 8 / .54) }
+.te-tour-shade { z-index:15; box-shadow:0 0 0 800px rgb(4 7 8 / .28) }
 .te-tour-border { z-index:17; border:1px solid var(--te-accent) }
 .te-deck[data-tour-step] .te-screen { z-index:16 }
 .te-deck[data-tour-step] :is(.te-lower,.te-snapshot-lower) > * { visibility:hidden }
@@ -922,6 +933,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-tour-step] .te-first-row { min-height:48px; border-bottom:1px solid var(--te-empty) }
 .te-deck .te-tour-add { margin:8px 0 0; padding:6px 8px; border:1px dashed var(--te-rule); color:var(--te-muted) }
 .te-tour-controls button { appearance:none; padding:0; border:0; font:inherit; color:inherit; background:none; cursor:pointer }
+#cockpit.te-deck[data-kbd-nav] .te-tour-controls button:focus { outline:1px solid var(--te-focus-light); outline-offset:1px }
 .te-tour-controls button:hover { color:var(--te-ink); text-decoration:underline }
 .te-panel[data-panel="settings"] .te-panel-rows { overflow: auto; }
 .te-deck .te-gap-reading { background:none; border:0; padding:0; color:inherit; font:inherit; cursor:pointer }
@@ -944,7 +956,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-dial, .te-deck[data-form=glance] .te-detent-key { display:none }
 .te-deck[data-form=glance] .te-brand { left:12px; top:16px; width:32px; height:32px; background-size:contain; background-image:url('./assets/te/logo/ring-silver-ink-32.svg') }
 .te-deck[data-form=glance][data-finish=black] .te-brand { background-image:url('./assets/te/logo/ring-black-ink-32.svg') }
-.te-deck[data-form=glance] .te-wordmark { left:52px; top:23px }
+.te-deck[data-form=glance] .te-wordmark { left:52px; top:24px }
 .te-deck[data-form=glance] [data-role=te-alert] { left:196px; top:20px; height:24px }
 .te-deck[data-form=glance] [data-role=te-expand] { left:280px; top:20px; height:24px; display:inline-flex; justify-content:center; align-items:center; gap:3px;
   box-sizing:border-box; padding:0 9px; font-size:11px; font-weight:500; white-space:nowrap; --te-lamp-content:none }

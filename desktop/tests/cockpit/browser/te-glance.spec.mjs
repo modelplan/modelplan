@@ -209,7 +209,7 @@ for (const theme of ['day', 'night']) {
     expect(layout.size).toEqual([368, 424]);
     for (const edges of layout.grid) for (const edge of edges) expect(edge % 4).toBe(0);
     expect(layout.brand).toEqual([12, 16, 44, 48]);
-    expect(layout.baseline).toBe(43);
+    expect(layout.baseline).toBe(44); // TE-D26-156: the Deck's title row, 4 above the logo box
     expect(layout.roles['te-alert']).toEqual([196, 20, 272, 44]);
     expect(layout.roles['te-expand']).toEqual([280, 20, 356, 44]);
     expect(layout.roles['te-screen']).toEqual([12, 52, 356, 412]);
@@ -626,6 +626,34 @@ test('P2-51 the Glance hatches a peak with the Deck strip dark pattern at its ow
   const strip = await drawn('deck'), glance = await drawn('glance');
   expect(strip.strip).toBe(true);
   expect(glance).toEqual({ pattern: strip.pattern, opacity: '1', height: '7px', strip: false });
+});
+
+test('TE-D26-156 the Deck and the Glance share one title row: 13 pt wordmark, 8 pt after the logo, baseline 4 pt above the logo box, all on the 4 pt grid', async ({ page }) => {
+  const rows = {};
+  for (const form of ['glance', 'deck']) {
+    await open(page, 'day', 'en', form);
+    rows[form] = await page.locator('[data-role=te-deck]').evaluate(root => {
+      const origin = root.getBoundingClientRect(), scale = origin.width / root.offsetWidth;
+      const box = node => {
+        const rect = node.getBoundingClientRect();
+        return { x: (rect.left - origin.left) / scale, y: (rect.top - origin.top) / scale, right: (rect.right - origin.left) / scale, bottom: (rect.bottom - origin.top) / scale };
+      };
+      const logo = box(root.querySelector('.te-brand'));
+      const mark = root.querySelector('[data-role=wordmark]');
+      const svg = box(mark.ownerSVGElement);
+      const pages = [...root.querySelectorAll('[data-role=te-page-key]')].map(node => box(node).y);
+      return { logo, size: getComputedStyle(mark).fontSize, gap: svg.x - logo.right, above: logo.bottom - (svg.y + Number(mark.getAttribute('y'))),
+        left: svg.x, top: svg.y, pages, all: box(root.querySelector('[data-role=te-all]')).y };
+    });
+  }
+  for (const row of Object.values(rows)) {
+    expect(row.size).toBe('13px');
+    expect(row.gap).toBeCloseTo(8, 1);
+    expect(row.above).toBeCloseTo(4, 1);
+    for (const edge of [row.logo.x, row.logo.y, row.logo.right, row.logo.bottom, row.left, row.top]) expect(Math.abs(edge / 4 - Math.round(edge / 4)) * 4).toBeLessThanOrEqual(0.05);
+  }
+  expect(rows.deck.all).toBeCloseTo(52, 1);
+  expect(rows.deck.pages.map(top => Math.round(top * 10) / 10)).toEqual([420, 420, 420, 420]);
 });
 
 test('D831: the Glance keeps an acknowledged update as a read row with the lamp off', async ({ page }) => {

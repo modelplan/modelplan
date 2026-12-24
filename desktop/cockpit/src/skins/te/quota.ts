@@ -102,7 +102,8 @@ function planDisplay(display: WireQuotaDisplay, windows: readonly QuotaWindow[])
   let { cells, tightestWindowId } = display;
   if (held && (isCount(held.wire.id) || planWide(held) && held.remaining === 0)) {
     const primary = plan.find(window => !isShort(window.wire));
-    const scoped = primary && shown.filter(window => scopedWindow(window.wire) && !isShort(window.wire) && !window.full && window.remaining! > 0)
+    // As in Go, a one-time grant (#2866) is never the tighter window: it lapses and limits nothing.
+    const scoped = primary && shown.filter(window => scopedWindow(window.wire) && lapsesAt(window) === Infinity && !isShort(window.wire) && !window.full && window.remaining! > 0)
       .sort(stopsFirst)[0];
     const long = scoped && stopsFirst(scoped, primary) < 0 ? scoped : primary;
     if (long !== held) {
@@ -177,6 +178,11 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
     .map(activity => time(activity.recordAt) + STALE_MS));
   return { id, row, workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline), account: consent || !account ? undefined : withoutExpiredCredits(account, now), walletUntil: time(account?.credits?.displayUntil), display, consent, failed, stale, observed, windows };
 }
+
+/** When a one-time grant (Kiro bonus credits) lapses; Infinity for every other window. The engine gives a grant the role
+ * `other` and no reset, so a session, weekly or monthly window whose reset is unknown stays "Time unknown". */
+export const lapsesAt = (window: QuotaWindow): number =>
+  window.wire.role === 'other' && window.wire.expiresAt && !window.wire.resetsAt ? time(window.wire.expiresAt) : Infinity;
 
 /** A quota of the whole plan: not one of a model or a pool, and not ZCode's MCP call count. */
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire) && !mcpCount(window.wire);

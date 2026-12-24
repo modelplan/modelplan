@@ -938,9 +938,9 @@ test('an unavailable model key or More key is blank: no print, no window, no lam
   for (const [disabled, dark] of drawn) expect(dark).toBe(disabled);
 });
 
-for (const [locale, name, reason, more, shown] of [
-  ['zh-CN', '模型 3', '没有更多型号', '更多型号', ' · 中 · 推荐档'],
-  ['en', 'Models 3', 'No more models', 'More models', ' · Medium · Recommended'],
+for (const [locale, name, reason, moreReason, more, shown] of [
+  ['zh-CN', '模型 3', '这个位置还没有型号', '没有更多型号', '更多型号', ' · 中 · 推荐档'],
+  ['en', 'Models 3', 'No model in this slot yet', 'No more models', 'More models', ' · Medium · Recommended'],
 ]) {
   test(`a blank model key or More key keeps a name and a disabled reason in the accessibility tree (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale } });
@@ -956,7 +956,7 @@ for (const [locale, name, reason, more, shown] of [
     await expect(keys.nth(3)).toBeDisabled();
     await expect(keys.nth(3)).toHaveText('');
     await expect(keys.nth(3)).toHaveAccessibleName(more);
-    await expect(keys.nth(3)).toHaveAccessibleDescription(reason);
+    await expect(keys.nth(3)).toHaveAccessibleDescription(moreReason);
     await expect(enabled).toBeEnabled();
     await expect(enabled.locator('b')).toHaveText('★M');
     await expect(enabled).toHaveAccessibleName('GPT-6 Astra' + shown);

@@ -201,3 +201,15 @@ test('the dense rows never write a waiting time shorter than it is', () => {
   assert.deepEqual(teBackIn('en', NaN, false), ['in ?', '?']);
 });
 
+
+// #2866 meets #2607: the engine never gives a one-time grant a column, also where this page picks the column again.
+test('a one-time grant does not take the column of a used-up month that runs over', () => {
+  const grant = { ...win('weekly', 10, null), id: 'bonus', role: 'other', durationSeconds: null, poolKey: 'other', limitKey: 'other',
+    resetMode: 'unknown', expiresAt: at(5 * DAY), label: { en: 'Bonus', zh: '赠送' } };
+  const kiro = member('kiro', [win('monthly', 0, 9 * DAY, { full: true }), grant]);
+  // What the engine sends: the month keeps the column.
+  for (const entry of kiro.accounts[0].quotaDisplay) entry.cells = [{}, { windowId: 'monthly' }];
+  const [row] = rowsOf(kiro);
+  assert.equal(quotaCells(row).fields[1].wire.id, 'monthly');
+  assert.equal(longColumn([row]), 'month');
+});
