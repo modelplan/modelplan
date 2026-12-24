@@ -3407,3 +3407,28 @@ for (const [locale, paid, pageNote] of [['en', /PAYG/, '(page 2)'], ['zh-CN', /�
     });
   }
 }
+
+// #2501: where the plan's month replaces a model's tighter window, the column and the cell say month.
+for (const [locale, title, both, prefix] of [['en', 'Month', 'Week / Month', /mo · /], ['zh-CN', '月', '周 / 月', /月 · /]]) {
+  test(`#2501: the plan's month put back in place of a model window is titled as a month (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const [codex, claude] = data.projection.rows;
+    const account = claude.accounts[0], week = account.windows[1];
+    const month = { ...week, id: 'month', role: 'monthly', durationSeconds: 2_592_000, limitKey: 'main', poolKey: 'main',
+      label: { en: 'Monthly', zh: '每月' }, remainingPercent: 80, resetsAt: '2026-11-16T08:00:00Z' };
+    const model = { ...month, id: 'model-month', poolKey: 'models', remainingPercent: 10, label: { en: 'Model', zh: '型号' } };
+    account.windows = [month, model];
+    data.projection.rows = [claude];
+    expect(await receive('display', { data })).toBe(true);
+    const header = page.locator('.te-quota-home-labels small').nth(1);
+    const cell = page.locator('.te-quota-home-row .te-home-quota-cell').nth(1);
+    await expect(cell.locator('[data-role=reading-number]')).toHaveText('80%');
+    await expect(header).toHaveText(title);
+    // Beside a week of another subscription the title names both, and this cell says it is the month.
+    data.projection.rows = [codex, claude];
+    expect(await receive('display', { data })).toBe(true);
+    await expect(header).toHaveText(both);
+    await expect(page.locator('.te-quota-home-row').nth(1).locator('.te-home-quota-cell').nth(1).locator('small')).toContainText(prefix);
+  });
+}

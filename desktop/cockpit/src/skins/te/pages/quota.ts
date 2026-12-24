@@ -336,6 +336,16 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
   return rows;
 }
 
+// #2501: a column named after the plan shows the plan's own window whenever it has a reading, even where the engine put a
+// model's window there. The titles and the cells both ask here, so a month never stands under "Week".
+function planSlot(row: QuotaRow, window: QuotaWindow | undefined, index: number): QuotaWindow | undefined {
+  if (!window || planWide(window)) return window;
+  const own = row.windows.filter(candidate => planWide(candidate) && candidate.remaining !== null);
+  return own.find(candidate => candidate.wire.role === (index === 0 ? 'session' : 'weekly')) ??
+    (index === 1 ? own.find(candidate => monthlyQuota(candidate.wire)) : undefined) ?? window;
+}
+const columnCells = (row: QuotaRow) => quotaCells(row).fields.map((window, index) => planSlot(row, window, index));
+
 export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number, currentDay: boolean, countedAt = NaN) {
   const single = c.glance ? glanceSingle(c.rows) : undefined;
   if (single) return glanceSingleHTML(c, single, now);
@@ -346,7 +356,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     if (amount === null) return '<span class="te-missing"></span>';
     return `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(amount)}</b></span><small>${html(label)}</small></span>`;
   };
-  const long = longColumn(visible, c.glance ? glanceCells(c) : undefined);
+  const long = longColumn(visible, c.glance ? glanceCells(c) : columnCells);
   // The column title names a window that belongs there; any other one names itself. A month beside weeks is "月 · …".
   const cellLabel = (window: QuotaWindow | undefined, index: number): boolean | string => !!window && (
     planWide(window) && index === 1 && monthlyQuota(window.wire) ? long === 'both' && teLongColumn[c.appearance.locale].prefix :
@@ -384,14 +394,10 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const extra = readings.filter(({ window, remaining }) => !planWide(window) &&
       ((remaining === 0 && !window.full) || readings.every(other => other.window === window || remaining < other.remaining)))
       .sort((a, b) => a.remaining - b.remaining)[0]?.window;
-    // #2501: a column named after the plan shows the plan's own window whenever it has a reading, even where the engine put
-    // a model's window there. Without one the model's window stays, unless it has moved to Usage.
+    // Without a plan window the model's window stays, unless it has moved to Usage.
     const slots = fields.map((window, index) => {
-      if (!window || planWide(window)) return window;
-      const own = row.windows.filter(candidate => planWide(candidate) && candidate.remaining !== null);
-      const plan = own.find(candidate => candidate.wire.role === (index === 0 ? 'session' : 'weekly')) ??
-        (index === 1 ? own.find(candidate => monthlyQuota(candidate.wire)) : undefined);
-      return plan ?? (window === extra ? undefined : window);
+      const shown = planSlot(row, window, index);
+      return shown === window && window === extra && window && !planWide(window) ? undefined : shown;
     });
     const key = selected ? '' : ` data-lcd-key="${index}"`;
     return `<div role="row" class="${readingClass}${usage ? ' te-quota-home-row' : ''}"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${summary}
@@ -416,7 +422,7 @@ export function createQuotaPage(): TEPage {
         `<small class="te-home-plan" role="status">${teEdgeWords[c.appearance.locale].busy}</small>` : '';
       return {
         labels: c.glance ? v.rows.length > 0 && !one && !v.firstRun && !v.focusedTool ? glanceLabels(c, v.visible) : '' : v.rows.length > 0 && !v.selected && !v.firstRun && !v.focusedTool ?
-          `<div class="te-column-labels te-quota-home-labels"><span></span><small>${columnRead(v.visible, 0) ? c.text('fiveHours') : ''}</small><small>${teLongColumn[v.appearance.locale][longColumn(v.visible)]}</small>
+          `<div class="te-column-labels te-quota-home-labels"><span></span><small>${columnRead(v.visible, 0, columnCells) ? c.text('fiveHours') : ''}</small><small>${teLongColumn[v.appearance.locale][longColumn(v.visible, columnCells)]}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][c.tapeHome ?? v.range]}</small></div>` : '',
         header: reading || plan ? () => reading || nameHTML(plan, 'small', 'te-home-plan') : undefined,
         get top() { const counted = countedDay(v.model?.data.calculatedOn); return quotaRowsHTML(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(counted)), counted); },
