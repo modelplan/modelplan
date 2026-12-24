@@ -4,7 +4,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../../strings/te/quota.js';
+import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../../strings/te/quota.js';
 import { expiredHeading, expiredRows, expiredStatus, expiryLead, glanceCells, glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
@@ -344,7 +344,8 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
     const reserve = c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
-    const status = !selected && expiredStatus(c, row, now) || observe(c, row, now, c.glance || !selected) || [plan, reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
+    const reserveText = c.glance ? teGlanceReserveText : teReserveText;
+    const status = !selected && expiredStatus(c, row, now) || observe(c, row, now, c.glance || !selected) || [plan, reserve?.count ? reserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
     if (c.glance) return glanceRowHTML(c, row, status, now, cellLabel);
     const summary = `<strong>${rowBrand(c, row)}<span>
         ${nameHTML(name, 'span', 'te-reading-name')}

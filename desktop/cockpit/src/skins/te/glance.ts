@@ -391,7 +391,14 @@ function conclusionLine(c: TE, event: QuotaEvent, selected: QuotaRow | undefined
   const mark = kind === 'forecast' ? '<i class="te-badge te-warning" aria-hidden="true">!</i>' :
     `<i class="te-tape-event-mark" data-mark="${tapeEventMark(kind)}" aria-hidden="true"></i>`;
   const name = selected ? '' : `<button type="button" class="te-glance-event-name" data-act="glance-open" data-member="${html(event.row.id)}" title="${html(memberName(c, event.row))}">${nameHTML(memberName(c, event.row), 'b')}${chevron}</button> `;
-  return `${mark}${name}<span data-estimate="${isTapeEstimate(event)}" data-compact="${html(strip(say('')))}" title="${html(whole)}">${html(strip(whole))}</span>${
+  // #2067: an announced or confirmed reset never gives up its status. The bracket is set small, and only when the line
+  // still overflows do "announced" and "extra" go. A pay-as-you-go return gives up its bracket before the name is cut.
+  const unbracketed = (text: string) => text.replace(/ ?[（(][^（()）]*[）)]$/, '');
+  const status = kind === 'announced' || kind === 'confirmed';
+  const main = status ? unbracketed(whole) : strip(whole);
+  const compact = status ? unbracketed(words[`${kind}Short`](time)) : kind === 'overage' ? unbracketed(say('')) : strip(say(''));
+  return `${mark}${name}<span data-estimate="${isTapeEstimate(event)}" data-compact="${html(compact)}" title="${html(whole)}">${html(main)}${
+    status ? `<small>${html(whole.slice(main.length))}</small>` : ''}</span>${
     basis ? ` <small data-role="glance-basis">${html(basis)}</small>` : ''}`;
 }
 
@@ -451,7 +458,15 @@ export function fitGlance(c: TE) {
   if (!line) return;
   const cut = () => line.scrollWidth > line.clientWidth || !!name && name.scrollWidth > name.clientWidth;
   if (basis) basis.hidden = false;
-  if (detail) detail.textContent = basis ? detail.title.replace(basis.textContent!, '').trimEnd() : detail.title;
+  // Where the status bracket has its own element, only the words before it are exchanged.
+  const status = detail?.querySelector('small');
+  const words = status ? detail!.firstChild! : detail;
+  const full = !detail ? '' : status ? detail.title.slice(0, -status.textContent!.length) :
+    basis ? detail.title.replace(basis.textContent!, '').trimEnd() : detail.title;
+  if (words) words.textContent = full;
+  line.removeAttribute('aria-label');
   if (basis && cut()) basis.hidden = true;
-  if (detail && cut()) detail.textContent = detail.dataset.compact!;
+  if (words && cut()) words.textContent = detail!.dataset.compact!;
+  // What the line leaves out stays in its accessible name.
+  if (words && (basis?.hidden || words.textContent !== full)) line.setAttribute('aria-label', [name?.textContent, detail!.title].filter(Boolean).join(' '));
 }

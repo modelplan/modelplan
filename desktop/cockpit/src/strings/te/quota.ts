@@ -179,6 +179,9 @@ export const teGlanceConclusion = {
     reset: (window: string, time: string) => [window, 'resets', time].filter(Boolean).join(' '),
     announced: (time: string) => ['announced reset', time, '(unconfirmed)'].filter(Boolean).join(' '),
     confirmed: (time: string) => ['extra reset', time, '(confirmed)'].filter(Boolean).join(' '),
+    // Glance, only when the line above still overflows: the verb, the time and the status stay.
+    announcedShort: (time: string) => `reset ${time} (unconfirmed)`,
+    confirmedShort: (time: string) => `reset ${time} (confirmed)`,
     page: (page: number) => ` (page ${page})`,
     expired: (names: string, count: number) => `${names} ${count > 1 ? 'readings are' : 'reading is'} out of date`,
   },
@@ -192,6 +195,8 @@ export const teGlanceConclusion = {
     reset: (window: string, time: string) => `${window ? window + '额' : ''}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
     announced: (time: string) => time ? `官宣 ${time} 重置（待确认）` : '官宣重置（待确认）',
     confirmed: (time: string) => `${time ? time + ' ' : ''}额外重置（已确认）`,
+    announcedShort: (time: string) => `${time} 重置（待确认）`,
+    confirmedShort: (time: string) => `${time} 重置（已确认）`,
     page: (page: number) => `（第 ${page} 页）`,
     expired: (names: string) => `${names} 读数过期`,
   },
@@ -333,3 +338,7 @@ export const teTapeLegend = {
     peakList: '、',
   },
 } as const;
+
+export function teGlanceReserveText(locale: keyof typeof teCopy, count: number) {
+  return locale === 'zh-CN' ? `储备 ${count}` : `res. ${count}`;
+}

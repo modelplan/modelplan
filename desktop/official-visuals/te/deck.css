@@ -1049,6 +1049,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-glance-conclusion > :is(span,small) { flex:none }
 .te-deck[data-form=glance] .te-lower .te-glance-conclusion > small { margin-left:4px; font:500 11px/1 var(--te-font); letter-spacing:0; color:var(--te-muted) }
 .te-deck[data-form=glance] .te-glance-conclusion > small[hidden] { display:none }
+.te-deck[data-form=glance] .te-glance-conclusion > span > small { font-size:10px; font-weight:500; letter-spacing:0 }
 
 .te-deck[data-form=glance] .te-time[data-read-only] { position:absolute; left:30px; right:6px; top:37px; min-height:0; margin:0; padding:0; border:0; touch-action:auto; cursor:default }
 .te-deck[data-form=glance] .te-tape-days { top:0; height:15.5px; margin:0 0 0 74px; line-height:11px }

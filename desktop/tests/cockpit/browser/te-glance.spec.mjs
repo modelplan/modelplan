@@ -1290,3 +1290,154 @@ for (const locale of ['en', 'zh-CN']) {
     }
   });
 }
+
+// #2067: the order of the Glance conclusion, and what a long line gives up. Fixed zone: the words name clock times and days.
+test.describe('#2067 Glance conclusion and row states', () => {
+  test.use({ timezoneId: 'UTC' });
+  const conclusionOf = page => page.locator('[data-role=glance-conclusion]');
+  const pair = () => { const data = readings(); data.projection.rows = data.projection.rows.slice(0, 2); return data; };
+
+  for (const locale of ['en', 'zh-CN']) {
+    const zh = locale === 'zh-CN';
+
+    test(`#2067: a later run-out goes ahead of an ordinary reset, and a used-up week is said when it is back (${locale})`, async ({ page }) => {
+      const { receive } = await open(page, 'day', locale);
+      const line = conclusionOf(page);
+      let data = pair();
+      let account = data.projection.rows[0].accounts[0];
+      let [session, week] = account.windows;
+      session.resetsAt = '2026-11-04T16:00:00Z';
+      week.resetsAt = '2026-11-05T15:00:00Z';
+      data.details.forecasts = [{ source: data.projection.rows[0].id, subscriptionRef: account.subscriptionRef, windowId: session.id,
+        runsOutAt: '2026-11-04T14:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+      expect(await receive('display', { data })).toBe(true);
+      await expect(line.locator('b')).toHaveText('Codex');
+      await expect(line.locator('[data-estimate=true]')).toHaveAttribute('title', zh ? /^5 小时额约 14:00 用完/ : /^5-hour runs out ~14:00/);
+      data = pair();
+      week = data.projection.rows[0].accounts[0].windows[1];
+      Object.assign(week, { remainingPercent: 0, resetsAt: '2026-11-05T15:00:00Z' });
+      expect(await receive('display', { data })).toBe(true);
+      await expect(line.locator('b')).toHaveText('Codex');
+      await expect(line.locator('[data-estimate=false]')).toContainText(zh ? '恢复' : 'back');
+    });
+
+    test(`#2067: the line says the weekly quota runs out, not only its title (${locale})`, async ({ page }) => {
+      const { receive } = await open(page, 'day', locale);
+      for (const [runsOutAt, words] of [['2026-11-04T14:00:00Z', zh ? '周额约 14:00 用完' : 'weekly runs out ~14:00'],
+        ['2026-11-05T14:00:00Z', zh ? '周额约 四 14:00 用完' : 'weekly runs out ~Thu 14:00']]) {
+        const data = pair();
+        const [row] = data.projection.rows, [account] = row.accounts, [session, week] = account.windows;
+        session.resetsAt = week.resetsAt = '2026-11-06T15:00:00Z';
+        data.details.forecasts = [{ source: row.id, subscriptionRef: account.subscriptionRef, windowId: week.id,
+          runsOutAt, pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+        expect(await receive('display', { data })).toBe(true);
+        await settle(page);
+        await expect(conclusionOf(page).locator('span[data-estimate]')).toHaveText(words);
+        expect(await conclusionOf(page).evaluate(node => node.scrollWidth <= node.clientWidth && node.querySelector('b').scrollWidth <= node.querySelector('b').clientWidth)).toBe(true);
+      }
+    });
+
+    test(`#2067: a pay-as-you-go return gives up its bracket before the name (${locale})`, async ({ page }) => {
+      const { receive } = await open(page, 'day', locale);
+      const data = readings();
+      data.projection.rows[3].name = { en: 'Synthetic subscription with a long name', zh: 'Synthetic subscription with a long name' };
+      expect(await receive('display', { data })).toBe(true);
+      await settle(page);
+      const line = conclusionOf(page);
+      await expect(line.locator('span[data-estimate]')).toHaveText(zh ? '13:00 回到额度内' : 'back within quota 13:00');
+      const full = zh ? '13:00 回到额度内（现在按量）' : 'back within quota 13:00 (pay-as-you-go now)';
+      await expect(line.locator('span[data-estimate]')).toHaveAttribute('title', full);
+      await expect(line).toHaveAccessibleName(`Synthetic subscription with a long name ${full}`);
+    });
+
+    test(`#2067: the Glance row shows a compact reserve (${locale})`, async ({ page }) => {
+      const { receive } = await open(page, 'day', locale);
+      const data = pair();
+      const account = data.projection.rows[0].accounts[0];
+      account.plan.name = { en: 'Pro 200', zh: 'Pro 200' };
+      data.details.subscriptions = [{ subscriptionRef: account.subscriptionRef, credits: null, resetCounts: [], today: [], resetCards: { state: 'complete', count: 1,
+        truncated: false, sources: [], items: [{ id: '1'.padStart(64, '0'), expiresAt: '2026-11-07T12:00:00Z' }] } }];
+      expect(await receive('display', { data })).toBe(true);
+      await expect(page.locator('.te-glance-row .te-glance-plan').first()).toHaveText(zh ? 'Pro 200 · 储备 1' : 'Pro 200 · res. 1');
+    });
+
+    for (const theme of ['day', 'night']) {
+      test(`#2067: an announced or confirmed reset keeps its name and its status (${locale}, ${theme})`, async ({ page }, testInfo) => {
+        const { receive } = await open(page, theme, locale);
+        const line = conclusionOf(page), text = line.locator('span[data-estimate]');
+        const days = [['today', '2026-11-04T16:00:00Z', '16:00'], ['later', '2026-11-06T16:00:00Z', zh ? '五 16:00' : 'Fri 16:00']];
+        const show = async (status, name, at, id) => {
+          const data = pair();
+          const [row] = data.projection.rows;
+          row.name = { en: name, zh: name };
+          data.details.forecasts = [];
+          data.details.resetEvents = [{ version: 1, id, rowId: row.id, provider: 'openai', status,
+            publishedAt: '2026-11-04T11:00:00Z', expiresAt: '2026-11-09T11:00:00Z', schedule: { from: at, through: at, precision: 'deadline' },
+            source: { kind: 'publication', publicationId: '0123456789abcdef01234567' } }];
+          expect(await receive('display', { data })).toBe(true);
+          await settle(page);
+        };
+        const words = (status, time) => {
+          const bracket = status === 'announced' ? (zh ? '（待确认）' : ' (unconfirmed)') : (zh ? '（已确认）' : ' (confirmed)');
+          return { full: (status === 'announced' ? (zh ? `官宣 ${time} 重置` : `announced reset ${time}`) : (zh ? `${time} 额外重置` : `extra reset ${time}`)) + bracket,
+            short: (zh ? `${time} 重置` : `reset ${time}`) + bracket };
+        };
+        const fit = () => line.evaluate(node => {
+          const name = node.querySelector('b'), bracket = node.querySelector('small').getBoundingClientRect();
+          return { nameWhole: name.scrollWidth <= name.clientWidth, lineWhole: node.scrollWidth <= node.clientWidth,
+            statusShown: bracket.width > 0 && bracket.right <= node.getBoundingClientRect().right };
+        });
+        for (const status of ['announced', 'confirmed']) for (const name of ['Codex', 'Claude Code', 'Gemini CLI']) for (const [day, at, time] of days) {
+          await show(status, name, at, `${status}-${day}-${name.length}`);
+          const { full, short } = words(status, time), scene = `${status} ${name} ${day}`;
+          await expect(line.locator('b'), scene).toHaveText(name);
+          await expect(text, scene).toHaveAttribute('title', full);
+          expect(await fit(), scene).toEqual({ nameWhole: true, lineWhole: true, statusShown: true });
+          expect([full, short], scene).toContain(await text.textContent());
+          await expect(line, scene).toHaveAccessibleName(`${name} ${full}`);
+          // A word is dropped only when the whole sentence does not fit beside the name.
+          if (await text.textContent() === short) expect(await text.evaluate((node, whole) => {
+            const words = node.firstChild, shown = words.textContent, bracket = node.querySelector('small').textContent;
+            words.textContent = whole.slice(0, -bracket.length);
+            const heading = node.closest('h2'), name = heading.querySelector('b');
+            const cut = heading.scrollWidth > heading.clientWidth || name.scrollWidth > name.clientWidth;
+            words.textContent = shown;
+            return cut;
+          }, full), scene).toBe(true);
+          if (name === 'Codex' && day === 'today') await page.screenshot({
+            path: testInfo.outputPath(`conclusion-${status}-reset-${theme === 'day' ? 'silver' : 'black'}-${zh ? 'zh' : 'en'}.png`) });
+        }
+        // A very long name: the word goes first, the name is shortened last, the status stays.
+        const long = 'Synthetic subscription with a long name';
+        for (const status of ['announced', 'confirmed']) {
+          await show(status, long, days[1][1], `${status}-long`);
+          const { full, short } = words(status, days[1][2]);
+          await expect(text, status).toHaveText(short);
+          expect(await fit(), status).toEqual({ nameWhole: false, lineWhole: true, statusShown: true });
+          await expect(line, status).toHaveAccessibleName(`${long} ${full}`);
+        }
+      });
+    }
+
+    test(`#2067: a failed read is said apart from an old reading, with its day (${locale})`, async ({ page }) => {
+      const { receive } = await open(page, 'day', locale);
+      // [reading taken, failed row, old row]
+      for (const [observedAt, failed, old] of [
+        ['2026-11-04T11:35:00Z', zh ? '读不到 · 11:35' : 'failed 11:35', zh ? /^25\s?分.*前$/ : /^25\s?m.* ago$/],
+        ['2026-11-04T02:00:00Z', zh ? '读不到 · 02:00' : 'failed 02:00', zh ? '上次 02:00' : 'Last 02:00'],
+        ['2026-11-03T10:00:00Z', zh ? '读不到 · 昨天' : 'failed yday', zh ? '上次 昨天' : 'Last yesterday'],
+      ]) {
+        const data = pair();
+        const [broken, quiet] = data.projection.rows;
+        broken.state = 'failed';
+        Object.assign(broken.accounts[0], { observedAt, valueState: 'retained', lastFailure: { code: 'network', at: '2026-11-04T11:59:00Z' } });
+        quiet.state = 'stale';
+        Object.assign(quiet.accounts[0], { observedAt, valueState: 'retained' });
+        expect(await receive('display', { data })).toBe(true);
+        const status = row => page.locator('.te-glance-row').filter({ hasText: row.name.en }).locator('.te-glance-plan');
+        await expect(status(broken), observedAt).toHaveText(failed);
+        await expect(status(quiet), observedAt).toHaveText(old);
+      }
+    });
+  }
+});
