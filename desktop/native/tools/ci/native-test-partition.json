@@ -258,6 +258,10 @@
           "leg": "gui",
           "reason": "needs both canonical cockpit editions built and their generated pins compiled in (check-bundle-pins.py), which U11 native supplies"
         },
+        "DockWidgetStripJourneyTests/testKeyboardFocusOnTheStripMovesToTheTopKeyAndHoldsTheWidget": {
+          "leg": "gui",
+          "reason": "requires a window server that grants the nonactivating widget panel key status"
+        },
         "G1SettingsJourneys/testG1_SET_9_04_NativeLoginItemOperation": {
           "leg": "gui",
           "reason": "G1 partial journey; deferred: native SMAppService operations and denial require a separately admitted system test"
