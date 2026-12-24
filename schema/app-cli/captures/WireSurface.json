@@ -8,6 +8,17 @@
     "en": "Weekly",
     "zh": "周"
   },
+  "rangeDays": 7,
+  "columns": {
+    "short": {
+      "en": "Weekly",
+      "zh": "周"
+    },
+    "long": {
+      "en": "Weekly",
+      "zh": "周"
+    }
+  },
   "sentence": {
     "en": "Weekly",
     "zh": "周"
@@ -56,6 +67,54 @@
       "bar": {
         "lit": 7,
         "needle": 0.5
+      },
+      "short": {
+        "value": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "unit": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "detail": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "detailShort": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "mark": "warning",
+        "emphasis": "value",
+        "bar": {
+          "lit": 7,
+          "needle": 0.5
+        }
+      },
+      "long": {
+        "value": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "unit": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "detail": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "detailShort": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "mark": "warning",
+        "emphasis": "value",
+        "bar": {
+          "lit": 7,
+          "needle": 0.5
+        }
       },
       "secondBar": 7,
       "runningUntil": "2026-10-29T12:00:00Z",

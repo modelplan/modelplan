@@ -1,62 +1,31 @@
 // SPDX-License-Identifier: MIT
 package appserver
 
-import (
-	"time"
+import "github.com/modelplan/modelplan/cli/internal/appserver/wire"
 
-	"github.com/modelplan/modelplan/cli/internal/rows"
+const DesktopNoticeLimit = wire.DesktopNoticeLimit
+
+// The episode logic and the transport share one set of types; wire declares them.
+type (
+	DesktopNotice         = wire.DesktopNotice
+	DesktopNoticeSettings = wire.DesktopNoticeSettings
+	DesktopNoticeKind     = wire.DesktopNoticeKind
+	DesktopNoticeKey      = wire.DesktopNoticeKey
+	DesktopNoticeForm     = wire.DesktopNoticeForm
 )
 
-const DesktopNoticeLimit = 128
-
-// DesktopNotice is an active notice, identified across rows snapshots by ID.
-// A missing ID in a later set cancels it. An absent window identifies the whole subscription.
-type DesktopNotice struct {
-	ID              string
-	Kind            DesktopNoticeKind
-	SubscriptionRef string
-	WindowID        string
-	TextKey         DesktopNoticeKey
-	Text            rows.Text
-	Form            DesktopNoticeForm
-	ExpiresAt       *time.Time
-	UsedPercent     *float64
-	DaysBegun       *int
-	RunsOutAt       *time.Time
-}
-
-// DesktopNoticeSettings is the complete current app policy. It is sent by the
-// client so the engine never reads presentation preferences from disk.
-type DesktopNoticeSettings struct {
-	Enabled             bool
-	Forecast            bool
-	Expiring            bool
-	Stale               bool
-	HiddenSubscriptions []string
-}
-
-type DesktopNoticeKind string
-
 const (
-	DesktopNoticeForecast DesktopNoticeKind = "forecast"
-	DesktopNoticeExpiring DesktopNoticeKind = "expiring"
-	DesktopNoticeStale    DesktopNoticeKind = "stale"
-)
+	DesktopNoticeForecast = wire.DesktopNoticeForecast
+	DesktopNoticeExpiring = wire.DesktopNoticeExpiring
+	DesktopNoticeStale    = wire.DesktopNoticeStale
 
-type DesktopNoticeKey string
+	DesktopPaceTooFast      = wire.DesktopPaceTooFast
+	DesktopPaceNearlyOut    = wire.DesktopPaceNearlyOut
+	DesktopPaceFiveHour     = wire.DesktopPaceFiveHour
+	DesktopExtraResetExpiry = wire.DesktopExtraResetExpiry
+	DesktopDataStale        = wire.DesktopDataStale
 
-const (
-	DesktopPaceTooFast      DesktopNoticeKey = "quotaTooFast"
-	DesktopPaceNearlyOut    DesktopNoticeKey = "quotaNearlyOut"
-	DesktopPaceFiveHour     DesktopNoticeKey = "quotaFiveHourRunOut"
-	DesktopExtraResetExpiry DesktopNoticeKey = "extraResetExpiring"
-	DesktopDataStale        DesktopNoticeKey = "dataStale"
-)
-
-type DesktopNoticeForm string
-
-const (
-	DesktopFormDeck        DesktopNoticeForm = "deck"
-	DesktopFormGlance      DesktopNoticeForm = "glance"
-	DesktopFormDiagnostics DesktopNoticeForm = "diagnostics"
+	DesktopFormDeck        = wire.DesktopFormDeck
+	DesktopFormGlance      = wire.DesktopFormGlance
+	DesktopFormDiagnostics = wire.DesktopFormDiagnostics
 )

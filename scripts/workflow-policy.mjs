@@ -1162,7 +1162,7 @@ export function macosReleaseProblems(text, path = "") {
     }
     for (const [env, rule] of Object.entries(RELEASE_ENVIRONMENTS))
       if (JSON.stringify(holders[env] ?? []) !== JSON.stringify(rule.jobs)) problems.push(`macos-release.yml: environment ${env} must be used by exactly ${rule.jobs.join(", ")}`);
-    problems.push(...ownerTestHandoffProblems(doc, jobs));
+    problems.push(...ownerTestHandoffProblems(doc, jobs), ...releaseCommitProblems(jobs));
     return [...new Set(problems)];
   }
   // Text fallback (no PyYAML): the release environment on exactly its job's own line, and secrets only inside it.
@@ -1174,6 +1174,28 @@ export function macosReleaseProblems(text, path = "") {
   const envJobs = jobs.filter((j) => j.lines.some((l) => /^ {4}environment: /.test(l)));
   const holders = jobs.filter((j) => j.lines.some((l) => !/^\s*#/.test(l) && SECRET_REF.test(l)));
   if (holders.some((j) => !envJobs.includes(j))) problems.push("macos-release.yml reads secrets only in its release environment jobs");
+  return problems;
+}
+
+// #3059: the release commit may lie behind the dispatched head. Only the candidate job, which holds no environment and no
+// secret, runs the head's code and reads the dispatched SHA; it hands on the one commit it accepted, and every other job
+// checks out exactly that commit and names no other. An absent ref would check out the head.
+export const RELEASE_COMMIT = "${{ needs.candidate.outputs.sha }}";
+function releaseCommitProblems(jobs) {
+  const problems = [];
+  const { candidate } = jobs;
+  const say = (id, why) => problems.push(`macos-release.yml: job ${id} ${why} (#3059)`);
+  if (!candidate || candidate.environment != null || secretUses(candidate).length) say("candidate", "must exist without an environment or a secret");
+  const accept = stepList(candidate).at(-1);
+  if (JSON.stringify(candidate?.outputs) !== JSON.stringify({ sha: "${{ steps.accept.outputs.sha }}" }) || accept?.id !== "accept") say("candidate", "must output only the commit its last step accepted");
+  if (candidate && [candidate, ...stepList(candidate)].some((x) => x["continue-on-error"] != null) || stepList(candidate).some((s) => s.if != null)) say("candidate", "must run every check and fail on each");
+  for (const [id, job] of Object.entries(jobs)) {
+    if (id === "candidate") continue;
+    if (![job?.needs].flat().includes("candidate")) say(id, "must need the candidate job");
+    if (typeof job?.uses === "string") say(id, "may not call another workflow");
+    for (const s of stepList(job)) if (typeof s.uses === "string" && /^actions\/checkout@/i.test(s.uses) && (s.with?.ref !== RELEASE_COMMIT || s.with?.repository != null)) say(id, "must check out exactly the accepted commit");
+    if (/\bgithub\s*(?:\.\s*(?:workflow_)?sha\b|\[)|\bGITHUB_(?:WORKFLOW_)?SHA\b|\bexpected_sha\b/i.test(JSON.stringify(job))) say(id, "may name no commit but the accepted one");
+  }
   return problems;
 }
 
@@ -1612,7 +1634,28 @@ function jobDraftGuarded(lines) {
     || lines.some((l) => DISPATCH_ONLY_IF.test(l));                                  // dispatch-only job
 }
 
-export function draftGuardProblems(text) {
+// #3044: the one macOS job that the label `pictures` starts for a draft head: design-captures. Its whole condition is pinned
+// line for line, so the label, the same-repository head and the other-label exclusion cannot be dropped or widened unnoticed.
+export const DESIGN_CAPTURES_PATH = ".github/workflows/design-captures.yml";
+export const DESIGN_CAPTURES_IF = [
+  "    if: >-",
+  "      github.event_name != 'pull_request' ||",
+  "      (github.event.pull_request.number != 2466 &&",
+  "      (github.event.action != 'labeled' || github.event.label.name == 'pictures') &&",
+  "      (!github.event.pull_request.draft ||",
+  "      (github.event.pull_request.head.repo.full_name == github.repository &&",
+  "      contains(github.event.pull_request.labels.*.name, 'pictures'))))",
+].join("\n");
+
+// The job's own `if:` with its continuation lines.
+function jobIfBlock(lines) {
+  const start = lines.findIndex((l) => /^    if:/.test(l));
+  if (start === -1) return "";
+  const end = lines.findIndex((l, i) => i > start && !/^      /.test(l));
+  return lines.slice(start, end === -1 ? lines.length : end).join("\n");
+}
+
+export function draftGuardProblems(text, path = "") {
   const problems = [];
   const on = topLevelBlock(text, "on");
   if (!on || !/\bpull_request\b/.test(on) || !runsMacos(text)) return problems;
@@ -1621,7 +1664,9 @@ export function draftGuardProblems(text) {
   }
   for (const job of jobBlocks(text)) {
     if (!jobRunsMacos(job.lines)) continue;
-    if (!jobDraftGuarded(job.lines)) {
+    if (path === DESIGN_CAPTURES_PATH && job.name === "design-captures") {
+      if (jobIfBlock(job.lines) !== DESIGN_CAPTURES_IF) problems.push("macOS job design-captures must carry exactly the reviewed condition (DESIGN_CAPTURES_IF): a draft only with the label pictures and a head of this repository");
+    } else if (!jobDraftGuarded(job.lines)) {
       problems.push(`macOS job ${job.name} runs on draft PRs; add "if: github.event_name != 'pull_request' || !github.event.pull_request.draft" (or collapse the matrix to ubuntu on drafts)`);
     }
   }

@@ -29,8 +29,9 @@ func captureRoots() []captureRoot {
 		reflect.TypeFor[wire.CockpitUsageBinding](), reflect.TypeFor[wire.CockpitUsageProjectScope](), reflect.TypeFor[wire.CockpitUsageScopedProject](), reflect.TypeFor[wire.CockpitUsageScopedModel](),
 		reflect.TypeFor[rows.Text](), reflect.TypeFor[rows.Name](), reflect.TypeFor[rows.Reason](), reflect.TypeFor[rows.NextStep](), reflect.TypeFor[rows.Hint](), reflect.TypeFor[rows.Row](), reflect.TypeFor[rows.ExpiryState](), reflect.TypeFor[rows.AccountToday](),
 		reflect.TypeFor[rows.AccountActivity](), reflect.TypeFor[rows.ResetEvent](), reflect.TypeFor[rows.ResetLink](), reflect.TypeFor[rows.ResetSource](), reflect.TypeFor[rows.ResetSchedule](), reflect.TypeFor[rows.ModelScope](), reflect.TypeFor[rows.ResetCards](), reflect.TypeFor[rows.ResetCardItem](), reflect.TypeFor[rows.ResetCardSource](), reflect.TypeFor[rows.Account](), reflect.TypeFor[rows.Plan](), reflect.TypeFor[rows.Credits](), reflect.TypeFor[rows.Failure](), reflect.TypeFor[rows.Window](), reflect.TypeFor[rows.QuotaDisplay](), reflect.TypeFor[rows.WidgetRefill](), reflect.TypeFor[rows.QuotaAvailabilityNotice](), reflect.TypeFor[rows.QuotaCell](), reflect.TypeFor[rows.QuotaWindowDisplay](), reflect.TypeFor[rows.RowsSummary](), reflect.TypeFor[wire.RowsProjection](),
+		reflect.TypeFor[wire.DesktopNotice](), reflect.TypeFor[wire.DesktopNoticeSettings](),
 		reflect.TypeFor[wire.UnreadAcknowledgeParams](), reflect.TypeFor[wire.UnreadState](), reflect.TypeFor[wire.UnreadRecord](),
-		reflect.TypeFor[wire.SurfacesQueryParams](), reflect.TypeFor[wire.SurfaceAlias](), reflect.TypeFor[wire.Surfaces](), reflect.TypeFor[wire.Surface](), reflect.TypeFor[wire.SurfaceRow](), reflect.TypeFor[wire.SurfaceBar](), reflect.TypeFor[wire.SurfaceDay](), reflect.TypeFor[wire.SurfaceLane](), reflect.TypeFor[wire.SurfaceBand](),
+		reflect.TypeFor[wire.SurfacesQueryParams](), reflect.TypeFor[wire.SurfaceAlias](), reflect.TypeFor[wire.Surfaces](), reflect.TypeFor[wire.Surface](), reflect.TypeFor[wire.SurfaceRow](), reflect.TypeFor[wire.SurfaceCell](), reflect.TypeFor[wire.SurfaceColumns](), reflect.TypeFor[wire.SurfaceBar](), reflect.TypeFor[wire.SurfaceDay](), reflect.TypeFor[wire.SurfaceLane](), reflect.TypeFor[wire.SurfaceBand](),
 	}
 	out := []captureRoot{}
 	for _, t := range roots {
@@ -54,6 +55,18 @@ func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 	}
 	if t == reflect.TypeFor[wire.ReaderRouteFact]() {
 		return reflect.ValueOf(wire.ReaderRouteFact{Route: "saved-login", Scope: "zai.account_usage.saved_login", Consent: "granted", Presence: "present", Reason: "last_login_expired"}), nil
+	}
+	if t == reflect.TypeFor[wire.DesktopNotice]() {
+		used, days, out := 70.0, 2, now.Add(time.Hour)
+		return reflect.ValueOf(wire.DesktopNotice{ID: strings.Repeat("b", 32), Kind: wire.DesktopNoticeForecast,
+			SubscriptionRef: "0123456789abcdef", WindowID: "weekly", TextKey: wire.DesktopPaceTooFast,
+			Text: rows.Text{EN: "Quota used: {usedPercent}%. Days begun: {daysBegun}. Expected run-out: {runsOutAt}.",
+				ZH: "已用额度 {usedPercent}%。已开始 {daysBegun} 天。预计用完时间：{runsOutAt}。"},
+			Form: wire.DesktopFormDeck, ExpiresAt: &out, UsedPercent: &used, DaysBegun: &days, RunsOutAt: &out}), nil
+	}
+	if t == reflect.TypeFor[wire.DesktopNoticeSettings]() {
+		return reflect.ValueOf(wire.DesktopNoticeSettings{Enabled: true, Forecast: true, Expiring: true,
+			HiddenSubscriptions: []string{"0123456789abcdef"}}), nil
 	}
 	if t == reflect.TypeFor[wire.UnreadRecord]() {
 		return reflect.ValueOf(wire.UnreadRecord{ID: strings.Repeat("a", 32), Source: "codex", SubscriptionRef: "0123456789abcdef", WindowID: "five_hour:18000:main:main", Severity: wire.UnreadCritical, ExpiresAt: now.Add(time.Minute)}), nil
