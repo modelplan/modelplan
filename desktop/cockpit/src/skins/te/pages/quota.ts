@@ -11,7 +11,7 @@ import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { columnRead, displayedWindow, hasRetainedQuota, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, quotaCells } from '../quota.js';
+import { columnRead, displayedWindow, hasRetainedQuota, isShort, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, quotaCells, stopsFirst } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -350,11 +350,13 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
 
 // #2501: a column named after the plan shows the plan's own window whenever it has a reading, even where the engine put a
 // model's window there. The titles and the cells both ask here, so a month never stands under "Week".
+// #3113: without the window a column is named after, the plan's window that the engine sorts into that column stands there.
 function planSlot(row: QuotaRow, window: QuotaWindow | undefined, index: number): QuotaWindow | undefined {
   if (!window || planWide(window)) return window;
   const own = row.windows.filter(candidate => planWide(candidate) && candidate.remaining !== null);
   return own.find(candidate => candidate.wire.role === (index === 0 ? 'session' : 'weekly')) ??
-    (index === 1 ? own.find(candidate => monthlyQuota(candidate.wire)) : undefined) ?? window;
+    (index === 1 ? own.find(candidate => monthlyQuota(candidate.wire)) : undefined) ??
+    own.filter(candidate => isShort(candidate.wire) === (index === 0)).sort(stopsFirst)[0] ?? window;
 }
 const columnCells = (row: QuotaRow) => quotaCells(row).fields.map((window, index) => planSlot(row, window, index));
 
