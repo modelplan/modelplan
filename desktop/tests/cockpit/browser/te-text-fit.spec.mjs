@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // #2232: text that did not fit its key or field. Each test fails on the layout it replaced.
+// For your own page: add a test here with open() and whole(), then `npm run test:webkit --prefix desktop/cockpit -- te-text-fit`.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
@@ -89,7 +90,8 @@ test('the dot matrix condenses a name that is a little too long and keeps every 
   await open(page, provider('provider-minimax-bound'));
   const name = page.locator('[data-role=te-dot] text.name').first();
   await expect(name).toHaveText('MiniMax M2.7');
-  expect(await name.evaluate(node => node.getComputedTextLength())).toBeLessThanOrEqual(58.5);
+  // The painted box: WebKit's getComputedTextLength ignores textLength.
+  expect(await name.evaluate(node => node.getBBox().width)).toBeLessThanOrEqual(58.5);
 });
 
 test('a window label gives way before "Time unknown"', async ({ page }) => {
