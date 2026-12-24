@@ -48,7 +48,8 @@ import QuartzCore
         ]
         let glass = CGRect(x: 10, y: 50, width: bounds.width - 20, height: bounds.height - 60)
         if let image = plate.image(.glance, size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
-                                   scale: window?.backingScaleFactor ?? 1, keys: keys, glass: glass) {
+                                   scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1,
+                                   keys: keys, glass: glass) {
             image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         } else if let context = NSGraphicsContext.current?.cgContext {
             TEGlancePlate.draw(in: context, size: bounds.size, finish: finish)

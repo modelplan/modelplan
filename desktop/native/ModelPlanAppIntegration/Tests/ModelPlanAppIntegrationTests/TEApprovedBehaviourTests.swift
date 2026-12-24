@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import Metal
 import ModelPlanSettings
 import ModelPlanShellInterface
+import ModelPlanTEShell
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 @testable import ModelPlanCockpitWeb
@@ -42,6 +44,47 @@ import XCTest
         _ = try await store.update { $0.te.runLamp = .steady }
         owner.adoptAppearance(await store.snapshot(), applied: nil)
         XCTAssertTrue(owner.appearance.teSteadyLamp)
+    }
+
+    /// Drawn off screen into a 2x context there is no window to read the scale from. The plate still has to be drawn at 2x:
+    /// a 1x plate stretched to twice its size shows the grain at twice the size and loses the one-pixel bright edge.
+    func testWidgetDrawnOffScreenAtTwoTimesTakesTheTwoTimesPlate() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let layout = TEWidgetLayout(side: 56, count: 1), body = layout.body
+        try view.applyTEWidget([try workingReading()], layout: layout, dark: false, locale: "en", marks: [:], topMark: nil,
+            peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
+        func twoTimes(_ draw: () -> Void) throws -> NSBitmapImageRep {
+            let height = Int(view.bounds.height) * 2
+            let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width) * 2, height: height,
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: 2, y: -2)
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+            draw()
+            return NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+        }
+        let shown = try twoTimes { view.draw(view.bounds) }
+        let plate = try XCTUnwrap(TECompactPlate().image(.widget(dockedTo: nil), size: body.size, radius: 9, dark: false, scale: 2,
+            keys: [layout.topKey.offsetBy(dx: -body.minX, dy: -body.minY)],
+            cells: layout.tiles.map { $0.offsetBy(dx: -body.minX, dy: -body.minY) }))
+        let expected = try twoTimes {
+            plate.draw(in: body, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        // The bare footer left of the grip, in device pixels.
+        var difference: CGFloat = 0, samples: CGFloat = 0
+        for y in Int(body.maxY - 6) * 2..<Int(body.maxY - 2) * 2 {
+            for x in Int(body.minX + 6) * 2..<Int(body.minX + 16) * 2 {
+                difference += abs(try XCTUnwrap(shown.colorAt(x: x, y: y)).redComponent
+                    - XCTUnwrap(expected.colorAt(x: x, y: y)).redComponent)
+                samples += 1
+            }
+        }
+        XCTAssertLessThan(difference / samples, 1.0 / 255)
     }
 
     private func workingReading() throws -> DockInstrumentReading {

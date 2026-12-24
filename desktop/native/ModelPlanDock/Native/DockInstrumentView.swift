@@ -922,8 +922,9 @@ enum DockGripInk {
             let hull = teFace.layout.body
             let topKey = teFace.layout.topKey.offsetBy(dx: -hull.minX, dy: -hull.minY)
             let cells = teFace.layout.tiles.map { $0.offsetBy(dx: -hull.minX, dy: -hull.minY) }
+            // With no window (drawn off screen) the context says how many device pixels a point has.
             let plate = tePlate.image(.widget(dockedTo: teDockedSide), size: hull.size, radius: 9, dark: teFace.dark,
-                                      scale: window?.backingScaleFactor ?? 1, keys: [topKey], cells: cells)
+                                      scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1, keys: [topKey], cells: cells)
             teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970,
                         aluminium: plate)
             return
