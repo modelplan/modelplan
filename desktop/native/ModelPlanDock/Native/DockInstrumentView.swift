@@ -486,11 +486,12 @@ enum DockGripInk {
                               notices: [String: DockNotice] = [:],
                               retainedFailureReadAt: [String: Date] = [:],
                               paidToday: [String: String] = [:], planWords: [String: String] = [:],
-                              refills: [String: TEWidgetRefillFact] = [:]) throws {
+                              refills: [String: TEWidgetRefillFact] = [:],
+                              returnTimes: [String: TEWidgetReturnTime] = [:]) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
         var face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                                 marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
-                                retainedFailureReadAt: retainedFailureReadAt,
+                                retainedFailureReadAt: retainedFailureReadAt, returnTimes: returnTimes,
                                 consentIDs: consentIDs, waitingIDs: waitingIDs,
                                 overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now,
                                 showsPercentages: showsPercentages, reduceMotion: reduceMotion, steadyLamp: steadyLamp, tapeTime: tapeTime,
@@ -511,6 +512,22 @@ enum DockGripInk {
         #endif
     }
     @_spi(DockResourceChecks) public var teTapeTimeForChecks: Date? { teFace?.tapeTime }
+    /// The return time the tile draws for this subscription, as value and unit; nil when it draws its number.
+    @_spi(DockResourceChecks) public func teReturnTextForChecks(_ id: String) -> String? {
+        guard let face = teFace, let reading = readings[id], let time = face.returnTime(reading) else { return nil }
+        return time.value(chinese: face.chinese) + time.unit(chinese: face.chinese)
+    }
+    /// What the tile's number row writes: the return time, else the number.
+    @_spi(DockResourceChecks) public func teNumberTextForChecks(_ id: String) -> String? {
+        guard let face = teFace, let reading = readings[id] else { return nil }
+        return teReturnTextForChecks(id) ?? face.numberText(reading)
+    }
+    /// The return line a tile in paid use draws, and the width the tile gives it.
+    @_spi(DockResourceChecks) public func tePaidUseLineForChecks(_ id: String) -> (text: String, width: CGFloat)? {
+        guard let face = teFace, let reading = readings[id], let tile = face.layout.tiles.first,
+              let text = face.paidUseLine(reading) else { return nil }
+        return (text, face.readoutRect(in: tile).width)
+    }
     @_spi(DockResourceChecks) public var teKeyLampIsOnForChecks: Bool? { teFace?.deckOpen }
     /// #2645: what the Deck shows, kept across face rebuilds. It moves the one orange line.
     private var teDeckShowing = false

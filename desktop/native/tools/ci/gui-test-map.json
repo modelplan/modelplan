@@ -43,6 +43,7 @@
           "SubscriptionMarksAreWhiteTests",
           "TEApprovedBehaviourTests",
           "TEWidgetCaptionTests",
+          "TEWidgetSurfaceRuleTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
         ]
@@ -365,6 +366,7 @@
           "StatusItemLaunchTests",
           "SubscriptionMarksAreWhiteTests",
           "TEWidgetCaptionTests",
+          "TEWidgetSurfaceRuleTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests"
         ]
@@ -435,6 +437,7 @@
           "RingCardTimingTests",
           "SubscriptionMarksAreWhiteTests",
           "TEWidgetCaptionTests",
+          "TEWidgetSurfaceRuleTests",
           "WP15WidgetRingCardGUITests"
         ]
       }

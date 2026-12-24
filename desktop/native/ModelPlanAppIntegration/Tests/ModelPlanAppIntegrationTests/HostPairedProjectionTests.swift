@@ -45,8 +45,20 @@ private actor PairedSyntheticClient: EngineClient {
 actor EntrySyntheticClient: EngineClient {
     let store: EngineStore, rows: WireRowsSnapshot
     let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
-    init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
+    /// The `surfaces/query` reply; nil is an engine without the query.
+    let finished: WireSurfaces?
+    init(store: EngineStore, rows: WireRowsSnapshot, finished: WireSurfaces? = nil) {
+        self.store = store; self.rows = rows; self.finished = finished
+    }
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
+    func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
+        guard let finished else { throw EngineClientError.unsupportedCapability }
+        let id = WireRequestID.string("synthetic-surfaces")
+        let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+            consentGeneration: 1, data: finished), delivery: context)
+        await store.consume(.response(requestID: id, .surfaces(reply)))
+        return .init(requestID: id)
+    }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,

@@ -224,10 +224,13 @@ import ModelPlanWire
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         let rows = try HostPairedProjectionTests.rows(weekly: 0, weeklyDeadline: "2026-12-02T01:00:00Z",
             includeSession: false, weeklyFull: true, weeklyObservedAt: "2026-12-02T00:00:00Z")
+        // The tile's return time is the engine's (#2850), for the subscription these rows hold.
+        let member = try XCTUnwrap(EngineAccountMemberCatalogue(rows: rows.projection.rows).members.first?.id)
+        let finished = try enginePaidUse(member, zh: "1时", en: "1h")
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
-            makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
+            makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows, finished: finished) }, activateSettings: {})
         await app.prepare()
         app.allowDockPresentation()
         addTeardownBlock { @MainActor in await app.composition.stop() }
@@ -236,6 +239,11 @@ import ModelPlanWire
         let dock = app.composition.dock
         let view = dock.dockView
         let id = try XCTUnwrap(view.presentedReadingsForChecks.keys.first)
+        for _ in 0..<500 {
+            let help = (view.accessibilityChildren() ?? []).compactMap { ($0 as? NSAccessibilityElement)?.accessibilityHelp() }
+            if help.contains(where: { $0.contains("后恢复") }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
         let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + id })
         let copy = "超额按量 · 1时后恢复"

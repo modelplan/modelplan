@@ -10,6 +10,7 @@ import AppKit
     let peakIDs: Set<String>
     let failedIDs: Set<String>
     let retainedFailureReadAt: [String: Date]
+    let returnTimes: [String: TEWidgetReturnTime]
     let consentIDs: Set<String>
     let waitingIDs: Set<String>
     let overflowIDs: Set<String>
@@ -201,12 +202,16 @@ import AppKit
             }
             if let hardLimit = row.widgetHardLimit, hardLimit.isExhausted {
                 let usedUp = chinese ? "额度用完" : "Used up"
-                guard let recovery = TEWidgetTime.after(until: hardLimit.restoresAt, now: now, chinese: chinese) else {
+                guard let time = returnTimes[row.subscriptionID], !time.overage,
+                      let recovery = time.spoken(chinese: chinese) else {
                     return usedUp
                 }
                 return "\(usedUp) · \(recovery)"
             }
-            return row.atOverageLimit ? TEWidgetOverage.detail(until: row.selectedResetAt, now: now, chinese: chinese) : nil
+            guard row.atOverageLimit else { return nil }
+            let title = TEWidgetOverage.label(chinese: chinese)
+            guard let time = overageReturnTime(row)?.spoken(chinese: chinese) else { return title }
+            return title + " · " + (chinese ? time + "恢复" : "resets " + time)
         case .consent: return chinese ? "待同意" : "Waiting for consent"
         case .waiting: return chinese ? "正在读取" : "Reading"
         case .failed: return TEWidgetTime.cannotRead(lastReadAt: nil, now: now, chinese: chinese)
@@ -240,6 +245,27 @@ import AppKit
         CGRect(x: tile.maxX - 7.5, y: tile.minY + 4.5, width: 3, height: 3)
     }
 
+    /// The time a used-up tile writes in place of its number: the engine's, never one formatted here (#2850).
+    func returnTime(_ row: DockInstrumentReading) -> TEWidgetReturnTime? {
+        guard isUsedUp(row), let time = returnTimes[row.subscriptionID], !time.overage else { return nil }
+        return time
+    }
+
+    /// The number a tile draws when it has no return time to write. A used-up tile then writes "—", never a
+    /// percentage (#2850): before the engine's reply and after a failed query.
+    func numberText(_ row: DockInstrumentReading) -> String {
+        isUsedUp(row) || row.readout == "--" ? "—" : accessibilityReadout(row)
+    }
+
+    /// The line a tile in paid use draws under its number: the engine's time until the included quota comes back.
+    func paidUseLine(_ row: DockInstrumentReading) -> String? { overageReturnTime(row)?.spoken(chinese: chinese) }
+
+    /// The engine's time under a tile in paid use: when the included quota comes back.
+    private func overageReturnTime(_ row: DockInstrumentReading) -> TEWidgetReturnTime? {
+        guard let time = returnTimes[row.subscriptionID], time.overage else { return nil }
+        return time
+    }
+
     private func draw(_ row: DockInstrumentReading, tile: CGRect, activityTime: TimeInterval, runsOut: Bool) {
         let side = tile.width
         let markSide: CGFloat = side <= 48 ? 11 : side <= 56 ? 13 : 15
@@ -250,7 +276,6 @@ import AppKit
         let used = isUsedUp(row)
         let paid = state == .ready && !used ? paidToday[row.subscriptionID] : nil
         let underNumber = state == .consent || state == .waiting || state == .failed
-        let recoveryAt = blocked ? row.widgetHardLimit?.restoresAt : row.selectedResetAt
         let ink = state == .ready ? light : muted
         let secondaryInk = muted
         let captionInk = muted
@@ -274,15 +299,8 @@ import AppKit
             NSBezierPath(ovalIn: lamp).fill()
             NSGraphicsContext.restoreGraphicsState()
         }
-        let restore: String?
-        if !used {
-            restore = nil
-        } else if chinese {
-            restore = TEWidgetTime.after(until: recoveryAt, now: now, chinese: true, compact: true)
-        } else {
-            restore = TEWidgetTime.duration(until: recoveryAt, now: now, chinese: false, compact: true)
-        }
-        let value = paid ?? (row.readout == "--" ? "—" : accessibilityReadout(row))
+        let restore = returnTime(row)
+        let value = paid ?? numberText(row)
         let readout = readoutRect(in: tile)
         switch state {
         case .failed:
@@ -305,9 +323,11 @@ import AppKit
             var numberWidth: CGFloat = 0
             if showsPercentages {
                 let unitSize: CGFloat = side > 56 ? 12 : side > 48 ? 11 : 9
-                if let restore, let unit = restore.firstIndex(where: { !$0.isNumber }) {
-                    numberWidth = drawValue(String(restore[..<unit]), suffix: String(restore[unit...]),
-                                            at: readout, size: type, unitSize: unitSize, ink: ink)
+                if let restore {
+                    let value = restore.value(chinese: chinese)
+                    // Three digits and a unit ("100时") need the smaller numeral to stay on one line.
+                    numberWidth = drawValue(value, suffix: restore.unit(chinese: chinese), at: readout,
+                                            size: value.filter(\.isNumber).count > 2 ? type - 3 : type, unitSize: unitSize, ink: ink)
                 } else {
                     numberWidth = drawValue(value, at: readout, size: value.count > 4 ? type - (side <= 48 ? 4 : 5) : type,
                                             unitSize: max(unitSize, 11), ink: ink)
@@ -322,8 +342,8 @@ import AppKit
         if overage {
             let caption = CGRect(x: readout.minX, y: tile.maxY - 22, width: readout.width, height: 10)
             label(TEWidgetOverage.tileLabel(chinese: chinese), at: caption, size: 8, ink: muted, weight: .medium)
-            if let reset = TEWidgetOverage.resetText(until: row.selectedResetAt, now: now, chinese: chinese, compact: true) {
-                label(reset, at: caption.offsetBy(dx: 0, dy: 9), size: 8, ink: muted, weight: .medium)
+            if let time = paidUseLine(row) {
+                label(time, at: caption.offsetBy(dx: 0, dy: 9), size: 8, ink: muted, weight: .medium)
             }
         } else {
             let lines = captionLines(row, side: side)

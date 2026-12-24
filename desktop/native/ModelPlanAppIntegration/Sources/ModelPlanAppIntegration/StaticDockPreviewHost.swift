@@ -242,6 +242,10 @@ struct DockHelpInteraction: Equatable {
     var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
     /// #2624: the app's one entry decision: whether pointing at this cell opens its card. Nil (no app) opens it.
     var teCardAllowed: ((String) -> Bool)?
+    /// #2850: the engine's return times of the used-up tiles, by subscription. Empty without an engine.
+    var teReturnTimes: @MainActor () -> [String: TEWidgetReturnTime] = { [:] }
+    /// The engine's times for the Deck's previewed instant; see `TEWidgetReturnTimeFeed.preview`.
+    var tePreviewReturnTimes: @MainActor (Date?, [String]) -> TEPreviewReturnTimes? = { _, _ in nil }
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
@@ -745,6 +749,7 @@ struct DockHelpInteraction: Equatable {
         let display: DockDisplayArea?
         let backingScale: Int
         let preferences: Data?
+        let returnTimes: [String: TEWidgetReturnTime]
     }
     private static let passKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
     /// The last completed resting pass; nil once its face is retired or it fell back.
@@ -1278,6 +1283,8 @@ struct DockHelpInteraction: Equatable {
     let card = DockCardView(frame: .zero)
     private let cardChrome = NSView(frame: .zero), cardArrow = HostCardArrowView(frame: .zero)
     private var cardDrawerClose: Task<Void, Never>?
+    /// The one side window the cards are shown in; nil until the first card.
+    var cardPanelForChecks: NSPanel? { cardPanel }
     /// The card's pointer arrow polygon in screen coordinates while a native card panel is shown.
     /// The card plate's screen frame while a native card panel is shown.
     var cardPlateForChecks: CGRect? {
@@ -1762,7 +1769,8 @@ struct DockHelpInteraction: Equatable {
         if carriedTo == nil {
             passKey = PassKey(rows: rows, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText,
                               notices: presentationNotices, display: display, backingScale: backingScale,
-                              preferences: try? Self.passKeyEncoder.encode(passPreferences))
+                              preferences: try? Self.passKeyEncoder.encode(passPreferences),
+                              returnTimes: teReturnTimes())
             let keep = replacementRetained && !rows.isEmpty && lastAppearanceError == nil && passKey == lastPassKey
             replacementRetained = false
             if keep {
@@ -1791,6 +1799,8 @@ struct DockHelpInteraction: Equatable {
             let horizontal = oriented.dockEdge == .top || oriented.dockEdge == .bottom
             let tape = teTapePreview
             let displayTime = tape ?? now
+            /// The members whose tile shows the previewed instant; an old reading keeps showing now, as its card does.
+            var previewed: Set<String> = []
             let samples = rows.filter { $0.pluginRing == nil }.map { row -> DockInstrumentReading in
                 var result = row
                 let observed = next.presentationRows[row.subscriptionID]?.cardObservedAt(selectedWindowID: row.selectedWindowID)
@@ -1799,8 +1809,11 @@ struct DockHelpInteraction: Equatable {
                     var admitted = passPreferences.applying(to: input).forWidgetDial()
                     admitted.working = workingSignals[input.id] ?? input.working
                     let preview = TEWidgetTimeline.preview(admitted, now: now, at: tape)
-                    result = (try? DockInstrumentProjection.evaluate(preview, now: tape,
-                        redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow)) ?? row
+                    if let projected = try? DockInstrumentProjection.evaluate(preview, now: tape,
+                        redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) {
+                        result = projected
+                        previewed.insert(row.subscriptionID)
+                    }
                 }
                 if stale { result.readoutDimmed = true }
                 return result
@@ -1830,6 +1843,20 @@ struct DockHelpInteraction: Equatable {
                       let mark = Self.teVendorMark(vendor, zaiMarkEnabled: view.zaiMarkEnabled) else { return nil }
                 return (row.subscriptionID, mark)
             })
+            // A previewed tile takes the engine's time for the previewed instant; Swift formats none (#2850).
+            var returnTimes = teReturnTimes()
+            let spent = samples.filter { row in
+                previewed.contains(row.subscriptionID) &&
+                    (row.atOverageLimit || row.remainingPercent == 0 || row.widgetHardLimit?.isExhausted == true)
+            }.map(\.subscriptionID)
+            if let answer = tePreviewReturnTimes(previewed.isEmpty ? nil : tape, spent) {
+                for row in samples where previewed.contains(row.subscriptionID) {
+                    let time = answer.times[row.subscriptionID]
+                    // An earlier time under a tile that has left paid use by then would contradict it.
+                    let left = !answer.answered && time?.overage == true && !row.atOverageLimit
+                    returnTimes[row.subscriptionID] = left ? nil : time
+                }
+            }
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
                                    marks: marks, topMark: Self.teWidgetTopMark, peakIDs: peakIDs,
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
@@ -1848,7 +1875,7 @@ struct DockHelpInteraction: Equatable {
                                    }),
                                    refills: Dictionary(uniqueKeysWithValues: samples.compactMap { row in
                                        next.presentationRows[row.subscriptionID]?.widgetRefill.map { (row.subscriptionID, $0) }
-                                   }))
+                                   }), returnTimes: returnTimes)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium

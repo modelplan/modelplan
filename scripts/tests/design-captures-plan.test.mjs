@@ -134,7 +134,9 @@ test("the strip and face scenarios name tests of their trusted harness, and ever
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
   same(strip.outputs, of("strip", ["rest", "hover", "open"], ["silver", "black"], ["display", "2x"]));
-  same(face.outputs, of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]));
+  same(face.outputs, [...of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]),
+    // The used-up tile with the engine's return time and in a time-strip preview (#2850).
+    ...of("widget-face", ["engine140h", "preview"], ["black"], ["small", "medium", "large"], ["en-US", "zh-CN"])]);
 });
 
 test("the Glance fallback plate scenario names a test of its trusted harness, and every picture that test writes", () => {
