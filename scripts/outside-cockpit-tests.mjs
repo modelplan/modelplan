@@ -37,6 +37,10 @@ export const OUTSIDE_TESTS = {
   "te-rest-details": ["desktop/official-visuals/te/"],
   "throttle-art": ["desktop/official-visuals/"],
   "throttle-ghost-grip": ["desktop/official-visuals/"],
+  // The approved design reference: a git grep over desktop/ and scripts/, and the WebKit job's watched paths.
+  "te-reference": ["desktop/", "scripts/", ".github/workflows/u11-cockpit.yml"],
+  // Opens nothing outside today. It reads fidelity/harness.mjs as text, and that helper's fixture.mjs names a schema capture.
+  "te-proto-diff": [],
   // Merge-gate code.
   "d700-rocket-skin": ["scripts/merge-gates/visual.mjs"],
   "visual-diff": ["scripts/merge-gates/", "scripts/ci-ok/"],
