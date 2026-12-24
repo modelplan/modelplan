@@ -8,7 +8,7 @@ import test from "node:test";
 import { waitForIdle, WAIT_MS } from "../ci-pool/inventory.mjs";
 import { decide, main as selectPool } from "../ci-pool/select.mjs";
 import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, runOwnerEvidence } from "../train/owner-evidence.mjs";
-import { retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
+import { admissionRefused, retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { classifyOutcome, dailyRates } from "../train/outcomes.mjs";
 import { runRed } from "../train/red.mjs";
 import { SHARED_MAC_LEGS, sharedMacJobs } from "../train/shared-mac.mjs";
@@ -644,6 +644,128 @@ test("#2732: the publisher and the sweep judge the same train alike, with the sw
     const swept = await as(sweeper, variable, (gh) => runOwnerEvidence({ gh, git: line(A, G), inventory: stock(1, 1), repo: "o/r", now: () => NOW }));
     assert.equal(swept.dispatched, want === "deferred", "recovery starts for the deferred train only");
   }
+});
+
+test("#2751: every release verification judges a train by the publisher's rules", async () => {
+  const steps = fs.readdirSync(new URL("../../.github/workflows/", import.meta.url)).filter((f) => /\.ya?ml$/.test(f)).flatMap((f) => {
+    const text = read(".github/workflows/" + f);
+    return !text.includes("train.mjs") ? [] : Object.values(parseWorkflowYaml(text).doc.jobs).flatMap((j) => j.steps ?? []).filter((s) => /scripts\/train\/train\.mjs /.test(s.run ?? "")).map((s) => [f, s]);
+  });
+  assert.deepEqual(steps.map(([f]) => f).sort(), ["desktop.yml", "macos-release.yml", "release.yml", "train-ok.yml"]);
+  // The owner GUI legs passed. Attempt 1: the owner fallback recovered u11-native, app-smoke missed. Attempt 2 reran app-smoke.
+  const { first, one, second, two } = twoAttempts(), run = { ...second, conclusion: "success" }, attempts = { 1: one, 2: two };
+  const world = () => {
+    const gh = github({ trains: [run], jobs: {}, green: A }), { all, get } = gh;
+    gh.all = async (path, ...rest) => attempts[/\/attempts\/(\d)\/jobs/.exec(path)?.[1]] ?? all(path, ...rest);
+    gh.get = async (path) => (/annotations$/.test(path) ? [{ message: NOT_ACQUIRED }] : get(path));
+    gh.pages = async (path, key) => ({ items: key === "workflow_runs" ? [run] : [...one, ...two], complete: true });
+    return gh;
+  };
+  assert.equal(first.id, run.id);
+  for (const [variable, want] of [["on", true], ["", false], ["off", false]]) for (const [file, { env }] of steps) {
+    assert.equal(env.INVENTORY_SWITCH, "${{ vars.MAC_POOL_INVENTORY }}", file);
+    process.env.INVENTORY_SWITCH = env.INVENTORY_SWITCH.replace("${{ vars.MAC_POOL_INVENTORY }}", variable);
+    try { assert.equal((await verify({ gh: world(), git: line(A, G), sha: A })).ok, want, file + ", variable " + JSON.stringify(variable)); } finally { process.env.INVENTORY_SWITCH = "on"; }
+  }
+});
+
+test("#2751: the maintenance notice tells a busy pool from an offline one", async () => {
+  const body = async (inventory) => (await sweep([[trainRun(A, ago(HOLD_MS)), "hosted"]], { inventory })).bodies[1].body;
+  const busy = await body(stock(1, 0)), offline = await body(stock(0, 0)), unknown = await body({ at: NOW, error: "HTTP 401" });
+  assert.match(busy, /this is no outage/);
+  assert.doesNotMatch(busy, /back online|unavailable/);
+  assert.match(offline, /No GUI Mac is online\. Bring one back online\./);
+  assert.match(unknown, /does not show whether a GUI Mac is online/);
+});
+
+// --- refused at admission (#2751) --------------------------------------------------------------------------------------
+// The step records of the refused perf and native legs of main trains 51080525110 and 51192030854: the job-started hook failed,
+// the checkout was skipped, and a later step with always() failed as well.
+const steps = (list) => list.map(([name, conclusion], i) => ({ name, conclusion, number: i + 1, status: "completed" }));
+const REFUSED = { conclusion: "failure", steps: steps([["Set up job", "success"], ["Set up runner", "failure"], ["Train legs run on the owner Macs only, for main's train.yml only (D587)", "skipped"],
+  ["Run actions/checkout@v4", "skipped"], ["Build the neutral app and all native checks", "skipped"], ["Dock native resource and instrument checks (neutral inputs)", "failure"], ["Complete job", "success"]]) };
+const TESTED = { conclusion: "failure", steps: steps([["Set up job", "success"], ["Set up runner", "success"], ["Run actions/checkout@v4", "success"], ["Build the neutral app and all native checks", "failure"], ["Complete job", "success"]]) };
+
+test("#2751: only an owner job that was refused before its checkout counts as an admission refusal", () => {
+  const job = { ...OWNER, status: "completed", ...REFUSED }, but = (name, conclusion) => ({ ...job, steps: job.steps.map((s) => (s.name === name ? { ...s, conclusion } : s)) });
+  assert.equal(admissionRefused(job), true);
+  assert.equal(admissionRefused({ ...job, ...TESTED }), false, "a test that failed on the owner Mac");
+  assert.equal(admissionRefused(but("Run actions/checkout@v4", "success")), false, "the commit was checked out");
+  assert.equal(admissionRefused(but("Run actions/checkout@v4", "failure")), false, "the checkout started");
+  assert.equal(admissionRefused(but("Set up runner", "success")), false, "admitted");
+  assert.equal(admissionRefused(but("Set up job", "failure")), false, "another first failure");
+  assert.equal(admissionRefused({ ...job, steps: job.steps.filter((s) => !/checkout/.test(s.name)) }), false, "no checkout on record");
+  for (const over of [{ steps: undefined }, { steps: [] }, { conclusion: "cancelled" }, { status: "in_progress" }, { runner_name: "" }, HOSTED]) assert.equal(admissionRefused({ ...job, ...over }), false, JSON.stringify(over));
+});
+
+// What the train retry starts after the given attempts: "all" (the failed jobs), a job name, or nothing.
+async function retryAfter(attempts, { switchOn = true, waiting = false } = {}) {
+  const run = { ...attempts.run, run_attempt: attempts.jobs.length }, posts = [], all = attempts.jobs.flat();
+  const gh = { all: async () => [...(waiting ? [trainRun(B, { id: run.id + 100_000, status: "pending", conclusion: null })] : []), run], runJobs: async (r) => attempts.jobs[r.run_attempt - 1], post: async (path) => { posts.push(path); },
+    get: async (path) => (path === "/git/ref/heads/main" ? { object: { sha: A } } : [{ message: NOT_ACQUIRED }]) };
+  await retryTrainAcquisition({ gh, switchOn });
+  return posts.map((path) => (path.endsWith("/rerun-failed-jobs") ? "all" : all.find((j) => path === `/actions/jobs/${j.id}/rerun`).name));
+}
+const [NATIVE, PERF] = ["native", "perf"].map((key) => POLICY.legs.find((l) => l.key === key));
+const firstAttempt = (over) => { const run = trainRun(A, { conclusion: "failure" }); return { run, jobs: [jobsOf(run, "owner", over)] }; };
+// The hosted run of a refused leg, as GitHub records it: the owner perf job is skipped under its caller's name.
+const hostedRun = (t, leg, over = {}, n = t.jobs.length + 1) => ({ ...t.jobs[0].find((j) => j.name === leg.job), ...HOSTED, id: id++, run_attempt: n, name: leg.hostedFallback.job, conclusion: "success", steps: [], ...over });
+
+test("#2751: a refused leg gets exactly one hosted retry, and a hosted pass defers its owner evidence", async () => {
+  const t = firstAttempt({ native: REFUSED, perf: REFUSED });
+  const before = judge(t.run, t.jobs[0]);
+  assert.deepEqual([before.state, before.failed.map((f) => [f.key, f.cls])], ["fail", [["native", "infrastructure"], ["perf", "infrastructure"]]]);
+  assert.deepEqual(await retryAfter(t), ["all"]);
+  assert.deepEqual(await retryAfter(t, { waiting: true }), ["all"], "also while a newer train waits");
+  assert.deepEqual(await retryAfter(t, { switchOn: false }), [], "switch off: the leg would go back to the owner Mac");
+  const second = { ...t.run, run_attempt: 2 };
+  const passed = [hostedRun(t, NATIVE), hostedRun(t, PERF), { ...hostedRun(t, PERF), id: id++, name: "train-perf", conclusion: "skipped", runner_name: "" }];
+  const after = judge(second, passed, t.jobs[0]);
+  assert.deepEqual([after.state, after.deferred, after.failed], ["deferred", ["native", "perf"], []], "never full proof");
+  const failed = [hostedRun(t, NATIVE, TESTED), hostedRun(t, PERF)];
+  assert.deepEqual(judge(second, failed, t.jobs[0]).failed.map((f) => [f.key, f.cls]), [["native", "product"]], "a hosted failure is a failure");
+  assert.deepEqual(await retryAfter({ run: t.run, jobs: [t.jobs[0], failed] }), [], "one retry, not two");
+  assert.deepEqual(await retryAfter({ run: t.run, jobs: [t.jobs[0], [hostedRun(t, NATIVE), { ...hostedRun(t, PERF), name: "train-perf", conclusion: "skipped", runner_name: "" }]] }), [], "a retry that did not start the leg is used up too");
+  const again = jobsOf({ ...t.run, run_attempt: 2 }, "owner", { native: REFUSED });
+  assert.deepEqual(await retryAfter({ run: t.run, jobs: [t.jobs[0], again] }), [], "refused again after a full rerun");
+});
+
+test("#2751: a refused headless leg is retried as well", async () => {
+  const t = firstAttempt({ "native-headless": REFUSED });
+  assert.deepEqual(await retryAfter(t), ["all"]);
+  const leg = POLICY.legs.find((l) => l.key === "native-headless"), hosted = { ...t.jobs[0].find((j) => j.name === leg.job), ...HOSTED, labels: ["macos-latest"], id: id++, run_attempt: 2, conclusion: "success" };
+  assert.equal(judge({ ...t.run, run_attempt: 2 }, [hosted], t.jobs[0]).state, "pass", "this leg accepts a hosted Mac as full proof, as without a refusal");
+});
+
+test("#2751: a test that failed on the owner Mac is never moved, alone or beside a refusal", async () => {
+  assert.deepEqual(await retryAfter(firstAttempt({ native: TESTED })), []);
+  const t = firstAttempt({ native: TESTED, perf: REFUSED });
+  assert.deepEqual(await retryAfter(t), [PERF.job], "only the refused leg, never all failed jobs");
+  assert.deepEqual(await retryAfter(t, { waiting: true }), []);
+  // Whoever started native on a hosted Mac: its pass does not replace the owner failure, also with a refusal in between.
+  const second = { ...t.run, run_attempt: 2 }, third = { ...t.run, run_attempt: 3 };
+  const red = (v) => [v.state, v.failed.map((f) => [f.key, f.cls]), v.legs.find((l) => l.key === "native").attempt];
+  assert.deepEqual(red(judge(second, [hostedRun(t, NATIVE), hostedRun(t, PERF)], t.jobs[0])), ["fail", [["native", "product"]], 1]);
+  const refusedLater = jobsOf(second, "owner", { native: REFUSED });
+  assert.deepEqual(red(judge(third, [hostedRun(t, NATIVE, {}, 3)], [...t.jobs[0], ...refusedLater])), ["fail", [["native", "product"]], 1]);
+});
+
+test("#2751: an owner fallback that was refused leaves the hosted miss to its retry", async () => {
+  const { r, jobs } = sameAttempt({ owner: REFUSED });
+  assert.deepEqual(await retryAfter({ run: r, jobs: [jobs] }), ["all"]);
+  assert.deepEqual(await retryAfter({ run: r, jobs: [sameAttempt({ owner: TESTED }).jobs.map((j) => ({ ...j, run_id: r.id }))] }), [], "a fallback that ran and failed stands");
+});
+
+test("#2751: a refusal never leads to a revert", async () => {
+  const t = firstAttempt({ native: REFUSED }), run = { ...t.run, run_attempt: 2 }, jobs = [t.jobs[0], [hostedRun(t, NATIVE, TESTED)]];
+  const gh = github({ trains: [run], jobs: {} }), { all, get } = gh;
+  gh.all = async (path, ...rest) => { const n = /\/attempts\/(\d)\/jobs/.exec(path)?.[1]; return n ? jobs[n - 1] : path.startsWith("/issues?") ? [] : all(path, ...rest); };
+  gh.get = async (path) => (/\/pulls$/.test(path) ? [{ number: 9, merge_commit_sha: A, merged_at: "x", base: { ref: "main" }, head: { ref: "x" } }] : get(path));
+  gh.post = async (path, body) => { gh.writes.push([path, body]); return { number: 1 }; };
+  const plan = await runRed({ gh, tools: line(A, G), incidentOn: true, revertOn: true, readRange: () => [{ sha: A, files: ["desktop/a"] }] });
+  assert.equal(plan, null);
+  assert.deepEqual(gh.writes.map(([path]) => path), ["/labels", "/issues"], "the hosted failure opens the incident");
+  assert.match(gh.writes[1][1].body, /No automatic revert \(ambiguous\)/);
 });
 
 test("#2507: a failed train is never repeated by recovery, also when some of its GUI evidence is deferred", async () => {

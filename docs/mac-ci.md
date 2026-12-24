@@ -120,6 +120,7 @@ numeric IDs of the runners that hold the compile seed slots.
 | GUI or compile: a runner online with every required label, idle, and a slot free under the configured capacity | Owner pool |
 | Non-GUI: the same, and a confirmed shortage of hosted Macs | Owner pool; without the shortage, hosted |
 | Online but busy, or reserved by queued jobs | Occupied: hosted, also when hosted GUI capacity is full or the GUI partition differs from main |
+| Online, but a job waited longer than the fallback limit | Hosted. Occupied, unless a runner is idle and no job runs: then the pool takes no work and the run warns |
 | Offline, missing, wrong labels, unreadable, incomplete, or over 90 seconds old at the decision | Hosted, also when hosted capacity is full |
 
 A hosted shortage is confirmed when all five hosted Mac slots are running a job, or when GitHub reported in the last hour
@@ -324,9 +325,16 @@ When everything that ran passes, a separate `train-deferred` check is `success` 
 failure, and a hosted pass does not replace a test that failed on owner hardware in an earlier attempt of the run, unless
 the owner Mac passed the same leg in a later attempt.
 
+An owner Mac can also take a job and refuse it at admission, before the commit is checked out (#2751). GitHub records that
+as a failed `Set up runner` step with a skipped checkout. With the switch on, a refusal counts as "pool unavailable": the
+`requeue` job of `train-ok.yml` retries that leg once, on a hosted Mac, and a hosted pass leaves the owner evidence deferred.
+Until then the leg is an infrastructure failure. A leg that failed after the checkout is a real failure: this retry never
+starts it, and no hosted pass replaces it.
+
 The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/owner-evidence.mjs`, every ten minutes) follows the
 open obligation. Evidence outstanding for two hours, or at once for a release candidate reserved in the last day, opens
-one `TRAIN-OWNER-DEFERRED` issue (label `train-owner-deferred`) for Mac maintenance. Later commits update that issue, and
+one `TRAIN-OWNER-DEFERRED` issue (label `train-owner-deferred`) for Mac maintenance. It says whether a GUI Mac is offline,
+online (busy, or refusing the job: no outage) or not known. Later commits update that issue, and
 a full train with passing GUI legs on owner hardware closes it. The three-hour cadence measures a new commit on its own.
 When main does not move, the job repeats the deferred train at the newest commit: only with an idle GUI Mac and no train
 waiting or running, two hours apart, and at most twice per commit. It never repeats a failed train, whose red path stays in
@@ -955,5 +963,6 @@ Wait for `node scripts/train/train.mjs verify --sha <full SHA>` to succeed befor
 starting a build or release. A test build also requires
 `node scripts/train/train.mjs build-check --sha <full SHA> --walkthrough-run <id>`.
 The Mac release candidate job independently verifies the exact full train and green.
+Every `train.mjs verify` step passes `INVENTORY_SWITCH`, so it accepts exactly the trains that the publisher accepts (#2751).
 A red train receives immediate investigation through the existing red procedure.
 The serialized queue retains waiting candidates and acquisition retries.
