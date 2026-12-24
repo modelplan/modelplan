@@ -93,7 +93,7 @@ const kTok=v=>v<1000?String(Math.round(v)):(v/1000).toFixed(1)+'k';
 function curveNames(tier){const t=w();return tier?{cost:(tier.tier==='ultrafast'?'⚡⚡':'⚡')+t.quotaEst,time:t.taskTime,timeUnknown:t.unknownShort}:{cost:t.c,time:t.t};}
 // Speed tiers (#347/#348): Codex Fast/Ultrafast draw included usage at a multiple; the published
 // generation speed-up is an upper bound or unstated, and never a task-time multiple.
-const g2=v=>finite(v)?String(Math.round(v*100)/100):'—',PLAN={'chatgpt-pro-500':'Pro $500','enterprise-eligible':'Enterprise','edu-eligible':'Edu'};
+const g2=v=>finite(v)?String(Math.round(v*100)/100):'—',PLAN={'chatgpt-pro-200':'Pro $200','chatgpt-pro-500':'Pro $500','enterprise-eligible':'Enterprise','edu-eligible':'Edu'};
 function modelTiers(m){return (data.speedTiers??[]).flatMap(t=>{const x=t.models.find(v=>v.modelId===m.id);return x?[{...t,model:x}]:[]});}
 function renderSpeed(m,tiers,tier,cmp){const el=$('speed'),t=w();el.hidden=!tiers.length;if(!tiers.length)return;
  const btn=(id,label)=>'<button type="button" data-speed="'+esc(id)+'" aria-pressed="'+String((tier?.id??'')===id)+'">'+esc(label)+'</button>';
