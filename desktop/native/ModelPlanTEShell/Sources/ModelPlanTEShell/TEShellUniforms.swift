@@ -31,7 +31,6 @@ enum TEShellUniforms {
     s("uRecLamp", 6, 0, 3); s("uRecPlate", 7, 0, 3); s("uPlateTop", 8, 0, 3)
     s("uPlateGrain", 9, 0); s("uPlateLift", 9, 1); s("uRigK", 9, 2); s("uPlateOff", 9, 3)
     s("uDock", 10, 0, 2); s("uChamfer", 10, 2); s("uDish", 10, 3)
-    s("uSheenDir", 11, 0, 2); s("uSheenAt", 11, 2, 2)
     s("uKnob", 12, 0, 4); s("uThumb", 13, 0, 4)
     s("uCapCrown", 14, 0); s("uCapGloss", 14, 1); s("uCapRough", 14, 2); s("uRecKeyShadow", 14, 3)
     s("uWin", 15, 0, 4)
@@ -47,7 +46,7 @@ enum TEShellUniforms {
 
   /// Uniforms the prototype sets that the recorder-studio path (uRec == 1, the only path D26 draws) never reads.
   static let unread: Set<String> = ["uRec", "uOyn", "uLcdEdge", "uWallW", "uCapSag", "uCapPower", "uSag", "uThumbElev",
-                                     "uPlateRR", "uSheen", "uSheenW"]
+                                     "uPlateRR", "uSheen", "uSheenAt", "uSheenDir", "uSheenW"]
 
   /// Uniforms the shader reads that the prototype leaves at zero, so a captured scene does not name them.
   static let unset: Set<String> = ["uCapCrown", "uDish", "uDishR", "uRecKeyShadow", "uDock"]

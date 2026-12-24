@@ -56,6 +56,25 @@ import XCTest
         waitFor(.hidden, glance)
         XCTAssertFalse(panel.isVisible)
     }
+    /// The shadow lies around the body, in the finish of the body, fades and grows with it and leaves with it.
+    func testTheShadowMovesWithTheBody() throws {
+        let glance = glance()
+        glance.slowFactor = 10
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        let panel = try XCTUnwrap(glance.panel), shadow = try XCTUnwrap(glance.shadow)
+        XCTAssertTrue(shadow.parent === panel)
+        XCTAssertFalse(panel.hasShadow, "one shadow: the window server draws none")
+        XCTAssertTrue(shadow.ignoresMouseEvents)
+        XCTAssertEqual(shadow.frame, panel.frame.insetBy(dx: -36, dy: -36))
+        XCTAssertEqual(shadow.casts.map(\.shadowOpacity), [0.26, 0.22])
+        let body = try XCTUnwrap(panel.contentView?.layer), under = try XCTUnwrap(shadow.contentView?.layer)
+        XCTAssertEqual(body.animationKeys()?.sorted(), under.animationKeys()?.sorted())
+        glance.slowFactor = 1
+        glance.close()
+        waitFor(.hidden, glance)
+        XCTAssertFalse(shadow.isVisible)
+        XCTAssertEqual(under.opacity, body.opacity)
+    }
     func testD696ACloseDuringTheOpenReversesFromWhereItIs() throws {
         let glance = glance()
         glance.slowFactor = 10

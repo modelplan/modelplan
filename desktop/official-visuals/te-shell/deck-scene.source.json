@@ -202,9 +202,7 @@
   "referenceSHA256": "dce8ff7253b6c89b623bccef4736be027a5b147c66d927d5745574992ed240dc",
   "browser": "26.0",
   "uniforms": {
-   "uRecLamp": [ -167.8, -560, 616 ],
-   "uSheenAt": [ 150, 105 ],
-   "uSheenDir": [ 1, -0.75 ]
+   "uRecLamp": [ -167.8, -560, 616 ]
   },
   "params": {
    "hull.crossFall": 0.48,
@@ -440,7 +438,7 @@
    }
   },
   "surfaces": {
-   "note": "What Glance and the edge widget change in the params above: how far the light falls, its even slope, and on the widget the width of the bright line and the reach of the corner highlight. TECompactPlate lays these over the Deck values; there is no other difference.",
+   "note": "What a surface changes in the params above; there is no other difference. Glance and the edge widget: how far the light falls, its even slope, and on the widget the width of the bright line and the reach of the corner highlight (TECompactPlate). Settings windows: no fall and no slope, because small text is printed all over the plate (TEWindowFrame).",
    "glance": {
     "silver": {
      "fall.across": 0.02,
@@ -464,6 +462,16 @@
      "fall.depth": 0.28004,
      "edge.crestWidth": 0.42,
      "edge.cornerRun": 55
+    }
+   },
+   "window": {
+    "silver": {
+     "fall.across": 0,
+     "fall.depth": 0
+    },
+    "black": {
+     "fall.across": 0,
+     "fall.depth": 0
     }
    }
   }

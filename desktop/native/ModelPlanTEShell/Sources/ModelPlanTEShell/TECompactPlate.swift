@@ -50,10 +50,6 @@ import AppKit
     templates[request.dark] = template
     let size = [Double(request.size.width), Double(request.size.height)]
     let scale = Double(request.scale)
-    // The surface changes values of the Deck's metal, nothing else.
-    guard let values = template.surfaces?[request.surface == .glance ? "glance" : "widget"], !values.isEmpty else {
-      throw TEShellError.encode("scene \(name) lacks the values of a small surface")
-    }
     var uniforms = template.uniforms
     uniforms["uCanvas"] = size
     uniforms["uDevice"] = size
@@ -88,7 +84,7 @@ import AppKit
     uniforms["uWP"] = profiles
     let scene = TEShellScene(theme: name, source: template.source, browser: template.browser, size: size,
                             pixels: size.map { Int(($0 * scale).rounded()) }, dpr: scale,
-                            uniforms: uniforms, params: template.params.merging(values) { _, small in small })
+                            uniforms: uniforms, params: try template.params(of: request.surface == .glance ? "glance" : "widget"))
     return try renderer.render(scene)
   }
 

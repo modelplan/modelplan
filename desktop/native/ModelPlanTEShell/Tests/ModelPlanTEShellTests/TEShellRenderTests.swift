@@ -34,61 +34,63 @@ final class TEShellRenderTests: XCTestCase {
     let used = Set(re.matches(in: src, range: NSRange(location: 0, length: ns.length)).compactMap { Int(ns.substring(with: $0.range(at: 1))) })
     // Shadows follow the height of the part: the old key, slider and knob shadow values keep their index and their value in the
     // scene files, and nothing reads them. Every other parameter is read.
-    let retired = Set([23] + Array(62...68) + Array(100...107) + Array(133...139))
-    XCTAssertEqual([23, 62, 68, 100, 107, 133, 139].map { TEShellVisuals.parameterNames[$0] },
-                   ["pocket.cast", "cast.disabledWeight", "cast.fade1", "slot.contact", "slot.soft1", "knob.castLength", "knob.seat"])
+    let retired = Set(TEShellVisuals.parameterNames.indices.filter { index in
+      let name = TEShellVisuals.parameterNames[index]
+      return name == "pocket.cast" || ["cast.", "slot.contact", "slot.soft", "knob.cast", "knob.seat"].contains { name.hasPrefix($0) }
+    })
+    XCTAssertEqual(retired.count, 23)
     XCTAssertTrue(used.isDisjoint(with: retired), "a retired parameter is read again")
     XCTAssertEqual(used, Set(0..<TEShellVisuals.parameterNames.count).subtracting(retired))
   }
 
   /// The aluminium hull reads its lobe from slot 17 of the block (uMetal).
   func testPackedUniformBlockHoldsTheHullMaterial() throws {
-    let expected: [String: [Float]] = ["silver": [0.4, 7, 1.45, 0.9], "black": [0.41, 7, 1.35, 0.9]]
+    let expected: [String: [Float]] = ["silver": [0.4, 7], "black": [0.41, 7]]
     for theme in TEShellScene.themes {
       let scene = try TEShellScene.bundled(theme)
       let packed = try TEShellUniforms.pack(scene.uniforms)
       XCTAssertEqual(packed.count * MemoryLayout<Float>.stride, TEShellUniforms.byteCount, theme)
-      XCTAssertEqual(Array(packed[68..<72]), try XCTUnwrap(expected[theme]), theme)
-      let plain = try TEShellUniforms.pack(scene.uniforms, overrides: ["uMetal": [0, 0, 0, 0]])
-      XCTAssertEqual(packed.indices.filter { packed[$0] != plain[$0] }, [68, 69, 70, 71], theme)
+      XCTAssertEqual(Array(packed[68..<70]), try XCTUnwrap(expected[theme]), theme)
+      let plain = try TEShellUniforms.pack(scene.uniforms, overrides: ["uMetal": [0, 0]])
+      XCTAssertEqual(packed.indices.filter { packed[$0] != plain[$0] }, [68, 69], theme)
     }
   }
 
-  /// Mean colour of small areas of the hull, knob ring, LCD frame and a key slot against the approved aluminium reference of
-  /// each finish drawn by WebKit (capture-reference.mjs). The whole-image comparison stays in tools/compare.mjs.
+  /// Mean colour of small areas of the hull, knob ring, LCD frame and a key slot against the approved material reference of
+  /// each finish. The whole-image comparison stays in tools/compare.mjs.
   func testHullMaterialMatchesTheApprovedFinish() throws {
     let r = try renderer()
     // Device pixels of the canvas at DPR 2: x, y, width, height, then the mean R, G, B.
     let areas: [String: [(name: String, box: [Int], mean: [Double])]] = [
       "silver": [
-        ("face left", [136, 700, 16, 16], [209.36, 210.36, 211.36]),
-        ("face right", [1250, 700, 16, 16], [199.77, 200.73, 201.69]),
-        ("face lower right", [1240, 1150, 16, 16], [207.44, 208.44, 209.44]),
-        ("knob ring", [1072, 1104, 16, 16], [196.24, 197.21, 199.02]),
-        ("LCD edge", [1248, 500, 8, 64], [147.41, 148.13, 148.84]),
-        ("key pocket", [188, 226, 40, 8], [149.04, 149.90, 150.78]),
-        ("lit top cut", [600, 128, 16, 3], [218.77, 219.81, 220.85]),
-        ("lit left cut", [128, 700, 3, 16], [216.52, 217.56, 218.60]),
-        ("shadowed bottom cut", [600, 1181, 16, 3], [155.79, 156.60, 157.27]),
-        ("knob ring below the cap", [1118, 1120, 16, 6], [138.89, 139.55, 140.90]),
-        ("plate below a key", [188, 509, 32, 6], [191.33, 192.22, 193.14]),
-        ("LCD glass top", [736, 228, 64, 4], [44.57, 44.75, 44.96]),
-        ("slider track top", [572, 164, 64, 4], [160.45, 161.45, 162.45]),
+        ("face left", [136, 700, 16, 16], [203.44, 204.41, 205.38]),
+        ("face right", [1250, 700, 16, 16], [176.79, 177.67, 178.52]),
+        ("face lower right", [1240, 1150, 16, 16], [171.12, 171.97, 172.8]),
+        ("knob ring", [1072, 1104, 16, 16], [165.82, 166.63, 168.16]),
+        ("LCD edge", [1248, 500, 8, 64], [155.1, 155.86, 156.62]),
+        ("key pocket", [188, 226, 40, 8], [151.63, 152.48, 153.33]),
+        ("lit top cut", [600, 128, 16, 3], [206.56, 207.48, 208.5]),
+        ("lit left cut", [128, 700, 3, 16], [195.67, 196.6, 197.6]),
+        ("shadowed bottom cut", [600, 1181, 16, 3], [141.42, 142.13, 142.9]),
+        ("knob ring below the cap", [1118, 1120, 16, 6], [125.05, 125.7, 126.91]),
+        ("plate below a key", [188, 509, 32, 6], [209.08, 210.08, 211.08]),
+        ("LCD glass top", [736, 228, 64, 4], [56.94, 57.21, 57.48]),
+        ("slider track top", [572, 164, 64, 4], [161.87, 162.88, 163.88]),
       ],
       "black": [
-        ("face left", [136, 700, 16, 16], [54.64, 55.64, 57.64]),
-        ("face right", [1250, 700, 16, 16], [52.95, 53.93, 55.92]),
-        ("face lower right", [1240, 1150, 16, 16], [52.91, 53.91, 55.91]),
-        ("knob ring", [1072, 1104, 16, 16], [49.75, 50.71, 53.57]),
-        ("LCD edge", [1248, 500, 8, 64], [42.33, 43.13, 44.70]),
-        ("key pocket", [188, 226, 40, 8], [52.03, 52.86, 55.12]),
-        ("lit top cut", [600, 128, 16, 3], [84.56, 86.10, 89.21]),
-        ("lit left cut", [128, 700, 3, 16], [81.23, 82.62, 85.83]),
-        ("shadowed bottom cut", [600, 1181, 16, 3], [40.08, 40.90, 42.44]),
-        ("knob ring below the cap", [1118, 1120, 16, 6], [25.78, 26.33, 27.80]),
-        ("plate below a key", [188, 509, 32, 6], [49.14, 50.04, 51.85]),
-        ("LCD glass top", [736, 228, 64, 4], [13.44, 13.68, 14.17]),
-        ("slider track top", [572, 164, 64, 4], [12.15, 13.15, 15.15]),
+        ("face left", [136, 700, 16, 16], [39.93, 40.66, 42.09]),
+        ("face right", [1250, 700, 16, 16], [36.9, 37.59, 38.92]),
+        ("face lower right", [1240, 1150, 16, 16], [32.68, 33.27, 34.52]),
+        ("knob ring", [1072, 1104, 16, 16], [30.67, 31.25, 33.02]),
+        ("LCD edge", [1248, 500, 8, 64], [41.07, 41.88, 43.38]),
+        ("key pocket", [188, 226, 40, 8], [54.5, 55.37, 57.68]),
+        ("lit top cut", [600, 128, 16, 3], [92.08, 93.83, 97.13]),
+        ("lit left cut", [128, 700, 3, 16], [73.31, 74.69, 77.42]),
+        ("shadowed bottom cut", [600, 1181, 16, 3], [39.04, 39.5, 40.5]),
+        ("knob ring below the cap", [1118, 1120, 16, 6], [18.06, 18.48, 19.5]),
+        ("plate below a key", [188, 509, 32, 6], [47.64, 48.54, 50.25]),
+        ("LCD glass top", [736, 228, 64, 4], [12.88, 13.07, 13.55]),
+        ("slider track top", [572, 164, 64, 4], [12.55, 13.58, 15.61]),
       ],
     ]
     for theme in TEShellScene.themes {
@@ -188,8 +190,7 @@ final class TEShellRenderTests: XCTestCase {
     let glanceGlass = CGRect(x: 10, y: 42, width: 332, height: 344)
     for theme in TEShellScene.themes {
       for scale in [CGFloat(1), 2] {
-        let glance = TECompactPlate.Request(size: glanceSize, radius: 12, reflectionHeight: 352,
-                                            dark: theme == "black", scale: scale,
+        let glance = TECompactPlate.Request(surface: .glance, size: glanceSize, radius: 12, dark: theme == "black", scale: scale,
                                             keys: glanceKeys, glass: glanceGlass, cells: [])
         try capture("glance", theme, glance, using: r)
         for (width, footer) in [(48, 6), (56, 8), (64, 10)] {
@@ -198,8 +199,8 @@ final class TEShellRenderTests: XCTestCase {
             CGRect(x: 0, y: 26 + CGFloat(index) * (side + 2), width: side, height: side)
           }
           let height = cells[3].maxY + CGFloat(footer)
-          let widget = TECompactPlate.Request(size: CGSize(width: side, height: height), radius: 9,
-                                             reflectionHeight: height, dark: theme == "black", scale: scale,
+          let widget = TECompactPlate.Request(surface: .widget(dockedTo: nil), size: CGSize(width: side, height: height),
+                                             radius: 9, dark: theme == "black", scale: scale,
                                              keys: [CGRect(x: 4, y: 4, width: side - 8, height: 18)],
                                              glass: nil, cells: cells)
           try capture("widget_\(width)", theme, widget, using: r)

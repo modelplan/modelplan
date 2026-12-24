@@ -38,8 +38,16 @@ public struct TEShellScene: Codable, Sendable {
   public let uniforms: [String: [Double]]
   /// Material parameters (D833): every light, shadow and finish constant of the shader, by name.
   public let params: [String: Double]
-  /// What Glance ("glance") and the edge widget ("widget") change in `params` (TECompactPlate).
+  /// What Glance ("glance"), the edge widget ("widget") and the Settings windows ("window") change in `params`.
   public var surfaces: [String: [String: Double]]?
+
+  /// The material of one of those surfaces: the Deck's values with its own on top, nothing else.
+  func params(of surface: String) throws -> [String: Double] {
+    guard let values = surfaces?[surface], !values.isEmpty else {
+      throw TEShellError.encode("scene \(theme) lacks the values of the \(surface)")
+    }
+    return params.merging(values) { _, own in own }
+  }
 
   /// Canvas size in CSS px (uCanvas).
   public var canvasPoints: (width: Double, height: Double) {

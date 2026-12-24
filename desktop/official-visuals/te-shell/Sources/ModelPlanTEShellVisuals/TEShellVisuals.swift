@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0
 // Copyright (c) 2026 ModelPlan. All rights reserved.
 // The official TE shell material (D822): the Metal port of the frozen D26 v2 prototype shader (D845) with the approved
-// metal, edge, keys and light of the Deck, Glance and the edge widget, and its scene files (geometry uniforms and the material parameter table, D833). Portions of the lighting maths are derived from oyn
+// metal, edge, keys and light of the Deck, Glance and the edge widget, and its scene files (geometry uniforms and the
+// material parameter table, D833). Portions of the lighting maths are derived from oyn
 // (MIT, Copyright (c) 2026 govizlora); that notice is in desktop/native/ModelPlanTEShell/LICENSE-oyn.txt and those portions keep their MIT grant.
 import Foundation
 import ModelPlanResourceLookup
@@ -314,7 +315,7 @@ struct TEUniforms {
   float4 plateTop; // xyz uPlateTop
   float4 plateK;   // x uPlateGrain, y uPlateLift, z uRigK, w uPlateOff (retired)
   float4 dock;     // xy uDock (unit step to the screen edge a docked widget touches, else 0), z uChamfer (retired), w uDish
-  float4 sheenDA;  // xy uSheenDir, zw uSheenAt (both retired)
+  float4 slot11;   // free: keeps the later slots in place
   float4 knob;     // uKnob: cx, cy, angle, press
   float4 thumb;    // uThumb
   float4 cap;      // x uCapCrown, y uCapGloss, z uCapRough (both retired), w uRecKeyShadow
@@ -583,15 +584,16 @@ static float3 lampTone(thread Ctx& C, float3 face, float2 n, float k, float up, 
   return face * (1. + k * (up * toLamp(C, n) - down * offLamp(C, n)));
 }
 // The anodised face under the even slope: one tone, the broad lamp lobe and the grain (also returned alone).
-// Drawn once per pixel, for the plate and the knob ring.
-static float3 anodised(thread Ctx& C, float2 p, float2 world, float even, thread float& specks) {
+// Drawn once per pixel, for the plate and the knob ring. Under opaque glass the grain is left out.
+static float3 anodised(thread Ctx& C, float2 p, float2 world, float even, bool covered, thread float& specks) {
   float3 L = normalize(uRecLamp - float3(world, RMS * RDECK));
   float2 H = L.xy / (1. + L.z);
   float2 axis = sun89(C);
   float a = dot(axis, H), b = dot(float2(-axis.y, axis.x), H);
   float w = uMetal.x;
   float spec = exp(-(a * a + P[110] * b * b) / (w * w));
-  float tilt = blast(C, p);
+  float tilt = 0.;
+  if (!covered) tilt = blast(C, p);
   float grain = P[111] * tilt * (P[112] + P[113] * sqrt(spec)) + P[114] * (tilt * tilt - P[115]);
   if (grain < 0.) grain *= P[149];
   specks = grain * uPlateGrain;
@@ -754,10 +756,19 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
   } else tint += P[42] * 1. * clamp((P[9] - world.y) / P[10], 0., 1.);
   float z = RMS * RDECK;
   bool inWell = false; float3 col = float3(0.);
+  // Deep under the glass of the large screen no metal shows.
+  bool covered = false;
+  for (int i = 0; i < MAXW; i++) { if (i >= uNW) break;
+    if (uWP[i].w < 3.5) continue;
+    float2 h = uW[i].zw * .5 * uRecK;
+    float sd = rbox(world - rW(C, uW[i].xy + uW[i].zw * .5), h, min(uWP[i].x * uRecK, min(h.x, h.y)));
+    covered = covered || -sd / uRecK > WALL89 + SEAL89 + PRINT89 + aa;
+  }
   // The hull face, computed once for the plate and for every mouth cut into it.
   float2 lamp = lampLight(C, p); float light = lamp.x * lamp.y;
-  float specks; float3 plate = anodised(C, p, world, lamp.x, specks);
-  float3 hull = outerEdge(C, plate * lamp.y, specks * lamp.y, lamp.y, edgeDir(lp, hW, cornerW), -dW / uRecK, p, world, hW);
+  float specks; float3 plate = anodised(C, p, world, lamp.x, covered, specks);
+  float3 hull = plate;
+  if (!covered) hull = outerEdge(C, plate * lamp.y, specks * lamp.y, lamp.y, edgeDir(lp, hW, cornerW), -dW / uRecK, p, world, hW);
   for (int i = 0; i < MAXW; i++) { if (i >= uNW) break;
     float4 w = uW[i]; float4 wp = uWP[i];
     float2 cW = rW(C, w.xy + w.zw * .5); float2 h = w.zw * .5 * uRecK; float corner = min(wp.x * uRecK, min(h.x, h.y));

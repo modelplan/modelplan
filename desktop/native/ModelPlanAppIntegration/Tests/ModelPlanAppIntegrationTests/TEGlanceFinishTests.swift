@@ -26,8 +26,8 @@ import ModelPlanTEShell
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
             body.draw(bounds)
             let actual = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
-            let unshaded = try XCTUnwrap(empty.image(size: size, radius: TEGlanceGeometry.cornerRadius,
-                dark: finish == .black, scale: 1, keys: [], reflectionHeight: 352))
+            let unshaded = try XCTUnwrap(empty.image(.glance, size: size, radius: TEGlanceGeometry.cornerRadius,
+                dark: finish == .black, scale: 1, keys: []))
             let reference = NSBitmapImageRep(cgImage: try XCTUnwrap(unshaded.cgImage(forProposedRect: nil, context: nil, hints: nil)))
             func red(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> CGFloat {
                 try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
@@ -35,11 +35,12 @@ import ModelPlanTEShell
             for (x, y) in [(100, 0), (0, 75), (100, 25)] {
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
-            // The wells end at y=38. The sample at y=39 measures the cast shadow on the hull.
+            // The caps end at y=36 and x=256. The slot is the first point outside them; a key is low, so the plate is
+            // clear again at y=38.
             let samples: [((Int, Int), (Int, Int), CGFloat)] = [
+                ((220, 36), (304, 36), 0.5),
+                ((256, 24), (340, 24), 0.5),
                 ((220, 37), (304, 37), 0.08),
-                ((257, 24), (341, 24), 0.08),
-                ((220, 39), (304, 39), 0.03),
             ]
             for (alert, expand, minimumShade) in samples {
                 func relativeShade(_ sample: (Int, Int)) throws -> CGFloat {
@@ -52,6 +53,9 @@ import ModelPlanTEShell
                 XCTAssertGreaterThan(expandShade, minimumShade, "\(finish), \(expand)")
                 XCTAssertEqual(alertShade, expandShade, accuracy: 0.06, "\(finish)")
             }
+            for x in [220, 304] { XCTAssertEqual(try red(actual, x, 38), try red(reference, x, 38), accuracy: 2.0 / 255, "\(finish), \(x)") }
+            // The cap itself is drawn here; the page above writes only its words.
+            XCTAssertLessThan(try red(actual, 220, 24), 0.6 * (finish == .silver ? try red(reference, 220, 24) : 1), "\(finish) cap")
         }
     }
 

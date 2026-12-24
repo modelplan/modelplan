@@ -478,7 +478,7 @@ public enum TEDesignParams {
     public static let tierDY: [Double] = [0.1, 0.1, -10, 0.1, 0.1]
     public static let exhaustedBrandOpacity: Double = 0.52
     public static let emptyNumberOpacity: Double = 0.35
-    public static let note: String = "D26 frozen prototype, P2-23 review 1, items 1-9. Icon paths from the prototype (PI21 and close/next/alert), transcribed as absolute coordinates per section A.2. Top-left origin, point units. Model SVG text inherits 0.22 pt letter spacing from .k7 in WebKit, with no additional tracking. The star path uses the reviewed radius and a quarter-point rounded edge to match the antialiased tips at 2x. Ink on the hull (silver range and tier; black brand, tier and current) follows the approved aluminium hull, read from its computed styles in WebKit."
+    public static let note: String = "D26 frozen prototype, P2-23 review 1, items 1-9. Icon paths from the prototype (PI21 and close/next/alert), transcribed as absolute coordinates per section A.2. Top-left origin, point units. Model SVG text inherits 0.22 pt letter spacing from .k7 in WebKit, with no additional tracking. The star path uses the reviewed radius and a quarter-point rounded edge to match the antialiased tips at 2x. Ink on the hull (silver range and tier; black brand, tier and current) follows the approved metal: the silver range and tier names are dark enough for the lower right of the plate, where the light is weakest."
     public static let brandBaseline: Double = 43.24
     public static let brandTracking: Double = 0.065
     public static let medium: Double = 500
@@ -522,12 +522,12 @@ public enum TEDesignParams {
     public static let tierStarRadius: Double = 5.26
     public enum Silver {
       public static let brand: [Double] = [65, 66, 68]
-      public static let range: [Double] = [74, 75, 77]
+      public static let range: [Double] = [54, 55, 58]
       public static let grey: [Double] = [244, 244, 240]
       public static let nextDisabled: [Double] = [140, 141, 143]
       public static let page: [Double] = [26, 26, 26]
       public static let number: [Double] = [236, 236, 232]
-      public static let tier: [Double] = [74, 75, 77]
+      public static let tier: [Double] = [54, 55, 58]
       public static let current: [Double] = [43, 44, 45]
     }
     public enum Black {

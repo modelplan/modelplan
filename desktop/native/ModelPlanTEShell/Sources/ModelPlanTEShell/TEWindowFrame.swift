@@ -197,7 +197,6 @@ import ModelPlanShellInterface
     uniforms["uOrigin"] = [pad, pad]
     uniforms["uDevice"] = size
     uniforms["uPlateR"] = [WindowDesign.Plate.radius]
-    uniforms["uPlateRR"] = [WindowDesign.Plate.radius]
     uniforms["uKnob"] = [-1000, -1000, 0, 0]
     uniforms["uThumb"] = [0, 0, 0, 0]
     let keys = navigation.prefix(TEShellUniforms.partSlots)
@@ -216,7 +215,7 @@ import ModelPlanShellInterface
     uniforms["uWP"] = Array(repeating: [9.0, 3, 7, 4], count: screens.count).flatMap { $0 }
     let scene = TEShellScene(theme: template.theme, source: template.source, browser: template.browser, size: size,
                              pixels: canvas.map { Int(($0 * key.scale).rounded()) }, dpr: key.scale,
-                             uniforms: uniforms, params: template.params)
+                             uniforms: uniforms, params: try template.params(of: "window"))
     let selectionLamps = surface.parts.filter {
       $0.kind == .lamp && key.selection != nil && $0.parent == key.selection
     }

@@ -383,12 +383,12 @@
    0.76
   ],
   "uSheenAt": [
-   150,
-   105
+   210,
+   190
   ],
   "uSheenDir": [
    1,
-   -0.75
+   -0.62
   ],
   "uThumb": [
    270,
@@ -865,6 +865,10 @@
    "fall.depth": 0.28004,
    "edge.crestWidth": 0.42,
    "edge.cornerRun": 55
+  },
+  "window": {
+   "fall.across": 0,
+   "fall.depth": 0
   }
  }
 }
