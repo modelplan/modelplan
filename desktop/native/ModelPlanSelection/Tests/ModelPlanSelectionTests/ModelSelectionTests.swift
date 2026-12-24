@@ -205,3 +205,6 @@ final class ModelSelectionTests: XCTestCase {
         XCTAssertEqual(result.rowIDs, Array(result.orderedIDs.prefix(3)))
     }
 }
+
+// Throwaway proof for #3032: a deliberate compile error in a test file.
+private let deliberateCompileError3032: Int = "not an Int"
