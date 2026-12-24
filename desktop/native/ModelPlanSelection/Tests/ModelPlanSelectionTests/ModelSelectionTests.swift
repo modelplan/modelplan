@@ -205,3 +205,8 @@ final class ModelSelectionTests: XCTestCase {
         XCTAssertEqual(result.rowIDs, Array(result.orderedIDs.prefix(3)))
     }
 }
+
+// Throwaway proof for #3032: a deliberate failing test in a touched package.
+final class DeliberateFailure3032Tests: XCTestCase {
+    func testDeliberatePackageFailure() { XCTFail("deliberate package failure for #3032") }
+}
