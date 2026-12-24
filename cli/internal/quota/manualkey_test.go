@@ -205,7 +205,7 @@ func TestManualKeyOutcomes(t *testing.T) {
 	if got := TestManualKey(context.Background(), nil, "zai", "bad key", "global", time.Now()); got != ManualKeyNotAccepted {
 		t.Fatalf("malformed = %s", got)
 	}
-	if got := TestStoredManualKey(context.Background(), nil, t.TempDir(), "zai", time.Now()); got != ManualKeyNoKey {
+	if got := TestStoredManualKey(context.Background(), nil, t.TempDir(), "zai", time.Now(), nil); got != ManualKeyNoKey {
 		t.Fatalf("no stored key = %s", got)
 	}
 }

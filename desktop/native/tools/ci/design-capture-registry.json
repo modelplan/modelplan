@@ -331,6 +331,51 @@
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
+    "2776-te-widget-lamp": {
+      "filter": "DesignCaptureWidget/testHostedDesignCapture2776WidgetLamp",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_WIDGET_UNREAD"
+      ],
+      "npmBuild": false,
+      "outputs": [
+        "widget-lamp-off-silver-1x.png",
+        "widget-lamp-off-silver-3x.png",
+        "widget-lamp-unread-silver-1x.png",
+        "widget-lamp-unread-silver-3x.png",
+        "widget-lamp-deck-open-silver-1x.png",
+        "widget-lamp-deck-open-silver-3x.png",
+        "widget-lamp-off-black-1x.png",
+        "widget-lamp-off-black-3x.png",
+        "widget-lamp-unread-black-1x.png",
+        "widget-lamp-unread-black-3x.png",
+        "widget-lamp-deck-open-black-1x.png",
+        "widget-lamp-deck-open-black-3x.png"
+      ],
+      "verifier": null
+    },
+    "2794-te-widget-float": {
+      "filter": "DesignCaptureWidget/testHostedDesignCapture2794WidgetFloat",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "widget-docked-silver-display.png",
+        "widget-docked-silver-2x.png",
+        "widget-floating-silver-display.png",
+        "widget-floating-silver-2x.png",
+        "widget-docked-black-display.png",
+        "widget-docked-black-2x.png",
+        "widget-floating-black-display.png",
+        "widget-floating-black-2x.png",
+        "position-line.txt"
+      ],
+      "verifier": null
+    },
     "2404-te-settings-pages": {
       "filter": "DesignCapture2404/testHostedDesignCapture2404SettingsPages",
       "harnessFiles": [
@@ -385,6 +430,116 @@
         "pressed.png",
         "keyboard-focus.png",
         "disabled.png"
+      ],
+      "verifier": null
+    },
+    "2592-te-widget-timeout": {
+      "filter": "DesignCapture2592/testHostedDesignCapture2592WidgetTimeout",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2592.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "widget-timeout-silver-small-en-US.png",
+        "widget-timeout-silver-small-zh-CN.png",
+        "widget-timeout-silver-medium-en-US.png",
+        "widget-timeout-silver-medium-zh-CN.png",
+        "widget-timeout-silver-large-en-US.png",
+        "widget-timeout-silver-large-zh-CN.png",
+        "widget-timeout-black-small-en-US.png",
+        "widget-timeout-black-small-zh-CN.png",
+        "widget-timeout-black-medium-en-US.png",
+        "widget-timeout-black-medium-zh-CN.png",
+        "widget-timeout-black-large-en-US.png",
+        "widget-timeout-black-large-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "2848-te-widget-strip": {
+      "filter": "DesignCaptureWidget/testHostedDesignCapture2848WidgetStrip",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "strip-rest-silver-display.png",
+        "strip-rest-silver-2x.png",
+        "strip-hover-silver-display.png",
+        "strip-hover-silver-2x.png",
+        "strip-open-silver-display.png",
+        "strip-open-silver-2x.png",
+        "strip-rest-black-display.png",
+        "strip-rest-black-2x.png",
+        "strip-hover-black-display.png",
+        "strip-hover-black-2x.png",
+        "strip-open-black-display.png",
+        "strip-open-black-2x.png"
+      ],
+      "verifier": null
+    },
+    "2088-te-widget-face": {
+      "filter": "DesignCaptureWidget/testHostedDesignCapture2088WidgetFace",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "widget-face-1-silver-small-en-US.png",
+        "widget-face-1-silver-small-zh-CN.png",
+        "widget-face-1-silver-medium-en-US.png",
+        "widget-face-1-silver-medium-zh-CN.png",
+        "widget-face-1-silver-large-en-US.png",
+        "widget-face-1-silver-large-zh-CN.png",
+        "widget-face-1-black-small-en-US.png",
+        "widget-face-1-black-small-zh-CN.png",
+        "widget-face-1-black-medium-en-US.png",
+        "widget-face-1-black-medium-zh-CN.png",
+        "widget-face-1-black-large-en-US.png",
+        "widget-face-1-black-large-zh-CN.png",
+        "widget-face-3-silver-small-en-US.png",
+        "widget-face-3-silver-small-zh-CN.png",
+        "widget-face-3-silver-medium-en-US.png",
+        "widget-face-3-silver-medium-zh-CN.png",
+        "widget-face-3-silver-large-en-US.png",
+        "widget-face-3-silver-large-zh-CN.png",
+        "widget-face-3-black-small-en-US.png",
+        "widget-face-3-black-small-zh-CN.png",
+        "widget-face-3-black-medium-en-US.png",
+        "widget-face-3-black-medium-zh-CN.png",
+        "widget-face-3-black-large-en-US.png",
+        "widget-face-3-black-large-zh-CN.png",
+        "widget-face-8-silver-small-en-US.png",
+        "widget-face-8-silver-small-zh-CN.png",
+        "widget-face-8-silver-medium-en-US.png",
+        "widget-face-8-silver-medium-zh-CN.png",
+        "widget-face-8-silver-large-en-US.png",
+        "widget-face-8-silver-large-zh-CN.png",
+        "widget-face-8-black-small-en-US.png",
+        "widget-face-8-black-small-zh-CN.png",
+        "widget-face-8-black-medium-en-US.png",
+        "widget-face-8-black-medium-zh-CN.png",
+        "widget-face-8-black-large-en-US.png",
+        "widget-face-8-black-large-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "2365-te-glance-fallback-plate": {
+      "filter": "DesignCapture2365/testHostedDesignCapture2365GlanceFallbackPlate",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2365.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_GLANCE_FALLBACK_KEYS"
+      ],
+      "npmBuild": false,
+      "outputs": [
+        "glance-fallback-plate-silver-1x.png",
+        "glance-fallback-plate-silver-keys-8x.png",
+        "glance-fallback-plate-black-1x.png",
+        "glance-fallback-plate-black-keys-8x.png"
       ],
       "verifier": null
     }

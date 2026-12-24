@@ -3,19 +3,19 @@ import { nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teGapSpan, teGlanceConclusion, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
+import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
 import { glanceConclusion, glanceRowHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
 import { bar, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { displayedWindow, hasRetainedQuota, PAGE_SIZE, planWide, quotaCells } from '../quota.js';
+import { displayedWindow, hasRetainedQuota, lapsesAt, PAGE_SIZE, planWide, quotaCells } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML, tapeNoteText, tapePlateTime } from '../tape.js';
-import { eventNeighbours, plateOffset, readingOffset, tapeView } from '../tape-input.js';
+import { countdownOffset, eventNeighbours, plateOffset, readingOffset, tapeView } from '../tape-input.js';
 import { canPush } from '../tape-push.js';
 import { countedDay, sameLocalDay, subscriptionUsageTotals } from '../usage.js';
 
@@ -27,6 +27,9 @@ function labelReset(c: TE, label: string, time: string, reset: string, depleted:
 
 export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean, compactWindow = '', narrow = false): string {
   if (!window || window.remaining === null) return '<span class="te-missing"></span>';
+  // A one-time grant ends at its expiry and never resets: a scrubbed moment past it shows no quota.
+  const expiry = lapsesAt(window) - now - readingOffset(c, now);
+  if (expiry <= 0) return '<span class="te-missing"></span>';
   const stale = row.stale || window.stale;
   const keptWindow = window.stale && !row.stale;
   const remaining = projectedRemaining(window, stale ? now : now + readingOffset(c, now), now)!;
@@ -35,7 +38,9 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   // window the engine calls full may run over (AUD-07), so it is never written as used up.
   const number = !window.full && !c.showUsed && amount === 0 ? c.text('used') : String(Math.round(amount));
   const until = window.reset - now - readingOffset(c, now);
-  const reset = !keptWindow && until > 0 ? c.since(until / 60_000) : '';
+  // A window that has reset by the preview's instant has no countdown, whatever time the plate shows.
+  const left = window.reset - now - countdownOffset(c, now);
+  const reset = !keptWindow && until > 0 && left > 0 ? c.since(left / 60_000) : '';
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
@@ -59,6 +64,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
       ${keptWindow ? `<small>${html([label, teTapeWords[c.appearance.locale].tapeNoReading].filter(Boolean).join(' · '))}</small>` :
+        expiry < Infinity ? `<small>${label ? html(label) + ' · ' : ''}<span>${html(teExpiryText(c.appearance.locale, c.since((lapsesAt(window) - now - countdownOffset(c, now)) / 60_000)))}</span></small>` :
         unknownReset ? `<small>${label ? html(label) + ' · ' : ''}<span>${teQuotaWords[c.appearance.locale].unknownReset}</span></small>` :
         label && description && !overage ? labelReset(c, label, description, reset, remaining === 0) :
         label || description ? `<small${overage ? ` class="te-overage-reset"${narrow ? ` title="${html(teOverageReset(c.appearance.locale, reset))}"` : ''}` : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
@@ -192,7 +198,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.preview && key && !c.holdingDial) return compare(c, key);
   if (selected?.consent || waiting || c.scope.startsWith('consent:')) return consentPanel(c);
-  if (selected?.failed) return unread(c, selected);
+  if (selected?.failed) return unread(c, selected, now);
   const summary = c.model?.data.projection.rowsSummary;
   const readersOff = summary?.state === 'readers_off' ? summary.text : c.readersOffText;
   if (!c.rows.length && readersOff) return `<h2>${html(c.local(readersOff))}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
@@ -220,7 +226,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const bank = event ? Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE) : 0;
   const pageNote = !selected && bank !== c.page ? events.page(bank + 1) : '';
   // Spec section 5: in the preview the time is on the plate, so the event text carries none.
-  const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week).text;
+  const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week, event!.dateOnly).text;
   const eventText = event && (() => {
     const time = when(event.kind === 'forecast');
     const window = event.window ? teWindowWord(locale, event.window.wire) : '';
@@ -237,7 +243,9 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
     basisAt < 0 ? '' : `<small>${html(eventText.slice(basisAt))}</small>`}` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
-  const stamp = previewAt ? tapePlateTime(locale, previewAt.getTime(), now, c.shortTime(previewAt.getTime())) : '';
+  // #2702: previewing a date-only announcement itself, the plate says its day without a clock.
+  const stamp = !previewAt ? '' : current?.dateOnly ? tapeEventTime(locale, current.at, now, false, true).text :
+    tapePlateTime(locale, previewAt.getTime(), now, c.shortTime(previewAt.getTime()));
   const preview = teCommonWords[locale].previewBadge.trimEnd();
   const fullEvent = eventText ? [selected ? '' : eventName, eventText].filter(Boolean).join(' ') : '';
   const heading = previewAt ? [preview + ' ' + stamp, fullEvent].filter(Boolean).join(' · ') : fullEvent || fallback;
@@ -304,7 +312,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
     const reserve = !c.glance && c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
-    const status = observe(c, row, now) || [plan, reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
+    const status = observe(c, row, now, c.glance || !selected) || [plan, reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
     const summary = `<strong>${rowBrand(c, row)}<span>
         ${nameHTML(name, 'span', 'te-reading-name')}
         ${nameHTML(status, 'small')}</span></strong>`;

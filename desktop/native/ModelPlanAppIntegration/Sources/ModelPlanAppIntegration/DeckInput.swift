@@ -186,13 +186,31 @@ struct DeckTierTarget {
     private var heldTier: TEEffortLevel?
     private let targets: [DeckTierTarget]
 
-    func tier(at point: CGPoint) -> TEEffortLevel? {
+    private func printedTier(at point: CGPoint) -> TEEffortLevel? {
         guard let knob = parts["knob"] else { return nil }
         let rect = knob.part.rect
         let center = CGPoint(x: rect.x + rect.w / 2, y: rect.y + rect.h / 2)
-        guard let level = targets.first(where: { $0.contains(point, center: center) })?.level,
-              self.knob.offered.contains(level) else { return nil }
-        return level
+        return targets.first(where: { $0.contains(point, center: center) })?.level
+    }
+    func tier(at point: CGPoint) -> TEEffortLevel? {
+        printedTier(at: point).flatMap { knob.offered.contains($0) ? $0 : nil }
+    }
+    /// A printed tier the model lacks. It releases nothing: a press or hover only says why.
+    func missingTier(at point: CGPoint) -> TEEffortLevel? {
+        printedTier(at: point).flatMap { knob.offered.contains($0) ? nil : $0 }
+    }
+    private var hoveredMissingTier: TEEffortLevel?
+    private var tierHintTimer: Timer?
+    /// A hover waits as long as it does on a locked key. Nil ends it.
+    func hoverTier(at point: CGPoint?) {
+        let level = point.flatMap { missingTier(at: $0) }
+        guard level != hoveredMissingTier else { return }
+        hoveredMissingTier = level
+        tierHintTimer?.invalidate()
+        guard let level else { return }
+        tierHintTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showLockHint(missing: level) }
+        }
     }
     private var suspended = false
     private var hasSheet: Bool { deck.window?.hasDeckInputSheet == true }
@@ -357,7 +375,8 @@ struct DeckTierTarget {
         if lock != nil && (previous?.inputLock != frame.inputLock || previous?.tour?.lockReason != frame.tour?.lockReason) {
             cancel(.controlDisabled)
         }
-        let reduce = deck.controls.presentation?.reduceMotion == true || deck.controls.presentation?.teMotionOff == true
+        // `reduceMotion` is already the effective value; `teMotionOff` means the user chose motion (#2608).
+        let reduce = deck.controls.presentation?.reduceMotion == true
         knob.reduceMotion = reduce
         lever.reduceMotion = reduce
         let offered = TEEffortLevel.allCases.filter { !disabled.contains("knob-tier-" + $0.code.lowercased()) }
@@ -546,13 +565,24 @@ struct DeckTierTarget {
               let window = view.window, window.isKeyWindow else { return }
         send(.lockedKeyHint(.init(partId: view.id)))
     }
+    /// A printed tier is no part: the event names it as the frame's disabled list does.
+    func showLockHint(missing level: TEEffortLevel) {
+        guard !suspended, !hasSheet, inputLock == nil, let view = parts["knob"], view.enabled,
+              !knob.offered.contains(level), let window = view.window, window.isKeyWindow else { return }
+        send(.lockedKeyHint(.init(partId: "knob-tier-" + level.code.lowercased())))
+    }
 
     func begin(_ view: DeckPartView, at p: CGPoint, forceTouch: Bool = false) {
         if !view.enabled { showLockHint(view); return }
         guard canUse(view) else { return }
         pointerPressed()
         if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt {
-            guard let level = tier(at: tierPoint(p, in: view)) else { return }
+            let printed = tierPoint(p, in: view)
+            guard let level = tier(at: printed) else {
+                tierHintTimer?.invalidate()
+                if let missing = missingTier(at: printed) { showLockHint(missing: missing) }
+                return
+            }
             gen = deck.nextPointer()
             let batch = knob.labelDown(level, button: .primary, pointerId: gen)
             guard batch.isEmpty else { return }

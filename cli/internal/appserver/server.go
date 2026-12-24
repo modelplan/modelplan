@@ -32,7 +32,9 @@ type Handler struct {
 	// Control requests are admitted beside the ordinary ones, so a busy engine never refuses
 	// them. The reply is small and carries no data.
 	Control bool
-	Handle  func(context.Context, json.RawMessage, Stamp) (Reply, error)
+	// ClientCapability: only a client that declared it in initialize may call the method.
+	ClientCapability string
+	Handle           func(context.Context, json.RawMessage, Stamp) (Reply, error)
 }
 
 type Reply struct {
@@ -75,8 +77,7 @@ type Server struct {
 	retryTimer                                      *time.Timer
 	retryBackoff                                    time.Duration
 	retryPending                                    bool
-	grantsMu                                        sync.Mutex // guards grants
-	grants                                          int        // consent changes in flight; an ending session waits for them
+	work                                            sync.WaitGroup // view builds and requests in flight; an ending session waits for them
 	initialized, initializing, subscribed, stopping bool
 	rowsPending                                     bool
 	session                                         string
@@ -172,7 +173,9 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 			}
 		}
 	}()
+	s.work.Add(1)
 	go func() {
+		defer s.work.Done()
 		// A failed rebuild is retried with a bounded backoff: a change notification or an
 		// Account Today expiry wake is consumed when it is delivered, so dropping the error
 		// would leave the previous view on screen until some unrelated change (review 11-24 #7).
@@ -206,9 +209,9 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 			<-closerDone
 			<-writerDone
 			<-readDone
-			s.awaitGrants()
-			if backend, ok := s.backend.(interface{ stopCleanup() }); ok {
-				backend.stopCleanup()
+			s.awaitWork()
+			if backend, ok := s.backend.(interface{ StopWriters() }); ok {
+				backend.StopWriters()
 			}
 			return nil
 		case frame, ok := <-frames:
@@ -252,22 +255,19 @@ func (s *Server) cancelAll() {
 	}
 }
 
-// grantDrain bounds how long an ending session waits for consent changes in flight. A consent
-// writer waits up to a second for the publication lock, so a Deny that was waiting behind a
-// frame write still becomes durable before the process exits (#1262 macrevb-1262-1).
-const grantDrain = 3 * time.Second
+// workDrain bounds how long an ending session waits for its view builds and requests. They call
+// the backend, so returning first would let them write after the caller is done with the store
+// (#2867). A consent writer waits up to a second for the publication lock, so a Deny that was
+// waiting behind a frame write still becomes durable before the process exits (#1262 macrevb-1262-1).
+const workDrain = 3 * time.Second
 
-// awaitGrants returns once no consent change is in flight, or after grantDrain.
-func (s *Server) awaitGrants() {
-	deadline := time.Now().Add(grantDrain)
-	for {
-		s.grantsMu.Lock()
-		n := s.grants
-		s.grantsMu.Unlock()
-		if n == 0 || time.Now().After(deadline) {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+// awaitWork returns once no view build or request is in flight, or after workDrain.
+func (s *Server) awaitWork() {
+	idle := make(chan struct{})
+	go func() { s.work.Wait(); close(idle) }()
+	select {
+	case <-idle:
+	case <-time.After(workDrain):
 	}
 }
 
@@ -390,13 +390,7 @@ func (s *Server) dispatch(r wire.Request) {
 		control := len(p.Deny) > 0 || len(p.Forget) > 0
 		s.start(r, false, control, false, func(ctx context.Context) (Reply, error) {
 			defer s.holdCredentialForGrant(p)()
-			s.grantsMu.Lock()
-			s.grants++
-			s.grantsMu.Unlock()
 			result, err := s.backend.Grant(ctx, p)
-			s.grantsMu.Lock()
-			s.grants--
-			s.grantsMu.Unlock()
 			if err != nil && !result.Receipt.Committed {
 				stamp := result.Stamp
 				if stamp.Epoch == "" {
@@ -487,6 +481,11 @@ func (s *Server) dispatch(r wire.Request) {
 		return
 	}
 	handler, ok := s.config.Handlers[r.Method]
+	if ok && handler.ClientCapability != "" {
+		s.mu.Lock()
+		ok = s.clientCapabilities[handler.ClientCapability]
+		s.mu.Unlock()
+	}
 	if !ok || handler.Handle == nil {
 		s.sendError(r.ID, wire.CodeMethodNotFound)
 		return
@@ -574,11 +573,13 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 	base = context.WithValue(base, cockpitPeaksContextKey{}, s.clientCapabilities[CapabilityCockpitPeaksV1])
 	base = context.WithValue(base, cockpitPeakCalendarContextKey{}, s.clientCapabilities[CapabilityCockpitPeakCalendarV1])
 	base = context.WithValue(base, cockpitPublicationStateContextKey{}, s.clientCapabilities[CapabilityCockpitPublicationStateV1])
+	base = context.WithValue(base, cockpitVisibleScopeContextKey{}, s.clientCapabilities[CapabilityCockpitVisibleScopeV1])
 	base = context.WithValue(base, cockpitHistoryContextKey{}, s.clientCapabilities[CapabilityCockpitHistoryV1])
 	base = context.WithValue(base, accountTodayContextKey{}, s.clientCapabilities[CapabilityAccountTodayV1])
 	base = context.WithValue(base, apiAccountsContextKey{}, s.clientCapabilities[CapabilityAPIAccountsV1])
 	base = context.WithValue(base, windowDeadlinesContextKey{}, s.clientCapabilities[CapabilityWindowDeadlinesV1])
 	base = context.WithValue(base, quotaDisplayContextKey{}, s.clientCapabilities[CapabilityQuotaDisplayV1])
+	base = context.WithValue(base, windowExpiryContextKey{}, s.clientCapabilities[CapabilityWindowExpiryV1])
 	ctx, cancel := context.WithTimeout(base, timeout)
 	s.active[key] = activeRequest{cancel: cancel}
 	if control {
@@ -599,7 +600,9 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 	}
 	session := s.session
 	s.mu.Unlock()
+	s.work.Add(1)
 	go func() {
+		defer s.work.Done()
 		defer cancel()
 		if signalDone != nil {
 			defer close(signalDone)
@@ -664,7 +667,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 					s.armAccountTodayDeadline(s.view)
 					s.armUnreadDeadlineLocked(time.Now())
 					reply.Scopes = s.view.Scopes
-					projection := wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1], s.clientCapabilities[CapabilityAPIAccountsV1], s.clientCapabilities[CapabilityWindowDeadlinesV1], s.clientCapabilities[CapabilityQuotaDisplayV1], s.clientCapabilities[CapabilityWidgetRefillV1])
+					projection := wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1], s.clientCapabilities[CapabilityAPIAccountsV1], s.clientCapabilities[CapabilityWindowDeadlinesV1], s.clientCapabilities[CapabilityQuotaDisplayV1], s.clientCapabilities[CapabilityWidgetRefillV1], s.clientCapabilities[CapabilityWindowExpiryV1])
 					unread = s.unreadSnapshotLocked(time.Now())
 					projection.Unread = unread
 					if s.clientCapabilities[CapabilityCockpitPublicationStateV1] {
@@ -727,7 +730,9 @@ func (s *Server) initialize(r wire.Request) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, s.config.RequestTimeout)
+	s.work.Add(1)
 	go func() {
+		defer s.work.Done()
 		defer cancel()
 		s.refreshMu.Lock()
 		token := s.viewTokenBefore()
@@ -986,6 +991,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	deadlinesEnabled := s.clientCapabilities[CapabilityWindowDeadlinesV1]
 	displayEnabled := s.clientCapabilities[CapabilityQuotaDisplayV1]
 	refillEnabled := s.clientCapabilities[CapabilityWidgetRefillV1]
+	expiryEnabled := s.clientCapabilities[CapabilityWindowExpiryV1]
 	publicationStateEnabled := s.clientCapabilities[CapabilityCockpitPublicationStateV1]
 	for key, op := range s.credentials {
 		if op.stamp != v.Stamp {
@@ -1020,7 +1026,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			s.armAccountTodayDeadline(v)
 			s.armUnreadDeadlineLocked(publishAt)
 			s.mu.Unlock()
-			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled, deadlinesEnabled, displayEnabled, refillEnabled)
+			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled, deadlinesEnabled, displayEnabled, refillEnabled, expiryEnabled)
 			projection.Unread = unread
 			if publicationStateEnabled {
 				projection.PublicationState = v.PublicationState

@@ -206,6 +206,15 @@ const SCRIPTS = {
   }]])),
 };
 
+test('#2608 line 3: the steady activity lamp choice reaches the native lamps', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { receive } = await open(page, { native: true });
+  const breathing = async () => (await lastFrame(page)).lamps.filter(lamp => lamp.breathing).length;
+  await expect.poll(breathing).toBeGreaterThan(0);
+  expect(await receive('appearance', { ...appearance, theme: 'day', teSteadyLamp: true })).toBe(true);
+  await expect.poll(breathing).toBe(0);
+});
+
 for (const [title, [name, script]] of Object.entries(SCRIPTS)) {
   test('same states on the web body and the native shell: ' + title, async ({ page }) => {
     const run = async native => {
@@ -714,6 +723,17 @@ test('a tier the model does not publish is named and refused', async ({ page }) 
   expect(frame.disabled.map(part => part.partId).filter(id => id.startsWith('knob-'))).toEqual(['knob-tier-xh', 'knob-tier-max']);
   expect(await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' })).toBe(true);
   expect(await lastFrame(page)).toEqual(frame);
+});
+
+test('a press or hover on a printed tier the model lacks says so on the lower screen', async ({ page }) => {
+  const { data } = fixture('normal');
+  const model = data.details.publication.models[0];
+  model.efforts = model.efforts.filter(level => !['xhigh', 'max'].includes(level.effort));
+  const { input } = await open(page, { native: true, data: withEffortComparisons(data) });
+  const hint = page.locator('.te-lower .te-lock-hint');
+  await expect(hint).toHaveCount(0);
+  expect(await input({ kind: 'lockedKeyHint', partId: 'knob-tier-max' })).toBe(true);
+  await expect(hint).toHaveText('This model has no such tier');
 });
 
 test('the native page draws its two glasses exactly as the web body does, and nothing else', async ({ page }) => {

@@ -8,7 +8,8 @@ public enum CommunityDockPlacementFacts {
     public static func observation(_ placement: DockEdgePlacement?, recovering: Bool) throws -> SettingsDockPlacementObservation? {
         guard let placement else { return nil }
         guard let edge = SettingsDockEdge(rawValue: String(describing: placement.edge)) else { throw SettingsError.invalidPreference }
-        return try .init(displayID: placement.displayID, edge: edge, alongFraction: placement.alongFraction, recovering: recovering)
+        return try .init(displayID: placement.displayID, edge: edge, alongFraction: placement.alongFraction, recovering: recovering,
+                         floating: placement.floating != nil)
     }
     /// Context-only: recovery never persists an alternative over the user's preferred edge/display/fraction.
     @MainActor @discardableResult public static func apply(_ placement: DockEdgePlacement?, recovering: Bool,

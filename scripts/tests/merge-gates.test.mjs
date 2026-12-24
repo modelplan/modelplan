@@ -11,10 +11,10 @@ import * as G from "../merge-gates/git.mjs";
 import { recordConflicts } from "../record-wire-conflicts.mjs";
 import * as C from "../merge-gates/codex.mjs";
 import { client } from "../merge-gates/github.mjs";
-import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SHARED_SCOPE_JOB, SHARED_SCOPE_SHA, SHARED_SCOPE_DECISION } from "../merge-gates/queue-mac.mjs";
+import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SHARED_SCOPE_JOB, SHARED_SCOPE_SHA, SHARED_SCOPE_DECISION, WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
 import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
-import { parseWakeNote, PR_HANDOFF_NOTICE, QUEUE_WAKE_NOTICE } from "../merge-gates/budget.mjs";
+import { parseWakeNote, PR_HANDOFF_NOTICE, QUEUE_WAKE_NOTICE, RATE_WAKE_NOTICE, wakeNote } from "../merge-gates/budget.mjs";
 import { parseWorkflowYaml, workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -46,16 +46,16 @@ const compileOk = { context: "mac-compile", state: "success" };
 const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none";
 const PORTED_REFS = { "CodexBar@0827f30 Sources/a.swift": "ok" };
 const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], p = pr(),
-  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, decisionTests = false, portRefs = null, rawPort = false } = {}) => {
+  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, decisionTests = false, portRefs = null, rawPort = false, designMode = "shadow", filesComplete = true } = {}) => {
   if (!rawPort && R.portTouch(R.prPaths(files)) && !R.parseReference(p.body).declared) { p = { ...p, body: `${p.body ?? ""}\n${PORTED_BODY}` }; portRefs ??= PORTED_REFS; }
-  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, decisionTests, portRefs });
+  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, decisionTests, portRefs, designMode, filesComplete });
 };
 const evalPrBase = (o) => evalPr(o);
-// D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV, DESIGN and non-GPT verdict blocks are
+// D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV and non-GPT verdict blocks are
 // advisory. They never change the PR state; the status description names them after "info:". advisory() reads the
 // evidence part back out of a result: PENDING when the description reports missing or unreadable evidence.
 const advisory = (r) => /info: .*(evidence pending|Scenarios line|train Scenarios)/.test(r.why) ? R.PENDING : R.SUCCESS;
-// The advisory GLMREV or DESIGN result the description reports: SUCCESS for ok/pass, FAILURE for issues/fail,
+// The advisory GLMREV result the description reports: SUCCESS for ok/pass, FAILURE for issues/fail,
 // PENDING when the marker is absent. The PR itself must pass regardless.
 const marker = (r, kind) => {
   assert.equal(r.state, R.SUCCESS, `${kind} never decides the PR (D243)`);
@@ -420,6 +420,38 @@ test("auto-carry: tier rules apply to the carried verdict; tier 2 needs a Sol la
   }
 });
 
+// Preserve the registered D243 test title. #2526 supersedes its design-only advisory assertions.
+// The first lines of two real design comments, verbatim (comments 8008624009 and 8000906497 of this repository).
+const REAL_DESIGN_PASS = ["## Design-conformance review", "", "DESIGN: pass @ 3b5a9e7aac890a102b2a33426c21729189a14e43", "", "EVIDENCE: 12 native macOS widget lamp captures of this head (design-captures run 51431052899), compared with the approved reference in both finishes. 29 Linux WebKit pictures of the older head 280f8e47 are background only; for Deck, Glance and Settings at this head the verdict rests on the diff. Independent cloud designer review from the material only."].join("\n");
+const REAL_DESIGN_FAIL = ["## Design-conformance review", "", "DESIGN: fail @ bdea27ee50cc82630b89ebaf5986fb956c2e1dcb", "", "EVIDENCE: 20 WebKit (Linux) pictures of this head compared with the approved reference; independent cloud designer review from the material only. These are not macOS native captures."].join("\n");
+
+test("#2526: a real designer comment counts, with and without the Markdown heading mark", () => {
+  const files = [file("desktop/official-visuals/dock/a.svg")];
+  for (const [body, decision, state] of [[REAL_DESIGN_PASS, "pass", R.SUCCESS], [REAL_DESIGN_FAIL, "fail", R.FAILURE]]) {
+    const head = /^DESIGN: (?:pass|fail) @ ([0-9a-f]{40})$/m.exec(body)[1];
+    for (const text of [body, body.replace(/^## /, ""), body.replaceAll("\n", "\r\n")]) {
+      assert.equal(R.designVerdict(R.feed([comment(text)], []), head), decision, text);
+      assert.equal(R.designVerdict(R.feed([comment(text)], []), OLD), "missing", "another head");
+    }
+    const p = pr({ head: { ...pr().head, sha: head } });
+    const result = evalPr({ p, files, designMode: "enforce", comments: [comment(v("merge", head)), comment(body)] });
+    assert.equal(result.designDecision, decision);
+    assert.equal(result.state, state, result.why);
+  }
+  assert.equal(R.designVerdict(R.feed([comment(REAL_DESIGN_PASS.replace(/^## /, "### "))], []), OLD), "missing", "no other heading level");
+});
+
+test("#2526: an incomplete review of another head does not make the current one ambiguous", () => {
+  const review = (...rest) => comment(["## Design-conformance review", "", ...rest].join("\n"));
+  const current = review(`DESIGN: pass @ ${H}`, "EVIDENCE: capture/123");
+  const decide = (...old) => R.designVerdict(R.feed([...old, current], []), H);
+  assert.equal(decide(review(`DESIGN: fail @ ${OLD}`)), "pass", "no evidence line");
+  assert.equal(decide(review(`DESIGN: pass @ ${OLD}`, "EVIDENCE: one", "EVIDENCE: two")), "pass", "two evidence lines");
+  for (const [why, old] of [["no head named", review("DESIGN: fail")], ["no verdict line", review("EVIDENCE: capture/123")],
+    ["conflicting heads", review(`DESIGN: pass @ ${OLD}`, `DESIGN: fail @ ${H}`, "EVIDENCE: capture/123")],
+    ["this head without evidence", review(`DESIGN: fail @ ${H}`)]]) assert.equal(decide(old), "ambiguous", why);
+});
+
 test("design marker: paths, pin-only bundle updates, DESIGN lines only in design-conformance reviews (advisory, D243)", () => {
   assert.equal(R.designTouch([file("desktop/native/ModelPlanDock/Sources/View.swift")], conf).touching, true);
   assert.equal(R.designTouch([file("desktop/native/ModelPlanDock/Tests/ViewTests.swift")], conf).touching, false);
@@ -433,13 +465,86 @@ test("design marker: paths, pin-only bundle updates, DESIGN lines only in design
   assert.equal(R.designTouch([file("docs/a.md", { previous_filename: "desktop/native/ModelPlanSettings/A.swift" })], conf).touching, true);
   assert.equal(R.designTouch(Array.from({ length: R.FILE_LIST_LIMIT }, (_, i) => file(`docs/${i}.md`)), conf).touching, true);
 
-  const files = [file("desktop/native/ModelPlanSettings/Pane.swift")];
-  const merge = comment(v("merge")), glm = comment(`GLMREV: OK @ ${H}`);
-  assert.equal(marker(evalPr({ files, comments: [merge, glm] }), "DESIGN"), R.PENDING);
-  assert.equal(marker(evalPr({ files, comments: [merge, glm, comment(`Tier review\nDESIGN: pass @ ${H}`)] }), "DESIGN"), R.PENDING, "stray DESIGN line");
-  assert.equal(marker(evalPr({ files, comments: [merge, glm], reviews: [review(`Design-conformance review (GLM)\nDESIGN: pass @ ${H}`)] }), "DESIGN"), R.SUCCESS);
-  assert.equal(marker(evalPr({ files, comments: [merge, glm, comment(`Design-conformance review\nDESIGN: pass @ ${H}`), comment(`Design-conformance review\nDESIGN: fail @ ${H}`)] }), "DESIGN"), R.FAILURE);
-  assert.equal(evalPr({ files: [file("desktop/official-visuals/dock/a.svg")], comments: [] }).state, R.SUCCESS, "tier 0 design-touching no longer waits for DESIGN");
+  const files = [file("desktop/official-visuals/dock/a.svg")];
+  const verdict = (decision, sha = H, user = ME) => comment(`Design-conformance review\nDESIGN: ${decision} @ ${sha}\nEVIDENCE: capture/123`, user);
+  const pass = verdict("pass"), fail = verdict("fail");
+  const evaluate = (options = {}) => evalPr({ files, designMode: "enforce", ...options });
+  assert.equal(evaluate().state, R.FAILURE);
+  assert.equal(evaluate({ comments: [pass] }).state, R.SUCCESS);
+  assert.equal(evaluate({ comments: [pass, fail] }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [verdict("pass", OLD)], verified: () => true, prove: proved() }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [verdict("pass", H, { login: ME.login, id: 1 })] }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [verdict("pass", H, { login: "other", id: ME.id })] }).state, R.FAILURE);
+  assert.equal(evaluate({ reviews: [review(pass.body)] }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [pass, comment(pass.body + `\nDESIGN: fail @ ${H}`)] }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [comment(pass.body.replace("EVIDENCE: capture/123", ""))] }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [comment(`DESIGN-ACCEPTED @ ${H}`)] }).state, R.FAILURE);
+  assert.equal(evaluate({ comments: [comment(pass.body.replace("DESIGN:", "DESIGN (sonnet):"))] }).state, R.FAILURE);
+  assert.equal(evaluate({ files: [file("docs/a.md")], filesComplete: false }).state, R.FAILURE);
+  assert.equal(evaluate({ files: [file("docs/a.md", { previous_filename: files[0].filename })] }).state, R.FAILURE);
+  const nonvisual = evaluate({ files: [file("docs/a.md")] });
+  assert.equal(nonvisual.state, R.SUCCESS);
+  assert.equal(nonvisual.designDecision, "not-required");
+  const shadow = evaluate({ designMode: "shadow" });
+  assert.equal(shadow.state, R.SUCCESS);
+  assert.equal(shadow.designDecision, "missing");
+  const queued = (prResult) => R.evaluateGroup({ steps: [{ pr: 7, prResult, mergeProof: { ok: true } }], queueRuns: greenQueue });
+  assert.equal(queued(evaluate({ comments: [pass, fail] })).state, R.FAILURE);
+  assert.equal(queued(evaluate({ comments: [] })).state, R.FAILURE);
+  // Recorded final heads of #2377 and #2402, both visual PRs lacking a pass at the final head.
+  for (const [number, head, comments] of [
+    [2377, "cd89cdbc12764885b159264d8fc460d9ebc0dbb4", [verdict("pass", "055cb9b30916817a2d3a1ef341c0c2e1a7bc1f4d")]],
+    [2402, "a042cb80bf09fbe077676d05f144c70304f11d93", []],
+  ]) {
+    const p = pr({ number, head: { ...pr().head, sha: head } });
+    const result = evaluate({ p, comments, files: [file("desktop/official-visuals/te/deck.css")] });
+    assert.equal(result.state, R.FAILURE, `#${number}`);
+    assert.equal(result.designDecision, "missing");
+  }
+});
+
+// Shipped files that draw or word what a user sees, found by content or kind and not by the patterns under test.
+const SWIFT_UI = /^\s*(?:@\w+\s+)?import (?:SwiftUI|AppKit|Cocoa|WebKit|WidgetKit|SceneKit|MetalKit|QuartzCore|CoreGraphics|CoreText)\b|\bNS(?:View|Window|Panel|Image|Color|Font|Menu)\b|:\s*(?:some )?View\b|\bCG(?:Context|Color)\b/m;
+// Not part of the app: tests, probes, verification and build or capture tools. Each entry must still exist.
+const NOT_SHIPPED = [
+  "desktop/native/AssemblyTests/", "desktop/native/CommunityHostTests/", "desktop/native/ContractChecks/", "desktop/native/FieldProbe/",
+  "desktop/native/PrimitiveChecks/", "desktop/native/PrimitiveProbe/", "desktop/native/RunLoopChecks/", "desktop/native/ShellChecks/", "desktop/native/ShellTests/",
+  "desktop/native/ModelPlanDock/InstrumentProof/", "desktop/native/ModelPlanDock/LogicChecks/", "desktop/native/ModelPlanDock/WindowInputProof/",
+  "desktop/native/tools/", "desktop/native/verification/", "desktop/cockpit/tools/", "desktop/tests/", "tools/",
+];
+const shippedUi = (path) => {
+  if (NOT_SHIPPED.some((dir) => path.startsWith(dir)) || /(^|\/)(Tests|WebTests|fidelity|[a-z-]*baselines|RegressionBaselines)\//.test(path) || /\.(test|spec)\.[cm]?[jt]s$|Tests?\.swift$/.test(path)) return false;
+  if (/\.swift$/.test(path)) return SWIFT_UI.test(readFileSync(join(root, path), "utf8"));
+  if (/^desktop\/cockpit\/(src|web|shared|study|prototype)\//.test(path)) return /\.(css|html|svg|[jt]s|mjs)$/.test(path);
+  return /^(desktop|codex|claude-code|clients|reader|cli)\//.test(path) && /\.(css|html|svg|woff2?|ttf|otf|tsx|jsx)$/.test(path) && !/\/testdata\//.test(path);
+};
+
+test("#2526: every shipped view, skin, style, widget and glance file needs a designer verdict, and so does a new one beside it", () => {
+  const picker = file("desktop/native/ModelPlanField/Sources/ModelPlanField/FieldFleetPickerView.swift",
+    { patch: "@@ -31,3 +31,3 @@\n-            HStack(spacing: 8) {\n+            HStack(spacing: 12) {" });
+  const result = evalPr({ files: [picker], designMode: "enforce" });
+  assert.equal(result.designDecision, "missing", "the fleet picker layout is production UI");
+  assert.equal(result.state, R.FAILURE);
+
+  const covered = (path) => R.designTouch([file(path)], conf).touching;
+  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 << 20 }).split("\0").filter(Boolean);
+  for (const dir of NOT_SHIPPED) assert.ok(tracked.some((path) => path.startsWith(dir)), `${dir} is gone: drop its exception`);
+  const ui = tracked.filter(shippedUi);
+  // The scan itself must see each kind, or an empty list would pass.
+  for (const path of [picker.filename, "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift",
+    "desktop/native/Sources/ModelPlanPrimitives/Controls.swift", "desktop/native/ModelPlanDock/Native/", "desktop/cockpit/src/skins/te/glance.ts",
+    "desktop/cockpit/prototype/prototype-theme.css", "desktop/cockpit/study/rocket-r1/engine-view.js", "codex/ui/dashboard.html"]) {
+    assert.ok(ui.some((found) => found.startsWith(path)), `the scan finds ${path}`);
+  }
+  assert.deepEqual(ui.filter((path) => !covered(path)), [], "shipped UI outside design-paths.conf");
+  const beside = new Set(ui.map((path) => `${dirname(path)}/${/\.swift$/.test(path) ? "BrandNewView.swift" : "brand-new-view" + path.slice(path.lastIndexOf("."))}`));
+  assert.deepEqual([...beside].filter((path) => !covered(path)), [], "a new view beside shipped UI");
+  assert.equal(covered("desktop/native/ModelPlanBrandNew/Sources/ModelPlanBrandNew/NewView.swift"), true, "a new native module is covered by default");
+  // Named exceptions: modules without anything a user sees.
+  for (const path of ["desktop/native/Sources/ModelPlanCore/Wire.swift", "desktop/native/ModelPlanCredentialAgent/Helper/main.swift",
+    "desktop/native/ModelPlanEngineStore/Sources/ModelPlanEngineStore/EngineStore.swift", "desktop/native/ModelPlanSelection/Sources/ModelPlanSelection/ModelSelection.swift",
+    "desktop/native/ModelPlanTEShell/tools/compare.mjs", "desktop/native/tools/package-neutral.sh", "desktop/cockpit/package-lock.json", "desktop/cockpit/generated/wire.ts",
+    "desktop/cockpit/tools/te-proto-diff.mjs", "desktop/tests/cockpit/unit/a.test.ts", "cli/internal/quota/kimi.go"]) assert.equal(covered(path), false, path);
 });
 
 test("design gate: only the pinned CLI identity file is excluded by name; other generated-looking files are reviewed", () => {
@@ -462,7 +567,7 @@ test("GLMREV marker: seams only, exact head, comment must start with the line, l
   assert.equal(evalPr({ files, comments: [comment(`GLMREV: OK @ ${H}`)] }).state, R.PENDING, "GLMREV OK is not a review verdict");
 });
 
-test("GLM-out fallback: (sonnet) DESIGN/GLMREV pass only inside the window, exact head, posted before expiry; fail/ISSUES always count", () => {
+test("GLM-out fallback: (sonnet) GLMREV pass only inside the window, exact head, posted before expiry; fail/ISSUES always count", () => {
   const UNTIL = "2026-11-14T12:17:50Z", until = Date.parse(UNTIL);
   const inside = Date.parse("2026-11-09T12:00:00Z"), after = until + 1000;
   const evalFb = ({ comments, files, now = inside, u = until }) => {
@@ -493,14 +598,7 @@ test("GLM-out fallback: (sonnet) DESIGN/GLMREV pass only inside the window, exac
   const late = { user: ME, body: `GLMREV (sonnet): OK @ ${H}`, created_at: "2026-11-15T00:00:00Z" };
   assert.equal(evalFb({ comments: [merge, late], files: seam, now: inside, u: Date.parse("2026-11-14T00:00:00Z") }).state, R.PENDING);
 
-  const ui = [file("desktop/native/ModelPlanSettings/Pane.swift")], glm = comment(`GLMREV: OK @ ${H}`);
-  const dOk = comment(`Design-conformance review (sonnet) @ ${H}\n\nDESIGN (sonnet): pass @ ${H}`);
-  const d = evalFb({ comments: [merge, glm, dOk], files: ui });
-  assert.equal(d.state, R.SUCCESS);
-  assert.deepEqual(d.glmFallback, ["DESIGN (sonnet)"]);
-  assert.equal(evalFb({ comments: [merge, glm, dOk], files: ui, now: after }).state, R.PENDING, "expired window");
-  assert.equal(evalFb({ comments: [merge, glm, comment(`Tier review\nDESIGN (sonnet): pass @ ${H}`)], files: ui }).state, R.PENDING, "needs the design-conformance header");
-  assert.equal(evalFb({ comments: [merge, glm, comment(`Design-conformance review (sonnet) @ ${H}\nDESIGN (sonnet): fail @ ${H}`)], files: ui, now: after }).state, R.FAILURE, "fail always counts");
+
 });
 
 test("GLM-out fallback mixing: a (sonnet) pass/OK only at the exact head and never over a fail/ISSUES; fail/ISSUES from either reviewer stays blocking", () => {
@@ -511,17 +609,6 @@ test("GLM-out fallback mixing: a (sonnet) pass/OK only at the exact head and nev
     return { ...r, state: marker(r, files === seam ? "GLMREV" : "DESIGN") };
   };
   const merge = comment(v("merge")), glm = comment(`GLMREV: OK @ ${H}`);
-  const dsn = (r, sha = H) => comment(`Design-conformance review (sonnet) @ ${sha}\n\nDESIGN (sonnet): ${r} @ ${sha}`);
-  const dglm = (r, sha = H) => comment(`Design-conformance review (GLM) @ ${sha}\n\nDESIGN: ${r} @ ${sha}`);
-  const carry = comment(`VERDICT-CARRY: ${OLD} -> ${H}`);
-  // exact head only: a (sonnet) pass at a carried head does not count; a GLM pass there still carries
-  assert.equal(evalFb({ comments: [merge, glm, dsn("pass", OLD), carry], files: ui, verified: () => true }).state, R.PENDING, "sonnet pass over a carry edge");
-  assert.equal(evalFb({ comments: [merge, glm, dglm("pass", OLD), carry], files: ui, verified: () => true }).state, R.SUCCESS, "GLM pass still carries");
-  // DESIGN: no overriding across reviewers
-  assert.equal(evalFb({ comments: [merge, glm, dglm("fail"), dsn("pass")], files: ui }).state, R.FAILURE, "sonnet pass over GLM fail");
-  assert.equal(evalFb({ comments: [merge, glm, dsn("fail"), dglm("pass")], files: ui }).state, R.FAILURE, "GLM pass over sonnet fail");
-  assert.equal(evalFb({ comments: [merge, glm, dsn("fail"), dsn("pass")], files: ui }).state, R.FAILURE, "sonnet pass over sonnet fail");
-  assert.equal(evalFb({ comments: [merge, glm, dglm("fail"), dglm("pass")], files: ui }).state, R.SUCCESS, "GLM-only: latest wins");
   // GLMREV: same, with GLMREV-ACCEPTED as the only lift
   const g = (b) => comment(`${b} @ ${H}`);
   assert.equal(evalFb({ comments: [merge, g("GLMREV: ISSUES"), g("GLMREV (sonnet): OK")], files: seam }).state, R.FAILURE, "sonnet OK over GLM ISSUES");
@@ -529,32 +616,6 @@ test("GLM-out fallback mixing: a (sonnet) pass/OK only at the exact head and nev
   assert.equal(evalFb({ comments: [merge, g("GLMREV (sonnet): ISSUES"), g("GLMREV-ACCEPTED")], files: seam }).state, R.SUCCESS, "ACCEPTED lifts");
   assert.equal(evalFb({ comments: [merge, g("GLMREV: ISSUES"), g("GLMREV: OK")], files: seam }).state, R.SUCCESS, "GLM-only: latest wins");
   assert.equal(evalFb({ comments: [merge, g("GLMREV (sonnet): OK"), g("GLMREV: ISSUES")], files: seam }).state, R.FAILURE, "a later ISSUES wins");
-});
-
-test("DESIGN-ACCEPTED: coordinator lift of a GLM or (sonnet) DESIGN fail, exact head, trusted comment first line only", () => {
-  const until = Date.parse("2026-11-14T12:17:50Z"), now = Date.parse("2026-11-09T12:00:00Z");
-  const evalD = ({ comments, reviews = [], verified = () => false, u = until }) => {
-    const r = R.evaluatePr({ pr: pr(), items: R.feed(comments, reviews), files: [file("desktop/native/ModelPlanSettings/Pane.swift")], runs: greenCi, statuses: [compileOk], verifiedEdge: verified, conf, glmFallbackUntil: u, now });
-    return { ...r, state: marker(r, "DESIGN") };
-  };
-  const merge = comment(v("merge")), glm = comment(`GLMREV: OK @ ${H}`);
-  const gFail = comment(`Design-conformance review (GLM) @ ${H}\nDESIGN: fail @ ${H}`);
-  const sFail = comment(`Design-conformance review (sonnet) @ ${H}\nDESIGN (sonnet): fail @ ${H}`);
-  const ok = evalD({ comments: [merge, glm, gFail, comment(`DESIGN-ACCEPTED @ ${H}\n\nCoordinator: out of scope.`)] });
-  assert.equal(ok.state, R.SUCCESS);
-  assert.equal(evalD({ comments: [merge, glm, sFail, comment(`DESIGN-ACCEPTED @ ${H}`)], u: null }).state, R.SUCCESS, "lifts a sonnet fail, window not needed");
-  const lift = comment(`DESIGN-ACCEPTED @ ${H}`), laterFail = comment(`Design-conformance review (GLM) @ ${H}\nDESIGN: fail @ ${H}`);
-  assert.equal(evalD({ comments: [merge, glm, lift, laterFail] }).state, R.FAILURE, "a later fail wins again");
-  assert.equal(evalD({ comments: [merge, glm] }).state, R.PENDING);
-  assert.equal(evalD({ comments: [merge, glm, comment(`DESIGN-ACCEPTED @ ${H}`)] }).state, R.SUCCESS, "also stands in for a missing pass");
-  for (const [why, c, rv] of [
-    ["carried head", [comment(`DESIGN-ACCEPTED @ ${OLD}`), comment(`VERDICT-CARRY: ${OLD} -> ${H}`)], []],
-    ["short sha", [comment(`DESIGN-ACCEPTED @ ${H.slice(0, 12)}`)], []],
-    ["not the first line", [comment(`note\nDESIGN-ACCEPTED @ ${H}`)], []],
-    ["untrusted", [comment(`DESIGN-ACCEPTED @ ${H}`, { login: "guanbear", id: 1 })], []],
-    ["inside a design review", [comment(`Design-conformance review (sonnet) @ ${H}\nDESIGN-ACCEPTED @ ${H}`)], []],
-    ["a review, not a comment", [], [review(`DESIGN-ACCEPTED @ ${H}`)]],
-  ]) assert.equal(evalD({ comments: [merge, glm, gFail, ...c], reviews: rv, verified: () => true }).state, R.FAILURE, why);
 });
 
 test("CI at the head: newest run per workflow, parse-time failures, statuses, anchor workflow", () => {
@@ -1138,10 +1199,10 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       if (path === "/actions/runs") {
         const sha = query.get("head_sha");
         const pull = pulls.find((p) => p.head.sha === sha);
-        return { workflow_runs: queueRuns.get(sha) ?? [
+        return { workflow_runs: queueRuns.get(sha) ?? (!pull ? [] : [
           run(R.ANCHOR_WORKFLOW, "success", pull.number, "completed", { head_sha: sha, pull_requests: [{ number: pull.number }] }),
           ...(sha === first && eventRun.event !== "merge_group" ? [eventRun] : []),
-        ] };
+        ]) };
       }
       if (/^\/actions\/runs\/\d+\/jobs$/.test(path)) {
         const id = Number(path.split("/")[3]);
@@ -1179,7 +1240,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       conditional.length = 0;
       const ev = join(dir, "event.json");
       writeFileSync(ev, JSON.stringify(name === "workflow_dispatch" ? { inputs }
-        : { action: "completed", workflow_run: wr, issue: { pull_request: {}, number: commentOn } }));
+        : { action: "completed", workflow_run: wr, issue: { pull_request: {}, number: commentOn }, ...(name === "issue_comment" ? inputs : {}) }));
       const result = await new Promise((ok, fail) => {
         const child = spawn(process.execPath, [join(root, "scripts/merge-gates/evaluate.mjs")], {
           cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy",
@@ -1198,7 +1259,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     };
     const headRun = run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: first, head_branch: "feature/7" });
     const repoChecksRun = run(R.DATA_SYNC.repoChecks, "success", 21, "completed", { head_sha: first, head_branch: "feature/7" });
-    await check({ replay, headRun, repoChecksRun, posts, statuses, requests, conditional, pulls, refs, group, descendant, unrelated, base, first, second, other, dir, commit,
+    await check({ replay, headRun, repoChecksRun, posts, statuses, requests, conditional, pulls, refs, group, descendant, unrelated, base, first, second, other, dir, commit, git,
       summary: join(dir, "summary.md"),
       evaluationFile: join(dir, "last-evaluated.json"),
       setRefs: (next) => { active = next; }, intercept: (next) => { override = next; },
@@ -1245,7 +1306,7 @@ async function replayProducerScope(firstPaths, expected, { reason, allRun = fals
         }
       }
       jobs = jobs.flatMap((job) => {
-        if (job.name === "webkit-shard") return [1, 2, 3, 4].map((n) => ({ ...job, name: `webkit-shard / ${n}` }));
+        if (job.name === "webkit-shard") return WEBKIT_SHARDS.map((n) => ({ ...job, name: `webkit-shard / ${n}` }));
         if (job.name === "transport (ubuntu-latest)") return [{ ...job, name: `${job.name} / transport` }];
         if (job.name === "sequences (ubuntu-latest)") return [{ ...job, name: `${job.name} / sequences` }];
         return [job];
@@ -1290,7 +1351,7 @@ async function replayNativeSmokeRetry({ stacked = false } = {}) {
       const run = runs.find((run) => run.id === id);
       if (run) {
         const jobs = replayQueueJobs(run.path).flatMap((job) => {
-          if (job.name === "webkit-shard") return [1, 2, 3, 4].map((n) => ({ ...job, name: `webkit-shard / ${n}` }));
+          if (job.name === "webkit-shard") return WEBKIT_SHARDS.map((n) => ({ ...job, name: `webkit-shard / ${n}` }));
           if (job.name === "transport (ubuntu-latest)") return [{ ...job, name: `${job.name} / transport` }];
           if (job.name === "sequences (ubuntu-latest)") return [{ ...job, name: `${job.name} / sequences` }];
           return [job];
@@ -1479,7 +1540,7 @@ test("#2296 the trusted evaluator reads one shared scope and reusable job record
       if (!work.length) work.push({ name: "mac-tail / defer", status: "completed", conclusion: "success" });
       if (path === ".github/workflows/macos-distribution.yml") work.push({ name: "neutral-build", status: "completed", conclusion: "success", labels: ["macos-latest"] });
       return work.flatMap((j) => {
-        const names = j.name === "webkit-shard" ? [1, 2, 3, 4].map((n) => `webkit-shard / ${n}`)
+        const names = j.name === "webkit-shard" ? WEBKIT_SHARDS.map((n) => `webkit-shard / ${n}`)
           : j.name === "transport (ubuntu-latest)" ? [`${j.name} / transport`] : j.name === "sequences (ubuntu-latest)" ? [`${j.name} / sequences`] : [j.name];
         return names.map((name) => ({ ...j, name: prefix + name }));
       });
@@ -2872,9 +2933,16 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
     const path = `.github/workflows/${f}`;
     assert.deepEqual(workflowProblems(readFileSync(join(root, path), "utf8"), path), [], path);
   }
-  for (const path of [...R.QUEUE_WORKFLOWS, ".github/workflows/merge-gates-probe.yml"]) {
-    assert.match(readFileSync(join(root, path), "utf8"), /^  merge_group:\s*$/m, `${path} must run for queue groups`);
+  const ciText = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+  for (const path of R.QUEUE_WORKFLOWS) {
+    const own = /^  merge_group:\s*$/m.test(readFileSync(join(root, path), "utf8"));
+    // #2312: ci.yml calls every other queue workflow in a group. A trigger of its own too would mix the two layouts.
+    const called = ciText.includes(`\n    uses: ./${path}\n    with:\n      queue_run: `);
+    assert.equal(own !== called, true, `${path} must run for queue groups in exactly one way`);
+    assert.equal(own, path.endsWith("/ci.yml"), path);
   }
+  // #2425: the start of a group brings no evidence, so the probe has no run for it. The end of the group's own CI wakes the gate.
+  assert.doesNotMatch(readFileSync(join(root, ".github/workflows/merge-gates-probe.yml"), "utf8"), /^  merge_group:/m);
   // merge_group has no paths filter: queue-scope must decide with the same list as pull_request, or a
   // group could skip a Mac check its PR run would have needed. native-headless must wait for that decision.
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
@@ -4524,7 +4592,7 @@ test("D488 gate: a deferred GUI leg passes only with a verified covering run", (
 // mainRules: the text of main's scripts/merge-gates/rules.mjs the defer reads (default: this checkout's, which carries
 // the D488 marker); a function gets the call count; null = unreadable.
 const NEW_RULES = readFileSync(join(root, "scripts/merge-gates/rules.mjs"), "utf8");
-function stubGh({ queues, runs = () => [], jobs = {}, compare = {}, graphqlFail = 0, mainRules = NEW_RULES }) {
+function stubGh({ queues, runs = () => [], ciRuns = () => [], jobs = {}, compare = {}, graphqlFail = 0, mainRules = NEW_RULES }) {
   let rulesReads = 0;
   let poll = 0, gfails = 0;
   const calls = [];
@@ -4539,6 +4607,7 @@ function stubGh({ queues, runs = () => [], jobs = {}, compare = {}, graphqlFail 
     all: async (path) => {
       calls.push(path);
       if (/\/workflows\/desktop\.yml\/runs\?event=merge_group/.test(path)) return runs(poll);
+      if (/\/workflows\/ci\.yml\/runs\?event=merge_group/.test(path)) return ciRuns(poll);
       const m = /\/runs\/(\d+)\/jobs/.exec(path);
       if (m) { const j = jobs[m[1]]; if (typeof j === "function") return j(poll); if (!j) throw new Error("404"); return j; }
       throw new Error(`unexpected ${path}`);
@@ -5929,6 +5998,135 @@ test("#2564: hold/overlap removal, ready and reopen require a fresh evaluation o
   }
 });
 
+test("#2526: an enforced designer wake withdraws its own PR first, then serves the head group, then evaluates", async () => {
+  await gateReplay(async ({ replay, pulls, statuses, first, unrelated, refs, setRefs, intercept, headRun, base }) => {
+    // The queue's head group belongs to another PR; the group of the designer's PR is behind it.
+    setRefs([refs[2]]);
+    pulls[0].changed_files = pulls[2].changed_files = 1;
+    const veto = comment(`Design-conformance review\nDESIGN: fail @ ${first}\nEVIDENCE: capture/123`);
+    intercept((path) => {
+      if (path === "/issues/7/comments") return [veto];
+      if (path === `/commits/${first}/status`) return { statuses: [statuses.get(first)] };
+      if (path === `/compare/${base}...${first}`) return { files: [file("desktop/official-visuals/dock/a.svg")] };
+    });
+    statuses.set(first, { context: R.CONTEXT, state: R.SUCCESS });
+    const seen = [], set = statuses.set;
+    statuses.set = (sha, value) => { seen.push([sha, value.state]); return set.call(statuses, sha, value); };
+    const result = await replay(headRun, "issue_comment", { action: "created", comment: veto }, undefined, { DESIGN_VERDICT_MODE: "enforce", GITHUB_RUN_ID: "99" });
+    assert.equal(result.code, 0, result.out);
+    assert.deepEqual(seen, [[first, R.PENDING], [unrelated, R.SUCCESS], [first, R.FAILURE]], result.out);
+    assert.match(result.out, /"designDecision":"fail","design":\["visuals"\],"picture":null/, "the decision line says whether a picture changed");
+  });
+});
+
+test("#2526: in shadow a designer event makes the writes of any ordinary comment", async () => {
+  await gateReplay(async ({ replay, pulls, statuses, requests, first, group, refs, setRefs, intercept, headRun }) => {
+    setRefs(refs.slice(0, 1));
+    pulls[0].changed_files = 1;
+    const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
+    const veto = { ...approval, body: approval.body.replace("pass", "fail") };
+    let evidence = [];
+    intercept((path) => {
+      if (path === "/issues/7/comments") return evidence;
+      if (path === `/compare/${pulls[0].base.sha}...${first}`) return { files: [file("desktop/official-visuals/dock/a.svg")] };
+    });
+    const observe = async (event, mode) => {
+      statuses.clear();
+      for (const sha of [first, group]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS });
+      const seen = [], set = statuses.set;
+      statuses.set = (sha, { state, description }) => { seen.push([sha, state, description]); return set.call(statuses, sha, { context: R.CONTEXT, state, description }); };
+      const result = await replay(headRun, "issue_comment", event, undefined, mode === undefined ? {} : { DESIGN_VERDICT_MODE: mode });
+      statuses.set = set;
+      assert.equal(result.code, 0, result.out);
+      return { seen, requests: [...requests].sort() };
+    };
+    for (const [event, left, text] of [
+      [{ action: "created", comment: approval }, [approval], "tier 0: gates pass; info: DESIGN pass"],
+      [{ action: "edited", comment: veto, changes: { body: { from: approval.body } } }, [veto], "tier 0: gates pass; info: DESIGN fail"],
+      [{ action: "deleted", comment: approval }, [], "tier 0: gates pass"],
+    ]) {
+      evidence = left;
+      // Main has one route for every admitted comment: the drain.
+      const batch = await observe({ action: "created", comment: comment(v("merge", first)) }, "shadow");
+      assert.ok(batch.seen.some(([sha]) => sha === first));
+      assert.ok(batch.seen.every(([, state]) => state === R.SUCCESS));
+      assert.equal(batch.seen.find(([sha]) => sha === first)[2], text, "the status text of main");
+      for (const mode of [undefined, "", "shadow", "unknown"]) assert.deepEqual(await observe(event, mode), batch, `${event.action} ${mode}`);
+    }
+  });
+});
+
+test("#2526: only an enforced verdict replaces GitHub's patch of the pin file with a local diff", async () => {
+  const factory = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityCockpitApplicationFactory.swift";
+  const patch = `@@ -1,2 +1,2 @@\n-    static let webSource = "${OLD}"\n+    static let webSource = "${H}"\n context`;
+  // The fixture's commits do not hold the file, so a local diff is empty and no longer proves a pin-only change.
+  for (const [mode, decision] of [["shadow", "not-required"], ["enforce", "missing"]]) {
+    await gateReplay(async ({ replay, pulls, first, base, setRefs, intercept, headRun }) => {
+      setRefs([]);
+      pulls[0].changed_files = 1;
+      intercept((path) => (path === `/compare/${base}...${first}` ? { files: [file(factory, { patch })] } : undefined));
+      const result = await replay(headRun, "workflow_run", undefined, undefined, { DESIGN_VERDICT_MODE: mode });
+      assert.equal(result.code, 0, result.out);
+      assert.match(result.out, new RegExp(`"pr":7,"head":"${first}","designMode":"${mode}","designDecision":"${decision}"`), result.out);
+    });
+  }
+});
+
+test("#2526: designer comment creation, edit and deletion refresh the PR and its live queue group", async () => {
+  await gateReplay(async ({ replay, pulls, posts, first, group, refs, setRefs, intercept, headRun }) => {
+    setRefs(refs.slice(0, 1));
+    pulls[0].changed_files = 1;
+    const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
+    const veto = { ...approval, body: approval.body.replace("pass", "fail") };
+    let evidence = [];
+    intercept((path) => {
+      if (path === "/issues/7/comments") return evidence;
+      if (path.startsWith("/compare/")) return { files: [file("desktop/official-visuals/dock/a.svg")] };
+    });
+    for (const [action, current, previous, expected] of [
+      ["created", approval, null, R.SUCCESS],
+      ["edited", veto, approval, R.FAILURE],
+      ["edited", approval, veto, R.SUCCESS],
+      ["deleted", null, approval, R.FAILURE],
+    ]) {
+      evidence = current ? [current] : [];
+      const result = await replay(headRun, "issue_comment", { action, comment: current ?? previous, changes: previous ? { body: { from: previous.body } } : undefined }, undefined, { DESIGN_VERDICT_MODE: "enforce" });
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(first), expected, action);
+      assert.equal(posts.get(group), expected, action);
+    }
+  });
+});
+
+test("#2526: a designer comment edit or deletion during publication voids the head and queue group", async () => {
+  for (const queued of [false, true]) {
+    await gateReplay(async ({ replay, pulls, statuses, posts, first, group, refs, setRefs, intercept, headRun }) => {
+      setRefs(queued ? refs.slice(0, 1) : []);
+      pulls[0].changed_files = 1;
+      const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
+      let evidence = [approval];
+      intercept((path) => {
+        if (path === "/issues/7/comments") return evidence;
+        if (path.startsWith("/compare/")) return { files: [file("desktop/official-visuals/dock/a.svg")] };
+      });
+      const sha = queued ? group : first;
+      const published = [];
+      const set = statuses.set.bind(statuses);
+      statuses.set = (key, value) => {
+        if (key === sha) {
+          published.push(value.state);
+          if (value.state === R.SUCCESS) evidence = queued ? [] : [{ ...approval, body: approval.body.replace("pass", "fail") }];
+        }
+        return set(key, value);
+      };
+      const result = await replay(headRun, queued ? "workflow_dispatch" : "workflow_run", queued ? { group_sha: group } : undefined, undefined, { DESIGN_VERDICT_MODE: "enforce" });
+      assert.equal(result.code, 0, result.out);
+      assert.deepEqual(published.slice(0, 2), [R.SUCCESS, R.PENDING]);
+      assert.notEqual(posts.get(sha), R.SUCCESS);
+    });
+  }
+});
+
 test("#2564: publication delayed across a release is withdrawn for head and queue group", async () => {
   for (const queued of [false, true]) {
     await gateReplay(async ({ replay, statuses, posts, first, group, refs, setRefs, setReleases, headRun }) => {
@@ -6155,14 +6353,14 @@ test("#2564 round 2: a held head deduplicates using the individual status publis
 function gatesYaml() {
   return gatesYaml.doc ??= parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8")).doc;
 }
-function gatesExpr(expr, { event, ...github }, inputs = {}) {
+function gatesExpr(expr, { event, ...github }, inputs = {}, gone = "", cancelled = false) {
   const context = { repository: R.REPO, run_id: 1, token: "test-token", ...github, event: { action: "completed", repository: { default_branch: "main" },
     issue: {}, comment: { user: {} }, changes: { body: {} }, workflow_run: {}, ...event } };
-  return new Function("github", "inputs", "format", "contains", "startsWith", "fromJSON",
+  return new Function("github", "inputs", "format", "contains", "startsWith", "fromJSON", "needs", "cancelled",
     `return (${expr.trim().replace(/^\$\{\{/, "").replace(/\}\}$/, "")});`)(context, inputs,
     (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, id) => values[id] ?? ""),
     (a, b) => Array.isArray(a) ? a.includes(b) : String(a ?? "").toLowerCase().includes(b.toLowerCase()),
-    (a, b) => String(a ?? "").toLowerCase().startsWith(b.toLowerCase()), JSON.parse);
+    (a, b) => String(a ?? "").toLowerCase().startsWith(b.toLowerCase()), JSON.parse, { decide: { outputs: { gone } } }, () => cancelled);
 }
 const PROBE = ".github/workflows/merge-gates-probe.yml", DRAIN_KEY = "merge-gates-drain";
 const drainKey = (github, inputs) => gatesExpr(gatesYaml().concurrency.group, github, inputs);
@@ -6220,16 +6418,82 @@ test("#2638, #2737: ordinary wakes share one key and never replace independent w
   const dispatch = { event_name: "workflow_dispatch" };
   for (const inputs of [{}, { pr: "7" }, { sha: H }, { queue_head: H }, { group_sha: H }, { queue_recovery: "start" }, { wake: "1" }]) unique(dispatch, inputs);
   unique({ event_name: "schedule" });
-  const markers = ["VERDICT", "REVIEWER:", "GLMREV", "DESIGN:", "DESIGN (sonnet):", "DESIGN-ACCEPTED", "REVIEW-TIER:",
+  const markers = ["VERDICT", "REVIEWER:", "GLMREV", "DESIGN:", "Design-conformance review", "DESIGN (sonnet):", "DESIGN-ACCEPTED", "REVIEW-TIER:",
     "VERIFIED:", "EVIDENCE-DEFERRED:", "VISUAL-ACCEPT", "MAC-PIN-ALLOWED:", "codex-review-state", "ordinary text"];
   for (const login of ["guanbear", "chatgpt-codex-connector[bot]", "someone-else"])
     for (const pull_request of [{}, null]) for (const marker of markers) for (const action of ["created", "edited", "deleted"]) {
       const github = wakeComment(login, marker, { action, pull_request });
-      const expected = pull_request && (login === "guanbear" && !["codex-review-state", "ordinary text"].includes(marker)
+      const expected = pull_request && (login === "guanbear" && !["codex-review-state", "ordinary text", "DESIGN (sonnet):", "DESIGN-ACCEPTED"].includes(marker)
         || login === "chatgpt-codex-connector[bot]" && marker === "codex-review-state");
       if (expected) shared(github, `${login} ${marker} ${action}`);
       else unique(github, {}, false);
     }
+});
+
+test("#2425: ten wakes at one budget reset leave at most one running and one waiting recovery", async () => {
+  const { main: wake } = await import("../merge-gates-wake.mjs");
+  const reset = Date.parse("2026-12-23T15:30:41Z");
+  // Every wake reads the run list before one of the others has dispatched. Each gate run noted the reset by its own clock.
+  const dispatches = async (targets, n = 10) => {
+    const out = [];
+    await Promise.all(Array.from({ length: n }, (_, i) => wake({ RUN_ID: String(i + 1), GITHUB_REPOSITORY: R.REPO }, {
+      event: { id: i + 1, path: ".github/workflows/merge-gates.yml", head_branch: "main", conclusion: "failure", run_attempt: 1, head_repository: { full_name: R.REPO } },
+      now: () => reset, wait: async () => {}, gh: {
+        get: async (path) => path.includes("/jobs?") ? { jobs: [{ id: 1, name: "gates (event)", conclusion: "failure" }] }
+          : path.includes("/annotations") ? [{ message: `${RATE_WAKE_NOTICE} [${wakeNote(new Date(reset + (i % 4) - 1).toISOString(), targets)}]` }] : { workflow_runs: [] },
+        post: async (_, { inputs }) => { out.push(inputs); } } })));
+    return out;
+  };
+  // GitHub runs one of a key, keeps the newest waiting one and cancels the others.
+  const slots = new Map();
+  let run_id = 0;
+  const arrive = (inputs) => {
+    const key = drainKey({ event_name: "workflow_dispatch", run_id: ++run_id }, inputs);
+    slots.set(key, Math.min(2, (slots.get(key) ?? 0) + 1));
+    return key;
+  };
+  const sweeps = await dispatches([{ group_sha: H }]);
+  assert.equal(sweeps.length, 10, "the check for an existing recovery cannot see the others");
+  const [key, ...others] = new Set(sweeps.map(arrive));
+  assert.deepEqual([key, others], ["merge-gates-recovery-2026-12-23T15:30:41.000Z", []]);
+  assert.deepEqual([...slots.values()], [2], "one runs and one waits");
+  // Recoveries that hand on the PR batch cannot be replaced by one that does not.
+  const batches = new Set((await dispatches([{ batch: true }])).map(arrive));
+  assert.deepEqual([...batches], [`${key}-with-pr-batch`]);
+  assert.deepEqual([...slots.values()], [2, 2]);
+  // Another reset, a recovery by hand, and a continuation, which alone names the groups that its sweep still owes.
+  const start = { queue_recovery: "start", queue_reset: "2026-12-23T16:30:41.000Z" };
+  assert.notEqual(arrive(start), key);
+  for (const inputs of [{ queue_recovery: "start" }, { ...start, queue_recovery: H }, { ...start, queue_recovery: H, recover_pr: true }])
+    assert.equal(arrive(inputs), `merge-gates-run-${run_id}`, JSON.stringify(inputs));
+});
+
+test("#2425: a run for a merge group whose queue branch is gone never asks for the publisher slot", () => {
+  const { jobs } = gatesYaml();
+  const called = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates-decide.yml"), "utf8")).doc;
+  assert.equal(jobs.gates.needs, "decide");
+  assert.equal(jobs.gates.concurrency.group, "merge-gates-publish");
+  assert.equal(jobs.decide.concurrency, undefined);
+  assert.equal(jobs.decide.uses, "./.github/workflows/merge-gates-decide.yml");
+  assert.deepEqual(jobs.decide.permissions, called.permissions);
+  assert.ok(Object.values(called.permissions).every((access) => access === "read"));
+  assert.ok(Object.values(called.jobs).every((job) => !job.concurrency));
+  const decides = (github, inputs) => Boolean(gatesExpr(jobs.decide.if, github, inputs));
+  const starts = (github, inputs, gone, cancelled) => Boolean(gatesExpr(jobs.gates.if, github, inputs, gone, cancelled));
+  const group = wakeRun({ event: "merge_group", head_branch: "gh-readonly-queue/main/pr-7-fixture" }), dispatch = { event_name: "workflow_dispatch" };
+  for (const [github, inputs] of [[group, {}], [dispatch, { group_sha: H }]]) {
+    assert.equal(decides(github, inputs), true);
+    assert.equal(starts(github, inputs, "true"), false);
+    // A check that failed or knows nothing has no output; the evaluator runs.
+    for (const gone of ["", undefined, "false"]) assert.equal(starts(github, inputs, gone), true, String(gone));
+    assert.equal(starts(github, inputs, "", true), false, "a cancelled run starts nothing");
+  }
+  // No other run takes a runner for the check. A recovery can name a group, but it sweeps the queue.
+  for (const [github, inputs] of [[wakeRun()], [wakeRun({ path: PROBE, event: "merge_group" })], [dispatch, {}], [dispatch, { group_sha: H, queue_recovery: "start" }],
+    [{ event_name: "schedule" }], [wakeComment("guanbear", "VERDICT")]]) {
+    assert.equal(decides(github, inputs), false);
+    assert.equal(starts(github, inputs), true);
+  }
 });
 
 test("#2737: the concurrency key and the gates job admit an ordinary wake by the same text", () => {
@@ -6555,7 +6819,7 @@ test("#2652: the head group is served again only for CI newer than the evaluatio
 const W = await import("../merge-gates/waiting.mjs");
 // Runs whose end is not set ended 10 s after their creation. Each go() is itself a run: it is listed with its result, and its notices
 // are the annotations of its job. state.annotations replaces them.
-const drainReplay = (check) => gateReplay(async (fx) => {
+const drainReplay = (check, options) => gateReplay(async (fx) => {
   const state = { wakes: [], drains: [], list: undefined, override: undefined, annotations: undefined, comments: {} };
   const iso = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
   const listed = ({ title, at = 1, ended = at - 1 / 6, status = "cancelled", event = "workflow_run", ...run }) => ({ event, display_title: title,
@@ -6588,7 +6852,7 @@ const drainReplay = (check) => gateReplay(async (fx) => {
     return { ...result, notice: notices.find((notice) => notice.title === W.PROGRESS_TITLE)?.message };
   };
   await check({ ...fx, state, go, iso });
-});
+}, options);
 const wakeTitle = (github) => gatesExpr(gatesYaml()["run-name"], github);
 const block = (sha) => [{ ...comment(v("block", sha)), created_at: "2026-11-05T00:00:00Z" }];
 
@@ -6640,6 +6904,69 @@ test("#2737: a hostile title cannot make a replaced wake mean another subject th
       state.drains = [];
       statuses.clear();
     }
+  });
+});
+
+// #2526, option A: the designer's comment is an ordinary pull request subject of the drain. A newer wake may replace its run,
+// so the drain reads the designer's comments of every pull request it serves.
+const designed = (sha, decision = "pass") => comment(`Design-conformance review\nDESIGN: ${decision} @ ${sha}\nEVIDENCE: capture/123`);
+// PR 7 changes official art; it, its group and the group stacked on it are green, and their CI does not change after that.
+const greenDesign = ({ state, statuses, pulls, setRefs, refs, base, first, second, group, descendant }) => {
+  setRefs(refs.slice(0, 2));
+  pulls[0].changed_files = 1;
+  const at = new Date().toISOString();
+  for (const sha of [first, second, group, descendant]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS, id: 1, created_at: at,
+    target_url: "https://github.com/modelplan/modelplan/actions/runs/77" });
+  state.override = (path, query) => path === `/compare/${base}...${first}` ? { files: [file("desktop/official-visuals/dock/a.svg")] }
+    : path === "/actions/runs/77/jobs" ? { jobs: [{ name: "gates (event)", started_at: at }] }
+      : path === "/actions/runs" && query.get("event") === "merge_group" ? { workflow_runs: [] } : undefined;
+  const written = [], set = statuses.set;
+  statuses.set = (sha, value) => { written.push([sha, value.state]); return set.call(statuses, sha, value); };
+  return written;
+};
+
+test("#2526: a replaced designer wake is served by an unrelated one, which withdraws the PR and its groups first", async () => {
+  for (const [why, left] of [["deleted", () => []], ["edited away", () => [comment("withdrawn")]], ["FAIL", (sha) => [designed(sha, "fail")]]]) {
+    await drainReplay(async (fx) => {
+      const { go, state, posts, headRun, first, second, group, descendant } = fx;
+      const written = greenDesign(fx);
+      state.comments[7] = left(first);
+      state.wakes = [{ id: 1, title: "merge-gates PR #7", event: "issue_comment" }];
+      const result = await go(99, { name: "workflow_run", wr: { ...headRun, head_sha: second }, env: { DESIGN_VERDICT_MODE: "enforce" } });
+      assert.equal(result.code, 0, result.out);
+      assert.deepEqual(written[0], [first, R.PENDING], `${why}: the head goes first\n${result.out}`);
+      assert.deepEqual(written.slice(1, 3).sort(), [[group, R.PENDING], [descendant, R.PENDING]].sort(), `${why}: then its groups, before any evaluation`);
+      assert.deepEqual([first, group, descendant].map((sha) => posts.get(sha)), [R.FAILURE, R.FAILURE, R.FAILURE], `${why}\n${result.out}`);
+    });
+  }
+});
+
+test("#2526: an unrelated wake leaves a pass that still stands, and shadow mode withdraws nothing", async () => {
+  for (const [mode, comments] of [["enforce", (sha) => [designed(sha)]], ["shadow", () => []]]) {
+    await drainReplay(async (fx) => {
+      const { go, state, headRun, first, second, group } = fx;
+      const written = greenDesign(fx);
+      state.comments[7] = comments(first);
+      state.wakes = [{ id: 1, title: "merge-gates PR #7", event: "issue_comment" }];
+      const result = await go(99, { name: "workflow_run", wr: { ...headRun, head_sha: second }, env: { DESIGN_VERDICT_MODE: mode } });
+      assert.equal(result.code, 0, result.out);
+      assert.deepEqual(written.filter(([sha, to]) => [first, group].includes(sha) && to !== R.SUCCESS), [], `${mode}\n${result.out}`);
+    });
+  }
+});
+
+test("#2526: below the request reserve a withdrawn designer pass still takes the PR and its groups", async () => {
+  await drainReplay(async (fx) => {
+    const { go, state, posts, requests, headRun, first, second, group, descendant } = fx;
+    greenDesign(fx);
+    const override = state.override;
+    state.override = (path, query) => (path === "/rate_limit" ? { resources: { core: { remaining: 199, reset: Math.ceil(Date.now() / 1000) + 600 } } } : override(path, query));
+    state.comments[7] = [];
+    state.wakes = [{ id: 1, title: "merge-gates PR #7", event: "issue_comment" }];
+    const result = await go(99, { name: "workflow_run", wr: { ...headRun, head_sha: second }, env: { DESIGN_VERDICT_MODE: "enforce" } });
+    assert.notEqual(result.code, 0);
+    assert.ok(!requests.includes("/actions/workflows/merge-gates.yml/runs"), "the waiting wakes are not listed below the reserve");
+    assert.deepEqual([first, group, descendant].map((sha) => posts.get(sha)), [R.PENDING, R.PENDING, R.PENDING], result.out);
   });
 });
 
@@ -7391,4 +7718,488 @@ test("#2652: a scheduled sweep evaluates every group once, the head group first"
       if (mode) assert.deepEqual([...posts.keys()], [group, descendant]);
     }
   });
+});
+
+// #2425: the end of one workflow starts no evaluation while another required workflow of the same commit still runs.
+const { groupRuns, headRuns, unfinishedRequired } = await import("../merge-gates/unfinished.mjs");
+const resultWorkflows = Object.keys(JSON.parse(readFileSync(join(root, "scripts/ci-ok/results.json"), "utf8")));
+const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+test("#2425: only a commit whose required workflows are all well, and not all finished, waits for the next completion", () => {
+  const at = minutesAgo(10), own = groupRuns(R.REPO, H);
+  const green = resultWorkflows.map((path, i) => qrun(path, "success", i + 1, "completed", { created_at: at }));
+  const last = green.at(-1), open = { ...last, status: "in_progress", conclusion: null };
+  const waits = (...changed) => unfinishedRequired([...green.filter((run) => !changed.some((other) => other.path === run.path)), ...changed], own)?.id ?? null;
+  assert.equal(waits(), null, "everything ended: the last completion evaluates");
+  for (const status of ["queued", "in_progress", "waiting", "pending", "requested"]) assert.equal(waits({ ...open, status }), last.id, status);
+  // action_required: GitHub never executes such a run, and the rules leave it out too.
+  assert.equal(waits(open, { ...green[0], conclusion: "action_required" }), last.id);
+  for (const conclusion of ["failure", "cancelled", "timed_out", "startup_failure", "stale", null])
+    assert.equal(waits(open, { ...green[0], conclusion }), null, `a run that ended ${conclusion} is evaluated at once`);
+  for (const conclusion of ["skipped", "neutral"]) assert.equal(waits(open, { ...green[0], conclusion }), last.id, conclusion);
+  assert.equal(waits({ ...open, created_at: minutesAgo(R.GROUP_WAIT_MS / 60_000 + 1) }), null, "the time limits of the rules are checked by an evaluation");
+  assert.equal(waits({ ...open, created_at: undefined }), null, "an unknown age proves nothing");
+  assert.equal(waits(last, { ...open, id: 99, path: ".github/workflows/other.yml", workflow_id: "other" }), null, "no result is required of this workflow");
+  assert.equal(waits({ ...open, display_title: R.DRAFT_DEFERRED_TITLE }), null, "the end of a deferred draft run starts no gate job");
+  // A run of another commit, another event or another repository says nothing about this one.
+  for (const over of [{ head_sha: OLD }, { event: "pull_request", head_branch: "feature/x" }]) assert.equal(waits({ ...open, ...over }), null, JSON.stringify(over));
+  const head = { ...open, event: "pull_request", head_branch: "feature/x" };
+  // The gate of a group waits for every queue workflow, also for one without a result check; GitHub asks a PR only for the results.
+  const extra = R.QUEUE_WORKFLOWS.filter((path) => !resultWorkflows.includes(path));
+  assert.ok(extra.length);
+  for (const path of extra) {
+    assert.equal(waits({ ...open, id: 98, path, workflow_id: path }, last), 98, path);
+    assert.equal(unfinishedRequired([{ ...head, path }], headRuns(R.REPO, H)), null, path);
+  }
+  assert.equal(unfinishedRequired([head], headRuns(R.REPO, H))?.id, last.id);
+  assert.equal(unfinishedRequired([{ ...head, head_repository: { full_name: "someone/fork" } }], headRuns(R.REPO, H)), null);
+  // A rerun of a finished workflow counts as unfinished again.
+  assert.equal(waits({ ...open, id: 99 }), 99);
+});
+
+test("#2425: every workflow that the gate waits for wakes the gate when it ends", () => {
+  const { on, jobs } = gatesYaml();
+  const nameOf = (path) => /^name:\s*(.+)$/m.exec(readFileSync(join(root, path), "utf8"))[1].trim();
+  assert.ok(resultWorkflows.length >= 13);
+  assert.ok(on.workflow_run.types.includes("completed"));
+  for (const path of new Set([...resultWorkflows, ...R.QUEUE_WORKFLOWS])) {
+    assert.ok(on.workflow_run.workflows.includes(nameOf(path)), path);
+    for (const conclusion of ["success", "failure", "cancelled", "timed_out", "skipped"]) for (const over of [{ event: "merge_group", head_branch: `gh-readonly-queue/main/pr-7-${OLD}` }, {}])
+      assert.ok(gatesExpr(jobs.gates.if, wakeRun({ path, name: nameOf(path), conclusion, ...over })), `${path} ${conclusion} ${over.event ?? "pull_request"}`);
+  }
+});
+
+// The queue with four (or size) groups, each built on the one before, and the CI of every commit. runs: commit -> its runs, which a test ends.
+const stackReplay = (check, size = 4) => drainReplay(async (fx) => {
+  const { pulls, base, commit, state } = fx;
+  for (let number = pulls.length + 7; pulls.length < size; number++)
+    pulls.push(pr({ number, base: { ...pr().base, sha: base }, head: { ...pr().head, sha: commit(`PR ${number}`, base), ref: `feature/${number}` } }));
+  const heads = pulls.map((pull) => pull.head.sha), groups = [], runs = new Map(), gateRuns = new Map();
+  for (const [i, head] of heads.entries()) groups.push(commit(`stacked ${i}`, groups.at(-1) ?? base, head));
+  const branch = (i) => `gh-readonly-queue/main/pr-${pulls[i].number}-${groups[i - 1] ?? base}`;
+  fx.setRefs(groups.map((sha, i) => ({ ref: `refs/heads/${branch(i)}`, object: { sha } })));
+  // Every workflow of a commit runs since ten minutes.
+  const start = (sha, n, over) => runs.set(sha, R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, null, 1000 * n + i, "in_progress",
+    { head_sha: sha, created_at: minutesAgo(10), run_started_at: minutesAgo(10), run_attempt: 1, ...over })));
+  groups.forEach((sha, i) => start(sha, i + 1, { head_branch: branch(i) }));
+  const find = (id) => [...runs.values()].flat().find((run) => run.id === id);
+  const end = (sha, path, conclusion = "success") => Object.assign(runs.get(sha).find((run) => run.path === path), { status: "completed", conclusion, updated_at: new Date().toISOString() });
+  const endAll = (sha, ...except) => { for (const run of runs.get(sha)) if (!except.includes(run.path)) end(sha, run.path); };
+  state.override = (path, query) => {
+    const injected = state.also?.(path, query);
+    if (injected !== undefined) return injected;
+    if (path === "/actions/runs" && runs.has(query.get("head_sha"))) return { workflow_runs: runs.get(query.get("head_sha")).filter((run) => !query.get("event") || run.event === query.get("event")) };
+    const [, id, jobs] = /^\/actions\/runs\/(\d+)((?:\/attempts\/1)?\/jobs)?$/.exec(path) ?? [];
+    // A gate run that wrote a status, for the question whether that status is older than the CI of the group.
+    if (jobs && path === `/actions/runs/${id}/jobs` && gateRuns.has(id)) return { jobs: [{ name: "gates (event)", started_at: gateRuns.get(id) }] };
+    const run = id && find(Number(id));
+    if (!run) return;
+    if (!jobs) return run;
+    return { jobs: run.status === "completed" ? replayQueueJobs(run.path, [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }])
+      : [{ name: "work", status: "in_progress", conclusion: null, started_at: run.created_at, steps: [] }] };
+  };
+  // The completion of one run reaches the gate; the title is the subject of its wake.
+  const wake = (sha, path) => ({ name: "workflow_run", wr: runs.get(sha).find((run) => run.path === path) });
+  // What the run says itself: the requests that GitHub takes from the hourly budget (the apiBudget line). Before #2425 the line had
+  // no such number; it is the same sum, because no request but GET /rate_limit was free.
+  const charged = (out) => {
+    const { apiRequests: { evaluator } } = JSON.parse(/^\{"apiBudget":.*$/m.exec(out)[0]);
+    return evaluator.charged ?? Object.entries(evaluator.requests).reduce((n, [family, count]) => (["rate-limit", "graphql"].includes(family) ? n : n + count), 0);
+  };
+  // The report of the run is the job summary, and the apiBudget line stands only there.
+  const go = async (id, options = {}) => {
+    gateRuns.set(String(id), new Date().toISOString());
+    const result = await fx.go(id, { ...options, env: { GITHUB_STEP_SUMMARY: fx.summary, ...options.env } });
+    return { ...result, charged: charged(result.out) };
+  };
+  await check({ ...fx, go, heads, groups, runs, start, end, endAll, wake, branch });
+}, { extraGroup: true });
+
+test("#2425: a completed workflow of a group starts no evaluation until the last required one ends, and that one decides", async () => {
+  await stackReplay(async ({ go, groups, end, endAll, wake, posts, statuses, requests }) => {
+    const [ci, desktop] = [R.ANCHOR_WORKFLOW, ".github/workflows/desktop.yml"];
+    endAll(groups[0], desktop);
+    const early = await go(100, wake(groups[0], ci));
+    assert.equal(early.code, 0, early.out);
+    assert.equal(posts.size, 0, early.out);
+    assert.match(early.out, /"skipped":"required workflow unfinished: desktop\.yml"/);
+    assert.equal(evaluations(early.out, groups[0]), 0);
+    assert.equal(requests.filter((path) => /\/jobs$|\/check-runs$/.test(path)).filter((path) => !/attempts\/1\/jobs$/.test(path)).length, 0, "no evidence of the group is read");
+    // Successful, replaced (two hours), failed and timed-out gate runs: each list costs a request in every drain.
+    assert.equal(requests.filter((path) => path === "/actions/workflows/merge-gates.yml/runs").length, 5);
+    assert.ok(early.charged < 30, `${early.charged} charged requests`);
+    // The last one ends: the same wake evaluates the group. The groups built on it still run and are left alone.
+    end(groups[0], desktop);
+    const last = await go(101, wake(groups[0], desktop));
+    assert.equal(last.code, 0, last.out);
+    assert.equal(statuses.get(groups[0])?.state, R.SUCCESS, last.out);
+    assert.deepEqual([...posts.keys()], [groups[0]], last.out);
+    // They finish in any order, and each result arrives although the earlier completions were answered without one.
+    for (const i of [2, 1, 3]) endAll(groups[i]);
+    for (const [n, i] of [[102, 2], [103, 1], [104, 3]]) {
+      const result = await go(n, wake(groups[i], ci));
+      assert.equal(result.code, 0, result.out);
+    }
+    assert.deepEqual(groups.map((sha) => statuses.get(sha)?.state), groups.map(() => R.SUCCESS));
+  });
+});
+
+test("#2425: a group that finished before the one below it is evaluated again when that one finishes", async () => {
+  await stackReplay(async ({ go, groups, endAll, wake, statuses }) => {
+    const decided = (out, sha) => out.includes(`{"sha":"${sha}","group":`);
+    // Group 2 is done first and gets its own evaluation. Group 1 still runs.
+    endAll(groups[1]);
+    const upper = await go(100, wake(groups[1], R.ANCHOR_WORKFLOW));
+    assert.equal(upper.code, 0, upper.out);
+    assert.deepEqual(groups.map((sha) => decided(upper.out, sha)), [false, true, false, false], upper.out);
+    endAll(groups[0]);
+    const lower = await go(101, wake(groups[0], R.ANCHOR_WORKFLOW));
+    assert.equal(lower.code, 0, lower.out);
+    assert.deepEqual(groups.map((sha) => decided(lower.out, sha)), [true, true, false, false], lower.out);
+    assert.deepEqual(groups.map((sha) => statuses.get(sha)?.state), [R.SUCCESS, R.SUCCESS, undefined, undefined], lower.out);
+  });
+});
+
+test("#2425: a failed workflow, an old list and an unreadable list still evaluate the group", async () => {
+  const [ci, desktop] = [R.ANCHOR_WORKFLOW, ".github/workflows/desktop.yml"];
+  await stackReplay(async ({ go, groups, end, wake, statuses }) => {
+    end(groups[0], ci, "failure");
+    const failed = await go(100, wake(groups[0], ci));
+    assert.equal(failed.code, 0, failed.out);
+    assert.ok(statuses.has(groups[0]), failed.out);
+    assert.doesNotMatch(failed.out, new RegExp(`"sha":"${groups[0]}","skipped":"required`));
+  });
+  // The list still shows the last run as unfinished, although it ended: its own wake is the one served here.
+  await stackReplay(async ({ go, groups, runs, endAll, wake, state, statuses }) => {
+    endAll(groups[0]);
+    let stale = 1;
+    state.also = (path, query) => path === "/actions/runs" && query.get("head_sha") === groups[0] && stale-- > 0
+      ? { workflow_runs: runs.get(groups[0]).map((run) => run.path === desktop ? { ...run, status: "in_progress", conclusion: null } : run) } : undefined;
+    const result = await go(100, wake(groups[0], desktop));
+    assert.equal(result.code, 0, result.out);
+    assert.equal(statuses.get(groups[0])?.state, R.SUCCESS, result.out);
+  });
+  // The run cannot be read by its id.
+  await stackReplay(async ({ go, groups, runs, endAll, wake, state, statuses }) => {
+    endAll(groups[0], desktop);
+    const open = runs.get(groups[0]).find((run) => run.path === desktop).id;
+    state.also = (path) => path === `/actions/runs/${open}` ? null : undefined;
+    const result = await go(100, wake(groups[0], ci));
+    assert.equal(result.code, 0, result.out);
+    assert.match(result.out, /"unfinishedLookup"/);
+    assert.equal(statuses.get(groups[0])?.state, R.PENDING, result.out);
+  });
+});
+
+test("#2425: the last completion decides although every run list of the evaluation is still old", async () => {
+  const desktop = ".github/workflows/desktop.yml", repoChecks = R.DATA_SYNC.repoChecks;
+  // The lists never catch up while the gate runs; a read by id knows the end. Two runs ended together, and this run serves both wakes.
+  const old = (state, runs, sha, ...paths) => {
+    let lists = 0;
+    state.also = (path, query) => path === "/actions/runs" && query.get("head_sha") === sha && ++lists
+      ? { workflow_runs: runs.get(sha).map((run) => paths.includes(run.path) ? { ...run, status: "in_progress", conclusion: null } : run) } : undefined;
+    return () => lists;
+  };
+  await stackReplay(async ({ go, heads, runs, start, endAll, wake, state, statuses, conditional, setRefs }) => {
+    setRefs([]);
+    const head = heads[0];
+    start(head, 9, { event: "pull_request", head_branch: "feature/7", pull_requests: [{ number: 7 }] });
+    endAll(head);
+    const lists = old(state, runs, head, repoChecks);
+    const result = await go(100, wake(head, repoChecks));
+    assert.equal(result.code, 0, result.out);
+    assert.ok(lists() >= 2 && conditional.some(({ path, matched }) => matched && path === "/actions/runs"), "a second old list, answered with 304");
+    assert.equal(statuses.get(head)?.state, R.SUCCESS, result.out);
+  });
+  await stackReplay(async ({ go, groups, runs, endAll, wake, state, statuses }) => {
+    endAll(groups[0]);
+    const lists = old(state, runs, groups[0], desktop, repoChecks);
+    const result = await go(100, wake(groups[0], desktop));
+    assert.equal(result.code, 0, result.out);
+    assert.ok(lists() >= 2);
+    assert.equal(statuses.get(groups[0])?.state, R.SUCCESS, result.out);
+  });
+  // The confirmed end is the end of that attempt only: a list that already shows a rerun is the fresher one.
+  await stackReplay(async ({ go, groups, runs, endAll, wake, state, statuses }) => {
+    endAll(groups[0]);
+    let lists = 0;
+    state.also = (path, query) => path === "/actions/runs" && query.get("head_sha") === groups[0]
+      ? { workflow_runs: runs.get(groups[0]).map((run) => run.path !== desktop ? run : { ...run, status: "in_progress", conclusion: null, run_attempt: lists++ ? 2 : 1 }) } : undefined;
+    const result = await go(100, wake(groups[0], desktop));
+    assert.equal(result.code, 0, result.out);
+    assert.ok(lists >= 2);
+    assert.equal(statuses.get(groups[0])?.state, R.PENDING, result.out);
+  });
+});
+
+test("#2425: a PR outside the queue gets its evaluation after the reset when the budget ended on its last completion", async () => {
+  const { main: wakeMain } = await import("../merge-gates-wake.mjs");
+  await stackReplay(async ({ replay, heads, start, endAll, wake, state, posts, statuses, setRefs }) => {
+    setRefs([]);
+    const head = heads[0], reset = Math.ceil(Date.now() / 1000) + 600;
+    start(head, 9, { event: "pull_request", head_branch: "feature/7", pull_requests: [{ number: 7 }] });
+    endAll(head);
+    let remaining = 0;
+    state.also = (path) => path === "/rate_limit" ? { resources: { core: { remaining, limit: 5000, reset } } } : undefined;
+    const last = wake(head, R.ANCHOR_WORKFLOW);
+    const limited = await replay(last.wr, last.name);
+    assert.equal(limited.code, 1, limited.out);
+    assert.deepEqual(parseWakeNote(limited.out).targets, [{ queue_head: head }]);
+    assert.equal(posts.size, 0);
+    remaining = 5000;
+    // The wake workflow reads the annotation of the finished run and dispatches the next one.
+    const dispatched = async (result, source, job, prefix) => {
+      const out = [];
+      const event = { id: 9, path: ".github/workflows/merge-gates.yml", head_branch: "main", run_attempt: 1, head_repository: { full_name: R.REPO }, ...source };
+      await wakeMain({ RUN_ID: "9", GITHUB_REPOSITORY: R.REPO }, { event, now: () => (reset + 60) * 1000, wait: async () => {}, gh: {
+        get: async (path) => path.includes("/jobs?") ? { jobs: [{ id: 10, name: job, conclusion: source.conclusion }] }
+          : path.includes("/annotations") ? [{ message: result.out.split("\n").find((line) => line.startsWith(prefix)).split("::").at(-1) }] : { workflow_runs: [] },
+        post: async (_, { inputs }) => { out.push(Object.fromEntries(Object.entries(inputs).map(([key, value]) => [key, String(value)]))); } } });
+      assert.equal(out.length, 1);
+      return out[0];
+    };
+    const recovery = await dispatched(limited, { conclusion: "failure" }, "gates (event)", "::error title=merge-gates retry");
+    const swept = await replay(undefined, "workflow_dispatch", recovery);
+    assert.equal(swept.code, 0, swept.out);
+    assert.equal(posts.has(head), false, "the sweep covers only the queue");
+    assert.equal(recovery.recover_pr, "true", "so the PR batch follows it");
+    const batch = await dispatched(swept, { conclusion: "success", event: "workflow_dispatch", display_title: `merge-gates recovery ${recovery.queue_reset} with PR batch` },
+      "gates (sweep)", "::notice title=merge-gates PR handoff");
+    const done = await replay(undefined, "workflow_dispatch", batch);
+    assert.equal(done.code, 0, done.out);
+    assert.equal(statuses.get(head)?.state, R.SUCCESS, done.out);
+  });
+});
+
+test("#2425: a success is never kept because a workflow runs again", async () => {
+  await stackReplay(async ({ go, groups, endAll, runs, wake, statuses }) => {
+    endAll(groups[0]);
+    await go(100, wake(groups[0], R.ANCHOR_WORKFLOW));
+    assert.equal(statuses.get(groups[0])?.state, R.SUCCESS);
+    // The same workflow runs again, and another one of the group completes once more.
+    Object.assign(runs.get(groups[0]).find((run) => run.path.endsWith("/desktop.yml")), { status: "in_progress", conclusion: null });
+    const result = await go(101, wake(groups[0], R.ANCHOR_WORKFLOW));
+    assert.equal(result.code, 0, result.out);
+    assert.equal(statuses.get(groups[0])?.state, R.PENDING, result.out);
+  });
+});
+
+test("#2425: a PR head waits for its last required workflow too, but a comment, a lifecycle event and a dispatch do not", async () => {
+  await stackReplay(async ({ go, heads, start, endAll, end, wake, posts, statuses, setRefs, replay }) => {
+    setRefs([]);
+    const [ci, repoChecks] = [R.ANCHOR_WORKFLOW, R.DATA_SYNC.repoChecks], head = heads[0];
+    start(head, 9, { event: "pull_request", head_branch: "feature/7", pull_requests: [{ number: 7 }] });
+    endAll(head, repoChecks);
+    const early = await go(100, wake(head, ci));
+    assert.equal(early.code, 0, early.out);
+    assert.equal(posts.size, 0, early.out);
+    // What is not a completion brings evidence of its own.
+    const comment = await go(101);
+    assert.ok(posts.has(head), comment.out);
+    statuses.clear();
+    const lifecycle = await go(102, { name: "workflow_run", wr: { ...wake(head, ci).wr, path: PROBE, name: "merge-gates probe" } });
+    assert.ok(posts.has(head), lifecycle.out);
+    statuses.clear();
+    const manual = await replay(undefined, "workflow_dispatch", { pr: "7" });
+    assert.ok(posts.has(head), manual.out);
+    statuses.clear();
+    end(head, repoChecks);
+    const last = await go(103, wake(head, repoChecks));
+    assert.equal(last.code, 0, last.out);
+    assert.ok(posts.has(head), last.out);
+  });
+});
+
+test("#2425: recoveries for one budget reset sweep the queue once", async () => {
+  await stackReplay(async ({ replay, state, endAll, groups, requests, statuses }) => {
+    for (const sha of groups) endAll(sha);
+    const reset = "2026-12-23T11:27:07.000Z", title = `merge-gates recovery ${reset}`;
+    let done = [], refuse = false;
+    state.also = (path, query) => {
+      if (path !== "/actions/workflows/merge-gates.yml/runs" || query.get("event") !== "workflow_dispatch") return;
+      assert.equal(query.get("status"), "success");
+      assert.equal(query.get("created"), `>=${reset}`);
+      return refuse ? null : { workflow_runs: done };
+    };
+    const go = async (id, inputs = {}) => {
+      const result = await replay(undefined, "workflow_dispatch", { queue_recovery: "start", queue_reset: reset, wake: "1", ...inputs }, undefined, { GITHUB_RUN_ID: String(id) });
+      assert.equal(result.code, 0, result.out);
+      if (id === 1) assert.deepEqual(groups.map((sha) => statuses.get(sha)?.state), groups.map(() => R.SUCCESS));
+      return { swept: /"sweep":"queue"/.test(result.out), reads: requests.length, out: result.out };
+    };
+    // Eight were dispatched in the same second. The publishers run one after the other.
+    const swept = [];
+    for (let id = 1; id <= 8; id++) {
+      const result = await go(id);
+      if (result.swept) swept.push(id);
+      else assert.ok(result.reads <= 3, `${result.reads} requests: ${result.out}`);
+      done.push({ id, display_title: title, conclusion: "success" });
+    }
+    assert.deepEqual(swept, [1]);
+    // One that hands on the PR batch is not answered by one that does not, but the other way round it is.
+    assert.equal((await go(9, { recover_pr: true })).swept, true);
+    done = [{ id: 9, display_title: `${title} with PR batch`, conclusion: "success" }];
+    assert.equal((await go(10, { recover_pr: true })).swept, false);
+    assert.equal((await go(11)).swept, false);
+    // The next reset, the run itself, and a list that cannot be read prove nothing.
+    done = [{ id: 1, display_title: "merge-gates recovery 2026-12-23T12:27:07.000Z", conclusion: "success" }, { id: 12, display_title: title, conclusion: "success" }];
+    assert.equal((await go(12)).swept, true);
+    refuse = true;
+    assert.equal((await go(13)).swept, true);
+  });
+});
+
+test("#2425: an hour with 8 merges and four groups in the queue costs less than half the hourly budget", async (t) => {
+  // Half an hour is replayed. Four groups, each built on the one before, are always in the queue; one merges every 7.5 minutes and
+  // the next one enters. The queue workflows of a group end one after the other in its 30 minutes, and those of a PR head in the 15
+  // minutes before its group enters. The gate runs one drain at a time; the hour measured on 2026-12-23 from 13:00 UTC had 44, so
+  // here 22 share the completions. The number is the "charged" one of each apiBudget line.
+  const DRAINS = 22, LIMIT = 5000, SLOT = 0.25, workflows = R.QUEUE_WORKFLOWS;
+  await stackReplay(async ({ go, state, groups, heads, start, end, wake, statuses, setRefs, pulls, branch, git }) => {
+    const enters = (i) => (i - 3) * SLOT, ends = [];
+    const spread = (sha, from, to, title) => workflows.forEach((path, j) => ends.push({ at: from + (to - from) * (j + 1) / workflows.length, sha, path, title }));
+    groups.forEach((sha, i) => spread(sha, enters(i), enters(i) + 4 * SLOT - 0.05, `merge-gates group ${sha} ${branch(i)}`));
+    heads.forEach((sha, i) => {
+      start(sha, 11 + i, { event: "pull_request", head_branch: `feature/${pulls[i].number}`, pull_requests: [{ number: pulls[i].number }] });
+      spread(sha, enters(i) - 2 * SLOT, enters(i), `merge-gates PR head ${sha}`);
+    });
+    // What ended before the replay starts.
+    for (const { at, sha, path } of ends) if (at <= 0) end(sha, path);
+    let merged = 0, id = 100;
+    const costs = [];
+    for (let n = 1; n <= DRAINS; n++) {
+      const time = n / DRAINS;
+      setRefs(groups.map((sha, i) => ({ ref: `refs/heads/${branch(i)}`, object: { sha } })).filter((_, i) => i >= merged && enters(i) < time));
+      const now = ends.filter(({ at }) => at > (n - 1) / DRAINS && at <= time).sort((a, b) => a.at - b.at);
+      for (const { sha, path } of now) end(sha, path);
+      const own = now.pop();
+      state.wakes.push(...now.map(({ title }) => ({ id: ++id, title, at: 0.1, ended: 0.05 })));
+      const result = await go(++id, wake(own.sha, own.path));
+      assert.equal(result.code, 0, result.out);
+      costs.push(result.charged);
+      // GitHub merges a group as soon as its gate and its CI are green.
+      while (enters(merged) + 4 * SLOT - 0.05 <= time && statuses.get(groups[merged])?.state === R.SUCCESS) {
+        git("update-ref", "refs/heads/main", groups[merged]);
+        Object.assign(pulls[merged], { state: "closed", merged_at: new Date().toISOString(), merge_commit_sha: groups[merged] });
+        merged++;
+      }
+    }
+    assert.equal(merged, 4, "no group waits for a result that an earlier completion should have brought");
+    const total = costs.reduce((a, b) => a + b, 0);
+    t.diagnostic(`half an hour: ${total} charged requests in ${costs.length} drains (${costs.join(", ")})`);
+    assert.ok(2 * total < LIMIT / 2, `${2 * total} charged requests in an hour, half of the budget is ${LIMIT / 2}`);
+  }, 8);
+});
+
+// ---- #2791: a native "changes requested" of the trusted account or the reviewer App holds the gate ----
+const MAINTAINER = { ...R.TRUSTED, type: "User" };
+// Nobody else counts, whatever role GitHub reports, and neither does an account that only looks like one of the two.
+const NOT_COUNTED = [
+  ...["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE"].map((role, i) => [{ login: `other-${i}`, id: 20 + i, type: "User" }, role]),
+  [{ ...MAINTAINER, id: 30 }, "OWNER"],
+  [{ ...APP_BOT, id: 31 }, "NONE"],
+  [{ ...APP_BOT, type: "User" }, "COLLABORATOR"],
+];
+const nativeReview = (user, state, commit_id, day, author_association = "NONE") =>
+  ({ user, state, author_association, body: "", commit_id, submitted_at: `2026-11-0${day}T00:00:00Z` });
+
+test("#2791 replay: a change request of the trusted account fails head and group until approval or dismissal; the App's only at its head; nobody else's ever", async () => {
+  await gateReplay(async ({ replay, posts, statuses, intercept, setRefs, refs, headRun, first, second, group, descendant }) => {
+    setRefs([refs[0], refs[1]]);
+    let reviews = [];
+    intercept((path) => path === "/pulls/7/reviews" ? reviews
+      : [first, group, descendant].some((sha) => path === `/commits/${sha}/status`)
+        ? { statuses: statuses.has(path.split("/")[2]) ? [statuses.get(path.split("/")[2])] : [] } : undefined);
+    const probe = { ...headRun, path: ".github/workflows/merge-gates-probe.yml", event: "pull_request_review" };
+    const evaluate = async (...list) => {
+      reviews = list;
+      const result = await replay(probe);
+      assert.equal(result.code, 0, result.out);
+      return [first, group, descendant].map((sha) => posts.get(sha));
+    };
+    const passes = [R.SUCCESS, R.SUCCESS, R.SUCCESS], fails = [R.FAILURE, R.FAILURE, R.FAILURE];
+    // Written for an older commit: it stands all the same.
+    const request = nativeReview(MAINTAINER, "CHANGES_REQUESTED", OLD, 1);
+    assert.deepEqual(await evaluate(), passes);
+    assert.deepEqual(await evaluate(request), fails);
+    assert.match(statuses.get(first).description, /^changes requested by guanbear/);
+    for (const sha of [group, descendant]) assert.match(statuses.get(sha).description, /^#7: changes requested by guanbear/);
+    assert.ok(!posts.has(second), "the other member's head is not judged by this review");
+    assert.deepEqual(await evaluate({ ...request, state: "DISMISSED" }), passes, "dismissed");
+    assert.deepEqual(await evaluate(request, nativeReview(MAINTAINER, "COMMENTED", first, 2)), fails, "a comment does not lift it");
+    assert.deepEqual(await evaluate(request, nativeReview(MAINTAINER, "APPROVED", first, 2)), passes, "its approval");
+    assert.deepEqual(await evaluate(request, nativeReview(APP_BOT, "APPROVED", first, 2)), fails, "another account's approval");
+
+    assert.deepEqual(await evaluate(nativeReview(APP_BOT, "CHANGES_REQUESTED", first, 1)), fails, "the App at its head");
+    assert.match(statuses.get(first).description, /^changes requested by modelplan-reviewer\[bot\]/);
+    assert.deepEqual(await evaluate(nativeReview(APP_BOT, "CHANGES_REQUESTED", OLD, 1)), passes, "the App at another commit");
+
+    for (const [user, role] of NOT_COUNTED)
+      assert.deepEqual(await evaluate(nativeReview(user, "CHANGES_REQUESTED", first, 1, role)), passes, `${user.login} ${user.id} ${user.type} ${role}`);
+  });
+});
+
+test("#2791 replay: across a push, the trusted account's change request stands and the reviewer App's counts no more", async () => {
+  await gateReplay(async ({ replay, posts, intercept, setRefs, pulls, headRun, first, commit }) => {
+    setRefs([]);
+    let reviews = [];
+    intercept((path) => path === "/pulls/7/reviews" ? reviews : undefined);
+    const evaluate = async () => {
+      const head = pulls[0].head.sha;
+      const result = await replay({ ...headRun, head_sha: head });
+      assert.equal(result.code, 0, result.out);
+      return posts.get(head);
+    };
+    for (const [label, user, afterPush] of [["trusted", MAINTAINER, R.FAILURE], ["reviewer App", APP_BOT, R.SUCCESS]]) {
+      pulls[0].head.sha = first;
+      const request = nativeReview(user, "CHANGES_REQUESTED", first, 1);
+      reviews = [request];
+      assert.equal(await evaluate(), R.FAILURE, `${label}: at the reviewed head`);
+      const pushed = commit(`pushed after ${label}`, first);
+      pulls[0].head.sha = pushed;
+      assert.equal(await evaluate(), afterPush, `${label}: after the push`);
+      // The same account approves the new head, or the request is dismissed.
+      reviews = [request, nativeReview(user, "APPROVED", pushed, 2)];
+      assert.equal(await evaluate(), R.SUCCESS, `${label}: approved`);
+      reviews = [{ ...request, state: "DISMISSED" }];
+      assert.equal(await evaluate(), R.SUCCESS, `${label}: dismissed`);
+    }
+    // A request of the App for the new head counts, and a later review of an older head does not replace it.
+    const pushed = pulls[0].head.sha;
+    reviews = [nativeReview(APP_BOT, "CHANGES_REQUESTED", pushed, 1), nativeReview(APP_BOT, "APPROVED", first, 2)];
+    assert.equal(await evaluate(), R.FAILURE);
+  });
+});
+
+// #2425 lets a wake wait for the commit's last required workflow, but only while the commit has no success to lose.
+test("#2791: a change request withdraws a success although a required workflow of the commit runs again", async () => {
+  await stackReplay(async ({ go, heads, runs, start, endAll, wake, state, statuses, setRefs }) => {
+    setRefs([]);
+    const head = heads[0];
+    start(head, 9, { event: "pull_request", head_branch: "feature/7", pull_requests: [{ number: 7 }] });
+    endAll(head);
+    const green = await go(100, wake(head, R.ANCHOR_WORKFLOW));
+    assert.equal(statuses.get(head)?.state, R.SUCCESS, green.out);
+    Object.assign(runs.get(head).find((run) => run.path === R.DATA_SYNC.repoChecks), { status: "in_progress", conclusion: null });
+    state.also = (path) => path === "/pulls/7/reviews" ? [nativeReview(MAINTAINER, "CHANGES_REQUESTED", head, 1)] : undefined;
+    // The wake of the review's probe: it names only the head, like the completion of a workflow.
+    const probed = { ...wake(head, R.ANCHOR_WORKFLOW).wr, path: PROBE, name: "merge-gates probe", event: "pull_request_review" };
+    const result = await go(101, { name: "workflow_run", wr: probed });
+    assert.equal(result.code, 0, result.out);
+    assert.equal(statuses.get(head)?.state, R.FAILURE, result.out);
+    assert.match(statuses.get(head).description, /^changes requested by guanbear/);
+  });
+});
+
+test("#2791: the trusted account's change request, approval and dismissal start the probe on any commit; others' requests do not", () => {
+  const ev = (action, state, login, author_association) => ({ github: { event_name: "pull_request_review", repository: "modelplan/modelplan",
+    event: { action, changes: { body: { from: null } }, pull_request: { head: { sha: H, repo: { full_name: "modelplan/modelplan" } } },
+      review: { user: { login, id: 21 }, state, author_association, commit_id: OLD, body: "please change this" } } } });
+  for (const [action, state] of [["submitted", "changes_requested"], ["submitted", "approved"], ["dismissed", "dismissed"]]) {
+    assert.equal(probeIf(ev(action, state, R.TRUSTED.login, "NONE")), true, state);
+    for (const role of ["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE"])
+      assert.equal(probeIf(ev(action, state, "passer-by", role)), false, `${state} ${role}`);
+    assert.equal(probeIf(ev(action, state, APP_BOT.login, "NONE")), true, `${state} by the App`);
+  }
+  assert.equal(probeIf(ev("submitted", "commented", R.TRUSTED.login, "OWNER")), false, "a comment changes nothing");
 });

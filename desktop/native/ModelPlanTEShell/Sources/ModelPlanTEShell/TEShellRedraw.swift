@@ -22,6 +22,8 @@ struct TEShellRedraw {
   private(set) var isOwed = false
   private var misses = 0
   private var drops = 0
+  /// The window was covered or off screen since `cameOnScreen` last ran.
+  private(set) var wasHidden = false
   private var serial = 0
 
   /// A new state was asked for; the tries of the one before no longer count.
@@ -30,6 +32,7 @@ struct TEShellRedraw {
   /// A display pass had no drawable. The delay until the next try; nil to wait for `cameOnScreen` or a new state.
   mutating func missed(_ visibility: Visibility) -> TimeInterval? {
     isOwed = true
+    if visibility != .visible { wasHidden = true }
     switch visibility {
     case .offScreen: return nil
     case .covered where misses >= Self.coveredTries: return nil
@@ -49,6 +52,7 @@ struct TEShellRedraw {
 
   /// The system let go of picture `number` without showing it. Only the newest one matters.
   mutating func dropped(_ number: Int, _ visibility: Visibility) -> TimeInterval? {
+    if visibility != .visible { wasHidden = true }
     guard number == serial, !isOwed else { return nil }
     isOwed = true
     guard visibility == .visible, drops < Self.dropTries else { return nil }
@@ -56,9 +60,15 @@ struct TEShellRedraw {
     return pow(2, Double(drops - 1)) / 60
   }
 
-  /// The window can show pictures again: true when one is owed.
+  /// The window is covered or off screen now.
+  mutating func wentOutOfSight() { wasHidden = true }
+
+  /// The window can show pictures: true when one is owed. Only a window that was hidden gets new tries for dropped pictures;
+  /// a repeated notice for one that stayed visible must not keep a display that never reports a presentation drawing.
   mutating func cameOnScreen() -> Bool {
     misses = 0
+    if wasHidden { drops = 0 }
+    wasHidden = false
     return isOwed
   }
 }

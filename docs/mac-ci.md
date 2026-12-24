@@ -112,7 +112,8 @@ admitted pool. The merge-queue native-headless leg stays hosted.
 ### Live runner inventory (#2430)
 
 The three selectors (GUI, non-GUI, compile) place work on an owner pool only when GitHub's own runner list shows it
-online. `runner-inventory.yml` reads the runner groups once per selection and returns counts per pool.
+online. `runner-inventory.yml` reads the runner groups once per selection and returns counts per pool, plus the
+numeric IDs of the runners that hold the compile seed slots.
 
 | Inventory | Decision |
 | --- | --- |
@@ -609,10 +610,15 @@ online, the nightly waits in the queue.
 A PR does not have to merge `main` before it lands. The queue builds "PR + latest
 `main`" and the `modelplan-gates` status on that commit requires `ci`, `desktop` and
 the Linux path-scoped `u11-cockpit`, `official-visuals`, `u11a-aggregate`, `u14-harness`
-and `transport-fuzz` workflows to pass there (`QUEUE_WORKFLOWS` in `scripts/merge-gates/rules.mjs`). `desktop`'s
-`queue-scope` job applies the workflow's pull-request path list, because
-`merge_group` has no paths filter, and skips the jobs when the group changes none
-of those paths or its tree equals the PR head. Otherwise `app`, `shell`,
+and `transport-fuzz` workflows to pass there (`QUEUE_WORKFLOWS` in `scripts/merge-gates/rules.mjs`). Only `ci.yml` has a
+`merge_group` trigger. Its `shared-queue-scope` job (`scripts/ci-ok/queue-scope.mjs`, issue #2312) decides once per group,
+on the exact group commit, which workflows the group needs: it applies each workflow's own pull-request path list, because
+`merge_group` has no paths filter. `ci.yml` then calls every other queue workflow in the same run with its decision, so the
+jobs API lists their jobs as `<workflow file stem> / <job>`. The job records the group SHA and each decision as step names. The gate
+(`scripts/merge-gates/queue-mac.mjs`) reads them and fails closed on a missing, repeated, conflicting, stale or failed
+record. The required `<workflow> result` checks of a group come from `ci.yml` jobs that judge the called workflow's own jobs.
+To roll back, revert that change: the workflows then get their own trigger and `queue-scope` job back, which the gate still
+reads. In a group that changes a desktop path `app`, `shell`,
 `native-partition`, `app-smoke` and `native-headless` run on the group commit. The
 pinned `trusted-mac.yml` routes only the GUI tasks of a `merge_group` run to the self-hosted
 group, and `native-headless` stays hosted in the merge queue (D246 reverted). D524 (2026-11-30): in the queue
@@ -620,7 +626,7 @@ group, and `native-headless` stays hosted in the merge queue (D246 reverted). D5
 that `gui-defer` covered skips it; the gate then also requires the verified covering run's `native-headless` to be green
 (`coverGuiState`). Push and PR runs are unchanged. The full GUI leg runs in the
 queue whenever the group changes a desktop path, even when its tree equals the PR head (D169,
-below); the five Linux workflows have their own `queue-scope` job and no Mac job.
+below); the five Linux workflows have no Mac job.
 
 `u11-cockpit`'s `visual` job (D489, [cockpit-visual-diff.md](cockpit-visual-diff.md)) renders the four full-cockpit
 scenes for the base and the subject on one runner and diffs them; there are no committed full-* baselines. On a PR the
@@ -867,9 +873,16 @@ To track each runner separately:
    other. One label per runner, and both runners need one.
 2. Set the repository variable `MAC_CI_SEED_SLOTS` to `on`.
 
-The `seed` job then has one leg per slot. The nightly planner judges each slot by its own last renewal in
-any attempt of a run, so a pending or failed leg leaves only that slot due. A leg for a current slot runs no
-step. A queued seed leg takes no compile capacity. A running one keeps its runner busy in the live inventory, so an
+The `seed` job then has one leg per due slot; a current slot queues no job. The nightly planner judges each slot by its
+own last renewal in any attempt of a run, so a pending or failed leg leaves only that slot due. A renewal counts only
+for the runner that made it: the planner reads the numeric ID of the runner that holds the slot label now from the
+[live runner inventory](#live-runner-inventory-2430), so a replacement Mac is due on the next nightly run. A slot that no
+registered runner holds is not queued. Without the inventory (switch off or read failed) the run warns and the slot
+label alone decides; the next nightly run with an inventory catches a replaced Mac. Remove the old runner's registration
+before the new Mac takes its name: a registration replaced in place can keep its ID. In that case, dispatch a seed, which
+renews every slot.
+
+A queued seed leg takes no compile capacity. A running one keeps its runner busy in the live inventory, so an
 automatically routed PR compile goes hosted unless another compile Mac is idle. A leg still stops for owner PR work. An offline runner's leg waits without holding
 the other slot. Unset the variable to return to the single job. With one eligible runner, leave it unset:
 the other slot's leg would wait for a runner that does not exist.
