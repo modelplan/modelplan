@@ -58,8 +58,9 @@ export const teQuotaWords = {
     waitForReset: 'Wait for the reset',
     failedAll: "Can't read the latest quota · the greyed numbers are the last read",
     backToNow: 'Back to now',
-    tapeEstimate: 'Estimate · only reset times are certain',
-    dragHelp: 'Drag to see ahead',
+    dragHelp: 'Drag or press ▶ to look ahead',
+    previousEvent: 'Previous event',
+    nextEvent: 'Next event',
     keychainAccess: 'Keychain access needed',
     keychainHint: 'Review this tool’s Keychain access in Subscriptions.',
     subscriptionPermissionsHint: 'Review this tool’s reading permissions in Subscriptions.',
@@ -78,8 +79,9 @@ export const teQuotaWords = {
     waitForReset: '等它恢复',
     failedAll: '读不到最新额度 · 下面是上次读到的数（已变灰）',
     backToNow: '回到现在',
-    tapeEstimate: '估算 · 只有恢复时间是确定的',
-    dragHelp: '拖动看以后',
+    dragHelp: '拖动或按 ▶ 看以后',
+    previousEvent: '上一件',
+    nextEvent: '下一件',
     keychainAccess: '需要钥匙串访问权限',
     keychainHint: '在订阅管理中查看该工具的钥匙串访问权限',
     subscriptionPermissionsHint: '在订阅管理中查看该工具的读取权限',
@@ -105,33 +107,38 @@ export const teGlanceConclusion = {
     unavailable: 'Nothing available now · return time unknown',
     earliest: (name: string, time: string) => `Nothing available now · earliest: ${name} back ${time}`,
     none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range}`,
-    restore: (time: string) => `back ${time}`,
-    overage: (time: string) => `back within quota ${time} (pay-as-you-go now)`,
-    forecast: (window: string, time: string) => window ? `${window} runs out ~${time} (at current pace)` : `runs out ~${time} (at current pace)`,
-    reset: (window: string, time: string) => window ? `${window} resets ${time}` : `resets ${time}`,
-    announced: (time: string) => `announced reset ${time} (unconfirmed)`,
-    confirmed: (time: string) => `extra reset ${time} (confirmed)`,
+    // An empty time is the preview's form: the plate before the text already says when (spec section 5).
+    restore: (time: string) => ['back', time].filter(Boolean).join(' '),
+    overage: (time: string) => ['back within quota', time, '(pay-as-you-go now)'].filter(Boolean).join(' '),
+    forecast: (window: string, time: string) => [window, 'runs out', time && `~${time}`, '(at current pace)'].filter(Boolean).join(' '),
+    reset: (window: string, time: string) => [window, 'resets', time].filter(Boolean).join(' '),
+    announced: (time: string) => ['announced reset', time, '(unconfirmed)'].filter(Boolean).join(' '),
+    confirmed: (time: string) => ['extra reset', time, '(confirmed)'].filter(Boolean).join(' '),
     page: (page: number) => ` (page ${page})`,
   },
   'zh-CN': {
     unavailable: '现在都用不了 · 恢复时间未知',
     earliest: (name: string, time: string) => `现在都用不了 · 最早 ${name} ${time} 恢复`,
     none: (range: string) => `${range}内没有已知变化`,
-    restore: (time: string) => `${time} 恢复`,
-    overage: (time: string) => `${time} 回到额度内（现在按量）`,
-    forecast: (window: string, time: string) => `${window ? window + '额' : ''}约 ${time} 用完（按当前速度）`,
-    reset: (window: string, time: string) => `${window ? window + '额 ' : ''}${time} 重置`,
-    announced: (time: string) => `官宣 ${time} 重置（待确认）`,
-    confirmed: (time: string) => `${time} 额外重置（已确认）`,
+    restore: (time: string) => [time, '恢复'].filter(Boolean).join(' '),
+    overage: (time: string) => [time, '回到额度内（现在按量）'].filter(Boolean).join(' '),
+    forecast: (window: string, time: string) => `${window ? window + '额' : ''}${time ? `约 ${time} ` : ''}用完（按当前速度）`,
+    reset: (window: string, time: string) => `${window ? window + '额' : ''}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
+    announced: (time: string) => time ? `官宣 ${time} 重置（待确认）` : '官宣重置（待确认）',
+    confirmed: (time: string) => `${time ? time + ' ' : ''}额外重置（已确认）`,
     page: (page: number) => `（第 ${page} 页）`,
   },
 } as const;
+
+/** What a screen reader hears when the previewed moment or the range changes (D875). */
+export const teTapeSpoken = (locale: 'en' | 'zh-CN', range: string, time: string) =>
+  locale === 'en' ? `Range ${range}, preview ${time}` : `范围 ${range}，预演 ${time}`;
 
 export const teTapeWords = {
   en: {
     today: 'Today',
     sevenDays: '7 days',
-    thirtyDays: '30 days',
+    thirtyDays: '30d',
     tapeAvailable: 'Available (estimated)',
     tapeUnavailable: 'Unavailable (estimated)',
     tapeNoReading: 'No current reading',
@@ -167,6 +174,11 @@ export const teTapeWords = {
 export function teResetText(locale: keyof typeof teCopy, duration: string, depleted: boolean) {
   return locale === 'zh-CN' ? duration + (depleted ? '后恢复' : '后') :
     (depleted ? 'Resets in ' : 'In ') + duration;
+}
+
+/** A one-time grant's end. It lapses then; nothing resets or comes back. */
+export function teExpiryText(locale: keyof typeof teCopy, duration: string) {
+  return locale === 'zh-CN' ? duration + '后到期' : 'Expires in ' + duration;
 }
 
 /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; null without a duration. */
@@ -210,13 +222,47 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time:
 export const teHomeQuotaWords = {
   en: {
     noUsageSource: 'Not reported', unusedRange: 'None on this Mac', unusedRangeTitle: 'No use on this Mac in this range',
+    unassignedHistory: 'Unassigned history',
     mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
     seeUsage: 'See {page}',
     reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },
   'zh-CN': {
     noUsageSource: '这家不给用量', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
+    unassignedHistory: '历史未归属',
     mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
     reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
+  },
+} as const;
+
+
+export const teTapeLegend = {
+  en: {
+    available: 'Available',
+    metered: 'Available, pay-as-you-go',
+    'empty-rail': 'Unavailable now',
+    forecast: 'Runs out at current pace (estimate)',
+    peak: 'Official peak, counts faster',
+    peakTentative: 'Peak (tentative), counts faster',
+    peakMissing: 'Peak rules unavailable',
+    peakHatch: (hours: string) => 'Hatching = peak, ' + hours,
+    peakHatchTentative: { none: '', all: ' (tentative)', some: ' (some tentative)' },
+    peakHoursDiffer: 'hours differ',
+    peakFrom: (start: string) => 'from ' + start,
+    peakList: ', ',
+  },
+  'zh-CN': {
+    available: '额度内可用',
+    metered: '按量付费可用',
+    'empty-rail': '现在用不了',
+    forecast: '按当前速度会用完（估算）',
+    peak: '官方高峰，扣得快',
+    peakTentative: '高峰（暂定），扣得快',
+    peakMissing: '读不到高峰规则',
+    peakHatch: (hours: string) => '斜线 = 高峰 ' + hours,
+    peakHatchTentative: { none: '', all: '（暂定）', some: '（部分暂定）' },
+    peakHoursDiffer: '各段时间不同',
+    peakFrom: (start: string) => start + ' 起',
+    peakList: '、',
   },
 } as const;

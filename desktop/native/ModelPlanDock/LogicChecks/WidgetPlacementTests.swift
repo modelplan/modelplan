@@ -7,7 +7,7 @@ import ModelPlanDock
 
 // Table and replay checks for the widget placement, auto-hide and hover card logic (beta.6 P2-35 to P2-37).
 // Section tags: S14 = D26-spec-final-zh.md section 14; S73 = section 7.3; M5 = interaction-merged-spec-zh.md section five;
-// P = prototype d26-final-v2.html TOK26 (card, widget, wgHide); D835 = auto-hide off by default.
+// P = the prototype's TOK26 table (card, widget, wgHide), as in params.json; D835 = auto-hide off by default.
 func runWidgetLogicChecks() throws {
     let A = DockDisplayArea(id: "A", frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875))
     let B = DockDisplayArea(id: "B", frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 1440, y: 0, width: 1920, height: 1080))
@@ -99,6 +99,13 @@ func runWidgetLogicChecks() throws {
         var click = floating().drag
         let r = click.release(at: CGPoint(x: 501, y: 317.5), displays: [A])
         try expect(ended(r)?.1 == .clickWithoutDrag && ended(r)?.0 == floating().start, "a click moves nothing")
+    }
+    try test("D831 S14 a release 3 pt or more from the press is a drag, even with no movement sample before it") {
+        var fast = floating().drag
+        let r = fast.release(at: CGPoint(x: 700, y: 317.5), displays: [A])
+        try expect(ended(r)?.1 == .released && ended(r)?.0 == DockWidgetPlace(display: "A", edge: .floating, ratio: 0.5, x: 700), "the release position commits")
+        var short = floating().drag
+        try expect(ended(short.release(at: CGPoint(x: 503, y: 317.5), displays: [A]))?.1 == .released, "3 pt is a drag at release too")
     }
     try test("D831 S14 release commits: floating x and ratio, snapped edge and ratio 0 / 1") {
         var f = floating().drag
@@ -379,6 +386,31 @@ private func testHover() throws {
         try expect(stay.visibleCard == "c0", "215 ms: protected")
         try at(&stay, 1395, 585, 1.28)
         try expect(stay.visibleCard == "c1", "after 220 ms the switch happens")
+    }
+    try test("#2608 line 5: the safe area towards the card holds the switch for 220 ms and lets go when the pointer turns away") {
+        let card = CGRect(x: 1100, y: 456, width: 282, height: 200)
+        var area = DockHoverSafeArea()
+        area.sample(CGPoint(x: 1425, y: 632))
+        try expect(!area.protects(card: card), "one position has no direction")
+        area.sample(CGPoint(x: 1420, y: 625)); area.sample(CGPoint(x: 1405, y: 598)); area.sample(CGPoint(x: 1405, y: 598))
+        try expect(area.protects(card: card), "heading for the card; a repeated read does not erase the direction")
+        var away = area
+        away.sample(CGPoint(x: 1415, y: 612)); away.sample(CGPoint(x: 1425, y: 630))
+        try expect(!away.protects(card: card), "turned back")
+        area.sample(nil)
+        try expect(!area.protects(card: card), "a lost pointer clears the trail")
+
+        var cards = DockCardInteraction()
+        func step(_ id: String, delay: TimeInterval, _ at: TimeInterval) throws {
+            try cards.step(catalogue: ["c0", "c1"], hoveredID: id, insideShared: true, parentOwnsHide: true,
+                           parentExpanded: true, menuActuallyOpen: false, hoverDelay: delay, at: at)
+        }
+        try step("c0", delay: 0, 0)
+        try step("c1", delay: 0.22, 1.0)
+        try step("c1", delay: 0.22, 1.12)
+        try expect(cards.visibility.subscriptionID == "c0", "protected past 120 ms")
+        try step("c1", delay: 0.12, 1.13)
+        try expect(cards.visibility.subscriptionID == "c1", "protection gone: the 120 ms counted from arrival has passed")
     }
     try test("D817 S73 safe triangle needs movement towards the card: a stationary or sideways pointer switches after 120 ms") {
         let card = CGRect(x: 1100, y: 456, width: 282, height: 200)

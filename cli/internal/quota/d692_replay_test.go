@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 func replayCard(t *testing.T, cache, tool string, now time.Time) (rows.Row, connections.Level, quota.Report) {
@@ -307,6 +309,219 @@ func TestD692CodexDropsLateSavedSignInBeforePublishing(t *testing.T) {
 	}
 }
 
+const zcodeCardRef, zcodeSwitchedRef = "0123456789abcdef", "fedcba9876543210"
+
+// captureZCodeCard projects the current cache the way the app server does and returns the cockpit
+// wire. Only the random opaque identity is replaced, by ref, so the public fixture is reproducible;
+// the real one is returned for identity assertions ("" when the card names no subscription).
+func captureZCodeCard(t *testing.T, cache string, at time.Time, ref string) (wire.CockpitData, string) {
+	t.Helper()
+	_, _, report := replayCard(t, cache, "zai", at)
+	admission := consent.Capture()
+	paths := quota.ProductionPathsWithAdmission(cache, "1.0.0", admission)
+	in := admission.RowsInput(at)
+	in.Catalogue = []rows.CatalogueEntry{{ToolID: "zai", Detected: true, ReaderExists: true}}
+	for _, record := range in.Consents {
+		if record.ToolID == "zai" {
+			in.Consents = []rows.ConsentRecord{record}
+			break
+		}
+	}
+	in.ZaiSubscriptionEstablished, in.Established = report.ZaiSubscriptionEstablished, report.Established
+	quota.AppendManagedRows(&in, paths)
+	quota.AppendReportRows(&in, report, false)
+	projection := rows.Build(in)
+	if len(projection.Rows) != 1 || len(projection.Rows[0].Accounts) > 1 {
+		t.Fatalf("unexpected login projection: %+v", projection.Rows)
+	}
+	real := ""
+	if len(projection.Rows[0].Accounts) == 1 {
+		account := &projection.Rows[0].Accounts[0]
+		if account.SubscriptionRef != nil {
+			real = *account.SubscriptionRef
+			replacement := ref
+			account.SubscriptionRef = &replacement
+		}
+		account.AccountLocator = nil
+	}
+	projected := wire.ProjectWithEvents(projection, nil, false, false, false, false, false, false, false, true, true, true)
+	data := wire.CockpitData{CalculatedOn: at.Format(time.DateOnly), Projection: projected, Subscriptions: []wire.CockpitSubscription{}}
+	if real != "" {
+		data.Subscriptions = append(data.Subscriptions, wire.CockpitSubscription{SubscriptionRef: ref, Accounts: []wire.CockpitAccount{{Tool: "zai", Account: projected.Rows[0].Accounts[0]}}})
+	}
+	return data, real
+}
+
+// zcodeContract is one synthetic ZCode installation: a QR sign-in with both saved-login choices
+// allowed, and an upstream that records which credential each request carried.
+type zcodeContract struct {
+	cache, loginKey string
+	body            atomic.Value
+	status          atomic.Int32
+	mu              sync.Mutex
+	sent            []string
+}
+
+func newZCodeContract(t *testing.T, at time.Time, hosts ...string) *zcodeContract {
+	t.Helper()
+	z := &zcodeContract{cache: t.TempDir()}
+	_, z.loginKey = quota.D692ReplayZCode(t, z.cache, true, at)
+	z.status.Store(http.StatusOK)
+	z.body.Store(replayZCodeReading(at.Add(3*time.Hour), at.Add(7*24*time.Hour), 40))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		z.mu.Lock()
+		z.sent = append(z.sent, r.Header.Get("Authorization"))
+		z.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(int(z.status.Load()))
+		_, _ = w.Write([]byte(z.body.Load().(string)))
+	}))
+	quota.D692ReplayHTTP(t, server, hosts...)
+	return z
+}
+
+func (z *zcodeContract) requests(t *testing.T, want ...string) {
+	t.Helper()
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if !slices.Equal(z.sent, want) {
+		t.Fatalf("credentials sent = %q, want %q", z.sent, want)
+	}
+}
+
+// zcodeCardFacts is the public part of a card the route cases promise.
+func zcodeCardFacts(data wire.CockpitData) (facts string) {
+	row := data.Projection.Rows[0]
+	facts = fmt.Sprintf("%s/%s accounts=%d", row.State, row.Reason.Code, len(row.Accounts))
+	for _, account := range row.Accounts {
+		observed := "never"
+		if account.ObservedAt != nil {
+			observed = account.ObservedAt.Format("15:04")
+		}
+		facts += fmt.Sprintf(" %s at=%s", account.ValueState, observed)
+		for _, window := range account.Windows {
+			if window.RemainingPercent == nil {
+				facts += " ?"
+				continue
+			}
+			facts += fmt.Sprintf(" %g:%t", *window.RemainingPercent, window.Current)
+		}
+	}
+	return facts
+}
+
+func wantZCodeCard(t *testing.T, data wire.CockpitData, want string) {
+	t.Helper()
+	if got := zcodeCardFacts(data); got != want {
+		t.Fatalf("card = %q, want %q", got, want)
+	}
+}
+
+// #2151: the four sign-in route cases, from ZCode's files to the cockpit wire.
+var zcodeRouteCases = []struct {
+	name string
+	run  func(*testing.T, time.Time, map[string]wire.CockpitData)
+}{
+	{"selected key", func(t *testing.T, start time.Time, captures map[string]wire.CockpitData) {
+		z := newZCodeContract(t, start, "api.z.ai")
+		key := quota.D692ReplayZCodeSelectedKey(t)
+		// The sign-in was allowed too; the key ZCode has selected still wins.
+		if err := replayScope(t, z.cache, consent.ScopeZaiAccountUsageAPIKey, start, false); err != nil {
+			t.Fatal(err)
+		}
+		_ = replayScope(t, z.cache, consent.ScopeZaiAccountUsageSavedLogin, start.Add(time.Second), false)
+		z.requests(t, key)
+		data, _ := captureZCodeCard(t, z.cache, start, zcodeCardRef)
+		wantZCodeCard(t, data, "fresh/ok accounts=1 current at=12:00 60:true 0:true")
+		captures["selected-key"] = data
+	}},
+	{"keyless leftover config", func(t *testing.T, start time.Time, captures map[string]wire.CockpitData) {
+		z := newZCodeContract(t, start, "api.z.ai")
+		quota.D692ReplayZCodeKeylessLeftover(t)
+		// The first key read finds nothing selected and sends nothing; the next admission must offer the sign-in.
+		_ = replayScope(t, z.cache, consent.ScopeZaiAccountUsageAPIKey, start, false)
+		z.requests(t)
+		if err := replayScope(t, z.cache, consent.ScopeZaiAccountUsageSavedLogin, start, false); err != nil {
+			t.Fatal(err)
+		}
+		z.requests(t, z.loginKey)
+		data, _ := captureZCodeCard(t, z.cache, start, zcodeCardRef)
+		wantZCodeCard(t, data, "fresh/ok accounts=1 current at=12:00 60:true 0:true")
+		captures["keyless-leftover"] = data
+	}},
+	{"expired sign-in never read", func(t *testing.T, start time.Time, captures map[string]wire.CockpitData) {
+		z := newZCodeContract(t, start, "zcode.z.ai")
+		quota.D692ReplayZCodeStartPlan(t, start.Add(-time.Minute))
+		_ = replayScope(t, z.cache, consent.ScopeZaiAccountUsageSavedLogin, start, false)
+		z.requests(t)
+		data, _ := captureZCodeCard(t, z.cache, start, zcodeCardRef)
+		wantZCodeCard(t, data, "needs_action/login_expired accounts=0")
+		if next := data.Projection.Rows[0].NextStep; next == nil || next.Action != rows.ActionOpenTool {
+			t.Fatalf("an expired sign-in does not send the user to ZCode: %+v", next)
+		}
+		captures["expired"] = data
+	}},
+	{"sign-in expires after a reading", func(t *testing.T, start time.Time, captures map[string]wire.CockpitData) {
+		z := newZCodeContract(t, start, "api.z.ai")
+		if err := replayScope(t, z.cache, consent.ScopeZaiAccountUsageSavedLogin, start, false); err != nil {
+			t.Fatal(err)
+		}
+		z.status.Store(http.StatusUnauthorized)
+		z.body.Store(`{"code":401,"msg":"token expired or incorrect"}`)
+		at := start.Add(quota.NativeEvery)
+		_ = replayScope(t, z.cache, consent.ScopeZaiAccountUsageSavedLogin, at, false)
+		z.requests(t, z.loginKey, z.loginKey)
+		data, _ := captureZCodeCard(t, z.cache, at, zcodeCardRef)
+		// The numbers stay, marked old; the failure names the ended sign-in.
+		wantZCodeCard(t, data, "stale/stale_reading accounts=1 retained at=12:00 60:false 0:false")
+		if failure := data.Projection.Rows[0].Accounts[0].LastFailure; failure == nil || failure.Code != rows.CodeLoginExpired {
+			t.Fatalf("retained reading lost its cause: %+v", failure)
+		}
+		captures["expired-after-reading"] = data
+	}},
+	{"account switch", func(t *testing.T, start time.Time, captures map[string]wire.CockpitData) {
+		z := newZCodeContract(t, start, "api.z.ai")
+		if err := replayScope(t, z.cache, consent.ScopeZaiAccountUsageSavedLogin, start, false); err != nil {
+			t.Fatal(err)
+		}
+		_, first := captureZCodeCard(t, z.cache, start, zcodeCardRef)
+		bound := func(at time.Time) string { return quota.ZCodeSubscription(z.cache, consent.Capture(), at) }
+		if first == "" || bound(start) != first {
+			t.Fatalf("fixture: A's sessions are not bound: card %q, binding %q", first, bound(start))
+		}
+		second := quota.D692ReplayZCodeSwitchAccount(t, "account-b")
+		at := start.Add(time.Minute)
+		// Before B is read: none of A's numbers, and B's sessions do not bind to A.
+		data, _ := captureZCodeCard(t, z.cache, at, zcodeCardRef)
+		if facts := zcodeCardFacts(data); !strings.HasSuffix(facts, " accounts=1 none at=never") || bound(at) != "" {
+			t.Fatalf("A survived the switch: card %q, binding %q", facts, bound(at))
+		}
+		captures["switched-unread"] = data
+		// B's first read fails: that does not bring A back.
+		z.status.Store(http.StatusServiceUnavailable)
+		_ = replayScope(t, z.cache, consent.ScopeZaiAccountUsageSavedLogin, at, false)
+		data, failed := captureZCodeCard(t, z.cache, at, zcodeSwitchedRef)
+		wantZCodeCard(t, data, "failed/http_5xx accounts=1 none at=never")
+		if failed != "" || bound(at) != "" {
+			t.Fatalf("a failed read restored an identity: card %q, binding %q", failed, bound(at))
+		}
+		retry := at.Add(2 * time.Hour) // past the failure backoff
+		z.status.Store(http.StatusOK)
+		z.body.Store(replayZCodeReading(retry.Add(3*time.Hour), retry.Add(7*24*time.Hour), 20))
+		quota.D692ReplayElapse()
+		if err := replayScope(t, z.cache, consent.ScopeZaiAccountUsageSavedLogin, retry, false); err != nil {
+			t.Fatal(err)
+		}
+		z.requests(t, z.loginKey, second, second)
+		data, next := captureZCodeCard(t, z.cache, retry, zcodeSwitchedRef)
+		wantZCodeCard(t, data, "fresh/ok accounts=1 current at=14:01 80:true 0:true")
+		if next == "" || next == first || bound(retry) != next {
+			t.Fatalf("identity did not follow the account: %q then %q, binding %q", first, next, bound(retry))
+		}
+		captures["switched"] = data
+	}},
+}
+
 // The provider contract replays the saved-login route through the real reader and
 // keeps both the fresh card and the last good reading after an empty response.
 func TestProviderSurfaceZCodeLogin(t *testing.T) {
@@ -335,37 +550,20 @@ func TestProviderSurfaceZCodeLogin(t *testing.T) {
 		if err := replayScope(t, cache, scope, step.at, false); err != nil {
 			t.Fatal(err)
 		}
-		row, level, report := replayCard(t, cache, "zai", step.at)
+		row, level, _ := replayCard(t, cache, "zai", step.at)
 		if level.At == nil || !level.At.Equal(start) || len(row.Accounts) != 1 || row.Accounts[0].ValueState != step.state || row.Accounts[0].ObservedAt == nil || !row.Accounts[0].ObservedAt.Equal(start) {
 			t.Fatalf("%s discarded or relabelled the last good reading: %+v", step.id, row)
 		}
-		admission := consent.Capture()
-		paths := quota.ProductionPathsWithAdmission(cache, "1.0.0", admission)
-		in := admission.RowsInput(step.at)
-		in.Catalogue = []rows.CatalogueEntry{{ToolID: "zai", Detected: true, ReaderExists: true}}
-		for _, record := range in.Consents {
-			if record.ToolID == "zai" {
-				in.Consents = []rows.ConsentRecord{record}
-				break
-			}
-		}
-		in.ZaiSubscriptionEstablished, in.Established = report.ZaiSubscriptionEstablished, report.Established
-		quota.AppendManagedRows(&in, paths)
-		quota.AppendReportRows(&in, report, false)
-		projection := rows.Build(in)
-		if len(projection.Rows) != 1 || len(projection.Rows[0].Accounts) != 1 {
-			t.Fatal("unexpected login projection")
-		}
-		// Only random opaque identities are replaced for reproducible public fixtures.
-		ref := "0123456789abcdef"
-		account := &projection.Rows[0].Accounts[0]
-		if account.SubscriptionRef == nil {
+		captures[step.id], _ = captureZCodeCard(t, cache, step.at, zcodeCardRef)
+		if captures[step.id].Subscriptions == nil || len(captures[step.id].Subscriptions) != 1 {
 			t.Fatal("verified login binding missing")
 		}
-		account.SubscriptionRef = &ref
-		account.AccountLocator = nil
-		projected := wire.ProjectWithEvents(projection, nil, false, false, false, false, false, false, false, true, true, true)
-		captures[step.id] = wire.CockpitData{CalculatedOn: step.at.Format(time.DateOnly), Projection: projected, Subscriptions: []wire.CockpitSubscription{{SubscriptionRef: ref, Accounts: []wire.CockpitAccount{{Tool: "zai", Account: projected.Rows[0].Accounts[0]}}}}}
+	}
+	for _, tc := range zcodeRouteCases {
+		t.Run(tc.name, func(t *testing.T) { tc.run(t, start, captures) })
+	}
+	if t.Failed() {
+		return
 	}
 	body, err := json.MarshalIndent(captures, "", "  ")
 	if err != nil {
@@ -383,4 +581,51 @@ func TestProviderSurfaceZCodeLogin(t *testing.T) {
 	if err != nil || !bytes.Equal(got, body) {
 		t.Fatal("provider-zcode-login.json is stale; regenerate with MODELPLAN_UPDATE_PROVIDER_SURFACES=1 go test ./internal/quota -run '^TestProviderSurfaceZCodeLogin$'")
 	}
+}
+
+// Issue 2582: two open Claude Code sessions, from the status line to the card.
+func TestD692ClaudeStatusLineToCardReplay(t *testing.T) {
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "off")
+	cache := t.TempDir()
+	start := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		return consent.Set(s, "claude", true, "native:claude", "native", start)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	render := func(session string, used int, at time.Time) {
+		t.Helper()
+		var in quota.StatuslineInput
+		raw := fmt.Sprintf(`{"session_id":%q,"model":{"id":"synthetic"},"rate_limits":{"seven_day":{"used_percentage":%d,"resets_at":%d}}}`,
+			session, used, start.Add(6*24*time.Hour).Unix())
+		if err := json.Unmarshal([]byte(raw), &in); err != nil {
+			t.Fatal(err)
+		}
+		if err := quota.RecordClaudeCode(cache, in, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	card := func(at time.Time, want float64) {
+		t.Helper()
+		row, _, _ := replayCard(t, cache, "claude", at)
+		var got []float64
+		for _, a := range row.Accounts {
+			for _, w := range a.Windows {
+				if w.RemainingPercent != nil {
+					got = append(got, *w.RemainingPercent)
+				}
+			}
+		}
+		if want < 0 && len(got) != 0 || want >= 0 && !slices.Equal(got, []float64{want}) {
+			t.Fatalf("at %s: card has %v left, want %v", at, got, want)
+		}
+	}
+	render("current", 92, start)
+	render("idle", 55, start.Add(time.Minute))
+	card(start.Add(2*time.Minute), 8)
+	render("current", 92, start.Add(23*time.Hour))
+	card(start.Add(23*time.Hour), 8)
+	render("current", 92, start.Add(24*time.Hour))
+	card(start.Add(24*time.Hour), -1)
 }

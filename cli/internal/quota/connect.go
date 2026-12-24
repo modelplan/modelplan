@@ -814,6 +814,9 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	if name == "speed.json" || name == "daily-long.json" || name == "imported.json" {
 		keys = []string{"rows"}
 	}
+	if name == "imported.json" {
+		keys = []string{"rows", "projects"} // the per-day project sums go with the rows (HIST-IMP-10)
+	}
 	if name == "perf.json" {
 		keys = []string{"rows", "shed", "sessions", "hourly", "live"}
 	}
@@ -977,6 +980,9 @@ func active(p Paths, backend string) []Selection {
 	}
 	var out []Selection
 	for _, s := range ss {
+		if backend == BackendNative && ManualKeyNeedsApp(p, s.Provider) {
+			continue // P2-54: the app holds this key; the command line alone does not read it
+		}
 		if s.Backend == backend && s.Blocked == "" {
 			out = append(out, s)
 		}

@@ -11,14 +11,6 @@ import (
 
 var t0 = time.Date(2026, 10, 17, 9, 0, 0, 0, time.UTC)
 
-// recent sets the fixtures' clock to just before now, for tests that follow the ledger file's own time.
-func recent(t *testing.T) time.Time {
-	old := t0
-	t0 = time.Now().Add(-2 * time.Minute)
-	t.Cleanup(func() { t0 = old })
-	return t0
-}
-
 func at(s float64) string {
 	return t0.Add(time.Duration(s * float64(time.Second))).UTC().Format("2006-01-02T15:04:05.000Z")
 }
@@ -107,20 +99,32 @@ func TestClaudeTranscript(t *testing.T) {
 	}
 }
 
+// The clock is the fixtures' own, and the ledger's time is set to match: fixtures dated from the
+// wall clock put the two turns on two days, in two rows, when the test ran just after midnight.
 func TestStatusLineReadsAtMostEveryFewSeconds(t *testing.T) {
 	cache, dir := t.TempDir(), t.TempDir()
 	p := filepath.Join(dir, "s.jsonl")
-	recent(t)
+	now := t0.Add(2 * time.Minute)
 	writeLines(t, p, ccPrompt(0), ccReply(3, "r1", "claude-opus-5-5", "high", "", 300, 1000, "end_turn", false), ccPrompt(50))
-	now := time.Now()
 	ObserveClaude(cache, p, true, Ingest{}, now)
+	if err := os.Chtimes(Path(cache), now, now); err != nil {
+		t.Fatal(err)
+	}
 	writeLines(t, p, ccReply(53, "r2", "claude-opus-5-5", "high", "", 300, 1000, "end_turn", false), ccPrompt(90))
 	ObserveClaude(cache, p, true, Ingest{}, now) // right after a write: skipped
 	if l := Load(cache); len(l.Rows) != 1 || l.Rows[0].Turns != 1 {
 		t.Fatalf("rows = %+v", l.Rows)
 	}
 	ObserveClaude(cache, p, false, Ingest{}, now) // a hook reads now
-	if l := Load(cache); l.Rows[0].Turns != 2 {
+	if l := Load(cache); len(l.Rows) != 1 || l.Rows[0].Turns != 2 {
+		t.Fatalf("rows = %+v", l.Rows)
+	}
+	if err := os.Chtimes(Path(cache), now, now); err != nil {
+		t.Fatal(err)
+	}
+	writeLines(t, p, ccReply(93, "r3", "claude-opus-5-5", "high", "", 300, 1000, "end_turn", false), ccPrompt(100))
+	ObserveClaude(cache, p, true, Ingest{}, now.Add(statusGap)) // the gap has passed: the status line reads
+	if l := Load(cache); len(l.Rows) != 1 || l.Rows[0].Turns != 3 {
 		t.Fatalf("rows = %+v", l.Rows)
 	}
 }

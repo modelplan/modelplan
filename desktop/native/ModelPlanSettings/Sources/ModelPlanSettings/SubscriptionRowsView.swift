@@ -62,6 +62,9 @@ import AppKit
     static func lockedAliasTip(_ language: SettingsLanguage) -> String {
         SettingsWords.text("Verify the account before saving an alias.", "验证账号后才能保存", language)
     }
+    /// The real default (D240): a found tool's local logs are read without a click. A refusal and a consent reset both win.
+    static let detectedNote = SettingsText("By default, ModelPlan reads the local usage logs of a tool it finds, even before you add it, unless you turned that off. After a permission reset, it reads no usage until you allow it again.",
+                                           "默认情况下，检测到工具后，即使尚未添加，ModelPlan 也会读取它的本机用量记录，除非你已关闭。重置权限后，在你重新允许之前，不会读取任何用量。")
     static func keyboardHint(_ language: SettingsLanguage) -> String {
         SettingsWords.text("Keyboard: select a row, then ⌥↑ / ⌥↓ moves it; the ↑ ↓ buttons work too.",
                            "键盘：选中一行，⌥↑ / ⌥↓ 移动；也可用 ↑ ↓ 按钮。", language)
@@ -134,7 +137,7 @@ import AppKit
     private func build() {
         let model = configuration.model
         heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading")
-        note(.init("The order sets the Quota Bar rings and the Full Panel columns. An alias changes only the displayed name.",
+        note(.init("The order sets the Quota Bar rings and the Deck columns. An alias changes only the displayed name.",
                    "顺序同时决定额度条的圈和完整面板的列。别名只改显示名。"), id: "subscriptions.added.note")
         if model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
         if model.added.isEmpty {
@@ -155,7 +158,7 @@ import AppKit
         if !model.detected.isEmpty {
             if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) }
             heading(.init("Detected, not added yet", "已检测到，尚未添加"), id: "subscriptions.detected.heading")
-            note(.init("ModelPlan reads a tool only after you add it.", "添加之后，ModelPlan 才会读取这个工具。"), id: "subscriptions.detected.note")
+            note(Self.detectedNote, id: "subscriptions.detected.note")
             for (index, row) in model.detected.enumerated() {
                 detectedRow(row)
                 if index < model.detected.count - 1 { divider() }
@@ -361,8 +364,8 @@ import AppKit
         visibility.becomeSwitch(); buttons.append(visibility)
         visibility.isEnabled = editable; visibility.state = row.visible ? .on : .off
         if !editable, let locked { visibility.toolTip = text(locked); visibility.setAccessibilityHelp(text(locked)) }
-        visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Bar and Full Panel" : "在额度条和完整面板显示 \(row.name.chinese)")
-        if editable { visibility.toolTip = language == .english ? "Show in the Quota Bar and full panel (display only)" : "在额度条和完整面板显示（仅影响显示）" }
+        visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Bar and Deck" : "在额度条和完整面板显示 \(row.name.chinese)")
+        if editable { visibility.toolTip = language == .english ? "Show in the Quota Bar and Deck (display only)" : "在额度条和完整面板显示（仅影响显示）" }
         let movable = Self.movableOrder(configuration.model) { configuration.lockedReason($0) != nil }
         let index = movable.firstIndex(of: row.id)
         let up = button(.init("↑", "↑"), id: "subscriptions.up." + row.id, enabled: editable && (index.map { $0 > 0 } ?? false)) { [handlers = configuration.handlers] in handlers.move(row.id, -1) }

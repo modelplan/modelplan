@@ -23,6 +23,8 @@ type ScopeRefreshPlan struct {
 	// Early: a new sign-in or grant ended this reader's failure back-off (G3-103), so a
 	// scheduler pace left over from that failure no longer applies.
 	Early bool
+	// KeychainTemporary: this reader's newest result was a temporary Keychain failure.
+	KeychainTemporary bool
 }
 
 // Deadline returns the earliest planned dispatch for this trigger. The locked
@@ -144,6 +146,7 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 				return plan, nil
 			}
 			next = state.deadline(p.Cache)
+			plan.KeychainTemporary = state.keychainTemporary()
 			if at, ok := state.manualRetryAt(p.Cache, definition.Tool); ok {
 				manual := laterRefreshTime(now, at)
 				plan.ManualAt = &manual
@@ -151,7 +154,7 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 			// G3-103 (#911): a new sign-in or grant ends a failure back-off. The desktop plans the
 			// read at the five-minute floor, any provider Retry-After and the reader-attempt gate,
 			// behind the shared gates, as the locked read admits it (macrev2-942-1).
-			if earlyAt, ok := state.earlyNext(p.Cache, definition.Tool); ok && state.earlyEligible(p, definition.Tool, grant) && next.After(earlyAt) {
+			if earlyAt, ok := state.earlyAt(p, definition.Tool, grant); ok && next.After(earlyAt) {
 				early = true
 				plan.Early = true
 				next = earlyAt
@@ -201,6 +204,9 @@ func zaiRefreshDeadlines(p Paths, previous codexbarEntry) (auto, manual time.Tim
 		return time.Time{}, time.Time{}, err
 	}
 	last, code := previous.ObservedAt, previous.ErrorCode
+	if previous.Withheld {
+		last = time.Time{}
+	}
 	if legacyConfigRoute(p, "zai") && !pastedGLMKeyRoute(p) {
 		state := loadZaiConfigState(p.Cache)
 		local = laterRefreshTime(local, state.NextAt)

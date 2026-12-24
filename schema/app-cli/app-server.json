@@ -148,6 +148,9 @@
           ],
           "type": "string"
         },
+        "widgetRefill": {
+          "$ref": "#/$defs/WidgetRefill"
+        },
         "windows": {
           "items": {
             "$ref": "#/$defs/Window"
@@ -815,6 +818,15 @@
         "publication": {
           "$ref": "#/$defs/CockpitPublication"
         },
+        "publicationState": {
+          "enum": [
+            "absent",
+            "stale",
+            "rejected",
+            "current"
+          ],
+          "type": "string"
+        },
         "publishedModels": {
           "items": {
             "$ref": "#/$defs/CockpitPublicationModel"
@@ -1025,6 +1037,16 @@
           },
           "maxItems": 256,
           "type": "array"
+        },
+        "hiddenSubscriptions": {
+          "items": {
+            "maxLength": 16,
+            "pattern": "^[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array",
+          "uniqueItems": true
         },
         "ladders": {
           "items": {
@@ -1738,6 +1760,16 @@
     "CockpitQueryParams": {
       "additionalProperties": false,
       "properties": {
+        "hiddenSubscriptions": {
+          "items": {
+            "maxLength": 16,
+            "pattern": "^[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array",
+          "uniqueItems": true
+        },
         "redBelow": {
           "enum": [
             10,
@@ -2506,6 +2538,77 @@
       ],
       "type": "object"
     },
+    "CockpitUsageBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "approximate": {
+          "type": "boolean"
+        },
+        "costUsd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pricedTokens": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "enum": [
+            "signed_out_at_read",
+            "two_accounts",
+            "before_cutoff",
+            "imported_without_session"
+          ],
+          "type": "string"
+        },
+        "sessions": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "bound",
+            "unbound",
+            "ambiguous"
+          ],
+          "type": "string"
+        },
+        "subscriptionRef": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "tokens": {
+          "$ref": "#/$defs/CockpitUsageTokens"
+        }
+      },
+      "required": [
+        "source",
+        "subscriptionRef",
+        "state",
+        "sessions",
+        "tokens",
+        "costUsd",
+        "pricedTokens"
+      ],
+      "type": "object"
+    },
     "CockpitUsageOther": {
       "additionalProperties": false,
       "properties": {
@@ -3003,6 +3106,12 @@
             }
           ]
         },
+        "bindings": {
+          "items": {
+            "$ref": "#/$defs/CockpitUsageBinding"
+          },
+          "type": "array"
+        },
         "costState": {
           "enum": [
             "priced",
@@ -3094,6 +3203,13 @@
               "type": "null"
             }
           ]
+        },
+        "readerRoutes": {
+          "items": {
+            "$ref": "#/$defs/ReaderRouteFact"
+          },
+          "maxItems": 8,
+          "type": "array"
         },
         "scopes": {
           "items": {
@@ -3430,7 +3546,9 @@
             "not_found",
             "interaction_required",
             "timeout",
-            "error"
+            "error",
+            "login_expired",
+            "temporarily_unavailable"
           ],
           "type": "string"
         }
@@ -3695,6 +3813,7 @@
             "keychain_canceled",
             "keychain_not_found",
             "keychain_unavailable",
+            "keychain_temporarily_unavailable",
             "keychain_confirmation_needed",
             "login_expired",
             "runtime_missing",
@@ -4189,6 +4308,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "doNotRead": {
+          "$ref": "#/$defs/ReadExclusions"
         },
         "protocolVersion": {
           "type": "string"
@@ -5195,6 +5317,89 @@
       ],
       "type": "object"
     },
+    "ReadExclusions": {
+      "additionalProperties": false,
+      "properties": {
+        "members": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "type": "array"
+        }
+      },
+      "required": [
+        "members"
+      ],
+      "type": "object"
+    },
+    "ReaderKeyHandoff": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "zai",
+            "opencodego"
+          ],
+          "type": "string"
+        },
+        "region": {
+          "enum": [
+            "none",
+            "global",
+            "china"
+          ],
+          "type": "string"
+        },
+        "schemaVersion": {
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "provider",
+        "region",
+        "key"
+      ],
+      "type": "object"
+    },
+    "ReaderKeyHandoffEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "consentGeneration": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data": {
+          "$ref": "#/$defs/ReaderKeyHandoff"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "storeEpoch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "storeEpoch",
+        "consentGeneration",
+        "data"
+      ],
+      "type": "object"
+    },
     "ReaderKeyParams": {
       "additionalProperties": false,
       "properties": {
@@ -5228,6 +5433,9 @@
     "ReaderKeyResult": {
       "additionalProperties": false,
       "properties": {
+        "inKeychain": {
+          "type": "boolean"
+        },
         "otherKeyFound": {
           "type": "boolean"
         },
@@ -5242,7 +5450,9 @@
             "unreachable",
             "failed",
             "not_accepted",
-            "file_unsafe"
+            "file_unsafe",
+            "not_allowed",
+            "keychain_unavailable"
           ],
           "type": "string"
         },
@@ -5275,6 +5485,7 @@
         "provider",
         "region",
         "present",
+        "inKeychain",
         "otherKeyFound",
         "outcome"
       ],
@@ -5311,6 +5522,44 @@
       ],
       "type": "object"
     },
+    "ReaderRouteFact": {
+      "additionalProperties": false,
+      "properties": {
+        "admitted": {
+          "type": "boolean"
+        },
+        "consent": {
+          "pattern": "^(unset|granted|denied|outdated)$",
+          "type": "string"
+        },
+        "presence": {
+          "pattern": "^(present|absent|unknown)$",
+          "type": "string"
+        },
+        "reason": {
+          "pattern": "^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted)$",
+          "type": "string"
+        },
+        "route": {
+          "pattern": "^(pasted-key|saved-login|history|api-key|stored-key)$",
+          "type": "string"
+        },
+        "scope": {
+          "maxLength": 96,
+          "pattern": "^[a-z0-9_.]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "route",
+        "scope",
+        "consent",
+        "presence",
+        "admitted",
+        "reason"
+      ],
+      "type": "object"
+    },
     "Reason": {
       "additionalProperties": false,
       "properties": {
@@ -5334,6 +5583,7 @@
             "keychain_canceled",
             "keychain_not_found",
             "keychain_unavailable",
+            "keychain_temporarily_unavailable",
             "keychain_confirmation_needed",
             "login_expired",
             "runtime_missing",
@@ -5416,7 +5666,8 @@
             "budget",
             "in_flight",
             "unavailable",
-            "completed"
+            "completed",
+            "withheld"
           ],
           "type": "string"
         },
@@ -5558,7 +5809,8 @@
                 "cooldown",
                 "read_only",
                 "offline",
-                "policy_pending"
+                "policy_pending",
+                "withheld"
               ],
               "type": "string"
             },
@@ -5923,6 +6175,78 @@
               "const": "2.0"
             },
             "method": {
+              "const": "readerkey/handoff"
+            },
+            "params": {
+              "$ref": "#/$defs/ReaderKeyParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "readerkey/kept"
+            },
+            "params": {
+              "$ref": "#/$defs/ReaderKeyParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "readerkey/moved"
+            },
+            "params": {
+              "$ref": "#/$defs/ReaderKeyParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
               "const": "readerkey/remove"
             },
             "params": {
@@ -5999,6 +6323,30 @@
             },
             "params": {
               "$ref": "#/$defs/ReaderKeyParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "reads/exclude"
+            },
+            "params": {
+              "$ref": "#/$defs/ReadExclusions"
             }
           },
           "required": [
@@ -6462,6 +6810,9 @@
                   "$ref": "#/$defs/ReaderKeyResultEnvelope"
                 },
                 {
+                  "$ref": "#/$defs/ReaderKeyHandoffEnvelope"
+                },
+                {
                   "$ref": "#/$defs/HistoryImportStatusEnvelope"
                 },
                 {
@@ -6672,6 +7023,15 @@
           "maxItems": 128,
           "type": "array"
         },
+        "publicationState": {
+          "enum": [
+            "absent",
+            "stale",
+            "rejected",
+            "current"
+          ],
+          "type": "string"
+        },
         "resetEvents": {
           "items": {
             "$ref": "#/$defs/ResetEvent"
@@ -6812,6 +7172,7 @@
             "keychain_canceled",
             "keychain_not_found",
             "keychain_unavailable",
+            "keychain_temporarily_unavailable",
             "keychain_confirmation_needed",
             "login_expired",
             "runtime_missing",
@@ -7284,7 +7645,8 @@
           "enum": [
             "wake",
             "network_lost",
-            "network_returned"
+            "network_returned",
+            "unlock"
           ],
           "type": "string"
         }
@@ -7392,6 +7754,27 @@
       ],
       "type": "object"
     },
+    "WidgetRefill": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "fromEmpty": {
+          "type": "boolean"
+        },
+        "windowId": {
+          "maxLength": 160,
+          "type": "string"
+        }
+      },
+      "required": [
+        "windowId",
+        "at"
+      ],
+      "type": "object"
+    },
     "Window": {
       "additionalProperties": false,
       "properties": {
@@ -7418,6 +7801,10 @@
               "type": "null"
             }
           ]
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
         },
         "full": {
           "type": "boolean"

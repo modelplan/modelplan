@@ -61,15 +61,20 @@ export function snapshot() {
   }));
   out.readings = root.querySelectorAll('[data-reading]').length;
   out.modelKeys = [...root.querySelectorAll('[data-role=te-model-key]')].filter(b => !b.disabled).map(b => b.title || b.getAttribute('aria-label') || '?');
-  const shown = (selector, inElement = root) => [...inElement.querySelectorAll(selector)]
-    .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0 &&
-      getComputedStyle(el).visibility === 'visible' && !el.closest('[aria-hidden="true"], [inert]'));
+  const shown = (selector, inElement = root, horizontalLine = false) => [...inElement.querySelectorAll(selector)]
+    .filter(el => {
+      const { width, height } = el.getBoundingClientRect();
+      return width > 0 && (height > 0 || horizontalLine) &&
+        getComputedStyle(el).visibility === 'visible' && !el.closest('[aria-hidden="true"], [inert]');
+    });
   const readings = (selector, inElement = screen) => shown(selector, inElement)
     .filter(el => el.textContent.trim() && Number.isFinite(Number(el.dataset.readingValue)) && el.hasAttribute('data-reading-value'));
+  const chartPoints = shown('svg[data-role=te-effort-map] circle', screen);
   out.comparison = {
     used: shown('.used-model', screen).length,
     focus: shown('[data-role=te-effort-map] g.focus', screen).length,
-    selected: shown('[data-role=te-selected-cross]', screen).length,
+    // The horizontal SVG cross has width but zero height in its bounding rect.
+    selected: shown('[data-role=te-selected-cross]', screen, true).length,
     names: shown('[data-role=te-effort-map] g.focus title', screen).map(el => el.textContent),
     text: screen.textContent,
   };
@@ -80,8 +85,15 @@ export function snapshot() {
     usage: readings('[data-role=te-usage-rows] [data-reading]').map(el => [el.dataset.reading, Number(el.dataset.readingValue)]),
     sessions: readings('[data-role=te-where-sessions] [data-reading]').map(el => el.dataset.readingOwner),
     projects: shown('[data-role=te-where-projects] li', screen).filter(el => el.querySelector('strong')?.textContent.trim()).length,
+    usageNotice: shown('[data-role=te-usage-unbound]', screen).map(el => el.textContent.trim()),
     whereNotice: shown('[data-role=te-where-sessions] p', screen).map(el => el.textContent.trim()),
-    chart: shown('svg[data-role=te-effort-map] circle', screen).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
+    chart: chartPoints.map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
+    // A published model nobody used is drawn too, as a ring: it is not evidence of this provider's usage.
+    usedChart: chartPoints.filter(el => !el.classList.contains('unused-model')).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
+    // The chart's own count of used and unused models, and the marks only a used model gets.
+    chartSummary: screen.querySelector('[data-role=te-effort-map]')?.getAttribute('aria-label') ?? '',
+    usedMarks: screen.querySelectorAll('[data-role=te-effort-map] circle.current, [data-role=te-effort-map] circle.used-model').length,
+    nonRingPoints:chartPoints.filter(el => !el.classList.contains('unused-model')).length,
     keys: shown('[data-role=te-model-key]:enabled').filter(el => el.innerText.trim()).map(el => el.title),
     cards: shown('[data-role=glance-row-open]', screen).map(el => ({
       member: el.dataset.member,
@@ -112,7 +124,7 @@ export const INVARIANTS = [
   ['consent-no-leak', 'no data of an unconsented subscription on any page'],
   ['consent-no-usable-span', 'an unconsented subscription never gets a usable span, forecast or recovery'],
   ['unreadable-no-usable-span', 'a failed read never yields a usable span'],
-  ['unreadable-no-forecast', 'a failed read never yields a forecast, recovery, peak or notice'],
+  ['unreadable-no-forecast', 'a failed read never yields a forecast, recovery, peak or notice; only the retained band of a last value keeps its reset and announced marks'],
   ['unknown-reset-no-recovery', 'an unknown reset never draws a recovery'],
   ['api-no-reset', 'a pay-as-you-go key has no reset to draw'],
   ['no-subscription-no-data', 'with no subscription nothing shows a reading, model or usage'],
@@ -123,8 +135,8 @@ export const INVARIANTS = [
   ['logos-library-only', 'logos only from the library, and they load'],
   ['no-console-errors', 'no console errors or uncaught exceptions'],
   ['no-bad-text', 'no NaN, undefined, Infinity or null on screen'],
-  ['peak-only-confirmed', 'a peak band only on a row with a confirmed peak'],
-  ['peak-drawn', 'a confirmed peak inside the range is drawn'],
+  ['peak-only-published', 'a peak band only on a row with a published peak'],
+  ['peak-drawn', 'a published peak inside the range is drawn'],
   ['provider-name-fits', 'the compact model name fits while the full name remains available'],
   ['provider-field-regression', 'historic provider data and quota labels retain the expected field values'],
   ['provider-data-visible', 'a provider with a reading or measured usage has evidence on every applicable surface'],
@@ -132,6 +144,8 @@ export const INVARIANTS = [
 
 const USABLE = ['te-tape-available', 'te-tape-metered', 'te-tape-forecast'];
 const RECOVERY = ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-gap', 'te-tape-peak', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed', ...USABLE];
+// #2837: what a failed lane may keep beside the grey band of its last value. Without that band these are violations too.
+const RETAINED_MARKS = ['te-tape-retained-reset', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed'];
 const has = (classes, wanted) => classes.filter(c => wanted.includes(c));
 
 /**
@@ -148,17 +162,18 @@ export function judge(s, ctx) {
     if (who.consent.includes(name)) for (const c of has(lane.classes, RECOVERY)) add('consent-no-usable-span', name + ' draws ' + c);
     if (who.failed.includes(name)) {
       for (const c of has(lane.classes, USABLE)) add('unreadable-no-usable-span', name + ' draws ' + c);
-      for (const c of has(lane.classes, RECOVERY.filter(x => !USABLE.includes(x)))) add('unreadable-no-forecast', name + ' draws ' + c);
+      const kept = lane.classes.includes('te-tape-retained') ? RETAINED_MARKS : [];
+      for (const c of has(lane.classes, RECOVERY.filter(x => !USABLE.includes(x) && !kept.includes(x)))) add('unreadable-no-forecast', name + ' draws ' + c);
     }
     if (who.unknownReset.includes(name)) for (const c of has(lane.classes, ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-available', 'te-tape-forecast'])) add('unknown-reset-no-recovery', name + ' draws ' + c);
     if (who.api.includes(name)) for (const c of has(lane.classes, ['te-tape-reset', 'te-tape-retained-reset'])) add('api-no-reset', name + ' draws ' + c);
-    if (lane.classes.includes('te-tape-peak') && !who.peak.includes(name)) add('peak-only-confirmed', name + ' draws a peak with none confirmed');
+    if (lane.classes.includes('te-tape-peak') && !who.peak.includes(name)) add('peak-only-published', name + ' draws a peak with none published');
   }
   if (ctx.expect.peakDrawn && ctx.view.kind === 'deck' && ctx.view.page === 0 && ctx.view.range !== '30d') {
     // The expected owners come from the wire data, not from the lanes: a lane that is missing altogether is as wrong as one without its band.
     for (const name of who.peak.filter(n => !ctx.view.selected || n === ctx.view.selected)) {
       const lanes = s.lanes.filter(l => owner(l) === name);
-      if (!lanes.some(l => l.classes.includes('te-tape-peak'))) add('peak-drawn', name + (lanes.length ? ' has a confirmed peak inside the range and no band' : ' has a confirmed peak inside the range and no lane'));
+      if (!lanes.some(l => l.classes.includes('te-tape-peak'))) add('peak-drawn', name + (lanes.length ? ' has a published peak inside the range and no band' : ' has a published peak inside the range and no lane'));
     }
   }
   if (ctx.expect.provider) {
@@ -214,7 +229,7 @@ export function whoIs(data, lang) {
     else if (['failed', 'needs_keychain', 'needs_action'].includes(row.state) || (account?.lastFailure && account.lastFailure.code !== 'ok')) out.failed.push(name(row));
     if (account && !consent && account.windows.some(w => w.remainingPercent === 0 && !w.resetsAt)) out.unknownReset.push(name(row));
     if (account?.kind === 'api') out.api.push(name(row));
-    if ((data.details?.peaks ?? []).some(p => p.rowId === row.id && p.status === 'confirmed')) out.peak.push(name(row));
+    if ((data.details?.peaks ?? []).some(p => p.rowId === row.id)) out.peak.push(name(row));
   }
   return out;
 }
@@ -236,14 +251,20 @@ export function providerWithData(data, provider, range) {
     totals.filter(entry => entry.source === provider.source && entry.model === provider.model)
       .reduce((sum, entry) => sum + entry.pricedTokens + entry.unpricedTokens, 0) : 0;
   const sessions = history?.usage?.[windowKey[range]]?.sessions ?? [];
-  return { ref, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
+  const attribution = history?.usage?.[windowKey[range]]?.bindings;
+  const unbound = attribution?.filter(b => b.source === provider.source && b.subscriptionRef === null).reduce((sum, b) => sum + b.tokens.total, 0);
+  const attributed = attribution?.filter(b => b.source === provider.source && b.subscriptionRef === ref).reduce((sum, b) => sum + b.tokens.total, 0);
+  // The engine's own zero for this account, with nothing of the source left unlinked in the range.
+  const reported = history?.subscriptions?.find(sub => sub.subscriptionRef === ref)?.usage?.[windowKey[range]];
+  const measuredZero = reported?.state === 'measured' && reported.tokens === 0 && !unbound;
+  return { ref, unbound, measuredZero, explicitBinding: !!attribution, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
     scopedOnly: !!account?.windows.length && account.windows.every(window => !!window.modelScope),
     wallet: account?.kind === 'api' && account.credits?.balance,
-    usage, bound: sessions.some(session => session.source === provider.source && session.subscriptionRef === ref && session.tokens.total > 0) };
+    usage: attributed ?? usage, bound: sessions.some(session => session.source === provider.source && session.subscriptionRef === ref && session.tokens.total > 0) };
 }
 
 function checkProvider(facts, { expect: { provider, variant, readerModel }, view, who: { withData } }, add) {
-  const { ref, quota, usage, bound, wallet, scopedOnly } = withData;
+  const { ref, quota, usage, bound, unbound, measuredZero, explicitBinding, wallet, scopedOnly } = withData;
   const missing = surface => add('provider-data-visible', surface + ': ' + provider.name + ' has no matching rendered data');
   if (variant === 'local-counts') {
     const { kind, page, range, scope } = view;
@@ -262,7 +283,7 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     if (page === 1 && !facts.usage.some(([id, tokens]) => tokens === 9300 && (historyOnly || id === 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model)))) regression('Local-count Usage model and tokens');
     if (page === 2 && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Local-count Destination attribution notice');
     if (page === 3) {
-      if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Local-count Models chart');
+      if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Local-count Models chart');
       if (!facts.keys.includes(provider.modelName)) regression('Local-count Model keys');
     }
     return;
@@ -282,32 +303,59 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       return;
     }
     if (range !== '30d') {
-      if (page === 1 && facts.usage.length) missing('Usage outside historic range');
+      if (page === 1) {
+        // #2512 CKP-04: a measured zero is a reading. It is the only one allowed here, the account's own in All, and it must be there.
+        const zero = measuredZero && scope === 'all' ? 'usage:' + range + ':' + ref : null;
+        if (facts.usage.some(([id, tokens]) => id !== zero || tokens !== 0)) missing('Usage outside historic range');
+        if (zero && !facts.usage.some(([id]) => id === zero)) missing('Usage measured zero outside historic range');
+      }
       if (page === 2 && facts.sessions.length) missing('Destination outside historic range');
       if (page === 3 && (facts.chart.length || facts.keys.length)) missing('Models outside historic range');
       return;
     }
     const regression = detail => add('provider-field-regression', detail);
+    if (variant === 'imported' && explicitBinding) {
+      if (usage || unbound !== 9300) regression('Historic unbound wire tokens');
+      if (page === 1) {
+        if (facts.usage.some(([id]) => id.includes(ref))) regression('Historic Usage privacy');
+        if (scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:30d:unbound:' + provider.source && tokens === unbound)) regression('Historic Usage unbound tokens');
+        if (!facts.usageNotice?.some(Boolean)) regression('Historic Usage attribution notice');
+      }
+      if (page === 2 && (facts.sessions.includes(ref) || !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text)))) regression('Imported Destination attribution notice');
+      if (page === 3) {
+        // Outside All nothing of the model may be drawn; in All it must be drawn as used.
+        const shown = (scope === 'all' ? facts.usedChart : facts.chart).some(label => label.startsWith(provider.modelName + ' · '));
+        if (shown !== (scope === 'all')) regression('Historic Models chart');
+        if (facts.keys.includes(provider.modelName) !== (scope === 'all')) regression('Historic Model keys');
+      }
+      return;
+    }
     if (page === 1) {
       if (variant === 'older-session' && readerModel !== provider.model) regression('Antigravity reader model attribution');
       const key = 'usage:30d:' + ref + (scope === 'all' ? '' : ':' + provider.model);
       if (!facts.usage.some(([id, tokens]) => id === key && tokens === 9300)) regression('Historic Usage model and tokens');
     }
     if (page === 2) {
-      if (variant === 'older-session' && !facts.sessions.includes(ref)) regression('Historic Destination session');
-      if (variant === 'imported' && facts.sessions.includes(ref)) missing('Destination privacy (imported history attributed to account)');
-      if (variant === 'imported' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
+      // Neither history belongs to the account: an import has no session identity, and Antigravity's binding policy is none (#2112).
+      const imported = variant === 'imported';
+      if (facts.sessions.includes(ref)) missing('Destination privacy (' + (imported ? 'imported' : 'older-session') + ' history attributed to account)');
+      // Where lists only real session records, so an older session owes no notice there (#2151).
+      if (imported && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
     }
     if (page === 3) {
-      if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Historic Models chart');
+      if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Historic Models chart');
       if (!facts.keys.includes(provider.modelName)) regression('Historic Model keys');
     }
     return;
   }
-  if (variant !== 'quota-only' && !usage) return missing('Wire usage');
-  if (variant === 'bound' && !bound) return missing('Wire session');
-  if (variant !== 'bound' && bound) return missing('Wire privacy (unexpected account attribution)');
+  if (variant === 'unbound' && explicitBinding) {
+    if (!unbound || usage) return missing('Wire unbound usage');
+  } else if (variant !== 'quota-only' && !usage) return missing('Wire usage');
+
+  if ((variant === 'bound' || variant === 'mixed') && !bound) return missing('Wire session');
+  if (variant !== 'bound' && variant !== 'mixed' && bound) return missing('Wire privacy (unexpected account attribution)');
   const { kind, page, range, scope } = view;
+  if (variant === 'mixed' && (usage !== 9300 || unbound !== 9300)) missing('Mixed bound and unbound usage');
   if (kind === 'glance') {
     const card = facts.cards.find(card => card.member === ref);
     if (!card || (!wallet && !scopedOnly && !card.quota)) missing('Widget card');
@@ -318,14 +366,35 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
   if (variant === 'quota-only') {
     if (page === 1 && facts.usage.length) missing('Usage (unexpected usage on quota-only input)');
     if (page === 2 && (facts.sessions.length || facts.projects)) missing('Destination (unexpected history on quota-only input)');
-    if (page === 3 && (facts.chart.length || facts.keys.length)) missing('Models (unexpected model data on quota-only input)');
+    if (page === 3 && (facts.nonRingPoints || facts.keys.length)) missing('Models (unexpected model data on quota-only input)');
     return;
   }
-  if (page === 1) {
+  if (variant === 'unbound' && explicitBinding) {
+    if (page === 1) {
+      if (facts.usage.some(([id]) => id.includes(ref))) missing('Usage privacy');
+      if (scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:' + range + ':unbound:' + provider.source && tokens === unbound)) missing('Usage unbound');
+      if (!facts.usageNotice?.some(Boolean)) missing('Usage attribution notice');
+    }
+    if (page === 2 && scope === 'all' && (!facts.sessions.includes('unbound') || !facts.projects)) missing('Destination unbound');
+    if (page === 3 && scope !== 'all') {
+      const drawn = facts.chart.some(label => label.startsWith(provider.modelName + ' · '));
+      // The account may still be offered the published model as one nobody used. That is the catalogue, not this account's usage,
+      // and only the chart can say so: it draws the model, counts no used one and marks no point as current or used.
+      const catalogueOnly = drawn && facts.usedMarks === 0 && /· (0 used|用过 0 个) · /.test(facts.chartSummary);
+      if (!catalogueOnly && (facts.keys.includes(provider.modelName) || drawn)) missing('Models privacy');
+      return;
+    }
+  }
+  if (page === 1 && !(variant === 'unbound' && explicitBinding)) {
     const key = 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model);
     if (!facts.usage.some(([id, tokens]) => id === key && tokens === usage)) missing('Usage');
+    if (variant === 'mixed' && scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:' + range + ':unbound:' + provider.source && tokens === unbound)) missing('Mixed unbound Usage');
   }
   if (page === 2 && bound) {
+    if (variant === 'mixed') {
+      const expectedSessions = scope === 'all' ? 2 : 1;
+      if (facts.sessions.length !== expectedSessions || facts.sessions.includes('unbound') !== (scope === 'all')) missing('Mixed Destination session attribution');
+    }
     if (!facts.sessions.includes(ref)) missing('Destination sessions');
     if (!facts.projects) missing('Destination projects');
   }

@@ -4,11 +4,24 @@ on:
     tags: ["v*"]
 permissions:
   contents: write
+  actions: read
+  checks: read
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Require full train proof at the tagged commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }} # as train-ok.yml: both judge a train by the same rules
+        run: node scripts/train/train.mjs verify --sha "$(git rev-parse HEAD)"
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"

@@ -39,6 +39,7 @@ export function renderMarkdown(r) {
   else { L.push('| finish | part | kind | property | prototype | skin |', '|---|---|---|---|---|---|'); for (const d of r.tokens) L.push('| ' + [d.theme, d.part, d.kind, d.prop, d.proto, d.impl].map(cell).join(' | ') + ' |'); L.push(''); }
   L.push('## Prototype gaps', '');
   if (!r.gaps.length) L.push('None.', ''); else { for (const g of r.gaps) L.push('- ' + g.scenario + ': ' + g.note); L.push(''); }
+  L.push('## Not compared', ''); if (!r.missing?.length) L.push('None.', ''); else { for (const m of r.missing) L.push('- ' + cell(m)); L.push(''); }
   L.push('## Errors', ''); if (!r.errors.length) L.push('None.', ''); else { for (const e of r.errors) L.push('- ' + cell(e)); L.push(''); }
   return L.join('\n');
 }
@@ -55,5 +56,6 @@ export function renderHTML(r) {
     '<h2>Fixture differences at rest (' + r.scenarios.flatMap(s => s.rest ?? []).length + ')</h2>' + table(['scenario', 'aspect', 'prototype', 'skin'], r.scenarios.flatMap(s => s.rest ?? []).map(d => [d.scenario, d.aspect, d.proto, d.skin].map(esc))) + '<h2>Frames</h2>' + table(['scenario', 't (ms)', 'part', 'share', 'prototype', 'skin', 'diff'], frames) +
     '<h2>Design token mismatches (' + r.tokens.length + ')</h2>' + table(['finish', 'part', 'kind', 'property', 'prototype', 'skin'], r.tokens.map(d => [d.theme, d.part, d.kind, d.prop, d.proto, d.impl].map(esc))) +
     '<h2>Prototype gaps</h2>' + (r.gaps.length ? '<ul>' + r.gaps.map(g => '<li>' + esc(g.scenario + ': ' + g.note) + '</li>').join('') + '</ul>' : '<p>None.</p>') +
+    '<h2>Not compared</h2>' + (r.missing?.length ? '<ul>' + r.missing.map(m => '<li>' + esc(m) + '</li>').join('') + '</ul>' : '<p>None.</p>') +
     '<h2>Errors</h2>' + (r.errors.length ? '<ul>' + r.errors.map(e => '<li>' + esc(e) + '</li>').join('') + '</ul>' : '<p>None.</p>');
 }

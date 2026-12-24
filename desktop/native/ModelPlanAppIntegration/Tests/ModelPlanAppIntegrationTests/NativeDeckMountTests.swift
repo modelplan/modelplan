@@ -34,7 +34,6 @@ import XCTest
 
 import ModelPlanSettings
 import ModelPlanShellInterface
-import ScreenCaptureKit
 
 extension NativeDeckMountTests {
     #if MODELPLAN_TEST_ONLY_SPI
@@ -128,21 +127,45 @@ extension NativeDeckMountTests {
 
     #endif
 
-    private struct ClickRow: Decodable {
-        let page: String
-        let state: String
-        let element: String
-        let event: String
-        let visibleChange: String
-        let target: String
+    /// The Deck's click list. A scene is a page, a view (`all` or one tool), a state of the readings and the clicks that
+    /// open it further. A row names the scenes it is for by a pattern, what the click sends, and what must be different
+    /// afterwards: `expect` in the words of `deck-lcd-probe.js` and the hardware frame. A row without `expect` changes
+    /// nothing. `dead` marks a click that should work and does not. The WebKit check in
+    /// desktop/tests/cockpit/browser/deck-click-list.spec.mjs runs every row in every scene of the same list.
+    private struct ClickList: Decodable {
+        struct Scene: Decodable {
+            let id: String, page: String, view: String, state: String
+            let open: [String]?
+            let outOfView: [String]?
+        }
+        struct Row: Decodable {
+            let element: String, event: String, target: String, scenes: String, visibleChange: String
+            let expect: [String: String]?
+            let dead: String?
+        }
+        let scenes: [Scene]
+        let rows: [Row]
+
+        func matching(_ scene: String) -> [Row] {
+            rows.filter { scene.range(of: "^(?:\($0.scenes))$", options: .regularExpression) != nil }
+        }
+        /// Each part of the shell once for each thing its press sends.
+        var hardware: [Row] {
+            var seen = Set<String>()
+            return rows.filter { $0.target != "lcd" && seen.insert($0.element + " " + $0.event).inserted }
+        }
     }
 
-    private func clickList() throws -> [ClickRow] {
+    private func clickList() throws -> ClickList {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "deck-click-list", withExtension: "json"))
-        let rows = try JSONDecoder().decode([ClickRow].self, from: Data(contentsOf: url))
-        XCTAssertEqual(Set(rows.map(\.element)).count, rows.count, "Duplicate click-list element")
-        XCTAssertTrue(rows.allSatisfy { !$0.page.isEmpty && !$0.state.isEmpty && !$0.visibleChange.isEmpty })
-        return rows
+        let list = try JSONDecoder().decode(ClickList.self, from: Data(contentsOf: url))
+        XCTAssertEqual(Set(list.scenes.map(\.id)).count, list.scenes.count, "Duplicate click-list scene")
+        XCTAssertTrue(list.rows.allSatisfy { !$0.element.isEmpty && !$0.visibleChange.isEmpty })
+        for scene in list.scenes {
+            let elements = list.matching(scene.id).map(\.element)
+            XCTAssertEqual(Set(elements).count, elements.count, "Duplicate click-list element in \(scene.id)")
+        }
+        return list
     }
 
     /// AppKit keeps the number of a press in 16 signed bits: it is negative on a Mac that has been up for long, and 0 on
@@ -177,13 +200,13 @@ extension NativeDeckMountTests {
         let placement = (usable: CGRect(x: 0, y: 0, width: 1024, height: 768),
                          anchor: CGRect(x: 300, y: 700, width: 20, height: 20))
 
-        let rows = try clickList()
+        let rows = try clickList().hardware
         let plain = HardwareFrame(context: "press", viewRevision: 1, lamps: [], disabled: [],
-                                  currentTier: .h, sliderPosition: 0, a11ySummary: "")
+                                  currentTier: .m, sliderPosition: 0, a11ySummary: "")
         let comparing = HardwareFrame(context: "press", viewRevision: 1, lamps: [], disabled: [],
-                                      currentTier: .h, previewTier: .xh, sliderPosition: 0, a11ySummary: "")
+                                      currentTier: .m, previewTier: .xh, sliderPosition: 0, a11ySummary: "")
         // One action of the user: the comparison ends and the knob is back on the current tier.
-        let backToCurrent: [HardwareInputEvent] = [.knobStep(.init(partId: "knob", tier: .h)),
+        let backToCurrent: [HardwareInputEvent] = [.knobStep(.init(partId: "knob", tier: .m)),
                                                    .knobPreviewExit(.init(partId: "knob"))]
         var widths = Set<CGFloat>()
         for reduced in [false, true] {
@@ -281,12 +304,16 @@ extension NativeDeckMountTests {
                 } else if row.event.hasPrefix("slider:") {
                     let position = try XCTUnwrap(Int(row.event.dropFirst("slider:".count)))
                     frame = HardwareFrame(context: "press", viewRevision: 1, lamps: [], disabled: [],
-                                          currentTier: .h, sliderPosition: (position + 1) % 3, a11ySummary: "")
+                                          currentTier: .m, sliderPosition: (position + 1) % 3, a11ySummary: "")
                     expected = { _ in [.slider(.init(partId: row.target, phase: .committed, position: position))] }
                 } else if row.event.hasPrefix("knob-step:") {
                     let tier = try XCTUnwrap(HardwareTier(rawValue: String(row.event.dropFirst("knob-step:".count))))
                     frame = plain
                     expected = { _ in [.knobStep(.init(partId: row.target, tier: tier))] }
+                } else if row.event == "none" {
+                    // The tier that already shows: the current one, or the one being compared.
+                    frame = row.element.hasPrefix("tier-M-") ? plain : comparing
+                    expected = { _ in [] }
                 } else {
                     XCTFail("Unknown click-list event: \(row.event)")
                     continue
@@ -419,8 +446,9 @@ extension NativeDeckMountTests {
             window.sendEvent(try mouse(.leftMouseUp, at: point, in: window, number: number))
             XCTAssertEqual(pointerTransactions, before + 1, id)
         }
-        let rows = try clickList()
+        let rows = try clickList().hardware
         let pages = rows.filter { $0.target.hasPrefix("key-page-") }
+        XCTAssertEqual(pages.count, 4)
         let ranges = rows.filter { $0.event.hasPrefix("slider:") }
         for number in Self.pressNumbers {
             // Start on each page and click each other page, checking the actual returned hardware frame.
@@ -457,6 +485,310 @@ extension NativeDeckMountTests {
         try await wait(close.visibleChange) { closes > 0 }
         XCTAssertEqual(closes, 1)
         XCTAssertEqual(sent.count, 1)
+    }
+
+    private struct DeckClickState {
+        let data: WireCockpitData
+        let detected: [CockpitDetectedTool]
+    }
+
+    /// The synthetic readings the WebKit check uses, with clocks near this Mac's own.
+    private func clickState(_ name: String, repo: URL) throws -> DeckClickState {
+        struct Tool: Decodable {
+            let id: String, name: String, detected: Bool
+            let quotaSources: [String]?
+            let historyConsentPending: Bool?
+        }
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["node", repo.appendingPathComponent("desktop/tests/cockpit/deck-click-fixture.mjs").path,
+                             name, ISO8601DateFormatter().string(from: Date())]
+        process.standardOutput = pipe
+        try process.run()
+        let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, name)
+        let parts = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        let data = try WireDecoder.decode(WireCockpitData.self,
+            from: JSONSerialization.data(withJSONObject: XCTUnwrap(parts["data"])))
+        XCTAssertEqual(data.projection.invalidRowCount, 0, name)
+        let tools = try JSONDecoder().decode([Tool].self,
+            from: JSONSerialization.data(withJSONObject: XCTUnwrap(parts["detected"])))
+        return .init(data: data, detected: tools.map {
+            .init(id: $0.id, name: $0.name, detected: $0.detected, quotaSources: $0.quotaSources ?? [],
+                  historyConsentPending: $0.historyConsentPending ?? false)
+        })
+    }
+
+    /// What a click asks of the app, as the list writes it. Bookkeeping that shows nothing is left out.
+    private func hostAction(_ intent: CockpitIntent) -> String? {
+        switch intent {
+        case .scopeSelect, .rangeSelect, .deckTape, .deckDetent, .unreadAck: return nil
+        case .openSettingsSubscriptions: return "openSettingsSubscriptions"
+        case .openSettingsRow(let row): return "openSettingsRow " + row
+        case .openReaderPermissions: return "openReaderPermissions"
+        case .retryReadings: return "retryReadings"
+        case .refreshMember(let member): return "refreshMember " + member
+        case .teCheckUpdates: return "teCheckUpdates"
+        case .historyConsent(let tool): return "historyConsent " + tool
+        case .deckConsent(let tool, let sources): return (["deckConsent", tool] + sources.sorted()).joined(separator: " ")
+        default: return "\(intent)"
+        }
+    }
+
+    /// The shell's own click points: a key's middle, a third of the lever, the knob, a tier's lamp or its letter.
+    private func hardwarePoints(_ deck: NativeDeckMount) throws -> [String: CGPoint] {
+        var points = [String: CGPoint]()
+        let physical = deck.controls.frame, design = deck.surfaceBounds
+        func inWindow(_ point: CGPoint) -> CGPoint {
+            deck.convert(CGPoint(x: physical.minX + point.x * physical.width / design.width,
+                                 y: physical.minY + point.y * physical.height / design.height), to: nil)
+        }
+        typealias Print = TEDesignParams.DeckPrint
+        for (id, view) in deck.input.parts where deck.input.canUse(view) {
+            switch view.part.kind {
+            case .knob:
+                let rect = view.part.rect, center = CGPoint(x: rect.x + rect.w / 2, y: rect.y + rect.h / 2)
+                // Without a comparison the knob itself is only turned; there is nothing for a press to end.
+                if deck.lastFrame?.previewTier != nil {
+                    points["knob-cap"] = inWindow(center)
+                    points["knob-rim"] = inWindow(CGPoint(x: center.x + 24, y: center.y))
+                }
+                for level in TEEffortLevel.allCases {
+                    let lamp = try XCTUnwrap(deck.surface.parts.first { $0.id == "tier-lamp-" + level.code.lowercased() }).rect
+                    let middle = CGPoint(x: lamp.x + lamp.w / 2, y: lamp.y + lamp.h / 2)
+                    guard deck.input.tier(at: middle) == level else { continue }
+                    points["tier-\(level.code)-lamp"] = inWindow(middle)
+                    points["tier-\(level.code)-label"] = inWindow(CGPoint(x: middle.x + Print.tierDX[level.rawValue],
+                                                                          y: middle.y + Print.tierDY[level.rawValue]))
+                }
+            case .slider:
+                for position in 0..<3 {
+                    points["\(id)-\(position)"] = view.convert(
+                        CGPoint(x: view.bounds.width * (CGFloat(position) + 0.5) / 3, y: view.bounds.midY), to: nil)
+                }
+            default:
+                points[id] = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            }
+        }
+        return points
+    }
+
+    /// #2325: the click list on the real Deck: the window, its shell and the official page. In every scene the parts and
+    /// the glass must offer exactly the listed clicks, and every row is pressed once and must show the change it names.
+    func testEveryListedClickShowsItsChangeOnTheOfficialDeck() async throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../").standardizedFileURL
+        let root = repo.appendingPathComponent("desktop/cockpit/.tmp/official")
+        guard let manifest = try? Data(contentsOf: root.appendingPathComponent("bundle-manifest.json")) else {
+            if ProcessInfo.processInfo.environment["CI"] != nil { XCTFail("CI builds the official cockpit bundle before this test"); return }
+            throw XCTSkip("Requires the official cockpit bundle")
+        }
+        _ = NSApplication.shared
+        let list = try clickList()
+        let probe = try String(contentsOf: XCTUnwrap(Bundle.module.url(forResource: "deck-lcd-probe", withExtension: "js")), encoding: .utf8)
+        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        // A hosted runner cannot activate an app, and WebKit takes the first click on an inactive window only to raise it.
+        // For this test the page's view takes that click, as it does when the Deck is the key window.
+        let method = try XCTUnwrap(class_getInstanceMethod(CockpitWebView.self, #selector(NSView.acceptsFirstMouse(for:))))
+        let takesClick: @convention(block) (AnyObject, NSEvent?) -> Bool = { _, _ in true }
+        let original = method_setImplementation(method, imp_implementationWithBlock(takesClick))
+        defer { method_setImplementation(method, original) }
+
+        struct Glass: Decodable {
+            struct Target: Decodable { let element: String, x: Double, y: Double }
+            let targets: [Target], hidden: [String], shown: [String: String]
+        }
+        var pressed = Set<Int>()
+        var states = [String]()
+        for scene in list.scenes where !states.contains(scene.state) { states.append(scene.state) }
+
+        for (stateIndex, state) in states.enumerated() {
+            let readings = try clickState(state, repo: repo)
+            let owner = CockpitConsoleOwner(bundle: root,
+                settingsStore: try SettingsStore(url: directory.appendingPathComponent(state + ".json")))
+            owner.appearance = .init(theme: .day, locale: .en, profile: .full, reduceMotion: true, skin: .teSilver, teCanUpdate: true)
+            owner.hasSubscriptions = { true }
+            let page = owner.makePage(context: try CockpitEngineContext(sessionID: UUID(), storeEpoch: "test", generation: 1), verified: bundle)
+            defer { page.discard() }
+            page.verificationIgnoreDesktopOcclusion = true
+            page.verificationApplicationActive = { true }
+            var rendered = false, actions = [String]()
+            page.onRendered = { rendered = true }
+            page.onIntent = { [weak self] in if let action = self?.hostAction($0) { actions.append(action) } }
+            page.verificationCloseStarted = { _ in actions.append("close") }
+            page.onReady = { [weak page] in
+                guard let page, let ticket = page.queryTicket else { return }
+                page.display(readings.data, ticket: ticket)
+                page.setDetected(readings.detected)
+            }
+            page.open()
+            let window = try XCTUnwrap(page.window)
+            let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
+            let web = try XCTUnwrap(page.verificationWebView)
+
+            /// The glass as the probe names it, and the last hardware frame.
+            @MainActor func read() async throws -> Glass? {
+                guard let raw = try await web.evaluateJavaScript(probe) as? String, let frame = deck.lastFrame else { return nil }
+                let glass = try JSONDecoder().decode(Glass.self, from: Data(raw.utf8))
+                var shown = glass.shown
+                shown["host"] = actions.joined(separator: ", ")
+                shown["range"] = frame.sliderPosition.map(String.init) ?? ""
+                shown["tier"] = frame.currentTier?.rawValue ?? ""
+                shown["preview"] = frame.previewTier?.rawValue ?? ""
+                for lamp in frame.lamps { shown["lamp:" + lamp.partId.replacingOccurrences(of: "-lamp", with: "")] = lamp.state.rawValue }
+                return Glass(targets: glass.targets, hidden: glass.hidden, shown: shown)
+            }
+            /// Reads until the condition holds. On a timeout it reports the last reading and gives that back.
+            @MainActor func wait(_ what: String, seconds: Double = 10, _ done: @MainActor (Glass) -> Bool) async throws -> Glass {
+                let end = ContinuousClock.now.advanced(by: .seconds(seconds))
+                while true {
+                    let glass = try await read()
+                    if let glass, done(glass) { return glass }
+                    guard ContinuousClock.now < end else {
+                        let last = try XCTUnwrap(glass, "\(state): no page for \(what)")
+                        XCTFail("\(state): no \(what); the Deck shows \(last.shown.filter { !$0.value.isEmpty })")
+                        return last
+                    }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+            }
+            @MainActor func press(at point: CGPoint) throws {
+                window.sendEvent(try mouse(.leftMouseDown, at: point, in: window, number: 1))
+                window.sendEvent(try mouse(.leftMouseUp, at: point, in: window, number: 1))
+            }
+            @MainActor func pressPart(_ element: String) async throws {
+                let end = ContinuousClock.now.advanced(by: .seconds(10))
+                while true {
+                    if let point = try hardwarePoints(deck)[element] { try press(at: point); return }
+                    guard ContinuousClock.now < end else { XCTFail("\(state): \(element) stays locked"); throw CancellationError() }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+            }
+            @MainActor func pressGlass(_ element: String) async throws {
+                let glass = try await read()
+                let target = try XCTUnwrap(glass?.targets.first { $0.element == element }, "\(state): \(element) is on the glass")
+                let x = target.x * web.pageZoom, y = target.y * web.pageZoom
+                let point = web.convert(CGPoint(x: x, y: web.isFlipped ? y : web.bounds.height - y), to: nil)
+                let content = try XCTUnwrap(window.contentView)
+                let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+                XCTAssertTrue(hit?.isDescendant(of: web) == true, "\(state): the window gives \(element) to the page")
+                try press(at: point)
+                // The pointer leaves the glass, so a hover does not change the next reading.
+                web.mouseMoved(with: try mouse(.mouseMoved, at: CGPoint(x: 1, y: 1), in: window, number: 0))
+            }
+            /// From anywhere to the scene, by the clicks a user has.
+            @MainActor func enter(_ scene: ClickList.Scene) async throws {
+                try await pressPart("key-page-quota")
+                _ = try await wait("Quota page for \(scene.id)") {
+                    $0.shown["lamp:key-page-quota"] == "orange" && $0.shown["lamp:key-alert"] != "orange" && $0.shown["preview"] == ""
+                }
+                try await pressPart("key-all")
+                let all = try await wait("All for \(scene.id)") {
+                    $0.shown["lamp:key-all"] == "orange" && !["tape-preview", "gap", "disclosure"].contains($0.shown["panel"])
+                }
+                if all.shown["bank"] == "2/2" {
+                    try await pressPart("key-next")
+                    _ = try await wait("first bank for \(scene.id)") { $0.shown["bank"] == "1/2" }
+                }
+                if all.shown["range"] != "0" {
+                    try await pressPart("range-lever-0")
+                    _ = try await wait("Today for \(scene.id)") { $0.shown["range"] == "0" }
+                }
+                if !["quota", "alerts"].contains(scene.page) {
+                    try await pressPart("key-page-" + scene.page)
+                    _ = try await wait(scene.id) { $0.shown["lamp:key-page-" + scene.page] == "orange" }
+                }
+                if scene.view != "all" {
+                    let key = scene.view.replacingOccurrences(of: "tool", with: "key-sub")
+                    try await pressPart(key)
+                    _ = try await wait(scene.id) { $0.shown["lamp:" + key] == "orange" }
+                }
+                if scene.page == "alerts" {
+                    try await pressPart("key-alert")
+                    _ = try await wait(scene.id) { $0.shown["panel"] == "alerts" && $0.shown["lamp:key-alert"] == "orange" }
+                }
+                for element in scene.open ?? [] {
+                    let base = [scene.page, scene.view, scene.state].joined(separator: "/")
+                    let row = try XCTUnwrap(list.matching(base).first { $0.element == element }, "\(scene.id) opens with a listed click")
+                    if row.target == "lcd" { try await pressGlass(element) } else { try await pressPart(element) }
+                    _ = try await wait("\(scene.id): \(row.visibleChange)") { glass in
+                        row.expect?.allSatisfy { $0.value == "*" ? glass.shown[$0.key] != "" : glass.shown[$0.key] == $0.value } == true
+                    }
+                }
+                actions.removeAll()
+            }
+
+            _ = try await wait("first page with data", seconds: 30) { glass in
+                rendered && glass.shown["lamp:key-page-quota"] == "orange" && (state == "empty" || !glass.targets.isEmpty)
+            }
+            let link = try XCTUnwrap(deck.onInput)
+            var sent = [HardwareInputEvent]()
+            deck.onInput = { input in
+                if case .focusChanged = input.event {} else { sent.append(input.event) }
+                link(input)
+            }
+            for scene in list.scenes where scene.state == state {
+                let rows = list.matching(scene.id), cut = Set(scene.outOfView ?? [])
+                try await enter(scene)
+                let listed = Set(rows.map(\.element))
+                let start = try await wait("exactly the listed clicks in \(scene.id)", seconds: 5) { glass in
+                    let parts = Set((try? hardwarePoints(deck))?.keys.map { $0 } ?? [])
+                    return parts.union(glass.targets.map(\.element).filter { !cut.contains($0) }) == listed && Set(glass.hidden).isSubset(of: cut)
+                }
+                // The message above names what shows; these name the difference.
+                let offered = Set(try hardwarePoints(deck).keys).union(start.targets.map(\.element).filter { !cut.contains($0) })
+                XCTAssertEqual(offered.subtracting(listed).sorted(), [], "\(scene.id): clickable without a row")
+                XCTAssertEqual(listed.subtracting(offered).sorted(), [], "\(scene.id): a row without its element")
+                XCTAssertEqual(Set(start.hidden).subtracting(cut).sorted(), [], "\(scene.id): clickable but out of reach")
+
+                var untouched = true
+                for row in rows where offered.contains(row.element) && row.expect?["host"] != "close" {
+                    let index = try XCTUnwrap(list.rows.firstIndex { $0.element == row.element && $0.scenes == row.scenes })
+                    guard pressed.insert(index).inserted else { continue }
+                    let name = "\(scene.id), \(row.element): \(row.visibleChange)"
+                    if !untouched {
+                        try await enter(scene)
+                        _ = try await wait("return to \(scene.id)") { $0.shown == start.shown }
+                    }
+                    untouched = false
+                    sent.removeAll()
+                    if row.target == "lcd" { try await pressGlass(row.element) } else { try await pressPart(row.element) }
+                    if let expect = row.expect, row.dead == nil {
+                        _ = try await wait(name) { glass in
+                            expect.allSatisfy { $0.value == "*" ? glass.shown[$0.key] != start.shown[$0.key] : glass.shown[$0.key] == $0.value }
+                        }
+                        XCTAssertFalse(expect.allSatisfy { start.shown[$0.key] == $0.value }, "\(name): the change was there before")
+                    } else {
+                        try await Task.sleep(for: .milliseconds(150))
+                        let after = try await read()
+                        XCTAssertEqual(after?.shown, start.shown, name)
+                        // The shell still answers a press on what is already selected; only an idle tier sends nothing.
+                        if row.event == "none" { XCTAssertEqual(sent, [], name) }
+                    }
+                    if row.event == "commit" {
+                        XCTAssertEqual(sent.count, 1, name)
+                        guard case .commit(let commit)? = sent.first else { XCTFail("\(name) sent no commit"); continue }
+                        XCTAssertEqual(commit.partId, row.target, name)
+                    } else if row.target == "lcd" { XCTAssertEqual(sent, [], name) }
+                }
+            }
+            if stateIndex == states.count - 1 {
+                let close = try XCTUnwrap(list.rows.firstIndex { $0.expect?["host"] == "close" })
+                let scene = try XCTUnwrap(list.scenes.first { $0.state == state && $0.page != "alerts" })
+                try await enter(scene)
+                try await pressPart(list.rows[close].element)
+                let end = ContinuousClock.now.advanced(by: .seconds(10))
+                while actions.isEmpty, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertEqual(actions, ["close"], list.rows[close].visibleChange)
+                pressed.insert(close)
+            }
+        }
+        let missed = list.rows.indices.filter { !pressed.contains($0) }.map { list.rows[$0].element + " in " + list.rows[$0].scenes }
+        XCTAssertEqual(missed, [], "every row was pressed")
     }
     #endif
 
@@ -554,15 +886,7 @@ extension NativeDeckMountTests {
                 XCTAssertEqual(deck.metal.drawCount, settled)
             } else { XCTAssertNil(deck) }
             try await Task.sleep(for: .milliseconds(400))
-            let available = try await SCShareableContent.current
-            let subject = try XCTUnwrap(available.windows.first { $0.windowID == window.windowNumber })
-            let filter = SCContentFilter(desktopIndependentWindow: subject)
-            let config = SCStreamConfiguration()
-            config.width = Int(window.frame.width * 2)
-            config.height = Int(window.frame.height * 2)
-            config.showsCursor = false
-            config.ignoreShadowsSingleWindow = true
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let image = try await captureSingleWindow(window, scale: 2)
             let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             try png.write(to: output.appendingPathComponent(name + "-native.png"))
             if let deck {

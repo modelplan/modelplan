@@ -1,7 +1,19 @@
 name: U11a aggregation
+run-name: "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'Ready-only CI deferred: draft PR (no ready proof)' || 'Ready-only CI: ready PR') || '' }}"
 on:
+  # Merge queue (#2312): ci.yml calls this workflow on the group commit with the decisions of its one shared scope job.
+  workflow_call:
+    inputs:
+      queue_run:
+        description: "Merge group only: ci.yml's shared scope decision for this workflow (true or false)"
+        type: string
+    # What each job behind this workflow's result ended as; ci.yml's result job judges them in a merge group.
+    outputs:
+      synthetic-samples:
+        value: ${{ jobs.synthetic-samples.result }}
   # WP3.1: no paths filter on pull_request; queue-scope below decides the scope, so the result job always reports.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
     paths:
@@ -10,9 +22,6 @@ on:
       - scripts/testdata/u11a/**
       - docs/u11a-aggregation.md
       - .github/workflows/u11a-aggregate.yml
-  # Merge queue (D112): merge_group has no paths filter; queue-scope applies the list above.
-  merge_group:
-    types: [checks_requested]
 permissions:
   contents: read
 concurrency:
@@ -23,7 +32,10 @@ jobs:
   # base. merge_group: the group commit ("PR + latest main") against the queue base, unless the group commit's tree is the PR
   # head's tree (the head contains the base and its own run tested exactly this; linux-ok verifies that and requires the
   # head's result). push (path-filtered by its trigger): always. Linux only; no Mac time.
+  # Under ci.yml's shared scope this job is skipped, and its other name keeps it out of the gate's local scope records.
   queue-scope:
+    name: ${{ inputs.queue_run && 'queue-scope (shared)' || 'queue-scope' }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.queue_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -90,7 +102,7 @@ jobs:
 
   synthetic-samples:
     needs: queue-scope
-    if: ${{ !cancelled() && needs.queue-scope.outputs.run == 'true' }}
+    if: ${{ !cancelled() && (needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -101,9 +113,10 @@ jobs:
 
   # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'u11a-aggregate result' || 'u11a-aggregate result (non-admission)' }}
+    name: u11a-aggregate result
     needs: [queue-scope, synthetic-samples]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    # GitHub reports this named result check as skipped on draft PRs; the run title records the reason.
+    if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') && !inputs.queue_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -117,6 +130,6 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
-            {"queue-scope": "success",
-            "synthetic-samples": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
+            {"queue-scope": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || 'success' }}",
+            "synthetic-samples": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs

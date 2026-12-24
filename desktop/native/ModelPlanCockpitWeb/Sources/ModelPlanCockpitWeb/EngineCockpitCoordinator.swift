@@ -36,8 +36,10 @@ import ModelPlanWire
   /// D695: `open()` now takes the running user close back and keeps this page. False with no close, and once the page is
   /// being disposed of.
   var closeCanBeUndone: Bool { get }
-  /// D695: flash the window's edge (the Deck is already visible where the user asked for it).
-  func flashEdge()
+  /// #2624: another window lies over a part of this one.
+  var isOverlapped: Bool { get }
+  /// #2624: the open window goes to its attached place on the app's target display, without a flight.
+  func goHome()
   /// b9-owner-81: the cockpit is the key window of the active app, i.e. in front of the user. False for a covered one.
   var isInFront: Bool { get }
   /// CKP-SHELL-33: the open just made runs the rack-first entrance, so the page is shown only once the rack is out.
@@ -114,7 +116,8 @@ public extension CockpitPageSurface {
   var isVisibleToUser: Bool { true }
   var isClosing: Bool { false }
   var closeCanBeUndone: Bool { false }
-  func flashEdge() {}
+  var isOverlapped: Bool { false }
+  func goHome() {}
   var isInFront: Bool { true }
   var entersWithRack: Bool { false }
   func prewarm() {}
@@ -480,8 +483,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var isClosing: Bool { presented ? page?.isClosing ?? false : false }
   /// D695: `open()` would keep the presented page although its close runs.
   public var closeCanBeUndone: Bool { presented && client != nil && delivery != nil && page?.closeCanBeUndone == true }
-  /// D695: the presented page's edge flash.
-  public func flashEdge() { if presented { page?.flashEdge() } }
+  public var isOverlapped: Bool { presented && page?.isOverlapped == true }
+  public func goHome() { if presented { page?.goHome() } }
   /// b9-owner-81: whether the shown cockpit is in front of the user (key window of the active app).
   public var isInFront: Bool { presented ? page?.isInFront ?? true : false }
   // MARK: D695 TE Glance (spec 1.3, F01)
@@ -493,6 +496,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var onGlancePageChanged: (((any CockpitGlancePage)?) -> Void)?
   /// What the Glance page asks the app for (its three entry actions, Alerts' retry and Settings keys).
   public var onGlanceIntent: ((CockpitIntent) -> Void)?
+  public var onTEUpdateAcknowledged: ((UUID) -> Void)?
   public private(set) var glancePage: (any CockpitGlancePage)?
   /// The theme the Glance page shows. The app answers with its plate's finish (black is night, silver is day), so the
   /// plate and the page cannot disagree; nil leaves the Deck's theme. Read at every send to the Glance page.
@@ -631,7 +635,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private func receiveGlanceIntent(_ intent: CockpitIntent) {
     switch intent {
-    case .scopeSelect, .cautionAck, .pinnedModels, .rangeSelect, .newsLook, .unreadAck: receiveIntent(intent)
+    case .scopeSelect, .cautionAck, .pinnedModels, .rangeSelect, .newsLook, .unreadAck, .teAcknowledgeUpdate: receiveIntent(intent)
     case .glanceOpenMember(let key):
       guard glancePresented, let delivery, key != "all", !hiddenMembers.contains(key) else { return }
       if let reply = lastReply, reply.id == glanceReplyID, reply.delivery == delivery, CockpitMemberScopes.keys(reply.data).contains(key) {
@@ -973,6 +977,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if case .pluginsEdit(let state) = intent { onPluginsEdit?(state); return }
     if case .newsLook(let events) = intent { if (1...64).contains(events.count) { onNewsLook?(events) }; return }
     if case .pluginClose(let id) = intent { if CockpitPluginWire.validID(id) { onPluginClose?(id) }; return }
+    if case .teAcknowledgeUpdate(let id) = intent { onTEUpdateAcknowledged?(id); return }
     if case .unreadAck(let ids) = intent {
       guard let client, let delivery, let params = try? WireUnreadAcknowledgeParams(ids: ids) else { return }
       // A lost request can be tried again by the user. Rows from Go drive both lamps.
@@ -1046,6 +1051,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     requestTicket = nil
     requestTrace = nil
     refreshAgain = false
+  }
+  /// #2157 L4: the app's presentation is ready again. Ask once more although no row changed: the read made when the
+  /// context arrived can have been refused before consent and rows were accepted, and nothing else would ask.
+  public func recover() {
+    cancelReadRetry(); readRetryAttempt = 0
+    refresh()
   }
   public func refresh() {
     // D695 (F01): a shown Glance asks with its own ticket while the Deck has no loaded page; the reply feeds both.

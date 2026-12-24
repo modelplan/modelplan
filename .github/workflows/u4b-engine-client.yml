@@ -1,5 +1,17 @@
 name: U4b engine client
+# Issue #2459 pin placeholder: replace every trusted-mac SHA below after the new callee lands and is approved.
+run-name: "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'Ready-only CI deferred: draft PR (no ready proof)' || 'Ready-only CI: ready PR') || '' }}"
 on:
+  # Merge queue (#2312): ci.yml calls this workflow on the group commit with the decisions of its one shared scope job.
+  workflow_call:
+    inputs:
+      queue_run:
+        description: "Merge group only: ci.yml's shared scope decision for this workflow (true or false)"
+        type: string
+    # What each job behind this workflow's result ended as; ci.yml's result job judges them in a merge group.
+    outputs:
+      transport-linux:
+        value: ${{ jobs.transport-linux.result }}
   workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -14,9 +26,6 @@ on:
       - cli/internal/consent/**
       - cli/internal/quota/**
       - .github/workflows/u4b-engine-client.yml
-  # Merge queue (D508): merge_group has no paths filter; queue-scope applies the push list above.
-  merge_group:
-    types: [checks_requested]
 permissions:
   contents: read
 concurrency:
@@ -25,8 +34,10 @@ concurrency:
 
 jobs:
   # Scope PRs and queue commits inside the workflow so the required result always reports.
+  # Under ci.yml's shared scope this job is skipped, and its other name keeps it out of the gate's local scope records.
   queue-scope:
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    name: ${{ inputs.queue_run && 'queue-scope (shared)' || 'queue-scope' }}
+    if: ${{ ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') && !inputs.queue_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -89,8 +100,8 @@ jobs:
   transport-linux:
     name: transport (ubuntu-latest)
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true') }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    if: ${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') }}
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: transport
       os: ubuntu-latest
@@ -101,6 +112,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     uses: ./.github/workflows/nongui-pool.yml
 
   # D890 (owner 2026-12-15): the macOS leg never starts on a pull_request (PR_SKIP, scripts/merge-gates/hosted.mjs): transport-linux runs the same
@@ -109,16 +121,17 @@ jobs:
   transport:
     needs: [queue-scope, mac-tail, nongui-pool]
     if: ${{ !cancelled() && needs.queue-scope.result != 'failure' && needs.mac-tail.result != 'failure' && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
     with:
       task: transport
       os: ${{ needs.nongui-pool.outputs.pool == 'owner' && needs.nongui-pool.outputs.attempt == github.run_attempt && 'macos-latest' || 'macos-15' }}
 
   # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'u4b-engine-client result' || 'u4b-engine-client result (non-admission)' }}
+    name: u4b-engine-client result
     needs: [queue-scope, transport-linux]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    # GitHub reports this named result check as skipped on draft PRs; the run title records the reason.
+    if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') && !inputs.queue_run }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -134,6 +147,6 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
-            {"queue-scope": "success",
-            "transport-linux": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
+            {"queue-scope": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || 'success' }}",
+            "transport-linux": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs

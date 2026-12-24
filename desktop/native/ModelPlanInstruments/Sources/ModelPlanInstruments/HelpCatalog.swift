@@ -54,7 +54,7 @@ public struct HelpCatalog: Sendable {
             basis = copy("这里只练习本地操作，不会改变真实会话。", "This is a local practice preview that leaves real sessions unchanged.")
         case .ignition:
             title = copy("启动键", "Launch button")
-            basis = copy("点按打开完整面板。", "Tap to open the Full Panel.") // C03, D59: in v1 a hold opens it the same way; hold-to-ignite is v1.1
+            basis = copy("点按打开完整面板。", "Tap to open the Deck.") // C03, D59: in v1 a hold opens it the same way; hold-to-ignite is v1.1
         case .sliver:
             title = copy("细条", "Sliver")
             basis = copy("靠近这里稍停可显示额度条，右键可打开菜单。", "Rest near this edge to reveal the Quota Bar or right-click for its menu.")
@@ -71,11 +71,11 @@ public struct HelpCatalog: Sendable {
             title = copy("舷窗开关", "Porthole shutter")
             basis = copy("拖到另一端或按一下，收起或展开舷窗。", "Drag to the other end or press to fold or expand the Porthole.")
         case .pin:
-            title = copy("完整面板钉住", "Pin the Full Panel")
-            basis = copy("钉住后，点别处也会保持完整面板打开。", "When pinned, the Full Panel stays open when you click elsewhere.")
+            title = copy("完整面板钉住", "Pin the Deck")
+            basis = copy("钉住后，点别处也会保持完整面板打开。", "When pinned, the Deck stays open when you click elsewhere.")
         case .close:
-            title = copy("关闭完整面板", "Close the Full Panel")
-            basis = copy("关闭完整面板，并结束当前的本地试档。", "Closes the Full Panel and ends its local Try.")
+            title = copy("关闭完整面板", "Close the Deck")
+            basis = copy("关闭完整面板，并结束当前的本地试档。", "Closes the Deck and ends its local Try.")
         case .settings:
             title = copy("设置", "Settings")
             basis = copy("选项会保存在这台设备上。", "Choices are saved on this device.")
@@ -216,7 +216,7 @@ public struct HelpCatalog: Sendable {
         guard request.valid else { return nil }
         switch request.hint {
         case .trial: return copy("这只是本地比较，不会改你的会话", "Just a local comparison; your session is unchanged")
-        case .ignition: return copy("点按打开完整面板", "Tap to open the Full Panel")
+        case .ignition: return copy("点按打开完整面板", "Tap to open the Deck")
         case .pinned: return copy("已钉住，按 Esc 或点别处取消", "Pinned · Esc or click elsewhere to release")
         case .page: return copy("还有订阅在第 \(request.pageNumber!) 页", "More subscriptions on page \(request.pageNumber!)")
         case .cockpit: return copy("按住 ⌥ 查看说明", "Hold ⌥ for help")

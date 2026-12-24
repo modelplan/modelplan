@@ -20,7 +20,7 @@ test('D815: stale has no prototype state and is listed as a prototype gap by a s
 
 test('TE design self-check shows the revision, reference, paired states and known mismatch', () => {
   const known = JSON.parse(readFileSync(new URL('./known-mismatches.json', import.meta.url)));
-  const mismatch = known.known.find(d => d.part === 'knob.detent-hysteresis');
+  const mismatch = known.known.find(d => d.part === 'time-slider.drag-snaps-to-unit');
   const revision = '1234567890abcdef1234567890abcdef12345678';
   const report = {
     meta: { revision, snapshot: known.snapshot, theme: 'silver', when: '2026-12-20', frameTimes: [0, 40] },
@@ -30,10 +30,10 @@ test('TE design self-check shows the revision, reference, paired states and know
     ],
     tokens: [{ ...mismatch, impl: mismatch.skin }], gaps: [{ scenario: 'state-stale', note: 'prototype gap' }], errors: [],
   };
-  assert.match(renderMarkdown(report), /\| 0\.56 \| 0\.5 \|/);
-  assert.match(renderHTML(report), /<td>0\.56<\/td><td>0\.5<\/td>/);
+  assert.match(renderMarkdown(report), /\| true \| false \|/);
+  assert.match(renderHTML(report), /<td>true<\/td><td>false<\/td>/);
   for (const rendered of [renderMarkdown(report), renderHTML(report)]) {
-    for (const expected of [revision, known.snapshot, 'knob-drag-hold', 'normal', 'rest, held', 'No paired traces', 'knob.detent-hysteresis', mismatch.proto, mismatch.skin]) {
+    for (const expected of [revision, known.snapshot, 'knob-drag-hold', 'normal', 'rest, held', 'No paired traces', mismatch.part, mismatch.proto, mismatch.skin]) {
       assert.ok(rendered.includes(expected), expected);
     }
   }

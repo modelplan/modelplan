@@ -14,12 +14,19 @@ public struct EngineAcceptedPluginInstall: Sendable {
     public let result: WirePluginInstallResult
 }
 
+/// Identity of the exact snapshot held by the store, including valid empty snapshots.
+public struct RowsAcceptance: Sendable, Equatable {
+    public let delivery: EngineDeliveryContext
+    public let sequence: UInt64
+}
+
 /// UI-owned accepted values only. No credential payload or protocol reducer.
 public struct EngineStoreSnapshot: Sendable {
     public internal(set) var connection: EngineConnectionState = .idle
     public internal(set) var delivery: EngineDeliveryContext?
     public internal(set) var lastResponseRequestID: WireRequestID?
     public internal(set) var rows: WireRowsSnapshot?
+    public internal(set) var acceptedRows: RowsAcceptance?
     public internal(set) var invalidRowCount = 0
     public internal(set) var acceptedConsent: EngineReply<WireConsentFacts>?
     public var consent: WireConsentFacts? { acceptedConsent?.envelope.data }
@@ -67,9 +74,7 @@ public struct EngineStoreCore: Sendable {
             snapshot.lastResponseRequestID = requestID
             apply(response, requestID: requestID)
         case .rowsChanged(let reply, let count):
-            snapshot.rows = reply.envelope.data
-            snapshot.invalidRowCount = count
-            succeeded(.rows)
+            acceptRows(reply, invalidRowCount: count)
         case .consentChanged(let reply):
             snapshot.acceptedConsent = reply
             succeeded(.consent)
@@ -85,9 +90,7 @@ public struct EngineStoreCore: Sendable {
     private mutating func apply(_ response: EngineResponse, requestID: WireRequestID) {
         switch response {
         case .rows(let reply, let count):
-            snapshot.rows = reply.envelope.data
-            snapshot.invalidRowCount = count
-            succeeded(.rows)
+            acceptRows(reply, invalidRowCount: count)
         case .consent(let reply):
             snapshot.acceptedConsent = reply
             succeeded(.consent)
@@ -116,7 +119,7 @@ public struct EngineStoreCore: Sendable {
         case .diagnostics(let reply):
             snapshot.diagnostics = reply.envelope.data
             succeeded(.diagnostics)
-        case .readerKey:
+        case .readerKey, .readerKeyHandoff:
             succeeded(.readerKey) // delivered to the request-specific observer, never retained as global state
         case .surfaces(let reply):
             snapshot.surfaces = reply.envelope.data
@@ -125,6 +128,13 @@ public struct EngineStoreCore: Sendable {
             snapshot.historyImport = reply.envelope.data
             succeeded(.historyImport)
         }
+    }
+
+    private mutating func acceptRows(_ reply: EngineReply<WireRowsSnapshot>, invalidRowCount: Int) {
+        snapshot.rows = reply.envelope.data
+        snapshot.acceptedRows = .init(delivery: reply.delivery, sequence: reply.envelope.data.sequence)
+        snapshot.invalidRowCount = invalidRowCount
+        succeeded(.rows)
     }
 
     private mutating func succeeded(_ feature: EngineFeature) {

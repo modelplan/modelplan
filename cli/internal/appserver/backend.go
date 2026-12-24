@@ -23,6 +23,8 @@ type Stamp struct {
 // View is immutable after return. The backend owns admission, reader locks,
 // publication fencing and shared budgets; the server never rebuilds permission.
 type View struct {
+	Publication               *digest.Digest             // immutable verified revision for all view projections
+	PublicationState          wire.PublicationCacheState // absent, rejected, stale or current
 	QuotaReport               quota.Report
 	PublicModels              []digest.Model
 	PublicCheckedAt           time.Time                 // from the publication that supplied the models and prices
@@ -56,6 +58,8 @@ type CredentialNeed struct {
 
 	// The engine records the refresh trigger on the operation before opening it.
 	manualRefresh bool
+	// member: the user asked for this one subscription, so the do-not-read list does not apply.
+	member bool
 }
 
 // Backend is U3's seam to the shared U2 consent/read-state implementation. Get
@@ -210,6 +214,18 @@ func WindowDeadlinesEnabled(ctx context.Context) bool {
 // rows.Row.QuotaDisplay for a row without an account.
 const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
 
+const CapabilityWidgetRefillV1 = "widgetRefillV1"
+
+// CapabilityWindowExpiryV1 opts in to rows.Window.ExpiresAt, the end of a one-time grant that never resets.
+const CapabilityWindowExpiryV1 = "windowExpiryV1"
+
+type windowExpiryContextKey struct{}
+
+func WindowExpiryEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(windowExpiryContextKey{}).(bool)
+	return enabled
+}
+
 type quotaDisplayContextKey struct{}
 
 func QuotaDisplayEnabled(ctx context.Context) bool {
@@ -264,12 +280,36 @@ const CapabilityCockpitPeaksV1 = "cockpitPeaksV1"
 
 type cockpitPeaksContextKey struct{}
 
+// CapabilityCockpitPublicationStateV1 opts in to publication cache status.
+const CapabilityCockpitPublicationStateV1 = "cockpitPublicationStateV1"
+
+type cockpitPublicationStateContextKey struct{}
+
+func CockpitPublicationStateEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitPublicationStateContextKey{}).(bool)
+	return enabled
+}
+func WithCockpitPublicationStateForTest(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cockpitPublicationStateContextKey{}, true)
+}
+
 const CapabilityCockpitPeakCalendarV1 = "cockpitPeakCalendarV1"
 
 type cockpitPeakCalendarContextKey struct{}
 
 func CockpitPeakCalendarEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(cockpitPeakCalendarContextKey{}).(bool)
+	return enabled
+}
+
+// CapabilityCockpitVisibleScopeV1 opts in to CockpitQueryParams.HiddenSubscriptions: the comparison's "all" scope
+// leaves out the subscriptions the App hides.
+const CapabilityCockpitVisibleScopeV1 = "cockpitVisibleScopeV1"
+
+type cockpitVisibleScopeContextKey struct{}
+
+func CockpitVisibleScopeEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitVisibleScopeContextKey{}).(bool)
 	return enabled
 }
 
@@ -309,6 +349,11 @@ func WindowSourcesEnabled(ctx context.Context) bool {
 
 // MemberRefreshEnabled reports the negotiated member refresh contract.
 const CapabilityMemberRefresh = "memberRefreshV1"
+
+// CapabilityCredentialRecoveryV1 covers a temporary failure of the credential store (issue #2157):
+// a client that declares it may answer credentials/request with temporarily_unavailable, and an
+// engine that advertises it accepts that outcome and the unlock system signal.
+const CapabilityCredentialRecoveryV1 = "credentialRecoveryV1"
 
 type memberRefreshContextKey struct{}
 

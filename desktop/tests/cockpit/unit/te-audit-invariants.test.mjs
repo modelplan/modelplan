@@ -2,9 +2,12 @@
 // D863: the audit's judge and known-bug bookkeeping are pure; prove each invariant fires on a state that breaks it and stays quiet on a clean one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { INVARIANTS, judge, whoIs } from '../audit/invariants.mjs';
-import { KNOWN, classify } from '../audit/known.mjs';
+import { INVARIANTS, judge, providerWithData, whoIs } from '../audit/invariants.mjs';
+import { ALL_KNOWN, KNOWN, classify } from '../audit/known.mjs';
 import { SCENARIOS } from '../audit/open.mjs';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+
+linkCompiledStudy();
 
 const clean = () => ({ dupIds: [], unresolved: [], clipped: [], images: [], backgrounds: [], lanes: [], readings: 0, modelKeys: [], usageBars: 0, gaps: 0, text: 'ok', attrText: '', legend: [], points: 0 });
 const who = (over = {}) => ({ rows: ['A', 'B'], failed: [], consent: [], unknownReset: [], api: [], peak: [], ...over });
@@ -24,6 +27,14 @@ test('D863: unreadable, consent-less and unknown-reset rows may not draw usable 
   assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx({ who: who({ unknownReset: ['A'] }) }))), ['unknown-reset-no-recovery']);
   assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx({ who: who({ api: ['A'] }) }))), ['api-no-reset']);
   assert.deepEqual(judge({ ...clean(), lanes }, ctx({ who: who({ failed: ['B'] }) })), []);
+});
+test('#2837: a failed lane keeps reset and announced marks only beside the retained band of its last value', () => {
+  const failed = ctx({ who: who({ failed: ['A'] }) });
+  const marks = ['te-tape-retained-reset', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed'];
+  assert.deepEqual(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-retained', ...marks] }] }, failed), []);
+  assert.equal(judge({ ...clean(), lanes: [{ label: 'A', classes: marks }] }, failed).length, marks.length);
+  const current = ['te-tape-available', 'te-tape-reset', 'te-tape-peak', 'te-tape-gap'];
+  assert.equal(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-retained', ...current] }] }, ctx({ who: who({ failed: ['A'], peak: ['A'] }) })).length, current.length);
 });
 test('D863: a selected subscription owns every lane of the page, whatever the lane is labelled', () => {
   const lanes = [{ label: 'Week', classes: ['te-tape-available'] }];
@@ -50,9 +61,10 @@ test('D863: ids, references, legends, clipping, logos, errors and bad text', () 
   assert.deepEqual(judge(ring, ctx()), []);
   assert.deepEqual(ids(judge({ ...clean(), backgrounds: ['http://x/assets/te/logo/other.svg'] }, ctx())), ['logos-library-only']);
 });
+// The title keeps its decision-test wording; "confirmed" here now means any published peak, tentative ones included.
 test('D863: a peak band needs a confirmed peak, and a confirmed one inside the range must be drawn', () => {
   const lanes = [{ label: 'A', classes: ['te-tape-peak'] }];
-  assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx())), ['peak-only-confirmed']);
+  assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx())), ['peak-only-published']);
   assert.deepEqual(judge({ ...clean(), lanes }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } })), []);
   assert.deepEqual(ids(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-available'] }] }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } }))), ['peak-drawn']);
 });
@@ -68,7 +80,7 @@ test('D863: whoIs reads failed, consent, unknown-reset, api and peak rows from t
   const row = (id, state, extra = {}, windows = [win(50, 'x')]) => ({ id, state, consent: 'allowed', name: { en: id, zh: id + 'z' }, accounts: [{ windows, ...extra }] });
   const data = { projection: { rows: [row('ok', 'fresh'), row('bad', 'failed'), { ...row('nc', 'needs_consent'), consent: 'unset' }, row('u', 'fresh', {}, [win(0, null)]), row('k', 'fresh', { kind: 'api' }), row('zc', 'fresh')] },
     details: { peaks: [{ rowId: 'zc', status: 'confirmed' }, { rowId: 'ok', status: 'tentative' }] } };
-  assert.deepEqual(whoIs(data, 'zh'), { rows: ['okz', 'badz', 'ncz', 'uz', 'kz', 'zcz'], failed: ['badz'], consent: ['ncz'], unknownReset: ['uz'], api: ['kz'], peak: ['zcz'] });
+  assert.deepEqual(whoIs(data, 'zh'), { rows: ['okz', 'badz', 'ncz', 'uz', 'kz', 'zcz'], failed: ['badz'], consent: ['ncz'], unknownReset: ['uz'], api: ['kz'], peak: ['okz', 'zcz'] });
 });
 test('D863: a known bug is expected while it reproduces and flips when it stops, but only a full run judges that', () => {
   const v = { invariant: 'no-clipped-text', scenario: 's1', view: { kind: 'deck', page: 1 }, detail: 'outside: x' };
@@ -86,7 +98,13 @@ test('D863: a known bug is expected while it reproduces and flips when it stops,
 test('D863: every known bug names an invariant that exists and an issue to flip it with', () => {
   const ids = new Set(INVARIANTS.map(i => i.id));
   for (const e of KNOWN) { assert.ok(ids.has(e.invariant), e.id); assert.match(e.ref, /^modelplan\/modelplan#\d+$/, e.id); assert.ok(e.scenario === '*' || SCENARIOS[e.scenario], e.id); }
-  assert.equal(new Set(KNOWN.map(e => e.id)).size, KNOWN.length);
+  for (const e of ALL_KNOWN) {
+    assert.match(e.ref, /^modelplan\/modelplan#\d+$/, e.id);
+    if (e.harness === 'reader') {
+      assert.ok(e.scenario && e.actual && e.expected && e.actual !== e.expected, e.id);
+    } else assert.ok(KNOWN.includes(e), e.id);
+  }
+  assert.equal(new Set(ALL_KNOWN.map(e => e.id)).size, ALL_KNOWN.length);
 });
 test('D863: every audited scenario names its scene and a label', () => {
   for (const [id, s] of Object.entries(SCENARIOS)) assert.ok(s.scene && s.label, id);
@@ -113,6 +131,52 @@ test('provider contract detects loss of each rendered surface while its wire evi
     const broken = { ...clean(), provider: { ...facts, [field]: otherData } };
     assert.deepEqual(judge(broken, state), [{ invariant: 'provider-data-visible', detail: surface + ': Codex has no matching rendered data' }]);
   }
+});
+
+test('quota-only Models allows unused rings and rejects usage points and enabled keys', () => {
+  const provider = { name: 'Kimi' };
+  const state = ctx({
+    view: { kind: 'deck', page: 3, range: 'today', scope: 'all' },
+    who: who({ withData: { ref: 'member', quota: true, usage: 0, bound: false } }),
+    expect: { provider, variant: 'quota-only' },
+  });
+  const facts = { chart: ['Kimi · unused'], nonRingPoints: 0, keys: [] };
+  assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+  for (const invalid of [{ nonRingPoints: 1 }, { keys: ['Kimi'] }]) {
+    assert.deepEqual(judge({ ...clean(), provider: { ...facts, ...invalid } }, state), [{
+      invariant: 'provider-data-visible', detail: 'Models (unexpected model data on quota-only input): Kimi has no matching rendered data',
+    }]);
+  }
+});
+
+test('an unused published ring is not evidence that local or historic usage reached Models', () => {
+  const provider = { name: 'Kimi', id: 'kimi', model: 'kimi-k2.6', modelName: 'Kimi K2.6' };
+  const label = 'Kimi K2.6 · Unused';
+  for (const [variant, range, detail] of [['local-counts', 'today', 'Local-count Models chart'], ['older-session', '30d', 'Historic Models chart']]) {
+    const state = ctx({ view: { kind: 'deck', page: 3, range, scope: 'all' }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
+      expect: { provider, variant } });
+    const facts = { chart: [label], usedChart: [label], keys: [provider.modelName] };
+    assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+    assert.deepEqual(judge({ ...clean(), provider: { ...facts, usedChart: [] } }, state), [{ invariant: 'provider-field-regression', detail }]);
+  }
+});
+
+test('older Antigravity history is expected unassigned in Destination, with no notice owed there', () => {
+  const provider = { name: 'Antigravity', id: 'antigravity', model: 'gemini', modelName: 'Gemini' };
+  const state = ctx({ view: { kind: 'deck', page: 2, range: '30d', scope: 0 }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
+    expect: { provider, variant: 'older-session', readerModel: provider.model } });
+  const facts = { sessions: [], whereNotice: ['History can’t be linked to an account'] };
+  assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+  assert.deepEqual(judge({ ...clean(), provider: { ...facts, sessions: ['member'] } }, state), [{
+    invariant: 'provider-data-visible', detail: 'Destination privacy (older-session history attributed to account): Antigravity has no matching rendered data',
+  }]);
+  // #2151: Where lists only real session records.
+  assert.deepEqual(judge({ ...clean(), provider: { ...facts, whereNotice: [] } }, state), []);
+  // Usage and Models still owe the older session.
+  const on = (page, provided) => judge({ ...clean(), provider: provided },
+    { ...state, view: { ...state.view, page } }).map(v => v.detail);
+  assert.deepEqual(on(1, { usage: [] }), ['Historic Usage model and tokens']);
+  assert.deepEqual(on(3, { usedChart: [], keys: [] }), ['Historic Models chart', 'Historic Model keys']);
 });
 
 // Render the engine-ranked list rather than a hand-built list of display models.
@@ -155,6 +219,56 @@ test('ZCode saved-login payload keeps the original reading and never makes a fai
   assert.equal(readingCurrent(retained), false);
 });
 
+test('ZCode sign-in route cases decode without borrowing a reading', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, readingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const fixtures = engineProviders();
+  const decode = (state, at) => quotaRows(fixtures['zcode-login-' + state].display, Date.parse(at));
+  const facts = rows => rows.map(row => [row.account.subscriptionRef, readingCurrent(row), row.windows.map(window => window.remaining)]);
+  const first = '0123456789abcdef', second = 'fedcba9876543210';
+  for (const state of ['selected-key', 'keyless-leftover']) assert.deepEqual(facts(decode(state, '2026-11-04T12:00:00Z')), [[first, true, [60, 0]]], state);
+  assert.ok(decode('expired', '2026-11-04T12:00:00Z').every(row => !readingCurrent(row) && row.windows.length === 0), 'expired');
+  assert.deepEqual(facts(decode('expired-after-reading', '2026-11-04T12:10:00Z')), [[first, false, [60, 0]]]);
+  // The placeholder's identity is the engine's to choose; the decoder must only show no reading for it.
+  const unread = decode('switched-unread', '2026-11-04T12:01:00Z');
+  assert.deepEqual(unread.map(row => [readingCurrent(row), row.windows]), [[false, []]]);
+  assert.deepEqual(facts(decode('switched', '2026-11-04T14:01:00Z')), [[second, true, [80, 0]]]);
+});
+
+test('#2512: outside the historic range only the account’s own measured zero may show in Usage, and it must', () => {
+  const provider = { name: 'ZCode', id: 'zai', model: 'glm-5.4', modelName: 'GLM-5.4' };
+  const check = (usage, { measuredZero = true, scope = 'all' } = {}) => judge({ ...clean(), provider: { usage } },
+    ctx({ view: { kind: 'deck', page: 1, range: 'today', scope }, who: who({ withData: { ref: 'member', quota: true, measuredZero } }),
+      expect: { provider, variant: 'imported' } })).map(v => v.detail.split(':')[0]);
+  const zero = ['usage:today:member', 0];
+  assert.deepEqual(check([zero]), []);
+  assert.deepEqual(check([]), ['Usage measured zero outside historic range']);
+  for (const reading of [['usage:today:member', 9300], ['usage:today:unbound:zcode', 0], ['usage:today:other', 0]])
+    assert.deepEqual(check([zero, reading]), ['Usage outside historic range'], String(reading));
+  assert.deepEqual(check([zero], { measuredZero: false }), ['Usage outside historic range']);
+  assert.deepEqual(check([zero], { scope: 0 }), ['Usage outside historic range']);
+  assert.deepEqual(check([], { measuredZero: false }), []);
+});
+
+// The engine payloads the browser audit replays: only the imported history's own empty day holds a zero to show.
+test('#2512: the ZCode payloads say a measured zero only where nothing of the source is unlinked, and Usage follows', async () => {
+  const { engineProviders, PROVIDER_SCENARIOS } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+  const now = Date.parse('2026-11-04T12:00:00Z'), blank = () => '';
+  for (const [fixture, zeroRanges] of [['zcode-imported', ['today']], ['zcode-unbound', []]]) {
+    const data = engineProviders()[fixture].display;
+    const rows = quotaRows(data, now);
+    const { provider } = PROVIDER_SCENARIOS['provider-' + fixture];
+    for (const range of ['today', '7d', '30d']) {
+      const zero = zeroRanges.includes(range);
+      assert.equal(providerWithData(data, provider, range).measuredZero, zero, fixture + ' ' + range);
+      const { top } = usageHTML(data, rows, rows, undefined, [], now, now, range, 'en', blank, blank, blank);
+      assert.equal(top.includes(`data-reading="usage:${range}:${rows[0].id}"`), zero, fixture + ' ' + range);
+    }
+  }
+});
+
 // Run the field contracts through the actual renderers even on hosts without WebKit.
 for (const [scenario, fixture, variant, model] of [
   ['provider-zcode-imported', 'zcode-imported', 'imported', 'glm-5.4'],
@@ -180,20 +294,26 @@ for (const [scenario, fixture, variant, model] of [
     const keys = modelKeys(data, rows, '30d', now, false);
     const renderedUsage = usage('30d', keys);
     if (variant === 'older-session' && engineProviders()[fixture].readerModel !== model) finding(1, 'Antigravity reader model attribution');
-    if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
+    const explicitImport = variant === 'imported' && !!data.history.usage.recent30d.bindings;
+    if (explicitImport) {
+      assert.doesNotMatch(renderedUsage, /data-reading-value="9300"/);
+      assert.match(renderedUsage, /can’t be linked to an account/);
+      const allKeys = modelKeys(data, rows, '30d', now, true);
+      const allUsage = usageHTML(data, rows, rows, undefined, allKeys, now, now, '30d', 'en', blank, blank, blank).top;
+      assert.match(allUsage, /usage:30d:unbound:zcode/);
+      assert.match(allUsage, /data-reading-value="9300"/);
+      assert.ok(allKeys.some(key => key.model.id === model));
+    } else if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
-    if (variant === 'older-session' && !where.includes('data-reading-owner="' + selected.id + '"')) finding(2, 'Historic Destination session');
-    if (variant === 'imported') {
-      assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'import has no verified session');
-      if (!/unattributed|can.t be linked to an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
-    }
-    if (!keys.some(key => key.model.id === model)) finding(3, 'Historic Model keys');
+    assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'history is not attributed to the verified account');
+    if (variant === 'imported' && !/unattributed|can.t be linked to an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
+    if (keys.some(key => key.model.id === model) === explicitImport) finding(3, 'Historic Model keys');
     const originalDocument = globalThis.document;
     globalThis.document = { createElement: () => ({ getContext: () => null }) };
     try {
       const chart = modelMap(keys, keys[0], null, false, 'en').html;
       const name = data.details.publication.models[0].name;
-      if (!chart.includes(name + ' · ')) finding(3, 'Historic Models chart');
+      if (chart.includes(name + ' · ') === explicitImport) finding(3, 'Historic Models chart');
     } finally { globalThis.document = originalDocument; }
     const known = KNOWN.filter(entry => !entry.scopes || entry.scopes.includes(scope));
     const result = classify(violations, new Set([scenario]), { full: true, known });
@@ -261,15 +381,25 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
     assert.ok(keys.length > 0);
     const blank = () => '';
     const usage = usageHTML(data, rows, rows, selected, keys, now, now, 'today', 'en', blank, blank, blank).top;
-    const button = { setAttribute() {}, removeAttribute() {} };
+    const attributes = new Map();
+    const button = { setAttribute(name, value) { attributes.set(name, value); }, removeAttribute(name) { attributes.delete(name); } };
     const legends = new Map();
-    paintKeys({ appearance: { locale: 'en' }, root: { querySelector: () => ({ style: { setProperty() {} } }) },
-      buttons: () => [], subKeys: [], modelButtons: [button], models: keys, rows, modelID: keys[0].model.id,
-      range: 'today', scope: selected.id, legends, text: blank }, selected, false, rows, []);
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    try {
+      paintKeys({ appearance: { locale: 'en' }, root: { querySelector: () => ({ style: { setProperty() {} } }) },
+        buttons: () => [], subKeys: [], modelButtons: [button], models: keys, rows, modelID: keys[0].model.id,
+        range: 'today', scope: selected.id, legends, text: blank }, selected, false, rows, []);
+    } finally { globalThis.document = originalDocument; }
     const violations = [];
     const finding = detail => violations.push({ invariant: 'provider-name-fits', scenario, detail, view: { kind: 'deck', page: 1, scope: 0 } });
     if (!usage.includes('title="' + modelName + '"') || !usage.includes('>' + shortModelName + '<')) finding('Usage model name');
     if (button.title !== modelName || legends.get(button)?.text?.replace(/\s+/g, ' ') !== shortModelName) finding('Model key name');
+    assert.ok(usage.includes('aria-label="' + modelName + '"'));
+    assert.equal(attributes.get('aria-label'), modelName + ' · High · Recommended');
+    const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
+    const where = whereHTML(data, rows, rows, selected, 'today', { locale: 'en', showProjectNames: true }, now, now, blank).top;
+    assert.ok(where.includes('title="' + modelName + '" aria-label="' + modelName + '">' + shortModelName + '<'));
     const result = classify(violations, new Set([scenario]), { full: true });
     assert.deepEqual(result.unexpected, []);
     assert.deepEqual(result.flipped, [], 'remove retired short-name defects');
@@ -320,4 +450,139 @@ test('mixed Codex accounts preserve current and retained quota independently', a
   assert.equal(expired[0].windows[0].remaining, null);
   assert.equal(expired[1].windows[0].remaining, null);
   assert.doesNotMatch(quotaRowsHTML({ ...c, rows: expired }, undefined, expired, expiry, true), /data-remaining=/);
+});
+
+test('shared short GPT names retain family, version, and required snapshot dates', async () => {
+  const { shortModelName } = await import('../../../cockpit/shared/runtime/model-display.js');
+  for (const [full, compact] of [
+    ['GPT-6.1 Terra', 'Terra 6.1'], ['GPT-6.2 Sol', 'Sol 6.2'], ['GPT-6.3 Astra', 'Astra 6.3'],
+    ['GPT-6 Luna', 'Luna 6'], ['GPT-5.5', 'GPT-5.5'], ['GLM-5.3-Flash', 'GLM-5.3-Flash'],
+    ['GPT-5.5 Pro', 'GPT-5.5 Pro'], ['GPT-5 Mini', 'GPT-5 Mini'], ['GPT-5 nano', 'GPT-5 nano'],
+  ]) assert.equal(shortModelName(full, [full]), compact);
+  const snapshot = 'GPT-6 Luna 1104';
+  assert.equal(shortModelName(snapshot, [snapshot, 'GPT-6.2 Sol']), 'Luna 6');
+  assert.equal(shortModelName(snapshot, [snapshot, 'GPT-6 Luna']), 'Luna 6 1104');
+});
+
+// Both sessions count toward the source-wide model totals. Only the explicitly
+// bound session may appear under the verified account in Destination.
+test('mixed ZCode reader sessions retain usage without attributing the unbound session', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { usageHTML, subscriptionUsageTotals } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+  const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const data = engineProviders()['zcode-mixed'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(data, now), selected = rows[0];
+  const blank = () => '';
+  for (const range of ['today', '7d', '30d']) {
+    const keys = modelKeys(data, rows, range, now, false);
+    assert.ok(keys.some(key => key.model.id === 'glm-5.4'));
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    try {
+      assert.ok(modelMap(keys, keys[0], null, false, 'en').html.includes('GLM-5.4 · '));
+    } finally { globalThis.document = originalDocument; }
+    const usage = usageHTML(data, rows, rows, selected, keys, now, now, range, 'en', blank, blank, blank).top;
+    assert.ok(usage.includes(`usage:${range}:${selected.id}:glm-5.4`));
+    assert.ok(usage.includes('data-reading-value="9300"'));
+    const allKeys = modelKeys(data, rows, range, now, true);
+    const allUsage = usageHTML(data, rows, rows, undefined, allKeys, now, now, range, 'en', blank, blank, blank).top;
+    assert.ok(allUsage.includes(`usage:${range}:unbound:zcode`));
+    assert.ok(allUsage.includes('data-reading-value="9300"'));
+    assert.equal(subscriptionUsageTotals(data, rows, range, now, 'en', true).get(selected.id)?.tokens, 9300);
+    const destination = whereHTML(data, rows, rows, selected, range, { locale: 'en', showProjectNames: true }, now, now, blank).top;
+    assert.ok(destination.includes(`where:${range}:1234567890abcdef`));
+    assert.ok(!destination.includes('1234567890abcdee'));
+    assert.equal((destination.match(/data-reading-owner=/g) ?? []).length, 1);
+  }
+});
+
+// A published model nobody used may be offered to the selected account. A model the account is shown as having used may not.
+test('unbound Codex usage is not on the account’s Models page, while its unused catalogue model may be', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const provider = SCENARIOS['provider-codex-unbound'].provider;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const judged = fixture => {
+    const data = engineProviders()[fixture].display;
+    const keys = modelKeys(data, quotaRows(data, now), 'today', now, false, true, true);
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    let chart;
+    try { chart = modelMap(keys, keys[0], null, false, 'en').html; } finally { globalThis.document = originalDocument; }
+    const facts = {
+      keys: keys.map(key => key.model.name),
+      chart: [...chart.matchAll(/<title>([^<]* · [^<]*)<\/title>/g)].map(match => match[1]),
+      chartSummary: chart.match(/aria-label="([^"]*)"/)[1],
+      usedMarks: (chart.match(/<circle[^>]*class="(?:current|used-model)"/g) ?? []).length,
+    };
+    assert.ok(facts.keys.includes(provider.modelName) && facts.chart.length, fixture + ' draws the model');
+    return judge({ ...clean(), provider: facts }, ctx({ view: { kind: 'deck', page: 3, range: 'today', scope: 0 },
+      who: who({ withData: { ref: 'member', quota: true, usage: 0, unbound: 9300, explicitBinding: true } }), expect: { provider, variant: 'unbound' } }));
+  };
+  assert.deepEqual(judged('codex-unbound'), []);
+  // The same check on the bound reading, where the account has used the model, still reports it.
+  assert.deepEqual(judged('codex-bound').map(violation => violation.detail), ['Models privacy: Codex has no matching rendered data']);
+});
+
+// Missing and provisional recommendations come from the publication producer.
+// A missing recommendation cannot gain a star; a provisional tier retains its
+// flag and remains visible within its own model's ladder.
+test('comparison rosters only infer unused models from complete rankings', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const data = engineProviders()['codex-comparison'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(data, now);
+  const ref = rows[0].id;
+  const idle = { ...data.details.publishedModels[0], id: 'fixture-unused' };
+  data.details.publishedModels.push(idle);
+  data.details.subscriptions[0].reportedModels = data.details.publishedModels.map(model => model.id);
+
+  for (const [all, scope] of [[true, 'all'], [false, ref]]) {
+    const comparisons = data.details.effortComparisons;
+    const ranked = comparisons.today.find(entry => entry.scope === scope);
+    const original = ranked.models;
+    for (const showAll of [false, true]) {
+      const keys = () => modelKeys(data, rows, 'today', now, all, true, true, showAll);
+      assert.deepEqual(keys().filter(key => key.unused).map(key => key.model.id), [idle.id]);
+
+      ranked.models = original.slice(0, 1);
+      ranked.otherModels = original.length - 1;
+      assert.deepEqual(keys().map(key => [key.model.id, !!key.unused]), [[original[0].model, false]]);
+      ranked.models = original;
+      ranked.otherModels = 0;
+
+      comparisons.truncated = true;
+      assert.equal(keys().length, original.length);
+      assert.ok(keys().every(key => !key.unused));
+      comparisons.truncated = false;
+    }
+  }
+});
+
+test('comparison roster preserves missing and provisional recommendations', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const data = engineProviders()['codex-comparison'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const keys = modelKeys(data, quotaRows(data, now), 'today', now, true);
+  const missing = keys.find(key => key.model.id === 'gpt-contract-05');
+  const provisional = keys.find(key => key.model.id === 'gpt-contract-06');
+  assert.ok(missing && provisional);
+  assert.equal(missing.model.recommended, '');
+  assert.ok(missing.model.efforts.every(effort => !effort.star));
+  const star = provisional.model.efforts.find(effort => effort.star);
+  assert.equal(star?.effort, provisional.model.recommended);
+  assert.equal(star.provisional, true);
+  const originalDocument = globalThis.document;
+  globalThis.document = { createElement: () => ({ getContext: () => null }) };
+  try {
+    assert.ok(!modelMap(keys, missing, null, false, 'en').html.includes('data-role="te-recommended-point"'));
+    assert.ok(modelMap([provisional], provisional, null, false, 'en').html.includes('data-role="te-recommended-point"'));
+  } finally { globalThis.document = originalDocument; }
 });

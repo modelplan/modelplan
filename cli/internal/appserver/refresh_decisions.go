@@ -16,6 +16,9 @@ const (
 	refreshDeferred     refreshOutcome = "deferred"
 	refreshFailed       refreshOutcome = "failed"
 	refreshSucceeded    refreshOutcome = "succeeded"
+	// refreshRecovering: a temporary Keychain failure inside its bounded retry window. It never
+	// enters the decision ring; that history says failed.
+	refreshRecovering refreshOutcome = "recovering"
 
 	refreshStartup     refreshReason = "startup"
 	refreshWake        refreshReason = "wake"
@@ -27,6 +30,7 @@ const (
 	refreshInFlight    refreshReason = "in_flight"
 	refreshUnavailable refreshReason = "unavailable"
 	refreshCompleted   refreshReason = "completed"
+	refreshWithheld    refreshReason = "withheld"
 )
 
 type refreshDecision struct {
@@ -99,7 +103,7 @@ func validRefreshDecision(scope string, outcome refreshOutcome, reason refreshRe
 	}
 	switch reason {
 	case refreshStartup, refreshWake, refreshDue, refreshNotGranted, refreshOffline,
-		refreshReadOnly, refreshBudget, refreshInFlight, refreshUnavailable, refreshCompleted:
+		refreshReadOnly, refreshBudget, refreshInFlight, refreshUnavailable, refreshCompleted, refreshWithheld:
 		return true
 	default:
 		return false

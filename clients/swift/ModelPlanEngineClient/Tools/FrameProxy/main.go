@@ -139,6 +139,9 @@ func main() {
 			token := false
 			if method == "credentials/result" {
 				_, token = params["accessToken"]
+				if p.plan.Mode == "credential-revoke-race" && params["outcome"] == "denied" {
+					p.trace("credential-denied", false)
+				}
 				// Canary transport proof only: prevent a synthetic success token from
 				// reaching a live vendor. The ordinary Go child records a typed not_found.
 				params["outcome"] = "not_found"
@@ -212,6 +215,12 @@ func main() {
 			continue
 		}
 		notification, _ := m["method"].(string)
+		if p.plan.Mode == "credential-revoke-race" && notification != "" {
+			if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "hold-revoke-notifications")); err == nil {
+				p.mu.Unlock()
+				continue
+			}
+		}
 		if method == "initialize" && m["result"] != nil {
 			data := object(object(m["result"])["data"])
 			switch p.plan.Mode {

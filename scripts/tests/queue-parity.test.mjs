@@ -23,18 +23,20 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TRAIN_WHY = "D587 WP2: the main train runs the Mac and GUI suites after the merge by design (merge-pipeline-v3.md); it is not a merge check, train-ok only moves the green ref and a red train is attributed and reverted (WP3)";
 export const ALLOW = Object.freeze({
   "train.yml:plan": TRAIN_WHY,
-  "train.yml:shadow-scope": "Observational scope logging for the post-merge train; no test or queue gate depends on this job",
+  "train.yml:fallback-inventory": "Reads the live runner list before a post-merge owner fallback; no merge-queue gate depends on it",
   "train.yml:select-fallback": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
+  "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
+  "train.yml:gui-inventory": "Reads the live runner list for gui-pool in the post-merge train; no merge-queue gate depends on it",
+  "train.yml:gui-pool": "Selects the GUI runner for the post-merge train; no merge-queue gate depends on it",
   "train.yml:perf": TRAIN_WHY,
-  "train.yml:hosted-mac-checks": TRAIN_WHY,
-  "train.yml:hosted-mac-evidence": TRAIN_WHY,
+  "train.yml:perf-hosted": TRAIN_WHY,
+  "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
+  "train.yml:hosted-mac-evidence-v3": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
   "train.yml:hosted-desktop": TRAIN_WHY,
-  "train.yml:hosted-macos-distribution": TRAIN_WHY,
-  "train.yml:hosted-official-dock": TRAIN_WHY,
   "train.yml:hosted-repo-checks": TRAIN_WHY,
   "train.yml:hosted-u10-candidate": TRAIN_WHY,
   "train.yml:hosted-u11-native": TRAIN_WHY,
@@ -42,13 +44,12 @@ export const ALLOW = Object.freeze({
   "train.yml:hosted-u4-swift-wire": TRAIN_WHY,
   "u4b-engine-client.yml:nongui-pool": "#2130: selects the runner for standalone pushes; the queue still runs transport on hosted macOS",
   "u6-engine-store-core.yml:nongui-pool": "#2130: selects the runner for standalone pushes; the queue still runs sequences on hosted macOS",
-  "dependency-wake.yml:wake": "posts an unblock comment on dependent PRs after a merge; it is not a check and cannot turn main red",
 });
 
 // D523 (owner 2026-11-30, narrows D508): in a merge group the hosted claude-code-macos job runs only when the group touches its
 // mac-scope paths (the list that gates it on pull requests); after the merge the main train always runs it (#1477; the push run with the train off). Hosted macOS runners often never
 // start inside the queue window (D314), and a cancelled job turns the group red. Every other queue check keeps the push filters.
-export const D523 = Object.freeze({ "ci.yml:claude-code-macos": "group scoped to the mac-scope paths by queue-reuse's macscope step" });
+export const D523 = Object.freeze({ "ci.yml:claude-code-macos": "group scoped to the mac-scope paths by the mac-tail job" });
 
 // ---- A three-valued evaluator for the subset of the expression language our `if:` lines use ----
 // Returns true, false or null (unknown) for the given github.event_name.
@@ -164,6 +165,13 @@ export const queuePaths = (text) => /^\s+QUEUE_PATHS: (.+)$/m.exec(text)?.[1] ??
 const samples = (glob) => ["x", "x/y/z"].map((d) => glob.replace(/\*\*/g, d).replace(/\*/g, "x"));
 const sample = (glob) => samples(glob)[0];
 
+// #2312: ci.yml calls the other queue workflows on the group commit, so they need no merge_group trigger.
+const ciJobs = () => jobs(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"));
+export function calledInGroups(file, all = ciJobs()) {
+  const call = all.get(file.replace(/\.yml$/, ""));
+  return !!call && call.text.split("\n").includes(`    uses: ./.github/workflows/${file}`) && canRun(all, file.replace(/\.yml$/, ""), "merge_group") === true;
+}
+
 // Returns the problems of one workflow text, for the file name (used by the allow-list).
 export function parityProblems(file, text) {
   const t = triggers(text);
@@ -171,7 +179,7 @@ export function parityProblems(file, text) {
   const all = jobs(text), problems = [];
   const runsOnPush = [...all.keys()].filter((k) => canRun(all, k, "push") !== false && !ALLOW[`${file}:${k}`]);
   if (!runsOnPush.length) return [];
-  if (!t.events.includes("merge_group")) return [`${file}: runs on push to main (${runsOnPush.join(", ")}) but has no merge_group trigger`];
+  if (!t.events.includes("merge_group") && !calledInGroups(file)) return [`${file}: runs on push to main (${runsOnPush.join(", ")}) but has no merge_group trigger`];
   for (const k of runsOnPush) {
     if (canRun(all, k, "merge_group") === false) problems.push(`${file}:${k} runs on push to main but never in merge_group`);
     if (/!contains\(fromJSON\('\[[^\]]*"merge_group"[^\]]*\]'\), github\.event_name\)/.test(all.get(k).text)) problems.push(`${file}:${k} excludes merge_group by name`);
@@ -211,6 +219,19 @@ test("the allow-list names real jobs and gives a reason", () => {
     assert.ok(jobs(readFileSync(join(dir, file), "utf8")).has(job), `${key} is a job`);
     assert.ok(why.length > 20, `${key} has a reason`);
   }
+});
+
+test("#2312: every queue workflow but ci.yml joins a group only through ci.yml's call", () => {
+  for (const path of QUEUE_WORKFLOWS) {
+    const file = path.split("/").pop(), own = triggers(readFileSync(join(root, path), "utf8")).events.includes("merge_group");
+    assert.equal(own, file === "ci.yml", file);
+    assert.equal(calledInGroups(file), file !== "ci.yml", file);
+  }
+  // Negative control: a call that a group never starts is no queue path.
+  const all = ciJobs();
+  all.get("desktop").ifExpr = "${{ github.event_name == 'push' }}";
+  assert.equal(calledInGroups("desktop.yml", all), false);
+  assert.equal(calledInGroups("train.yml"), false);
 });
 
 test("the evaluator and the check catch a post-merge-only job (negative controls)", () => {
@@ -380,6 +401,36 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
+test("#2540: the full main train graph requests four hosted Macs with no headless owner slot", () => {
+  const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
+  const count = (inventory) => {
+  const starts = [];
+  const visit = (graph, prefix = "") => {
+    for (const [key, job] of graph) {
+      const name = prefix + key;
+      if (key === "fallback") continue; // only after a confirmed acquisition miss
+      const condition = (job.ifExpr ?? "true").replaceAll("vars.MAIN_TRAIN", "'on'").replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`).replaceAll("github.workflow_ref", `'${TRAIN_REF}'`);
+      if (evalIf(condition, "push") === false) continue;
+      if (/^    runs-on: macos-/m.test(job.text)) starts.push(name);
+      const called = /^    uses: \.\/(\.github\/workflows\/[^\n]+)$/m.exec(job.text);
+      if (called) visit(jobs(readFileSync(join(root, called[1]), "utf8")), name + " / ");
+      // The pinned trusted Mac selector uses hosted macos-15 for U11 and hosted
+      // macos-latest for native-headless when its owner reservation is absent.
+      if (/^    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/m.test(job.text) &&
+          /^      task: (?:native-headless|u11-native)$/m.test(job.text)) starts.push(name);
+      // #2507: both GUI legs use the owner GUI Mac unless the switch is on and that pool is unavailable.
+      if (/ 'native' \|\| 'native-hosted-gui' \}\}$/m.test(job.text) && evalIf(/^      os: (.+) && 'macos-latest' \|\| 'macos-15' \}\}$/m.exec(job.text)[1].replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`), "push") !== true) starts.push(name);
+    }
+  };
+  visit(train);
+  return starts.sort();
+  };
+  const four = ["hosted-mac-checks-v2", "hosted-mac-evidence-v3",
+    "hosted-u11-native / native", "native-headless"].sort();
+  assert.deepEqual(count("off"), four, "the switch is off: the owner GUI Mac runs native and perf");
+  assert.deepEqual(count("on"), [...four, "native", "perf-hosted"].sort(), "at most two more, while the switch is on and the GUI pool is unavailable");
+});
+
 test("#1477: the legs that keep their push are named, and only the helper producer does", () => {
   assert.deepEqual(HOSTED_MAC_LEGS.filter((l) => l.keepsPush).map((l) => l.key), ["universal-helper"]);
   const leg = HOSTED_MAC_LEGS.find((l) => l.key === "universal-helper");

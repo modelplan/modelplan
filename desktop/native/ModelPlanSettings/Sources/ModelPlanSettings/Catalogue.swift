@@ -18,11 +18,11 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case visible, alias, source, projectNames, retention, clearCLI, clearAppCache, privacyStatement
     case appVersion, cliStatus, architecture, diagnostics, exportDiagnostics, readerDetails, refreshHistory, feedback, exportDiagnosticsAbout, licenses, consentHelp
     case dockEdge, dockDisplay, dockPosition, detectedReaders, optionalReaders
-    case updateStatus, updateChannel, websiteLink, methodologyLink, privacyLink, repositoryLink
+    case updateStatus, updateChannel, updateChannelSummary, diskAccessHelp, keychainHelp, websiteLink, methodologyLink, privacyLink, repositoryLink
     case loginSystemSettings, notificationSystemSettings
 }
 public enum SettingAvailability: Equatable, Sendable {
-    case available, readOnly, unsupportedCaptureHiding, cliOwned, serviceUnavailable, cacheUnavailable
+    case available, readOnly, unsupportedCaptureHiding, cliOwned, serviceUnavailable, cacheUnavailable, unavailableWhileFloating
 }
 public enum SubscriptionSourceState: String, Sendable {
     case fresh, stale, unavailable, denied, readerDisabled
@@ -34,15 +34,22 @@ public struct SettingsReaderDiagnostic: Equatable, Sendable {
     public let source: SettingsText?
     public let lastRead: Date?
     public let nextRefresh: Date?
-    public init(name: SettingsText, source: SettingsText?, lastRead: Date?, nextRefresh: Date?) {
-        self.name = name; self.source = source; self.lastRead = lastRead; self.nextRefresh = nextRefresh
+    public let state: SettingsText?
+    public init(name: SettingsText, source: SettingsText?, lastRead: Date?, nextRefresh: Date?, state: SettingsText? = nil) {
+        self.name = name; self.source = source; self.lastRead = lastRead; self.nextRefresh = nextRefresh; self.state = state
     }
 }
 /// Sanitized producer-supplied entries; no raw logs or credentials belong here.
 public struct SettingsRefreshAttempt: Equatable, Sendable {
     public let relativeTime: String, scope: String, outcome: String, reason: String
+    /// The app's own entries: a moment and both wordings, formatted when the page is drawn.
+    public let at: Date?, result: SettingsText?
+    public init(at: Date, result: SettingsText) {
+        relativeTime = ""; scope = ""; outcome = ""; reason = ""; self.at = at; self.result = result
+    }
     public init(relativeTime: String, scope: String, outcome: String, reason: String) {
         self.relativeTime = relativeTime; self.scope = scope; self.outcome = outcome; self.reason = reason
+        at = nil; result = nil
     }
 }
 public struct SettingsSubscription: Sendable {
@@ -212,6 +219,8 @@ public struct SettingsPageContext: Sendable {
     public var readerDiagnostics: [SettingsReaderDiagnostic] = []
     /// Nil until the engine provides its admitted bounded history.
     public var refreshHistory: [SettingsRefreshAttempt]?
+    /// Diagnostics times are local to the reader; tests pin a zone.
+    public var timeZone: TimeZone = .autoupdatingCurrent
     public var capabilities = SettingsCapabilities()
     public var shortcutObservations: [SettingsShortcutObservation] = []
     public var about = SettingsAbout()
@@ -263,14 +272,14 @@ public enum SettingsCatalogue {
         .init(.redBelow,"Critical threshold","变红阈值","Red at remaining quota ≤ the threshold, even when displaying used quota.","剩余额度 ≤ 阈值时变红，即使显示已用额度也一样。"),
         .init(.yellowBelow,"Warning threshold","变黄阈值","Yellow at or below this remaining quota, or when the forecast runs out before reset.","剩余额度不高于阈值，或预计在重置前用完时变黄。"),
         .init(.sliverAlert,"Sliver alert color","细条提示色","Allow the collapsed strip to indicate attention.","允许收起的细条提示需关注状态。"),
-        .init(.showAllModels,"Show all models","显示全部模型","Off: the full panel shows your own plans' models, up to 12. On: every published model.","关闭：完整面板只显示你自己订阅的模型，最多 12 个；开启：显示所有已发布的模型。"),
-        .init(.teAppearance,"Full Panel finish","完整面板配色","Follow the system or select silver or black.","跟随系统，或选择银色或黑色。"),
-        .init(.teContrast,"Enhanced Full Panel contrast","增强完整面板对比度","Use higher contrast on the Full Panel and Glance.","提高完整面板和速览的对比度。"),
-        .init(.teKeySounds,"Key sounds","按键声","Play a sound when a Full Panel key is pressed.","按完整面板按键时播放声音。"),
+        .init(.showAllModels,"Show all models","显示全部模型","Off: the Deck shows your own plans' models, up to 12. On: every published model.","关闭：完整面板只显示你自己订阅的模型，最多 12 个；开启：显示所有已发布的模型。"),
+        .init(.teAppearance,"Deck finish","完整面板配色","Follow the system or select silver or black.","跟随系统，或选择银色或黑色。"),
+        .init(.teContrast,"Enhanced Deck contrast","增强完整面板对比度","Use higher contrast on the Deck and Glance.","提高完整面板和速览的对比度。"),
+        .init(.teKeySounds,"Key sounds","按键声","Play a sound when a Deck key is pressed.","按完整面板按键时播放声音。"),
         .init(.teHaptics,"Haptics","触感","Play tactile feedback on supported Macs.","在受支持的 Mac 上提供触感反馈。"),
         .init(.teRunLamp,"Run light","运行灯","Choose how the run light appears.","选择运行灯的显示方式。"),
-        .init(.teSelfTest,"Startup self-test","启动自检","Show the Full Panel's light check when it opens.","打开完整面板时进行灯光自检。"),
-        .init(.skin,"Full Panel skin","完整面板外观","Choose Rocket graphite/grey or TE following the system, silver or black. A new skin opens the next time you show the full panel.","选择火箭石墨／灰，或机械面板的跟随系统、银／黑。下次打开完整面板时应用新皮肤。"),
+        .init(.teSelfTest,"Startup self-test","启动自检","Show the Deck's light check when it opens.","打开完整面板时进行灯光自检。"),
+        .init(.skin,"Deck skin","完整面板外观","Choose Rocket graphite/grey or TE following the system, silver or black. A new skin opens the next time you show the Deck.","选择火箭石墨／灰，或机械面板的跟随系统、银／黑。下次打开完整面板时应用新皮肤。"),
         .init(.showDock,"Show Quota Bar","显示额度条","Same as Show Quota Bar in the menu bar icon's menu. When off, turn it back on there.","与菜单栏图标菜单里的「显示额度条」相同；关闭后可在那里重新打开。"),
         .init(.autoHide,"Auto-collapse when the pointer leaves","鼠标离开后自动收起","Shrinks to a strip on the edge; rest the pointer there to expand it. Same as Auto-Collapse in the Quota Bar menu.","缩成贴边细条，鼠标靠近稍停即可展开；与额度条右键菜单里的「自动收起」相同。"),
         .init(.reveal,"Reveal dwell","展开停留时间","Wait before revealing the edge Quota Bar.","在边缘停留后展开。"),
@@ -283,24 +292,24 @@ public enum SettingsCatalogue {
         .init(.detectedReaders,"Detected readers","已检测读取器","Read-only local reader status.","本地读取器的只读状态。"),
         .init(.optionalReaders,"Local reader choices","本地读取器选择","Legacy app choices only; not shared CLI authorization.","仅为旧版本地选择，不代表 CLI 共享授权。"),
         .init(.activeDisplay,"Follow active display","跟随当前显示器","Use the display selected by the display coordinator.","使用显示器协调器选定的显示器。"),
-        .init(.order,"Subscription order","订阅顺序","One shared order for the Quota Bar and full panel; hidden entries remain editable.","额度条与完整面板共用顺序；隐藏项仍可编辑。"),
+        .init(.order,"Subscription order","订阅顺序","One shared order for the Quota Bar and Deck; hidden entries remain editable.","额度条与完整面板共用顺序；隐藏项仍可编辑。"),
         .init(.login,LoginSetting.title.english,LoginSetting.title.chinese,"Start ModelPlan after signing in to your Mac.","登录 Mac 后自动启动 ModelPlan。"),
         .init(.automaticUpdates,"Check for updates automatically","自动检查更新","Show available versions quietly in Overview and the menu.","有可用版本时，在总览和菜单中轻声提醒。"),
         .init(.menuDisplay,"Menu-bar display","菜单栏显示","Automatic: the icon, a number only when the quota runs low. Or choose icon only, the tightest percentage or two windows.","自动：平时只显示图标，额度偏低时才显示数字；也可选仅图标、最紧的百分比或并列两个窗口。"),
-        .init(.openShortcut,"Open full panel shortcut","打开完整面板快捷键","Global registration can fail; local matching remains available.","全局注册可能失败；应用内匹配仍可用。"),
+        .init(.openShortcut,"Open Deck shortcut","打开完整面板快捷键","Global registration can fail; local matching remains available.","全局注册可能失败；应用内匹配仍可用。"),
         .init(.dockShortcut,"Find Quota Bar shortcut","找到额度条快捷键","Shows where the Quota Bar is. Text editing and composition do not trigger shortcuts.","显示额度条的位置；文本编辑与输入法组合期间不触发。"),
         .init(.language,"Language","语言","Follow the system language, or choose Chinese or English.","跟随系统语言，或选择中文或英文。"),
-        .init(.opening,"Full Panel opening","打开完整面板方式","Open quickly when the Launch button is unavailable.","启动键不可用时使用快速打开。"),
-        .init(.cockpitSize,"Full Panel size","完整面板大小","Auto draws the full panel as large as the screen allows, up to 100 %. On a screen too short for a fixed size, the whole full panel is drawn smaller to fit.","自动：在屏幕放得下的前提下尽量大，最大 100%。固定大小在屏幕放不下时，整个完整面板会再缩小以适配。"),
+        .init(.opening,"Deck opening","打开完整面板方式","Open quickly when the Launch button is unavailable.","启动键不可用时使用快速打开。"),
+        .init(.cockpitSize,"Deck size","完整面板大小","Auto draws the Deck as large as the screen allows, up to 100 %. On a screen too short for a fixed size, the whole Deck is drawn smaller to fit.","自动：在屏幕放得下的前提下尽量大，最大 100%。固定大小在屏幕放不下时，整个完整面板会再缩小以适配。"),
         .init(.countdown,"Countdown beat","倒数节奏","Three beats follow the 200 ms hold boundary.","按住200毫秒后开始三拍倒数。"),
-        .init(.resetHints,"Show hints again","重新显示提示","Reset the first-use hints and the full panel and Quota Bar open budgets.","重置首次提示及打开完整面板、额度条展开的提示预算。"),
+        .init(.resetHints,"Show hints again","重新显示提示","Reset the first-use hints and the Deck and Quota Bar open budgets.","重置首次提示及打开完整面板、额度条展开的提示预算。"),
         .init(.notificationConsent,"Enable notifications","开启通知","Ask for permission only after explicit opt-in.","仅在主动开启后请求通知权限。"),
         .init(.forecast,"May not last to reset","可能撑不到重置","Notify for a new forecast episode.","新出现的耗尽风险可通知。"),
         .init(.reset,"Quota reset","额度重置","Notify when a reset is read.","读取到重置时通知。"),
         .init(.official,"Official reset","官方重置","Notify once per official event.","每个官方事件仅通知一次。"),
         .init(.expiring,"Resets expiring","额外重置即将过期","Expired resets are never revived after wake.","已过期的重置不再重新显示。"),
         .init(.stale,"Data stopped arriving","数据停止更新","Notify once per stale-data episode.","每次数据停滞仅通知一次。"),
-        .init(.visible,"Subscription visibility","订阅可见性","Apply to both Quota Bar and full panel.","同时用于额度条与完整面板。"),
+        .init(.visible,"Subscription visibility","订阅可见性","Apply to both Quota Bar and Deck.","同时用于额度条与完整面板。"),
         .init(.alias,"Subscription alias","订阅别名","Commit only completed text, never an active IME composition.","仅提交已完成的文本，不提交输入法组合内容。"),
         .init(.source,"Data source status","数据来源状态","Read-only status; this app does not enable readers.","只读状态；本应用不开启读取器。"),
         .init(.projectNames,"Project names","项目名称","Shown by default; hiding also applies to notifications.","默认显示；隐藏时通知也不显示名称。"),
@@ -315,13 +324,16 @@ public enum SettingsCatalogue {
         .init(.cliStatus,"CLI status","CLI状态","Read-only CLI availability.","CLI可用性的只读状态。"),
         .init(.architecture,"Architecture","架构","Intel is untested; 3D may stutter.","Intel未测试，3D效果可能卡顿。"),
         .init(.diagnostics,"Copy diagnostics","复制诊断","Versions, macOS, reader identifiers and error codes only.","仅含版本、macOS、读取器标识和错误代码。"),
-        .init(.exportDiagnostics,"Export diagnostics…","导出诊断包…","App and engine logs, crash reports and reader status in one file you save yourself. Nothing is uploaded.","把应用与引擎日志、崩溃报告和读取状态存成一个文件，由你自己保存，不会上传。"),
+        .init(.exportDiagnostics,"Diagnostics export","诊断导出","Save a diagnostics file from About.","在关于页面保存诊断文件。"),
         .init(.readerDetails,"Reader status","读取状态","Source and reading times for admitted readers.","已授权读取器的来源与读取时间。"),
         .init(.refreshHistory,"Recent refreshes","最近刷新","Recent admitted refresh outcomes.","最近的已授权刷新结果。"),
         .init(.exportDiagnosticsAbout,"Export diagnostics…","导出诊断包…","Saves the local diagnostics file on this Mac. Nothing is uploaded or attached to feedback for you.","在本机保存诊断包；不会上传，也不会替你附到反馈里。"),
         .init(.feedback,"Send feedback","发送反馈","Shows the exact versions, reader ids and error codes first; after you confirm, your browser opens a public issue form with them filled in. GitHub receives them when the page opens; publishing is up to you.","先列出版本、读取器标识和错误代码，原样展示；你确认后，浏览器才会打开已填好这些内容的公开问题表单。页面打开时网站就会收到这些内容，是否发布由你决定。"),
         .init(.licenses,"Third-party notices","第三方声明","The app adapter supplies bundled license notices.","由应用适配器提供随包许可证声明。"),
         .init(.updateStatus,"App updates","应用更新","Check for a newer public version.","检查是否有新的公开版本。"),
+        .init(.updateChannelSummary,"Update channel","更新渠道","Change the channel in General.","在通用中更改更新渠道。"),
+        .init(.diskAccessHelp,"Full Disk Access","完全磁盘访问","Help with local history permissions.","本机历史记录权限说明。"),
+        .init(.keychainHelp,"Keychain","钥匙串","Help with saved sign-in permissions.","已保存登录信息的权限说明。"),
         .init(.updateChannel,"Update channel","更新渠道","Stable gets tested releases. Beta gets new builds first and may have problems.","正式版只收到测试过的版本；测试版会先收到新版本，可能有问题。"),
         .init(.websiteLink,"Website","网站","Open the public ModelPlan website.","打开 ModelPlan 公开网站。"),
         .init(.methodologyLink,"Methodology","方法说明","Read how the published recommendations are worked out.","了解公开推荐的方法。"),
@@ -350,16 +362,16 @@ public enum SettingsCatalogue {
                 group.keys.compactMap { key -> SettingsRow? in
                     // nil means that no history producer is connected; do not show a dead row.
                     if isTE && key == .reveal && !p.autoHide { return nil }
-                    if key == .refreshHistory && c.refreshHistory == nil { return nil }
+                    if key == .refreshHistory && c.refreshHistory == nil && !isTE { return nil }
                     if c.v1NormalEntry && [.theme, .opening, .countdown].contains(key) { return nil }
                     if c.v1NormalEntry && key == .loginSystemSettings && !c.systemSettingsFallbacks.contains(.loginItems) { return nil }
                     if c.v1NormalEntry && key == .notificationSystemSettings && !c.systemSettingsFallbacks.contains(.notifications) { return nil }
                     // ALR-52 (WP-11; supersedes SET-9-18/SET-9-29): v1 offers only the kinds it sends,
                     // "Quota reset" and "Official reset"; the forecast shows on the ALERT lamp instead.
                     if c.v1NormalEntry, let kind = NotificationKind(rawValue: key.rawValue), !NotificationKind.delivered.contains(kind) { return nil }
-                    if c.v1NormalEntry && [.automaticUpdates, .updateStatus, .updateChannel].contains(key) && (!c.capabilities.updateServiceAvailable || c.unavailableControls[key] != nil) { return nil }
+                    if c.v1NormalEntry && [.automaticUpdates, .updateChannel].contains(key) && (!c.capabilities.updateServiceAvailable || c.unavailableControls[key] != nil) { return nil }
                     // No dead control: the export row appears once the app can write the file.
-                    if c.v1NormalEntry && [.exportDiagnostics, .exportDiagnosticsAbout].contains(key) && !c.capabilities.diagnosticsExportAvailable { return nil }
+                    if c.v1NormalEntry && key == .exportDiagnosticsAbout && !c.capabilities.diagnosticsExportAvailable { return nil }
                     guard let d = byKey[key] else { return nil }
                     let title: SettingsText
                     switch (isTE, key) {
@@ -379,14 +391,17 @@ public enum SettingsCatalogue {
                     }
                     guard baseMatches || (perSubscription && !subs.isEmpty) else { return nil }
                     let subtitle: SettingsText
+                    let rowAvailability = availability(key, c)
                     if let reason = c.unavailableControls[key] {
                         subtitle = reason
+                    } else if rowAvailability == .unavailableWhileFloating {
+                        subtitle = SettingsDockPlacementText.unavailableWhileFloating
                     } else if isTE && key == .fullscreen {
                         subtitle = .init("Hide the Quota Bar while an app is in full screen.", "应用全屏时隐藏额度条。")
                     } else if isTE && key == .dockEdge {
                         subtitle = .init("Choose which side of the display holds the Quota Bar.", "选择额度条停靠在显示器的哪一侧。")
                     } else if key == .skin && !c.supportsTESkin {
-                        subtitle = .init("Choose Rocket graphite or grey. The change applies the next time you open the Full Panel.",
+                        subtitle = .init("Choose Rocket graphite or grey. The change applies the next time you open the Deck.",
                                          "选择火箭石墨或灰色。下次打开完整面板时应用。")
                     } else if [.dockDisplay, .dockPosition, .dockEdge].contains(key) {
                         let current = SettingsDockPlacementText.current(c.dockPlacementObservation, displays: c.displays)
@@ -394,7 +409,7 @@ public enum SettingsCatalogue {
                     } else { subtitle = d.subtitle }
                     return .init(key: key, paneID: pane.id, groupID: group.id,
                                  groupTitle: group.title, title: title, subtitle: subtitle,
-                                 availability: availability(key, c), value: value(key, p, c, subs, isTE: isTE))
+                                 availability: rowAvailability, value: value(key, p, c, subs, isTE: isTE))
                 }
             }
         }
@@ -406,12 +421,14 @@ public enum SettingsCatalogue {
         if c.unavailableControls[k] != nil { return .serviceUnavailable }
         switch k {
         case .captureHiding: return .unsupportedCaptureHiding
+        // A floating widget never auto-collapses; the saved choice returns when it docks.
+        case .autoHide: return c.dockPlacementObservation?.floating == true ? .unavailableWhileFloating : .available
         case .retention, .clearCLI: return .cliOwned
-        case .source, .detectedReaders, .privacyStatement, .appVersion, .cliStatus, .architecture, .diagnostics, .readerDetails, .refreshHistory, .licenses: return .readOnly
+        case .exportDiagnostics, .updateChannelSummary, .source, .detectedReaders, .privacyStatement, .appVersion, .cliStatus, .architecture, .diagnostics, .readerDetails, .refreshHistory, .licenses: return .readOnly
         case .login: return .available // The local choice stays editable even when service actions are unavailable.
         case .clearAppCache: return c.capabilities.appCacheClearAvailable ? .available : .cacheUnavailable
         case .updateStatus, .updateChannel: return c.capabilities.updateServiceAvailable ? .available : .serviceUnavailable
-        case .exportDiagnostics, .exportDiagnosticsAbout: return c.capabilities.diagnosticsExportAvailable ? .available : .serviceUnavailable
+        case .exportDiagnosticsAbout: return c.capabilities.diagnosticsExportAvailable ? .available : .serviceUnavailable
         default: return .available
         }
     }
@@ -500,18 +517,19 @@ public enum SettingsCatalogue {
         case .privacyStatement: return .text(SettingsAbout.privacy.value(p.language))
         case .appVersion: return .text(c.about.version)
         case .cliStatus: return .text(c.about.cliStatus.value(p.language))
-        case .consentHelp: return .link(SettingsAbout.consentHelpURL)
+        case .consentHelp, .diskAccessHelp, .keychainHelp: return .link(SettingsAbout.consentHelpURL)
         case .architecture: return .text(c.about.architecture == .intelUntested ? SettingsAbout.intelNote.value(p.language) : c.about.architecture.rawValue)
         case .diagnostics: return .text(c.about.diagnosticText)
         case .readerDetails:
-            let formatter = ISO8601DateFormatter()
+            let time = localTime(p.language, c.timeZone)
             let lines = c.readerDiagnostics.map { value -> String in
                 let source = value.source.map { $0.value(p.language) }.flatMap { $0.isEmpty ? nil : $0 } ?? "--"
-                let read = value.lastRead.map(formatter.string(from:)) ?? "--"
-                let next = value.nextRefresh.map(formatter.string(from:)) ?? "--"
+                let read = value.lastRead.map(time) ?? "--"
+                let next = value.nextRefresh.map(time) ?? "--"
+                let state = value.state.map { $0.value(p.language) } ?? "--"
                 return p.language == .english
-                    ? "\(value.name.english) · Source: \(source) · Last read: \(read) · Next refresh: \(next)"
-                    : "\(value.name.chinese) · 来源：\(source) · 上次读取：\(read) · 下次刷新：\(next)"
+                    ? "\(value.name.english) · Source: \(source) · State: \(state) · Last read: \(read) · Next refresh: \(next)"
+                    : "\(value.name.chinese) · 来源：\(source) · 状态：\(state) · 上次读取：\(read) · 下次刷新：\(next)"
             }
             return .text(lines.isEmpty ? "--" : lines.joined(separator: "\n"))
         case .refreshHistory:
@@ -520,7 +538,11 @@ public enum SettingsCatalogue {
                 guard value.utf8.count <= 128, !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return "--" }
                 return value
             }
-            return .text(history.suffix(20).map { [$0.relativeTime, $0.scope, $0.outcome, $0.reason].filter { !$0.isEmpty }.map(safe).joined(separator: " · ") }.joined(separator: "\n"))
+            let time = localTime(p.language, c.timeZone)
+            return .text(history.suffix(20).map { entry -> String in
+                if let at = entry.at, let result = entry.result { return time(at) + " · " + result.value(p.language) }
+                return [entry.relativeTime, entry.scope, entry.outcome, entry.reason].filter { !$0.isEmpty }.map(safe).joined(separator: " · ")
+            }.joined(separator: "\n"))
         case .feedback: return .link(SettingsAbout.feedbackURL)
         case .licenses: return .notices(c.licenseNotices)
         case .websiteLink: return .link(SettingsPublicLink.website.url)
@@ -529,8 +551,22 @@ public enum SettingsCatalogue {
         case .repositoryLink: return .link(SettingsPublicLink.repository.url)
         case .updateStatus: return .text(c.updateState.rawValue)
         case .updateChannel: return choices(p.updateChannel)
-        case .exportDiagnostics, .exportDiagnosticsAbout: return .action(nil)
+        case .updateChannelSummary: return .text(p.updateChannel == .stable ? SettingsText("Stable", "正式版").value(p.language) : SettingsText("Beta", "测试版").value(p.language))
+        case .exportDiagnostics: return .text(SettingsText("About › Export diagnostics…", "关于 › 导出诊断包…").value(p.language))
+        case .exportDiagnosticsAbout: return .action(nil)
         }
+    }
+    /// "Dec 20, 20:03" or its Chinese form; the day's wording comes from the language's own calendar format.
+    private static func localTime(_ language: SettingsLanguage, _ zone: TimeZone) -> (Date) -> String {
+        let day = DateFormatter(), clock = DateFormatter()
+        day.locale = Locale(identifier: language.rawValue)
+        day.timeZone = zone
+        day.setLocalizedDateFormatFromTemplate("MMMd")
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.timeZone = zone
+        clock.dateFormat = "HH:mm"
+        let separator = language == .english ? ", " : " "
+        return { day.string(from: $0) + separator + clock.string(from: $0) }
     }
     private static func shortcut(_ chord: ShortcutChord) -> String {
         guard !chord.isUnassigned else { return "--" }

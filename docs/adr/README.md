@@ -5,7 +5,7 @@ Durable decisions the owner has accepted. Read the index before starting work; r
 | ADR | Decision | Read before |
 |---|---|---|
 | [0001](0001-app-server-engine-boundary.md) | The app talks to one long-lived engine process | Engine, CLI or app-server work |
-| [0002](0002-engine-owned-rows.md) | The engine owns each tool's displayed row | Row model or rendering work |
+| [0002](0002-engine-owned-rows.md) | The engine owns each tool's displayed row | Row model, rendering or read-scheduling work |
 | [0003](0003-keychain-identity-and-token-handoff.md) | Keychain reads use the app's own identity; tokens reach Go in memory only | Credentials, Keychain or consent work |
 | [0004](0004-native-shell-borrows-pulse.md) | The native shell ports Pulse's placement code | Dock or shell work |
 | [0005](0005-web-cockpit-prerendered-porthole.md) | Web cockpit; prerendered porthole | Cockpit or porthole work |

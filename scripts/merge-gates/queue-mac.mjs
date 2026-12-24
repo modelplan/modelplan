@@ -25,7 +25,8 @@
 //     skipped or unfinished macOS prerequisite never hides a Linux job that has not been created yet.
 //  4. A run whose job list cannot be read is pending, never green; a required workflow whose whole run was skipped fails.
 import resultNames from "../ci-ok/results.json" with { type: "json" };
-import { canHaveCapacityMiss } from "./hosted-retry.mjs";
+import { calledFamily, canHaveCapacityMiss, DESKTOP_FAMILY as DESKTOP, familyName as family, familyRetry, HOSTED_WAIT, hostedRetryStop, isSharedRun, SHARED_SCOPE_JOB,
+  SHARED_SCOPE_WORKFLOW } from "./hosted-retry.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, unassignedGroup } from "./hosted.mjs";
 
 export const QUEUE_MAC_VARIABLE = "QUEUE_MAC_MODE";
@@ -37,7 +38,6 @@ export const queueMacMode = (value) => (typeof value === "string" && value.toLow
 // the legacy gate fails such a group (queueCommitState), so a rollback never merges one without its macOS legs.
 export const TRAIN_MARKER_STEP = "macOS and GUI legs after merge (QUEUE_MAC_MODE=train)";
 
-const DESKTOP = ".github/workflows/desktop.yml";
 const MAC = "mac", WAITER = "waiter";
 const MAC_TAIL_CALLERS = [
   ".github/workflows/ci.yml", ".github/workflows/repo-checks.yml", ".github/workflows/dock-host-port.yml",
@@ -65,6 +65,8 @@ export const TRAIN_LEGS = Object.freeze([
   // desktop.yml GUI plumbing on Linux runners: selection, the D488 waiter, pool choice, owner deferral and alerts.
   ...["gui-scope", "gui-defer", "gui-pool", "gui-owner-deferral", "gui-owner-unavailable", "gui-deferral-alert"]
     .map((key) => ({ workflow: DESKTOP, key, name: new RegExp(`^${key}$`), kind: WAITER })),
+  // The live runner inventory for gui-pool (#2430). It calls runner-inventory.yml, whose jobs skip merge groups.
+  { workflow: DESKTOP, key: "gui-inventory", name: /^gui-inventory(?: \/ [^/]+)?$/, kind: WAITER },
   // The D547 macOS tail waiter of every caller (the skipped caller reports as "mac-tail").
   ...MAC_TAIL_CALLERS.map((workflow) => ({ workflow, key: "mac-tail", name: /^mac-tail(?: \/ defer)?$/, kind: WAITER })),
 ]);
@@ -130,21 +132,20 @@ export const TRAIN_REQUIRED = Object.freeze([
 export const SCOPE_DECISION = (out, value) => `Queue scope decision: ${out}=${value}`;
 // A scope job's recorded decision for one output: true, false, "conflict" or null (not recorded).
 export function scopeDecision(scopeJobs, out) {
-  if (scopeJobs.some((j) => j.steps != null && !Array.isArray(j.steps))) return "conflict";
+  if (scopeJobs.some((j) => j.steps != null && (!Array.isArray(j.steps) || j.steps.some((s) => typeof s?.name !== "string"))))
+    return "conflict";
   const prefix = `Queue scope decision: ${out}=`;
-  const seen = scopeJobs.flatMap((j) => j.steps ?? []).filter((s) => String(s.name).startsWith(prefix));
+  const seen = scopeJobs.flatMap((j) => j.steps ?? []).filter((s) => s.name.startsWith(prefix));
   const successful = seen.filter((s) => s.conclusion === "success");
   if (seen.some((s) => ![SCOPE_DECISION(out, true), SCOPE_DECISION(out, false)].includes(s.name) || !["success", "skipped"].includes(s.conclusion)) || new Set(seen.map((s) => s.name)).size !== seen.length || successful.length > 1) return "conflict";
   return successful.length ? successful[0].name === SCOPE_DECISION(out, true) : null;
 }
 
-// #2296 PR 1: the shared producer will record one named decision per family and output in
-// ci.yml's shared-queue-scope job. Its run and SHA marker must both identify this exact group.
+// #2296 PR 1: the shared producer records one named decision per family and output in
+// ci.yml's shared-queue-scope job (scripts/ci-ok/queue-scope.mjs decides them). Its run and SHA marker must both identify this exact group.
 // The existing family workflow/job records still supply the test conclusions. No local
 // scope job may coexist with the shared record on the same commit.
-export const SHARED_SCOPE_JOB = "shared-queue-scope";
-const SHARED_SCOPE_WORKFLOW = ".github/workflows/ci.yml";
-const family = (path) => path.slice(".github/workflows/".length, -".yml".length);
+export { QUEUE_FAMILIES, SHARED_SCOPE_JOB } from "./hosted-retry.mjs";
 const scopeEntries = TRAIN_REQUIRED.filter((e) => e.key === "queue-scope" || e.key === "queue-reuse");
 const scopeKeys = new Set(scopeEntries.map((e) => e.key));
 export const SHARED_SCOPE_OUTPUTS = Object.freeze(Object.fromEntries(
@@ -161,25 +162,54 @@ export const SHARED_SCOPE_DECISION = (path, out, value) => `${SHARED_PREFIX}${fa
 // their jobs as "family / job" in the caller's jobs list. Project those real records onto
 // the existing family paths for the validators; IDs, attempt and SHA still identify the
 // single actual Actions run. Keep unrelated caller jobs in the CI family.
+// Every view, ci.yml's own included, is judged by its own jobs: the run's conclusion, cancellation and capacity
+// evidence cover all families at once. Only a cancellation that missing Macs do not explain ends every family.
 export function queueFamilyRuns(runs) {
-  const root = runs.find((r) => r.path === SHARED_SCOPE_WORKFLOW && Array.isArray(r.jobs) && r.jobs.some((j) => j.name === SHARED_SCOPE_JOB));
+  const root = runs.find((r) => isSharedRun(r));
   if (!root) return { runs };
-  const prefixes = new Map(Object.keys(SHARED_SCOPE_OUTPUTS).filter((path) => path !== SHARED_SCOPE_WORKFLOW).map((path) => [family(path), path]));
   const byFamily = new Map(), own = [];
   for (const job of root.jobs) {
-    const slash = String(job.name).indexOf(" / ");
-    const path = slash > 0 ? prefixes.get(job.name.slice(0, slash)) : null;
+    const path = calledFamily(job.name);
     if (!path) { own.push(job); continue; }
     if (!byFamily.has(path)) byFamily.set(path, []);
-    byFamily.get(path).push({ ...job, name: job.name.slice(slash + 3) });
+    byFamily.get(path).push({ ...job, name: job.name.slice(job.name.indexOf(" / ") + 3) });
   }
   if (!byFamily.size) return { runs };
   if (runs.some((r) => r !== root && Object.hasOwn(SHARED_SCOPE_OUTPUTS, r.path))) return { runs, problem: "mixed reusable and separate family runs" };
-  const views = [...byFamily].map(([path, jobs]) => ({ ...root, path, workflow_id: path, name: family(path), jobs, sharedFamily: true,
-    conclusion: root.status === "completed" && root.conclusion !== "cancelled" && root.conclusion !== "startup_failure"
-      ? jobs.every((j) => j.status === "completed" && OK.has(j.conclusion)) ? "success" : "failure"
-      : root.conclusion }));
-  return { runs: [...runs.filter((r) => r !== root), { ...root, jobs: own }, ...views] };
+  const judged = root.status === "completed" && root.conclusion !== "startup_failure" && (root.conclusion !== "cancelled" || root.hostedCapacityOnly === true);
+  const view = (path, jobs) => ({ ...(root.hostedFamilies ? familyRetry(root, path) : root), jobs, sharedRun: true,
+    conclusion: !judged ? root.conclusion : jobs.every((j) => j.status === "completed" && OK.has(j.conclusion)) ? "success" : "failure" });
+  return { runs: [...runs.filter((r) => r !== root), view(SHARED_SCOPE_WORKFLOW, own),
+    ...[...byFamily].map(([path, jobs]) => ({ ...view(path, jobs), path, workflow_id: path, name: family(path), sharedFamily: true }))] };
+}
+
+// One family's evidence in a queue run: the run itself for the old layout, or the family's jobs of a shared CI run once its
+// scope record is proven for that run's own commit. Null when the run cannot prove anything about this family.
+export function queueFamilyRun(run, jobs, workflow) {
+  const layout = queueFamilyRuns([{ ...run, jobs }]);
+  if (layout.problem) return null;
+  const proof = sharedQueueScope(layout.runs, run.head_sha);
+  if (proof && proof.state !== "success") return null;
+  return layout.runs.find((r) => String(r.path).split("@")[0] === workflow) ?? null;
+}
+// The workflows whose merge_group runs can hold a family's jobs: its own (old layout) and ci.yml (#2312).
+export const queueRunSources = (workflow) => [...new Set([workflow, SHARED_SCOPE_WORKFLOW])];
+// The run whose jobs hold the native smoke: ci.yml's in the shared layout, else desktop.yml's.
+export const smokeRun = (runs) => runs.find((run) => isSharedRun(run))
+  ?? runs.find((run) => String(run.path).split("@")[0] === DESKTOP);
+
+// An earlier entry's run list with its cockpit evidence in view, wherever that ran. `latest`: its current queue runs. An unproven
+// shared run adds no cockpit run, and evidence in both layouts on one commit counts in neither: a required visual report then
+// stays missing. An unfinished shared run stands for an unfinished cockpit run.
+export async function memberVisualRuns(runs, { latest, workflow, runJobs }) {
+  const pathOf = (run) => String(run.path).split("@")[0];
+  const ci = latest.find((run) => pathOf(run) === SHARED_SCOPE_WORKFLOW);
+  if (!ci) return runs;
+  const jobs = await runJobs(ci);
+  if (!jobs.some((job) => job.name === SHARED_SCOPE_JOB)) return runs;
+  const visual = latest.some((run) => pathOf(run) === workflow) ? null
+    : ci.status !== "completed" ? { ...ci, path: workflow } : queueFamilyRun(ci, jobs, workflow);
+  return [...runs.filter((run) => pathOf(run) !== workflow), ...(visual ? [visual] : [])];
 }
 
 // A null return selects the existing scope format. Once the new job is listed, any
@@ -195,7 +225,8 @@ export function sharedQueueScope(runs, sha) {
   if (job.status !== "completed") return result("pending", "producer unfinished");
   if (job.conclusion !== "success" || !onHostedLinux(job)) return result("failure", "producer did not succeed on hosted Linux");
   if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 || job.run_attempt !== run.run_attempt || job.run_id !== run.id || job.head_sha !== sha) return result("failure", "producer job identity or attempt does not match the group run");
-  if (!Array.isArray(job.steps)) return result("pending", "producer steps not read");
+  if (!Array.isArray(job.steps) || job.steps.some((step) => typeof step?.name !== "string"))
+    return result("pending", "producer steps not read");
   const expected = new Map([[SHARED_SCOPE_SHA(sha), { sha: true }]]);
   for (const [path, outputs] of Object.entries(SHARED_SCOPE_OUTPUTS)) {
     for (const out of outputs) for (const value of [true, false]) {
@@ -205,7 +236,7 @@ export function sharedQueueScope(runs, sha) {
   const decisions = new Map(), seen = new Set();
   let bound = false;
   for (const step of job.steps) {
-    if (typeof step.name !== "string" || !step.name.startsWith(SHARED_PREFIX)) continue;
+    if (!step.name.startsWith(SHARED_PREFIX)) continue;
     const record = expected.get(step.name);
     if (!record || seen.has(step.name)) return result("failure", `invalid or duplicate record ${step.name}`);
     seen.add(step.name);
@@ -231,52 +262,119 @@ export function sharedQueueScope(runs, sha) {
   return { state: "success", decisions };
 }
 
+// u11-cockpit.yml's webkit-shard matrix: the merge gate holds only scripts/ of main and cannot read the workflow, so
+// scripts/tests/workflow-policy.test.mjs keeps the two equal. A group that lists fewer shards than main names here fails.
+export const WEBKIT_SHARDS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
+
 function requiredJobNames(entry) {
   const task = { "transport-linux": "transport", "sequences-linux": "sequences" }[entry.key];
   if (task) return [`${entry.label} / ${task}`];
-  if (entry.key === "webkit-shard") return [1, 2, 3, 4].map((n) => `${entry.label} / ${n}`);
+  if (entry.key === "webkit-shard") return WEBKIT_SHARDS.map((n) => `${entry.label} / ${n}`);
   return [entry.label];
 }
 
 export { touchesProducerScope } from "../ci-ok/producer-scope.mjs";
 
-// The trusted table names the real jobs, including matrix shards and reusable
-// jobs. A producer change must prove all of them without a scope exemption.
-export function producerJobsState(runs) {
-  const byPath = new Map(runs.map((run) => [String(run.path ?? "").split("@")[0], run]));
-  let pending;
-  for (const entry of TRAIN_REQUIRED) {
-    // The desktop result does not depend on the separately gated native smoke.
-    if (!Object.hasOwn(resultNames, entry.workflow) || entry.key === "native-smoke") continue;
-    const run = byPath.get(entry.workflow);
-    for (const name of requiredJobNames(entry)) {
-      const matches = run?.jobs?.filter((job) => job.name === name) ?? [];
-      const label = `${family(entry.workflow)}: ${name}`;
-      if (matches.length > 1 || matches.some((job) => job.status === "completed" && job.conclusion !== "success")
-          || (!matches.length && run?.status === "completed" && Array.isArray(run.jobs))) {
-        return { state: "failure", why: `${label} must succeed when producer scope changes` };
-      }
-      if (matches[0]?.status !== "completed") pending ??= { state: "pending", why: `waiting for ${label} on this group SHA` };
+// Both admission paths use the same layout and reject unreadable evidence before
+// deciding a missing shared producer means the group has the local layout.
+export function queueScopeLayout(runs, sha) {
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "")) return { state: "failure", why: "missing exact group SHA" };
+  if (runs.some((run) => Array.isArray(run.jobs) && run.jobs.some((job) => typeof job?.name !== "string"))) {
+    return { state: "pending", why: "unreadable queue job records" };
+  }
+  const layout = queueFamilyRuns(runs);
+  if (layout.problem) return { state: "failure", why: `shared queue scope: ${layout.problem}` };
+  const shared = sharedQueueScope(layout.runs, sha);
+  if (shared && shared.state !== "success") return shared;
+  for (const path of Object.keys(SHARED_SCOPE_OUTPUTS)) {
+    const matches = layout.runs.filter((run) => run.path === path);
+    if (matches.length > 1) return { state: "failure", why: `multiple runs for ${family(path)}` };
+    const [run] = matches;
+    if (!Array.isArray(run?.jobs) || !run.jobs.length) return { state: "pending", why: `waiting for ${family(path)} jobs` };
+    if (run.head_sha !== sha || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1
+        || run.jobs.some((job) => job.head_sha !== sha || job.run_attempt !== run.run_attempt || job.run_id !== run.id)) {
+      return { state: "failure", why: `${family(path)} job evidence does not match the group SHA and attempt` };
+    }
+    if (run.status === "completed" && ["cancelled", "skipped", "startup_failure"].includes(run.conclusion)) {
+      return { state: "failure", why: `${family(path)} run ${run.conclusion}` };
     }
   }
-  return pending ?? { state: "success" };
+  return { state: "success", runs: layout.runs, decisions: shared?.decisions ?? null };
+}
+
+export function queueSmokeLayout(runs, sha, now = Date.now()) {
+  const shared = runs.find((run) => run.hostedFamilies?.[DESKTOP]?.smoke);
+  const retry = shared ?? runs.find((run) => run.path === DESKTOP && run.nativeSmokeCapacity);
+  if (!retry) return queueScopeLayout(runs, sha);
+  const name = shared ? "desktop / native-smoke" : "native-smoke";
+  // Use a successful smoke placeholder only to validate exact-attempt scope and
+  // the other jobs. Both callers must use smokeRetry before returning green.
+  const layout = queueScopeLayout(runs.map((run) => run === retry ? {
+    ...run, conclusion: null, jobs: run.jobs.map((job) => job.name === name
+      ? { ...job, conclusion: "success" } : job),
+  } : run), sha);
+  const stop = hostedRetryStop(shared ? familyRetry(shared, DESKTOP) : retry, now);
+  return { ...layout, smokeRetry: stop ? { state: "failure", why: `native-smoke hosted Mac infrastructure: ${stop}` }
+    : { state: "pending", why: `${HOSTED_WAIT}: native-smoke` } };
+}
+
+// desktop.yml's MAC_PATHS (a test keeps them equal): a change here needs the native smoke in its merge group. The evaluator
+// and the lander hold only scripts/ of main, so neither reads the workflow.
+export const MAC_PATHS = /^(desktop\/(native|cockpit|official-visuals|third-party)\/|desktop\/package(-lock)?\.json$|clients\/swift\/|codex\/cli-pin\.json$|schema\/app-cli\/|testdata\/contract-v1\/|cli\/go\.(mod|sum)$|cli\/internal\/(snapshot|digest|desktopcontract|contracttest)\/|(^|\/)Package\.(swift|resolved)$|\.github\/workflows\/(desktop|trusted-mac)\.yml$)/;
+export const touchesSmokeScope = (paths) => paths.some((path) => !path.endsWith(".md") && MAC_PATHS.test(path));
+
+// Scope decisions cannot exempt result jobs when the trusted queue diff includes producer changes. The native smoke
+// follows this candidate's own diff, so the trusted path policy judges candidatePaths: the paths changed since the
+// group's own base, null when they could not be read.
+export function producerJobsState(runs, sha, { allowSmokeRetry = false, candidatePaths = null } = {}) {
+  if (!Array.isArray(candidatePaths)) return { state: "pending", why: "candidate diff unavailable for the native smoke policy" };
+  const layout = allowSmokeRetry ? queueSmokeLayout(runs, sha) : queueScopeLayout(runs, sha);
+  if (layout.state !== "success") return layout;
+  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true });
+  if (evidence.unexpected.length) return { state: "failure", why: evidence.unexpected.join(", ") };
+  if (evidence.missing.length) return { state: "pending", why: evidence.missing.join(", ") };
+  const byPath = new Map(layout.runs.map((run) => [run.path, run]));
+  for (const entry of TRAIN_REQUIRED) {
+    if (!Object.hasOwn(resultNames, entry.workflow) || entry.key === "native-smoke" || (layout.decisions && scopeKeys.has(entry.key))) continue;
+    for (const name of requiredJobNames(entry)) {
+      const jobs = byPath.get(entry.workflow).jobs.filter((job) => job.name === name);
+      if (jobs.length !== 1 || jobs[0].status !== "completed" || jobs[0].conclusion !== "success") {
+        return { state: "failure", why: `${family(entry.workflow)}: ${name} must succeed when producer scope changes` };
+      }
+    }
+  }
+  if (touchesSmokeScope(candidatePaths)) {
+    const smoke = byPath.get(DESKTOP).jobs.filter((job) => job.name === "native-smoke");
+    if (smoke.length !== 1 || smoke[0].status !== "completed" || smoke[0].conclusion !== "success") {
+      return { state: "failure", why: "desktop: native-smoke must succeed when producer scope changes and the candidate touches a Mac path" };
+    }
+  }
+  return layout.smokeRetry ?? { state: "success" };
 }
 
 // Evidence problems of jobs that are required: {missing: [...] (pending), unexpected: [...] (failure)}.
-function requiredEvidence(entries, jobs, shared = null) {
+function requiredEvidence(entries, jobs, shared = null, exactJobs = false) {
   const missing = [], unexpected = [];
   const found = new Map();
   for (const e of entries) {
     if (shared && scopeKeys.has(e.key)) continue;
-    const J = jobs.filter((j) => e.name.test(String(j.name ?? "")) && !isTrainLeg(e.workflow, j));
+    const names = exactJobs ? requiredJobNames(e) : [];
+    const matches = exactJobs && names.length === 1 && names[0] === e.label
+      ? (j) => j.name === e.label : (j) => e.name.test(String(j.name ?? ""));
+    const J = jobs.filter((j) => matches(j) && !isTrainLeg(e.workflow, j));
     if (!J.length) { missing.push(`${e.key} not listed`); continue; }
     const ran = J.some((j) => !(j.status === "completed" && j.conclusion === "skipped"));
+    if (exactJobs && new Set(J.map((j) => j.name)).size !== J.length) unexpected.push(`${e.key} has duplicate jobs`);
+    if (exactJobs && J.some((j) => j.status === "completed" && !["success", "skipped"].includes(j.conclusion)))
+      unexpected.push(`${e.key} has a job that did not succeed or skip`);
     found.set(e.key, { jobs: J, ran, ok: J.every((j) => j.status === "completed" && OK.has(j.conclusion)) });
     if (J.some((j) => j.status !== "completed")) missing.push(`${e.key} unfinished`);
     if (e.gate === ALWAYS && !ran) unexpected.push(`${e.key} skipped`);
     if (e.gate === ALWAYS && J.some((j) => j.status === "completed" && j.conclusion !== "success")) unexpected.push(`${e.key} must succeed`);
     if (!shared && scopeKeys.has(e.key) && (J.length !== 1 || J.some((j) => j.status === "completed" && j.conclusion !== "success")))
       unexpected.push(`${e.key} must have one successful scope job`);
+    if (exactJobs && scopeKeys.has(e.key) && J.some((j) => !Array.isArray(j.steps) || j.steps.some((step) => typeof step?.name !== "string")))
+      missing.push(`${e.key} steps not read`);
   }
   for (const e of entries) {
     const f = found.get(e.key);
@@ -305,7 +403,11 @@ function requiredEvidence(entries, jobs, shared = null) {
     else if (d === "conflict") unexpected.push(`${e.key} has malformed or conflicting ${e.gate.scope} ${e.gate.out} decisions`);
     else if (d === null) missing.push(`${e.key}${f.ran ? "" : " skipped"} and ${e.gate.scope} recorded no ${e.gate.out} decision`);
     else if (f.ran && d === false) unexpected.push(`${e.key} ran although ${e.gate.scope} decided ${e.gate.out}=false`);
-    else if (d === true && f.jobs.every((j) => j.status === "completed") && !f.jobs.some((j) => j.conclusion === "success")) unexpected.push(`${e.key} must succeed`);
+    else if (d === true && f.jobs.every((j) => j.status === "completed")) {
+      const names = exactJobs ? requiredJobNames(e) : [];
+      if (names.some((name) => !f.jobs.some((j) => j.name === name && j.conclusion === "success"))
+          || !f.jobs.some((j) => j.conclusion === "success")) unexpected.push(`${e.key} must succeed with every required job`);
+    }
   }
   return { missing, unexpected };
 }
@@ -354,17 +456,17 @@ export function runWithoutTrainLegs(run, shared = null) {
 
 // In legacy mode the workflow verdict still judges all jobs. Independently validate the
 // explicit required jobs and their scope decisions, including the native smoke.
-export function queueRequiredEvidence(runs, shared = null, hasMacCover = () => false) {
+export function queueRequiredEvidence(runs, shared = null, { hasMacCover = () => false, train = false, exactJobs = false } = {}) {
   const missing = [], unexpected = [];
   for (const run of runs) {
     if (!Object.hasOwn(SHARED_SCOPE_OUTPUTS, run.path)) continue;
     if (!Array.isArray(run.jobs) || !run.jobs.length) { missing.push(`${family(run.path)} jobs not read`); continue; }
-    if (run.path === ".github/workflows/macos-distribution.yml" && shared?.get(`${run.path}:run`) === true && !hasMacCover(run.jobs)) {
+    if (!train && run.path === ".github/workflows/macos-distribution.yml" && shared?.get(`${run.path}:run`) === true && !hasMacCover(run.jobs)) {
       const builds = run.jobs.filter((j) => j.name === "neutral-build");
       if (builds.length !== 1 || !onMacRunner(builds[0]) || builds[0].status !== "completed" || builds[0].conclusion !== "success")
         unexpected.push("macos-distribution: neutral-build must succeed under shared run=true or have verified macOS cover");
     }
-    const evidence = requiredEvidence(TRAIN_REQUIRED.filter((e) => e.workflow === run.path), run.jobs, shared);
+    const evidence = requiredEvidence(TRAIN_REQUIRED.filter((e) => e.workflow === run.path), run.jobs, shared, exactJobs);
     missing.push(...evidence.missing.map((reason) => `${family(run.path)}: ${reason}`));
     unexpected.push(...evidence.unexpected.map((reason) => `${family(run.path)}: ${reason}`));
   }

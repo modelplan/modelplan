@@ -9,6 +9,7 @@ import { createServer, connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
 
 const names = (c) => c.map((x) => x.name);
@@ -220,6 +221,70 @@ test("Swift, GUI map or merge-gate changes run the GUI map test and every script
   assert.deepEqual(g.find((x) => x.name === "GUI map tests").args, ["--test", "scripts/tests/gui-test-map.test.mjs"]);
 });
 
+// #2872: the cheap repository checks. Each must run the command the named workflow runs, picked by its inputs alone.
+const workflowText = (name) => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
+const step = (name, changed, options = {}) => selectChecks({ changed: [changed], goAvailable: true, ...options }).find((x) => x.name === name);
+const selectsOnly = (name, inputs, others) => {
+  for (const f of inputs) assert.equal(step(name, f)?.kind, "run", `${f} selects ${name}`);
+  for (const f of others) assert.equal(step(name, f), undefined, `${f} does not select ${name}`);
+};
+const skipped = (name, changed, options, why) => {
+  const c = step(name, changed, options);
+  assert.deepEqual([c.kind, c.skipped], ["note", true], `${name} is a recorded SKIP`);
+  assert.match(c.note, why);
+};
+
+test("#2872: provider literal inputs run the inventory and shrink-only baseline against the merge base", () => {
+  const name = "provider literal inventory";
+  selectsOnly(name, ["desktop/cockpit/src/members.ts", "desktop/native/Sources/A/b.swift", "cli/internal/quota/a.go", "cli/cmd/provider-inventory/main.go",
+    "cli/go.mod", "desktop/tests/cockpit/unit/provider-literal-baseline.json", "desktop/tests/cockpit/unit/provider-id-inventory.json", ".github/workflows/repo-checks.yml"],
+  ["README.md", "cli/cmd/modelplan/main.go", "cli/internal/quota/testdata/replay/a.json", "desktop/cockpit/web/cockpit.css", "desktop/native/README.md"]);
+  const c = step(name, "cli/internal/quota/a.go", { base: "abc123" });
+  assert.deepEqual([c.cmd, ...c.args], ["node", "desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs", "--check-inventory"]);
+  assert.deepEqual(c.env, { PROVIDER_LITERAL_BASE: "abc123" });
+  assert.ok(workflowText("repo-checks.yml").includes([c.cmd, ...c.args].join(" ")), "repo-checks.yml runs the same command");
+  skipped(name, "cli/internal/quota/a.go", { goAvailable: false }, /go, which is not on PATH/);
+});
+
+test("#2872: native test sources and the partition manifest run the partition check", () => {
+  const name = "native test partition";
+  selectsOnly(name, ["desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/XTests.swift",
+    "desktop/native/tools/ci/native-test-partition.json", "desktop/native/tools/ci/native_test_partition.py", "desktop/tests/cockpit/rocket-frozen.json"],
+  ["README.md", "desktop/native/README.md", "desktop/native/tools/ci/gui-test-map.json", "desktop/cockpit/src/members.ts"]);
+  const c = step(name, "desktop/native/tools/ci/native-test-partition.json");
+  assert.ok(workflowText("desktop.yml").includes([c.cmd, ...c.args].join(" ")), "desktop.yml runs the same command");
+  skipped(name, "desktop/native/tools/ci/native-test-partition.json", { pythonAvailable: false }, /needs python3/);
+});
+
+test("#2872: workflow and policy changes run the workflow policy tests; without PyYAML they are a recorded skip", () => {
+  const name = "workflow policy tests";
+  selectsOnly(name, [".github/workflows/ci.yml", ".github/actions/train-mac/x/action.yml", "scripts/workflow-policy.mjs", "scripts/step-timeout-baseline.json", "scripts/train/train.mjs"],
+    ["README.md", ".github/PULL_REQUEST_TEMPLATE.md", "scripts/changelog.mjs"]);
+  const c = step(name, ".github/workflows/ci.yml");
+  assert.deepEqual(c.env, { MODELPLAN_REQUIRE_YAML: "1" });
+  assert.ok(workflowText("repo-checks.yml").includes([c.cmd, ...c.args].join(" ")), "repo-checks.yml runs the same command");
+  skipped(name, ".github/workflows/ci.yml", { yamlAvailable: false }, /PyYAML/);
+});
+
+test("#2872: native and cockpit source strings run the label rules", () => {
+  const name = "label rules";
+  selectsOnly(name, ["desktop/native/Sources/A/b.swift", "desktop/cockpit/src/strings/te/common.ts", "scripts/tests/lbl-coverage.test.mjs"],
+    ["README.md", "desktop/cockpit/web/cockpit.css", "cli/internal/quota/a.go"]);
+  const c = step(name, "desktop/native/Sources/A/b.swift");
+  assert.ok(workflowText("ci.yml").includes([c.cmd, ...c.args].join(" ")), "ci.yml runs the same command");
+});
+
+test("#2872: a script test with its own step runs once, and never through another selection without its tool", () => {
+  const W = "scripts/tests/workflow-policy.test.mjs", L = "scripts/tests/lbl-coverage.test.mjs";
+  const scriptTests = { [W]: "reads gui-test-map.json and x.mjs", [L]: "reads x.mjs", "scripts/tests/a.test.mjs": "reads x.mjs" };
+  const runs = (c, file) => c.filter((x) => x.args?.includes(file)).map((x) => x.name);
+  for (const changed of [["scripts/x.mjs"], ["desktop/native/Sources/A/b.swift"], ["scripts/x.mjs", ".github/workflows/ci.yml", "desktop/native/Sources/A/b.swift"]]) {
+    assert.deepEqual(runs(selectChecks({ changed, scriptTests }), W), ["workflow policy tests"], changed.join());
+    assert.deepEqual(runs(selectChecks({ changed, scriptTests }), L), ["label rules"], changed.join());
+    assert.deepEqual(runs(selectChecks({ changed, scriptTests, yamlAvailable: false }), W), [], changed.join());
+  }
+});
+
 function tmpRepo() {
   const dir = mkdtempSync(join(tmpdir(), "preflight-snap-"));
   const g = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { cwd: dir, encoding: "utf8" }).trim();
@@ -320,6 +385,16 @@ test("pr-format: a visual path change without a Visual-change line fails; with i
   assert.deepEqual(prFormatReport("Visual-change: header", paths).fails, []);
   assert.deepEqual(prFormatReport("**Visual-change:** none", paths).fails, []);
   assert.deepEqual(prFormatReport("no line at all", ["docs/readme.md"]).fails, []);
+});
+
+test("pr-format: a captured native surface needs a Design-captures line, or Visual-change: none", () => {
+  const paths = ["desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/TEShellView.swift"];
+  assert.match(prFormatReport("## What\nrestyle", paths).fails.join("\n"), /Design-captures: <id>.*2487-te-deck/);
+  assert.deepEqual(prFormatReport("Design-captures: 2487-te-deck", paths).fails, []);
+  assert.deepEqual(prFormatReport("Visual-change: none", paths).fails, []);
+  const draftless = prFormatReport(null, paths);
+  assert.deepEqual(draftless.fails, []);
+  assert.match(draftless.needs.join("\n"), /Design-captures:/);
 });
 
 test("pr-format: reader paths list Reference, Ported from and Deviations in what the body must contain", () => {
@@ -441,7 +516,7 @@ function routeRepo(t) {
   t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
   const source = fileURLToPath(new URL("../../", import.meta.url));
   const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
-  for (const path of ["scripts/preflight.mjs", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
+  for (const path of ["scripts/preflight.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
     ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
   for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
   writeFileSync(join(bin, "go"), `#!/usr/bin/env node
@@ -486,4 +561,22 @@ test("preflight passes a changed registered route fixture", (t) => {
   const r = preflight();
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /PASS  reader route inputs:/);
+});
+
+test("unit tests use fixtures for GitHub and merge queue state (#2341)", () => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
+  const violations = [...new Set(files)].filter((file) => /\.test\.[cm]?[jt]sx?$|_test\.go$|(?:^|\/)test_[^/]+\.py$/.test(file))
+    .filter((file) => existsSync(join(root, file)))
+    .flatMap((file) => liveStateViolations(file, readFileSync(join(root, file), "utf8")));
+  assert.deepEqual(violations, [], "Use synthetic fixtures for GitHub and merge queue reads");
+});
+
+test("live-state lint rejects seeded network and remote-ref reads, accepts fixture data", () => {
+  const fixture = (name) => readFileSync(new URL(`fixtures/live-state-${name}.txt`, import.meta.url), "utf8");
+  const violations = liveStateViolations("seed.test.mjs", fixture("violation"));
+  assert.equal(violations.length, 5, violations.join("\n"));
+  assert.ok(violations.every((message) => /^seed\.test\.mjs:\d+:/.test(message)));
+  assert.deepEqual(liveStateViolations("seed.test.mjs", fixture("valid")), []);
 });

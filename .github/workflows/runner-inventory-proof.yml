@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT
+# #2430: proves the live Mac pool selection before vars.MAC_POOL_INVENTORY turns it on. A dispatch on main reads the runner
+# inventory and prints what each selector would pick. It routes nothing and never sees the token.
+name: runner inventory proof
+on:
+  workflow_dispatch:
+    inputs:
+      credential:
+        description: "invalid: prove the fallback when GitHub rejects the credential"
+        type: choice
+        options: [configured, invalid]
+        default: configured
+permissions:
+  contents: read
+jobs:
+  read:
+    uses: ./.github/workflows/runner-inventory.yml
+    with:
+      credential: ${{ inputs.credential }}
+  preview:
+    needs: read
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts/ci-pool
+          persist-credentials: false
+      - name: What each selector would pick (nothing is routed)
+        env:
+          PREVIEW: "true"
+          RUNNER_INVENTORY: ${{ needs.read.outputs.inventory }}
+          OWNER_GUI_ELIGIBLE: ${{ vars.MAC_CI_GUI == 'enabled' }}
+          OWNER_GUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
+          OWNER_NONGUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
+          OWN_RUN_ID: ${{ github.run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-pool/select.mjs

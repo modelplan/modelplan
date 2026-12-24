@@ -98,7 +98,13 @@ func claudeLocalHistoryRow(row map[string]json.RawMessage, _ string, feeds []str
 	if json.Unmarshal(row["source"], &source) != nil || source != "claude-code" {
 		return false
 	}
-	if malformed || len(feeds) == 0 {
+	return malformed || ClaudeHistoryMayContainLocal(feeds)
+}
+
+// ClaudeHistoryMayContainLocal: a claude-code history row with these feeds may hold status-line
+// readings. Forget erases such rows and a withdrawn scope hides them.
+func ClaudeHistoryMayContainLocal(feeds []string) bool {
+	if len(feeds) == 0 {
 		return true
 	}
 	for _, f := range feeds {

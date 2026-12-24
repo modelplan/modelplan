@@ -25,6 +25,24 @@ export function resetSeconds(headers, nowMs = Date.now()) {
   return null;
 }
 
+// #2425: GitHub keeps more than one hourly budget for a token, each with its own reset, and GET /rate_limit names only one of
+// them. Measured 2026-12-23: it still said 2,876 left while Actions, status and queue-ref reads were refused with 0 left. So the
+// client notes what the headers of its own answers say, and the lowest budget whose hour still runs is the one that counts.
+export function noteBudget(budgets, headers) {
+  const [remaining, reset, limit] = ["remaining", "reset", "limit"].map((name) => {
+    const value = headers?.get?.(`x-ratelimit-${name}`);
+    return value == null || value === "" ? NaN : Number(value);
+  });
+  if (headers?.get?.("x-ratelimit-resource") !== "core" || !Number.isFinite(remaining) || !Number.isFinite(reset)) return;
+  // Answers can arrive out of order; within one hour the lower number is the later one.
+  const known = budgets.get(reset);
+  if (!known || remaining < known.remaining) budgets.set(reset, { remaining, reset, limit });
+}
+export function lowestBudget(reported, budgets, nowMs = Date.now()) {
+  if (!Number.isFinite(reported?.remaining)) return reported;
+  return [...budgets.values()].filter(({ reset }) => reset * 1000 > nowMs).reduce((low, b) => (b.remaining < low.remaining ? b : low), reported);
+}
+
 // Only a short wait is worth holding the job for (the job has a 5 minute timeout); a longer one fails clearly.
 export const MAX_WAIT_SECONDS = 45;
 export const shouldWait = (seconds) => seconds != null && seconds <= MAX_WAIT_SECONDS;
@@ -35,10 +53,12 @@ export const isImmutable = (path) => IMMUTABLE_GET.test(path);
 
 // The previous status may predate a throttled evaluation. Rotate through the
 // live SHAs in bounded batches without using that status to decide eligibility.
-export function sweepTargets(refs, max = 3, tick = 0) {
-  const out = [...new Set(refs.map((r) => r?.object?.sha).filter(Boolean))];
-  const k = out.length ? (tick * max) % out.length : 0;
-  return [...out.slice(k), ...out.slice(0, k)].slice(0, max);
+// The head group (#2652) takes one of the places every time; the others rotate through the rest.
+export function sweepTargets(refs, max = 3, tick = 0, head = undefined) {
+  const out = [...new Set(refs.map((r) => r?.object?.sha).filter(Boolean))].filter((sha) => sha !== head);
+  const places = head ? max - 1 : max;
+  const k = out.length ? (tick * places) % out.length : 0;
+  return [...(head ? [head] : []), ...[...out.slice(k), ...out.slice(0, k)].slice(0, places)];
 }
 export const SWEEP_TICK_MS = 600_000;
 // Ordinary evaluations stop below this many remaining requests, so a sweep (needs SWEEP_MIN_REMAINING) always has room.
@@ -78,6 +98,89 @@ export function reuse(cache, key, now, load, ttl = PR_REUSE_MS) {
   const value = load();
   cache.set(key, { at: now, value });
   return value;
+}
+
+// #2652: the fixed limits for evaluating the head merge group inside a run queued for something else. Measured 2026-12-21/22:
+// a group of one PR on main, the usual head group, took 60-94 requests and 13-34 s with its settling read; a full PR batch
+// took up to 502 requests and 242 s of its 12 minutes. Reads stop at 150 requests or 60 s. A publication that began before
+// that may finish, up to 180 requests and 75 s in all.
+export const SERVE_LIMITS = { requests: 150, ms: 60_000, publishRequests: 30, publishMs: 15_000, writeMs: 3_000, writesMs: 10_000 };
+// What the run's own work keeps: the largest measured batch, rounded up, above the reserve of the queue sweep.
+export const OWN_WORK_RESERVE = 550;
+export const SERVE_MIN_REMAINING = EVENT_RESERVE + OWN_WORK_RESERVE + SERVE_LIMITS.requests + SERVE_LIMITS.publishRequests;
+// Serving starts only this early in a step, so that it also ends within the 5 minutes of a targeted group run.
+export const SERVE_START_MS = 120_000;
+
+// A client guard (github.mjs) with these limits. A commit status write can be the withdrawal of a green, so it is not refused
+// by the read limits; it has its own allowance on top, 3 s for one attempt and 10 s for all of them, so serving ends within
+// 85 s whatever GitHub does. Once a limit is reached the evaluation may rest on refused reads, so publish() refuses a success.
+// Any other result may still be written then, in the allowance of the status writes (#2723); publish() returns true for it.
+export function serveBudget(limits = SERVE_LIMITS, clock = Date.now) {
+  const start = clock();
+  let used = 0, publishing = false, refused = false, closed = false, written = 0, writing = null;
+  const open = new Set(), reads = new Set();
+  const left = () => limits.ms + (publishing ? limits.publishMs : 0) - (clock() - start);
+  const statusWrite = (method, path) => method === "POST" && path.startsWith("/statuses/");
+  const refuse = (why) => { refused = true; throw new Error(`head group limit reached: ${why}`); };
+  return {
+    before(method, path) {
+      if (statusWrite(method, path)) {
+        const ms = Math.min(limits.writeMs, limits.writesMs - written);
+        if (ms <= 0) refuse(`${limits.writesMs} ms of status writes`);
+        used++;
+        writing = clock();
+        return AbortSignal.timeout(ms);
+      }
+      if (closed) refuse("closed");
+      if (left() <= 0) refuse(`${limits.ms} ms`);
+      if (used >= limits.requests + (publishing ? limits.publishRequests : 0)) refuse(`${limits.requests} requests`);
+      used++;
+      const read = new AbortController();
+      reads.add(read);
+      setTimeout(() => read.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), left()).unref();
+      return read.signal;
+    },
+    // A request that has started, with its retries; close() waits for it.
+    track(request) {
+      open.add(request);
+      const ended = () => open.delete(request);
+      request.then(ended, ended);
+    },
+    // The status write that before() admitted has ended, answered or not.
+    after(method, path) {
+      if (writing === null || !statusWrite(method, path)) return;
+      written += clock() - writing;
+      writing = null;
+    },
+    mayWait(method, path, ms) {
+      if (!closed && ms < left()) return true;
+      refused = true;
+      return false;
+    },
+    gitTimeout: () => (closed ? 1 : Math.max(1, Math.ceil(left()))),
+    evaluate() { publishing = false; },
+    // A timer can fire a moment before the clock agrees.
+    publish(state = "success") {
+      const late = refused || left() <= 50;
+      if (late && state === "success") refuse("not published");
+      if (late) refused = true; // What rests on a late result is not complete, although a moment may be left.
+      else publishing = true;
+      return late;
+    },
+    // Cancels the outstanding reads and waits until they, and the code that awaited them, have ended.
+    async close() {
+      closed = true;
+      for (const read of reads) read.abort();
+      do {
+        await Promise.allSettled(open);
+        await new Promise((ok) => setImmediate(ok));
+      } while (open.size);
+    },
+    get used() { return used; },
+    get refused() { return refused; },
+    // Nothing was cut short: git gives up without a refusal when the time is over.
+    get complete() { return !refused && left() > 0; },
+  };
 }
 
 // The wake note names what to retry after the budget reset: the PR batch or a targeted group evaluation.

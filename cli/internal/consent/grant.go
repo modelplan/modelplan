@@ -44,6 +44,9 @@ type GrantReceipt struct {
 type GrantHooks struct {
 	Admit   func(ScopeDefinition) (Record, error)
 	Cleanup func(scope string, forget bool) error
+	// HistoryOnly reports a tool detected for its local history alone (#2893); its other
+	// scopes were not offered.
+	HistoryOnly func(tool string) bool
 }
 
 // EnsureStore establishes an epoch before a client takes its first floor. The
@@ -154,6 +157,20 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 				}
 			}
 		}
+		// The tool record a local-log grant writes would admit an undecided runtime reader
+		// (#924). Where it was not offered and not yet admitted, record it as off.
+		closed := []string{}
+		for id := range admitted {
+			d, _ := Definition(id)
+			if hooks.HistoryOnly != nil && !s.RequireConsent && !s.Tools[d.Tool].Allowed && hooks.HistoryOnly(d.Tool) {
+				closed = append(closed, AutoLaterClosedScopes(*s, []string{id})...)
+			}
+		}
+		for _, id := range closed {
+			if !seen[id] {
+				s.Scopes[id] = Record{ConsentTextVersion: TextVersion, At: time.Now().UTC()}
+			}
+		}
 		for id, r := range admitted {
 			d, _ := Definition(id)
 			old := s.Scopes[id]
@@ -184,7 +201,6 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 				tool.Keychain, tool.DeniedSources = r.Keychain, r.DeniedSources
 			}
 			s.Tools[d.Tool] = tool
-			s.clearDisconnectCleanup(d.Tool)
 		}
 		for _, id := range cleanup {
 			s.RevokeScope(id)
@@ -310,7 +326,7 @@ func (a Admission) ScopeFacts(detected map[string]bool) []ScopeFact {
 		if own, ok := detected[id]; ok {
 			det = det && own
 		}
-		fact := ScopeFact{Scope: id, Tool: d.Tool, Route: d.Route, Detected: det, Retired: !known, State: "unset", DefaultCheck: d.DefaultCheck, CleanupPending: a.cleanup[id]}
+		fact := ScopeFact{Scope: id, Tool: d.Tool, Route: d.Route, Detected: det, Retired: !known, State: "unset", DefaultCheck: d.DefaultCheck, CleanupPending: a.CleanupPending(id) || a.state.disconnectCleanupPending(d.Tool)}
 		if d.Keychain {
 			v := "unset"
 			fact.Keychain = &v
@@ -356,6 +372,10 @@ func syncScopeTool(s *State, tool string) {
 	if r, ok := s.Scopes[ScopeClaudeAccountUsageSavedLogin]; tool == "claude" && ok {
 		record.Keychain = r.Keychain
 		record.DeniedSources = cloneRecord(r).DeniedSources
+	}
+	// Preserve the original cookie-cache obligation across scoped re-grants.
+	if s.disconnectCleanupPending(tool) {
+		record.BrowserCookieCache = s.Tools[tool].BrowserCookieCache
 	}
 	s.Tools[tool] = record
 }

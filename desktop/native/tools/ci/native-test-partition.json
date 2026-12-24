@@ -298,6 +298,10 @@
           "leg": "gui",
           "reason": "G1 partial journey; deferred: signed/unsigned packaged build comparison requires separately authorized signed artifacts"
         },
+        "G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral": {
+          "leg": "gui",
+          "reason": "requires the output directory and head metadata set by the hosted design-captures workflow"
+        },
         "NativeDeckDefaultTests/testD695DeckPageDefaultsToNativeRegardlessOfObsoleteShellSettings": {
           "leg": "gui",
           "reason": "requires a Metal device to mount the native Deck; skips only on runners without one"
@@ -333,6 +337,10 @@
         "DockCodexRuntimeRealServerTests/testSameRuntimeMemberUpdatesTheOpenCard": {
           "leg": "headless",
           "reason": "requires the real synthetic-test CLI supplied and required by the U11 workflow"
+        },
+        "TEGeneralSectionTests/testCaptureGeneralWhenRequested": {
+          "leg": "gui",
+          "reason": "opt-in capture of the TE Settings pages: runs only with TEGENERAL_OUTPUT naming an output directory, which no CI leg supplies"
         },
         "TEGlanceFinishTests/testBothFinishesUseTheDeckHullAndMatchingFunctionKeyPits": {
           "leg": "gui",

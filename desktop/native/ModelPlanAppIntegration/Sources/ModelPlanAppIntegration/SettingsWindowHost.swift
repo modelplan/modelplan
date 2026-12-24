@@ -232,13 +232,18 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
            ProductionEdition.current == .official {
             var previousFrame: CGRect?
             if let existing = framePreview, !existing.isCurrent(for: application.editor) {
-                previousFrame = existing.frame
+                previousFrame = existing.windowFrame
                 existing.hide() // The language or finish changed since it was built: show a fresh one.
                 framePreview = nil
             }
             if framePreview == nil {
                 framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence,
-                                                         replacing: previousFrame)
+                                                         replacing: previousFrame, openPane: { [weak self] pane in
+                    Task { await self?.present(paneID: pane, origin: .userInitiated) }
+                })
+                framePreview?.onManageSubscriptions = { [weak self] in
+                    Task { await self?.present(paneID: "subscriptions", origin: .userInitiated) }
+                }
             }
             if let framePreview {
                 if case .userInitiated = origin { activate() }

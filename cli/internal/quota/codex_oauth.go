@@ -77,9 +77,12 @@ type codexSignIn struct {
 	access, account, email string
 }
 
-// loadCodexSignIn reads <home>/auth.json read-only: tokens.access_token and refresh_token (both
-// required, as CodexBar tokenCredentials), the account id (tokens.account_id, else the JWT claim),
-// the e-mail claim for the subscription identity, and whether the token needs a refresh.
+// loadCodexSignIn reads <home>/auth.json read-only: tokens.access_token, whether there is a
+// refresh_token, the account id (tokens.account_id, else the JWT claim), the e-mail claim for the
+// subscription identity, and whether the token needs a refresh. An access-only sign-in (no or an
+// empty refresh_token) is read too (CodexBar 83ae7b06d tokenCredentials requireRefreshToken: false;
+// Pulse loadCredentials and Token Monitor codexAccessTokenFromAuth take the access token alone),
+// unless the file also names an API key, which CodexBar reads as an API-key login.
 func loadCodexSignIn(home string, now time.Time) (*codexSignIn, error) {
 	if home == "" || !filepath.IsAbs(home) {
 		return nil, codexHandOff{"missing"}
@@ -93,6 +96,7 @@ func loadCodexSignIn(home string, now time.Time) (*codexSignIn, error) {
 		return nil, codexHandOff{"unreadable"}
 	}
 	var f struct {
+		APIKey      any            `json:"OPENAI_API_KEY"`
 		Tokens      map[string]any `json:"tokens"`
 		LastRefresh any            `json:"last_refresh"`
 	}
@@ -108,8 +112,9 @@ func loadCodexSignIn(home string, now time.Time) (*codexSignIn, error) {
 		return ""
 	}
 	access, refresh := str("access_token", "accessToken"), str("refresh_token", "refreshToken")
-	if access == "" || refresh == "" {
-		return nil, codexHandOff{"no_tokens"} // an API-key-only auth.json included
+	apiKey, _ := f.APIKey.(string)
+	if access == "" || refresh == "" && strings.TrimSpace(apiKey) != "" {
+		return nil, codexHandOff{"no_tokens"} // an API-key login
 	}
 	idToken := str("id_token", "idToken")
 	in := &codexSignIn{access: access, account: str("account_id", "accountId")}
@@ -283,6 +288,14 @@ func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlRespons
 	}}
 	if !IdentityOff() {
 		r.identity = in.email
+	}
+	if hiddenAccountsOf(ctx).codex(r.identity) {
+		r.withheld = true
+		return r, nil
+	}
+	// A sign-in without an email may be a hidden account: the runtime is asked to name it.
+	if in.email == "" && hiddenAccountsOf(ctx).knows("codex-account") {
+		return nil, codexHandOff{"unnamed_account"}
 	}
 	client := accountReadClient(consent.ScopeCodexAccountUsageSavedLogin, nativeClient)
 	body, err := codexOAuthGet(ctx, client, codexUsageURL, in, false)

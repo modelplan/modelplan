@@ -11,7 +11,7 @@ import ModelPlanWire
         let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?, localLocation: String?
         let metered: Bool
         let attached: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool
-        let routes: [String], actions: [String]
+        let routes: [String], actions: [String], routeFacts: [String]
         var panelID: String {
             guard isDeclared else { return id }
             // A declared member can contain a percent-encoded user key. Only the
@@ -24,6 +24,7 @@ import ModelPlanWire
                 "last": last, "age": age, "reason": reason, "reasonLabel": reasonLabel, "metered": metered,
                 "attached": attached, "dismissed": dismissed, "routes": routes, "actions": actions]
             if !isDeclared { result["tool"] = tool }
+            if !routeFacts.isEmpty { result["routeFacts"] = routeFacts }
             if let activeRoute { result["activeRoute"] = activeRoute }
             if let localLocation { result["localLocation"] = localLocation }
             return result
@@ -144,10 +145,13 @@ import ModelPlanWire
                 var actions: [String] = []
                 if controller.canMutate {
                     if status == "waiting" && !mayRead && local { actions.append("allow") }
-                    if key && (!admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing") {
+                    let foundKey = ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.offersFoundKey($0) == true } ?? false
+                    if key && (foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || cause == "key_missing") {
                         actions.append("key")
                     }
                     if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
+                    if controller.openCodeAPIKeyOffer(forTool: toolID) != nil { actions.append("key-consent") }
+                    if controller.openCodeStoredKeyOffer(forTool: toolID) != nil { actions.append("store-consent"); actions.append("store-decline") }
                     if !admitted.isEmpty { actions.append("revoke") }
                     if attached && accounts.count <= 1 && scopes(toolID).count == 1 { actions.append("remove") }
                 }
@@ -169,7 +173,10 @@ import ModelPlanWire
                 let observed = found?.observedAt
                 let formatter = DateFormatter()
                 formatter.dateFormat = "HH:mm"
-                let label = ReaderCauseTable.entry(code: cause, tool: toolID)?.reason.value(language) ?? ""
+                // The engine cannot know why the app gave no key; a build without a signature says who keeps it.
+                let signedAppKey = cause == "keychain_not_found" && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesKeyToSignedApp($0) == true } ?? false
+                let label = signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
+                    : ReaderCauseTable.entry(code: cause, tool: toolID)?.reason.value(language) ?? ""
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 return Row(id: rowID, tool: toolID, dismissalKey: dismissalKey, name: String((found?.name.value(language) ?? toolTitle(toolID)).prefix(128)),
                            plan: String((found?.plan ?? "").prefix(128)),
@@ -178,7 +185,7 @@ import ModelPlanWire
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
                            reason: cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
                            attached: attached, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
-                           isDeclared: declared, routes: routes, actions: actions)
+                           isDeclared: declared, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) })
             }
         }.prefix(64))
     }
@@ -207,9 +214,10 @@ import ModelPlanWire
         guard let row = rows().first(where: { $0.id == id }), !row.isDeclared else { return }
         let tool = row.tool
         let controller = entry.controller
-        if action == "confirm" || action == "confirm-history" {
-            guard let pending, pending.id == id, row.actions.contains(pending.action),
-                  (action == "confirm-history") == (pending.action == "history") else { return }
+        if action == "confirm" || action.hasPrefix("confirm-") {
+            guard let pending, pending.id == id, row.actions.contains(pending.action) else { return }
+            let expected = ["revoke", "remove"].contains(pending.action) ? "confirm" : "confirm-" + pending.action
+            guard action == expected else { return }
             self.pending = nil
             Task { [weak window] in
                 guard window?.isKeyWindow == true else { return }
@@ -256,6 +264,14 @@ import ModelPlanWire
                     await controller.confirm(confirmation.id)
                 }
             }
+        case "key-consent":
+            if let confirmation = controller.requestOpenCodeAPIKey(forTool: tool) {
+                pending = .init(id: id, action: action, confirmation: confirmation.id)
+            }
+        case "store-consent", "store-decline":
+            if let confirmation = controller.requestOpenCodeStoredKey(forTool: tool, allow: action == "store-consent") {
+                pending = .init(id: id, action: action, confirmation: confirmation.id)
+            }
         case "history":
             if let confirmation = controller.requestAllowHistory(forTool: tool) {
                 pending = .init(id: id, action: action, confirmation: confirmation.id)
@@ -273,7 +289,7 @@ import ModelPlanWire
             alert.icon = NSApplication.shared.applicationIconImage
             alert.messageText = text("Remove \(row.name)?", "移除 \(row.name)？")
             alert.informativeText = text(
-                "This revokes reading permission and deletes its quota records on this Mac. You can reconnect it from Subscriptions › Connect… later.\n\nHide Instead removes it from the Full Panel and Quota Bar and keeps its reading permission and records.",
+                "This revokes reading permission and deletes its quota records on this Mac. You can reconnect it from Subscriptions › Connect… later.\n\nHide Instead removes it from the Deck and Quota Bar and keeps its reading permission and records.",
                 "撤销读取同意，删掉它在这台 Mac 上的额度记录。以后可以在 订阅 › 接入… 里重新接入。\n\n改成隐藏会从完整面板和额度条隐藏这项订阅，并保留读取同意和记录。")
             alert.addButton(withTitle: text("Remove", "移除")).keyEquivalent = ""
             let hideInstead = alert.addButton(withTitle: text("Hide Instead", "改成隐藏"))
@@ -295,7 +311,8 @@ import ModelPlanWire
             }
         case "key":
             guard let provider = ReaderKeyProvider(rawValue: tool), let backend = entry.readerKeys else { return }
-            showKeyEntry(provider, backend: backend, window: window)
+            guard backend.offersFoundKey(provider) else { showKeyEntry(provider, backend: backend, window: window); break }
+            showFoundKey(provider, backend: backend, window: window)
         case "permissions":
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
         case "retry": controller.onRetryTool?(tool)
@@ -329,6 +346,43 @@ import ModelPlanWire
                 let alert = NSAlert()
                 alert.messageText = self.text("Could not save subscription visibility.", "无法保存订阅显示设置。")
                 _ = await alert.beginSheetModal(for: window)
+            }
+        }
+    }
+
+    /// P2-54: a save ended between the Keychain and the engine's record. The user decides about the key it left.
+    private func showFoundKey(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow) {
+        guard window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = provider.title.value(language)
+        alert.informativeText = ReaderKeyStatus.foundLine.value(language)
+        let region = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 280, height: 26), pullsDown: false)
+        if provider.hasRegion {
+            region.addItems(withTitles: ReaderKeyRegion.allCases.map { $0.title.value(language) })
+            alert.accessoryView = region
+        }
+        alert.addButton(withTitle: text("Use this key", "使用这个密钥"))
+        alert.addButton(withTitle: text("Remove", "移除")).keyEquivalent = ""
+        alert.addButton(withTitle: text("Cancel", "取消")).keyEquivalent = "\u{1b}"
+        alert.beginSheetModal(for: window) { [weak self, weak window] reply in
+            guard reply == .alertFirstButtonReturn || reply == .alertSecondButtonReturn else { return }
+            Task { @MainActor in
+                guard let self, self.entry.readerKeys === backend, window?.isVisible == true else { return }
+                let key = ReaderKeyEntry(provider: provider, backend: backend)
+                await key.load()
+                if provider.hasRegion, ReaderKeyRegion.allCases.indices.contains(region.indexOfSelectedItem) {
+                    key.region = ReaderKeyRegion.allCases[region.indexOfSelectedItem]
+                }
+                // Only the key that was offered: one that was recorded in the meantime is left alone.
+                if key.status.foundInKeychain {
+                    if reply == .alertFirstButtonReturn { await key.useFound() } else { await key.remove() }
+                }
+                if let message = key.message, let window, window.isVisible {
+                    let result = NSAlert()
+                    result.messageText = message.value(self.language)
+                    _ = await result.beginSheetModal(for: window)
+                }
+                self.refresh?()
             }
         }
     }

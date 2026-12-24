@@ -213,6 +213,30 @@ private actor DockStripEngine: EngineClient {
         XCTAssertEqual(fixture.host.dockView.presentedNoticesForChecks[member]?.key.kind, .resetAnnounced)
     }
 
+    func testD661DialFollowsTheEngineWindowThroughTheHoldDeadline() async throws {
+        let fixture = try DockStripFixture(shortRemaining: [82, 26, 0])
+        addTeardownBlock { @MainActor in await fixture.close() }
+        let deadline = DockStripFixture.stamp(fixture.clock.wall.addingTimeInterval(600))
+        fixture.mutateFirstRowAccount(at: 0) { account in
+            let held: [String: Any] = ["state": "normal", "available": true, "payAsYouGo": false,
+                "readingUsable": true, "order": "", "limitingWindowId": "short",
+                "cells": [["windowId": "short"], ["windowId": "week"]],
+                "windows": [["id": "short", "state": "normal"], ["id": "week", "state": "normal"]]]
+            var released = held
+            released["from"] = deadline
+            released["limitingWindowId"] = "week"
+            account["quotaDisplay"] = [held, released]
+            account["nextChangeAt"] = deadline
+        }
+        try await fixture.open()
+        let member = DockStripFixture.ids[0]
+        XCTAssertEqual(fixture.host.dockView.presentedReadingsForChecks[member]?.readout, "82%")
+        fixture.tick(599)
+        XCTAssertEqual(fixture.host.dockView.presentedReadingsForChecks[member]?.readout, "82%")
+        fixture.tick(0.5)
+        XCTAssertEqual(fixture.host.dockView.presentedReadingsForChecks[member]?.readout, "70%")
+    }
+
     func testRevealAcknowledgesOneShotDotsWithoutClearingQuotaSegmentsOrFaceNotice() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var signal = DockSubscriptionSignal(id: "member")

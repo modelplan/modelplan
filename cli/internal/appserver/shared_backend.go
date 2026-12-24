@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,10 +21,13 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/resetevents"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/snapshot"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
 // SharedConfig adapts the existing production constructors. It owns no parallel
@@ -35,10 +39,10 @@ type SharedConfig struct {
 	Reported func(quota.Report, time.Time)
 	// Activity is an admitted, cache-only observer, independent of quota refresh/rate.
 	Activity         func(context.Context, consent.Admission, logindex.Ticket, time.Time) []rows.ActivityInput
-	ResetPublication func() (*digest.Digest, error)
+	ResetPublication func() (*digest.Digest, store.State, error)
 	// ResetFallback returns publication-shaped AIhot records while the publication is stale or
 	// failing, nil otherwise, and never blocks (D559). Optional.
-	ResetFallback func(has func(row string) bool) []json.RawMessage
+	ResetFallback func(d *digest.Digest, state store.State, err error, has func(row string) bool) []json.RawMessage
 	// ResetFallbackWake reports the next instant the fallback needs a view built (the
 	// publication turning stale, a feed's retry coming due) so an idle engine is woken for it,
 	// once per distinct instant (A05). ok is false when there is none. Optional; cheap.
@@ -77,14 +81,20 @@ func (b *SharedBackend) now() time.Time {
 
 type SharedBackend struct {
 	quotaHolds    rows.QuotaWindowHolds
+	widgetRefills widgetRefills
 	activityMu    sync.Mutex
 	activity      []rows.ActivityInput
 	activityStamp Stamp
 	activityBusy  atomic.Bool
 	reportBusy    atomic.Bool
 	cleanupBusy   atomic.Bool
+	cleanupMu     sync.Mutex
+	cleanupStop   atomic.Bool
 	cleanupNext   atomic.Int64
 	cleanupDelay  atomic.Int64
+	reportMu      sync.Mutex // guards reportStopped, reportedAt and the start of a write
+	reportStopped bool
+	reports       sync.WaitGroup
 	reportedAt    time.Time
 	config        SharedConfig
 	resetMemo     *resetevents.Memo
@@ -143,7 +153,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityCredentialRecoveryV1}
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
 	}
@@ -220,9 +230,15 @@ func (b *SharedBackend) Get(ctx context.Context) (View, error) {
 	if result.Stamp.Epoch == "" {
 		return View{}, ProtocolError{wire.CodeInternal}
 	}
-	b.quotaHolds.Apply(&result.Projection, result.Stamp.Epoch, result.Stamp.Generation, result.quotaProjectedAt)
-	result.quotaProjectedAt = time.Time{}
+	b.settleDisplay(&result)
 	return result, nil
+}
+
+// settleDisplay applies the window hold first: the refill reads the window the held display object names.
+func (b *SharedBackend) settleDisplay(view *View) {
+	b.quotaHolds.Apply(&view.Projection, view.Stamp.Epoch, view.Stamp.Generation, view.quotaProjectedAt)
+	b.widgetRefills.apply(&view.Projection, view.Stamp, view.quotaProjectedAt)
+	view.quotaProjectedAt = time.Time{}
 }
 
 // allowLaterLocalLogs applies D240 (owner 2026-11-13): a tool installed after the first run
@@ -390,8 +406,24 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	var publicMultipliers []digest.MultiplierWindow
 	droppedResetConfirmations := 0
 	var publicationAt time.Time
+	var published *digest.Digest
+	var publishedState store.State
+	var publicationErr error
+	publicationStatus := wire.PublicationCacheAbsent
 	if !changed && b.config.ResetPublication != nil {
-		if d, err := b.config.ResetPublication(); err == nil && d != nil {
+		published, publishedState, publicationErr = b.config.ResetPublication()
+		if publicationErr != nil || published == nil {
+			if !errors.Is(publicationErr, publication.ErrNoData) || publishedState.PublicationID != "" || publishedState.ComponentHash != "" || publishedState.ManifestHash != "" {
+				publicationStatus = wire.PublicationCacheRejected
+			}
+			published = nil
+		} else {
+			publicationStatus = wire.PublicationCacheCurrent
+			if snapshot.PublicationStaleAt(published.CheckedAt, in.Now) {
+				publicationStatus = wire.PublicationCacheStale
+			}
+		}
+		if d := published; d != nil {
 			publicModels = d.Models
 			publicCheckedAt = d.CheckedAt
 			publicSpeedTiers = d.Speed
@@ -405,7 +437,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	// D559: while the publication is stale or failing, AIhot-reported events are added; the
 	// publication's own events and times always win (MergeFallback).
 	if !changed && b.config.ResetFallback != nil {
-		if records := b.config.ResetFallback(func(row string) bool {
+		if records := b.config.ResetFallback(published, publishedState, publicationErr, func(row string) bool {
 			for _, r := range projection.Rows {
 				if r.ID == row && r.Kind == rows.KindTool {
 					return true
@@ -422,6 +454,16 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 		}
 	}
 	facts := wire.ConsentFacts{TextVersion: consent.TextVersion, Scopes: []wire.ConsentScope{}}
+	if !changed && detected["opencodego"] {
+		for _, route := range quota.OpenCodeGoRouteDiagnostics(p) {
+			facts.ReaderRoutes = append(facts.ReaderRoutes, wire.ReaderRouteFact{Route: route.Route, Scope: route.Scope, Consent: route.Consent, Presence: route.Presence, Admitted: route.Admitted, Reason: route.Reason})
+		}
+	}
+	if !changed && detected["zai"] {
+		for _, route := range quota.ZCodeRouteDiagnostics(p) {
+			facts.ReaderRoutes = append(facts.ReaderRoutes, wire.ReaderRouteFact{Route: route.Route, Scope: route.Scope, Consent: route.Consent, Presence: route.Presence, Admitted: route.Admitted, Reason: route.Reason})
+		}
+	}
 	scopes := []string{}
 	diagnostics := []wire.ScopeDiag{}
 	state := admission.State()
@@ -507,7 +549,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	// otherwise identical backend view look changed to rows subscribers.
 	report.EvaluatedAt = time.Time{}
 	facts.FirstRunUsage = firstRunUsage(facts.Scopes)
-	return View{QuotaReport: report, PublicModels: publicModels, PublicCheckedAt: publicCheckedAt, PublicSpeedTiers: publicSpeedTiers, PublicMultipliers: publicMultipliers, Stamp: stampOf(admission.Fence()), Projection: projection, ActivityObserved: b.config.Activity != nil, ResetEvents: resetEvents, DroppedResetConfirmations: droppedResetConfirmations, Consent: facts, Scopes: scopes, Diagnostics: diagnostics, Health: health, accountTodayDeadline: todayDeadline, quotaProjectedAt: in.Now}
+	return View{Publication: published, PublicationState: publicationStatus, QuotaReport: report, PublicModels: publicModels, PublicCheckedAt: publicCheckedAt, PublicSpeedTiers: publicSpeedTiers, PublicMultipliers: publicMultipliers, Stamp: stampOf(admission.Fence()), Projection: projection, ActivityObserved: b.config.Activity != nil, ResetEvents: resetEvents, DroppedResetConfirmations: droppedResetConfirmations, Consent: facts, Scopes: scopes, Diagnostics: diagnostics, Health: health, accountTodayDeadline: todayDeadline, quotaProjectedAt: in.Now}
 }
 
 func (b *SharedBackend) paths(admission consent.Admission) quota.Paths {
@@ -583,7 +625,7 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 			}
 		}
 		return record, nil
-	}, Cleanup: cleanup})
+	}, Cleanup: cleanup, HistoryOnly: func(id string) bool { return tools[id].HistoryOnly() }})
 	if err != nil && !receipt.Committed {
 		return GrantResult{}, grantError(err)
 	}
@@ -596,6 +638,19 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 	}
 	if !b.config.Offline && receipt.Committed && !receipt.Replayed && keychain[consent.ScopeZaiAccountUsageSavedLogin] == "allow" {
 		result.Credentials = append(result.Credentials, CredentialNeed{Provider: "zai", Scope: consent.ScopeZaiAccountUsageSavedLogin, Interactive: true})
+	}
+	if receipt.Committed && !receipt.Replayed && len(grant.Allow) > 0 {
+		admission := consent.Capture()
+		for _, scope := range grant.Allow {
+			if definition, known := consent.Definition(scope); known && admission.CleanupPending(definition.Tool) {
+				deadline := b.now()
+				if scheduled := time.Unix(0, b.cleanupNext.Load()); scheduled.After(deadline) {
+					deadline = scheduled
+				}
+				log.Printf("consent cleanup pending; reader retry scheduled for %s", deadline.UTC().Format(time.RFC3339))
+				break
+			}
+		}
 	}
 	if receipt.Committed && !receipt.Replayed && b.config.Granted != nil {
 		b.config.Granted()
@@ -771,16 +826,28 @@ func (b *SharedBackend) retryPendingCleanup(admission consent.Admission, now tim
 		b.cleanupDelay.Store(0)
 		return
 	}
-	if now.UnixNano() < b.cleanupNext.Load() || !b.cleanupBusy.CompareAndSwap(false, true) {
+	if now.UnixNano() < b.cleanupNext.Load() || b.cleanupStop.Load() || !b.cleanupMu.TryLock() {
 		return
 	}
+	if b.cleanupStop.Load() {
+		b.cleanupMu.Unlock()
+		return
+	}
+	b.cleanupBusy.Store(true)
 	go func() {
+		defer b.cleanupMu.Unlock()
 		defer func() {
 			b.cleanupBusy.Store(false)
 			signalWatch(b.watchWake)
 		}()
-		_ = consent.RetryCleanup(consent.Path(), b.config.Cleanup)
-		if consent.Capture().AnyCleanupPending() {
+		_ = consent.RetryCleanup(consent.Path(), func(scope string, forget bool, guard consent.EraseGuard) error {
+			if b.cleanupStop.Load() {
+				return context.Canceled
+			}
+			return b.config.Cleanup(scope, forget, guard)
+		})
+		current := consent.Capture()
+		if current.AnyCleanupPending() {
 			delay := 2 * time.Duration(b.cleanupDelay.Load())
 			if delay < cleanupRetryFirst {
 				delay = cleanupRetryFirst
@@ -789,13 +856,31 @@ func (b *SharedBackend) retryPendingCleanup(admission consent.Admission, now tim
 				delay = cleanupRetryMax
 			}
 			b.cleanupDelay.Store(int64(delay))
-			b.cleanupNext.Store(b.now().Add(delay).UnixNano())
+			deadline := b.now().Add(delay)
+			b.cleanupNext.Store(deadline.UnixNano())
+			// Report the wait for a regranted reader. Ordinary denied scopes
+			// already report pending cleanup through their existing receipts.
+			for tool, record := range current.State().Tools {
+				if record.Allowed && current.CleanupPending(tool) {
+					log.Printf("consent cleanup pending; reader retry scheduled for %s", deadline.UTC().Format(time.RFC3339))
+					break
+				}
+			}
 			return
 		}
 		b.cleanupDelay.Store(0)
 		b.cleanupNext.Store(0)
 		b.notify()
 	}()
+}
+
+// stopCleanup prevents new erasures and joins the in-flight retry. Exiting while
+// an eraser holds an exclusive cache marker leaves it behind for the next engine.
+// Unstarted scopes remain durably owed and are retried after restart.
+func (b *SharedBackend) stopCleanup() {
+	b.cleanupStop.Store(true)
+	b.cleanupMu.Lock()
+	b.cleanupMu.Unlock()
 }
 
 // laterPending: a later-installed tool still owes its D240 grant, which only a Get applies.
@@ -914,16 +999,17 @@ func (b *SharedBackend) watchChanges(ctx context.Context) {
 }
 
 type watchState struct {
-	last           []fileStamp
-	fence          consent.Fence
-	codexStamps    []localFileStamp
-	nextCodexCheck time.Time
-	fallbackWoken  bool      // a wake was signalled for fallbackAt
-	fallbackAt     time.Time // the fallback deadline last signalled
-	fallbackNext   time.Time
-	cleanupPending bool
-	files          nativeFileWatch
-	consentWatched bool
+	last             []fileStamp
+	fence            consent.Fence
+	codexStamps      []localFileStamp
+	nextCodexCheck   time.Time
+	fallbackWoken    bool      // a wake was signalled for fallbackAt
+	fallbackAt       time.Time // the fallback deadline last signalled
+	fallbackNext     time.Time
+	cleanupPending   bool
+	regrantedPending map[string]string // scope -> store epoch
+	files            nativeFileWatch
+	consentWatched   bool
 }
 
 // Watch the named files and their parent directories so atomic replacement is
@@ -959,7 +1045,44 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 	paths := b.watchPaths(admission, ticket)
 	b.retryPendingCleanup(admission, now)
 	w.cleanupPending = admission.AnyCleanupPending()
-	tool, decided := admission.State().Tools["codex"]
+	state := admission.State()
+	if b.config.Granted != nil && (w.cleanupPending || len(w.regrantedPending) != 0) {
+		// An owed history import may have checked while its scope was blocked.
+		// Keep it pending until both its own cleanup and its tool's cleanup finish.
+		pending := map[string]string{}
+		resumed := map[string]string{}
+		for id, record := range state.Scopes {
+			definition, known := consent.Definition(id)
+			if !record.Allowed || !known || definition.Class != consent.Local {
+				continue
+			}
+			if admission.CleanupPending(id) || admission.CleanupPending(definition.Tool) {
+				pending[id] = state.StoreEpoch
+			} else if epoch, waiting := w.regrantedPending[id]; waiting && epoch == state.StoreEpoch {
+				resumed[id] = definition.Tool
+			}
+		}
+		if len(resumed) > 0 {
+			live := consent.Capture()
+			if live.Fence() != admission.Fence() {
+				// Keep the wake owed until a fresh poll can reconcile the newer grant.
+				for id := range resumed {
+					pending[id] = state.StoreEpoch
+				}
+				signalWatch(b.watchWake)
+			} else {
+				for id, tool := range resumed {
+					allowed, _, _, _ := live.ScopeGrant(id)
+					if allowed && !live.CleanupPending(tool) {
+						b.config.Granted()
+						break
+					}
+				}
+			}
+		}
+		w.regrantedPending = pending
+	}
+	tool, decided := state.Tools["codex"]
 	localAllowed := admission.Allows("codex", consent.Local) && !admission.CleanupPending("codex") && (!decided || tool.Allowed && tool.ConsentTextVersion == consent.TextVersion)
 	if !localAllowed || paths.CodexHome == "" {
 		w.codexStamps = nil
@@ -1103,7 +1226,9 @@ func (b *SharedBackend) observeActivity(ctx context.Context, now time.Time) {
 	}
 }
 func (b *SharedBackend) reported(report quota.Report, now time.Time) {
-	if b.config.Reported == nil || !b.reportBusy.CompareAndSwap(false, true) {
+	b.reportMu.Lock()
+	defer b.reportMu.Unlock()
+	if b.config.Reported == nil || b.reportStopped || !b.reportBusy.CompareAndSwap(false, true) {
 		return
 	}
 	if !now.After(b.reportedAt.Add(time.Minute)) {
@@ -1111,7 +1236,19 @@ func (b *SharedBackend) reported(report quota.Report, now time.Time) {
 		return
 	}
 	b.reportedAt = now
-	go func() { defer b.reportBusy.Store(false); b.config.Reported(report, now) }()
+	b.reports.Add(1)
+	go func() { defer b.reports.Done(); defer b.reportBusy.Store(false); b.config.Reported(report, now) }()
+}
+
+// StopWriters joins the background writers the backend started (the quota-history write and the
+// cleanup retry) and starts no more, so neither touches the cache once the engine has returned.
+// A view still being built by then can ask for a write; it starts none.
+func (b *SharedBackend) StopWriters() {
+	b.reportMu.Lock()
+	b.reportStopped = true
+	b.reportMu.Unlock()
+	b.reports.Wait()
+	b.stopCleanup()
 }
 
 func (b *SharedBackend) activityFor(stamp Stamp) []rows.ActivityInput {

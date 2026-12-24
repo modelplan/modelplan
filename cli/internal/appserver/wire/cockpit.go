@@ -12,6 +12,9 @@ import (
 // Omission uses the documented default. Explicit null is not a threshold.
 type CockpitQueryParams struct {
 	RedBelow int `json:"redBelow,omitempty" schema:"minimum=10,maximum=40" null:"forbidden"`
+	// HiddenSubscriptions (cockpitVisibleScopeV1) are the subscriptions the App does not show: the comparison's "all"
+	// scope leaves them out, and the reply echoes the ones applied.
+	HiddenSubscriptions []string `json:"hiddenSubscriptions,omitempty" schema:"maxItems=128,uniqueItems=true" null:"forbidden"`
 }
 
 // CockpitData contains display DTOs only. Consent context belongs in Envelope.
@@ -40,14 +43,15 @@ type CockpitAccount struct {
 const CockpitPeakCalendarLimit = 256
 
 type CockpitDetails struct {
-	Publication     *CockpitPublication          `json:"publication,omitempty" null:"forbidden"`
-	Version         int                          `json:"version" schema:"minimum=1,maximum=1"`
-	Sources         []string                     `json:"sources" schema:"maxItems=4,uniqueItems=true"`
-	Subscriptions   []CockpitSubscriptionDetails `json:"subscriptions" schema:"maxItems=128"`
-	Sessions        []CockpitSession             `json:"sessions" schema:"maxItems=64"`
-	SessionCoverage string                       `json:"sessionCoverage"`
-	ResetEvents     []rows.ResetEvent            `json:"resetEvents" schema:"maxItems=64"`
-	Alerts          []CockpitAlert               `json:"alerts" schema:"maxItems=128"`
+	PublicationState PublicationCacheState        `json:"publicationState,omitempty" null:"forbidden"`
+	Publication      *CockpitPublication          `json:"publication,omitempty" null:"forbidden"`
+	Version          int                          `json:"version" schema:"minimum=1,maximum=1"`
+	Sources          []string                     `json:"sources" schema:"maxItems=4,uniqueItems=true"`
+	Subscriptions    []CockpitSubscriptionDetails `json:"subscriptions" schema:"maxItems=128"`
+	Sessions         []CockpitSession             `json:"sessions" schema:"maxItems=64"`
+	SessionCoverage  string                       `json:"sessionCoverage"`
+	ResetEvents      []rows.ResetEvent            `json:"resetEvents" schema:"maxItems=64"`
+	Alerts           []CockpitAlert               `json:"alerts" schema:"maxItems=128"`
 	// PublishedModels is present only for a client that negotiated cockpitModelsV1: public
 	// data of every published model, in publication order, with no personal selection.
 	PublishedModels []CockpitPublicationModel `json:"publishedModels,omitempty" schema:"maxItems=256" null:"forbidden"`
@@ -84,13 +88,17 @@ type CockpitEffortComparisons struct {
 	// FallbackLadders has one scope-independent ladder per listed model with published efforts. Current is
 	// empty and Baseline, when present, is the publication's recommendation.
 	FallbackLadders []CockpitEffortLadder `json:"fallbackLadders,omitempty" schema:"maxItems=256" null:"forbidden"`
-	// Truncated: subscription scopes were left out to keep the field within its budget ("all" never is). A missing
-	// scope has no comparison; the client shows none for it.
+	// Truncated: subscription scopes were left out to keep the field within its budget ("all" never is), or a scope's
+	// live models were cut to the per-scope cap. A missing scope has no comparison; the client shows none for it.
 	Truncated bool `json:"truncated"`
+	// HiddenSubscriptions: the requested hidden subscriptions that are verified, so "all" leaves them out. Absent: "all"
+	// holds every verified subscription. A client uses "all" only when this is exactly the set it hides.
+	HiddenSubscriptions []string `json:"hiddenSubscriptions,omitempty" schema:"maxItems=128,uniqueItems=true" null:"forbidden"`
 }
 
 // CockpitComparisonScope is one range's model list for "all" or one verified subscription. "all" holds the verified
-// subscriptions and the sessions bound to none; a session bound to an unverified subscription is in no scope.
+// subscriptions (except HiddenSubscriptions) and the sessions bound to none; a session bound to an unverified
+// subscription is in no scope.
 type CockpitComparisonScope struct {
 	Scope       string                   `json:"scope" schema:"pattern=^(all|[a-f0-9]{16})$,maxLength=16"`
 	Models      []CockpitComparisonModel `json:"models" schema:"maxItems=32"`
@@ -132,7 +140,7 @@ type CockpitEffortLadder struct {
 // CockpitLadderBaseline is the effort Go chose to compare against in place of a current one, and why.
 type CockpitLadderBaseline struct {
 	Effort string `json:"effort" schema:"minLength=1,maxLength=64"`
-	Basis  string `json:"basis"` // recommended
+	Basis  string `json:"basis"` // recommended | fallback (a model with no recommendation: the effort its page shows)
 }
 
 // CockpitEffortComparison is digest.EffortComparison (arch K1) for one target effort. A value that cannot be stated

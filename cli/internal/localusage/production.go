@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // HistoryProviders is the supported count-adapter inventory. The projection
@@ -98,19 +99,14 @@ func HistoryRootLive(multi bool, root string) bool {
 }
 
 // HistoryToolRootLive is HistoryRootLive after consent: for Antigravity it also checks that a
-// conversation directory exists, which lists nothing; Copilot is live with either its
-// session-state store or its OTel export (macrev2-1386-1). Call it only for an admitted tool.
+// conversation folder or a profile parent folder exists, which lists nothing; Copilot is live with
+// either its session-state store or its OTel export (macrev2-1386-1). Call it only for an admitted tool.
 func HistoryToolRootLive(tool, root string) bool {
 	if tool == "copilot" {
 		return HistoryDetected(tool, root)
 	}
 	if tool == antigravityTool {
-		for _, r := range antigravityRoots {
-			if safePath(filepath.Join(root, filepath.FromSlash(r), "conversations"), true) == nil {
-				return true
-			}
-		}
-		return false
+		return detect.AntigravityHistoryFolder(root)
 	}
 	return HistoryRootLive(tool == "kimi", root)
 }
@@ -125,9 +121,9 @@ func HistoryDetected(tool, root string) bool {
 	case "copilot":
 		return detect.LocalRoot(root) || detect.LocalRoot(filepath.Join(root, "..", "otel"))
 	case antigravityTool:
-		// Presence of the tool's own directory, the same signal detection already uses; the
-		// conversation store below it is not listed.
-		return detect.LocalRoot(filepath.Join(root, ".gemini", "antigravity"))
+		// Presence of the tool's own directory or of a conversation folder, the same signals
+		// detection uses; nothing is listed.
+		return detect.LocalRoot(filepath.Join(root, ".gemini", "antigravity")) || detect.AntigravityHistoryFolder(root)
 	case "gemini":
 		// The reader's own path check (no symlink anywhere on the path) applies to the root first.
 		if safePath(root, true) != nil {
@@ -350,8 +346,9 @@ func ForgetProductionHistoryLocked(cache, tool string) error {
 }
 
 // CheckUsage runs the production history decoder with a fresh, in-memory
-// checkpoint. The caller receives only session counts and observed model IDs.
-func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission consent.Admission) (int, []string, string) {
+// checkpoint; cache is read only for the verified publication's model aliases.
+// The caller receives only session counts and observed model IDs.
+func CheckUsage(ctx context.Context, home, cache, tool string, now time.Time, admission consent.Admission) (int, []string, string) {
 	if admission.CleanupPending(tool) || admission.CleanupPending(tool+".local_history") || !consent.CurrentFence(admission.Fence()) {
 		return 0, nil, "SKIP"
 	}
@@ -371,9 +368,9 @@ func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission
 	cutoff := now.AddDate(0, 0, -30)
 	sessions, models := map[string]bool{}, map[string]bool{}
 	status := ""
-	if tool == "gemini" || tool == "qwen" {
+	if tool == geminiTool.source || tool == qwenTool.source {
 		historyTool := geminiTool
-		if tool == "qwen" {
+		if tool == qwenTool.source {
 			historyTool = qwenTool
 		}
 		result := readHistoryWindow(home, now, historyTool, cutoff, access.StillValid)
@@ -390,6 +387,7 @@ func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission
 			}
 		}
 	} else if tool == antigravityTool {
+		access.agLabels = agLoadPublishedLabels(cache)
 		result := readAntigravityUsage(ctx, antigravityDatabases(root, access.StillValid), access, now, 30)
 		status = result.Availability
 		for _, session := range result.Sessions {
@@ -410,7 +408,7 @@ func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission
 			if entry.At.IsZero() || entry.At.Before(cutoff) || entry.At.After(now) {
 				return
 			}
-			if tool == "grok" && !historyGrokScopeEligible(state, entry) {
+			if tool == toolid.Grok && !historyGrokScopeEligible(state, entry) {
 				return
 			}
 			if entry.diagnosticSession != "" {
@@ -420,13 +418,13 @@ func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission
 				models[entry.Model] = true
 			}
 		}
-		if tool == "copilot" {
+		if tool == toolid.Copilot {
 			for _, entry := range reconcileCopilot(state.Entries) {
 				emit(entry)
 			}
 		} else {
 			entries := state.Entries
-			if tool == "kimi" {
+			if tool == toolid.Kimi {
 				entries = kimiUnpairedEntries(entries, cutoff, now)
 			}
 			for _, entry := range entries {

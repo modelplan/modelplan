@@ -5,6 +5,7 @@ import { teConsentWords } from '../../../strings/te/consent.js';
 import { teTourWords } from '../../../strings/te/tour.js';
 import type { QuotaLocation } from '../../../first-run-detection.js';
 import { brand } from '../brand.js';
+import { consentScopesOf } from '../../../provider-facts.js';
 import { PAGE_SIZE } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
@@ -13,7 +14,7 @@ export function pendingTools(c: TE) {
   const list = c.rows.filter(row => row.consent).map(row => ({
     id: row.row.id, name: c.local(row.row.name), detected: true,
   }));
-  return [...list, ...c.detected.filter(tool => tool.detected && !c.rows.some(row => row.row.id === tool.id))];
+  return [...list, ...c.detected.filter(tool => tool.detected && !tool.historyConsentPending && !c.rows.some(row => row.row.id === tool.id))];
 }
 
 export function consentTool(c: TE) {
@@ -24,12 +25,16 @@ export function consentSources(c: TE, tool: string) {
   return c.detected.find(entry => entry.id === tool && entry.detected)?.quotaSources ?? [];
 }
 
-const loginFiles = new Map([
-  ['codex', '~/.codex/auth.json'],
-  ['cursor', '~/Library/Application Support/Cursor/User/globalStorage/state.vscdb'],
-  ['gemini', '~/.gemini/oauth_creds.json'],
-  ['grok', '~/.grok/auth.json'],
-  ['kimi', '~/.kimi-code/credentials/kimi-code.json'],
+// The saved sign-in each tool reads, by the consent scope its descriptor declares: a word, or a file path.
+const loginSources = new Map<string, { word?: 'claudeLogin' | 'zcodeLogin'; file?: string; short?: string }>([
+  ['claude.account_usage.saved_login', { word: 'claudeLogin' }],
+  ['codex.account_usage.saved_login', { file: '~/.codex/auth.json' }],
+  ['cursor.account_usage.saved_login', { file: '~/Library/Application Support/Cursor/User/globalStorage/state.vscdb',
+    short: '~/…/Cursor/User/globalStorage/state.vscdb' }],
+  ['gemini.account_usage.saved_login', { file: '~/.gemini/oauth_creds.json' }],
+  ['grok.account_usage.saved_login', { file: '~/.grok/auth.json' }],
+  ['kimi.account_usage.saved_login', { file: '~/.kimi-code/credentials/kimi-code.json' }],
+  ['zai.account_usage.saved_login', { word: 'zcodeLogin' }],
 ]);
 
 function detectedLocations(c: TE, tool: string): QuotaLocation[] {
@@ -41,8 +46,9 @@ function sourceLabel(c: TE, tool: string, source: QuotaLocation, compact: boolea
   const words = teConsentWords[c.appearance.locale];
   if (source === 'runtime') return words.runtimeSource;
   if (source === 'status') return words.statusSource;
-  return tool === 'claude' ? words.claudeLogin : tool === 'zai' ? words.zcodeLogin :
-    compact && tool === 'cursor' ? '~/…/Cursor/User/globalStorage/state.vscdb' : loginFiles.get(tool);
+  const login = consentScopesOf(tool).map(scope => loginSources.get(scope)).find(entry => entry !== undefined);
+  if (login?.word) return words[login.word];
+  return compact && login?.short ? login.short : login?.file;
 }
 
 export function consentLocationsHTML(c: TE, tool: string) {
@@ -101,4 +107,10 @@ export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnTyp
       <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}${consentLocationsHTML(c, tool.id)}</span></div>`;
   }).join('');
   return rows + (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '');
+}
+
+export function historyConsentOffer(c: TE, tool: string | undefined): string {
+  if (!tool || c.glance || !c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) return '';
+  const words = teConsentWords[c.appearance.locale];
+  return `<div class="te-focused-consent"><p>${words.historyNotAllowed}</p><button type="button" class="te-outline" data-act="history-consent">${words.allowHistory}</button></div>`;
 }

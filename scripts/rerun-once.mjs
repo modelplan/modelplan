@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Retry confirmed hosted Mac acquisition misses. GitHub owns ordinary CI verdicts.
 import { client } from "./merge-gates/github.mjs";
-import { latestRuns, RETRY_WORKFLOWS } from "./merge-gates/rules.mjs";
-import { canHaveCapacityMiss, readCapacityOnly, hostedRetryDelay, hostedRetryStop, hostedIncident, hostedIncidentTitle } from "./merge-gates/hosted-retry.mjs";
+import { selectRuns, RETRY_WORKFLOWS } from "./merge-gates/rules.mjs";
+import { canHaveCapacityMiss, classifyHostedCapacity, familyName, familyRetries, hostedRetryDelay, hostedRetryStop, hostedIncident, hostedIncidentTitle } from "./merge-gates/hosted-retry.mjs";
 import { readFileSync } from "node:fs";
 
 // Known infrastructure signatures. First match wins, so the order is the precedence.
@@ -56,15 +56,39 @@ async function mayRerun(gh, run) {
   const siblings = await gh.all(`${path}?${sameHeadQuery}`, "workflow_runs");
   const candidates = [run, ...siblings];
   const scope = (r) => r.head_sha === run.head_sha && inScope(r);
-  const [newest] = latestRuns(candidates, scope, { keepCancelled: true });
-  if (newest?.status === "completed" && newest.conclusion === "cancelled" && newest.hostedCapacityOnly === undefined) {
-    newest.hostedCapacityOnly = await readCapacityOnly(gh, await gh.runJobs(newest));
-  }
-  const [selected] = latestRuns(candidates, scope);
+  const [selected] = await selectRuns(candidates, scope, async (candidate) => {
+    await classifyHostedCapacity(gh, candidate, await gh.runJobs(candidate));
+  });
   return selected?.id === run.id;
 }
 
-async function retryHostedMac(gh, run, io) {
+// A shared run retries family by family: each has its own budget and incident. GitHub takes one rerun per finished attempt, so
+// the least retried missing Mac runs again alone, and the next attempt's end brings the next one. Only when every failed job
+// of the run is such a job do they all run again together.
+async function retryFamilies(gh, run, io) {
+  const now = io.now ?? Date.now;
+  const due = [];
+  for (const own of familyRetries(run)) {
+    if (await hostedIncident(gh, own)) continue;
+    const stop = hostedRetryStop(own, now());
+    if (stop) await openIncident(gh, own, stop);
+    else due.push(own);
+  }
+  if (!due.length) return;
+  const misses = due.flatMap((own) => own.hostedMisses.map((miss) => ({ ...miss, own }))).sort((a, b) => a.count - b.count);
+  const together = run.hostedCapacityOnly && due.length === Object.keys(run.hostedFamilies).length;
+  await retryHostedMac(gh, misses[0].own, io, together ? undefined : `/actions/jobs/${misses[0].id}/rerun`);
+}
+
+async function openIncident(gh, run, stop) {
+  await gh.post("/issues", {
+    title: hostedIncidentTitle(run),
+    body: `GitHub did not assign a hosted Mac for ${run.hostedFamily ? `${familyName(run.hostedFamily)} in ` : ""}${run.path} ([run ${run.id}](${run.html_url})). Automatic retry stopped at attempt ${run.run_attempt}: ${stop}.`,
+  }, { retry: false });
+  console.log(`rerun-once: hosted Mac infrastructure for run ${run.id}: ${stop}; coordinator issue opened`);
+}
+
+async function retryHostedMac(gh, run, io, rerun = `/actions/runs/${run.id}/rerun-failed-jobs`) {
   const now = io.now ?? Date.now;
   if (!hostedRetryStop(run, now())) {
     const wait = Date.parse(run.updated_at) + hostedRetryDelay(run) - now();
@@ -80,7 +104,7 @@ async function retryHostedMac(gh, run, io) {
     if (!canHaveCapacityMiss(fresh) || fresh.run_attempt !== run.run_attempt) return;
     stop ??= hostedRetryStop(run, now());
     if (!stop) {
-      await gh.post(path + "/rerun-failed-jobs", {});
+      await gh.post(rerun, {});
       return;
     }
   } catch (error) {
@@ -88,11 +112,7 @@ async function retryHostedMac(gh, run, io) {
     stop = `GitHub's retry request or safety checks failed${status ? ` (HTTP ${status})` : ""}`;
   }
 
-  await gh.post("/issues", {
-    title: hostedIncidentTitle(run),
-    body: `GitHub did not assign a hosted Mac for ${run.path} ([run ${run.id}](${run.html_url})). Automatic retry stopped at attempt ${run.run_attempt}: ${stop}.`,
-  }, { retry: false });
-  console.log(`rerun-once: hosted Mac infrastructure for run ${run.id}: ${stop}; coordinator issue opened`);
+  await openIncident(gh, run, stop);
 }
 
 export async function main(env, io = {}) {
@@ -106,7 +126,8 @@ export async function main(env, io = {}) {
       || (trigger && trigger.run_attempt !== run.run_attempt)) return;
   // Positive acquisition evidence distinguishes an infrastructure miss from an
   // ordinary failed test or a cancelled superseded run.
-  run.hostedCapacityOnly = await readCapacityOnly(gh, await gh.runJobs(run));
+  await classifyHostedCapacity(gh, run, await gh.runJobs(run));
+  if (run.hostedFamilies) return retryFamilies(gh, run, io);
   if (run.hostedCapacityOnly) return retryHostedMac(gh, run, io);
 }
 if (import.meta.url === `file://${process.argv[1]}`) await main(process.env);

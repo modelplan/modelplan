@@ -5,6 +5,7 @@ package qwenusage
 import (
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/publication"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"os"
 	"path/filepath"
@@ -56,9 +57,13 @@ func Configured() string { return os.Getenv(ExportEnv) }
 // Read is off before any filesystem access when path is empty. Directory reads
 // are bounded to Qwen's own export filename pattern; monthly/day buckets remain
 // separate. Re-exporting the same bucket replaces it, never adds it twice.
-func Read(path string, now time.Time) Report {
+func Read(path string, now time.Time) Report { return ReadWhile(path, now, nil) }
+
+// ReadWhile is Read that asks stillValid before it lists the folder and before it opens each file,
+// and stops with status off and no periods once the answer is no.
+func ReadWhile(path string, now time.Time, stillValid func() bool) Report {
 	r := Report{Source: "qwen-code-export", Status: "off", Periods: []Period{}}
-	if path == "" {
+	if path == "" || (stillValid != nil && !stillValid()) {
 		return r
 	}
 	fi, err := os.Lstat(path)
@@ -99,10 +104,13 @@ func Read(path string, now time.Time) Report {
 		r.Status = "too-large"
 		return r
 	}
-	published := publication.CachedModelIDs("", "qwen")
+	published := publication.CachedModelIDs("", toolid.Qwen)
 	by := map[string]Period{}
 	failed := false
 	for _, p := range paths {
+		if stillValid != nil && !stillValid() {
+			return Report{Source: r.Source, Status: "off", Periods: []Period{}}
+		}
 		data, status := readFile(p)
 		if status != "" {
 			r.Reason = status

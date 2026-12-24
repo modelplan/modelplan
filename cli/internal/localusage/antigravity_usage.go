@@ -14,6 +14,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/store"
@@ -43,11 +44,25 @@ const (
 	agDefaultModel = "Antigravity"
 )
 
-// The independent places the Antigravity IDE, CLI and variants keep conversations
-// (ccusage paths.rs). No environment override is read.
-var antigravityRoots = []string{
-	".gemini/antigravity", ".gemini/antigravity-cli", ".gemini/antigravity-ide",
-	".gemini/antigravity-backup", ".gemini/antigravity-acp", ".config/antigravity",
+// agProfiles names the folders among the first agMaxScan entries of parent. A missing,
+// unreadable or symlinked parent has none, and a symlinked or hidden entry is not a profile.
+func agProfiles(parent string) []string {
+	if safePath(parent, true) != nil {
+		return nil
+	}
+	f, err := os.Open(parent)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	entries, _ := f.ReadDir(agMaxScan) // entries read before an error still count
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			out = append(out, e.Name())
+		}
+	}
+	return out
 }
 
 // agListHook observes every enumeration of an Antigravity conversation store; tests use it to
@@ -77,23 +92,19 @@ func antigravityDatabases(home string, stillValid func() bool) []string {
 		mod  time.Time
 	}
 	var found []candidate
-	scanned := 0
-	for _, root := range antigravityRoots {
-		if !historyDiscoveryAllowed(stillValid) {
-			return nil
-		}
-		dir := filepath.Join(home, filepath.FromSlash(root), "conversations")
+	// Each root has its own scan budget, so a crowded one never hides the others.
+	walk := func(dir string, scanned *int) (revoked bool) {
 		if safePath(dir, true) != nil {
-			continue
+			return false
 		}
 		walkErr := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if !historyDiscoveryAllowed(stillValid) {
 				return errHistoryDiscoveryRevoked
 			}
-			if err != nil || scanned >= agMaxScan {
+			if err != nil || *scanned >= agMaxScan {
 				return filepath.SkipDir
 			}
-			scanned++
+			*scanned++
 			if d.Type()&os.ModeSymlink != 0 {
 				if d.IsDir() {
 					return filepath.SkipDir
@@ -107,8 +118,24 @@ func antigravityDatabases(home string, stillValid func() bool) []string {
 			}
 			return nil
 		})
-		if errors.Is(walkErr, errHistoryDiscoveryRevoked) {
+		return errors.Is(walkErr, errHistoryDiscoveryRevoked)
+	}
+	for _, root := range detect.AntigravityRoots {
+		scanned := 0
+		if !historyDiscoveryAllowed(stillValid) || walk(filepath.Join(home, filepath.FromSlash(root), "conversations"), &scanned) {
 			return nil
+		}
+	}
+	for _, r := range detect.AntigravityProfileRoots {
+		if !historyDiscoveryAllowed(stillValid) {
+			return nil
+		}
+		parent := filepath.Join(home, filepath.FromSlash(r.Parent))
+		scanned := 0
+		for _, profile := range agProfiles(parent) {
+			if !historyDiscoveryAllowed(stillValid) || walk(filepath.Join(parent, profile, filepath.FromSlash(r.Below)), &scanned) {
+				return nil
+			}
 		}
 	}
 	sort.Slice(found, func(i, j int) bool {
@@ -572,7 +599,10 @@ var agModelTable = map[string]string{
 	"gemini-4-hydrogen-tiered-xhigh": "gemini-4-hydrogen-tiered-xhigh",
 	"gemini 4 hydrogen (high)":       "gemini-4-hydrogen-tiered-high",
 	"model_placeholder_m501":         "gemini-4-hydrogen",
-	"gemini 3.8 flash":               "gemini-3.8-flash", "gemini 3.8 flash thinking": "gemini-3.8-flash",
+	// Logged Claude effort ids count as their base model (#2112). Published spellings win over this table.
+	"claude-sonnet-5-5-medium": "claude-sonnet-5-5", "claude-sonnet-5-5-high": "claude-sonnet-5-5",
+	"claude-opus-5-5-high": "claude-opus-5-5",
+	"gemini 3.8 flash":     "gemini-3.8-flash", "gemini 3.8 flash thinking": "gemini-3.8-flash",
 	"gemini 3.7 flash": "gemini-3.7-flash", "gemini 3.7 flash thinking": "gemini-3.7-flash",
 	"gemini 3.7 pro": "gemini-3.7-pro", "gemini 3.7 pro thinking": "gemini-3.7-pro",
 	"gemini 3.6 flash": "gemini-3.6-flash", "gemini 3 flash": "gemini-3.6-flash",
@@ -932,6 +962,12 @@ func agGenerationIdentities(session string, idx int64, steps []int64) []string {
 	return out
 }
 
+// agRetryIdentity keys a retry that logged no id of its own by its place in the conversation,
+// so that a copy of the conversation in another root counts it once.
+func agRetryIdentity(table, session string, idx int64, n int) []string {
+	return []string{"retry:" + table + ":" + session + ":" + strconv.FormatInt(idx, 10) + ":" + strconv.Itoa(n)}
+}
+
 // ---- one database ----
 
 type agRow struct {
@@ -1104,8 +1140,8 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 				dropped++
 			}
 		}
-		c.fallback = nil
-		for _, r := range s.retries {
+		for n, r := range s.retries {
+			c.fallback = agRetryIdentity("step", session, stepRows[i].idx, n)
 			if agAppend(&events, idTS, r, c) {
 				dropped++
 			}
@@ -1130,8 +1166,8 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 				dropped++
 			}
 		}
-		c.fallback = nil
-		for _, r := range g.retries {
+		for n, r := range g.retries {
+			c.fallback = agRetryIdentity("gen", session, genRows[i].idx, n)
 			if agAppend(&events, idTS, r, c) {
 				dropped++
 			}

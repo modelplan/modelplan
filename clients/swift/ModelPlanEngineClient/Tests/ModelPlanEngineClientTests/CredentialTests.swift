@@ -8,17 +8,24 @@ private let credentialScope = "claude.account_usage.saved_login"
 private let tokenCanary = "U4B-SYNTHETIC-TOKEN-CANARY"
 
 actor SyntheticAgent: CredentialAgent {
-    enum Mode { case success, wrongOperation, blocked, expired, oversized }
+    enum Mode { case success, wrongOperation, blocked, consentBetweenQueries, expired, oversized }
     let mode: Mode
     var calls: [EngineCredentialOperation] = []
     var wait: CheckedContinuation<Void, Never>?
     var sawCancellation = false
+    var passwordQueries = 0
     init(_ mode: Mode) { self.mode = mode }
     func handle(_ operation: EngineCredentialOperation) async -> WireCredentialResult {
         calls.append(operation)
-        if mode == .blocked {
+        if mode == .blocked || mode == .consentBetweenQueries {
             await withCheckedContinuation { wait = $0 }
             sawCancellation = Task.isCancelled
+        }
+        if mode == .consentBetweenQueries {
+            guard await operation.confirmConsent() else {
+                return try! WireCredentialResult(operationId: operation.request.operationId, outcome: .denied)
+            }
+            passwordQueries += 1
         }
         return try! WireCredentialResult(operationId: mode == .wrongOperation ? "mismatch" : operation.request.operationId,
             outcome: WireCredentialOutcome(rawValue: "ok"), accessToken: mode == .oversized ? String(repeating: "x", count: 65_537) : tokenCanary,
@@ -44,6 +51,28 @@ extension ProcessEngineClient {
     }
     func credentialResultIsQueued() -> Bool {
         credentialWorkers.isEmpty && pending.values.contains { $0.purpose == .credentialResult }
+    }
+    func credentialReadHasReturned() -> Bool {
+        pending.values.contains { $0.purpose == .credentialProbe || $0.purpose == .credentialResult }
+    }
+    /// Offers a frame for a delivery that was withdrawn after the writer had already admitted the frame.
+    func writeAfterWithdrawal() async throws -> Bool {
+        guard let process = child, let delivery = context else { throw TestFailure.childFailed }
+        let authority = deliveryAuthority
+        guard authority.isCurrent(delivery) else { throw TestFailure.childFailed }
+        let frame = Data(#"{"jsonrpc":"2.0","id":"withdrawn","method":"credentials/result","params":{}}"#.utf8) + Data("\n".utf8)
+        authority.replace(with: nil)
+        defer { authority.replace(with: delivery) }
+        return try await process.send(frame, admit: { authority.isCurrent(delivery) })
+    }
+    func resumeCredentialWriter() {
+        writerRunning = false
+        pumpWriter()
+    }
+    func forwardHeldCredentialProbe() async throws {
+        guard writerRunning, let process = child, let message = nextWrite(process.id),
+              let key = message.key, pending[key]?.purpose == .credentialProbe else { throw TestFailure.childFailed }
+        try await process.send(message.data)
     }
     func replayCredentialBeforeWriteCompletes(admitWrite: Bool, expire: Bool) async throws -> Int {
         guard writerRunning, let process = child, let waiting = credentialRequests["claude"], let facts,
@@ -198,6 +227,112 @@ extension RealBinaryTests {
 }
 
 extension RealBinaryTests {
+    func testRealCredentialPasswordAdmissionSeesDurableRevokeBeforeNotification() async throws {
+        let binary = try binary(); let home = try credentialHome(); let probe = EventProbe()
+        let agent = SyntheticAgent(.consentBetweenQueries)
+        try cli(binary, home: home, arguments: ["consent", "init", "--json"])
+        let client = ProcessEngineClient(configuration: configuration(try proxy(home, binary: binary, mode: "credential-revoke-race"), home: home), credentialAgent: agent, consumer: probe)
+        addTeardownBlock { await agent.release(); await client.stop() }
+        let initial = try await client.start()
+        let params = try grantParams(initial.floor, allow: [credentialScope], keychain: [credentialScope: .allow])
+        _ = try await client.grant(params, userAction: EngineUserAction(id: UUID()))
+        try await eventually { await agent.count() == 1 }
+        try Data().write(to: home.appendingPathComponent("hold-revoke-notifications"))
+        let granted = try state(home)
+        try externalGrant(binary, home: home, deny: [credentialScope])
+        let revoked = try state(home)
+        XCTAssertGreaterThan(revoked.generation, granted.generation)
+        let before = await client.floor
+        XCTAssertEqual(before, granted)
+        await agent.release()
+        try await eventually { self.traceContains(home, method: "credential-denied") }
+        let observed = await client.floor
+        let passwordQueries = await agent.passwordQueries
+        XCTAssertEqual(observed, revoked, "the operation's probe must refresh the client's floor")
+        XCTAssertEqual(passwordQueries, 0)
+        try await assertNoCanary(home, probe: probe)
+    }
+
+    func testRealRevokeBeforeCredentialReturnsDiscardsToken() async throws {
+        try await assertCredentialRevocation(revokeBeforeReturn: true)
+    }
+
+    func testRealRevokeAfterCredentialReturnsDiscardsToken() async throws {
+        try await assertCredentialRevocation(revokeBeforeReturn: false)
+    }
+
+    private func assertCredentialRevocation(revokeBeforeReturn: Bool) async throws {
+        let binary = try binary(); let home = try credentialHome(); let probe = EventProbe(); let agent = SyntheticAgent(.blocked)
+        try cli(binary, home: home, arguments: ["consent", "init", "--json"])
+        let client = ProcessEngineClient(configuration: configuration(try proxy(home, binary: binary, mode: "credential-revoke-race"), home: home), credentialAgent: agent, consumer: probe)
+        addTeardownBlock { await agent.release(); await client.stop() }
+        let initial = try await client.start()
+        let params = try grantParams(initial.floor, allow: [credentialScope], keychain: [credentialScope: WireKeychainChoice(rawValue: "allow")])
+        _ = try await client.grant(params, userAction: EngineUserAction(id: UUID()))
+        try await eventually { await agent.count() == 1 }
+        try await eventually { await client.holdIdleCredentialWriter() }
+        try Data().write(to: home.appendingPathComponent("hold-revoke-notifications"))
+        let granted = try state(home)
+        if revokeBeforeReturn { try externalGrant(binary, home: home, deny: [credentialScope]) }
+        await agent.release()
+        try await eventually { await client.credentialReadHasReturned() }
+        if !revokeBeforeReturn { try externalGrant(binary, home: home, deny: [credentialScope]) }
+        XCTAssertGreaterThan(try state(home).generation, granted.generation)
+        let observed = await client.floor
+        XCTAssertEqual(observed, granted, "the client must still have the grant generation when the writer resumes")
+        await client.resumeCredentialWriter()
+        try await eventually { self.resultCount(home) == 1 }
+        await client.stop()
+        let trace = try String(contentsOf: home.appendingPathComponent("proxy.trace"), encoding: .utf8)
+        XCTAssertFalse(trace.contains("\"tokenInCredentialResult\":true"), "a keychain value crossed the wire after revocation")
+        XCTAssertTrue(traceContains(home, method: "credential-denied"))
+        try await assertNoCanary(home, probe: probe)
+    }
+
+    /// #2891: the probe has passed and the login is encoded and queued. A revoke that is durable, but not announced,
+    /// before the writer takes the frame must keep the login off the pipe.
+    func testRealRevokeBetweenConsentProbeAndWriteDiscardsToken() async throws {
+        let binary = try binary(); let home = try credentialHome(); let probe = EventProbe(); let agent = SyntheticAgent(.blocked)
+        try cli(binary, home: home, arguments: ["consent", "init", "--json"])
+        let client = ProcessEngineClient(configuration: configuration(try proxy(home, binary: binary, mode: "credential-revoke-race"), home: home), credentialAgent: agent, consumer: probe)
+        addTeardownBlock { await agent.release(); await client.stop() }
+        let initial = try await client.start()
+        let params = try grantParams(initial.floor, allow: [credentialScope], keychain: [credentialScope: WireKeychainChoice(rawValue: "allow")])
+        _ = try await client.grant(params, userAction: EngineUserAction(id: UUID()))
+        try await eventually { await agent.count() == 1 }
+        try await eventually { await client.holdIdleCredentialWriter() }
+        await agent.release()
+        try await eventually { await client.credentialReadHasReturned() }
+        try await client.forwardHeldCredentialProbe()
+        try await eventually { await client.credentialResultIsQueued() }
+        try Data().write(to: home.appendingPathComponent("hold-revoke-notifications"))
+        let granted = try state(home)
+        try externalGrant(binary, home: home, deny: [credentialScope])
+        XCTAssertGreaterThan(try state(home).generation, granted.generation)
+        let observed = await client.floor
+        XCTAssertEqual(observed, granted, "the client must still have the grant generation when the writer resumes")
+        await client.resumeCredentialWriter()
+        try await eventually { self.resultCount(home) == 1 }
+        await client.stop()
+        let trace = try String(contentsOf: home.appendingPathComponent("proxy.trace"), encoding: .utf8)
+        XCTAssertFalse(trace.contains("\"tokenInCredentialResult\":true"), "a login crossed the wire after its permission was withdrawn")
+        XCTAssertTrue(traceContains(home, method: "credential-denied"))
+        try await assertNoCanary(home, probe: probe)
+    }
+
+    func testRealWithdrawnDeliveryWritesNoByteOfAnAdmittedFrame() async throws {
+        let binary = try binary(); let home = try credentialHome(); let probe = EventProbe()
+        try cli(binary, home: home, arguments: ["consent", "init", "--json"])
+        let client = ProcessEngineClient(configuration: configuration(try proxy(home, binary: binary, mode: "observe"), home: home), consumer: probe)
+        addTeardownBlock { await client.stop() }
+        _ = try await client.start()
+        let wrote = try await client.writeAfterWithdrawal()
+        XCTAssertFalse(wrote)
+        _ = try await client.diagnostics() // The pipe still carries whole frames.
+        await client.stop()
+        XCTAssertEqual(resultCount(home), 0)
+    }
+
     func resultCount(_ home: URL) -> Int {
         guard let trace = try? String(contentsOf: home.appendingPathComponent("proxy.trace"), encoding: .utf8) else { return 0 }
         return trace.split(separator: "\n").filter { $0.contains("\"method\":\"credentials/result\"") }.count
@@ -236,6 +371,8 @@ extension RealBinaryTests {
             try await eventually { await agent.count() == 1 }
             try await eventually { await client.holdIdleCredentialWriter() }
             await agent.release()
+            try await eventually { await client.credentialReadHasReturned() }
+            try await client.forwardHeldCredentialProbe()
             try await eventually { await client.credentialResultIsQueued() }
             let queued = try await client.replayCredentialBeforeWriteCompletes(admitWrite: admitWrite, expire: expire)
             XCTAssertEqual(queued, 1, "facts, duplicate ingress and an expired timer must not queue another result (admitted: \(admitWrite))")
@@ -297,6 +434,81 @@ extension RealBinaryTests {
             let trace = try String(contentsOf: home.appendingPathComponent("proxy.trace"), encoding: .utf8)
             XCTAssertFalse(trace.contains("\"tokenInCredentialResult\":true"))
             await client.stop()
+        }
+    }
+}
+
+/// P2-54: the keys ModelPlan keeps in its own Keychain items.
+extension RealBinaryTests {
+    private func readerKeyOutcomes(_ probe: EventProbe) async -> [WireReaderKeyResult] {
+        await probe.events.compactMap { if case .response(_, .readerKey(let reply)) = $0 { return reply.envelope.data }; return nil }
+    }
+    private func ownKeyResults(_ home: URL, withKey: Bool) -> Int {
+        let trace = (try? String(contentsOf: home.appendingPathComponent("proxy.trace"), encoding: .utf8)) ?? ""
+        return trace.split(separator: "\n").filter { $0.contains("\"method\":\"credentials/result\"") && $0.contains("\"tokenInCredentialResult\":\(withKey)") }.count
+    }
+    /// After the move the file has no key, so both a test of the saved key and a background refresh need the app's item.
+    /// The consent of the key's own scope is enough for them: that scope carries no Keychain choice.
+    func testRealMigratedKeyIsGivenForATestAndARefreshUnderItsOwnScope() async throws {
+        for (provider, region) in [(WireReaderKeyProvider.zai, WireReaderKeyRegion.global), (.zai, .china), (.opencodego, .none)] {
+            let name = "\(provider.rawValue) \(region.rawValue)", scope = provider.rawValue + ".account_usage.api_key"
+            let binary = try binary(); let home = try credentialHome(); let probe = EventProbe(); let agent = SyntheticAgent(.success)
+            try cli(binary, home: home, arguments: ["consent", "init", "--json"])
+            // Consent can be given only for a tool that is found on this Mac.
+            for folder in [".zcode", ".config/opencode"] {
+                try FileManager.default.createDirectory(at: home.appendingPathComponent(folder), withIntermediateDirectories: true)
+            }
+            // No request may leave this Mac. Until the key was moved no quota reader runs at all, so the first read is due then.
+            let engine = try proxy(home, binary: binary, mode: "own-key")
+            func launch(_ agent: SyntheticAgent?, readers: Bool, _ probe: EventProbe) -> ProcessEngineClient {
+                var environment = environment(home); environment["HTTPS_PROXY"] = "http://127.0.0.1:1"
+                if !readers { environment["MODELPLAN_NATIVE"] = "off" }
+                let client = ProcessEngineClient(configuration: .init(executableURL: engine, applicationVersion: "synthetic-u4b", allowedEnvironment: environment),
+                                                 readerKeyAgent: agent, consumer: probe)
+                addTeardownBlock { await client.stop() }
+                return client
+            }
+            @Sendable func call(_ client: ProcessEngineClient, _ method: EngineReaderKeyMethod, key: String = "", region: WireReaderKeyRegion = .none) async throws {
+                _ = try await client.readerKey(method, WireReaderKeyParams(provider: provider, region: region, key: key), timeout: nil)
+            }
+            // An earlier version saved the key in the file and turned its scope on.
+            let earlier = launch(nil, readers: false, EventProbe())
+            let initial = try await earlier.start()
+            try await call(earlier, .set, key: "fake-migrated-key-0001", region: region)
+            _ = try await earlier.grant(grantParams(initial.floor, allow: [scope]))
+            await earlier.stop()
+            // The next launch moves it.
+            let moving = launch(agent, readers: false, probe)
+            _ = try await moving.start()
+            try await call(moving, .handoff)
+            try await call(moving, .moved)
+            let moved = await readerKeyOutcomes(probe).last
+            XCTAssertEqual(moved?.outcome, .saved, name); XCTAssertEqual(moved?.inKeychain, true, name); XCTAssertEqual(moved?.region, region, name)
+            await moving.stop()
+
+            // The proxy takes the key out of each answer, so the engine sends no request; its trace says that a key was given.
+            let client = launch(agent, readers: true, probe)
+            _ = try await client.start()
+            _ = try? await client.refresh(WireRefreshRequestParams(scopes: [scope]))
+            try await eventually({ self.ownKeyResults(home, withKey: true) == 1 }, timeout: 20)
+            try await eventually({
+                try? await call(client, .test)
+                return self.ownKeyResults(home, withKey: true) > 1
+            }, timeout: 20)
+            XCTAssertEqual(ownKeyResults(home, withKey: false), 0, name + ": an allowed read was refused")
+            let operations = await agent.calls
+            XCTAssertTrue(operations.allSatisfy { $0.request.scope == scope && !$0.request.interactive }, name)
+
+            // A withdrawn consent still stops it.
+            let given = ownKeyResults(home, withKey: true)
+            _ = try await client.grant(grantParams(state(home), deny: [scope]))
+            try await eventually {
+                try? await call(client, .test)
+                return await self.readerKeyOutcomes(probe).last?.outcome == .notAllowed
+            }
+            XCTAssertEqual(ownKeyResults(home, withKey: true), given, name)
+            await client.stop()
+            try await assertNoCanary(home, probe: probe)
         }
     }
 }

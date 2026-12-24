@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { decodePng } from '../png-pixel.mjs';
 
 test('Q22: TE tour shows five accessible steps, no n / 5 in the title, finishes once, and can replay after the host resets it', async ({ page }) => {
   await page.setViewportSize({ width: 580, height: 528 });
@@ -15,7 +16,7 @@ test('Q22: TE tour shows five accessible steps, no n / 5 in the title, finishes 
   expect(await receive('display', { data: sampleWithDetails() })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
-  const guide = page.getByRole('dialog', { name: 'Full Panel tour' });
+  const guide = page.getByRole('dialog', { name: 'Deck tour' });
   await expect(guide).toBeVisible();
   await expect(guide.getByRole('heading')).toBeFocused();
   await expect(guide.getByRole('heading')).toHaveText('Number keys = pick a subscription');
@@ -35,9 +36,9 @@ test('Q22: TE tour shows five accessible steps, no n / 5 in the title, finishes 
     }
     if (step === 5) {
       await expect(guide.locator('[data-tour=skip]')).toHaveCount(0);
-      await expect(guide.getByRole('heading')).toHaveText('Glance, Full Panel, Quota Bar');
-      await expect(guide).toContainText('Menu bar mark: Glance. Quota Bar tile: Full Panel on that one');
-      await expect(guide).toContainText('⌘↩ switches Glance and Full Panel. Close or ⌘W closes');
+      await expect(guide.getByRole('heading')).toHaveText('Glance, Deck, Quota Bar');
+      await expect(guide).toContainText('Menu bar mark: Glance. Quota Bar tile: Deck on that one');
+      await expect(guide).toContainText('⌘↩ switches Glance and Deck. Close or ⌘W closes');
     }
   }
   await page.keyboard.press('ArrowLeft');
@@ -118,6 +119,7 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
     page.locator('.te-tour-controls').boundingBox(), tape.boundingBox(), copy.last().boundingBox(),
   ]);
   expect(title.y).toBeGreaterThanOrEqual(lastRow.y + lastRow.height);
+  await expect(copy.last()).toHaveText('到右端再往右推一下，看得更远');
   expect(keys.y + keys.height).toBeLessThanOrEqual(tapeBox.y);
   expect(lastLine.x + lastLine.width).toBeLessThanOrEqual(keys.x);
   expect(await copy.last().evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
@@ -125,15 +127,15 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   await expect(page.getByText(/^点菜单栏标志开速览/)).toBeVisible();
 });
 
-async function openTour(page, locale = 'en') {
+async function openTour(page, locale = 'en', theme = 'day') {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance: { ...appearance, locale, reduceMotion: true }, shell })).toBe(true);
+  expect(await receive('load', { appearance: { ...appearance, locale, theme, reduceMotion: true }, shell })).toBe(true);
   expect(await receive('display', { data: sampleWithDetails() })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  expect(await receive('appearance', { ...appearance, locale, reduceMotion: true, teTour: true })).toBe(true);
+  expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true, teTour: true })).toBe(true);
   return page.locator('.te-tour');
 }
 
@@ -168,4 +170,136 @@ test('D895 B4: tour steps 3 and 4 have no sentence-final full stop in English an
     for (const text of lines) expect(text, locale + ' step 4').not.toMatch(/[.。]$/);
     expect(lines.join(' '), locale + ' step 4 keeps the middle stop').toContain(middle);
   }
+});
+
+test('P2-46: the tour dims the deck by 28 %, step 1 has no Back, and step 5 finishes without a Skip', async ({ page }) => {
+  const guide = await openTour(page);
+  await expect(page.locator('.te-tour-shade')).toHaveCSS('box-shadow', /^rgba\(4, 7, 8, 0\.28\) 0px 0px 0px 800px$/);
+  const keys = guide.locator('.te-tour-controls button');
+  await expect(keys).toHaveText(['→ Next', 'Esc Skip']);
+  await keys.first().focus();
+  await page.keyboard.press('Tab');
+  await expect(keys.last()).toHaveCSS('outline-width', '1px');
+  await guide.getByRole('heading').focus();
+  for (let step = 2; step <= 4; step++) {
+    await page.keyboard.press('ArrowRight');
+    await expect(keys).toHaveText(['→ Next', '← Back', 'Esc Skip']);
+  }
+  await page.keyboard.press('ArrowRight');
+  await expect(guide).toHaveAttribute('data-step', '5');
+  await expect(keys).toHaveText(['Enter Finish', '← Back']);
+  await page.keyboard.press('Escape');
+  await expect(guide).toHaveCount(0);
+});
+
+test('P2-46: the step 4 card stays off the subscription table in both languages and finishes', async ({ page }) => {
+  for (const locale of ['en', 'zh-CN']) {
+    for (const theme of ['day', 'night']) {
+      const guide = await openTour(page, locale, theme);
+      await expect(page.locator('.te-deck')).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
+      for (let step = 1; step < 4; step++) await page.keyboard.press('ArrowRight');
+      await expect(guide).toHaveAttribute('data-step', '4');
+      const rows = page.locator('.te-top > [role=row]');
+      expect(await rows.count()).toBeGreaterThanOrEqual(4);
+      const card = await guide.boundingBox();
+      for (const row of await rows.all()) {
+        const box = await row.boundingBox();
+        expect(card.y, `${locale} ${theme}`).toBeGreaterThanOrEqual(box.y + box.height);
+      }
+      const controls = await guide.locator('.te-tour-controls').boundingBox();
+      const tape = page.locator('[data-role=quota-tape]');
+      const strip = await tape.boundingBox();
+      expect(controls.y + controls.height, `${locale} ${theme}`).toBeLessThanOrEqual(strip.y);
+      // Keyboard focus on the strip must not scroll it up into the card.
+      await page.keyboard.press('Tab');
+      await expect(tape).toBeFocused();
+      expect((await tape.boundingBox()).y, `${locale} ${theme}`).toBe(strip.y);
+    }
+  }
+});
+
+test('P2-60: the keyboard focus line of a tour control stays clear of its letters and the separator dot', async ({ page }) => {
+  for (const locale of ['en', 'zh-CN']) {
+    const guide = await openTour(page, locale);
+    for (let step = 1; step <= 5; step++) {
+      await expect(guide).toHaveAttribute('data-step', String(step));
+      if ([1, 4, 5].includes(step)) {
+        const buttons = guide.locator('.te-tour-controls button');
+        await guide.getByRole('heading').focus();
+        const seen = new Set();
+        for (let presses = 0; presses < 20 && seen.size < await buttons.count(); presses++) {
+          await page.keyboard.press('Tab');
+          const focus = await page.evaluate(() => {
+            const node = document.activeElement;
+            if (!node.matches('.te-tour-controls button')) return null;
+            const style = getComputedStyle(node), box = node.getBoundingClientRect();
+            const deck = node.closest('.te-deck'), scale = deck.getBoundingClientRect().width / deck.offsetWidth;
+            const gap = parseFloat(style.outlineOffset), reach = (gap + parseFloat(style.outlineWidth)) * scale;
+            const dots = [...node.parentElement.querySelectorAll(':scope > span')].map(span => {
+              const range = document.createRange(), at = span.textContent.indexOf('·');
+              range.setStart(span.firstChild, at);
+              range.setEnd(span.firstChild, at + 1);
+              return range.getBoundingClientRect();
+            });
+            return { act: node.dataset.tour, gap, width: style.outlineWidth,
+              // The dot's advance box carries at least 0.25 pt of side bearing before its ink.
+              clear: dots.every(dot => dot.left >= box.right + reach - 0.25 || dot.right <= box.left - reach + 0.25) };
+          });
+          if (!focus) continue;
+          seen.add(focus.act);
+          const where = `${locale} step ${step} ${focus.act}`;
+          expect(focus.width, where).toBe('1px');
+          expect(focus.gap, where).toBeGreaterThanOrEqual(1);
+          expect(focus.clear, where).toBe(true);
+        }
+        expect(seen.size, `${locale} step ${step}`).toBe(await buttons.count());
+      }
+      await guide.getByRole('heading').focus();
+      await page.keyboard.press('ArrowRight');
+    }
+  }
+});
+
+test.describe('at 2x', () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test('P2-60: no ink of the step 4 paragraphs falls on the focus line of a tour control, in both languages and finishes', async ({ page }) => {
+    for (const locale of ['en', 'zh-CN']) {
+      for (const theme of ['day', 'night']) {
+        const guide = await openTour(page, locale, theme);
+        for (let step = 1; step < 4; step++) await page.keyboard.press('ArrowRight');
+        await expect(guide).toHaveAttribute('data-step', '4');
+        const buttons = guide.locator('.te-tour-controls button');
+        await expect(buttons).toHaveCount(3);
+        const lines = [];
+        for (const button of await buttons.all()) {
+          await guide.getByRole('heading').focus();
+          for (let presses = 0; presses < 20 && !await button.evaluate(node => node === document.activeElement); presses++) {
+            await page.keyboard.press('Tab');
+          }
+          await expect(button).toBeFocused();
+          lines.push(await button.evaluate(node => {
+            const style = getComputedStyle(node), box = node.getBoundingClientRect();
+            const reach = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+            return { act: node.dataset.tour, left: box.left - reach, right: box.right + reach, top: box.top - reach };
+          }));
+        }
+        // Without the controls, everything bright above a line's top edge is the ink of the paragraphs.
+        await guide.locator('.te-tour-controls').evaluate(node => { node.style.visibility = 'hidden'; });
+        const card = await guide.boundingBox();
+        for (const line of lines) {
+          const clip = { x: Math.floor(line.left), y: Math.floor(card.y), width: Math.ceil(line.right) - Math.floor(line.left), height: Math.ceil(line.top - card.y) + 2 };
+          const { width, height, channels, data } = decodePng(await page.screenshot({ clip }));
+          let inkBottom = -1;
+          for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) if (data[(y * width + x) * channels + 1] > 60) inkBottom = y;
+          }
+          const lineRow = Math.floor((line.top - clip.y) * 2);
+          const where = `${locale} ${theme} ${line.act}`;
+          expect(inkBottom, where).toBeGreaterThan(-1);
+          expect(inkBottom, where).toBeLessThan(lineRow);
+        }
+      }
+    }
+  });
 });

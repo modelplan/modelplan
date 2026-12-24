@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"os"
 	"path/filepath"
@@ -93,17 +94,19 @@ type historyCursor struct {
 	Align         bool `json:"align,omitempty"`
 }
 type historyState struct {
-	AmpDecoder      int                      `json:"ampDecoder,omitempty"` // 0 before event-ledger and total support
-	Admission       *consent.CaptureStamp    `json:"admission,omitempty"`
-	ValidationBytes int64                    `json:"validationBytes"`
-	SchemaVersion   int                      `json:"schemaVersion"`
-	Availability    string                   `json:"availability"`
-	Files           map[string]historyCursor `json:"files"`
-	Entries         map[string]historyStored `json:"entries"`
-	BytesRead       int64                    `json:"bytesRead"`
-	Projection      *ProjectionState         `json:"projection,omitempty"`
-	ProjectionOrder int                      `json:"projectionOrder,omitempty"`
-	Complete        bool                     `json:"complete,omitempty"`
+	AmpDecoder              int                      `json:"ampDecoder,omitempty"`  // 0 before event-ledger and total support
+	QwenDecoder             int                      `json:"qwenDecoder,omitempty"` // 0 before usage without a uuid was read
+	Admission               *consent.CaptureStamp    `json:"admission,omitempty"`
+	ValidationBytes         int64                    `json:"validationBytes"`
+	SchemaVersion           int                      `json:"schemaVersion"`
+	Availability            string                   `json:"availability"`
+	Files                   map[string]historyCursor `json:"files"`
+	Entries                 map[string]historyStored `json:"entries"`
+	BytesRead               int64                    `json:"bytesRead"`
+	Projection              *ProjectionState         `json:"projection,omitempty"`
+	ModelValidationRevision string                   `json:"modelValidationRevision,omitempty"`
+	ProjectionOrder         int                      `json:"projectionOrder,omitempty"`
+	Complete                bool                     `json:"complete,omitempty"`
 	// GrokDecoder: the Grok usage.json rules the stored rows were decoded with (0 before
 	// grokDecoderVersion). Older rows are replaced by one re-read of every Grok file.
 	GrokDecoder int `json:"grokDecoder,omitempty"`
@@ -793,12 +796,13 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		s = historyReadState(cache, tool, a)
 	}
 	if projection != nil {
-		if s.ProjectionOrder != projectionOrder {
-			// Earlier caches were read in name order under node caps that could
-			// never converge on large histories. Rebuild once, newest first.
+		if s.ProjectionOrder != projectionOrder || s.ModelValidationRevision != projection.modelRevision {
+			// Rebuild the bounded projection when its cursor order or model
+			// acceptance rules change.
 			s = historyState{SchemaVersion: 1, Files: map[string]historyCursor{}, Entries: map[string]historyStored{}}
 		}
 		s.ProjectionOrder = projectionOrder
+		s.ModelValidationRevision = projection.modelRevision
 		projection.start(s.Projection)
 	}
 	if tool == "kimi" {
@@ -828,6 +832,14 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			s.Files[k] = c
 		}
 		s.AmpDecoder = 1
+	}
+	if tool == toolid.Qwen && s.QwenDecoder == 0 {
+		// Read reachable logs once more from the start for usage without a uuid.
+		// Entries are keyed, so what is already stored is replaced, not added.
+		for k := range s.Files {
+			s.Files[k] = historyCursor{}
+		}
+		s.QwenDecoder = 1
 	}
 	// Migrate schema-1 readings while their original safe scope cursor still
 	// exists, before discovery may prune it. No new provenance is guessed.
@@ -1132,17 +1144,17 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				if checking {
 					session = rel
 					switch tool {
-					case "cursor":
+					case toolid.Cursor:
 						session, _, _ = strings.Cut(row.ID, "\x00")
-					case "grok":
+					case toolid.Grok:
 						session = filepath.Dir(rel)
-					case "kimi":
+					case toolid.Kimi:
 						if historyKimiCode(rel) {
 							session = filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(rel))))
 						} else {
 							session = filepath.Base(filepath.Dir(rel))
 						}
-					case "copilot":
+					case toolid.Copilot:
 						if copilot != nil && copilot.Session != "" {
 							session = copilot.Session
 						}
@@ -1315,14 +1327,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			return r
 		}
 	}
-	if checking {
-		*diagnostic = s
-		return HistoryResult{Availability: s.Availability}
-	}
-	if projection == nil && len(s.Entries) == 0 && s.Availability == "ok" {
-		s.Availability = "not_supported_yet"
-	}
-	if s.Availability == "ok" {
+	// The diagnostic judges Grok by this same rule. Other readers keep rows that are unallocated
+	// by format (Droid totals, legacy Kimi steps), which it does not fail.
+	if s.Availability == "ok" && (!checking || tool == toolid.Grok) {
 		entries := s.Entries
 		if tool == "kimi" {
 			entries = kimiUnpairedEntries(entries, cutoff, now)
@@ -1336,6 +1343,13 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				break
 			}
 		}
+	}
+	if checking {
+		*diagnostic = s
+		return HistoryResult{Availability: s.Availability}
+	}
+	if projection == nil && len(s.Entries) == 0 && s.Availability == "ok" {
+		s.Availability = "not_supported_yet"
 	}
 	if s.Availability == "ok" {
 		gate.Failures = 0

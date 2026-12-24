@@ -1,23 +1,21 @@
 # SPDX-License-Identifier: MIT
-# Signal only. A PR event, a submitted review or a merge-queue group starts this no-op run; its run
-# starts `merge-gates` (workflow_run), which evaluates the gates with the default branch's rules. This
-# file runs the PR's or the group's own code, so it holds no logic and no permissions.
-# Only for events no other listed workflow answers: opened, synchronize and reopened always
-# start `ci` and `repo checks`, whose completions re-evaluate the new head (until then the head has no
-# `modelplan-gates` status, which blocks like pending). A title/body/base edit or a return to draft starts
-# no check. The probe also wakes the batch as soon as a PR is made ready or released from hold.
+# A PR event or submitted review wakes merge-gates (workflow_run),
+# which evaluates gates with the default branch's rules. Signal jobs have no permissions.
+# The event-only invalidator never checks out PR code.
+# Wake on PR lifecycle and metadata changes independently of CI completion. The privileged evaluator
+# reads current PR state and release history from GitHub; this probe carries no trusted verdict.
 name: merge-gates probe
 on:
   pull_request:
-    types: [ready_for_review, converted_to_draft, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened, closed, ready_for_review, converted_to_draft, edited, labeled, unlabeled]
   pull_request_review:
     types: [submitted, edited, dismissed]
   issue_comment:
     types: [created, edited, deleted]
   pull_request_review_comment:
     types: [created, edited, deleted]
-  merge_group:
-    types: [checks_requested]
+  # #2425: no merge_group. The start of a group brings no evidence: its CI has not run, and a PR enters the queue only with a green
+  # gate. The group's own CI always runs, and the end of its last required workflow, or of a failed one, starts the evaluation.
 permissions: {}
 jobs:
   probe:
@@ -26,19 +24,33 @@ jobs:
     # review starts no job. Every App review event signals, whatever its body (macrevb-1478-2): an edit that removes the
     # "REVIEWER-APP:" marker, or a dismissal, must re-run the evaluator, which then drops the withdrawn verdict. merge-gates skips a probe run concluded `skipped`; the
     # evaluator still checks the reviewer's identity (login, numeric id, type) itself.
+    # #2499: a native approval of the current head signals too, whoever wrote it: it can be a PR's last blocker while the
+    # gate stays unchanged, and auto-merge-on-approval.yml follows this run. That lander reads GitHub's own verdict.
+    # #2791: the trusted account's change request blocks the gate until that account approves or the request is dismissed
+    # (rules.mjs changesRequestedBy), so all three signal from it, on an older commit too. The reviewer App signals below.
     # WP4b: any review by the official Codex app (its inline findings arrive as a review) signals too; codex.mjs checks login, id and type.
     if: >-
       ${{ (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]')
       || (github.event_name == 'pull_request_review_comment' && github.event.comment.user.login == 'chatgpt-codex-connector[bot]')
       || (github.event_name != 'issue_comment' && github.event_name != 'pull_request_review_comment' && github.event_name != 'pull_request_review' && github.event.action != 'labeled' && github.event.action != 'unlabeled')
       || ((github.event.action == 'labeled' || github.event.action == 'unlabeled')
-      && contains(fromJSON('["hold","review:codex","review:gpt","reference-none-ok","mac-pin-allowed"]'), github.event.label.name))
+      && contains(fromJSON('["hold","overlap","skin-split","review:codex","review:gpt","reference-none-ok","mac-pin-allowed"]'), github.event.label.name))
       || (vars.CODEX_AUTO_REVIEW == 'on' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'high-risk')
       || (github.event.review.user.login == 'guanbear'
       && (contains(github.event.review.body, 'VERDICT') || contains(github.event.review.body, 'DESIGN:')
       || contains(github.event.changes.body.from, 'VERDICT') || contains(github.event.changes.body.from, 'DESIGN:')))
+      || (github.event_name == 'pull_request_review' && github.event.action == 'submitted' && github.event.review.state == 'approved'
+      && github.event.review.commit_id == github.event.pull_request.head.sha
+      && github.event.pull_request.head.repo.full_name == github.repository)
+      || (github.event_name == 'pull_request_review' && github.event.review.user.login == 'guanbear'
+      && (github.event.review.state == 'changes_requested' || github.event.review.state == 'approved'
+      || github.event.action == 'dismissed'))
       || github.event.review.user.login == 'modelplan-reviewer[bot]'
       || github.event.review.user.login == 'chatgpt-codex-connector[bot]' }}
+    # #2545: on the job, not the workflow, so an event that starts no job cannot cancel a run that carries a landing wake.
+    concurrency:
+      group: merge-gates-probe-${{ github.run_id }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -50,3 +62,37 @@ jobs:
           ACTOR_ID: ${{ github.actor_id }}
           TRIGGERING: ${{ github.triggering_actor }}
           REF: ${{ github.ref }}
+
+  invalidate:
+    # Use the original transition even if readiness changed again.
+    if: >-
+      ${{ github.event_name == 'pull_request' && (github.event.action == 'closed'
+      || github.event.action == 'converted_to_draft' || (github.event.action == 'labeled'
+      && contains(fromJSON('["hold","overlap"]'), github.event.label.name))) }}
+    permissions:
+      pull-requests: write
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Remove queue admission and disable auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_ID: ${{ github.event.pull_request.node_id }}
+        run: |
+          # Query only whether each operation is still needed, never readiness.
+          for attempt in 1 2 3; do
+            if state=$(gh api graphql -f query='query($id: ID!) { node(id: $id) { ... on PullRequest { isInMergeQueue autoMergeRequest { enabledAt } } } }' -f id="$PR_ID" --jq '.data.node'); then
+              if jq -e '.isInMergeQueue == true' <<< "$state" >/dev/null; then
+                gh api graphql -f query='mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }' -f id="$PR_ID" >/dev/null || true
+              fi
+              if jq -e '.autoMergeRequest != null' <<< "$state" >/dev/null; then
+                gh api graphql -f query='mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { pullRequest { number } } }' -f id="$PR_ID" >/dev/null || true
+              fi
+              if jq -e '.isInMergeQueue == false and .autoMergeRequest == null' <<< "$state" >/dev/null; then
+                exit 0
+              fi
+            fi
+          done
+          echo "::error::Could not confirm removal from queue and auto-merge"
+          exit 1

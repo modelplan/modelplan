@@ -4,7 +4,8 @@
 // frames (0/40/80/160 ms after the marked step) with a pixel diff, the design-token mismatches, and a markdown + HTML report.
 //   /home/dev/.local/bin/heavy --exclusive node desktop/tests/cockpit/fidelity/run.mjs [--out dir] [--scenarios a,b] [--theme silver|black]
 //                                                                          [--no-build] [--no-frames] [--strict]
-// Exit 0 once the report is written (opt-in CI job: not a gate); --strict exits 1 on any difference; 3 = no prototype snapshot (skip).
+// Exit 0 once every requested comparison ran; 1 when one failed or could not be made; --strict also exits 1 on a difference that
+// planned-differences.json does not name; 3 = no prototype snapshot (skip).
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -13,6 +14,7 @@ import { FIXTURES } from './fixtures.mjs';
 import { SCENARIOS, FRAME_TIMES } from './scenarios.mjs';
 import { compareToTokens, loadTokens, measureParts, readConstants, sha256 } from './tokens-lib.mjs';
 import { renderMarkdown, renderHTML } from './report.mjs';
+import { classify, differences, loadPlanned } from './classify.mjs';
 
 const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i >= 0 ? process.argv[i + 1] : d; };
 const flag = n => process.argv.includes('--' + n);
@@ -83,13 +85,13 @@ function diffTraces(scenario, p, s) {
 
 async function main() {
   if (!existsSync(H.SNAPSHOT)) { console.log('te-fidelity: SKIP no prototype snapshot (npm run fidelity:snapshot --prefix desktop/cockpit)'); return 3; }
-  const unknown = wanted.filter(id => !SCENARIOS.some(s => s.id === id));
-  if (unknown.length) { console.error('Unknown scenarios: ' + unknown.join(', ')); return 1; }
   const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: H.here, encoding: 'utf8' }).trim();
   const snapshot = sha256(H.SNAPSHOT);
   mkdirSync(resolve(OUT, 'frames'), { recursive: true });
   const env = await H.start({ build: !flag('no-build') });
-  const result = { meta: { when: new Date().toISOString(), theme: THEME, revision, snapshot, frameTimes: FRAME_TIMES }, scenarios: [], tokens: [], gaps: [], errors: [] };
+  const result = { meta: { when: new Date().toISOString(), theme: THEME, revision, snapshot, frameTimes: FRAME_TIMES }, scenarios: [], tokens: [], gaps: [], errors: [], missing: [] };
+  for (const id of wanted) if (!SCENARIOS.some(x => x.id === id)) result.missing.push('unknown scenario: ' + id);
+  if (flag('no-frames')) result.missing.push('frames not compared (--no-frames)');
   const pixelPage = await env.browser.newPage(); await pixelPage.goto('about:blank');
   // one fresh prototype page per run: a knob preview or a held time slider left by one scenario would block the next one (the page's own state machine)
   const freshProto = async fixture => { const p = await H.protoSide(env, { theme: THEME }); await p.reset(fixture); return p; };
@@ -127,9 +129,13 @@ async function main() {
     // design tokens: the stored tokens against a fresh skin measurement of both finishes
     try {
       const tokens = loadTokens(), skin = {};
-      for (const theme of Object.keys(tokens.themes)) { const side = await H.skinSide(env, FIXTURES.normal, { theme }); skin[theme] = await measureParts(side); await side.close(); }
-      result.tokens = compareToTokens(tokens, skin, readConstants({ proto: false }));
       result.meta.tokensMatchSnapshot = tokens.source.sha256 === sha256(H.SNAPSHOT);
+      // a table read from another reference holds that reference's values: comparing against them would report old design as truth
+      if (!result.meta.tokensMatchSnapshot) result.missing.push('design tokens not compared: params.json was not read from the approved reference (regenerate it)');
+      else {
+        for (const theme of Object.keys(tokens.themes)) { const side = await H.skinSide(env, FIXTURES.normal, { theme }); skin[theme] = await measureParts(side); await side.close(); }
+        result.tokens = compareToTokens(tokens, skin, readConstants({ proto: false }));
+      }
     } catch (e) { result.errors.push('tokens: ' + String(e.message).split('\n')[0]); }
   } finally { await env.close(); }
   writeFileSync(resolve(OUT, 'report.json'), JSON.stringify(result, null, 1) + '\n');
@@ -138,7 +144,8 @@ async function main() {
   const n = result.scenarios.reduce((t, x) => t + x.rows.length, 0), f = result.scenarios.reduce((t, x) => t + x.frames.filter(y => y.over).length, 0);
   console.log('te-fidelity: ' + n + ' trace differences, ' + f + ' frames over ' + PIXEL_TOLERANCE * 100 + '%, ' + result.tokens.length + ' token mismatches, ' + result.errors.length + ' errors -> ' + OUT + '/report.md');
   for (const e of result.errors) console.error('  error: ' + e);
-  if (result.errors.length) return 1;
-  return flag('strict') && (n || f || result.tokens.length) ? 1 : 0;
+  for (const m of result.missing) console.error('  not compared: ' + m);
+  if (result.errors.length || result.missing.length) return 1;
+  return flag('strict') && classify(differences(result), loadPlanned(resolve(H.here, 'planned-differences.json'))).fresh.length ? 1 : 0;
 }
 process.exit(await main());

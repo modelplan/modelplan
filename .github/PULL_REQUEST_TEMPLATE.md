@@ -18,7 +18,7 @@ Deviations: none
 
 ## Checks
 
-- [ ] CI is green (`cli`, `codex`, `skill`)
+- Which expected behaviour changed, and which tests, golden files or fixtures state it now ("none" when no behaviour changed):
 - [ ] No local ranking: numbers and verdicts come from the publication
 - [ ] Read-only, anonymous, nothing uploaded; never switches model or effort
 - [ ] English and Chinese text updated together

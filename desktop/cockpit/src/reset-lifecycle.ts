@@ -35,6 +35,12 @@ export function scheduledAt(e:Pick<WireResetEvent,'schedule'>):number|null {
  const s=e.schedule;if(!s||s.precision==='date')return null;
  return ms(s.through)??ms(s.from);
 }
+/** An announced exact moment (#2702): a point deadline, the one schedule the publication states as a single instant (equal
+ *  ends). It is shown to the minute on every surface; a range or an approximate time keeps each surface's own rounding. */
+export function exactMoment(s:{from:string;through:string;precision:string}|undefined):number|null {
+ if(s?.precision!=='deadline')return null;
+ const from=ms(s.from);return from!==null&&ms(s.through)===from?from:null;
+}
 /** True when the event says nothing about when (no schedule at all). */
 export const undated=(e:Pick<WireResetEvent,'schedule'>)=>!e.schedule||ms(e.schedule.from)===null&&ms(e.schedule.through)===null;
 /** When an unconfirmed announcement stops being kept (the earlier of its own expiry and the pending bound). */

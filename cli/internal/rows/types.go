@@ -129,7 +129,19 @@ type Account struct {
 	// the snapshot, each later one from its From on (quota_display.go).
 	QuotaDisplay []QuotaDisplay `json:"quotaDisplay,omitempty" null:"forbidden" schema:"maxItems=24"`
 
+	WidgetRefill *WidgetRefill `json:"widgetRefill,omitempty" null:"forbidden"`
+
 	expiredQuotaReading bool `json:"-"` // The builder discarded a quota value at its display deadline.
+}
+
+// WidgetRefill identifies a confirmed new reading for one quota window. Consumers
+// use the same observation timestamp at most once, on an already displayed window.
+type WidgetRefill struct {
+	WindowID string    `json:"windowId" schema:"maxLength=160"`
+	At       time.Time `json:"at"`
+	// FromEmpty: the window that reset is the one shown before; the display has moved to WindowID, so the fill starts
+	// from an empty bar, whatever the bar last drew.
+	FromEmpty bool `json:"fromEmpty,omitempty" null:"forbidden"`
 }
 
 // AccountToday contains only observed values; omission means unknown.
@@ -195,9 +207,12 @@ type Window struct {
 	ResetMode        ResetMode     `json:"resetMode"`
 	RemainingPercent *float64      `json:"remainingPercent" null:"coalesced"`
 	ResetsAt         *time.Time    `json:"resetsAt" null:"coalesced"`
-	ObservedAt       *time.Time    `json:"observedAt" null:"coalesced"`
-	Current          bool          `json:"current"`
-	ValidUntil       *time.Time    `json:"validUntil" null:"coalesced"`
+	// ExpiresAt (windowExpiryV1) is when a one-time grant lapses with what is left of it. It is not a reset:
+	// ResetsAt is null and ResetMode "unknown" beside it. Absent for every window that refills.
+	ExpiresAt  *time.Time `json:"expiresAt,omitempty" null:"forbidden"`
+	ObservedAt *time.Time `json:"observedAt" null:"coalesced"`
+	Current    bool       `json:"current"`
+	ValidUntil *time.Time `json:"validUntil" null:"coalesced"`
 	// Full marks a limit that may run over (Copilot overage): 100% used is full, not used up (D507). It rides on the window
 	// because an unbound reading has no subscription ref for the per-subscription forecast list to key on. Absent otherwise.
 	Full bool `json:"full,omitempty" null:"forbidden"`
@@ -212,6 +227,9 @@ type Window struct {
 	NextChangeAt *time.Time `json:"nextChangeAt,omitempty" null:"forbidden"`
 	// Forecast stays out of the rows contract; the cockpit details project it when negotiated.
 	Forecast *WindowForecast `json:"-"`
+
+	// OneTime: a grant that never refills, with or without a known expiry. It is never the plan's limit.
+	OneTime bool `json:"-"`
 
 	expiredValue bool `json:"-"` // A known percentage was dropped at DisplayUntil.
 }

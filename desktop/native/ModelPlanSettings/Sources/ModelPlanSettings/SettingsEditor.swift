@@ -382,7 +382,7 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
         case .openLink(let link): intent = .openPublicLink(link)
         case .openSystemSettings(let pane): intent = .openSystemSettings(pane)
         case .checkForUpdates:
-            guard context.capabilities.updateServiceAvailable else { throw SettingsEditorError.actionUnavailable }
+            guard context.capabilities.updateServiceAvailable, context.updateState != .checking else { throw SettingsEditorError.actionUnavailable }
             intent = .checkForUpdates
         case .previewFirstRun:
             guard context.capabilities.firstRunPreviewAvailable else { throw SettingsEditorError.actionUnavailable }

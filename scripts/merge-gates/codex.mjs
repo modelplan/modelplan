@@ -11,12 +11,14 @@
 // - Findings: Codex's inline review comments, severity "[P0]".."[P3]" (AGENTS.md "Review guidelines") or its "![P1 Badge]"
 //   form. An unresolved P0/P1 thread blocks (whatever head it was raised on: known blockers are preserved until resolved). An
 //   unresolved finding whose severity cannot be read, unreadable thread state, or a summary that reports unresolved findings
-//   none of which can be found, is pending. P2/P3 findings never block.
+//   none of which can be found, is pending. P2/P3 findings never block; a resolved one raised at the head can be found while every
+//   P0/P1 of the head has a qualified clearance (#2575).
 import { GLM_LANE, SOL_LANES, TERRA_LANES, dataSyncRunId, eligibleLanes, isReviewerApp, isShadowLane, isTrusted } from "./rules.mjs";
 
 export const CODEX_BOT = Object.freeze({ login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot", appId: 1144995 });
 export const CODEX_LANE = "(codex)";
 export const CODEX_WAIT_MS = 30 * 60 * 1000;
+const CODEX_AUTO_INACTIVITY_MS = 60 * 60 * 1000;
 // H1 (WP4 canary 3): who may resolve a P0/P1 thread. GraphQL names bots without the "[bot]" suffix; both forms are accepted.
 // The PR author or any other account resolving the thread leaves it open.
 const bareLogin = (login) => String(login ?? "").replace(/\[bot\]$/, "").toLowerCase();
@@ -36,10 +38,30 @@ export const resolverRule = (loopMode) => (String(loopMode ?? "").trim().toLower
 // a reply IN THAT FINDING'S THREAD, authored by the App's bot user (REST user: login, numeric id and type, rules.mjs
 // isReviewerApp), whose first line names the finding's comment id. It does not depend on how GraphQL types resolvedBy (a bot
 // resolver may read as null there), and only the App's installation token can author it. The App also resolves the thread.
+// Its second line names the commit that was reviewed when the finding was cleared (#2695); see clearedAtHead.
 export const CLEARED_RE = /^CODEX-CLEARED: ([1-9][0-9]*)$/;
-export const clearedBody = (findingId, why) => `CODEX-CLEARED: ${findingId}\n\n${String(why ?? "").trim() || "Cleared by the WP4 review loop."}`;
-export const appCleared = (findingId, reviewComments = []) => reviewComments.some((r) => !!r && r.in_reply_to_id === findingId && isReviewerApp(r.user) &&
-  CLEARED_RE.exec(String(r.body ?? "").split("\n")[0].replace(/\r$/, "").trim())?.[1] === String(findingId));
+export const CLEARED_HEAD_RE = /^CODEX-CLEARED-HEAD: ([0-9a-f]{40})$/;
+export const clearedBody = (findingId, why, sha) => {
+  const line = sha === undefined ? "" : `\nCODEX-CLEARED-HEAD: ${sha}`;
+  if (line && !CLEARED_HEAD_RE.test(line.slice(1))) throw new Error("a clearance names a full commit");
+  return `CODEX-CLEARED: ${findingId}${line}\n\n${String(why ?? "").trim() || "Cleared by the WP4 review loop."}`;
+};
+const bodyLine = (r, i) => String(r.body ?? "").split("\n")[i]?.trim() ?? "";
+const clearances = (findingId, reviewComments = []) => reviewComments.filter((r) => !!r && r.in_reply_to_id === findingId && isReviewerApp(r.user) &&
+  CLEARED_RE.exec(bodyLine(r, 0))?.[1] === String(findingId));
+export const appCleared = (findingId, reviewComments = []) => clearances(findingId, reviewComments).length > 0;
+// #2695: the commit a clearance names; null for a record in the old format, which named none (its second line is blank and no commit line
+// follows); undefined when neither can be read.
+const clearedCommit = (r) => {
+  const [, second, ...rest] = String(r.body ?? "").split("\n").map((l) => l.trim());
+  return second === "" && !rest.some((l) => l.startsWith("CODEX-CLEARED")) ? null : CLEARED_HEAD_RE.exec(second ?? "")?.[1];
+};
+// Was this finding cleared at this head? A record counts for the commit it names, an unreadable one for none. An old record counts only
+// while the head is the commit the finding was raised on: it cannot predate that.
+const clearedAtHead = (finding, reviewComments, head) => clearances(finding.id, reviewComments).some((r) => {
+  const commit = clearedCommit(r);
+  return commit === null ? finding.original_commit_id === head : commit === head;
+});
 export const isCodexBot = (u) => !!u && u.login === CODEX_BOT.login && u.id === CODEX_BOT.id && u.type === CODEX_BOT.type;
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -84,6 +106,8 @@ export function findingSeverity(body) {
 // rule, unchanged from before H1 (a thread resolved by anyone counts; unreadable thread state is pending).
 export function codexReview({ comments = [], reviewComments = [], threads = [], head, rule = "qualified", strictSummary = false }) {
   const pending = (why) => ({ state: "pending", why });
+  // Only missing here: every finding was read and no P0/P1 is open, so another reviewer's merge may admit the head (#2802).
+  const absent = (why) => ({ ...pending(why), clear: true });
   if (!SHA.test(String(head ?? ""))) return pending("no head");
   const st = codexState(comments);
   // A trusted clean re-review supersedes only old findings whose diff anchors GitHub marks outdated.
@@ -95,12 +119,30 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   let open = findings;
   const unqualified = new Set();
   // macrevb-1540-1: findings the reviewer App cleared (its authenticated CODEX-CLEARED reply, or its pinned resolver). Codex's summary flag
-  // is edited by Codex alone and can stay "unresolved" for exactly those, so they account for it; nothing else does.
+  // is edited by Codex alone and can stay "unresolved" for exactly those, so they account for it, at the head they were cleared for (#2695).
+  // GitHub names no commit for a thread resolution, so the App's own counts only for a finding raised at this head.
+  // #2575: so does a resolved P2/P3 raised at the reviewed head, whoever resolved it. An older head's finding cannot explain this head's
+  // flag, and a resolved P0/P1 or unreadable severity never does. Nor does the P2/P3 while a P0/P1 (or unreadable-severity) finding of
+  // the head lacks a qualified clearance, in either loop mode: the flag may be that finding's, and pending is its last safeguard.
   let accounted = 0;
+  const stale = [];   // clearances that do not count at this head, [finding id, what is wrong], for the gate's status
+  const noteStale = (c) => {
+    const commit = clearedCommit(clearances(c.id, reviewComments).at(-1) ?? { body: "\n" });
+    stale.push([c.id, commit ? `is for older commit ${commit.slice(0, 8)}` : `names no ${commit === null ? "" : "readable "}commit`]);
+  };
+  const isAdvisory = (c) => ["P2", "P3"].includes(findingSeverity(c.body));
+  const qualifiedlyCleared = (c) => clearedAtHead(c, reviewComments, head) ||
+    (Array.isArray(threads) && threads.some((t) => t?.resolved === true && t.firstCommentId === c.id && isQualifiedResolver(t.resolvedBy)));
+  const headBlockerUncleared = findings.some((c) => c.original_commit_id === head && !isAdvisory(c) && !qualifiedlyCleared(c));
+  const resolvedAdvisory = (c) => !headBlockerUncleared && c.original_commit_id === head && isAdvisory(c);
   if (findings.length && rule === "any") {
     if (!Array.isArray(threads)) return pending("Codex finding threads unreadable");
     const resolved = new Set(threads.filter((t) => t?.resolved === true).map((t) => t.firstCommentId));
-    open = findings.filter((c) => !resolved.has(c.id));
+    open = findings.filter((c) => {
+      if (!resolved.has(c.id)) return true;
+      if (resolvedAdvisory(c)) accounted++;
+      return false;
+    });
   } else if (findings.length) {
     // Fail closed (WP4 round 3): unreadable thread state resolves nothing, so P0/P1 and unreadable-severity findings block (never pending,
     // which the GLM fallback could admit).
@@ -111,12 +153,14 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
     // macrevb-1545-2: a thread that was read and is still open has no qualified resolver either, so an unreadable severity blocks there too.
     const openThread = new Set(threads.filter((t) => t && t.resolved !== true).map((t) => t.firstCommentId));
     open = findings.filter((c) => {
-      // The reviewer App's clearance reply in the finding's own thread clears it, whatever its severity or thread state.
-      if (appCleared(c.id, reviewComments)) { accounted++; return false; }
+      // The reviewer App's clearance reply in the finding's own thread clears it, whatever its severity or thread state. After a later push it
+      // keeps a P0/P1 from blocking but no longer explains the flag; an advisory then follows its own rule below.
+      if (clearedAtHead(c, reviewComments, head)) { accounted++; return false; }
+      if (appCleared(c.id, reviewComments)) { noteStale(c); if (!isAdvisory(c)) return false; }
       if (!resolvedBy.has(c.id)) { if ((!threadsRead || openThread.has(c.id)) && findingSeverity(c.body) === null) unqualified.add(c.id); return true; }
       const sev = findingSeverity(c.body);
-      if (sev === "P2" || sev === "P3") return false;
-      if (isQualifiedResolver(resolvedBy.get(c.id))) { if (bareLogin(resolvedBy.get(c.id).login) === bareLogin(REVIEWER_APP_BOT.login)) accounted++; return false; }
+      if (sev === "P2" || sev === "P3") { if (resolvedAdvisory(c)) accounted++; return false; }
+      if (isQualifiedResolver(resolvedBy.get(c.id))) { if (bareLogin(resolvedBy.get(c.id).login) === bareLogin(REVIEWER_APP_BOT.login)) { if (c.original_commit_id === head) accounted++; else noteStale(c); } return false; }
       if (sev === null) unqualified.add(c.id); // unreadable severity + unqualified resolver: as blocking as a P1 (cannot be waved through)
       return true;
     });
@@ -125,13 +169,15 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   const hard = sev.filter((s) => s.sev === "P0" || s.sev === "P1");
   if (hard.length) return { state: "block", why: `Codex ${hard[0].sev} finding open (${hard.length})` };
   if (sev.some((s) => s.sev === null)) return pending("a Codex finding has no readable severity");
-  if (!st) return pending("no Codex review");
+  if (!st) return absent("no Codex review");
   if (st.unreadable) return pending("Codex review state unreadable");
-  if (st.sha !== head) return pending(st.sha ? `Codex reviewed ${st.sha.slice(0, 8)}, not the head` : "Codex review names no commit");
-  if (st.status !== "completed") return pending(`Codex review ${st.status ?? "status unknown"}`);
+  if (st.sha !== head) return st.sha ? absent(`Codex reviewed ${st.sha.slice(0, 8)}, not the head`) : pending("Codex review names no commit");
+  if (st.status !== "completed") return st.status ? absent(`Codex review ${st.status}`) : pending("Codex review status unknown");
   if (typeof st.unresolved !== "boolean") return pending("Codex review state unreadable");
   const openThreadIds = new Set(Array.isArray(threads) ? threads.filter((t) => t?.resolved === false).map((t) => t.firstCommentId) : []);
   const advisories = open.filter((c) => openThreadIds.has(c.id)).length;
+  if (st.unresolved && !advisories && !accounted && stale.length)
+    return { ...pending(`clearance of finding ${stale[0][0]}${stale.length > 1 ? ` (+${stale.length - 1})` : ""} ${stale[0][1]}`), staleClearance: true };
   if (st.unresolved && !advisories && !accounted) return pending("Codex reports unresolved findings that cannot be read");
   return { state: "pass", why: advisories ? `Codex reviewed the head; ${advisories} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
 }
@@ -186,7 +232,9 @@ export async function closeOutdatedCodexThreads({ gh, repo, pr, comments, admitt
   return resolved;
 }
 
-// A failed read leaves the ordinary gate result publishable and never supplies a connector pass.
+// A failed read never throws here (unless requireReadable) and never supplies a connector pass. Fail closed (#2519): when the inline
+// findings cannot be read at all the state is "unreadable", and evaluatePr holds the gate pending, whichever lane decides the head.
+// Unlike "incomplete", it leaves the request and fallback dispatch eligible (codexNext). A thread read failing alone is codexReview's.
 export async function readCodex({ gh, repo, number, comments, head, rule = "qualified", strictSummary = false, requireReadable = false, log = () => {} }) {
   let reviewComments;
   try {
@@ -200,20 +248,21 @@ export async function readCodex({ gh, repo, number, comments, head, rule = "qual
   } catch (e) {
     if (requireReadable) throw e;
     log({ pr: number, codexComments: `unreadable: ${String(e?.message || e).slice(0, 120)}` });
-    return { state: "pending", why: "Codex findings unreadable" };
+    if (e?.partialRead) return { state: "incomplete", why: "Codex comment read incomplete. Rerun the gate after the read failure clears." };
+    return { state: "unreadable", why: "Codex findings unreadable. Rerun the gate after the read failure clears." };
   }
   let threads = null;
   try { threads = await readThreads(gh, repo, number); }
   catch (e) { if (requireReadable) throw e; log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
   try {
     const result = codexReview({ comments, reviewComments, threads, head, rule, strictSummary });
-    // The second request uses the same complete read and the unarmed resolver rule.
+    // Expose fully resolved threads under the unarmed resolver rule to callers.
     if (result.state === "pending" && rule === "any" && allCodexThreadsResolved({ reviewComments, threads })) {
       return { ...result, threadsResolved: true };
     }
     return result;
   }
-  catch (e) { if (requireReadable) throw e; return { state: "pending", why: "Codex records unreadable" }; }
+  catch (e) { if (requireReadable) throw e; return { state: "unreadable", why: "Codex records unreadable. Rerun the gate once they can be read." }; }
 }
 
 // The one read of a Codex review for the merge gate and for the request workflow: who may clear a P0/P1 thread follows the review
@@ -243,7 +292,7 @@ export async function recordDispatchedFallback({ gh, repo, pr, comments, head, r
   return [...comments, marker];
 }
 const requestTimes = (comments, sha) => comments.filter((c) => isTrusted(c.user) && String(c.body ?? "").includes(requestMark(sha))).map((c) => String(c.created_at ?? "")).sort();
-// The newest request: the fallback clock runs from it (one request per head, or the one second request below).
+// The newest request: the fallback clock runs from it (including second requests recorded before #2414).
 const requestedAt = (comments, sha) => requestTimes(comments, sha).at(-1) ?? null;
 
 // x182: are all of Codex's finding threads resolved? Pure part: at least one Codex finding, and every one has a resolved thread.
@@ -256,6 +305,7 @@ export function allCodexThreadsResolved({ reviewComments = [], threads }) {
 // What the request workflow does for one PR head. routine: NORMAL class at tier 1/2 (rules.mjs prReview); ciGreen: ci.yml
 // passed at the head (the PR-stage checks the review waits for); reviewed: a counting workflow VERDICT already exists at the
 // head. At most one request and one fallback dispatch per head; a tracked fallback can be rerun once.
+// askAtOnce: automatic connector reviews are off (#2802), so there is nothing to wait for once ci is green.
 // AUD-06: does one of the head's verdicts (Map lane -> merge|block, rules.mjs verdicts) settle the review the way the merge gate counts it? A block
 // from any non-shadow lane stops the gate; a merge counts only from a lane eligible at this tier and class (Terra is advice on tier 2, D482).
 export function reviewSettled(lanes, tier, cls, glmTiers) {
@@ -266,7 +316,7 @@ export function reviewSettled(lanes, tier, cls, glmTiers) {
   return [...lanes].some(([lane, v]) => lane !== CODEX_LANE && !isShadowLane(lane) && (v === "block" ? blocks(lane) : eligible.includes(lane)));
 }
 
-export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSync = false, reviewed = false, codex, localOnly = false, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
+export function codexNext({ pr, comments = [], routine, ciGreen, ciSucceededAt, ciStartedAt = ciSucceededAt, admittedDataSync = false, reviewed = false, codex, localOnly = false, askAtOnce = false, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
   const none = (reason) => ({ action: "none", reason });
   const head = String(pr?.head?.sha ?? "");
   if (!SHA.test(head)) return none("no head");
@@ -277,23 +327,30 @@ export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSyn
   if (codex?.state === "incomplete") return none(codex.why);
   if (reviewed) return none("a workflow verdict already exists at this head");
   const st = codexState(comments);
-  // AUD-04: "completed" alone is not a review the gate can use (unresolved findings it cannot read, no severity); then the normal request/fallback
-  // clock applies, so the GLM fallback stays eligible.
+  // AUD-04: a completed review can still need recovery when the evaluator cannot use it.
+  const currentStatus = st?.sha === head ? st.status : null;
   const codexUsable = !codex || codex.state === "pass" || codex.state === "block";
-  if (st && !st.unreadable && st.sha === head && st.status === "completed" && codexUsable) return none("Codex reviewed this head");
+  if (currentStatus === "completed" && codexUsable) return none("Codex reviewed this head");
   if (fallbackMarked(comments, head)) {
     const runId = comments.filter((c) => fallbackMarked([c], head))
       .map((c) => Number(/^Fallback run: ([1-9][0-9]*)$/m.exec(c.body)?.[1])).findLast(Number.isSafeInteger);
     return !localOnly && runId ? { action: "check-fallback", runId } : none("fallback already taken for this head");
   }
   const asked = requestedAt(comments, head);
-  if (!asked) return { action: "request", reason: "no request for this head" };
-  // x182: the summary names this head, completed, still flags unresolved findings (the gate cannot use it), and every Codex thread was
-  // read and is resolved since: Codex refreshes its flag only on a review, so ask once more. One second request per head: it must
-  // be the only request so far and older than the summary; the fallback clock then runs from it.
-  if (codex?.threadsResolved && st && !st.unreadable && st.sha === head && st.status === "completed" && st.unresolved === true) {
-    const times = requestTimes(comments, head);
-    if (times.length === 1 && times[0] <= st.at) return { action: "request", reason: "all Codex threads resolved, summary still flags unresolved" };
+  if (!asked) {
+    if (Number.isFinite(Date.parse(ciStartedAt)) && codexQuota(comments, ciStartedAt)) return { action: "fallback", reason: "quota" };
+    const ciCompleted = Date.parse(ciSucceededAt);
+    if (askAtOnce || now - ciCompleted >= waitMs) {
+      if (currentStatus !== "queued" && currentStatus !== "in_progress") {
+        return { action: "request", reason: askAtOnce ? "automatic Codex reviews are off" : "no usable automatic Codex review within 30 minutes of CI success" };
+      }
+      const updated = Date.parse(st.at);
+      const lastActivity = Number.isFinite(updated) ? updated : ciCompleted;
+      if (now - lastActivity >= CODEX_AUTO_INACTIVITY_MS) {
+        return { action: "request", reason: "automatic Codex review inactive for 60 minutes" };
+      }
+    }
+    return none("waiting for automatic Codex review");
   }
   if (codexQuota(comments, asked)) return { action: "fallback", reason: "quota" };
   if (now - Date.parse(asked) > waitMs) return { action: "fallback", reason: "timeout" };

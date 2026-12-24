@@ -19,6 +19,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Ledger is the file's content.
@@ -78,32 +79,54 @@ func Path(cache string) string { return filepath.Join(cache, "observed", "cycles
 func Off() bool { return os.Getenv("MODELPLAN_HISTORY") == "off" }
 
 // Load returns quota history admitted for the current reader scopes.
-func Load(cache string) Ledger {
-	l := load(cache)
-	if allowed, _, _, _ := consent.Capture().ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin); !allowed {
-		side, _ := loadFeeds(Path(cache))
-		l.Cycles = slices.DeleteFunc(l.Cycles, func(c Cycle) bool {
-			return withdrawnCodexHistory(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0), c.Feeds)
-		})
-	}
+func Load(cache string) Ledger { return LoadAdmitted(cache, consent.Capture()) }
+
+// LoadAdmitted is Load under the caller's admission, for a caller that checks that same admission
+// again right before it prints (consent.BuildStable).
+func LoadAdmitted(cache string, admission consent.Admission) Ledger {
+	l, _ := load(cache)
+	withdrawn := withdrawnHistoryUnder(Path(cache), admission)
+	l.Cycles = slices.DeleteFunc(l.Cycles, func(c Cycle) bool {
+		return withdrawn(feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0), c.Feeds)
+	})
 	return l
 }
 
 // load reads the entire ledger for a writer. A withdrawal hides history;
 // only a scoped Forget erases it.
-func load(cache string) Ledger {
+func load(cache string) (Ledger, error) {
 	l := Ledger{SchemaVersion: 1}
-	b, err := os.ReadFile(Path(cache))
-	if err != nil || len(b) > 1<<20 {
-		return l
+	path := Path(cache)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return l, nil
+	}
+	if err != nil {
+		return l, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return l, errors.New("unusable cycle ledger")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return l, err
+	}
+	if len(b) > 1<<20 {
+		return l, errors.New("cycle ledger too large")
 	}
 	var on Ledger
-	if json.Unmarshal(b, &on) == nil && on.SchemaVersion == 1 {
-		l.Cycles = on.Cycles
-	} else if on.SchemaVersion > 1 {
-		l.Newer = true
+	if err := json.Unmarshal(b, &on); err != nil {
+		return l, err
 	}
-	return l
+	if on.SchemaVersion > 1 {
+		l.Newer = true
+		return l, nil
+	}
+	if on.SchemaVersion != 1 {
+		return l, errors.New("unsupported cycle ledger schema")
+	}
+	l.Cycles = on.Cycles
+	return l, nil
 }
 
 // Observe adds the harness windows of a report to the ledger, and to the pace ledger beside it. A
@@ -123,7 +146,10 @@ func observe(cache string, r quota.Report, now time.Time) error {
 		return nil
 	}
 	defer unlock()
-	l := load(cache)
+	l, err := load(cache)
+	if err != nil {
+		return err
+	}
 	if l.Newer {
 		return nil // a newer build's ledger: not ours to overwrite
 	}
@@ -168,14 +194,28 @@ func loadFeeds(ledger string) (entries []quota.LedgerFeed, ok bool) {
 	return entries, status == "" || status == "missing"
 }
 
-func withdrawnCodexHistory(side []quota.LedgerFeed, row quota.LedgerFeed, feeds []string) bool {
-	if row.Source != "codex" {
+// withdrawnHistory reports whether a row of this ledger may hold readings of a scope that is not
+// allowed now. It applies from the committed decision on, before any owed erase has run.
+func withdrawnHistory(ledger string) func(quota.LedgerFeed, []string) bool {
+	return withdrawnHistoryUnder(ledger, consent.Capture())
+}
+
+func withdrawnHistoryUnder(ledger string, admission consent.Admission) func(quota.LedgerFeed, []string) bool {
+	codex, _, _, _ := admission.ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin)
+	claude, _, _, _ := admission.ScopeGrant(consent.ScopeClaudeLocalHistory)
+	side, _ := loadFeeds(ledger)
+	return func(row quota.LedgerFeed, feeds []string) bool {
+		if matched := quota.MatchLedgerFeed(side, row); matched != nil {
+			feeds = matched
+		}
+		switch row.Source {
+		case toolid.Codex:
+			return !codex && quota.CodexHistoryMayContainSavedLogin(row.Last, row.ResetsAt, feeds)
+		case toolid.ClaudeCodeSource:
+			return !claude && quota.ClaudeHistoryMayContainLocal(feeds)
+		}
 		return false
 	}
-	if matched := quota.MatchLedgerFeed(side, row); matched != nil {
-		feeds = matched
-	}
-	return quota.CodexHistoryMayContainSavedLogin(row.Last, row.ResetsAt, feeds)
 }
 
 func feedKey(source, plan, limit, kind string, windowMinutes int, resetsAt, last time.Time, used float64, readings int) quota.LedgerFeed {
