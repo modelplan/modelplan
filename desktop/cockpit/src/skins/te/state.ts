@@ -66,12 +66,16 @@ export interface TE extends TapeState {
   engineBusy: boolean;
   readersOffText?: ShellState['readersOffText'];
   modelID: string;
+  /** The model a press chose; any other light is the page's own, and may move (#2098). */
+  pickedModelID?: string;
   modelComparison?: string;
   clearModelComparison?: () => void;
   modelChartRepainted?: (focusedModel?: string) => void;
   showAllModels: boolean;
   preview: string | null;
   holdingDial: boolean;
+  /** A pointer is turning the knob; the Models page stays unfolded under it. */
+  draggingDial: boolean;
   /** Set by the knob wiring: ends a held knob gesture. */
   endKnobDrag?: () => void;
   releaseTapeCapture?: () => void;
@@ -139,7 +143,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, showAllModels: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
-    modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
+    modelID: '', preview: null, holdingDial: false, draggingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
     tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: undefined, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: null, noteTimer: undefined,
     rows: [], models: [], chartModels: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,

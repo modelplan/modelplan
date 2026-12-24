@@ -10,6 +10,8 @@ type ComparisonModel = {
   /** Last known use in this scope, in epoch milliseconds, including outside the selected range. */
   lastUsedAt?: number;
   usedEfforts?: ReadonlySet<string>;
+  /** Listed only because "show all models" is on: drawn, never what the verdict or an answer is chosen from. */
+  extra?: boolean;
 };
 
 type Options = {
@@ -52,16 +54,19 @@ function beats(other: Point, point: Point) {
   return !other.provisional && !point.provisional && other.cost <= point.cost && !strongerThan(point, other);
 }
 
-/** The rings and, below four points, the beaten fillers. Selection has no say, so they never jump. */
-function unusedPlaces(points: readonly Point[]) {
+/** The rings and, below four points, the beaten fillers. The unused points an answer names take the first places. */
+function unusedPlaces(points: readonly Point[], answered: ReadonlySet<Point>, lit: Point) {
   const used = points.filter(point => point.used);
   const unused = points.filter(point => !point.used);
   const alternatives = unused.filter(point => !used.some(other => beats(other, point)));
   const onFrontier = (point: Point) => !point.provisional && !alternatives.some(other => other !== point &&
     beats(other, point) && (other.cost < point.cost || other.ability > point.ability));
-  const places = [...alternatives.filter(onFrontier), ...alternatives.filter(point => !onFrontier(point))]
-    .slice(0, Math.max(0, maxNames - used.length));
-  const beaten = unused.filter(point => !alternatives.includes(point));
+  const ranked = [...alternatives.filter(onFrontier), ...alternatives.filter(point => !onFrontier(point))];
+  const room = Math.max(0, maxNames - used.length);
+  // Every answer is drawn, also when the used models leave no place; a lit ring that had a place keeps it.
+  const first = unused.filter(point => answered.has(point) || point === lit && ranked.slice(0, room).includes(point));
+  const places = [...new Set([...first, ...ranked])].slice(0, Math.max(first.length, room));
+  const beaten = unused.filter(point => !alternatives.includes(point) && !places.includes(point));
   return [...places, ...beaten.slice(0, Math.max(0, minPoints - used.length - places.length))];
 }
 
@@ -83,38 +88,36 @@ export function buildModelsComparison(models: readonly ComparisonModel[], option
   const { selectedModelId, subscriptionModelIds, showAll } = options;
   const scoped = models.filter(({ model }) => !subscriptionModelIds || subscriptionModelIds.has(model.id));
   const usedCount = scoped.filter(entry => entry.used).length;
-  const single = subscriptionModelIds && scoped.length === 1 ? scoped[0] : undefined;
+  // What the subscriptions offer: "show all models" adds drawings, and never changes what is said.
+  const offered = scoped.filter(entry => !entry.extra);
+  const single = subscriptionModelIds && offered.length === 1 &&
+    !scoped.some(entry => entry.extra && entry.model.id === selectedModelId) ? offered[0] : undefined;
   const mode = single ? 'levels' : 'models';
   const candidates = scoped.flatMap(entry => entry.model.efforts.flatMap(level => {
-    if (!single && level.effort !== entry.model.recommended) return [];
-    const point = pointFor(entry, level, single ? entry.usedEfforts?.has(level.effort) === true : entry.used);
+    if (entry !== single && level.effort !== entry.model.recommended) return [];
+    const point = pointFor(entry, level, entry === single ? entry.usedEfforts?.has(level.effort) === true : entry.used);
     return point ? [{ point, entry }] : [];
   }));
 
-  const byAbility = [...candidates].sort((a, b) =>
+  const own = candidates.filter(candidate => !candidate.entry.extra);
+  const byAbility = [...own].sort((a, b) =>
     Number(a.point.provisional) - Number(b.point.provisional) || b.point.ability - a.point.ability);
   const strongest = byAbility[0];
-  const recent = candidates.flatMap(candidate => {
+  const recent = own.flatMap(candidate => {
     const at = candidate.entry.lastUsedAt;
     return at !== undefined && Number.isFinite(at) ? [{ candidate, at }] : [];
   }).sort((a, b) => b.at - a.at)[0]?.candidate;
   const chosen = single
-    ? candidates.find(({ point }) => point.effort === single.model.recommended) ?? strongest
+    ? own.find(({ point }) => point.effort === single.model.recommended) ?? strongest
     : candidates.find(({ point }) => point.modelId === selectedModelId) ??
-      candidates.find(({ point }) => point.used) ?? recent ?? strongest;
+      own.find(({ point }) => point.used) ?? recent ?? strongest;
   const base = chosen?.point;
-  if (!base) return { mode, points: [], base, usedCount, verdict: null,
-    answers: { cheapestStronger: null, strongestCheaper: null, fastest: null } };
+  const none = { cheapestStronger: null, strongestCheaper: null, fastest: null };
+  if (!base) return { mode, points: [], base, usedCount, verdict: null, answers: none, rows: none };
 
-  let points = candidates.map(({ point }) => point);
-  if (!single && !showAll) {
-    const places = new Set(unusedPlaces(points));
-    points = points.filter(point => point.used || point === base || places.has(point));
-  }
-
-  // The answers read the whole scope, so one may name a point the chart does not draw: pruning on price and
-  // ability says nothing about speed, and a model within the tie gap of a used one can still be past it from here.
-  const others = candidates.flatMap(({ point }) => point === base ? [] : [point]);
+  // The verdict and the answers are chosen from every offered model, drawn or not: a claim about "the cheapest" or
+  // "none" that left models out would not be true. What they name is drawn below.
+  const others = own.map(({ point }) => point).filter(point => point !== base);
   // A tentative ability holds within its own model's levels only.
   const comparable = single ? others : base.provisional ? [] : others.filter(point => !point.provisional);
   const cheapestStronger = comparable.filter(point => strongerThan(point, base))
@@ -129,17 +132,37 @@ export function buildModelsComparison(models: readonly ComparisonModel[], option
     !cheapestStronger ? 'no-stronger' :
     cheapestStronger.cost < base.cost ? 'stronger-cost-less' :
     cheapestStronger.cost === base.cost ? 'stronger-at-same-cost' : 'stronger-cost-more';
-  // Eight names: the lit point, then the used models in usage order, then the unused ones.
+  // Where nothing qualifies, the table names the nearest one instead and says so.
+  const first = (order: (a: Point, b: Point) => number, list = comparable) => [...list].sort(order)[0];
+  const row = (point: Point | undefined, qualified: Point | undefined) => {
+    const made = answer(point, base);
+    return made && { ...made, nearest: !qualified };
+  };
+  const timed = comparable.filter(point => point.time !== null);
+  const rows = verdict === null ? none : {
+    cheapestStronger: row(cheapestStronger ?? first((a, b) => b.ability - a.ability || a.cost - b.cost), cheapestStronger),
+    strongestCheaper: row(strongestCheaper ?? first((a, b) => a.cost - b.cost || b.ability - a.ability), strongestCheaper),
+    fastest: baseTime === null ? null : row(fastest ?? first((a, b) => a.time! - b.time! || a.cost - b.cost, timed), fastest),
+  };
+  const named = new Set(Object.values(rows).flatMap(entry => entry ? [entry.point] : []));
+  let points = candidates.map(({ point }) => point);
+  if (!single && !showAll) {
+    const places = new Set(unusedPlaces(points, named, base));
+    points = points.filter(point => point.used || point === base || places.has(point));
+  }
+
+  // Eight names: the lit point, the points the answers name, then the used models in usage order, then the unused ones.
   const peers = points.filter(point => point !== base);
-  const names = new Set([base, ...[...peers.filter(point => point.used), ...peers.filter(point => !point.used)]
-    .slice(0, maxNames - 1)]);
+  const names = new Set([base, ...new Set([...named, ...peers.filter(point => point.used), ...peers.filter(point => !point.used)])]
+    .filter(Boolean).slice(0, maxNames));
   return {
     mode,
-    points: points.map(point => ({ ...point, named: names.has(point) })),
+    points: points.map(point => ({ ...point, named: names.has(point), answer: named.has(point) })),
     base,
     usedCount,
     verdict,
     answers: { cheapestStronger: answer(cheapestStronger, base), strongestCheaper: answer(strongestCheaper, base),
       fastest: answer(fastest, base) },
+    rows,
   };
 }
