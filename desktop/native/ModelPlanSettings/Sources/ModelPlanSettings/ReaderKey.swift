@@ -95,13 +95,15 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     public let foundInKeychain: Bool
     /// `inKeychain`, in a build without a stable signature: only the signed app reads or removes the key.
     public let keptBySignedApp: Bool
+    /// #2986: the provider refused the key saved now. It stays saved until the user replaces or removes it.
+    public let refused: Bool
     public init(present: Bool, region: ReaderKeyRegion?, otherKeyFound: Bool = false, inKeychain: Bool = false,
-                foundInKeychain: Bool = false, keptBySignedApp: Bool = false) {
+                foundInKeychain: Bool = false, keptBySignedApp: Bool = false, refused: Bool = false) {
         self.present = present; self.region = region; self.otherKeyFound = otherKeyFound; self.inKeychain = inKeychain
-        self.foundInKeychain = foundInKeychain; self.keptBySignedApp = keptBySignedApp
+        self.foundInKeychain = foundInKeychain; self.keptBySignedApp = keptBySignedApp; self.refused = refused
     }
     public func keptBySignedBuild() -> ReaderKeyStatus {
-        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, keptBySignedApp: true)
+        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, keptBySignedApp: true, refused: refused)
     }
     public static let foundLine = SettingsText("The Keychain holds a ModelPlan key that is not in use. Use it or remove it.",
                                                "钥匙串里有一个 ModelPlan 保存但未启用的密钥。可以使用它，也可以移除它。")
@@ -136,9 +138,15 @@ public struct ReaderKeyReply: Equatable, Sendable {
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool
     /// Whether the key was last seen in the signed app's Keychain item, which this build leaves alone (`keptBySignedApp`).
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool
+    /// Whether the engine last said that the provider refused the saved key (`ReaderKeyStatus.refused`).
+    func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool
     /// Saving a key is the user's explicit choice to have this provider read: grant its consent
     /// through the existing grant path. Returns false when the grant could not be requested.
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool
+}
+
+public extension ReaderKeyBackend {
+    func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { false }
 }
 
 /// State of one key entry. The typed text lives only here, and is cleared after a successful save,

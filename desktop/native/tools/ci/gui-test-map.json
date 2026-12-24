@@ -14,6 +14,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CardWindowOrderTests",
           "CommunityDockSnapshotTests",
           "D377StatusAutoDisplayTests",
           "D466CalendarWidgetTests",
@@ -38,6 +39,7 @@
           "P1ExactPlacementTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
+          "ProviderMarkSurfacesTests",
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
           "TEApprovedBehaviourTests",
@@ -67,6 +69,7 @@
         "app-integration": [
           "CardLeaveLogicTests",
           "CardLeaveRegressionTests",
+          "CardWindowOrderTests",
           "CommunityCockpitEntryTests",
           "D166ResetCreditTests",
           "D377StatusAutoDisplayTests",
@@ -354,6 +357,7 @@
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
           "ProductionEditionTests",
+          "ProviderMarkSurfacesTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
@@ -424,6 +428,7 @@
           "NormalEntryActivityTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
+          "ProviderMarkSurfacesTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",

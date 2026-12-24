@@ -25,6 +25,10 @@ public enum ReadingLadder {
         case "consent_required", "consent_denied", "consent_outdated", "consent_changed", "no_consent", "browser_session_consent_required",
              "privacy_blocked", "keychain_unset", "keychain_unavailable", "keychain_not_found", "keychain_denied":
             return rung(.needsPermission, "Needs permission", "需要授权", action: .init("Allow reading", "允许读取"))
+        case "saved_key_refused":
+            return rung(.notReported, ReaderCauseTable.savedKeyRefused.english, ReaderCauseTable.savedKeyRefused.chinese,
+                        detail: .init("Replace or remove it in Settings", "请在设置中更换或移除它"),
+                        action: .init("Replace key", "更换密钥"))
         case "http_401" where id == "zai":
             return rung(.notReported, "GLM key rejected", "GLM 密钥被拒绝",
                         detail: .init("Check the GLM API key in Settings", "请在设置中检查 GLM API 密钥"),
