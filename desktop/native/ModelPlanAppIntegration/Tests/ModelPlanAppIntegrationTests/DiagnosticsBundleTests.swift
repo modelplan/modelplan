@@ -137,6 +137,16 @@ final class DiagnosticsBundleTests: XCTestCase {
         XCTAssertFalse(output.contains("private-key") || output.contains("synthetic-user") || output.contains("other-secret"))
     }
 
+    /// #2985: the report names what kind of program each reader starts; only the three fixed words pass.
+    func testDoctorExportKeepsTheRuntimeKindWordOnly() throws {
+        let raw = #"{"readers":[{"provider":"kiro","runtimeKind":"bundle"},{"provider":"codex","runtimeKind":"standalone"},{"provider":"copilot","runtimeKind":"script"},{"provider":"antigravity","runtimeKind":"/Users/synthetic-person/bin/agy"}]}"#
+        let output = try XCTUnwrap(DiagnosticsBundleFilter.doctor(raw))
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any])
+        let readers = try XCTUnwrap(object["readers"] as? [[String: Any]])
+        XCTAssertEqual(readers.map { $0["runtimeKind"] as? String }, ["bundle", "standalone", "script", nil])
+        XCTAssertFalse(output.contains("synthetic-person"), output)
+    }
+
     /// #2986: the export dropped `zcodeLogin` and `routes`, so a file could not show which GLM credential was used.
     /// Both are fixed words of `doctor readers --json`; anything else in their place, a key or a token, is dropped.
     func testExportKeepsTheZCodeSignInBranchAndTheRoutes() throws {

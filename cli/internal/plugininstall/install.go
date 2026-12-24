@@ -56,7 +56,7 @@ func Install(ctx context.Context, tool string, execute bool, stdin io.Reader, st
 	}
 	if env.Run == nil {
 		env.Run = func(ctx context.Context, path string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-			cmd, err := toolcli.Command(ctx, path, args...)
+			cmd, err := toolcli.Command(toolcli.WithUserAsked(ctx), path, args...) // an explicit install
 			if err != nil {
 				return err
 			}

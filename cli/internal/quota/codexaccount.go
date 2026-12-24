@@ -478,7 +478,8 @@ type manualRefreshKey struct{}
 
 // WithManualRefresh marks ctx as a refresh the user asked for.
 func WithManualRefresh(ctx context.Context) context.Context {
-	return context.WithValue(ctx, manualRefreshKey{}, true)
+	// Such a read may also start a launch script an automatic read leaves alone (#2985).
+	return context.WithValue(toolcli.WithUserAsked(ctx), manualRefreshKey{}, true)
 }
 
 // deferralNoteKey marks the doctor's explicit refresh (P2-06): it records a deferral cause but is not a
