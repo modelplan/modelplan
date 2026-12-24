@@ -470,6 +470,43 @@ import ModelPlanTEWindowLayout
         XCTAssertTrue(labels().contains { $0.contains("10:43") && $0.contains("Kimi") })
     }
 
+    func testDiagnosticsReaderColumnGivesTheDayOfAReadingThatIsNotFromToday() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        let today = Date()
+        let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -3, to: today))
+        var context = editor.context
+        context.subscriptions = [
+            .init(id: "codex", name: .init("Codex", "Codex"), vendor: "openai", source: .fresh, tool: "codex", observedAt: today),
+            .init(id: "kimi", name: .init("Kimi", "Kimi"), vendor: "kimi", source: .stale, tool: "kimi", observedAt: older),
+        ]
+        editor.update(context: context)
+        let section = TEDiagnosticsSection(editor: editor, finish: .silver)
+        section.page.frame = NSRect(x: 0, y: 0, width: 464, height: 600)
+        section.page.layoutSubtreeIfNeeded()
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm"
+        let clock = formatter.string(from: today)
+        formatter.dateFormat = "M/d"
+        let day = formatter.string(from: older)
+        let labels = section.page.subviews.flatMap { $0.subviews }.compactMap { $0.accessibilityLabel() }
+        XCTAssertTrue(labels.contains { $0.contains("Codex") && $0.contains(clock) }, "\(labels)")
+        XCTAssertTrue(labels.contains { $0.contains("Kimi") && $0.contains(day) }, "\(labels)")
+    }
+
+    func testSubscriptionsPageCountsOneSubscriptionInTheSingular() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        let section = TESubscriptionsSection(editor: editor, finish: .silver, consent: nil, manage: { _ in })
+        var context = editor.context
+        for (ids, note) in [(["codex"], "1 subscription · 0 hidden"), (["codex", "kimi"], "2 subscriptions · 0 hidden")] {
+            context.subscriptions = ids.map { .init(id: $0, name: .init($0, $0), source: .fresh, tool: $0) }
+            editor.update(context: context)
+            XCTAssertTrue(shown(section).contains(note), "\(shown(section))")
+        }
+    }
+
     func testDiagnosticsPageListsTheAppsOwnRefreshEntries() async throws {
         let editor = try await editor()
         try await editor.commit(SettingsB21Edit.language(.english))

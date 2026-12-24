@@ -173,8 +173,6 @@ import ModelPlanWire
                 else if isDismissed { actions = actions.filter { $0 == "move" || $0 == "alias" } + ["restore"] }
                 else if canChangeVisibility || (attached && status != "reading") { actions.append("dismiss") }
                 let observed = found?.observedAt
-                let formatter = DateFormatter()
-                formatter.dateFormat = "HH:mm"
                 // The engine cannot know why the app gave no key; a build without a signature says who keeps it.
                 let signedAppKey = cause == "keychain_not_found" && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesKeyToSignedApp($0) == true } ?? false
                 let label = signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
@@ -185,7 +183,7 @@ import ModelPlanWire
                 return Row(id: rowID, tool: toolID, dismissalKey: dismissalKey, name: String(name.prefix(128)),
                            plan: String((found?.plan ?? "").prefix(128)),
                            status: status, location: declared ? text("Manual reading", "手动填写") : localSource(toolID, route: source),
-                           last: observed.map(formatter.string(from:)) ?? "",
+                           last: observed.map { TEDiagnosticsSection.readTime($0) } ?? "",
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
                            reason: cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
                            attached: attached, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
@@ -381,8 +379,8 @@ import ModelPlanWire
         alert.icon = NSApplication.shared.applicationIconImage
         alert.messageText = t("Remove \(name)?", "移除 \(name)？")
         alert.informativeText = t(
-            "This revokes reading permission and deletes its quota records on this Mac. You can reconnect it from Subscriptions › Connect… later.\n\nHide Instead removes it from the Deck and Quota Bar and keeps its reading permission and records.",
-            "撤销读取同意，删掉它在这台 Mac 上的额度记录。以后可以在 订阅 › 接入… 里重新接入。\n\n改成隐藏会从完整面板和额度条隐藏这项订阅，并保留读取同意和记录。")
+            "This revokes reading permission and deletes its quota records on this Mac. You can reconnect it from Subscriptions › Add… later.\n\nHide Instead removes it from the Deck and Quota Bar, pauses reading, and keeps its reading permission and records.",
+            "撤销读取同意，删掉它在这台 Mac 上的额度记录。以后可以在 订阅 › 接入… 里重新接入。\n\n改成隐藏会从完整面板和额度条隐藏这项订阅、暂停读取，并保留读取同意和记录。")
         alert.addButton(withTitle: t("Remove", "移除")).keyEquivalent = ""
         let hide = alert.addButton(withTitle: t("Hide Instead", "改成隐藏"))
         hide.keyEquivalent = ""

@@ -58,6 +58,14 @@ import ModelPlanWire
         }
     }
 
+    /// A read time: the clock today, the day otherwise, so an old reading never looks like one from today.
+    static func readTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "M/d"
+        return formatter.string(from: date)
+    }
+
     static func state(_ sub: SettingsSubscription, hidden: Bool, language: SettingsLanguage) -> String {
         let t = TESettingsText(english: language == .english)
         if hidden { return t("隐藏 · 不读", "Hidden · not read") }
@@ -108,10 +116,7 @@ import ModelPlanWire
         let t = TESettingsText(english: language == .english)
         // The app's own entries carry a moment and fixed wordings (counts and reasons only), for all subscriptions at once.
         if let at = attempt.at, let result = attempt.result {
-            let time = DateFormatter()
-            time.locale = Locale(identifier: "en_US_POSIX")
-            time.dateFormat = Calendar.current.isDateInToday(at) ? "HH:mm" : "M/d"
-            return [t("刷新", "Refresh"), result.value(language), time.string(from: at)]
+            return [t("刷新", "Refresh"), result.value(language), readTime(at)]
         }
         let keyOnly = GeneratedProviders.catalogue.providers.filter { SettingsConnectionTool(rawValue: $0.id) == nil }
         let scopes = (SettingsConnectionTool.allCases.map(\.rawValue) + keyOnly.map(\.id)).map { readerName($0).english }
@@ -147,7 +152,7 @@ import ModelPlanWire
         let summary = oldest.map { t("上次全部读完 ", "Last complete read ") + time.string(from: $0) } ?? ""
         let values = readers.map { sub in
             let hidden = hiddenIDs.contains(sub.id)
-            let last = (hidden ? nil : sub.observedAt).map(time.string(from:)) ?? "—"
+            let last = (hidden ? nil : sub.observedAt).map { Self.readTime($0) } ?? "—"
             return [Self.readerName(sub.tool).value(p.language), Self.how(sub, language: p.language),
                     Self.state(sub, hidden: hidden, language: p.language), last, sub.vendor, sub.tool]
         }

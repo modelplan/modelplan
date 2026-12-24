@@ -902,9 +902,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-sub-disclosure dl > div { display:grid; grid-template-columns:64px minmax(0,1fr); margin-bottom:6px }
 .te-sub-disclosure dt { color:var(--te-muted) }
 .te-sub-disclosure dd { margin:0; overflow-wrap:anywhere }
-.te-sub-disclosure-actions { margin-top:10px }
+.te-sub-disclosure-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px }
 .te-sub-disclosure-actions:empty { display:none }
-.te-sub-disclosure-actions button, .te-sub-route button { margin:0 8px 0 0 }
+.te-sub-disclosure-actions button { margin:0 }
+.te-sub-route button { margin:0 8px 0 0 }
 .te-sub-route { padding:12px 14px 0 40px }
 .te-sub-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:12px 14px }
 .te-sub-grid button { grid-template-columns:20px minmax(0,1fr); grid-template-rows:auto auto; column-gap:6px;

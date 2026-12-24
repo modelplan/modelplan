@@ -108,6 +108,31 @@ import ModelPlanWire
         XCTAssertEqual(try visibleRows().last?["actions"] as? [String], ["restore"])
     }
 
+    func testAnOpenedRowGivesTheDayOfAReadingThatIsNotFromToday() async throws {
+        let app = try application()
+        await app.reload()
+        let today = Date()
+        let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -3, to: today))
+        var context = app.editor.context
+        context.subscriptions = [
+            .init(id: "0000000000000011", name: .init("Codex", "Codex"), source: .fresh, tool: "codex", observedAt: today),
+            .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .stale, tool: "claude", observedAt: older),
+        ]
+        app.update(context: context)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
+        let panel = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: nil)
+        let tools = try XCTUnwrap(panel.snapshot()["subscriptionTools"] as? [[String: Any]])
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm"
+        let clock = formatter.string(from: today)
+        formatter.dateFormat = "M/d"
+        XCTAssertEqual(tools.compactMap { $0["last"] as? String }, [clock, formatter.string(from: older)])
+    }
+
     func testManagementExportsDeclaredPlansAsReadOnlyRowsBesideTools() async throws {
         let app = try application()
         await app.reload()

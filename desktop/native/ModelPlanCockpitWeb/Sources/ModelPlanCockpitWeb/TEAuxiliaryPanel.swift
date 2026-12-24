@@ -110,9 +110,12 @@ import WebKit
         self.footer = footer
     }
 
+    /// The Add key's title; other native text that names the key is checked against it.
+    public static func addKeyTitle(chinese: Bool) -> String { chinese ? "接入…" : "Add…" }
+
     private func refreshChrome() {
         if let frame, let window, window.title != title { frame.setTitle(title, in: window) }
-        addKey?.title = adding ? (chinese ? "返回" : "Back") : (chinese ? "接入…" : "Add…")
+        addKey?.title = adding ? (chinese ? "返回" : "Back") : Self.addKeyTitle(chinese: chinese)
         addKey?.isEnabled = pageAcceptedState && !changingMode
         footer?.stringValue = chinese
             ? "只读额度相关的接口 · 只在这台 Mac 上存窗口、余量、重置时间 · 不上传 · 不改任何工具的设置"

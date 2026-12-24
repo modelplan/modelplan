@@ -169,7 +169,7 @@ export function subscriptionPanel(post: (message: string) => void) {
           <div class="te-sub-row-action">${hidden ? button(words.show, 'restore', tool.id, 'te-sub-outline', words.showRow.replace('{name}', () => tool.name)) : primary ? button(signIn ? words.retryLogin : shortActions[primary],
             primary === 'allow' || primary === 'key' ? 'pick' : primary, tool.id, 'te-sub-primary',
             signIn ? words.retryLogin : words[primary]) : ''}</div></div>${disclosure}`;
-      }).join('') : empty(words.empty, words.emptyHint)) +
+      }).join('') : detected.length ? '' : empty(words.empty, words.emptyHint)) +
       (detected.length ? heading(words.detected, '') + detected.map(tool =>
         `<div class="te-sub-manage-row" data-hidden="${tool.dismissed === true}" data-sub-row="${html(tool.id)}"><span></span><span></span>
         <span class="te-sub-summary"><span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name">${nameHTML(tool.name, 'b')}

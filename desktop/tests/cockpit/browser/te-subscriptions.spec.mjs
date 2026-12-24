@@ -511,3 +511,57 @@ test('OpenCode Go quota route permissions are individually actionable', async ({
   await clickControl(page, page.getByRole('button', { name: 'Confirm stored key access' }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'opencodego', value: 'confirm-store-consent' });
 });
+
+// PR #2413 design review, changes 1 to 3.
+const reviewState = (locale, subscriptionTools) => ({
+  version: 1, locale, theme: 'night', reduceMotion: true, appearance: 'system', motion: 'system', contrast: false, channel: 'stable',
+  canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3', systemWindowControls: true, subscriptionTools,
+});
+
+async function openReview(page, locale, tools) {
+  await page.setViewportSize({ width: 512, height: 352 });
+  await page.goto('/?skin=te&panel=subscriptions&chrome=host&pageId=' + pageId);
+  expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), reviewState(locale, tools))).toBe(true);
+}
+
+const reviewTool = (id, extra = {}) => ({ id, name: id, plan: '', status: 'reading', attached: true, routes: ['local'],
+  location: '', last: '', actions: [], ...extra });
+
+for (const [locale, word] of [['en', 'Reading'], ['zh-CN', '读取中']]) {
+  test(`the reading state claims nothing about how old the figures are (${locale})`, async ({ page }) => {
+    // Fresh, stale without a cause, and permitted but never read all arrive as "reading".
+    await openReview(page, locale, [reviewTool('codex', { age: '2 min ago' }), reviewTool('claude', { age: '3d ago' }), reviewTool('kimi')]);
+    await expect(page.locator('.te-sub-status')).toHaveText([`${word} · 2 min ago`, `${word} · 3d ago`, word]);
+  });
+}
+
+for (const [locale, heading, keys] of [['en', 'Found on this Mac, not connected', ['Add codex', 'Add gemini']],
+  ['zh-CN', '本机找到，还没接入', ['接入 codex', '接入 gemini']]]) {
+  test(`with nothing connected the found tools are in view without scrolling (${locale})`, async ({ page }) => {
+    await openReview(page, locale, ['codex', 'gemini'].map(id => reviewTool(id, { attached: false, status: 'waiting', actions: ['allow'] })));
+    await expect(page.locator('.te-sub-empty')).toHaveCount(0);
+    for (const target of [page.getByRole('heading', { name: heading }), ...keys.map(name => page.getByRole('button', { name }))]) {
+      await expect(target).toBeInViewport({ ratio: 1 });
+    }
+    expect(await page.locator('.te-sub-manage-screen').evaluate(screen => screen.scrollTop)).toBe(0);
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) {
+  for (const history of [false, true]) {
+    test(`an opened row keeps its wrapped key lines apart (${locale}, history key ${history})`, async ({ page }) => {
+      const actions = ['alias', ...history ? ['history'] : [], 'revoke', 'remove', 'paths', 'dismiss'];
+      await openReview(page, locale, [reviewTool('codex', { actions })]);
+      await page.locator('button[data-sub-action=expand]').press('Enter');
+      const keys = page.locator('.te-sub-disclosure-actions button');
+      await expect(keys).toHaveCount(actions.length);
+      const boxes = await keys.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+      const tops = [...new Set(boxes.map(box => box.top))].sort((a, b) => a - b);
+      expect(tops.length).toBeGreaterThan(1);
+      for (let line = 1; line < tops.length; line++) {
+        const above = Math.max(...boxes.filter(box => box.top === tops[line - 1]).map(box => box.bottom));
+        expect(tops[line] - above).toBeGreaterThanOrEqual(6);
+      }
+    });
+  }
+}
