@@ -100,7 +100,7 @@ jobs:
     name: train-native
     needs: [plan, gui-pool]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: ${{ (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && 'native' || 'native-hosted-gui' }}
       os: ${{ (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && 'macos-latest' || 'macos-15' }}
@@ -118,7 +118,7 @@ jobs:
     name: train-native-headless
     needs: [plan, nongui-pool]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: native-headless
       os: macos-latest
@@ -128,7 +128,7 @@ jobs:
     name: train-perf
     needs: [plan, gui-pool]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: perf
       os: macos-latest
@@ -476,7 +476,7 @@ jobs:
       fail-fast: false
       matrix:
         leg: ${{ fromJSON(needs.select-fallback.outputs.legs) }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: ${{ matrix.leg == 'u11-native' && 'u11-native' || 'train-fallback' }}
       os: macos-latest
