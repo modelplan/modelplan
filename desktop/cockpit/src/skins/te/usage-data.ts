@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { teCommonWords } from '../../strings/te/common.js';
 import { teHomeQuotaWords } from '../../strings/te/quota.js';
@@ -45,7 +46,8 @@ export function usageNumber(tokens: number) {
   return [String(value), units[index][1]] as const;
 }
 
-export type QuotaUsage = { tokens: number; unit: 'total' | 'output'; usd: number | null };
+/** `used`: use was observed although the figure shown is zero (input without output), so it is not an unused range. */
+export type QuotaUsage = { tokens: number; unit: 'total' | 'output'; usd: number | null; used?: true };
 
 // D794: Go sums each subscription's usage per range and says whether it was measured; the page only displays it.
 // (Cell placement and scoped-window replacement stay in the web until the architecture refactor moves them to Go.)
@@ -66,6 +68,12 @@ export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly
     if (currentDay && usage.today.state === 'measured' && usage.today.estimatedUsd != null) todaySpend.set(row.id, usage.today.estimatedUsd);
   }
   return { values, todaySpend };
+}
+
+/** Only a known provider without a history source gets the vendor caption. */
+export function vendorDoesNotReportUsage(row: QuotaRow) {
+  const provider = providerCatalogue.providers.find(provider => provider.id === row.row.id);
+  return !!provider && provider.historySources.length === 0 && provider.countSources.length === 0;
 }
 
 /** The tools whose local history still waits for permission: until then All has no count to call zero. */
@@ -95,6 +103,12 @@ export function fitHistoryNotices(root: HTMLElement) {
 
 const historyState = (data: WireCockpitData | undefined, row: QuotaRow) =>
   data?.history?.providerHistory?.find(entry => entry.tool === row.row.id)?.availability;
+
+/** The vendor caption: the engine's own state decides (#2991); an engine that names none leaves it to the catalogue (#2590). */
+export const noUsageSource = (data: WireCockpitData | undefined, row: QuotaRow) => {
+  const state = historyState(data, row);
+  return state ? state === 'not_offered' : vendorDoesNotReportUsage(row);
+};
 
 /** The reader's local-history status is independent of quota consent. */
 export function providerHistoryNotice(data: WireCockpitData | undefined, selected: QuotaRow | undefined, locale: keyof typeof teUsageWords): string | undefined {

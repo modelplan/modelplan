@@ -45,9 +45,24 @@ for (const [locale, table] of Object.entries(states)) {
   });
 }
 
-test('midnight keeps the state, and a tool without a state keeps its old lines', () => {
+test('midnight keeps the state, and a tool without a state names the gap only', () => {
   assert.deepEqual(lines(home('not_counted', 'en', false)), ['Not counted', 'Has records']);
-  assert.deepEqual(lines(home(undefined, 'en')), ['No record', 'Not reported']);
+  // #2590: without a state the catalogue decides, and Grok Build has a source of its own.
+  assert.deepEqual(lines(home(undefined, 'en')), ['No record']);
+});
+
+test('the Usage row shows the vendor caption only for a tool without a source, by the engine\'s state first', () => {
+  for (const [locale, caption] of [['en', 'Not reported'], ['zh-CN', '这家不给用量']]) {
+    const captioned = (state, id = 'grok') => {
+      const member = { ...row, row: { ...row.row, id } }, reply = data(state);
+      for (const entry of reply.history.providerHistory) entry.tool = id;
+      return usageHTML(reply, [member], [member], undefined, [], now, now, '30d', locale, none, none, none).top.includes(caption);
+    };
+    assert.ok(captioned('not_offered'));
+    assert.ok(captioned(undefined, 'kiro'), 'an engine without the state');
+    for (const state of ['empty', 'not_counted', 'consent_required', undefined]) assert.ok(!captioned(state), String(state));
+    assert.ok(!captioned('empty', 'kiro'), 'the engine read a source');
+  }
 });
 
 test('Settings uses the page\'s words for a read store', () => {
