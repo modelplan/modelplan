@@ -1514,23 +1514,13 @@
           }
         },
         {
-          "anyOf": [
-            {
-              "opened": {
-                "within": {
-                  "within": "window:ModelPlan",
-                  "match": "role:AXHeading"
-                },
-                "match": "value~: tokens"
-              }
+          "absent": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "role:AXHeading"
             },
-            {
-              "opened": {
-                "within": "window:ModelPlan",
-                "match": "value:No recorded usage"
-              }
-            }
-          ]
+            "match": "value~: session"
+          }
         }
       ],
       "requirement": "D75 feature journeys",

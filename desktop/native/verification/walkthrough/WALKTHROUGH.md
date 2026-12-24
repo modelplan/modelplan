@@ -223,15 +223,16 @@ coordinator, not in this repository, because the approved designs are private.
 
 WebKit exposes no `dom` attribute and no id for unnamed groups, so a page step cannot ask for a body id. The Usage, Models and
 Where steps (`j-page-subscription`, `j-page-effort`, `j-page-breakdown`) pass only on text or structure that is really in the
-recorded trees: Usage on its range heading ("7 days …") with a token total in it or its "No recorded usage" line, Where on a
+recorded trees: Usage on the start of its range heading ("7 days …", never a figure) and no session count in it, Where on a
 session count in its heading or its "No projects recorded" line, Models on its "Compare only,
 nothing changes" line or, with no scored model, on a table whose body holds no rows and no text (`anyOf` + `emptyBody`), and
 Models also needs the other bodies' headings absent. Quota's body under the right key and title fails each of them. The
 upper screen is an accessibility table, so its column titles are not in the tree and cannot be witnesses.
 `nonblank` with `orText` lets an empty state count as drawn when its own text is in the tree and has ink of its own
 (recorded: 30 colours, 0.98 dominant for the table on the black desktop, 18 colours for the "No projects recorded" line);
-a really empty render still fails. `tests/fixtures/walk1841` holds the recorded trees (synthetic data) the tests replay. The
-Usage and Where heading nodes in them were edited by hand for the #2501 layout; they were not recorded again.
+a really empty render still fails. `tests/fixtures/walk1841` holds the recorded trees (synthetic data) the tests replay.
+The recorded Usage and Where trees predate the #2501 layout and are kept as recorded; the test of the new conclusion lines
+puts a hand-written heading into the synthetic ones, because a tree of the new pages takes a Mac to record.
 
 ## Beta.5 acceptance data
 
