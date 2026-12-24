@@ -57,6 +57,7 @@ export const teGlanceWords = {
   en: {
     all: (count: number) => `Quota · All ${count}`, more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Deck`,
     unread: 'not read yet · see what first', waiting: 'waiting for consent',
+    lastRead: (time: string) => `Last read ${time}`, outOfDate: 'Out of date',
     used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)', week: 'week', month: 'month', day: 'day', other: 'other', tighterHidden: (name: string) => `${name} is tighter, not shown here`, read: (time: string) => `read ${time}`,
     nothingNow: 'Nothing can be read now', noCurrent: 'No current reading', noRunOut: 'No early run-out known',
     noneCurrent: (count: number) => `None of the ${count} has a current reading`,
@@ -73,6 +74,7 @@ export const teGlanceWords = {
   'zh-CN': {
     all: (count: number) => `额度 · 全部 ${count} 个`, more: (count: number) => `另外 ${count} 个`, moreLabel: (count: number) => `另外 ${count} 个，在完整面板里看`,
     unread: '还没读 · 进去看要读什么', waiting: '等你同意',
+    lastRead: (time: string) => `上次 ${time}`, outOfDate: '读数过期',
     used: '用完', payg: '按量', separator: '、', lastsOne: '够用到恢复', lastsAll: '都够用到恢复', pace: '（按当前速度）', week: '周', month: '月', day: '日', other: '其他', tighterHidden: (name: string) => `${name}更紧，这里没显示`, read: (time: string) => `${time} 读到`,
     nothingNow: '现在都读不到', noCurrent: '没有当前读数', noRunOut: '没有已知的提前用完',
     noneCurrent: (count: number) => `${count} 个都没有当前读数`,
@@ -179,8 +181,9 @@ export const teEventMonthDay = {
 export const teGlanceConclusion = {
   en: {
     unavailable: 'Nothing available now · return time unknown',
-    // The whole form, then the one a long name or date leaves room for: the time is never cut.
-    earliest: (name: string, time: string) => [`None available · ${name} back ${time}`, `${name} back ${time}`],
+    // The words before and after the name: the whole sentence, then what a long name or a far date leaves room for.
+    earliest: (time: string, day?: string): [string, string][] =>
+      [['None available · ', ` back ${time}`], ['', ` back ${time}`], ...day ? [['', ` back ${day}`] as [string, string]] : []],
     // A sentence writes the days out; the bare "30d" is the label of a key (D516 #6).
     none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range === '30d' ? '30 days' : range}`,
     // An empty time is the preview's form: the plate before the text already says when (spec section 5).
@@ -196,11 +199,17 @@ export const teGlanceConclusion = {
     // The preview's shortest form; its time is on the plate.
     announcedBrief: 'announced',
     confirmed: (time: string) => ['extra reset', time, '(confirmed)'].filter(Boolean).join(' '),
+    // Glance, only when the confirmed line overflows: the verb, the time and the status stay.
+    confirmedShort: (time: string) => `reset ${time} (confirmed)`,
     page: (page: number) => ` (page ${page})`,
+    expired: (names: string, count: number) => `${names} ${count > 1 ? 'readings are' : 'reading is'} out of date`,
+    // Deck, when the names do not fit the line.
+    expiredCount: (count: number) => `${count} ${count > 1 ? 'readings are' : 'reading is'} out of date`,
   },
   'zh-CN': {
     unavailable: '现在都用不了 · 恢复时间未知',
-    earliest: (name: string, time: string) => [`现在都用不了 · 最早 ${name} ${time} 恢复`],
+    earliest: (time: string, day?: string): [string, string][] =>
+      [['现在都用不了 · 最早 ', ` ${time} 恢复`], ['', ` ${time} 恢复`], ...day ? [['', ` ${day} 恢复`] as [string, string]] : []],
     none: (range: string) => `${range}内没有已知变化`,
     restore: (time: string) => [time, '恢复'].filter(Boolean).join(' '),
     overage: (time: string) => [time, '回到额度内（现在按量）'].filter(Boolean).join(' '),
@@ -212,7 +221,10 @@ export const teGlanceConclusion = {
     announcedShort: (time: string) => time ? `官宣 ${time} 重置` : '官宣重置',
     announcedBrief: '官宣重置',
     confirmed: (time: string) => `${time ? time + ' ' : ''}额外重置（已确认）`,
+    confirmedShort: (time: string) => `${time} 重置（已确认）`,
     page: (page: number) => `（第 ${page} 页）`,
+    expired: (names: string) => `${names} 读数过期`,
+    expiredCount: (count: number) => `${count} 个读数过期`,
   },
 } as const;
 
@@ -354,3 +366,7 @@ export const teTapeLegend = {
     peakList: '、',
   },
 } as const;
+
+export function teGlanceReserveText(locale: keyof typeof teCopy, count: number) {
+  return locale === 'zh-CN' ? `储备 ${count}` : `res. ${count}`;
+}
