@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, teTapeWords, teTapeLegend } from '../../strings/te/quota.js';
+import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, teTapeWords, teTapeLegend, teShortWindow } from '../../strings/te/quota.js';
 import { teCopy, teRangeNames } from '../../strings/te/common.js';
 import { escapeHTML, nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
@@ -192,8 +192,11 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       to === undefined ? (kind === 'reset' && !compactName ? ` data-tape-event="${from}"` : '') :
         ` data-tape-right="${100 - parseFloat(x(to))}%"`}></span>`;
   const announcements = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []);
-  const selectedWindows = compactName ? selected?.windows.slice(0, 3) :
-    selected?.windows.filter(window => !month || (window.wire.durationSeconds ?? Infinity) >= DAY / 1000);
+  // #2988: a window with no value draws no strip beside ones that have one. After a failed read its lane says why.
+  const valued = selected?.failed ? [] : selected?.windows.filter(window => window.remaining !== null) ?? [];
+  const drawable = valued.length ? valued : selected?.windows;
+  const selectedWindows = compactName ? drawable?.slice(0, 3) :
+    drawable?.filter(window => !month || (window.wire.durationSeconds ?? Infinity) >= DAY / 1000);
   // The Glance writes its own short name on a lane; `name` stays language-free for a held note (CKP-10).
   const lanes = (selected && selectedWindows ? selectedWindows.map(window => ({ row: selected, name: window.wire.label, short: compactName?.(selected, window), windows: [window] })) :
     rows.map(row => ({ row, name: row.row.name, short: compactName?.(row), windows: row.windows.filter(planWide) })));
@@ -202,6 +205,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   // A fourth lane takes the free line under the lanes. The line above the strip says both on pointing, whatever the number.
   const roomBelow = lanes.length < 4;
   const unknownPeaks = new Set<string>(), hatchedHours = new Set<string>();
+  const laneNames = lanes.map(lane => lane.short ?? local(lane.name));
   const hatchedStatus = new Set<boolean>();
   const clockTime = (at: string) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const sameDay = (from: string, to: string) => new Date(from).toDateString() === new Date(to).toDateString();
@@ -219,7 +223,9 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     !peak.endsAt ? teTapeLegend[locale].peakFrom(inView.length > 1 ? onItsDay(peak.startsAt) : tapeEventTime(locale, Date.parse(peak.startsAt), now).text) :
     onItsDay(peak.startsAt) + '–' + (sameDay(peak.startsAt, peak.endsAt) ? clockTime(peak.endsAt) : onItsDay(peak.endsAt));
   const html = lanes.map(({ row, name, short, windows: laneWindows }, index) => {
-    const label = short ?? local(name);
+    // #2988: one pool's two periods share its name in the rows; their strips say the period too.
+    const plain = laneNames[index]!, seconds = selected && selectedWindows ? laneWindows[0]?.wire.durationSeconds : null;
+    const label = seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain;
     const windows = laneWindows.filter(window => !window.stale);
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
     const rules = (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id);
