@@ -44,6 +44,6 @@ import ModelPlanSettings
         alert.alertStyle = .informational
         alert.addButton(withTitle: language == .chinese ? "好" : "OK")
         NSApplication.shared.activate()
-        alert.runModal()
+        AppDialog.run(alert)
     }
 }
