@@ -124,9 +124,16 @@ func (r *providerRegistry) Owner(routeID string) (string, bool) {
 }
 
 // adapterAllowsScopeRefresh checks the candidates of the legacy adapter-wide
-// refresh. A multi-scope adapter must dispatch a selected route explicitly;
-// until that selector is wired, a scope refresh cannot authorize its other routes.
-func adapterAllowsScopeRefresh(vendor, scope string, state consent.State, mode string) bool {
+// refresh. A multi-scope adapter names its selected route (routeSelector) and
+// only that route is authorized; without a selector a scope refresh cannot
+// authorize the adapter's other routes.
+func adapterAllowsScopeRefresh(p Paths, vendor, scope string, state consent.State, mode string) bool {
+	if selector, ok := readerAdapters[vendor].(routeSelector); ok {
+		selected := selector.SelectedRoute(p)
+		route, declared := declaredRoutes(selected)
+		owner, owned := providers.Owner(selected)
+		return declared && owned && owner == vendor && route.Scope == scope && routePermitted(selected, state, mode)
+	}
 	routes := providers.Routes(vendor)
 	if len(routes) == 0 {
 		return false

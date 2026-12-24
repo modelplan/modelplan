@@ -3,6 +3,7 @@ import Foundation
 import ModelPlanCore
 import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanWire
 
 /// Presentation locators never assert a subscription ref or verified account join.
 public enum DockCardReadingState: Equatable, Sendable { case ok, loading, stale, errorLastGood, error }
@@ -364,7 +365,7 @@ enum CommunityUnboundDockRows {
             guard emitted.insert(id).inserted else { continue }
             let (reason, next) = guidance(provider, current: current)
             var input = DockInstrumentInput(id: id, name: title(provider, language), windows: values)
-            input.vendorResourceKey = provider == "codex" ? "openai" : provider == "claude" ? "claude" : nil
+            input.vendorResourceKey = ProviderMarks.vendorKey(provider)
             input.dataState = current ? .fresh : .unavailable
             if !current { input.alias = title(provider, language) + " · " + reason }
             result.append(.init(input: input, reason: reason, nextStep: next, originalObservedAt: account.observedAt?.date))
@@ -387,7 +388,7 @@ enum CommunityUnboundDockRows {
         }
         return result
     }
-    private static func canonical(_ value: String) -> String {
+    static func canonical(_ value: String) -> String {
         var id = value.lowercased()
         for prefix in ["native:", "codexbar:"] where id.hasPrefix(prefix) { id = String(id.dropFirst(prefix.count)) }
         return id == "claude-code" ? "claude" : id == "openai" ? "codex" : id

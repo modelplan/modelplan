@@ -116,6 +116,7 @@
         "SubscriptionCatalogueOwnershipTests",
         "T2MaterialSeamTests",
         "TEDetentGateTests",
+        "TEEngineSurfacesTests",
         "TEEntryRouterTests",
         "TEGlanceGeometryTests",
         "TEWidgetLayoutTests",

@@ -2,7 +2,7 @@
 import { cautionItems, type CautionItem } from '../../../caution.js';
 import { reminderUnreadIDs } from '../../../caution-ack.js';
 import { teCommonWords, teDuration } from '../../../strings/te/common.js';
-import { teQuotaWords } from '../../../strings/te/quota.js';
+import { teQuotaNoun, teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
 import { readAt } from '../page.js';
@@ -75,7 +75,7 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
       const { window, remaining, resetMinutes, runOutMinutes } = item.quota;
       const condition = runOutMinutes !== null ? words.runOut.replace('{time}', duration(runOutMinutes)) :
         words.remaining.replace('{pct}', String(Math.round(remaining)));
-      sentence = name + ' ' + condition.replace('{window}', window[lang]) +
+      sentence = name + ' ' + condition.replace('{window}', teQuotaNoun(locale, window[lang])) +
         (resetMinutes === null ? '' : words.separator + words.restore.replace('{time}', duration(resetMinutes)));
     } else if (name && item.peak && item.at != null) {
       sentence = name + ' ' + (item.at > now ? words.peakSoon.replace('{time}', duration((item.at - now) / 60_000)) : words.peakNow);
