@@ -31,7 +31,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # The image of the captures and of the hosted compile before #3032, with its default Xcode: on macOS 26 the capture
+    # windows never became visible. The merge group's native-headless judges the newest Xcode.
+    runs-on: macos-15
     # Compile and tests have 90 minutes. Captures, when asked for, have their own 35 on top (the step limits below).
     timeout-minutes: ${{ inputs.captures == 'true' && 125 || 90 }}
     outputs:
@@ -80,14 +82,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      - name: Select the image's newest Xcode
-        run: |
-          newest=$(for app in /Applications/Xcode*.app; do
-            printf '%s\t%s\n' "$(defaults read "$app/Contents/Info" CFBundleShortVersionString)" "$app"; done | sort -V | tail -1 | cut -f2)
-          [ -n "$newest" ] || { echo "::error::no installed Xcode found"; exit 1; }
-          echo "DEVELOPER_DIR=$newest/Contents/Developer" >> "$GITHUB_ENV"
       - name: Record OS and selected toolchain
         run: |
+          export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
           sw_vers
           xcodebuild -version
           swift --version

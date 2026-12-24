@@ -332,7 +332,7 @@ test("#3032: the job that publishes the compile verdict runs no repository code,
     ["the verdict job checks out", "      - name: Publish the compile verdict\n", "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n        with:\n          persist-credentials: false\n      - name: Publish the compile verdict\n"],
     ["persisted credentials", "          ref: ${{ inputs.sha }}\n          persist-credentials: false\n", "          ref: ${{ inputs.sha }}\n"],
     ["its own trigger", "on:\n  workflow_call:\n", "on:\n  pull_request:\n  workflow_call:\n"],
-    ["a self-hosted runner", "    runs-on: macos-latest\n", "    runs-on: [self-hosted, macOS]\n"],
+    ["a self-hosted runner", "    runs-on: macos-15\n", "    runs-on: [self-hosted, macOS]\n"],
   ]) {
     assert.ok(text.includes(from), why);
     assert.ok(workflowProblems(text.replace(from, to), MAC_PR_JOB_PATH).length > 0, why);

@@ -910,7 +910,7 @@ export function macPrProblems(text, path) {
   } else {
     if (onKeys(text).join(",") !== "workflow_call") problems.push("mac-compile-pr-job.yml may start only from workflow_call");
     if (jobs.map((j) => j.name).join(",") !== "build,verdict") problems.push("mac-compile-pr-job.yml has exactly the jobs build and verdict");
-    if (jobLine(job("build"), /^    runs-on:/) !== "runs-on: macos-latest") problems.push("the build job runs on a hosted macos-latest runner");
+    if (jobLine(job("build"), /^    runs-on:/) !== "runs-on: macos-15") problems.push("the build job runs on a hosted macos-15 runner");
     if (jobLine(job("verdict"), /^    runs-on:/) !== "runs-on: ubuntu-24.04" || job("verdict").lines.some((l) => /^\s*(?:-\s*)?(?:uses|working-directory):/.test(l))) problems.push("the verdict job, which holds statuses: write, may not check out or run repository code");
   }
   return problems;

@@ -883,7 +883,8 @@ the harness files and the verifier it runs are `main`'s.
    nothing is passed over, and nothing older than a build that did not succeed is reused. When the newest build of the
    head failed, was stopped or still runs, such a later event builds nothing and its run is red: one head, one Mac job.
    Captures that were tried are not made again by an event. A re-run or a hand start builds again.
-2. **`mac / build`** (`macos-latest`, the image's newest Xcode, named in the run summary) checks again that the head is
+2. **`mac / build`** (`macos-15` with the image's default Xcode, named in the run summary; the merge group judges the newest
+   Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
    It builds once, runs the headless leg and the `desktop/native` checks and the tests of the touched packages, and then
    makes the [design captures](design-captures.md) when the pull request needs them. Compile, contract checks and tests
