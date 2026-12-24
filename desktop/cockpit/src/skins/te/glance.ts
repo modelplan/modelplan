@@ -136,7 +136,9 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const kind = event.kind;
   const windowEvent = kind === 'forecast' || kind === 'reset';
   const detail = (windowEvent ? words[kind](window, time) : words[kind](time)) + pageNote;
-  const short = windowEvent ? ` data-compact="${html(words[kind]('', time) + pageNote)}" title="${html(detail)}"` : '';
+  const compact = windowEvent ? words[kind]('', time) : kind === 'announced' ? words.announcedShort(time) : '';
+  const short = compact ? ` data-compact="${html(compact + pageNote)}" title="${html(detail)}"` +
+    (kind === 'announced' ? ' data-announced' : '') : '';
   const name = selected ? '' : c.local(event.row.row.name);
   const mark = tapeEventMark(event.kind);
   return `<i aria-hidden="true">${mark}</i>${name ? nameHTML(name, 'b') + ' ' : ''}<span data-estimate="${isTapeEstimate(event)}"${short}>${html(detail)}</span>`;
@@ -154,8 +156,11 @@ export function fitGlanceConclusion(lower: HTMLElement) {
   const detail = line?.querySelector<HTMLElement>('[data-compact]');
   if (!line || !detail) return;
   detail.textContent = detail.title;
+  detail.removeAttribute('data-tight');
   const name = line.querySelector('b');
-  if (line.scrollWidth > line.clientWidth || (name && name.scrollWidth > name.clientWidth)) {
-    detail.textContent = detail.dataset.compact!;
-  }
+  const cut = () => line.scrollWidth > line.clientWidth || (!!name && name.scrollWidth > name.clientWidth);
+  if (!cut()) return;
+  detail.textContent = detail.dataset.compact!;
+  // #2919: beside a long name such as "Claude Code" the short announced sentence is still a few points too long.
+  if (detail.hasAttribute('data-announced') && cut()) detail.setAttribute('data-tight', '');
 }

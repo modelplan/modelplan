@@ -2095,6 +2095,39 @@ test('D791 P2-58: Deck stays open and shows the engine’s readers-off message',
   }
 });
 
+// #2919: previewing an announced reset, the plate says when; the line keeps the name and drops "(unconfirmed)".
+for (const theme of ['day', 'night']) {
+  test(`#2919: the Deck preview of an announced reset keeps the subscription name (${theme})`, async ({ browser }, testInfo) => {
+    const page = await browser.newPage({ baseURL: testInfo.project.use.baseURL, timezoneId: 'UTC' });
+    try {
+      const { receive } = await open(page, theme);
+      const data = readings();
+      for (const row of data.projection.rows) for (const account of row.accounts) {
+        for (const window of account.windows) window.resetsAt = '2026-11-10T12:00:00Z';
+      }
+      data.details.forecasts = [];
+      const at = '2026-11-05T20:42:00Z';
+      data.details.resetEvents = [{ version: 1, id: 'announced', rowId: 'codex', provider: 'openai', kind: 'direct_reset',
+        status: 'announced', publishedAt: now.toISOString(), expiresAt: '2026-11-11T00:00:00Z',
+        schedule: { from: at, through: at, precision: 'deadline' },
+        source: { kind: 'publication', publicationId: data.details.publication.publicationId } }];
+      expect(await receive('display', { data })).toBe(true);
+      await page.locator('[data-act=tape-next]').click();
+      const conclusion = page.locator('.te-lower h2');
+      await expect(conclusion.locator('[data-compact]')).toHaveText('announced reset');
+      await expect(conclusion).toHaveAttribute('title', /Codex announced reset \(unconfirmed\)/);
+      await expect(page.locator('.te-tape-preview .te-tape-plate')).toHaveText('Thu 20:42');
+      await expect(page.locator('[data-act=tape-now]')).toBeVisible();
+      const name = conclusion.locator('.te-tape-event-name');
+      await expect(name).toHaveText('Codex');
+      expect(await name.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      expect(await conclusion.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 function runOutReadings() {
   const data = quotaHomeDesignFixture();
   const [codex, claude] = data.projection.rows;

@@ -984,6 +984,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-glance-conclusion i { flex:none; width:12px; font-style:normal }
 .te-deck[data-form=glance] .te-glance-conclusion b { min-width:0; overflow:hidden; text-overflow:ellipsis }
 .te-deck[data-form=glance] .te-glance-conclusion span[data-estimate=true] { color:var(--te-muted) }
+/* #2919: an announced reset beside a long name, one size down so both stay whole on one baseline. */
+.te-deck[data-form=glance] .te-glance-conclusion:has([data-tight]) { align-items:baseline }
+.te-deck[data-form=glance] .te-glance-conclusion span[data-tight] { font-size:13px }
 .te-deck[data-form=glance] .te-time[data-read-only] { position:absolute; top:28px; left:0; right:14px; margin:0; padding:0; border:0; touch-action:auto; cursor:default }
 .te-deck[data-form=glance] .te-tape-days { margin-left:44px; height:20px }
 .te-deck[data-form=glance] .te-tape-days [data-tick-start] { left:-30px!important }
