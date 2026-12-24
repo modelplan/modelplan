@@ -302,11 +302,11 @@ func TestNeverReadSavedSignInPausesUntilANewSignIn(t *testing.T) {
 // The pause is the tool's, not one source's: the source that takes over from a refused GLM key (#2986) is read once.
 func TestPausedToolReadsTheSourceThatTakesOverFromARefusedKey(t *testing.T) {
 	r := newRefusedKeyRig(t)
-	r.login(refusedKeyScanLogin)
+	t.Setenv("Z_AI_API_KEY", refusedEnvKey)
 	r.paste()
-	grantZCodeKeychain(t, "allow")
+	r.grantKey()
 	r.status[fakeZaiKey] = 401
-	r.status[zcodeAccountCanary] = 503
+	r.status[refusedEnvKey] = 503
 	for range FirstReadLimit - 1 {
 		noteFirstRead(r.cache, "zai", "network")
 	}
@@ -320,7 +320,7 @@ func TestPausedToolReadsTheSourceThatTakesOverFromARefusedKey(t *testing.T) {
 	if !NativeDue(r.paths(), r.now.Add(time.Hour)) {
 		t.Fatal("the new source is not due")
 	}
-	if got := r.read(); got != zcodeAccountCanary {
+	if got := r.read(); got != refusedEnvKey {
 		t.Fatalf("the source that took over was not read: sent %q", got)
 	}
 	// It failed too: one try, and the pause holds.
@@ -439,6 +439,63 @@ func TestNewSignInEndsThePauseAfterARateLimit(t *testing.T) {
 			read(deadline.Add(3 * time.Hour))
 			if hits != FirstReadLimit+1 || managedDue(p, "grok", deadline.Add(3*time.Hour)) {
 				t.Fatalf("read again without a new sign-in: hits=%d", hits)
+			}
+		})
+	}
+}
+
+// Nothing sees a new sign-in of a never-read ZCode (#3105), so GLM keeps its ordinary retries there; off
+// still stops them. A pasted key beside ZCode's file is the key's route and pauses.
+func TestNeverReadZCodeIsNotPaused(t *testing.T) {
+	for _, c := range []struct {
+		name, key string
+		paused    bool
+		setup     func(*refusedKeyRig)
+	}{
+		{"sign-in", zcodeAccountCanary, false, func(r *refusedKeyRig) {
+			r.login(refusedKeyScanLogin)
+			grantZCodeKeychain(r.t, "allow")
+		}},
+		{"provider file", refusedProviderKey, false, func(r *refusedKeyRig) {
+			writeZCodeProviders(r.t, r.home, zcodeTemplateProvider)
+		}},
+		{"pasted key", fakeZaiKey, true, func(r *refusedKeyRig) {
+			writeZCodeProviders(r.t, r.home, zcodeTemplateProvider)
+			r.paste()
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRefusedKeyRig(t)
+			c.setup(r)
+			r.status[c.key] = 503
+			for i := range FirstReadLimit {
+				if got := r.read(); got != c.key {
+					t.Fatalf("read %d sent %q", i, got)
+				}
+			}
+			if n := loadFirstRead(r.cache, "zai").Failures; n != FirstReadLimit {
+				t.Fatalf("failed reads counted = %d", n)
+			}
+			p, later := r.paths(), r.now.Add(48*time.Hour)
+			scope := SelectedZaiAccountScope(p)
+			plan, err := PlanScopeRefresh(p, scope, later)
+			if err != nil || plan.Paused != c.paused || FirstReadPaused(p, "zai") != c.paused || NativeDue(p, later) == c.paused {
+				t.Fatalf("want paused=%v: plan %+v, %v, row %v, due %v", c.paused, plan, err, FirstReadPaused(p, "zai"), NativeDue(p, later))
+			}
+			want := c.key
+			if c.paused {
+				want = ""
+			}
+			if got := r.read(); got != want {
+				t.Fatalf("the next retry sent %q, want %q", got, want)
+			}
+			productionConsent(t, "zai", false)
+			r.sent = nil
+			p = r.paths()
+			_ = ExecuteScopeRefresh(WithManualRefresh(context.Background()), p, scope, later)
+			_ = RefreshNative(context.Background(), p, later.Add(time.Hour))
+			if len(r.sent) != 0 || NativeDue(p, later.Add(time.Hour)) {
+				t.Fatalf("switched off: %d requests, due %v", len(r.sent), NativeDue(p, later.Add(time.Hour)))
 			}
 		})
 	}

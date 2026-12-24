@@ -42,7 +42,7 @@ func (p ScopeRefreshPlan) Deadline(manual bool) time.Time {
 func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, error) {
 	plan, err := planScopeRefresh(p, scope, now)
 	definition, known := consent.Definition(scope)
-	if known && plan.Admitted && definition.Class != consent.Local && firstReadPaused(p.Cache, definition.Tool) {
+	if known && plan.Admitted && definition.Class != consent.Local && FirstReadPaused(p, definition.Tool) {
 		plan.Paused = !signedInAgain(p, definition.Tool) && !zaiTakeoverDue(p, definition.Tool)
 	}
 	return plan, err

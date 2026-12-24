@@ -63,8 +63,16 @@ func firstReadPaused(cache, tool string) bool {
 	return !r.Read && r.Failures >= FirstReadLimit
 }
 
-// FirstReadPaused reports that automatic reading of tool is paused until the user asks again.
-func FirstReadPaused(p Paths, tool string) bool { return firstReadPaused(p.Cache, tool) }
+// FirstReadPaused reports that automatic reading of tool is paused until the user asks again. GLM read
+// from ZCode's file or sign-in is not paused: no new sign-in there can end the pause yet (#3105).
+func FirstReadPaused(p Paths, tool string) bool {
+	return firstReadPaused(p.Cache, tool) && !(tool == zaiVendor && zcodeSource(p))
+}
+
+func zcodeSource(p Paths) bool {
+	g, ok := p.ReaderAccessGrant(zaiVendor)
+	return ok && g.ConfigSource != nil && (g.ConfigSource.Tool == zcodeFileTool || g.ConfigSource.Tool == zcodeLoginTool) && !pastedGLMKeyRoute(p)
+}
 
 // noteFirstRead records how a published read ended: code "" is a good read. A code that says the
 // provider was never asked (no runtime, no key, no permission, the Keychain) counts for nothing.

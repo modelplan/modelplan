@@ -306,7 +306,7 @@ func NativeDue(p Paths, now time.Time) bool {
 			continue
 		}
 		newRoute := newZCodeRoute(p, x.Provider, now)
-		if (newRoute || antigravityRetryFor(p, x.Provider) || zaiTakeoverDue(p, x.Provider) || !firstReadPaused(p.Cache, x.Provider)) && (nativeReaders[x.Provider].budgetDue(p.Cache, now) || newRoute) {
+		if (newRoute || antigravityRetryFor(p, x.Provider) || zaiTakeoverDue(p, x.Provider) || !FirstReadPaused(p, x.Provider)) && (nativeReaders[x.Provider].budgetDue(p.Cache, now) || newRoute) {
 			legacy = append(legacy, x)
 		}
 	}
@@ -633,7 +633,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		// #3001: a tool never read pauses after five failed reads; a moved ZCode route is a new sign-in.
 		keepPastReading(p.Cache, x.Provider)
-		if !retry && !diagnostic && !askedByUser(ctx) && !newZCodeRoute(p, x.Provider, now) && !zaiTakeoverDue(p, x.Provider) && firstReadPaused(p.Cache, x.Provider) {
+		if !retry && !diagnostic && !askedByUser(ctx) && !newZCodeRoute(p, x.Provider, now) && !zaiTakeoverDue(p, x.Provider) && FirstReadPaused(p, x.Provider) {
 			due = false
 		}
 		if !due {
