@@ -35,8 +35,8 @@ var aliases = map[string]string{
 	Codex:            Codex,
 	ClaudeCodeSource: Claude,
 	OpenCodeSource:   "opencodego",
-	ZCodeSource:      "zai",
-	"glm":            "zai",
+	ZCodeSource:      Zai,
+	"glm":            Zai,
 }
 
 // Canonical resolves an engine source or tool ID. Unknown names pass through

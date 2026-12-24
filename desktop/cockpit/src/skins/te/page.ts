@@ -92,10 +92,19 @@ export function readAt(c: TE, observed: number, now: number): string {
   return (date.getMonth() + 1) + '/' + date.getDate();
 }
 
+/** #2592: a kept reading whose last read failed. Go draws it as old, so it keeps its numbers and its lane, and its status
+ * says it could not be read. A failed verdict is not one: it draws no grey numbers. */
+export const keptAfterFailure = (row: QuotaRow) => !row.failed && row.stale && (row.account?.lastFailure?.code ?? 'ok') !== 'ok';
+
+/** #2592: nothing listed can be read, and at least one still shows its kept numbers, so the list is no calm one. A row that
+ * waits for consent is read by nobody and does not count. */
+export const nothingReadable = (rows: readonly QuotaRow[]) =>
+  rows.some(keptAfterFailure) && rows.every(row => row.consent || row.failed || keptAfterFailure(row));
+
 /** A row in an All list is narrow: a failed reading takes the short words there, so its time or day is not cut off. */
 export function observe(c: TE, row: QuotaRow, now: number, narrow = false): string {
   if (!Number.isFinite(row.observed)) return row.failed ? c.text('cannotRead') : '';
-  if (row.failed) {
+  if (row.failed || keptAfterFailure(row)) {
     if (!narrow) return c.text('failed') + readAt(c, row.observed, now);
     return c.text('failedShort') + (daysBefore(row.observed, now) === 1 ? c.text('yesterdayShort') : readAt(c, row.observed, now));
   }
