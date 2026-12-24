@@ -111,4 +111,5 @@ test("(a) wiring: only a scheduled run waits; a failed check runs the job; a rel
   assert.equal(resolve("schedule", "exit 1"), "false", "fail open");
   assert.equal(resolve("workflow_dispatch", counts("queued")), "", "release evidence always runs");
   for (const id of ["walkthrough", "notch-geometry"]) assert.match(walk[id].if, /^\$\{\{ needs\.resolve\.outputs\.busy != 'true'/, id);
+  assert.match(walk["notch-geometry-scheduled"].if, /&& needs\.resolve\.outputs\.busy != 'true' &&/);
 });

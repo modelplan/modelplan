@@ -407,7 +407,8 @@ Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API can
 
 - **Scheduled macOS jobs.** `reader-perf-macos` and the scheduled `test-build-walkthrough` skip a day while a main train
   is queued or running. The log says why. A dispatched walkthrough is release evidence and always
-  runs. `mac-compile` and `design-captures` do not wait: the merge gate needs their results.
+  runs. A scheduled walkthrough also runs two legs at a time, with `notch-geometry` after them (#3091); a dispatched one
+  is not limited. `mac-compile` and `design-captures` do not wait: the merge gate needs their results.
 
 ### First unattended red
 

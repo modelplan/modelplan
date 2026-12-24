@@ -95,6 +95,9 @@ jobs:
     continue-on-error: ${{ matrix.leg != 'synthetic' }}
     strategy:
       fail-fast: false
+      # #3091: nobody waits for the daily run, so it holds two hosted Macs at most. A dispatch is release evidence
+      # somebody waits for: 256 is the most legs a matrix can have, so it is never limited.
+      max-parallel: ${{ github.event_name == 'schedule' && 2 || 256 }}
       matrix:
         include:
           - leg: synthetic
@@ -215,11 +218,14 @@ jobs:
     # notch and multi-display geometry tests of the build's own commit beside the walk (WALKTHROUGH.md "Dogfood
     # seed"); the coordinator's build gate requires this job. The SPI flag compiles the gated classes, as desktop.yml
     # cockpit-spi-tests does on main. The candidate's packages and tests run here: no token in this job.
+    # #3091: two definitions of one job, because `needs` cannot be an expression. This one is a dispatch's, beside the
+    # legs; notch-geometry-scheduled starts after them. Only the one that runs is named "notch-geometry" (build-check).
+    name: ${{ github.event_name == 'workflow_dispatch' && 'notch-geometry' || 'notch-geometry (dispatch only)' }}
     needs: resolve
     runs-on: macos-15
     timeout-minutes: 30
-    if: ${{ needs.resolve.outputs.busy != 'true' }}
-    steps:
+    if: ${{ needs.resolve.outputs.busy != 'true' && github.event_name == 'workflow_dispatch' }}
+    steps: &geometry-steps
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.resolve.outputs.sha }}
@@ -235,3 +241,11 @@ jobs:
           # Root manifest: the lane-local ModelPlanCockpitShell manifest collides with it (its README).
           swift test --package-path desktop/native --scratch-path "$RUNNER_TEMP/notch-shell" --jobs 2 \
             --filter CockpitGeometryTests
+  notch-geometry-scheduled:
+    name: ${{ github.event_name == 'schedule' && 'notch-geometry' || 'notch-geometry (scheduled only)' }}
+    needs: [resolve, walkthrough]
+    runs-on: macos-15
+    timeout-minutes: 30
+    # A failed leg still leaves the geometry evidence to collect.
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.busy != 'true' && github.event_name == 'schedule' }}
+    steps: *geometry-steps
