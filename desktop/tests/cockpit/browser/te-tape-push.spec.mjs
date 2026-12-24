@@ -862,5 +862,11 @@ test('P2-49 the strip paints forecasts dotted and distinguishes open announcemen
     await solidMark.evaluate(node => getComputedStyle(node).backgroundColor));
   await openMark.click();
   await expect.poll(deck.moment).toContain('16:00');
-  await expect(page.locator('.te-quota-conclusion')).toContainText('(unconfirmed)');
+  // #2919: the whole sentence does not fit beside the preview's plate and keys, so the line drops "(unconfirmed)", as
+  // the approved design does (design review of #2947). The hollow mark and the full text in the title still say it.
+  const conclusion = page.locator('.te-quota-conclusion');
+  await expect(conclusion.locator('[data-compact]')).toHaveText('announced reset');
+  await expect(conclusion).toHaveAttribute('title', /Codex announced reset \(unconfirmed\)/);
+  await expect(conclusion.locator('.te-tape-event-mark')).toHaveAttribute('data-mark', '◇');
+  expect(await conclusion.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
