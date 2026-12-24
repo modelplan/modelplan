@@ -58,7 +58,8 @@ import ModelPlanWire
                     let name = "\(finish.name) \(state)"
                     switch state {
                     case "off":
-                        XCTAssertLessThan(core.redComponent, 0.28, name)
+                        // The unlit lens is pale on the silver widget, but never as bright as a lit lamp.
+                        XCTAssertLessThan(core.greenComponent, 0.75, name)
                         XCTAssertEqual(bloom.greenComponent, cap.greenComponent, accuracy: 0.01, name)
                     case "unread":
                         XCTAssertGreaterThan(core.greenComponent, 0.85, name)
