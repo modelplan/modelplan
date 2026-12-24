@@ -60,7 +60,7 @@
     {
       "area": "dock-card",
       "paths": [
-        "desktop/native/ModelPlanDock/Native/{DockCardView,DockSliverView}.swift",
+        "desktop/native/ModelPlanDock/Native/{DockCardView,DockSliverView,DockTEStrip}.swift",
         "desktop/native/ModelPlanDock/Logic/{DockCardContent,DockAttention,DockCardInteraction,DockWidgetCard}.swift"
       ],
       "classes": {

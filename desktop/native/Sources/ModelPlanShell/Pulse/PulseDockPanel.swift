@@ -4,6 +4,7 @@
 // ModelPlan adaptation: use the live pointer for carry and borrow keyboard focus only during a background drag.
 // ModelPlan adaptation: a carry started by a ring press (D244) is continued and released through the same route.
 // ModelPlan adaptation: the auto-hide strip can hold keyboard focus, only from an explicit keyboard request until key is lost.
+// ModelPlan adaptation: Escape, when nothing on the panel used it, gives that keyboard focus back.
 // No upstream private appearance selector, visual tether or provider logic is used.
 import AppKit
 
@@ -93,6 +94,16 @@ public extension PulsePanelMouseHandling {
         holdsKeyboard = false
         // A focused ring or key would otherwise keep the widget expanded with no keyboard on it.
         makeFirstResponder(nil)
+        onKeyboardReleased?()
+    }
+    /// A key the focused strip, key or ring passed on. Escape gives the keyboard back to the app in front.
+    public override func keyDown(with event: NSEvent) {
+        guard holdsKeyboard, event.keyCode == 53,
+              event.modifierFlags.intersection([.option, .control, .command, .shift]).isEmpty else { return super.keyDown(with: event) }
+        holdsKeyboard = false
+        makeFirstResponder(nil)
+        // Ordering the key window out is what releases key status; it comes straight back, not key.
+        if isKeyWindow { super.orderOut(nil); orderFrontRegardless() }
         onKeyboardReleased?()
     }
 

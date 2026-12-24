@@ -58,6 +58,8 @@ public struct DockSliverResolvedColorSegment: Equatable {
     public var onReveal:(()->Void)?{didSet{setAccessibilityEnabled(!failed && onReveal != nil)}}
     public var onNeedsFreshPresentation:(()->Void)?
     public var noticeMarks: [DockSliverNoticeMark] = [] { didSet { if oldValue != noticeMarks { clearPulses(); needsDisplay = true } } }
+    /// The TE widget's strip. Set: it is the whole picture, in place of the artwork, the quota glow and the notice dots.
+    public var teStrip: DockTEStrip? { didSet { if oldValue != teStrip { needsDisplay = true } } }
     private var noticePulseLayers = [CALayer]()
     @_spi(DockResourceChecks) public var noticePulseCountForChecks: Int { noticePulseLayers.count }
     private func clearPulses() { noticePulseLayers.forEach { $0.removeAllAnimations(); $0.removeFromSuperlayer() }; noticePulseLayers = [] }
@@ -168,6 +170,7 @@ public struct DockSliverResolvedColorSegment: Equatable {
         guard let graphics=NSGraphicsContext.current else{return}
         graphics.imageInterpolation = .high
         graphics.cgContext.setShouldAntialias(true)
+        if let teStrip{teStrip.draw(in:bounds,focused:hasKeyboardFocus,context:graphics.cgContext);return}
         if let image{NSImage(cgImage:image,size:bounds.size).draw(in:bounds,from:.zero,operation:.copy,fraction:1,respectFlipped:true,hints:nil)}
         else{drawNeutralMetal(in:graphics.cgContext)}
         // The body stays neutral. Alert paint is a static glow limited to the registered pitch.
@@ -332,7 +335,7 @@ public struct DockSliverResolvedColorSegment: Equatable {
         onReveal?()
     }
     public func dispose(){
-        failed=true;quotaDrawing=[];noticeMarks=[];onNeedsFreshPresentation=nil;onReveal=nil;isTabStop=nil;onKey=nil;onFocusRequest=nil;image=nil;alpha=[];retainedBytes=0
+        failed=true;quotaDrawing=[];noticeMarks=[];teStrip=nil;onNeedsFreshPresentation=nil;onReveal=nil;isTabStop=nil;onKey=nil;onFocusRequest=nil;image=nil;alpha=[];retainedBytes=0
         setAccessibilityElement(false);setAccessibilityEnabled(false);setAccessibilityLabel(nil);needsDisplay=true
     }
 }

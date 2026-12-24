@@ -133,7 +133,7 @@ test("the strip and face scenarios name tests of their trusted harness, and ever
   const [strip, face] = p.scenarios;
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
-  same(strip.outputs, of("strip", ["rest", "hover", "open"], ["silver", "black"], ["display", "2x"]));
+  same(strip.outputs, of("strip", ["rest", "focus", "hover", "open"], ["silver", "black"], ["display", "2x"]));
   same(face.outputs, of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]));
 });
 

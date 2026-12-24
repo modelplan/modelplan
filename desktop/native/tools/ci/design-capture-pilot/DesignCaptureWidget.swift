@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The TE widget as the hosted app draws it, headless: its top lamp off, unread and with the Deck open (#2776), at rest
-// on an edge and away from every edge (#2794), its auto-hide strip at rest, under the pointer and opened (#2848), and its
+// on an edge and away from every edge (#2794), its auto-hide strip at rest, with the keyboard, under the pointer and opened (#2848), and its
 // face with 1, 3 and 8 subscriptions (#2088). The engine's rows are synthetic. Staged by the Design-captures registry
 // into the integration target. It compiles against main; the one call that only #2776 has is behind a flag of that scenario.
 import AppKit
@@ -31,9 +31,15 @@ import ModelPlanWire
     }
     /// One subscription of the synthetic rows, named for the state the widget shows for it (#2088).
     private enum Tile {
-        case normal, secondPlan, runsOut, usedUp, stale, monthly, reading, unreadable
+        case normal, secondPlan, runsOut, usedUp, stale, monthly, reading, unreadable, signedOut
+        /// One early run-out, one used-up and one "?" the user has to act on: every mark of the collapsed strip.
+        static let marked: [Tile] = [.normal, .runsOut, .usedUp, .signedOut]
         static let three: [Tile] = [.normal, .runsOut, .usedUp]
         static let eight: [Tile] = [.normal, .secondPlan, .runsOut, .usedUp, .stale, .monthly, .reading, .unreadable]
+    }
+    /// Key without a window server, so the strip in it draws the focus line it has with the keyboard.
+    private final class KeyWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
     }
     private static let finishes: [(name: String, appearance: SettingsTheme)] = [("silver", .day), ("black", .night)]
 
@@ -122,19 +128,32 @@ import ModelPlanWire
     }
 
     #if DEBUG
-    /// The auto-hidden widget's strip at rest, with the pointer on it before the dwell ends, and the widget the dwell
-    /// then opens: the whole display at 1x, and the strip or widget at 2x.
+    /// The auto-hidden widget's strip at rest, with keyboard focus, with the pointer on it before the dwell ends, and the
+    /// widget the dwell then opens: the whole display at 1x, and the strip or widget at 2x.
     func testHostedDesignCapture2848WidgetStrip() async throws {
         let out = try output()
         let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-        let rows = try syntheticRows(Tile.three, base: wall)
+        let rows = try syntheticRows(Tile.marked, base: wall)
         for finish in Self.finishes {
             let desk = Desk(), clock = StripClock()
-            try await withRows(rows, count: Tile.three.count, wall: wall, appearance: finish.appearance, autoHide: true,
+            try await withRows(rows, count: Tile.marked.count, wall: wall, appearance: finish.appearance, autoHide: true,
                                clock: clock, desk: desk) { dock in
                 XCTAssertEqual(dock.edgePresentation?.state, .sliver)
                 let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
-                try capture(dock, desk, "rest", finish.name, to: out, view: dock.prepareSliver(size: frame.size), prefix: "strip")
+                let strip = try dock.prepareSliver(size: frame.size)
+                // The pictures are evidence only when the strip holds the three marks they are taken for.
+                let spoken = strip.accessibilityLabel() ?? ""
+                for words in ["runs out early", "used up", "unreadable"] { XCTAssertTrue(spoken.contains(words), spoken) }
+                try capture(dock, desk, "rest", finish.name, to: out, view: strip, prefix: "strip")
+                let window = KeyWindow(contentRect: CGRect(origin: .zero, size: frame.size), styleMask: .borderless,
+                                       backing: .buffered, defer: true)
+                window.isReleasedWhenClosed = false
+                window.contentView = strip
+                XCTAssertTrue(window.makeFirstResponder(strip), "The strip took no focus")
+                XCTAssertTrue(strip.hasKeyboardFocus)
+                try capture(dock, desk, "focus", finish.name, to: out, view: strip, prefix: "strip")
+                window.makeFirstResponder(nil)
+                window.contentView = nil
                 desk.pointer = CGPoint(x: frame.midX, y: frame.midY)
                 dock.refreshPresence()
                 XCTAssertEqual(dock.edgePresentation?.state, .sliver, "The widget opened before its dwell")
@@ -266,7 +285,8 @@ import ModelPlanWire
     }
 
     /// Synthetic engine rows: one row per provider of the public fixture, except that `secondPlan` is a second account
-    /// of the row before it. `unreadable` is the one kind of subscription the widget keeps without any reading.
+    /// of the row before it. `unreadable` and `signedOut` use the one kind of subscription the widget keeps without any
+    /// reading, so only one of them fits in a set.
     private func syntheticRows(_ tiles: [Tile], base: Date) throws -> WireRowsSnapshot {
         let descriptors = try XCTUnwrap(object("schema/app-cli/provider-descriptors.json") as? [String: Any])
         let scopes = try XCTUnwrap(descriptors["scopes"] as? [[String: Any]])
@@ -305,7 +325,7 @@ import ModelPlanWire
         var rows: [[String: Any]] = [], forecasts: [[String: Any]] = []
         for (index, tile) in tiles.enumerated() {
             var provider = kept
-            if tile != .unreadable, tile != .secondPlan { provider = try XCTUnwrap(others.next()) }
+            if tile != .unreadable, tile != .signedOut, tile != .secondPlan { provider = try XCTUnwrap(others.next()) }
             let ref = String(format: "%016x", index + 1)
             let observed = base.addingTimeInterval(tile == .stale ? -25 * 60 : -120)
             let plan = tile == .secondPlan ? "Max" : "Pro"
@@ -331,7 +351,7 @@ import ModelPlanWire
             case .reading:
                 account["valueState"] = "none"; account.removeValue(forKey: "observedAt"); account["freshUntil"] = NSNull()
                 account["windows"] = [window("session", remaining: nil, hours: nil, observed: nil, current: false)]
-            case .unreadable:
+            case .unreadable, .signedOut:
                 account = ["route": "unknown", "plan": ["id": "unknown"], "beta": false, "valueState": "none",
                            "windows": [[String: Any]]()]
             }
@@ -360,6 +380,9 @@ import ModelPlanWire
                 row["state"] = "pending"; reason("not_read_yet", "Not read yet", "尚未读取")
             case .unreadable:
                 row["state"] = "failed"; reason("timeout", "Reading unavailable", "读数不可用")
+                row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
+            case .signedOut:
+                row["state"] = "needs_action"; reason("login_expired", "The saved sign-in has expired", "已保存的登录已过期")
                 row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
             case .runsOut:
                 forecasts.append(["source": id, "subscriptionRef": ref, "windowId": "weekly:604800:main:main",

@@ -56,10 +56,15 @@ import ModelPlanSettings
     }
 }
 
+/// Key without a window server, so a strip in it has the keyboard.
+private final class KeyStripWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+}
+
 /// Motion and keyboard of the auto-hide strip on the real panel.
 @MainActor final class DockWidgetStripJourneyTests: XCTestCase {
     private func key(_ code: UInt16, repeats: Bool = false, in panel: NSPanel) throws -> NSEvent {
-        let text = code == 49 ? " " : "\r"
+        let text = code == 49 ? " " : code == 53 ? "\u{1B}" : "\r"
         return try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
             context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: repeats, keyCode: code))
     }
@@ -152,5 +157,69 @@ import ModelPlanSettings
         XCTAssertFalse(panel.holdsKeyboard); XCTAssertFalse(panel.canBecomeKey)
         host.refreshPresence(); rig.run(to: 6)
         XCTAssertEqual(host.edgePresentation?.state, .sliver, "without the keyboard the ordinary grace applies")
+    }
+
+    func testEscapeGivesTheKeyboardBackFromTheStripAndFromTheTopKey() async throws {
+        let rig = try StripRig(); defer { rig.close() }
+        let host = rig.host, panel = try await rig.open()
+        let strip = try XCTUnwrap(panel.contentView as? DockSliverView)
+        func focus() throws {
+            strip.setAccessibilityFocused(true)
+            guard panel.isKeyWindow else {
+                throw XCTSkip("Strip keyboard focus needs a window server that grants the nonactivating panel key status")
+            }
+        }
+        try focus()
+        strip.keyDown(with: try key(53, in: panel))
+        XCTAssertFalse(panel.holdsKeyboard); XCTAssertFalse(panel.isKeyWindow); XCTAssertFalse(strip.hasKeyboardFocus)
+        XCTAssertTrue(panel.isVisible, "the strip stays on screen")
+        XCTAssertEqual(host.edgePresentation?.state, .sliver)
+
+        try focus()
+        strip.keyDown(with: try key(36, in: panel))
+        let top = try XCTUnwrap(panel.firstResponder as? NSButton)
+        top.keyDown(with: try key(53, in: panel))
+        XCTAssertFalse(panel.holdsKeyboard); XCTAssertFalse(panel.isKeyWindow)
+        host.refreshPresence(); rig.run(to: 2)
+        XCTAssertEqual(host.edgePresentation?.state, .sliver, "without the keyboard the ordinary grace applies")
+    }
+
+    /// #2859: an opaque 1 pt line, #85412f on silver and #fff1de on black.
+    func testTheFocusLineIsOpaqueInTheFinishColour() throws {
+        for (dark, line, body) in [(false, [133, 65, 47], [206, 207, 208]), (true, [255, 241, 222], [52, 53, 55])] {
+            let view = DockSliverView(frame: .zero)
+            try view.apply(image: nil, logicalSize: CGSize(width: 6, height: 120), scale: 2, accessibilityLabel: "strip")
+            view.teStrip = DockTEStrip(dark: dark, edge: .right, marks: [], unread: 0)
+            view.isTabStop = { true }
+            let window = KeyStripWindow(contentRect: CGRect(x: 0, y: 0, width: 6, height: 120), styleMask: .borderless,
+                                        backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            /// The view's own drawing at four pixels a point, as sRGB bytes.
+            func pixel(_ x: CGFloat) throws -> [Int] {
+                let context = try XCTUnwrap(CGContext(data: nil, width: 24, height: 480, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.translateBy(x: 0, y: 480)
+                context.scaleBy(x: 4, y: -4)
+                NSGraphicsContext.saveGraphicsState()
+                defer { NSGraphicsContext.restoreGraphicsState() }
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+                view.draw(view.bounds)
+                let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+                let c = try XCTUnwrap(bitmap.colorAt(x: Int(x * 4), y: 240)?.usingColorSpace(.sRGB))
+                return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+            }
+            let resting = try pixel(0.5)
+            XCTAssertTrue(window.makeFirstResponder(view))
+            XCTAssertTrue(view.hasKeyboardFocus)
+            let focused = try pixel(0.5), beside = try pixel(1.5)
+            XCTAssertNotEqual(focused, resting)
+            for index in 0..<3 {
+                XCTAssertLessThanOrEqual(abs(focused[index] - line[index]), 4, "dark=\(dark): \(focused)")
+                XCTAssertLessThanOrEqual(abs(beside[index] - body[index]), 4, "1 pt and no wider, dark=\(dark): \(beside)")
+            }
+            window.contentView = nil
+        }
     }
 }

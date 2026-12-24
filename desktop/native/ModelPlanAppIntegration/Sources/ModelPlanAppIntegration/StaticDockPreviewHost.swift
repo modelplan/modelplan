@@ -264,6 +264,10 @@ struct DockHelpInteraction: Equatable {
     var teUnread = false {
         didSet { if oldValue != teUnread { updateTEKeyLamp() } }
     }
+    /// Unread alerts, not the update reminder: the collapsed strip marks and counts them.
+    var teUnreadCount = 0 {
+        didSet { if oldValue != teUnreadCount, sliverPrepared { _ = try? prepareSliver(size: sliver.frame.size) } }
+    }
     private var teWindowOpen: Bool { ignitionCockpitState != .closed || teGlanceOpen }
     private func updateTEKeyLamp() {
         for view in [dockView] + alternateViews {
@@ -2610,7 +2614,7 @@ struct DockHelpInteraction: Equatable {
             : CGSize(width: current.sliverThickness, height: current.sliverLength)
     }
     private func quotaReadingsForSliver() -> [DockSliverQuotaInput] {
-        guard preferences.sliverAlert, let model else { return [] }
+        guard !usesTEWidget, preferences.sliverAlert, let model else { return [] }
         let inputs = Dictionary(uniqueKeysWithValues:model.inputs.map { ($0.id,$0) })
         guard let order = try? memberSafePreferences.presentedSubscriptionIDs(model.inputs.map(\.id)) else { return [] }
         let view = interactionView
@@ -2619,14 +2623,7 @@ struct DockHelpInteraction: Equatable {
             if let supplied = view.quotaInk(for:role) { return supplied }
             let fallback:NSColor
             switch role { case .warning: fallback = UIToken.warn; case .critical: fallback = UIToken.crit; case .normal,.unknown: fallback = .secondaryLabelColor }
-            var rgb: NSColor?
-            if usesTEWidget, let metalAppearance = NSAppearance(named: .darkAqua) {
-                // The neutral strip is dark metal in both TE finishes.
-                metalAppearance.performAsCurrentDrawingAppearance { rgb = fallback.usingColorSpace(.sRGB) }
-            } else {
-                rgb = fallback.usingColorSpace(.sRGB)
-            }
-            guard let rgb else { return DockInk(0.5,0.5,0.5) }
+            guard let rgb = fallback.usingColorSpace(.sRGB) else { return DockInk(0.5,0.5,0.5) }
             return DockInk(Double(rgb.redComponent),Double(rgb.greenComponent),Double(rgb.blueComponent),Double(rgb.alphaComponent))
         }
         let now = currentDate()
@@ -2639,6 +2636,13 @@ struct DockHelpInteraction: Equatable {
             return .init(subscriptionID:id,remainingPercent:reading?.remainingPercent,quotaRole:role,ink:role.map(ink),from:pitch.lowerBound,through:pitch.upperBound,
                          span:presentationGeometry.quotaPitchSpans[id])
         }
+    }
+    private func teStrip() -> DockTEStrip {
+        let mustAct = Set(model?.presentationRows.values.filter(\.needsUser).map { $0.input.id } ?? [])
+        let on = preferences.sliverAlert
+        return DockTEStrip(dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView),
+                           edge: edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge),
+                           marks: on ? interactionView.teStripMarks(mustAct: mustAct) : [], unread: on ? teUnreadCount : 0)
     }
     /// Uses the same bounded view preparation in native presentation and no-window checks.
     func prepareSliver(size: CGSize, backingScale: Int? = nil) throws -> DockSliverView {
@@ -2654,12 +2658,15 @@ struct DockHelpInteraction: Equatable {
                 if let old = marks[dot.stationID], old.notice.rank <= dot.notice.rank { continue }
                 marks[dot.stationID] = DockSliverNoticeMark(position: position, notice: dot.notice, unit: geometry.noticeUnit)
             }
-            sliver.noticeMarks = marks.values.sorted { $0.position == $1.position ? $0.notice.key.subscriptionID < $1.notice.key.subscriptionID : $0.position < $1.position }
+            // The TE strip has its own monochrome marks only: no notice dot and no quota colour reaches it.
+            sliver.teStrip = usesTEWidget ? teStrip() : nil
+            sliver.noticeMarks = usesTEWidget ? [] : marks.values.sorted { $0.position == $1.position ? $0.notice.key.subscriptionID < $1.notice.key.subscriptionID : $0.position < $1.position }
             let nativeScale = backingScale
                 ?? topology(of: sampleEnvironment()).display(edge.presentation?.placement?.displayID)?.backingScale
                 ?? geometry.sliverScale
             try sliver.apply(image: geometry.sliverImage, logicalSize: size, scale: min(nativeScale, geometry.sliverScale),
-                             accessibilityLabel: EngineRowsText.showQuotaWidget.value(preferences.language), quotaReadings: quotaReadingsForSliver())
+                             accessibilityLabel: sliver.teStrip?.spokenLabel(chinese: preferences.language != .english)
+                                 ?? EngineRowsText.showQuotaWidget.value(preferences.language), quotaReadings: quotaReadingsForSliver())
             sliverPrepared = true; preparedSliverGeometrySize = sliverLogicalSize
             return sliver
         } catch { sliverPrepared = false; preparedSliverGeometrySize = nil; throw error }

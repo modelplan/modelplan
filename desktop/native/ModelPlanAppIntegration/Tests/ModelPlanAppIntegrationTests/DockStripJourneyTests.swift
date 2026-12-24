@@ -109,34 +109,59 @@ private actor DockStripEngine: EngineClient {
         var p = raw["projection"] as! [String: Any], rows = p["rows"] as! [[String: Any]], accounts = rows[0]["accounts"] as! [[String: Any]]
         edit(&accounts[index]); rows[0]["accounts"] = accounts; p["rows"] = rows; raw["projection"] = p
     }
+    /// A subscription the widget keeps without any reading (the established ZCode placeholder): its cell shows "?".
+    func setPlaceholder(state: String, code: String) {
+        var p = raw["projection"] as! [String: Any], rows = p["rows"] as! [[String: Any]]
+        rows.removeAll { $0["id"] as? String == "zai" }
+        var row = rows[0]
+        row["id"] = "zai"; row["order"] = 2; row["name"] = ["en": "Synthetic Gamma", "zh": "合成丙"]; row["vendorKey"] = "zai"
+        row["state"] = state; row["reason"] = ["code": code, "text": ["en": "Synthetic reason", "zh": "合成原因"]]
+        row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
+        row["accounts"] = [["route": "unknown", "plan": ["id": "unknown"], "beta": false, "valueState": "none",
+                            "windows": [[String: Any]]()]]
+        rows.append(row); p["rows"] = rows; raw["projection"] = p
+    }
     func tick(_ seconds: Double) { clock.elapsed += seconds; clock.wall.addTimeInterval(seconds); timer.fireIfDue(clock.elapsed); host.refreshPresence(); host.interactionControllerForChecks?.refresh() }
     func close() async { if let app { await app.composition.stop() }; try? FileManager.default.removeItem(at: root) }
 }
 
+@MainActor private func stripBitmap(_ view: DockSliverView) throws -> NSBitmapImageRep {
+    let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: bitmap)
+    return bitmap
+}
+
 @MainActor final class DockStripJourneyTests: XCTestCase {
-    func testNormalEntryPaintsOnlyAffectedQuotaPitches() async throws {
-        // D474 decision 2 replaced the "under 50 %" amber rule: the middle account is amber because its estimate runs
-        // out before the reset, not because it reads 50 %.
+    func testNormalEntryMarksOnlyTheCellsThatNeedIt() async throws {
+        // D474 decision 2: the middle account runs out early because its estimate ends before the reset, not because it
+        // reads 50 %. The third is used up.
         let fixture = try DockStripFixture(shortRemaining: [51, 50, 0], shortRunsOut: [1])
         addTeardownBlock { @MainActor in await fixture.close() }
         try await fixture.open(autoHide: true)
         XCTAssertEqual(fixture.host.edgePresentation?.state, .sliver)
         let size = try XCTUnwrap(fixture.host.edgePresentation?.placement).sliverFrame.size
         let view = try fixture.host.prepareSliver(size: size)
-        func pixels() throws -> Data {
-            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            return try XCTUnwrap(bitmap.tiffRepresentation)
-        }
-        let withAlerts = try pixels()
+        func pixels() throws -> Data { try XCTUnwrap(try stripBitmap(view).tiffRepresentation) }
+        let withMarks = try pixels()
         XCTAssertTrue(SettingsPreferences().sliverAlert)
-        XCTAssertEqual(view.quotaSegmentColorRolesForChecks.map(\.remainingPercent), [51, 50, 0])
-        XCTAssertEqual(view.quotaSegmentColorRolesForChecks.map(\.quotaRole), [nil, .warning, .critical])
-        XCTAssertEqual(view.quotaSegmentColorRolesForChecks.map(\.opacity), [0, 0.4, 0.4]) // G3-51: prototype opacity .4
+        XCTAssertEqual(view.teStrip?.marks.map(\.subscriptionID), [DockStripFixture.ids[1], DockStripFixture.ids[2]])
+        XCTAssertEqual(view.teStrip?.marks.map(\.kind), [.runsOut, .usedUp])
+        XCTAssertTrue(view.quotaSegmentColorRolesForChecks.isEmpty, "no quota colour reaches the strip")
+        XCTAssertTrue(view.noticeMarks.isEmpty, "no notice dot reaches the strip")
+        let spoken = try XCTUnwrap(view.accessibilityLabel())
+        XCTAssertTrue(spoken.hasPrefix("Quota Bar (tucked away): "), spoken)
+        XCTAssertTrue(spoken.contains("runs out early") && spoken.contains("used up"), spoken)
+        fixture.host.teUnreadCount = 2
+        XCTAssertEqual(view.teStrip?.unread, 2, "a new unread alert reaches the strip that is already shown")
+        XCTAssertTrue(view.accessibilityLabel()?.hasPrefix("Quota Bar (tucked away): 2 unread; ") == true)
+        fixture.host.teUnreadCount = 0
+        _ = try fixture.host.prepareSliver(size: size)
+        XCTAssertEqual(view.teStrip?.unread, 0)
+        let withoutUnread = try pixels()
         XCTAssertTrue(view.accessibilityPerformPress())
         XCTAssertEqual(fixture.host.edgePresentation?.state, .expanded)
         _ = try fixture.host.prepareSliver(size: size)
-        XCTAssertEqual(try pixels(), withAlerts, "Reveal leaves persistent quota alerts painted")
+        XCTAssertEqual(try pixels(), withoutUnread, "Reveal leaves the quota marks painted")
         fixture.mutateFirstRowAccount(at: 1) { account in
             var windows = account["windows"] as! [[String: Any]]
             windows[0]["remainingPercent"] = 52
@@ -146,12 +171,14 @@ private actor DockStripEngine: EngineClient {
         projection["forecasts"] = []; fixture.raw["projection"] = projection // the estimate no longer runs out first
         try await fixture.publish()
         _ = try fixture.host.prepareSliver(size: size)
-        XCTAssertEqual(view.quotaSegmentColorRolesForChecks.map(\.remainingPercent), [51, 52, 0])
-        XCTAssertEqual(view.quotaSegmentColorRolesForChecks.map(\.quotaRole), [nil, nil, .critical])
+        XCTAssertEqual(view.teStrip?.marks.map(\.kind), [.usedUp])
+        fixture.host.teUnreadCount = 2
         _ = try await fixture.app.settingsHost.application.editor.commit(SettingsB20Edit.sliverAlert(false))
         _ = try fixture.host.prepareSliver(size: size)
-        XCTAssertTrue(view.quotaSegmentColorRolesForChecks.isEmpty)
-        XCTAssertNotEqual(try pixels(), withAlerts, "Disabling quota alerts must remove actual painted segments")
+        XCTAssertEqual(view.teStrip?.marks, [])
+        XCTAssertEqual(view.teStrip?.unread, 0)
+        XCTAssertEqual(view.accessibilityLabel(), "Quota Bar (tucked away)")
+        XCTAssertNotEqual(try pixels(), withMarks, "Switching the setting off must remove the painted marks")
     }
 
     func testOfficialResetAnnouncementCannotRefillThePersonalRing() async throws {
@@ -265,15 +292,29 @@ private actor DockStripEngine: EngineClient {
         XCTAssertEqual(cockpitOpened.segments, before.segments)
     }
 
-    /// G3-51 (owner, build 12): an empty Codex quota barely showed on the collapsed strip. The prototype
-    /// paints each alarming member's pitch as a glow (clients/official-visuals/dock-aftview-integration/
-    /// face.css:125-130, .sl-segment): a gradient along the strip over the whole pitch, clear at both
-    /// ends and full ink from 40 % to 60 %, at opacity .4; the strip clips it. Checked pixel by pixel
-    /// against the same strip with alerts off. Writes the strip with and without alerts (and an 8x
-    /// enlargement side by side) to dock-visual/g3-51.
-    /// G3-51: the collapsed strip in the state the study renders with three members: one empty-ish member paints the
-    /// red pitch glow and a public reset announcement puts the hollow blue event dot on another member's station.
-    func testG351StripShowsTheGlowAndTheEventDotInOneState() async throws {
+    /// #2859: the "?" cell is marked only where the user has to act. An expired sign-in is; a timeout is not.
+    func testOnlyAFailureTheUserMustActOnIsMarkedUnreadable() async throws {
+        let fixture = try DockStripFixture(shortRemaining: [80, 80, 80], weekly: [80, 80, 80])
+        addTeardownBlock { @MainActor in await fixture.close() }
+        fixture.setPlaceholder(state: "needs_action", code: "login_expired")
+        try await fixture.open(autoHide: true)
+        let size = try XCTUnwrap(fixture.host.edgePresentation?.placement).sliverFrame.size
+        let view = try fixture.host.prepareSliver(size: size)
+        XCTAssertEqual(fixture.host.dockView.presentedReadingsForChecks.count, 4)
+        XCTAssertEqual(view.teStrip?.marks.map(\.kind), [.unreadable])
+        XCTAssertTrue(view.accessibilityLabel()?.contains("unreadable") == true, view.accessibilityLabel() ?? "no label")
+
+        fixture.setPlaceholder(state: "failed", code: "timeout")
+        try await fixture.publish()
+        _ = try fixture.host.prepareSliver(size: size)
+        XCTAssertEqual(fixture.host.dockView.presentedReadingsForChecks.count, 4, "the cell is still there")
+        XCTAssertEqual(view.teStrip?.marks, [])
+        XCTAssertFalse(view.accessibilityLabel()?.contains("unreadable") == true)
+    }
+
+    /// The collapsed strip with a low member and a public reset announcement: since #2859 neither colours it. A 9 %
+    /// member that is not used up and has no early estimate has no mark, and every painted pixel is neutral.
+    func testStripTakesNoQuotaColourAndNoEventDot() async throws {
         let fixture = try DockStripFixture(shortRemaining: [75, 9, 90], weekly: [90, 90, 90])
         addTeardownBlock { @MainActor in await fixture.close() }
         try await fixture.open(autoHide: true)
@@ -290,47 +331,51 @@ private actor DockStripEngine: EngineClient {
         fixture.raw["projection"] = projection
         try await fixture.publish()
         let view = try fixture.host.prepareSliver(size: size, backingScale: 2)
-        XCTAssertEqual(view.quotaSegmentColorRolesForChecks.map(\.quotaRole), [nil, .critical, nil])
-        XCTAssertFalse(view.noticeMarks.isEmpty, "the announced reset paints an event dot on the strip")
-        XCTAssertEqual(view.noticeMarks.first?.notice.key.kind, .resetAnnounced)
-        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: bitmap)
+        XCTAssertEqual(view.teStrip?.marks, [])
+        XCTAssertTrue(view.noticeMarks.isEmpty)
+        let bitmap = try stripBitmap(view)
+        var colourful = 0.0
+        for x in 0..<bitmap.pixelsWide {
+            for y in 0..<bitmap.pixelsHigh {
+                guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.5 else { continue }
+                let parts = [c.redComponent, c.greenComponent, c.blueComponent].map(Double.init)
+                colourful = max(colourful, parts.max()! - parts.min()!)
+            }
+        }
+        XCTAssertLessThan(colourful, 0.05, "no amber, red, blue or green on the strip")
         let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
         let out = root.appendingPathComponent("dock-instrument-checks/dock-visual/g3-51", isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent("after-strip-state3.png"))
     }
 
-    func testG351AlertPitchGlowsLikeThePrototype() async throws {
-        let fixture = try DockStripFixture(shortRemaining: [51, 50, 0], shortRunsOut: [1]) // D474 decision 2: forecast amber
-        addTeardownBlock { @MainActor in await fixture.close() }
-        try await fixture.open(autoHide: true)
-        XCTAssertEqual(fixture.host.edgePresentation?.state, .sliver)
-        let size = try XCTUnwrap(fixture.host.edgePresentation?.placement).sliverFrame.size
-        func capture(_ view: DockSliverView) throws -> NSBitmapImageRep {
-            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            return bitmap
+    /// G3-51: the artwork strip (archived and injected appearances; the app's TE strip has no glow since #2859) paints
+    /// each alarming member's pitch as the prototype does (face.css .sl-segment): a gradient along the strip over the
+    /// whole pitch, clear at both ends and full ink from 40 % to 60 %, at opacity .4. Checked pixel by pixel against
+    /// the same strip without alerts.
+    func testG351AlertPitchGlowsLikeThePrototype() throws {
+        let size = CGSize(width: 4, height: 200)
+        func strip(alerts: Bool) throws -> DockSliverView {
+            let view = DockSliverView(frame: .zero)
+            try view.apply(image: nil, logicalSize: size, scale: 2, accessibilityLabel: "strip", quotaReadings: [
+                .init(subscriptionID: "warning", remainingPercent: 50, quotaRole: alerts ? .warning : nil,
+                      ink: DockInk(234.0 / 255, 193.0 / 255, 123.0 / 255), from: 0.1, through: 0.4),
+                .init(subscriptionID: "critical", remainingPercent: 0, quotaRole: alerts ? .critical : nil,
+                      ink: DockInk(239.0 / 255, 68.0 / 255, 68.0 / 255), from: 0.6, through: 0.9),
+            ])
+            return view
         }
-        let view = try fixture.host.prepareSliver(size: size, backingScale: 2)
+        let view = try strip(alerts: true)
         let segments = view.quotaSegmentColorRolesForChecks
         let critical = try XCTUnwrap(segments.first { $0.quotaRole == .critical })
         let warning = try XCTUnwrap(segments.first { $0.quotaRole == .warning })
         XCTAssertEqual(critical.opacity, 0.4); XCTAssertEqual(warning.opacity, 0.4)
-        XCTAssertEqual(critical.rgbaHex, "#EF4444FF", "--st-low"); XCTAssertEqual(warning.rgbaHex, "#EAC17BFF", "--st-mid")
-        XCTAssertLessThanOrEqual(critical.span.lowerBound, critical.from); XCTAssertGreaterThanOrEqual(critical.span.upperBound, critical.through)
-        let alerted = try capture(view)
-        _ = try await fixture.app.settingsHost.application.editor.commit(SettingsB20Edit.sliverAlert(false))
-        let neutralView = try fixture.host.prepareSliver(size: size, backingScale: 2)
-        XCTAssertTrue(neutralView.quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil })
-        let neutral = try capture(neutralView)
+        let alerted = try stripBitmap(view), neutral = try stripBitmap(try strip(alerts: false))
         XCTAssertEqual(alerted.pixelsWide, neutral.pixelsWide); XCTAssertEqual(alerted.pixelsHigh, neutral.pixelsHigh)
 
-        let vertical = size.height > size.width
-        let length = Double(vertical ? alerted.pixelsHigh : alerted.pixelsWide)
+        let length = Double(alerted.pixelsHigh)
         func colour(_ bitmap: NSBitmapImageRep, along: Int) throws -> [Double] {
-            let cross = (vertical ? bitmap.pixelsWide : bitmap.pixelsHigh) / 2
-            let c = try XCTUnwrap((vertical ? bitmap.colorAt(x: cross, y: along) : bitmap.colorAt(x: along, y: cross))?.usingColorSpace(.sRGB))
+            let c = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: along)?.usingColorSpace(.sRGB))
             return [c.redComponent, c.greenComponent, c.blueComponent].map(Double.init)
         }
         // Colour management between the drawing and the bitmap makes absolute values drift a few levels, so the
@@ -360,53 +405,30 @@ private actor DockStripEngine: EngineClient {
                 XCTAssertEqual(sample.delta / peak, weight, accuracy: 0.08, "\(label) k=\(sample.k)")
             }
         }
-
-        let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
-        let out = root.appendingPathComponent("dock-instrument-checks/dock-visual/g3-51", isDirectory: true)
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        try XCTUnwrap(alerted.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent("after-strip-alerts.png"))
-        try XCTUnwrap(neutral.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent("strip-alerts-off.png"))
-        if let a = alerted.cgImage, let n = neutral.cgImage {
-            let zoom = 8, gap = 40, w = (a.width * zoom) * 2 + gap * 3, h = a.height * zoom + gap * 2
-            if w * h <= 40_000_000, let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
-                c.setFillColor(CGColor(srgbRed: 0.93, green: 0.94, blue: 0.95, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
-                c.interpolationQuality = .none
-                c.draw(a, in: CGRect(x: gap, y: gap, width: a.width * zoom, height: a.height * zoom))
-                c.draw(n, in: CGRect(x: gap * 2 + a.width * zoom, y: gap, width: n.width * zoom, height: n.height * zoom))
-                if let image = c.makeImage(), let rep = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
-                    try rep.write(to: out.appendingPathComponent("after-strip-alerts-vs-off-8x.png"))
-                }
-            }
-        }
     }
 
-    /// G3-58 (batch 2): a collapsed strip whose only low member is at 0% shows a red that is noticeable on its own,
-    /// not merely different from the alerts-off strip. The prototype state (.4 of --st-low at the plateau) is
-    /// pinned by testG351AlertPitchGlowsLikeThePrototype; this adds the absolute visibility at 0%.
-    func testG358CollapsedZeroPercentSliverRedIsVisible() async throws {
+    /// G3-58 (batch 2): a collapsed strip whose only low member is at 0 % says so on its own. Since #2859 that is the
+    /// grey used-up mark in the dark slot, not a red glow.
+    func testG358CollapsedZeroPercentMarkIsVisible() async throws {
         let fixture = try DockStripFixture(shortRemaining: [0, 90, 90], weekly: [90, 90, 90])
         addTeardownBlock { @MainActor in await fixture.close() }
         try await fixture.open(autoHide: true)
         XCTAssertEqual(fixture.host.edgePresentation?.state, .sliver)
         let size = try XCTUnwrap(fixture.host.edgePresentation?.placement).sliverFrame.size
-        func centre(_ view: DockSliverView, _ segment: DockSliverResolvedColorSegment) throws -> [Double] {
-            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            let vertical = size.height > size.width
-            let length = Double(vertical ? bitmap.pixelsHigh : bitmap.pixelsWide)
-            let along = Int((segment.span.lowerBound + segment.span.upperBound) / 2 * length)
-            let cross = (vertical ? bitmap.pixelsWide : bitmap.pixelsHigh) / 2
-            let c = try XCTUnwrap((vertical ? bitmap.colorAt(x: cross, y: along) : bitmap.colorAt(x: along, y: cross))?.usingColorSpace(.sRGB))
+        let view = try fixture.host.prepareSliver(size: size, backingScale: 2)
+        let strip = try XCTUnwrap(view.teStrip)
+        XCTAssertEqual(strip.marks.map(\.kind), [.usedUp])
+        let mark = strip.rect(of: try XCTUnwrap(strip.marks.first), in: view.bounds)
+        func centre() throws -> [Double] {
+            let bitmap = try stripBitmap(view), factor = Double(bitmap.pixelsWide) / Double(view.bounds.width)
+            let c = try XCTUnwrap(bitmap.colorAt(x: Int(Double(mark.midX) * factor), y: Int(Double(mark.midY) * factor))?.usingColorSpace(.sRGB))
             return [c.redComponent, c.greenComponent, c.blueComponent].map(Double.init)
         }
-        let view = try fixture.host.prepareSliver(size: size, backingScale: 2)
-        let critical = try XCTUnwrap(view.quotaSegmentColorRolesForChecks.first { $0.quotaRole == .critical }, "0% is a critical pitch")
-        let red = try centre(view, critical)
+        let marked = try centre()
         _ = try await fixture.app.settingsHost.application.editor.commit(SettingsB20Edit.sliverAlert(false))
-        let neutralView = try fixture.host.prepareSliver(size: size, backingScale: 2)
-        let neutral = try centre(neutralView, critical)
-        XCTAssertGreaterThan(red[0] - max(red[1], red[2]), 0.10, "the 0% pitch reads red against its own green and blue: \(red)")
-        XCTAssertGreaterThan(red[0] - neutral[0], 0.05, "and clearly redder than the alerts-off strip: \(red) vs \(neutral)")
+        _ = try fixture.host.prepareSliver(size: size, backingScale: 2)
+        let empty = try centre()
+        XCTAssertGreaterThan(marked[0] - empty[0], 0.15, "the mark stands out of the empty slot: \(marked) vs \(empty)")
+        XCTAssertEqual(marked[0], marked[1], accuracy: 0.05, "and is grey: \(marked)")
     }
 }

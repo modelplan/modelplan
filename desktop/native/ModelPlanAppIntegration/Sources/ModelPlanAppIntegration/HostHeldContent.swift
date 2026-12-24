@@ -58,6 +58,7 @@ enum HostHeldContent {
                 fullWindowIDs: row.fullWindowIDs.intersection(shown))
             next.expiryTimes = row.expiryTimes.filter { shown.contains($0.key) && $0.value > now }
             next.officialResets = row.officialResets
+            next.needsUser = row.needsUser
             rows[input.id] = next
         }
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
