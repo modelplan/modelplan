@@ -188,8 +188,9 @@ func TestAccountingImportedDayKeepsUnrelatedUsage(t *testing.T) {
 	}
 }
 
-// A Codex fork rewrites the times of what it copies; the replay rule drops those copies, so the
-// timing usage of its unread parent stays and each response counts once.
+// A Codex fork rewrites the times of what it copies. Accounting never read this parent, so nothing
+// shows that the two responses are copies: they count on the fork beside the parent's timing usage.
+// Known cost of #2741: guessing them from their times also dropped a fork's own usage.
 func TestAccountingForkOfUnreadCodexSession(t *testing.T) {
 	utc(t)
 	grantLocalHistory(t)
@@ -206,7 +207,7 @@ func TestAccountingForkOfUnreadCodexSession(t *testing.T) {
 	writeLines(t, fork, slices.Concat([]string{cx(3600, "session_meta", `{"id":"fork","forked_from_id":"parent","source":"cli"}`), cx(3600, "turn_context", high),
 		count(3600.1, 100), count(3600.2, 200)}, cxTurnLines(4000, high, 60, req{out: 1000, gen: 10, ttft: 1}))...)
 	observeCx(t, cache, now, fork)
-	if n, out := usageOf(t, view(t, cache, now), "codex"); n != 3 || out != 1300 {
-		t.Fatalf("usage = %d requests, %d output; want 3, 1300", n, out)
+	if n, out := usageOf(t, view(t, cache, now), "codex"); n != 5 || out != 1600 {
+		t.Fatalf("usage = %d requests, %d output; want 5, 1600", n, out)
 	}
 }

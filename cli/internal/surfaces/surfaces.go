@@ -191,6 +191,9 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	default:
 		row.Value, row.Unit = b.number(m)
 		row.Bar, row.Detail = b.bar(m), b.after(m.window.ResetsAt)
+		if m.window.OneTime {
+			row.Detail = b.expires(m.window.ExpiresAt)
+		}
 		if m.displayUsedUp() {
 			row.Detail = b.back(m.returnsAt)
 		}
@@ -206,6 +209,11 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Emphasis = wire.SurfaceEmphasisNone
 	}
 	return row
+}
+
+// keptAfterFailure: the verdict keeps the reading as old although the last read failed (#2592).
+func (m member) keptAfterFailure() bool {
+	return m.State == rows.QuotaStateStale && m.account.LastFailure != nil && m.account.LastFailure.Code != rows.CodeOK
 }
 
 // old: the number is a kept one, from before a failure or from too long ago.
@@ -426,6 +434,8 @@ func (b *builder) spoken(m member) rows.Text {
 				out = plus(out, wordf("，%s额度预计 %s后用完", ", %s quota runs out in %s", forecast, b.span(m.runsOutAt)))
 			case m.risk():
 				out = plus(out, wordf("，预计 %s后用完", ", runs out in %s", b.span(m.runsOutAt)))
+			case m.window.OneTime:
+				out = plus(out, wordf("，%s", ", %s", b.expires(m.window.ExpiresAt)))
 			case until != nil && until.After(b.in.Now):
 				out = plus(out, wordf("，%s后重置", ", resets in %s", b.span(until)))
 			default:
@@ -512,6 +522,12 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		return expired, updates
 	case spent && !room && len(metered) > 0:
 		return plus(text("额度都用完了 · 按量可用：", "Quotas used up · pay-as-you-go: "), joinNames(metered, "、", ", ")), earliest()
+	case slices.ContainsFunc(list, member.keptAfterFailure) && !slices.ContainsFunc(list, func(m member) bool {
+		return m.State != rows.QuotaStateFailed && m.State != rows.QuotaStateConsent && !m.keptAfterFailure()
+	}):
+		// #2592: a kept reading after a failed read is no calm state either, also beside one that waits for consent and
+		// is read by nobody. Failed readings alone fall through below.
+		return text("现在都读不到", "Nothing can be read right now"), text("点它那一行看原因", "click its row for the reason")
 	case room || len(metered) > 0:
 		return text("7天内没有已知变化", "No known changes in the next 7 days"), rows.Text{}
 	case state == wire.SurfaceLoading:

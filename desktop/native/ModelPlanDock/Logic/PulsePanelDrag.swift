@@ -37,8 +37,9 @@ struct PulsePanelDrag {
         #else
         alwaysAttached = false; snapDistance = snapIn; breakDistance = snapOut
         #endif
-        heldDisplay = placement.displayID
-        heldEdge = placement.edge
+        // A floating widget holds no edge: it snaps only when it comes within the snap distance.
+        heldDisplay = placement.floating == nil ? placement.displayID : nil
+        heldEdge = placement.floating == nil ? placement.edge : nil
     }
 
     mutating func beginMovement(at pointer: CGPoint) -> Bool {
@@ -145,15 +146,26 @@ struct PulsePanelDrag {
         heldDisplay = attached ? display.id : nil
         heldEdge = attached ? edge : nil
         let layout = layouts.first { $0.displayID == display.id && $0.edge == edge }
-        return (preference(display: display, edge: edge, pointer: pointer, layout: layout, useGrab: !alwaysAttached), attached)
+        let shown = preference(display: display, edge: edge, pointer: pointer, layout: layout, useGrab: !alwaysAttached)
+        return (resting(shown, attached: attached, pointer: pointer, display: display, layout: layout), attached)
     }
 
     /// Commits the edge the carry shows at the release point (the held rail
-    /// while attached), and the nearest edge only for a floating release.
+    /// while attached); a floating release also carries the spot it showed.
     func release(pointer: CGPoint, display: DockDisplayArea, layouts: [DockEdgeLayout]) -> DockEdgePreference {
-        let edge = attachment(pointer: pointer, display: display, layouts: layouts).edge
+        let (edge, attached) = attachment(pointer: pointer, display: display, layouts: layouts)
         let layout = layouts.first { $0.displayID == display.id && $0.edge == edge }
-        return preference(display: display, edge: edge, pointer: pointer, layout: layout, useGrab: !alwaysAttached)
+        let shown = preference(display: display, edge: edge, pointer: pointer, layout: layout, useGrab: !alwaysAttached)
+        return resting(shown, attached: attached, pointer: pointer, display: display, layout: layout)
+    }
+
+    private func resting(_ value: DockEdgePreference, attached: Bool, pointer: CGPoint,
+                         display: DockDisplayArea, layout: DockEdgeLayout?) -> DockEdgePreference {
+        guard !attached, let layout else { return value }
+        var value = value
+        value.floating = DockFloatingRest(
+            frame: floatingFrame(pointer: pointer, size: layout.expandedSize, visible: display.usableFrame), on: display)
+        return value
     }
 
     func floatingFrame(pointer: CGPoint, size: CGSize, visible: CGRect) -> CGRect {

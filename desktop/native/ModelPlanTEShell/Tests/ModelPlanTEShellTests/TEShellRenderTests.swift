@@ -180,12 +180,12 @@ final class TEShellRenderTests: XCTestCase {
   @MainActor
   func testWriteCompactMetalFrames() async throws {
     let r = try renderer()
-    let glanceSize = CGSize(width: 352, height: 396)
+    let glanceSize = CGSize(width: 368, height: 424)
     let glanceKeys = [
-      CGRect(x: 180, y: 12, width: 76, height: 24),
-      CGRect(x: 264, y: 12, width: 76, height: 24),
+      CGRect(x: 196, y: 20, width: 76, height: 24),
+      CGRect(x: 280, y: 20, width: 76, height: 24),
     ]
-    let glanceGlass = CGRect(x: 10, y: 42, width: 332, height: 344)
+    let glanceGlass = CGRect(x: 10, y: 50, width: 348, height: 364)
     for theme in TEShellScene.themes {
       for scale in [CGFloat(1), 2] {
         let glance = TECompactPlate.Request(size: glanceSize, radius: 12, reflectionHeight: 352,

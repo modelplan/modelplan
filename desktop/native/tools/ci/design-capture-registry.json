@@ -1,5 +1,23 @@
 {
   "default": "settings-general",
+  "surfaces": [
+    {
+      "path": "desktop/native/ModelPlanSettings/Sources/",
+      "scenarios": ["settings-general", "2487-te-settings", "2417-settings-alerts"]
+    },
+    {
+      "path": "desktop/native/ModelPlanTEShell/Sources/",
+      "scenarios": ["2487-te-deck", "2404-te-window-frames"]
+    },
+    {
+      "path": "desktop/native/ModelPlanCockpitShell/Sources/",
+      "scenarios": ["2487-te-deck"]
+    },
+    {
+      "path": "desktop/native/ModelPlanCockpitWeb/Sources/",
+      "scenarios": ["2487-te-deck", "2487-te-usage", "2487-te-where", "2525-te-models", "2487-te-alerts"]
+    }
+  ],
   "scenarios": {
     "settings-general": {
       "filter": "G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral",

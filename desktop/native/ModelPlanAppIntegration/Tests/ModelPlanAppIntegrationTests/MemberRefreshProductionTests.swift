@@ -12,6 +12,11 @@ private actor MemberRefreshTestClient: EngineClient {
     let context = EngineDeliveryContext(sessionID: "synthetic-refresh", floor: .init(storeEpoch: "synthetic-refresh", generation: 1), revision: 1)
     var outcome: WireMemberRefreshResult = try! .init(outcome: .started)
     var calls = 0
+    var sent = 0
+    /// Stands for the wait between the app's check and the send.
+    var whilePreparing: (@Sendable () async -> Void)?
+    func setWhilePreparing(_ work: @escaping @Sendable () async -> Void) { whilePreparing = work }
+    func sentCount() -> Int { sent }
     init(store: EngineStore, supported: Bool = true) { self.store = store; self.supported = supported }
     nonisolated func isCurrent(_ value: EngineDeliveryContext) -> Bool { value.sessionID == "synthetic-refresh" && value.revision == 1 }
     func supportsCapability(_ capability: String) async -> Bool { supported && capability == "memberRefreshV1" }
@@ -28,7 +33,11 @@ private actor MemberRefreshTestClient: EngineClient {
         guard request.member != nil else { throw EngineClientError.unsupportedCapability }
         calls += 1
         let id = WireRequestID.string("member-\(calls)")
+        await whilePreparing?()
         await prepared(id)
+        // As ProcessEngineClient does: a task cancelled by now sends nothing.
+        if Task.isCancelled { throw EngineClientError.interrupted(.notSent) }
+        sent += 1
         let envelope = try WireEnvelope(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: outcome)
         await store.consume(.response(requestID: id, .memberRefresh(.init(envelope: envelope, delivery: context))))
         return .init(requestID: id)
@@ -50,6 +59,35 @@ private actor MemberRefreshTestClient: EngineClient {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(app.memberRefreshAdapter)
         XCTAssertFalse(app.composition.dock.ringRefreshAvailable)
+        await app.composition.stop()
+    }
+    /// #2672: the subscription is hidden after the request was admitted and before it is sent.
+    func testASubscriptionHiddenWhileItsRefreshWaitsSendsNothing() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("member-hidden-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
+        let member = try XCTUnwrap(EngineAccountMemberCatalogue(rows: rows.projection.rows).members.first { $0.isStable && ($0.account.subscriptionRef != nil || $0.account.accountLocator != nil) })
+        var client: MemberRefreshTestClient?
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in let value = MemberRefreshTestClient(store: store); client = value; return value }, activateSettings: {})
+        defer { app.composition.dock.close() }
+        await app.prepare()
+        await app.composition.start()
+        for _ in 0..<100 { if app.memberRefreshAdapter != nil { break }; try await Task.sleep(for: .milliseconds(10)) }
+        let adapter = try XCTUnwrap(app.memberRefreshAdapter)
+        let engine = try XCTUnwrap(client)
+        let id = member.id
+        await engine.setWhilePreparing {
+            _ = try? await app.foundationStore.update { $0.subscriptions.hiddenIDs = [id] }
+            await app.settingsCoordinatorForChecks.reload()
+        }
+        // In its own task, as the app sends it: the refusal cancels the task that sends.
+        let request = Task { @MainActor in try await adapter.request(member: member, delivery: engine.context) }
+        do { try await request.value; XCTFail("A hidden subscription must not be refreshed") }
+        catch EngineClientError.interrupted(.notSent) {}
+        XCTAssertTrue(app.composition.isHidden(id), "the subscription was hidden during the wait")
+        let sent = await engine.sentCount()
+        XCTAssertEqual(sent, 0)
         await app.composition.stop()
     }
     func testNormalEntryInstallsNegotiatedAdapterAndMapsOutcomes() async throws {

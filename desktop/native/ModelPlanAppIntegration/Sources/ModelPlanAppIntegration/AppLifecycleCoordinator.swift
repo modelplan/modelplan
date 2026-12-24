@@ -84,6 +84,8 @@ extension AppLifecycleState {
     )
     var onStateChange: ((AppLifecycleState, AppLifecycleState) -> Void)?
     var onClockChange: (() -> Void)?
+    /// Awaited before every engine start: what the engine must know ahead of its first automatic read.
+    var beforeStart: (@MainActor () async -> Void)?
 
     init(store: EngineStore, client: any EngineClient) {
         self.store = store
@@ -169,6 +171,11 @@ extension AppLifecycleState {
                     let revision = self.intentRevision
                     await self.client.system(.wake, at: wokeAt)
                     guard revision == self.intentRevision, self.wokeAt == wokeAt else { continue }
+                }
+                if let beforeStart = self.beforeStart {
+                    let revision = self.intentRevision
+                    await beforeStart()
+                    guard revision == self.intentRevision else { continue }
                 }
                 self.engineRequested = true
                 self.startFailed = false

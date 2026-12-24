@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { parseDeclaration, plan, registryProblems } from "../design-captures-plan.mjs";
+import { missingDeclaration, parseDeclaration, plan, registryProblems } from "../design-captures-plan.mjs";
 
 const registry = JSON.parse(fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
 
@@ -40,6 +40,29 @@ test("an unknown id or empty declaration is rejected", () => {
   assert.match(parseDeclaration("Design-captures:", registry).error, /lists no scenario/);
   assert.match(parseDeclaration("Design-captures: a,,b", registry).error, /Unknown/);
   assert.match(parseDeclaration("Design-captures: x", { default: "x", scenarios: {} }).error, /registry is invalid/);
+});
+
+const SETTINGS = "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsGrid.swift";
+
+test("a change to a captured surface without a declaration fails and names what to declare", () => {
+  for (const body of ["", null, "Visual-change: deck", "Visual-change: none\nVisual-change: deck", "Visual-change:", "see Design-captures: below"]) {
+    const { error } = plan(body, registry, ["docs/x.md", SETTINGS]);
+    assert.match(error ?? "", /changes desktop\/native\/ModelPlanSettings\/Sources\/.*Design-captures: <id>.*settings-general, 2487-te-settings.*Visual-change: none/, String(body));
+  }
+  for (const body of ["Design-captures: 2487-te-settings", "Visual-change: none", "**Visual-change:** `none`; order only"]) {
+    assert.equal(plan(body, registry, [SETTINGS]).error, undefined, body);
+  }
+  for (const path of ["desktop/native/ModelPlanSettings/Tests/X.swift", "desktop/cockpit/src/deck.ts", "docs/x.md"]) {
+    assert.equal(missingDeclaration("Visual-change: deck", [path], registry), null, path);
+  }
+});
+
+test("registered surfaces are directories that exist and name registered scenarios", () => {
+  assert.ok(registry.surfaces.length);
+  for (const s of registry.surfaces) assert.ok(fs.statSync(new URL(`../../${s.path}`, import.meta.url)).isDirectory(), s.path);
+  for (const bad of [{ path: "a", scenarios: ["settings-general"] }, { path: "../a/", scenarios: ["settings-general"] }, { path: "a/", scenarios: [] }, { path: "a/", scenarios: ["nope"] }]) {
+    assert.notDeepEqual(registryProblems({ ...registry, surfaces: [bad] }), [], JSON.stringify(bad));
+  }
 });
 
 test("the plan carries the registry entry and whether npm is needed", () => {
@@ -276,4 +299,24 @@ test("the images of scenarios that passed survive a later failure, and nothing o
   assert.equal(upload.if, "failure()");
   assert.match(upload.with.name, /^design-captures-partial-pr-/);
   assert.equal(upload.with.path, "${{ runner.temp }}/design-captures-passed/");
+});
+
+test("the workflow's declaration step fails before the build on a missing declaration", { skip: !HAVE_YAML }, (t) => {
+  const workflow = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/design-captures.yml", import.meta.url), "utf8"));
+  const step = workflow.doc.jobs["design-captures"].steps.find((item) => item.id === "plan");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-plan-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const file of ["scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json"]) {
+    fs.cpSync(new URL(`../../${file}`, import.meta.url), path.join(dir, "trusted", file));
+  }
+  const output = path.join(dir, "output");
+  for (const [body, status] of [["Visual-change: deck", 1], ["Visual-change: none", 0], ["Design-captures: 2487-te-settings", 0]]) {
+    fs.writeFileSync(output, "");
+    fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\ncase "$*" in *"/pulls/7/files"*) echo ${SETTINGS};; *) echo '${body}';; esac\n`, { mode: 0o755 });
+    const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], { cwd: dir, encoding: "utf8",
+      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", PR: "7" } });
+    assert.equal(r.status, status, body + r.stdout + r.stderr);
+    assert.equal(/^::error::This PR changes .*Design-captures: <id>/m.test(r.stdout), status === 1, r.stdout);
+    assert.equal(fs.readFileSync(output, "utf8").includes("plan="), status === 0);
+  }
 });
