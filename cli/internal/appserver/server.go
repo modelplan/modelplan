@@ -61,6 +61,10 @@ type Config struct {
 	// wait ends, and the subscriber then gets one update. Nil never holds.
 	HoldUpdates    func() bool
 	LastErrorClass func() string // a fixed class from store, for diagnostics/get
+	// DesktopNoticeMarksPath enables desktop notices for a writable app engine.
+	DesktopNoticeMarksPath string
+	DesktopPaceRule        DesktopPaceRule
+	Now                    func() time.Time // desktop notice clock
 	// Shorter durations are for synthetic transport tests; zero uses wire limits.
 	WriteTimeout   time.Duration
 	RequestTimeout time.Duration
@@ -89,6 +93,9 @@ type Server struct {
 	unreadAcknowledged                              bool  // the user's own change: sent even while updates are held
 	viewBeforeQuery                                 *View // last refreshed view, for control notifications and quiet time
 	viewToken                                       any   // what view was built from, for a ViewReuse backend (WP-17)
+	noticeSettings                                  *wire.DesktopNoticeSettings
+	notices                                         noticeState
+	noticeTimer                                     *time.Timer
 	sequence                                        uint64
 	active                                          map[string]activeRequest
 	normal, queries, controls                       int
@@ -151,6 +158,9 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 		defer s.mu.Unlock()
 		if s.unreadTimer != nil {
 			s.unreadTimer.Stop()
+		}
+		if s.noticeTimer != nil {
+			s.noticeTimer.Stop()
 		}
 	}()
 	s.out = newOutbound(s.ctx, s.stop, out, s.config.WriteTimeout, s.mayEmit)
@@ -432,6 +442,9 @@ func (s *Server) dispatch(r wire.Request) {
 		return
 	}
 	switch r.Method {
+	case "desktopNotices/configure":
+		s.dispatchDesktopNoticeSettings(r)
+		return
 	case "unread/acknowledge":
 		s.dispatchUnreadAcknowledgement(r)
 		return
@@ -683,6 +696,9 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 				var unread *wire.UnreadState
 				if reply.subscribe {
 					s.subscribed = true
+					if s.notices.at.IsZero() {
+						s.updateDesktopNoticesLocked(s.view)
+					}
 					s.armAccountTodayDeadline(s.view)
 					s.armUnreadDeadlineLocked(time.Now())
 					reply.Scopes = s.view.Scopes
@@ -809,6 +825,9 @@ func (s *Server) capabilities() []string {
 	supported := []string{"rows", "consent", "credentials", "diagnostics"}
 	if c, ok := s.backend.(Capabilities); ok {
 		supported = c.Capabilities()
+	}
+	if s.clientCapabilities[CapabilityDesktopNoticesV1] && s.config.DesktopNoticeMarksPath != "" {
+		supported = append(supported, CapabilityDesktopNoticesV1)
 	}
 	if s.clientCapabilities[CapabilityUnreadRecordsV1] {
 		supported = append(supported, CapabilityUnreadRecordsV1)
@@ -986,7 +1005,8 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	held = held && !s.unreadAcknowledged
 	now := time.Now()
 	unreadChanged := s.updateUnreadLocked(v, now)
-	changed := unreadChanged || !reflect.DeepEqual(current, v)
+	noticesChanged := s.updateDesktopNoticesLocked(v)
+	changed := unreadChanged || noticesChanged || !reflect.DeepEqual(current, v)
 	if !changed && !s.rowsPending && !consentChanged && !healthChanged {
 		s.view.accountTodayDeadline = v.accountTodayDeadline
 		if s.subscribed {
@@ -1045,6 +1065,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			// same sequence at publication time and use that clock for the next wake.
 			publishAt := time.Now()
 			unread := s.unreadSnapshotLocked(publishAt)
+			notices := s.desktopNoticesLocked()
 			s.rowsPending, s.unreadAcknowledged = false, false
 			s.armAccountTodayDeadline(v)
 			s.armUnreadDeadlineLocked(publishAt)
@@ -1054,6 +1075,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			if publicationStateEnabled {
 				projection.PublicationState = v.PublicationState
 			}
+			projection.DesktopNotices = notices
 			s.out.rowsMessage(unreadFrame{notification(session, "rows/changed", v.Stamp, v.Scopes, wire.RowsSnapshot{Sequence: seq, Projection: projection}), unread}, v.Stamp, func(error) {
 				s.mu.Lock()
 				if s.sequence == seq {
@@ -1061,7 +1083,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 				}
 				s.mu.Unlock()
 				s.scheduleRefresh()
-			})
+			}, s.desktopNoticeFrameCheck(seq, notices))
 			return nil
 		}); err != nil {
 			s.retryRefresh()

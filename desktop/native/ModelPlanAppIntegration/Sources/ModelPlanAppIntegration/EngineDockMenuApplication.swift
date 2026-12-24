@@ -537,6 +537,7 @@ struct StatusNoticePresentation {
             self.updateReaderKeyCapability()
             self.updateSettingsContext(); self.renderMenu(); self.console?.render()
             self.revealPendingWidgetIfReadable()
+            self.revealDesktopNoticeIfReady()
             #if MODELPLAN_U6_DRIVE
             if self.composition.provider.dockContent.status == .cleared { self.driveGuard?.recordClear() }
             #endif
@@ -740,6 +741,32 @@ struct StatusNoticePresentation {
     var currentSettingsContext: SettingsPageContext { settings.editor.context }
     /// Checks drive the app's own Settings coordinator (the one the Dock catalogue reports to).
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
+    private var pendingDesktopNotice: (WireDesktopNoticeForm, String)?
+
+    func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String) {
+        pendingDesktopNotice = (form, subscription)
+        revealDesktopNoticeIfReady()
+    }
+
+    private func revealDesktopNoticeIfReady() {
+        guard let (form, subscription) = pendingDesktopNotice, !terminating, !setupActive,
+              lifecycleCoordinator != nil, settingsAvailable, form == .diagnostics || !lifecyclePaused else { return }
+        if form == .deck, composition.store.snapshot.rows == nil { return }
+        pendingDesktopNotice = nil
+        switch form {
+        case .deck:
+            guard let member = composition.accountMembers.members.first(where: { $0.subscriptionRef == subscription }),
+                  composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs.contains(member.id) != true else { return }
+            teEntry.handle(.widgetTile(member.id), display: teStatusDisplay)
+        case .glance:
+            teEntry.handle(.menuOpenGlance, display: teStatusDisplay)
+        case .diagnostics:
+            Task { await presentSettings(paneID: "diagnostics") }
+        case .unknown:
+            break
+        }
+    }
+
     public func presentSettings(paneID: String? = nil) async { await settingsHost.present(paneID: paneID) }
     /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
     /// (`supported`, `detected` or a detected tool's id), highlighted.
@@ -1287,6 +1314,7 @@ struct StatusNoticePresentation {
             dockHelp?.resume()
             revealPendingWidgetIfReadable()
             renderMenu()
+            revealDesktopNoticeIfReady()
             if let open = launchOpen {
                 launchOpen = nil
                 let kept = launchActed; launchActed = nil
@@ -1559,7 +1587,7 @@ struct StatusNoticePresentation {
             LaunchTimingLog.shared.mark("prepared")
             await beginSetupAtLaunch()
             guard !terminating else { return }
-            startLifecycle(); renderMenu()
+            startLifecycle(); renderMenu(); revealDesktopNoticeIfReady()
             LaunchTimingLog.shared.mark("lifecycle-started")
         }
     }

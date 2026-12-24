@@ -120,6 +120,7 @@ type RowsSnapshot struct {
 // RowsProjection excludes consent context, which belongs only in Envelope.
 // The standalone desktop projection retains its independent legacy contract.
 type RowsProjection struct {
+	DesktopNotices   *[]DesktopNotice      `json:"desktopNotices,omitempty" schema:"maxItems=128" null:"forbidden"`
 	PublicationState PublicationCacheState `json:"publicationState,omitempty" null:"forbidden"`
 	ResetEvents      *[]rows.ResetEvent    `json:"resetEvents,omitempty" null:"forbidden"`
 	Unread           *UnreadState          `json:"unread,omitempty" null:"forbidden"`
