@@ -6,6 +6,7 @@ import results from "../ci-ok/results.json" with { type: "json" };
 import { DRAFT_DEFERRED_TITLE, GROUP_WAIT_MS, QUEUE_WORKFLOWS, latestRuns, queueRunScope } from "./rules.mjs";
 
 const OK = new Set(["success", "skipped", "neutral"]);
+export const endedRed = (run) => run?.status === "completed" && !OK.has(run.conclusion);
 // GitHub requires a result of the workflows in results.json; the gate of a group also waits for every other queue workflow.
 const REQUIRED = new Set(Object.keys(results)), GROUP_REQUIRED = new Set([...REQUIRED, ...QUEUE_WORKFLOWS]);
 export const groupRuns = (repo, sha) => (run) => run.head_sha === sha && queueRunScope(repo)(run);
@@ -15,7 +16,7 @@ export const headRuns = (repo, sha) => (run) => run.head_sha === sha && run.even
 // required is unfinished, or the commit is old enough for the rules' own time limits, which no completion announces.
 export function unfinishedRequired(runs, scope, now = Date.now()) {
   const latest = latestRuns(runs, scope, { keepCancelled: true });
-  if (latest.some((run) => run.status === "completed" && !OK.has(run.conclusion))) return null;
+  if (latest.some(endedRed)) return null;
   if (!latest.every((run) => now - Date.parse(run.created_at) < GROUP_WAIT_MS)) return null;
   // The end of a run deferred for a draft starts no gate job (merge-gates.yml), so nothing may wait for it.
   return latest.find((run) => run.status !== "completed" && run.display_title !== DRAFT_DEFERRED_TITLE
