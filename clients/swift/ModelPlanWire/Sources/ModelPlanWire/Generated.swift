@@ -1892,6 +1892,7 @@ public struct RowsRow: Codable, Sendable {
     public let `expiresAt`: WireTimestamp?
     public let `stateAfterExpiry`: RowsExpiryState?
     public let `quotaDisplay`: [RowsQuotaDisplay]?
+    public let `localUsage`: String?
     public let invalid: Bool
     private enum CodingKeys: String, CodingKey {
         case `refreshNotBefore`
@@ -1909,8 +1910,9 @@ public struct RowsRow: Codable, Sendable {
         case `expiresAt`
         case `stateAfterExpiry`
         case `quotaDisplay`
+        case `localUsage`
     }
-    public init(`refreshNotBefore`: WireTimestamp? = nil, `id`: String, `kind`: RowsKind, `order`: Int, `name`: RowsName, `vendorKey`: String? = nil, `surfaces`: [RowsSurface], `consent`: RowsConsent, `state`: RowsState, `reason`: RowsReason, `nextStep`: RowsNextStep? = nil, `accounts`: [RowsAccount], `expiresAt`: WireTimestamp? = nil, `stateAfterExpiry`: RowsExpiryState? = nil, `quotaDisplay`: [RowsQuotaDisplay]? = nil) throws {
+    public init(`refreshNotBefore`: WireTimestamp? = nil, `id`: String, `kind`: RowsKind, `order`: Int, `name`: RowsName, `vendorKey`: String? = nil, `surfaces`: [RowsSurface], `consent`: RowsConsent, `state`: RowsState, `reason`: RowsReason, `nextStep`: RowsNextStep? = nil, `accounts`: [RowsAccount], `expiresAt`: WireTimestamp? = nil, `stateAfterExpiry`: RowsExpiryState? = nil, `quotaDisplay`: [RowsQuotaDisplay]? = nil, `localUsage`: String? = nil) throws {
         self.`refreshNotBefore` = `refreshNotBefore`
         self.`id` = `id`
         self.`kind` = `kind`
@@ -1926,6 +1928,7 @@ public struct RowsRow: Codable, Sendable {
         self.`expiresAt` = `expiresAt`
         self.`stateAfterExpiry` = `stateAfterExpiry`
         self.`quotaDisplay` = `quotaDisplay`
+        self.`localUsage` = `localUsage`
         self.invalid = false
         try validate()
     }
@@ -1947,6 +1950,8 @@ public struct RowsRow: Codable, Sendable {
         self.`stateAfterExpiry` = try? c.decodeIfPresent(RowsExpiryState.self, forKey: .`stateAfterExpiry`)
         if c.contains(.`quotaDisplay`), try c.decodeNil(forKey: .`quotaDisplay`) { throw WireDecodeError.invalidIdentity }
         self.`quotaDisplay` = try? c.decodeIfPresent([RowsQuotaDisplay].self, forKey: .`quotaDisplay`)
+        if c.contains(.`localUsage`), try c.decodeNil(forKey: .`localUsage`) { throw WireDecodeError.invalidIdentity }
+        self.`localUsage` = try? c.decodeIfPresent(String.self, forKey: .`localUsage`)
         self.invalid = false
         try validate()
     }
@@ -1968,6 +1973,7 @@ public struct RowsRow: Codable, Sendable {
         try c.encode(`expiresAt`, forKey: .`expiresAt`)
         try c.encode(`stateAfterExpiry`, forKey: .`stateAfterExpiry`)
         try c.encodeIfPresent(`quotaDisplay`, forKey: .`quotaDisplay`)
+        try c.encodeIfPresent(`localUsage`, forKey: .`localUsage`)
     }
     private func validate() throws {
         guard !invalid else { throw WireDecodeError.invalidRowEncoding }
@@ -1995,6 +2001,7 @@ public struct RowsRow: Codable, Sendable {
         self.expiresAt = nil
         self.stateAfterExpiry = nil
         self.quotaDisplay = nil
+        self.localUsage = nil
         self.invalid = true
     }
 }

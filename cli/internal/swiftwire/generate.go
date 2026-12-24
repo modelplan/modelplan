@@ -592,6 +592,7 @@ func emitStruct(b *bytes.Buffer, d *declaration) {
         self.expiresAt = nil
         self.stateAfterExpiry = nil
         self.quotaDisplay = nil
+        self.localUsage = nil
         self.invalid = true
     }`)
 	}

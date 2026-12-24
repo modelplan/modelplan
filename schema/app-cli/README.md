@@ -384,6 +384,16 @@ is `other`, and `displayUntil` is never later, with `displayEnds: "retention"`.
 A client words it as an expiry and draws no reset. Without the capability the
 field is removed, and the window reads as one with no known reset.
 
+`localUsageV1` (#2991) adds optional `localUsage` on a tool row: what is known of
+the tool's local usage records. `not_offered` means no reader exists,
+`consent_required` that it is not allowed yet, `empty` that it ran and the last
+30 days hold nothing, and `not_counted` that records exist but the usage totals,
+which sum the history ledgers only, leave them out. Other values are the
+reader's own codes (`stale`, `partial`, `not_detected`, `not_supported_yet`,
+`denied`, `off`, `privacy_blocked`). The field is absent for a tool whose figures come
+from the ledgers. The cockpit's `history.providerHistory` carries the same code
+from the same function. Without the capability the field is removed.
+
 `surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
 content of the two native forms, the Glance and the widget: rows in the shared
 order, numbers, marks, the conclusion, what VoiceOver says, all in both

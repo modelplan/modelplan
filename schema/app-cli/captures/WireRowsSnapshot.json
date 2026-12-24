@@ -313,7 +313,8 @@
               }
             ]
           }
-        ]
+        ],
+        "localUsage": "synthetic"
       }
     ],
     "rowsSummary": {

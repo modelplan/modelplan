@@ -11,7 +11,7 @@ import { effortMark } from './dot.js';
 import type { QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
-import { quotaUsageView, usageNumber } from './usage-data.js';
+import { missingUsageWords, quotaUsageView, usageNumber } from './usage-data.js';
 
 export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
   const locale = c.appearance.locale;
@@ -47,6 +47,10 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
           '</sup></b><small class="te-home-line-two">' + c.text('payAsYouGo') + ' · ' + c.text('noReset') + '</small>';
       }
     }
+    // #2991: midnight changes nothing for a tool that the totals do not count, so its state comes first.
+    const missing = usage ? undefined : missingUsageWords(c.model?.data, row, locale);
+    if (missing) return '<small class="te-home-line-one" title="' + html(missing.title) + '">' + html(missing.short) + '</small>' +
+      (missing.detail ? '<small class="te-home-line-two" title="' + html(missing.title) + '">' + html(missing.detail) + '</small>' : '');
     // D895 B1: English breaks the sentence over two lines ("Nothing recorded" / "today yet"); Chinese is one line.
     if (newDay) return usageWords.noTodayHome.map((line, index) => '<small class="te-home-line-' + (index ? 'two' : 'one') + '">' + html(line) + '</small>').join('');
     if (!usage) return '<small class="te-home-line-one">' + usageWords.noRecord +

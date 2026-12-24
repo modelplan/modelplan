@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { teCommonWords } from '../../strings/te/common.js';
+import { teHomeQuotaWords } from '../../strings/te/quota.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import type { CockpitRange } from '../../range.js';
 import type { QuotaRow } from './quota.js';
@@ -92,19 +93,44 @@ export function fitHistoryNotices(root: HTMLElement) {
   }
 }
 
+const historyState = (data: WireCockpitData | undefined, row: QuotaRow) =>
+  data?.history?.providerHistory?.find(entry => entry.tool === row.row.id)?.availability;
+
 /** The reader's local-history status is independent of quota consent. */
 export function providerHistoryNotice(data: WireCockpitData | undefined, selected: QuotaRow | undefined, locale: keyof typeof teUsageWords): string | undefined {
   if (!selected) return undefined;
   const words = teUsageWords[locale];
-  const status = data?.history?.providerHistory?.find(entry => entry.tool === selected.row.id)?.availability;
-  switch (status) {
+  switch (historyState(data, selected)) {
     case 'consent_required': return words.historyConsent;
     case 'not_detected': return words.historyMissing;
     case 'not_supported_yet': return words.historyFormat;
     case 'off': case 'denied': case 'privacy_blocked': return words.historyUnavailable;
     case 'stale': return words.historyPending;
     case 'partial': return words.historyPartial;
+    case 'empty': return words.historyEmpty;
+    case 'not_counted': return words.historyNotCounted;
+    case 'not_offered': return words.historyNotOffered;
     default: return undefined;
+  }
+}
+
+/** #2991: a subscription without a figure says what the engine knows of its tool's local usage, in two short lines and a whole
+ *  sentence. Undefined when the engine names no state, because the tool's figures come from the totals themselves. */
+export function missingUsageWords(data: WireCockpitData | undefined, row: QuotaRow, locale: keyof typeof teUsageWords) {
+  const title = providerHistoryNotice(data, row, locale);
+  if (!title) return undefined;
+  const words = teUsageWords[locale], home = teHomeQuotaWords[locale];
+  const lines = (short: string, detail: string) => ({ short, detail, title });
+  switch (historyState(data, row)) {
+    case 'consent_required': return lines(words.notAllowed, home.allowInSettings);
+    case 'empty': return lines(words.noRecord, home.readEmpty);
+    case 'not_counted': return lines(words.notCounted, home.recordsExist);
+    case 'not_offered': return lines(words.noRecord, home.noUsageSource);
+    case 'not_detected': return lines(words.noRecord, home.historyNotFound);
+    case 'not_supported_yet': return lines(words.cannotRead, home.formatUnknown);
+    case 'partial': return lines(words.noRecord, home.historyIncomplete);
+    case 'stale': return lines(words.pending, '');
+    default: return lines(words.cannotRead, '');
   }
 }
 

@@ -311,7 +311,8 @@
             }
           ]
         }
-      ]
+      ],
+      "localUsage": "synthetic"
     }
   ],
   "rowsSummary": {

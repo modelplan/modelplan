@@ -191,6 +191,27 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         XCTAssertTrue(line.contains("The sign-in was rejected"), line)
     }
 
+    /// #2991: with the permission granted, only the engine's state says what the reader found; "Synced" needs a counted source.
+    func testLocalUsageStateNamesReadEmptyUncountedAndNotOffered() {
+        let expected: [(String, String, String, CapabilityMark)] = [
+            ("empty", "No record", "没有记录", .filled), ("not_detected", "No record", "没有记录", .filled),
+            ("not_counted", "Not counted", "未计入", .filled), ("not_offered", "Not provided", "不提供", .none),
+            ("partial", "Incomplete", "不完整", .half), ("stale", "Waiting", "等待读取", .hollow),
+            ("off", "Off", "已关闭", .hollow), ("denied", "Can't read", "读不到", .hollow), ("not_supported_yet", "Can't read", "读不到", .hollow),
+        ]
+        for (state, english, chinese, mark) in expected {
+            let s = status("grok", scopes: ["grok.account_usage.saved_login", "grok.local_history"], extra: [.history: .init(localUsage: state)])
+            XCTAssertEqual(s.cells[1].word, SettingsText(english, chinese), state)
+            XCTAssertEqual(s.cells[1].mark, mark, state)
+            XCTAssertEqual(s.cells[0].word.chinese, "已同步", "quota is its own part")
+            XCTAssertNil(s.line, state)
+        }
+        let off = SubscriptionCapabilities.status(tool: "kiro", toolName: toolLabel, scopes: ["kiro.runtime_usage"], consent: .allowed,
+                                                  quotaCode: nil, quotaStale: false, quotaWaiting: false, quotaOff: true, existingFix: nil,
+                                                  extra: [.history: .init(localUsage: "not_offered")])
+        XCTAssertEqual(off.cells[1].word.chinese, "不提供", "a part without a reader is not off")
+    }
+
     func testCalmRowKeepsItsOwnFixAndNoSecondLine() {
         let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .fresh)
         let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: [], facts: [:],

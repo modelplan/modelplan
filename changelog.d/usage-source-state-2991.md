@@ -1,0 +1,1 @@
+Settings and the cockpit now say the same about a tool's local usage. "Synced" no longer appears only because a permission exists: a tool reads as not allowed yet, read without a record, not offered, or, as for Grok Build and Antigravity, as having records that the usage totals do not count yet.
