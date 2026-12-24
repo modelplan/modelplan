@@ -59,6 +59,39 @@ import ModelPlanTEShell
         }
     }
 
+    /// #2082: the page drops its own key cast shadows, so the plate without the Deck material casts them.
+    func testTheFallbackPlateCastsTheFunctionKeyShadows() throws {
+        let size = TEGlanceGeometry.size
+        let bounds = CGRect(origin: .zero, size: size)
+        let body = TEGlanceBodyView(frame: bounds)
+        body.usesMaterial = false
+        func bitmap(_ draw: (CGContext) -> Void) throws -> NSBitmapImageRep {
+            let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width), height: Int(size.height),
+                bitsPerComponent: 8, bytesPerRow: 0, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            draw(context)
+            return NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+        }
+        func red(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> CGFloat {
+            try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
+        }
+        for finish in [TEGlanceFinish.silver, .black] {
+            body.finish = finish
+            let actual = try bitmap { _ in body.draw(bounds) }
+            let hull = try bitmap { TEGlancePlate.draw(in: $0, size: size, finish: finish) }
+            // The keys are x 180...256 and 264...340, y 12...36: row 36 is the first one under them.
+            for x in [218, 302] {
+                let shade = 1 - (try red(actual, x, 36) / red(hull, x, 36))
+                XCTAssertGreaterThan(shade, 0.08, "\(finish), under the key at x \(x)")
+                XCTAssertEqual(try red(actual, x, 24), try red(hull, x, 24), accuracy: 2.0 / 255, "\(finish), the page draws the key")
+            }
+            XCTAssertEqual(try red(actual, 100, 36), try red(hull, 100, 36), accuracy: 2.0 / 255, "\(finish), away from the keys")
+        }
+    }
+
     private func preferences(_ appearance: SettingsTheme, skin: SettingsSkin = .graphite) -> SettingsPreferences {
         var value = SettingsPreferences()
         value.te.appearance = appearance

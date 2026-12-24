@@ -33,6 +33,8 @@ import QuartzCore
 @MainActor final class TEGlanceBodyView: NSView {
     var finish: TEGlanceFinish = .silver { didSet { if finish != oldValue { needsDisplay = true } } }
     private let plate = TECompactPlate()
+    /// False stands in for a Mac where the Deck material cannot be drawn (no Metal, or a failed render).
+    var usesMaterial = true
     override var isFlipped: Bool { false }
 
     override func viewDidChangeBackingProperties() {
@@ -47,12 +49,12 @@ import QuartzCore
             CGRect(x: 280, y: 20, width: 76, height: 24),
         ]
         let glass = CGRect(x: 10, y: 50, width: bounds.width - 20, height: bounds.height - 60)
-        if let image = plate.image(.glance, size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
-                                   scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1,
-                                   keys: keys, glass: glass) {
+        if usesMaterial, let image = plate.image(.glance, size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
+                                                 scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1,
+                                                 keys: keys, glass: glass) {
             image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         } else if let context = NSGraphicsContext.current?.cgContext {
-            TEGlancePlate.draw(in: context, size: bounds.size, finish: finish)
+            TEGlancePlate.draw(in: context, size: bounds.size, finish: finish, keys: keys)
             NSColor(white: finish == .black ? 0.27 : 0.35, alpha: 1).setFill()
             for key in keys {
                 let cap = CGRect(x: key.minX, y: bounds.height - key.maxY, width: key.width, height: key.height)

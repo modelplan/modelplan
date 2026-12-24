@@ -209,6 +209,8 @@ public struct SettingsPageContext: Sendable {
         else if v1NormalEntry { unavailableControls[.forecast] = SettingsText("Unavailable until forecasts are available.", "预测可用前不可用。") }
     }
     public var dockPlacementObservation: SettingsDockPlacementObservation?
+    /// #2997: the diagnostics file saved in this run; the export rows say where it is and offer Show in Finder.
+    public var diagnosticsExportFile: URL?
     /// G3-22: the menu-bar icon is covered (full menu bar); Settings shows how to bring it back.
     public var statusItemNotice: SettingsText?
     public var displays: [SettingsDisplayChoice] = []
@@ -394,6 +396,8 @@ public enum SettingsCatalogue {
                     let rowAvailability = availability(key, c)
                     if let reason = c.unavailableControls[key] {
                         subtitle = reason
+                    } else if [.exportDiagnostics, .exportDiagnosticsAbout].contains(key), let file = c.diagnosticsExportFile {
+                        subtitle = savedDiagnosticsLine(file)
                     } else if rowAvailability == .unavailableWhileFloating {
                         subtitle = SettingsDockPlacementText.unavailableWhileFloating
                     } else if isTE && key == .fullscreen {
@@ -413,6 +417,13 @@ public enum SettingsCatalogue {
                 }
             }
         }
+    }
+    /// One line, in the words Finder uses for the folder.
+    private static func savedDiagnosticsLine(_ file: URL) -> SettingsText {
+        let folder = file.deletingLastPathComponent()
+        let folderName = (try? folder.resourceValues(forKeys: [.localizedNameKey]))?.localizedName ?? folder.lastPathComponent
+        let name = file.lastPathComponent
+        return SettingsText("Diagnostics file saved: \(name), in the “\(folderName)” folder.", "诊断包已存好：“\(folderName)”文件夹里的 \(name)。")
     }
     private static func normalized(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))

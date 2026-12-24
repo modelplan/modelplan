@@ -14,6 +14,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CardWindowOrderTests",
           "CommunityDockSnapshotTests",
           "D377StatusAutoDisplayTests",
           "D466CalendarWidgetTests",
@@ -67,6 +68,7 @@
         "app-integration": [
           "CardLeaveLogicTests",
           "CardLeaveRegressionTests",
+          "CardWindowOrderTests",
           "CommunityCockpitEntryTests",
           "D166ResetCreditTests",
           "D377StatusAutoDisplayTests",
@@ -185,6 +187,7 @@
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
+          "DialogSheetTests",
           "DockCardDismissalJourneyTests",
           "DockCarryKeepsWidgetTests",
           "DockPulseDragLogicTests",
@@ -254,6 +257,7 @@
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
+          "DialogSheetTests",
           "DockCardDismissalJourneyTests",
           "DockCarryKeepsWidgetTests",
           "DockPresentationTickTests",
@@ -505,6 +509,30 @@
         ]
       },
       "curated": true
+    },
+    {
+      "area": "dialog-sheets",
+      "paths": [
+        "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/{AppDialog,CockpitPluginClose}.swift",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{DiagnosticsExport,CockpitPluginBridge,SettingsRecoveryNotice,SettingsFramePreview,TEPrivacySection}.swift",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockMenuApplication.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "CockpitPluginBridgeTests",
+          "DiagnosticsBundleTests",
+          "DialogSheetTests",
+          "FirstRunLaunchJourneyTests",
+          "SET926CacheHintsJourneyTests",
+          "SettingsRecoveryNoticeTests",
+          "TEGeneralSectionTests"
+        ],
+        "settings": [
+          "AppDialogTests",
+          "CockpitPluginCloseTests",
+          "DiagnosticsSavedLineTests"
+        ]
+      }
     },
     {
       "area": "te-glance",

@@ -37,6 +37,49 @@ import ModelPlanWire
         XCTAssertEqual(sent.first?.deny.contains(ScopeConsentFixtures.cursor), true)
     }
 
+    /// Issue #2984: whatever refuses Done, the log that the diagnostics export takes names it by one fixed code.
+    func testARefusedFirstRunLeavesItsCodeInTheDiagnosticsLog() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-refusal-" + UUID().uuidString + ".log")
+        let log = RotatingLogFile(url: url)
+        DiagnosticsLog.shared.configure(app: log, engine: nil)
+        addTeardownBlock { DiagnosticsLog.shared.configure(app: nil, engine: nil); try? FileManager.default.removeItem(at: url) }
+        func codes() throws -> [String] {
+            log.flush()
+            let marker = " notice [consent] save failed error="
+            return ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { line in
+                line.range(of: marker).map { String(line[$0.upperBound...]) }
+            }
+        }
+        func done(_ controller: ScopeConsentController) async throws -> Bool {
+            controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
+            controller.chooseFirstRunTool("cursor", chosen: false)
+            return await controller.commitFirstRunChoices()
+        }
+        // Refused by the client, by the engine, and by the factory before the client is asked.
+        let refusals: [(EngineClientError, String)] = [(.invalidConfiguration, "invalidConfiguration"),
+            (.rpc(code: -32021, context: try WireErrorContext(sessionId: "synthetic")), "rpc.-32021")]
+        for (error, code) in refusals {
+            let engine = ScopeConsentTestClient(); await engine.failGrant(error)
+            let saved = try await done(controller(engine))
+            XCTAssertFalse(saved); XCTAssertEqual(try codes().last, code)
+        }
+        let stale = ScopeConsentController(commands: EngineClientScopeConsentCommands(client: ScopeConsentTestClient(), ready: { true },
+            makeGrant: { _ in throw EngineConsentGrantError.staleConsentFacts }))
+        let staleSaved = try await done(stale)
+        XCTAssertFalse(staleSaved); XCTAssertEqual(try codes().last, "staleConsentFacts")
+        // Not sent at all: the engine is not ready, or a privacy clear dropped the choices.
+        let waiting = ScopeConsentController(commands: EngineClientScopeConsentCommands(client: ScopeConsentTestClient(), ready: { false }))
+        let waitingSaved = try await done(waiting)
+        XCTAssertFalse(waitingSaved); XCTAssertEqual(try codes().last, "notReady")
+        waiting.clearAcceptedPrivateState()
+        let clearedSaved = await waiting.commitFirstRunChoices()
+        XCTAssertFalse(clearedSaved); XCTAssertEqual(try codes().last, "factsCleared")
+        XCTAssertEqual(try codes().count, 5, "one line for each refusal")
+        // A saved choice logs none.
+        let saved = try await done(controller(ScopeConsentTestClient()))
+        XCTAssertTrue(saved); XCTAssertEqual(try codes().count, 5)
+    }
+
     /// macrev2-858-1: another writer advances the consent generation while Done's grant is in flight.
     /// The client clears private state for the newer floor in the error before the grant finishes
     /// with the rejection; first run must still stay open, with nothing replayed or restored.
