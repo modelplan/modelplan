@@ -26,7 +26,8 @@ import AppKit
     var onPresenceChange: (() -> Void)?
     private var lastHasKey = false
 
-    /// Inline in a tool row: the heading names the action ("Add a key"), not the provider the row already names.
+    /// Inline in a tool row: the heading names the action ("Add a key") or says that a key is saved, not the
+    /// provider the row already names.
     private let inline: Bool
 
     init(entry: ReaderKeyEntry, language: SettingsLanguage, inline: Bool = false) {
@@ -93,8 +94,13 @@ import AppKit
     }
 
     private func refresh() {
-        title.stringValue = inline ? (language == .english ? "Add a key (optional)" : "添加密钥（可选）") : entry.provider.title.value(language)
-        field.placeholderString = language == .english ? "Paste your API key" : "粘贴你的密钥"
+        // #2986: the field stays empty once a key is saved, so the heading and the placeholder say there is one.
+        let saved = entry.status.present
+        title.stringValue = !inline ? entry.provider.title.value(language)
+            : saved ? SettingsWords.text("A key is saved", "已保存密钥", language)
+            : SettingsWords.text("Add a key (optional)", "添加密钥（可选）", language)
+        field.placeholderString = saved ? SettingsWords.text("Paste a new key to replace it", "粘贴新密钥可替换", language)
+            : SettingsWords.text("Paste your API key", "粘贴你的密钥", language)
         if field.stringValue != entry.typed { field.stringValue = entry.typed }
         for (index, region) in ReaderKeyRegion.allCases.enumerated() {
             picker.item(at: index)?.title = region.title.value(language)

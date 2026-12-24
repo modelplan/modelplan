@@ -685,8 +685,8 @@ test('P2-51 pasted-key ZCode peak calendar survives the bridge and hatches today
     { rowId: 'zai', startsAt: '2026-11-09T12:00:00Z', endsAt: '2026-11-09T16:00:00Z', status: 'tentative' },
     { rowId: 'zai', startsAt: '2026-11-24T12:00:00Z', endsAt: '2026-11-24T16:00:00Z', status: 'tentative' },
   ] };
-  assert.equal(f.bridge.receive(f.send('plugins', { plugins: { version: 1, entries: [], settings: {} } }), source), false);
-  assert.equal(f.bridge.lastReject, 'plugins.view');
+  // This view has no plugin columns, as the TE Deck: it takes the app's plugin state and ignores it (#2998).
+  assert.equal(f.bridge.receive(f.send('plugins', { plugins: { version: 1, entries: [], settings: {} } }), source), true);
   assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
   assert.deepEqual(f.retained().details.peaks, data.details.peaks);
   const render = (range, compact) => {
@@ -834,4 +834,33 @@ test('P2-51 an old reading shows the kept state with the published peak on the G
     for (const range of ['today', '7d']) assert.deepEqual(zcodeLane('retained', 2, compact, range), new Set(['retained', 'retained-reset', 'peak']), range);
     assert.ok(!zcodeLane('retained', 2, compact, '30d').has('peak'), 'thirty days draws no hatching');
   }
+});
+
+test('#2998: a refused plugin message names the field that failed', () => {
+  const f = fixture(), good = { version: 1, entries: [], settings: {} };
+  const entry = { id: 'resources', enabled: true, pinned: false };
+  for (const [field, plugins] of [
+    ['keys', { ...good, extra: 1 }], ['version', { ...good, version: 2 }], ['entries', { ...good, entries: {} }],
+    ['settings', { ...good, settings: [] }], ['entries.keys', { ...good, entries: [{ id: 'resources' }] }],
+    ['entries.id', { ...good, entries: [entry, entry] }], ['entries.enabled', { ...good, entries: [{ ...entry, enabled: 1 }] }],
+    ['entries.pinned', { ...good, entries: [{ ...entry, enabled: false, pinned: true }] }],
+    ['settings.id', { ...good, settings: { 'Bad id': {} } }], ['settings.values', { ...good, settings: { resources: 5 } }],
+    ['settings.key', { ...good, settings: { resources: { 'a b': 5 } } }],
+    ['settings.value', { ...good, settings: { resources: { intervalSeconds: 2.5 } } }],
+  ]) {
+    assert.equal(f.bridge.receive(f.send('plugins', { plugins }), source), false, field);
+    assert.equal(f.bridge.lastReject, 'plugins.fields.' + field);
+    // The host keeps letters, digits and dots, at most 40 (CockpitPageDelivery): the whole reason must survive.
+    assert.match(f.bridge.lastReject, /^[a-zA-Z0-9.]{1,40}$/);
+  }
+  assert.equal(f.bridge.receive(f.send('plugins', { plugins: good, more: true }), source), false);
+  assert.equal(f.bridge.lastReject, 'plugins.fields.keys');
+});
+
+test('#2998: a view that has plugin columns and answers false still refuses', () => {
+  const view = { clear() {}, render() {}, nextDeadline() { return null; }, tick() {}, configure() {}, shell() {}, active() {}, plugins() { return false; } };
+  const bridge = new CockpitBridge(pageId, source.origin, () => {}, view, () => pageId), send = commands();
+  assert.equal(bridge.receive(send('load', { appearance, shell }), source), true);
+  assert.equal(bridge.receive(send('plugins', { plugins: { version: 1, entries: [], settings: {} } }), source), false);
+  assert.equal(bridge.lastReject, 'plugins.view');
 });

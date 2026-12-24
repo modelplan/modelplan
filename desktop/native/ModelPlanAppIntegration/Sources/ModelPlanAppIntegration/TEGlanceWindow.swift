@@ -32,6 +32,8 @@ import QuartzCore
 @MainActor final class TEGlanceBodyView: NSView {
     var finish: TEGlanceFinish = .silver { didSet { if finish != oldValue { needsDisplay = true } } }
     private let plate = TECompactPlate()
+    /// False stands in for a Mac where the Deck material cannot be drawn (no Metal, or a failed render).
+    var usesMaterial = true
     override var isFlipped: Bool { false }
 
     override func viewDidChangeBackingProperties() {
@@ -47,12 +49,12 @@ import QuartzCore
         ]
         let glass = CGRect(x: 10, y: 50, width: bounds.width - 20, height: bounds.height - 60)
         // The signed Glance body is taller than the square frozen material reference.
-        if let image = plate.image(size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
-                                   scale: window?.backingScaleFactor ?? 1, keys: keys, glass: glass,
-                                   reflectionHeight: 352) {
+        if usesMaterial, let image = plate.image(size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
+                                                 scale: window?.backingScaleFactor ?? 1, keys: keys, glass: glass,
+                                                 reflectionHeight: 352) {
             image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         } else if let context = NSGraphicsContext.current?.cgContext {
-            TEGlancePlate.draw(in: context, size: bounds.size, finish: finish)
+            TEGlancePlate.draw(in: context, size: bounds.size, finish: finish, keys: keys)
         }
     }
 }

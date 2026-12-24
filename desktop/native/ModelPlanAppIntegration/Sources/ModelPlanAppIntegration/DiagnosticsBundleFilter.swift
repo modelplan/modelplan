@@ -182,12 +182,38 @@ public enum DiagnosticsBundleFilter {
         "http_401", "http_403", "http_429", "http_5xx", "timeout", "network", "parse_error", "schema_changed", "other",
     ]
 
+    /// #2986: the words `doctor readers --json` has for the GLM sign-in branch (`zcodeLogin`) and for one route's
+    /// facts (cli/internal/quota production.go and doctor_readers.go). Closed lists, so a key or a token standing
+    /// where one of these words belongs is dropped.
+    static let zcodeSignInBranches: Set<String> = [
+        "selected", "selected_unresolved", "configured_source", "configured_key_route", "provider_key_route",
+        "env_or_pasted_key", "glm_decision", "no_home", "not_automatic", "no_login", "login_file_missing:setting.json",
+        "login_file_missing:config.json", "login_file_missing:credentials.json", "login_dir_not_local",
+        "login_stamp_unkeyed", "consent_denied", "consent_undecided", "consent_withdrawn", "keychain_unset", "keychain_denied",
+    ]
+    static let readerRouteShape: Shape = .object([
+        "route": .value(.oneOf(["pasted-key", "saved-login", "history", "api-key", "stored-key"])),
+        "scope": .value(.oneOf([
+            "zai.account_usage.api_key", "zai.account_usage.saved_login", "zai.local_history",
+            "opencodego.account_usage.api_key", "opencodego.account_usage.opencode_store", "opencodego.local_history",
+        ])),
+        "consent": .value(.oneOf(["unset", "granted", "denied", "outdated"])),
+        "presence": .value(.oneOf(["present", "absent", "unknown"])),
+        "admitted": .value(.nullableBool),
+        "reason": .value(.oneOf([
+            "ready", "not_detected", "not_selected", "consent_required", "consent_denied", "consent_outdated",
+            "privacy_off", "privacy_passive", "cleanup_pending", "native_off", "file_unreadable", "keychain_required",
+            "last_login_expired", "history_off",
+        ])),
+    ])
     static let doctorShape: Shape = .object([
         "consentStore": .value(.token),
         "readers": .array(.object([
             "provider": .value(.token), "detected": .value(.token), "consent": .value(.token), "admitted": .value(.token),
             "state": .value(.token), "windows": .value(.token), "last": .value(.token), "beta": .value(.token), "cause": .value(.token),
             "nextRetry": .value(.pattern(#"^[0-9]+s$"#)),
+            "zcodeLogin": .value(.oneOf(zcodeSignInBranches)),
+            "routes": .array(readerRouteShape),
             "refresh": .object([
                 "source": .value(.oneOf(["detected-key", "pasted-key", "provider-file", "saved-login"])),
                 "dispatched": .value(.nullableBool),
