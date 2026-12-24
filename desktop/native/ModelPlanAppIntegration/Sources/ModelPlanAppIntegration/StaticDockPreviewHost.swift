@@ -2933,7 +2933,8 @@ struct DockHelpInteraction: Equatable {
                 // The reported reset is a separate fact from the quota value. In the tape preview
                 // use the simulated cycle, including the deliberate absence of a proven next reset.
                 let deadline = tape == nil ? (row.resetTimes[window.id] ?? window.resetsAt) : window.resetsAt
-                details[window.id] = TEWidgetTime.after(until: deadline, now: at, chinese: !english)
+                details[window.id] = row.expiryTimes[window.id].map { TEWidgetTime.expires(until: $0, now: at, chinese: !english) }
+                    ?? TEWidgetTime.after(until: deadline, now: at, chinese: !english)
             }
         }
         var footer = row.cardAdditionalRows(at: now, english: english, usesTETime: true).filter {

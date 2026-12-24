@@ -9,6 +9,7 @@ const StaleHintAfter = 10 * time.Minute
 
 // windowDisplayEnd (Q1): the earlier of the window's reset and the producer's retention ceiling for its
 // own observation, and which of the two set it (a tie is a reset). Both zero when neither is known.
+// A one-time grant has no reset; its expiry is folded into keepUntil, so it ends as "retention".
 func windowDisplayEnd(resetsAt, keepUntil *time.Time) (*time.Time, DisplayEnd) {
 	until := earlier(knownTime(keepUntil), resetsAt)
 	switch {

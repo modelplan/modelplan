@@ -7802,6 +7802,10 @@
             }
           ]
         },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
         "full": {
           "type": "boolean"
         },
