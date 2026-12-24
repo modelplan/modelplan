@@ -2125,7 +2125,7 @@ struct DockHelpInteraction: Equatable {
         // The gate samples current geometry and can synchronously switch the displayed edge.
         return !createsNativePanels || view.superview === container
     }
-    var tePrimaryModel: ((String, Date) -> String?)?
+    var tePrimaryModel: ((String, Date) -> (value: String, partial: Bool)?)?
     func activateTETile(_ id: String) -> Bool {
         let anchor = interactionView.interactionAnchor(id)
         guard usesTEWidget, cockpitEntryEnabled, permitted, !retired, !retiring,
@@ -3094,7 +3094,8 @@ struct DockHelpInteraction: Equatable {
                                 value: TEWidgetCardWords.peakNow(until: peak.to, chinese: !english)))
         }
         if !loading, !failed, let model = tePrimaryModel?(shown.id, now) {
-            footer.append(.init(id: "te.primaryModel", kind: .statistic, label: english ? "Main model" : "主力型号", value: model))
+            let label = model.partial ? (english ? "Main model (partial)" : "主力型号（部分数据）") : (english ? "Main model" : "主力型号")
+            footer.append(.init(id: "te.primaryModel", kind: .statistic, label: label, value: model.value))
         }
         let readAgain = WidgetCardText.readAgain.value(preferences.language)
         let action = failed && row.actionLabel.isEmpty ? readAgain : row.actionLabel

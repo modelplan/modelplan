@@ -429,7 +429,7 @@ import ModelPlanWire
                                            size: size, appearance: appearance, overage: overage)
         let host = app.composition.dock
         let id = WP15Rows.Member.tight.ref
-        host.tePrimaryModel = { ref, _ in ref == id ? "GLM-5.4 ★H" : nil }
+        host.tePrimaryModel = { ref, _ in ref == id ? (value: "GLM-5.4 ★H", partial: false) : nil }
         try host.setWorkingSignals([.init(subscriptionID: id, bindingVerified: true, fresh: true,
                                           observedOutput: true, expiresAt: base.addingTimeInterval(240))])
         XCTAssertEqual(view.presentedReadingsForChecks[id]?.isWorking, true)

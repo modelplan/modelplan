@@ -859,7 +859,7 @@ actor WP15Engine: EngineClient {
             let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, contentProvider: provider,
                                              usesTEWidget: true)
             defer { host.close() }
-            host.tePrimaryModel = { _, _ in "Sol 6.2 ★H" }
+            host.tePrimaryModel = { _, _ in (value: "Sol 6.2 ★H", partial: false) }
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-payg-" + UUID().uuidString)
             addTeardownBlock { try? FileManager.default.removeItem(at: root) }
             let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
