@@ -22,10 +22,7 @@ public enum TESurfaceEdit: Sendable {
 
     func apply(to preferences: inout SettingsPreferences) {
         switch self {
-        case .appearance(let value):
-            preferences.te.appearance = value
-            // Keep an explicit System choice when sparse serialization would otherwise drop the TE object.
-            if preferences.theme != .system { preferences.te.themeCarried = true }
+        case .appearance(let value): preferences.te.appearance = value
         case .contrast(let value): preferences.te.contrast = value
         case .keySounds(let value): preferences.te.keySounds = value
         case .haptics(let value): preferences.te.haptics = value
@@ -385,7 +382,7 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
         case .openLink(let link): intent = .openPublicLink(link)
         case .openSystemSettings(let pane): intent = .openSystemSettings(pane)
         case .checkForUpdates:
-            guard context.capabilities.updateServiceAvailable else { throw SettingsEditorError.actionUnavailable }
+            guard context.capabilities.updateServiceAvailable, context.updateState != .checking else { throw SettingsEditorError.actionUnavailable }
             intent = .checkForUpdates
         case .previewFirstRun:
             guard context.capabilities.firstRunPreviewAvailable else { throw SettingsEditorError.actionUnavailable }
@@ -393,6 +390,9 @@ public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgre
         case .exportDiagnostics:
             guard context.capabilities.diagnosticsExportAvailable else { throw SettingsEditorError.actionUnavailable }
             intent = .exportDiagnostics
+        case .showExportedDiagnostics:
+            guard context.diagnosticsExportFile != nil else { throw SettingsEditorError.actionUnavailable }
+            intent = .showExportedDiagnostics
         }
         onHostRequest(.init(revision: snapshot.revision, intent: intent))
     }

@@ -322,3 +322,61 @@ func TestD692CodexLoginGenerationControlsRetention(t *testing.T) {
 		})
 	}
 }
+
+// Issue 2582: Claude Code's sessions go through the same decision, per window, from what each render
+// is evidence of.
+func TestD692ClaudeSessionEvidenceDecidesPerWindow(t *testing.T) {
+	start := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	reset := start.Add(72 * time.Hour)
+	window := func(kind string, used float64, at time.Time) Window {
+		return Window{Kind: kind, UsedPercent: &used, ResetsAt: &reset, ObservedAt: at}
+	}
+	shared := displayReading{
+		windows: []Window{window("five_hour", 60, start), window("weekly", 90, start)},
+		backing: map[string]ccEvidence{"five_hour": {Since: start}, "weekly": {Since: start}},
+	}
+	at := start.Add(time.Minute)
+	decide := func(previous displayReading, endpoint string, said map[string]windowSaid, since time.Time, boundary displayBoundary, ws ...Window) displayReading {
+		report := ccSessionReading{Key: "session", ObservedAt: at, Since: since}
+		for _, w := range ws {
+			report.Windows = append(report.Windows, reportedUsage(w))
+		}
+		return decideDisplay(previous, displayAttempt{ok: true, windows: ws, observedAt: at, endpoint: endpoint,
+			sessions: &sessionEvidence{said: said, report: report}}, at, boundary)
+	}
+	both := func(said windowSaid) map[string]windowSaid {
+		return map[string]windowSaid{"five_hour": said, "weekly": said}
+	}
+	lower := []Window{window("five_hour", 10, at), window("weekly", 20, at)}
+	for _, tc := range []struct {
+		name                string
+		got                 displayReading
+		five, weekly        float64
+		observed            time.Time
+		disputed, unordered bool
+	}{
+		{"a response lowers", decide(shared, "", both(saidResponse), at, displayBoundary{}, lower...), 10, 20, at, false, false},
+		{"a repeat keeps the age", decide(shared, "", both(saidRepeat), start.Add(-time.Hour), displayBoundary{}, lower...), 60, 90, start, true, false},
+		{"an unordered first sight is refused", decide(shared, "", both(saidFirstSight), at, displayBoundary{}, lower...), 60, 90, start, true, true},
+		{"one window each", decide(shared, "", map[string]windowSaid{"five_hour": saidOmitted, "weekly": saidResponse}, at, displayBoundary{}, lower[1]), -1, 20, at, false, false},
+		{"another account", decide(shared, "", both(saidFirstSight), at, displayBoundary{accountChanged: true}, lower...), 10, 20, at, false, false},
+		{"another endpoint", decide(shared, "https://gateway.example", both(saidFirstSight), at, displayBoundary{}, lower...), 10, 20, at, false, false},
+		{"consent revoked", decide(shared, "", both(saidResponse), at, displayBoundary{consentRevoked: true}, lower...), -1, -1, at, false, false},
+	} {
+		for kind, want := range map[string]float64{"five_hour": tc.five, "weekly": tc.weekly} {
+			w := windowOf(tc.got.windows, kind)
+			if want < 0 && w != nil || want >= 0 && (w == nil || *w.UsedPercent != want || !w.ObservedAt.Equal(tc.observed)) {
+				t.Errorf("%s: %s = %+v, want %v observed %s", tc.name, kind, w, want, tc.observed)
+			}
+		}
+		if tc.got.disputed != tc.disputed || tc.got.unordered != tc.unordered {
+			t.Errorf("%s: disputed %v unordered %v", tc.name, tc.got.disputed, tc.got.unordered)
+		}
+	}
+	// The omission is remembered: what was reported before it does not come back.
+	omitted := decide(shared, "", map[string]windowSaid{"five_hour": saidOmitted, "weekly": saidResponse}, at, displayBoundary{}, lower[1])
+	again := decide(omitted, "", both(saidRepeat), start, displayBoundary{}, window("five_hour", 60, at), lower[1])
+	if windowOf(again.windows, "five_hour") != nil || !again.backing["five_hour"].Dropped {
+		t.Errorf("a repeat brought an omitted window back: %+v", again.windows)
+	}
+}

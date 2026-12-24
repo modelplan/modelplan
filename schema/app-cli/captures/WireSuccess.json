@@ -29,6 +29,7 @@
             "runsOutAt": "2026-10-29T13:00:00Z"
           }
         ],
+        "publicationState": "absent",
         "resetEvents": [
           {
             "version": 1,
@@ -243,6 +244,7 @@
                     "resetMode": "fixed",
                     "remainingPercent": 42.5,
                     "resetsAt": "2026-10-29T12:00:00.123456789Z",
+                    "expiresAt": "2026-10-29T12:00:00.123456789Z",
                     "observedAt": "2026-10-29T12:00:00.123456789Z",
                     "current": false,
                     "validUntil": "2026-10-29T12:00:00.123456789Z",
@@ -277,7 +279,12 @@
                       }
                     ]
                   }
-                ]
+                ],
+                "widgetRefill": {
+                  "windowId": "weekly:604800:main:main",
+                  "at": "2026-10-29T12:00:00Z",
+                  "fromEmpty": true
+                }
               }
             ],
             "expiresAt": "2026-10-29T12:00:00.123456789Z",

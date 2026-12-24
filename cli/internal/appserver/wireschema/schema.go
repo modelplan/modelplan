@@ -73,6 +73,7 @@ func Generate(root string) ([]byte, error) {
 		"PluginInstallParams":      reflect.TypeFor[wire.PluginInstallParams](),
 		"ReaderKeyParams":          reflect.TypeFor[wire.ReaderKeyParams](),
 		"ReaderKeyResult":          reflect.TypeFor[wire.ReaderKeyResult](),
+		"ReaderKeyHandoff":         reflect.TypeFor[wire.ReaderKeyHandoff](),
 		"HistoryImportStartParams": reflect.TypeFor[wire.HistoryImportStartParams](),
 		"HistoryImportStatus":      reflect.TypeFor[wire.HistoryImportStatus](),
 		"PublicationResult":        reflect.TypeFor[wire.PublicationResult](),
@@ -170,6 +171,9 @@ func Generate(root string) ([]byte, error) {
 	grant["properties"].(object)["keychain"] = object{"type": "object", "additionalProperties": object{"type": "string", "enum": []string{"allow", "deny"}}}
 	b.defs["RequestID"] = object{"anyOf": []any{object{"type": "string"}, object{"type": "integer"}}}
 	b.defs["CancelParams"].(object)["properties"].(object)["id"] = object{"$ref": "#/$defs/RequestID"}
+	for _, name := range []string{"CockpitQueryParams", "CockpitEffortComparisons"} {
+		b.defs[name].(object)["properties"].(object)["hiddenSubscriptions"].(object)["items"] = object{"type": "string", "pattern": "^[a-f0-9]{16}$", "maxLength": 16}
+	}
 	b.defs["UnreadAcknowledgeParams"].(object)["properties"].(object)["ids"].(object)["items"] = object{"type": "string", "pattern": "^[a-f0-9]{32}$", "maxLength": 32}
 	b.defs["DesktopNoticeSettings"].(object)["properties"].(object)["hiddenSubscriptions"].(object)["items"] = object{"type": "string", "pattern": "^[a-f0-9]{16}$", "maxLength": 16}
 	errorProps := b.defs["Error"].(object)["properties"].(object)
@@ -177,11 +181,12 @@ func Generate(root string) ([]byte, error) {
 	errorProps["id"] = object{"anyOf": []any{object{"$ref": "#/$defs/RequestID"}, object{"type": "null"}}}
 
 	incoming := []any{}
-	requestMethods := map[string]string{"initialize": "InitializeParams", "shutdown": "", "rows/subscribe": "", "consent/get": "", "consent/grant": "ConsentGrantParams", "credentials/result": "CredentialResult", "diagnostics/get": "", "$/cancel": "CancelParams", "history/query": "HistoryQueryParams", "cockpit/query": "CockpitQueryParams", "publication/get": "", "refresh/request": "RefreshRequestParams", "plugin/install": "PluginInstallParams", "readerkey/set": "ReaderKeyParams", "readerkey/test": "ReaderKeyParams", "readerkey/remove": "ReaderKeyParams", "readerkey/status": "ReaderKeyParams", "history/import_start": "HistoryImportStartParams", "history/import_status": "", "history/import_cancel": "", "history/import_remove": ""}
+	requestMethods := map[string]string{"initialize": "InitializeParams", "shutdown": "", "rows/subscribe": "", "consent/get": "", "consent/grant": "ConsentGrantParams", "credentials/result": "CredentialResult", "diagnostics/get": "", "$/cancel": "CancelParams", "history/query": "HistoryQueryParams", "cockpit/query": "CockpitQueryParams", "publication/get": "", "refresh/request": "RefreshRequestParams", "plugin/install": "PluginInstallParams", "readerkey/set": "ReaderKeyParams", "readerkey/test": "ReaderKeyParams", "readerkey/remove": "ReaderKeyParams", "readerkey/status": "ReaderKeyParams", "readerkey/handoff": "ReaderKeyParams", "readerkey/moved": "ReaderKeyParams", "readerkey/kept": "ReaderKeyParams", "history/import_start": "HistoryImportStartParams", "history/import_status": "", "history/import_cancel": "", "history/import_remove": ""}
 	requestMethods["desktopNotices/configure"] = "DesktopNoticeSettings"
 	requestMethods["unread/acknowledge"] = "UnreadAcknowledgeParams"
 	requestMethods["surfaces/query"] = "SurfacesQueryParams"
 	requestMethods["system/signal"] = "SystemSignal"
+	requestMethods["reads/exclude"] = "ReadExclusions"
 	for _, method := range sortedKeys(requestMethods) {
 		param := requestMethods[method]
 		props := object{"jsonrpc": object{"const": wire.JSONRPC}, "method": object{"const": method}, "id": object{"$ref": "#/$defs/RequestID"}}
@@ -201,7 +206,7 @@ func Generate(root string) ([]byte, error) {
 	}
 	b.defs["Request"] = object{"oneOf": incoming}
 	envelopes := []any{}
-	for _, name := range []string{"InitializeResult", "RowsSnapshot", "ConsentFacts", "ConsentReceipt", "Diagnostics", "Health", "HistoryPage", "CockpitData", "PluginInstallResult", "PublicationResult", "MemberRefreshResult", "ReaderKeyResult", "HistoryImportStatus", "Surfaces"} {
+	for _, name := range []string{"InitializeResult", "RowsSnapshot", "ConsentFacts", "ConsentReceipt", "Diagnostics", "Health", "HistoryPage", "CockpitData", "PluginInstallResult", "PublicationResult", "MemberRefreshResult", "ReaderKeyResult", "ReaderKeyHandoff", "HistoryImportStatus", "Surfaces"} {
 		env := b.schema(reflect.TypeFor[wire.Envelope[wire.Empty]](), false).(object)
 		env["properties"].(object)["data"] = object{"$ref": "#/$defs/" + name}
 		b.defs[name+"Envelope"] = env

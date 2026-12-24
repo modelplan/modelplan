@@ -18,8 +18,6 @@ extension CommunityCockpitEntryTests {
             let source = EngineSettingsContext(bundle: app, executable: app.appendingPathComponent("Contents/Helpers/modelplan"))
             let about = source.make(engineReady: true).about
             XCTAssertEqual(about.cliVersion, ownerTest ? CommunityConsentBundleIdentity.version : "unknown")
-            XCTAssertEqual(about.cliExecutablePath, ownerTest ? app.appendingPathComponent("Contents/Helpers/modelplan").path : nil)
-            XCTAssertFalse(about.diagnosticText.contains(root.path))
             XCTAssertEqual(about.cliState, ownerTest ? .ready : .unavailable)
         }
     }

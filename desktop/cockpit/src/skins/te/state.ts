@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import type { HardwareTapeScroll } from '../../../generated/hardware.js';
 import type { Appearance, ShellState } from '../../bridge.js';
 import type { CockpitActions, DeckModel } from '../../deck-model.js';
 import type { DetectedTool } from '../../first-run-detection.js';
@@ -8,13 +9,16 @@ import { teCopy, teCountdown } from '../../strings/te/common.js';
 import type { RedBelow } from '../../threshold.js';
 import type { TEHardware, TELegend } from './hardware.js';
 import type { TEForm } from './index.js';
+import type { LockReason } from './input.js';
 import { createTEKeyClick } from './key-click.js';
 import type { TEPages } from './pages/registry.js';
+import type { TapeState } from './tape-push.js';
+import type { TapeNote } from './tape.js';
 import type { ModelKey, QuotaRow } from './quota.js';
 import { mountTETour } from './tour.js';
 
 /** Everything one mounted TE skin shares between its modules; one object per mount, so decks never see each other. */
-export interface TE {
+export interface TE extends TapeState {
   readonly root: HTMLElement;
   readonly actions: CockpitActions;
   readonly form: TEForm;
@@ -35,7 +39,6 @@ export interface TE {
   showUsed: boolean;
   redBelow: RedBelow;
   yellowBelow: number | undefined;
-  range: CockpitRange;
   model: DeckModel | null;
   detected: readonly DetectedTool[];
   managedSubscriptions: boolean;
@@ -46,10 +49,11 @@ export interface TE {
   page: number;
   scope: string;
   alerts: boolean;
-  openedUpdateReminder?: string;
   lastReminderGlow?: number;
   wokeAt?: number;
   tapeLearned?: boolean;
+  /** The page of monthly quotas the lever went to 30 days for, and the range to go back to (none once the user chose one). */
+  monthRange?: { scope: string; home?: CockpitRange };
   lastDialKey?: number;
   tapePointer?: { x: number; y: number };
   readingIndicator?: boolean;
@@ -62,25 +66,44 @@ export interface TE {
   engineBusy: boolean;
   readersOffText?: ShellState['readersOffText'];
   modelID: string;
+  modelComparison?: string;
+  clearModelComparison?: () => void;
+  modelChartRepainted?: (focusedModel?: string) => void;
+  showAllModels: boolean;
   preview: string | null;
   holdingDial: boolean;
   /** Set by the knob wiring: ends a held knob gesture. */
   endKnobDrag?: () => void;
+  releaseTapeCapture?: () => void;
+  nativeTapeScroll?: (input: HardwareTapeScroll) => void;
   dismissKnobHint?: () => void;
   syncKnobHint?: () => void;
-  tapeOffset: number;
-  tapeBaseRange: CockpitRange | null;
+  refreshTapeLegend?: () => void;
   tapeHover: number | null;
+  tapeHoverFadeUntil?: number;
+  tapeHoverHelp?: boolean;
   tapeTimer: Animation | undefined;
-  tapeDrag: number | null;
+  tapeRest: Animation | undefined;
+  /** The ruler on its way from `span`; `before` is the range it leaves. */
+  tapeZoom: { span: number; before: CockpitRange | undefined; timer: Animation } | undefined;
+  /** The line on its way back to now, from x (0..1). */
+  tapeGlide: { x: number; timer: Animation } | undefined;
+  tapeFrame: Animation | undefined;
+  /** The model clock at the last repaint. */
+  tapeNow: number;
+  tapeReadingAt: number | null;
+  tapeReadingTimer?: Animation;
+  tapeLastRead: number;
   widgetTapeMinute: number | null;
   gap: { row: string; window: string } | null;
-  lockHint: string;
+  /** Both transient messages are kept as identifiers and worded at paint time, so they follow the language (CKP-10). */
+  lockHint: LockReason | '';
   lockHintTimer: Animation | undefined;
-  note: string;
+  note: TapeNote | null;
   noteTimer: Animation | undefined;
   rows: QuotaRow[];
   models: ModelKey[];
+  chartModels: ModelKey[];
   /** The mounted DOM, set once by the shell. */
   screen: HTMLElement;
   top: HTMLElement;
@@ -113,12 +136,12 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     numbers: new Map(),
     legends: new Map(),
     keyPress: new WeakMap(),
-    offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, redBelow: 15, yellowBelow: undefined,
+    offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, showAllModels: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
-    modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHover: null, tapeTimer: undefined,
-    tapeDrag: null, tapeBaseRange: null, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: '', noteTimer: undefined,
-    rows: [], models: [],
+    modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
+    tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: undefined, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: null, noteTimer: undefined,
+    rows: [], models: [], chartModels: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,
     tour: undefined as unknown as ReturnType<typeof mountTETour>, subKeys: [], modelButtons: [], pages: undefined as unknown as TEPages,
     refresh: () => {}, act: () => {},

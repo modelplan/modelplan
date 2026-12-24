@@ -1,25 +1,31 @@
 // SPDX-License-Identifier: MIT
+import { keepWhereScroll, updateWhereIndicator } from './where.js';
+import { teParams } from '../../../generated/te-params.js';
 import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
-import { teEdgeWords, tePayAsYouGo } from '../../strings/te/quota.js';
+import { teGlanceWords, tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
-import { teUsageWords } from '../../strings/te/usage.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
-import { fitGlanceConclusion, paintExpand } from './glance.js';
+import { fitGlance, glanceSingle, glanceVisible, paintExpand } from './glance.js';
 import { moreModelsHTML } from './overlays/comparison.js';
-import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
+import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
 import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
-import { paintTapeCursor } from './tape-input.js';
+import { fitHistoryNotices } from './usage-data.js';
+import { followMonth, paintTapeCursor, resetTape } from './tape-input.js';
+import { teHardwareWords } from '../../strings/te/hardware.js';
+import { follow } from './tape-push.js';
 import { escapeHTML as html, tapeHTML } from './tape.js';
 import { sameLocalDay } from './usage.js';
 
 export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
   const now = c.model?.now ?? Date.now();
+  if (c.tapeOffset && now !== c.tapeNow) { follow(c, now - c.tapeNow); if (!c.tapeOffset) resetTape(c); }
+  c.tapeNow = now;
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
   if (c.managedSubscriptions && c.model && !selected) {
@@ -27,21 +33,28 @@ export function refresh(c: TE, deliveredAt: number) {
     if (c.scope !== 'all') c.endKnobDrag?.();
     c.scope = 'all'; c.gap = null;
   }
+  followMonth(c);
   const pending = c.managedSubscriptions ? [] : pendingTools(c);
   const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent);
-  const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
+  const glanceList = c.glance && !detectionList, single = glanceList ? glanceSingle(c.rows) : undefined;
+  const allQuotaTitle = single ? c.text('quotaPrefix') + c.local(single.row.name) : glanceList && c.rows.length > PAGE_SIZE ?
+    teGlanceWords[c.appearance.locale].all(c.rows.length) : !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
-  const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
+  const maxPage = glanceList ? 0 : Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
   c.page = Math.min(maxPage, c.page);
   if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
-  const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
+  const visible = glanceList ? glanceVisible(c.rows) : c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
-  c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay) : [];
+  const previousKey = c.models.find(entry => entry.model.id === c.modelID);
+  const includeUnused = c.screenPage === 3 || previousKey?.unused === true;
+  c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels) : [];
+  c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
+  if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
   if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
   const displayedEffort = paintDial(c, key);
   paintFinish(c);
@@ -53,7 +66,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   const firstRun = c.scope === 'all' && detectionList;
   const pageContext: PageContext = {
-    model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models,
+    model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models, chartModels: c.chartModels,
     modelKey: key, preview: showingPreview ? c.preview : null, tapeOffset: c.tapeOffset, showUsed: c.showUsed, firstRun, focusedTool: !!focusedTool,
   };
   const open = !firstRun && !focusedTool;
@@ -66,12 +79,19 @@ export function refresh(c: TE, deliveredAt: number) {
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
+  const showingEffortPreview = c.preview && key && !c.holdingDial;
   let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, pending) :
     c.more ? moreModelsHTML(c) :
-    pageView && (pageView.showsFailed || !selected?.failed) && !(c.preview && key && !c.holdingDial) ? pageView.lower : quotaView.lower;
+    pageView && (pageView.showsFailed || !selected?.failed) && (!showingEffortPreview || pageView.overridesEffortPreview) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
-    const hint = `<h2 class="te-lock-hint" role="status" data-timer="${c.lockHintTimer}">${html(c.lockHint)}</h2>`;
-    lowerHTML = /<h2\b[^>]*>/.test(lowerHTML) ? lowerHTML.replace(/<h2\b[^>]*>[\s\S]*?<\/h2>/, () => hint) : hint + lowerHTML;
+    const hint = `class="te-lock-hint" role="status">${html(teHardwareWords[c.appearance.locale][c.lockHint])}`;
+    const heading = /<h2\b[^>]*>[\s\S]*?<\/h2>/;
+    if (lowerHTML.startsWith('<h2 class="te-compare-head">')) {
+      lowerHTML = lowerHTML.replace(heading, title => title.replace(/(?:<small>[^<]*<\/small>)?<\/h2>$/, () => `<small ${hint}</small></h2>`));
+    } else {
+      const line = `<h2 ${hint}</h2>`;
+      lowerHTML = heading.test(lowerHTML) ? lowerHTML.replace(heading, () => line) : line + lowerHTML;
+    }
   }
   c.top.setAttribute('aria-label', heading);
   c.top.dataset.single = String(!!selected || !!focusedTool);
@@ -81,16 +101,21 @@ export function refresh(c: TE, deliveredAt: number) {
   c.screen.dataset.consent = String(!!selected?.consent || firstRun || c.scope.startsWith('consent:'));
   const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
   const locale = c.appearance.locale;
-  const range = teRangeNames[locale][c.range];
-  const pageMarker = c.glance ? (bank ?
-    `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${html(range)} · ${bank}">${html(range)} · ${bank} <span aria-hidden="true">›</span></button>` :
-    `<small data-role="glance-range">${html(teUsageWords[locale].glanceRange(range))}</small>`) :
+  // Only the list of tools waiting for consent still turns pages in the Glance.
+  const pageMarker = c.glance && bank ?
+    `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${bank}">${bank} <span aria-hidden="true">›</span></button>` :
     bank ? `<small data-role="page-index">${bank}</small>` : '';
+  // A page that offers history permission leaves its upper half empty: the quota may well have been read.
+  const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
   const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
-      ${detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
+      ${detectedHTML || rowsHTML || (c.rows.length && !offersHistory ? `<p>${c.text('noReadings')}</p>` : '')}`;
+  // Which button of the screen holds the focus: what it does and for what, and its place among any that do the same.
+  const buttonKey = ({ dataset }: HTMLButtonElement) =>
+    JSON.stringify([dataset.role, dataset.act, dataset.member, dataset.window, dataset.gapRow, dataset.gapWindow]);
+  const alike = (key: string) => [...c.top.querySelectorAll('button')].filter(button => buttonKey(button) === key);
   const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
-    ? document.activeElement.dataset : undefined;
+    ? { key: buttonKey(document.activeElement), index: alike(buttonKey(document.activeElement)).indexOf(document.activeElement) } : undefined;
   // The same row may stay visible while the scope, range, surface activity or playback changes.
   const readingContext = JSON.stringify([c.screenPage, pageId, c.page, c.scope, c.hostScopeRevision, c.range, c.showUsed,
     c.active, !!c.tapeOffset, locale, pageId === 'usage' || pageId === 'where' ? new Date(now).toDateString() : null]);
@@ -103,33 +128,40 @@ export function refresh(c: TE, deliveredAt: number) {
     }
   }
   const repaintTop = c.top.dataset.html !== topHTML;
+  const focusedChartModel = repaintTop && document.activeElement instanceof SVGElement &&
+    c.top.contains(document.activeElement) && document.activeElement.dataset.role === 'te-model-point' ?
+    document.activeElement.dataset.modelId : undefined;
   if (repaintTop) {
     const windowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     const scrollScope = windowScroll?.dataset.scope;
     const scrollTop = windowScroll?.scrollTop ?? 0;
     const scrollFocused = document.activeElement === windowScroll;
+    const restoreWhereScroll = keepWhereScroll(c.top);
     c.top.innerHTML = topHTML;
+    restoreWhereScroll();
+    updateWhereIndicator(c.top);
     const nextWindowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     if (nextWindowScroll && nextWindowScroll.dataset.scope === scrollScope) {
       nextWindowScroll.scrollTop = scrollTop;
       if (scrollFocused) nextWindowScroll.focus({ preventScroll: true });
     }
     c.top.dataset.html = topHTML;
-    if (focusedTop?.role === 'page-index') {
-      c.top.querySelector<HTMLButtonElement>('button[data-role=page-index]')?.focus({ preventScroll: true });
-    } else if (focusedTop?.member) {
-      c.top.querySelector<HTMLButtonElement>(`[data-role=glance-row-open][data-member="${CSS.escape(focusedTop.member)}"]`)?.focus({ preventScroll: true });
-    } else if (focusedTop?.gapRow && focusedTop.gapWindow) {
-      const selector = `[data-gap-row="${CSS.escape(focusedTop.gapRow)}"][data-gap-window="${CSS.escape(focusedTop.gapWindow)}"]`;
-      c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
-    }
+    if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
   }
-  if (repaintTop || readingContextChanged) animateReadings(c);
+  if (repaintTop && c.glance) fitGlance(c);
+  if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
   const touringTape = c.root.dataset.tourStep === '4' && !c.glance ? c.model?.data : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
   if (c.lower.dataset.html !== shownLower) {
-    const focusedRole = (document.activeElement as HTMLElement | null)?.dataset.role;
+    const active = document.activeElement as HTMLElement | null;
+    const focusedRole = active?.dataset.role;
+    const tapeAction = active?.closest('.te-tape-event-controls') ? active.dataset.act : undefined;
+    const tapeRange = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]')?.dataset.range;
+    c.get('te-tape-legend').hidden = true;
+    delete c.lower.dataset.tapeLegend;
     c.lower.innerHTML = shownLower;
+    const tape = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]');
+    if (tape) tape.style.setProperty('--te-tape-lanes', tape.dataset.lanes!);
     for (const marker of c.lower.querySelectorAll<HTMLElement>('[data-tape-left]')) {
       marker.style.left = marker.dataset.tapeLeft!;
       if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
@@ -140,60 +172,60 @@ export function refresh(c: TE, deliveredAt: number) {
     }
     c.lower.dataset.html = shownLower;
     fitQuotaConclusion(c);
+    if (tapeRange && tape && tapeRange !== tape.dataset.range) c.refreshTapeLegend?.();
     if (document.fonts.status === 'loading') void document.fonts.ready.then(() => {
       fitQuotaConclusion(c);
+      fitHistoryNotices(c.screen);
+      paintTapeCursor(c);
       c.syncKnobHint?.();
     });
-    if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
+    if (tapeAction) {
+      const control = c.lower.querySelector<HTMLButtonElement>(`[data-act="${tapeAction}"]:not(:disabled)`);
+      (control ?? c.lower.querySelector<HTMLElement>('[data-role=quota-tape]'))?.focus({ preventScroll: true });
+    } else if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
       c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
     }
   }
+  fitHistoryNotices(c.screen);
   synchronizeActivityLamps(c);
   paintTapeCursor(c);
   c.tour.show(c.active && !!c.model && !c.alerts && !c.root.hasAttribute('data-keyboard-help-open'), c.appearance.teTour === true, c.appearance.locale);
   c.syncKnobHint?.();
+  if (repaintTop) c.modelChartRepainted?.(focusedChartModel);
 }
 
-/** Design review #1716 (1): "能用：…" stays on one line; names that do not fit become "等 N 家" / "+N". */
 export function fitQuotaConclusion(c: TE) {
-  if (c.glance) { fitGlanceConclusion(c.lower); return; }
+  if (c.glance) { fitGlance(c); return; }
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
-  const runOut = heading.querySelector<HTMLElement>('[data-role=deck-run-out]');
-  if (runOut) {
-    runOut.textContent = runOut.title;
-    const name = heading.querySelector('b');
-    if (heading.scrollWidth > heading.clientWidth || (name && name.scrollWidth > name.clientWidth)) {
-      runOut.textContent = runOut.dataset.compact!;
+  const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');
+  heading.style.marginInlineEnd = `${(navigation?.offsetWidth ?? 0) + 8}px`;
+  // Spec section 5: an overflowing line drops the window name first, then shortens the subscription name with "…";
+  // the verb and the time stay whole.
+  const detail = heading.querySelector<HTMLElement>('[data-compact]');
+  const name = heading.querySelector<HTMLElement>('.te-tape-event-name');
+  if (name) name.style.maxWidth = 'none';
+  // Text that only runs on after the fact is cut at the end of the line; it takes no room from the name or the window.
+  const more = heading.querySelector<HTMLElement>('.te-conclusion-more');
+  if (more) more.style.display = 'none';
+  if (detail) {
+    detail.textContent = detail.title;
+    if (heading.scrollWidth > heading.clientWidth || name && name.scrollWidth > name.clientWidth) {
+      detail.textContent = detail.dataset.compact!;
     }
-    return;
   }
-  const preview = c.lower.querySelector<HTMLElement>('.te-tape-preview');
-  heading.style.marginInlineEnd = preview ? `${preview.offsetWidth + 5}px` : '';
-  if (!heading.dataset.availableNames) return;
-  heading.setAttribute('aria-label', heading.title);
-  const names = JSON.parse(heading.dataset.availableNames) as string[];
-  const paid = heading.hasAttribute('data-metered-tail') ? names.pop() : undefined;
-  const words = teEdgeWords[c.appearance.locale], separator = c.text('listSeparator'), prefix = c.text('available');
-  const overflows = () => heading.scrollWidth > heading.clientWidth;
-  const show = (summary: string) => { heading.textContent = prefix + [summary, paid].filter(Boolean).join(separator); };
-  heading.textContent = heading.title;
-  for (let shown = names.length - 1; shown > 0 && overflows(); shown--) {
-    const suffix = words.availableMore.replace('{total}', String(names.length)).replace('{remaining}', String(names.length - shown));
-    show(names.slice(0, shown).join(separator) + suffix);
-  }
-  if (overflows()) show(words.availableCount.replace('{total}', String(names.length)));
-  if (paid && overflows()) {
-    const suffix = words.meteredSuffix;
-    const vendor = paid.endsWith(suffix) ? paid.slice(0, -suffix.length).trim() : paid;
-    const parts = vendor.split(/\s+/).filter(Boolean);
-    const count = words.availableCount.replace('{total}', String(names.length));
-    for (let shown = parts.length; shown > 0; shown--) {
-      heading.textContent = prefix + count + separator + tePayAsYouGo(c.appearance.locale, parts.slice(0, shown).join(' '));
-      if (!overflows()) return;
-    }
-    heading.textContent = prefix + count + separator + suffix.trim();
-  }
+  const excess = heading.scrollWidth - heading.clientWidth;
+  // One point more than measured: both widths are whole numbers, the text is not.
+  if (name && excess > 0) name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
+  if (!more) return;
+  more.style.display = '';
+  if (!more.querySelector('.te-tape-note')) return;
+  // A block line is cut at its end: without room left after the whole fact, that cut would reach the verb or the time.
+  const fact = document.createRange();
+  fact.setStart(heading, 0);
+  fact.setEndBefore(more);
+  const line = heading.getBoundingClientRect();
+  if (line.right - fact.getBoundingClientRect().right < line.width * .15) more.style.display = 'none';
 }
 
 function animateReadings(c: TE) {
@@ -235,6 +267,9 @@ function animateReadings(c: TE) {
 export function snapshotGlass(c: TE, keepTitle = false): HTMLElement[] {
   const snapshot = [c.top, c.lower].map(part => part.cloneNode(true) as HTMLElement);
   if (keepTitle) snapshot[0].querySelector<HTMLElement>('.te-screen-title')?.style.setProperty('visibility', 'hidden');
+  // A clone starts at the top of its list; wipePage puts it back where the reader had scrolled (#2044).
+  const offset = c.top.querySelector?.('.te-where-sessions')?.scrollTop;
+  if (offset) snapshot[0].querySelector<HTMLElement>('.te-where-sessions')!.dataset.whereOffset = String(offset);
   return snapshot;
 }
 
@@ -277,6 +312,8 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
     part.style.background = 'transparent';
     c.screen.style.isolation = 'isolate';
     c.screen.append(wrapper);
+    const scrolled = old.querySelector<HTMLElement>('[data-where-offset]');
+    if (scrolled) scrolled.scrollTop = Number(scrolled.dataset.whereOffset);
     return [{ part, wrapper, old }];
   });
   const clear = () => {
@@ -304,14 +341,14 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
       ...[[0, first], [from, first], [to, last], [1, last]].map(([offset, shown]) =>
         ({ clipPath: `inset(0 -30px ${100 - shown!}% -30px)`, offset }))],
     // The prototype's own time and curve (D26 refresh()).
-    fade ? { duration: 150, easing: 'ease-out' } : { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)' })];
+    fade ? { duration: 150, easing: 'ease-out' } : { duration: teParams.tok26.wipe.local, easing: 'cubic-bezier(.2,.7,.2,1)' })];
   });
   // The glass is clear during the wipe, so the old page must leave above the same line: the two pages never show at one place.
   for (const { old } of ghosts) {
     const { from, to, first, last } = crossing(old.getBoundingClientRect());
     animations.push(old.animate([[0, first], [from, first], [to, last], [1, last]].map(([offset, gone]) =>
       ({ clipPath: `inset(${gone}% -30px 0 -30px)`, offset })),
-    { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'forwards' }));
+    { duration: teParams.tok26.wipe.local, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'forwards' }));
   }
   c.screenMotion = { cancel: () => { animations.forEach(animation => animation.cancel()); clear(); } };
   Promise.all(animations.map(animation => animation.finished.catch(() => undefined))).then(clear);

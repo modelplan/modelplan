@@ -20,6 +20,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 // D506 (owner, 2026-11-30): adapter stability. One table-driven lifecycle for every reader this
@@ -28,7 +29,7 @@ import (
 // after the restart, a transient failure and the recovery. At every step the report and the rows:
 //   - a subscription that was read never goes back to "not read yet" or disappears; after a failed
 //     read it shows the last good reading, marked stale;
-//   - a window labelled by its period alone (Session, Weekly, ...) is the plan's main limit, so no
+//   - a window labelled by its period alone (5 hours, Weekly, ...) is the plan's main limit, so no
 //     account shows two rows with the same period label and no group name (b8-owner-1).
 // Routes with a dedicated permission fixture or a documented exclusion are listed in testdata/lifecycle-coverage.md, which this file generates;
 // nothing is skipped silently. Synthetic fixtures only.
@@ -159,14 +160,14 @@ func lcCopilot(t *testing.T) lcDriver {
 	t.Setenv("MODELPLAN_HISTORY", "off")
 	bin, _ := fakeCopilot(t)
 	t.Setenv("MODELPLAN_COPILOT", bin)
-	t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "")
 	productionConsent(t, "copilot", true)
 	return lcDriver{at: now, source: "native:copilot", refresh: lcRefreshNative, fault: func(f lcFault) {
 		message := ""
 		if f != "" {
 			message = "lifecycle rpc failure"
 		}
-		t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", message)
+		testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", message)
 	}}
 }
 
@@ -544,7 +545,7 @@ func lcAppendReportRows(in *rows.Input, r Report, tool, source string) {
 	}
 }
 
-var lcPeriodLabels = map[string]bool{"Session": true, "Daily": true, "Weekly": true, "Monthly": true}
+var lcPeriodLabels = map[string]bool{"5 hours": true, "Daily": true, "Weekly": true, "Monthly": true}
 
 // lcPeriodViolations (b8-owner-1): a window shown by its period alone (its rows label is the role's,
 // or it is an unnamed "other" limit, which the widget card heads with its role) is the plan's main
@@ -749,4 +750,36 @@ func TestLifecycleCoverageTable(t *testing.T) {
 	if err != nil || string(got) != b.String() {
 		t.Fatalf("%s is out of date; run MODELPLAN_UPDATE_LIFECYCLE=1 go test -run TestLifecycleCoverageTable ./internal/quota/", path)
 	}
+}
+
+// Claude Code's status line has no read that fails: its lifecycle is a first response, restarts,
+// repeats and renders without limits, an idle session's old numbers, and the next response. The
+// subscription never disappears, and only the age of the last response makes it stale.
+func TestLifecycleClaudeStatusLine(t *testing.T) {
+	s := newSharedReading(t)
+	s.weekly, s.five = now.Add(6*24*time.Hour), now.Add(12*time.Hour)
+	s.render("idle", 20, 10)
+	s.render("current", 40, 30)
+	step := func(name string, wantStale bool, used float64) {
+		t.Helper()
+		o := lcObserveAt(lcPaths(s.cache), "claude", "claude-code", s.at)
+		if v := lcCheck(o, wantStale); len(v) != 0 {
+			t.Fatalf("%s: %v", name, v)
+		}
+		if w := windowOf(o.account.Windows, "weekly"); w == nil || w.UsedPercent == nil || *w.UsedPercent != used {
+			t.Fatalf("%s: weekly %+v, want %v", name, w, used)
+		}
+	}
+	step("first response", false, 40)
+	lcRestart()
+	step("engine restarted", false, 40)
+	s.render("current", -1, -1)
+	step("a render without limits", false, 40)
+	s.render("idle", 20, 10)
+	step("an idle session", false, 40)
+	s.at = s.at.Add(2 * time.Hour)
+	s.render("current", 40, 30)
+	step("repeats for two hours", true, 40)
+	s.render("current", 41, 31)
+	step("the next response", false, 41)
 }

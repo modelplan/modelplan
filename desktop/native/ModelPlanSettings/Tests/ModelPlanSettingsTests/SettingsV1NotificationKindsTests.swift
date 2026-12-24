@@ -34,6 +34,10 @@ final class SettingsV1NotificationKindsTests: XCTestCase {
         context.observeDesktopNoticeProducer(true)
         let rows = try SettingsCatalogue.rows(preferences: .init(), context: context)
         XCTAssertEqual(Set(rows.compactMap { NotificationKind(rawValue: $0.key.rawValue) }), Set(NotificationKind.allCases))
+        context.observeDesktopNoticeProducer(false) // reconnected to an older engine
+        let older = try SettingsCatalogue.rows(preferences: .init(), context: context)
+        XCTAssertEqual(Set(older.compactMap { NotificationKind(rawValue: $0.key.rawValue) }), NotificationKind.delivered)
+        context.observeDesktopNoticeProducer(true)
 
         let legacy = Data(#"{"optedIn":true,"kinds":["forecast","expiring","stale"]}"#.utf8)
         var migrated = try JSONDecoder().decode(NotificationPreferences.self, from: legacy)

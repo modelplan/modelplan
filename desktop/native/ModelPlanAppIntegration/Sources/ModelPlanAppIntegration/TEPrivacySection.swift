@@ -4,7 +4,7 @@ import ModelPlanSettings
 import ModelPlanTEShell
 
 /// P2-40 Data and Privacy (settings table, "数据与隐私"): project names, the CLI-owned retention text, the app cache
-/// (size measured when the page opens; clearing asks first in the host) and the privacy statement.
+/// (size measured whenever the page is shown and after a clear; clearing asks first in the host) and the privacy statement.
 @MainActor final class TEPrivacySection: NSObject, TESettingsSection {
     let page: TESettingsPage
     private let editor: SettingsEditor
@@ -15,7 +15,8 @@ import ModelPlanTEShell
     private var names: TEWindowRocker?
     private let sizeText: TEWindowValueText
     private var clearKey: NSButton?
-    private var measured = false
+    private var measurement = 0
+    private var sheetObserver: NSObjectProtocol?
 
     init(editor: SettingsEditor, finish: TEWindowFrame.Finish, measureCache: @escaping @Sendable () -> Int64? = { nil }) {
         self.editor = editor
@@ -32,21 +33,33 @@ import ModelPlanTEShell
     deinit {
         MainActor.assumeIsolated {
             if let observer { editor.removeChangeObserver(observer) }
+            if let sheetObserver { NotificationCenter.default.removeObserver(sheetObserver) }
         }
     }
 
-    /// Measures the cache folder once, off the main thread. Until it answers (or when it cannot be read) the text is empty.
+    /// Measures the cache folder off the main thread. Until the first answer (or when it cannot be read) the text is empty;
+    /// later the last figure stays until the new one arrives.
     func measure() {
-        guard !measured else { return }
-        measured = true
-        let measure = measureCache
+        measurement += 1
+        let current = measurement, measure = measureCache
         Task { @MainActor [weak self] in
             let bytes = await Task.detached(priority: .utility) { measure() }.value
-            guard let self, let bytes else { return }
-            self.sizeText.setText(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+            guard let self, current == self.measurement else { return }
+            self.sizeText.setText(bytes.map { Self.sizeLabel($0) } ?? "")
             self.page.needsLayout = true
         }
     }
+
+    /// Digits also for nothing: "0 KB", not the formatter's words in the system's language.
+    static func sizeLabel(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        formatter.allowsNonnumericFormatting = false
+        return formatter.string(fromByteCount: bytes)
+    }
+
+    func shown() { measure() }
 
     func refresh() {
         guard let p = editor.snapshot?.preferences else { return }
@@ -85,7 +98,7 @@ import ModelPlanTEShell
             .init(id: "display", title: t("显示", "DISPLAY"), rows: [
                 .init(id: "projectNames", title: t("显示项目名", "Show project names"),
                       note: t("去向页和通知里写项目文件夹名；关掉后写“项目 1”“项目 2”",
-                              "The destination page and notifications use project folder names; off shows “Project 1”, “Project 2”"),
+                              "The Projects page and notifications use project folder names; off shows “Project 1”, “Project 2”"),
                       controls: [rocker]),
             ]),
             .init(id: "data", title: t("本机数据", "DATA ON THIS MAC"), rows: [
@@ -102,14 +115,19 @@ import ModelPlanTEShell
         ])
     }
 
-    /// The host asks for confirmation before it clears anything (the system alert in the app's clear-cache handler).
+    /// The host asks for confirmation and clears on "Clear". Without a window the answer is in before the request returns;
+    /// #2997: asked as a sheet on this window, the folder is read again once the sheet ends.
     @objc private func clearCache() {
         try? editor.request(.clearAppCache)
-        sizeText.setText("")
-        measured = false
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            self?.measure()
+        measure()
+        guard sheetObserver == nil, let window = page.window, window.attachedSheet != nil else { return }
+        sheetObserver = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window,
+                                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let ended = self.sheetObserver { NotificationCenter.default.removeObserver(ended); self.sheetObserver = nil }
+                self.measure() // its task runs after the sheet's answer, so after the clear
+            }
         }
     }
 

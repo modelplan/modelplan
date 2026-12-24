@@ -7,25 +7,27 @@
 # issue_comment and workflow_run use the default branch's workflow; workflow_dispatch uses its selected ref.
 # The evaluator checks out the default branch's rules.
 name: merge-gates
-# The wake workflow uses the run name to recover interrupted work, including a manual check's queue head.
+# The run name is the record of a waiting wake (#2737): an ordinary run that a newer one replaced stays in the run list as
+# cancelled, and the next publisher run reads its subject from this name (scripts/merge-gates/waiting.mjs). The wake workflow
+# also uses the name to recover interrupted work, including a manual check's queue head.
 run-name: >-
-  ${{ inputs.runner_probe && format('merge-gates runner probe {0}', inputs.probe_id)
-  || format('{0}{1}', (inputs.group_sha || github.event.workflow_run.event == 'merge_group') && format('merge-gates group {0}', inputs.group_sha || github.event.workflow_run.head_sha)
+  ${{ inputs.queue_recovery && format('merge-gates recovery {0}{1}', inputs.queue_reset, inputs.recover_pr && ' with PR batch' || '')
+  || format('{0}{1}', inputs.group_sha && format('merge-gates group {0}', inputs.group_sha)
   || inputs.queue_head && format('merge-gates queue head {0}', inputs.queue_head)
-  || (github.event_name == 'workflow_run' && github.event.action == 'completed'
-    && github.event.workflow_run.event == 'workflow_dispatch'
-    && (github.event.workflow_run.path == '.github/workflows/repo-checks.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/repo-checks.yml@'))
-    && github.event.workflow_run.head_repository.full_name == github.repository
-    && github.event.workflow_run.head_branch != '' && github.event.workflow_run.head_branch != github.event.repository.default_branch
-    && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/')
-    && format('merge-gates batch queue head {0}', github.event.workflow_run.head_sha))
+  || github.event.issue.pull_request && format('merge-gates PR #{0}', github.event.issue.number)
+  || github.event.workflow_run.event == 'merge_group' && format('merge-gates group {0} {1}', github.event.workflow_run.head_sha, github.event.workflow_run.head_branch)
+  || github.event.workflow_run.event == 'workflow_dispatch'
+    && (github.event.workflow_run.path == '.github/workflows/desktop.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/desktop.yml@'))
+    && format('merge-gates desktop {0} {1}', github.event.workflow_run.head_sha, github.event.workflow_run.display_title)
+  || github.event.workflow_run.head_sha && format('merge-gates PR head {0}{1}', github.event.workflow_run.head_sha,
+    github.event.workflow_run.event == 'pull_request' && startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml') && ' lifecycle' || '')
   || 'merge-gates batch', inputs.wake && format(' (wake {0})', inputs.wake) || '') }}
 on:
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
-    # Re-evaluate when a PR's or a group's checks finish, and when the probe signals a PR event,
-    # a review or a new merge-queue group. Names must match each workflow's `name:`.
+    # Re-evaluate when a PR's or a group's checks finish, and when the probe signals a PR event
+    # or a review. Names must match each workflow's `name:`.
     workflows:
       - merge-gates probe
       - ci
@@ -51,13 +53,12 @@ on:
       - Verification pointer helper
       - mac-compile runner smoke
       - macOS updater compile
-    # requested: only a PR GUI run's start re-evaluates (the job's if: below), so a newer
-    # same-head PR GUI run turns the gate pending as soon as it is queued; every other run re-evaluates on completion.
-    types: [completed, requested]
+    # GUI starts are advisory; completion and reconciliation still read their latest attempt.
+    types: [completed]
   # D314: no job-level trigger (workflow_job is a webhook, not an Actions event). Hosted Mac legs never start in
   # PR or queue runs (hosted.mjs PRE_MERGE_SKIP), so those runs complete, and fire workflow_run above, once their
   # required jobs finish.
-  # Catch up pending queue heads and revisit current PR heads, including those with a terminal status.
+  # Revisit live queue and current PR heads, including those with a terminal status.
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
@@ -82,85 +83,126 @@ on:
         description: Wake chain depth (merge-gates-wake.yml); unused otherwise
         type: string
         default: ""
-      runner_probe:
-        description: "Runner probe (D547): run on the gates runner whatever MERGE_GATES_RUNNER says and only check that the evaluator's GitHub API path works; posts no status; the evaluator on main ignores pr and group_sha, and a probe from another ref is rejected before checkout"
-        type: boolean
-        default: false
-      probe_id:
-        description: "Nonce that names a runner probe's run (run-name); unused otherwise"
+      queue_recovery:
+        description: Queue recovery order from a wake annotation
         type: string
         default: ""
+      queue_reset:
+        description: API budget reset identifying a queue wake
+        type: string
+        default: ""
+      recover_pr:
+        description: Run the deferred PR batch after queue recovery
+        type: boolean
+        default: false
+# #2737: ordinary wakes share one key, so one runs and one waits; a newer one replaces the waiting one, whose subject stays
+# in the run list. The running one serves every recorded subject (evaluate.mjs drain). Keep the predicate equal to the first
+# part of the job's if: a run that starts no job must not replace a waiting one.
+# #2425: recoveries that sweep the whole queue for one budget reset share a key, because each does the same work (24 were dispatched
+# in one second on 2026-12-23). Those that also hand on the PR batch have a key of their own. A continuation names the groups an
+# interrupted sweep still owes, so no other recovery answers for it.
+# Other dispatches, schedules, group creation probes and continuations keep unique keys, so nothing replaces them.
+concurrency:
+  group: >-
+    ${{ ((github.event_name == 'issue_comment' && github.event.issue.pull_request && (github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
+    && (contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'codex-review-state'))
+    || github.event.comment.user.login == 'guanbear' && (contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'VERDICT')
+    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'REVIEWER:')
+    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'GLMREV')
+    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'DESIGN:')
+    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'Design-conformance review')
+    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'REVIEW-TIER:')
+    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'VERIFIED:')
+    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'EVIDENCE-DEFERRED:')
+    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'VISUAL-ACCEPT')
+    || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'MAC-PIN-ALLOWED:'))))
+    || (github.event_name == 'workflow_run' && github.event.action == 'completed'
+    && (contains(fromJSON('["pull_request","pull_request_review","merge_group"]'), github.event.workflow_run.event)
+    && !(startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml')
+    && (github.event.workflow_run.event == 'merge_group' || github.event.workflow_run.conclusion == 'skipped'))
+    && !(github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'skipped'
+    && github.event.workflow_run.display_title == 'Ready-only CI deferred: draft PR (no ready proof)')
+    || github.event.workflow_run.event == 'workflow_dispatch' && (github.event.workflow_run.path == '.github/workflows/desktop.yml'
+    && startsWith(github.event.workflow_run.display_title, 'desktop PR GUI #')
+    || github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch != ''
+    && github.event.workflow_run.head_branch != github.event.repository.default_branch
+    && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/')))))
+    && 'merge-gates-drain' || inputs.queue_recovery == 'start' && inputs.queue_reset
+    && format('merge-gates-recovery-{0}{1}', inputs.queue_reset, inputs.recover_pr && '-with-pr-batch' || '') || format('merge-gates-run-{0}', github.run_id) }}
+  cancel-in-progress: false
 permissions:
   contents: read
   statuses: write
-  pull-requests: read
+  pull-requests: write
   actions: read
   checks: read
   issues: read
 jobs:
   gates:
+    needs: decide
+    # Keep the jobs-API name used by merge-gates-wake, including matrix jobs.
+    name: gates
     # Decided before a runner is taken; an event that cannot change a gate starts no job.
     # - issue_comment: a trusted comment that carries (or, edited or deleted, carried) a gate marker. rules.mjs
     #   reads markers on any line of a comment (VERDICT, VERDICT-CARRY, VERIFIED, EVIDENCE-DEFERRED), AUTO-VERIFIED (D97,
-    #   first line; 'VERIFIED:' below matches it) and DESIGN
-    #   under a "Design-conformance review" first line, so this matches the marker anywhere, not only at the start.
-    #   VISUAL-ACCEPT (D489, visual.mjs) is a line anywhere in the comment as well.
+    #   first line; 'VERIFIED:' below matches it) and the designer's "Design-conformance review" header, so this matches
+    #   the marker anywhere, not only at the start.
+    #   VISUAL-ACCEPT (D489, visual.mjs) is a line anywhere in the comment as well. MAC-PIN-ALLOWED binds approval to a workflow SHA.
     #   WP4b: the official Codex app's summary comment (its codex-review-state line, edited in place when a review completes)
     #   re-evaluates too; codex.mjs checks the author's login, id and type itself.
     #   contains() ignores case, a superset of the rules' case-sensitive markers. Any other comment cannot change
     #   the result, and every later event re-reads all comments anyway.
     # - workflow_run: completions of listed PR, queue and same-repository branch workflows. Manual branch
-    #   runs can count as PR CI even when their event has no PR list. The PR GUI start also wakes the batch
-    #   so the newer run can turn the gate pending. Skipped probes have no gate evidence.
-    # A skipped run posts nothing: the required `modelplan-gates` status is a commit status this job writes, so
-    # skipping leaves the head's last evaluated state (or no status, which blocks), never a pass.
+    #   runs can count as PR CI even when their event has no PR list. Skipped probes have no gate evidence.
+    # - probes: a PR event is an ordinary wake; a new merge group is none and keeps a run of its own.
+    # A skipped run posts nothing, which leaves the head's last evaluated state (or no status, which blocks), never a pass.
     if: >-
-      ${{ (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
-      && (contains(github.event.comment.body, 'codex-review-state') || contains(github.event.changes.body.from, 'codex-review-state')))
-      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'guanbear'
-      && (contains(github.event.comment.body, 'VERDICT') || contains(github.event.comment.body, 'REVIEWER:') || contains(github.event.comment.body, 'GLMREV')
-      || contains(github.event.comment.body, 'DESIGN:') || contains(github.event.comment.body, 'DESIGN (sonnet):') || contains(github.event.comment.body, 'DESIGN-ACCEPTED') || contains(github.event.comment.body, 'REVIEW-TIER:')
-      || contains(github.event.comment.body, 'VERIFIED:') || contains(github.event.comment.body, 'EVIDENCE-DEFERRED:') || contains(github.event.comment.body, 'VISUAL-ACCEPT')
-      || contains(github.event.changes.body.from, 'VERDICT') || contains(github.event.changes.body.from, 'REVIEWER:') || contains(github.event.changes.body.from, 'GLMREV')
-      || contains(github.event.changes.body.from, 'DESIGN:') || contains(github.event.changes.body.from, 'DESIGN (sonnet):') || contains(github.event.changes.body.from, 'DESIGN-ACCEPTED') || contains(github.event.changes.body.from, 'REVIEW-TIER:')
-      || contains(github.event.changes.body.from, 'VERIFIED:') || contains(github.event.changes.body.from, 'EVIDENCE-DEFERRED:') || contains(github.event.changes.body.from, 'VISUAL-ACCEPT')))
-      || (github.event_name == 'workflow_run' && github.event.action == 'completed' && contains(fromJSON('["pull_request","pull_request_review","merge_group"]'), github.event.workflow_run.event)
-      && !(github.event.workflow_run.name == 'merge-gates probe' && github.event.workflow_run.conclusion == 'skipped'))
-      || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/desktop.yml'
-      && startsWith(github.event.workflow_run.display_title, 'desktop PR GUI #'))
+      ${{ (((github.event_name == 'issue_comment' && github.event.issue.pull_request && (github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
+      && (contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'codex-review-state'))
+      || github.event.comment.user.login == 'guanbear' && (contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'VERDICT')
+      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'REVIEWER:')
+      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'GLMREV')
+      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'DESIGN:')
+      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'Design-conformance review')
+      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'REVIEW-TIER:')
+      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'VERIFIED:')
+      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'EVIDENCE-DEFERRED:')
+      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'VISUAL-ACCEPT')
+      || contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), 'MAC-PIN-ALLOWED:'))))
       || (github.event_name == 'workflow_run' && github.event.action == 'completed'
-      && github.event.workflow_run.event == 'workflow_dispatch'
-      && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch != ''
+      && (contains(fromJSON('["pull_request","pull_request_review","merge_group"]'), github.event.workflow_run.event)
+      && !(startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml')
+      && (github.event.workflow_run.event == 'merge_group' || github.event.workflow_run.conclusion == 'skipped'))
+      && !(github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'skipped'
+      && github.event.workflow_run.display_title == 'Ready-only CI deferred: draft PR (no ready proof)')
+      || github.event.workflow_run.event == 'workflow_dispatch' && (github.event.workflow_run.path == '.github/workflows/desktop.yml'
+      && startsWith(github.event.workflow_run.display_title, 'desktop PR GUI #')
+      || github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch != ''
       && github.event.workflow_run.head_branch != github.event.repository.default_branch
-      && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/'))
-      || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
-    # PR batches share one waiting slot. Each immutable group SHA has its own slot, so
-    # unrelated events cannot replace the only wake for a group whose ref is not yet listed.
-    # Keep concurrency on the job so skipped events cannot replace pending work.
+      && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/')))))
+      || (github.event_name == 'workflow_run' && github.event.action == 'completed' && github.event.workflow_run.event == 'merge_group'
+      && startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml') && github.event.workflow_run.conclusion != 'skipped')
+      || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+      && !cancelled() && needs.decide.outputs.gone != 'true' }}
+    # Split scheduled queue and PR catch-up so each retains its own budget and timeout.
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ inputs.queue_recovery && fromJSON('["sweep"]') || github.event_name == 'schedule' && fromJSON('["sweep","pr"]') || fromJSON('["event"]') }}
+    # Every evaluator can publish a status for a head or a group (including
+    # invalidation and stacked group refresh). Serialize all publishers, while
+    # preserving queued group creations and scheduled recovery.
     concurrency:
-      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || inputs.group_sha || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.head_sha) || inputs.queue_head && format('queue-head-retry-{0}', inputs.queue_head) || github.ref }}
+      group: merge-gates-publish
+      queue: max
       cancel-in-progress: false
-    # Owner's Linux ARM64 runner by default (group modelplan-gates, which admits only this file at refs/heads/main), so the
-    # gate never waits on GitHub-hosted capacity. vars.MERGE_GATES_RUNNER=hosted switches back to ubuntu-latest, and a
-    # dispatch from any other ref (not main's definition) stays hosted. A workflow_dispatch with runner_probe=true (D547, the
-    # coordinator's gates failover) takes the owner runner even while the variable says hosted, so a probe can show the runner
-    # is back without the variable ever being deleted; no PR or group gate carries that input, so their routing never changes.
-    # See docs/mac-ci.md.
-    runs-on: ${{ github.ref == 'refs/heads/main' && (inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted') && fromJSON('["self-hosted","Linux","ARM64","modelplan-gates"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     # Dedicated GitHub App (modelplan-gates, owner 2026-12-04): the shared github.token's installation budget (1000/h) was
     # exhausted by the gate's own reads (403). The environment's deployment policy admits main only; it holds the two App secrets.
     environment: merge-gates
     steps:
-      # D547 probe guard, before anything runs: a probe is valid only from main (a probe from another ref would run hosted and could
-      # look like owner-runner health). On main, the current evaluator ignores pr and group_sha for a probe (evaluate.mjs); a
-      # probe from another ref is rejected here, before checkout. macrevb-1456-2, -4.
-      - name: Runner probe guard
-        if: ${{ inputs.runner_probe == true }}
-        run: |
-          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "::error::a runner probe runs only from main"; exit 1; fi
-      # No credentials are written to the owner runner's workspace; the repository is public, so the evaluator's git fetches
-      # need none. clean (default true) resets the reused workspace to the checked-out commit.
+      # No credentials are written to the workspace; the repository is public, so the evaluator's git fetches need none.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
@@ -175,23 +217,25 @@ jobs:
             scripts/ci-ok
             desktop/native/verification
             desktop/native/tools/ci
-      # The runner image may carry no (or an old) Node; hosted images already have it.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      # This file contains only PR head SHAs and evaluation times, including unchanged verdicts.
+      # PR head times and validators. Only the schedule and dispatches can save them; the schedule keeps its own and can
+      # seed it from the original prefix.
       - name: Restore PR evaluation times
         id: evaluation_times
-        if: github.ref == 'refs/heads/main' && !inputs.runner_probe && !inputs.group_sha && !inputs.queue_head && github.event.workflow_run.event != 'merge_group'
+        if: matrix.mode != 'sweep' && github.ref == 'refs/heads/main' && !inputs.group_sha && !inputs.queue_head
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         timeout-minutes: 1
         continue-on-error: true
         with:
           path: .merge-gates-pr-evaluations.json
-          key: merge-gates-pr-evaluations-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: merge-gates-pr-evaluations-v1-
+          key: ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-scheduled-v1' || 'merge-gates-pr-evaluations-v1' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-scheduled-v1-' || 'merge-gates-pr-evaluations-v1-' }}
+            ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-v1-' || '' }}
       # Mint the gates App token (statuses RW; checks, pull requests, actions, contents, merge queues read). If minting fails the
-      # evaluator falls back to the job's github.token and the step is logged. The only secrets this file may read are these two.
+      # action retries minting; if it still fails, the evaluator fails without publishing under another identity.
       - id: gates_app
         continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -202,19 +246,25 @@ jobs:
       - name: Report token source (App)
         if: ${{ steps.gates_app.outcome == 'success' }}
         run: 'echo "merge-gates token source - modelplan-gates App"'
-      - name: Report token source (fallback)
+      - name: Report token source (unavailable)
         if: ${{ steps.gates_app.outcome != 'success' }}
-        run: 'echo "::warning::modelplan-gates App token not minted; falling back to github.token"'
+        run: 'echo "::warning::modelplan-gates App token not minted; gate publication deferred"'
       - run: node scripts/merge-gates/evaluate.mjs
-        timeout-minutes: ${{ (inputs.group_sha || inputs.queue_head || github.event.workflow_run.event == 'merge_group') && 5 || 12 }}
+        timeout-minutes: ${{ !inputs.queue_recovery && (inputs.group_sha || inputs.queue_head) && 5 || 12 }}
         env:
           GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}
+          GATE_SCHEDULE_MODE: ${{ matrix.mode }}
+          GATE_TOKEN_SOURCE: ${{ steps.gates_app.outcome == 'success' && 'app' || 'fallback' }}
           GATE_ISSUES_TOKEN: ${{ github.token }}
           GATE_PR_EVALUATIONS_FILE: ${{ github.ref == 'refs/heads/main' && '.merge-gates-pr-evaluations.json' || '' }}
-          # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) DESIGN/GLMREV markers never pass.
+          # Shadow records designer decisions; enforce requires exact-head approval. Manual holds remain active.
+          DESIGN_VERDICT_MODE: ${{ vars.DESIGN_VERDICT_MODE }}
+          # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) GLMREV markers never pass.
           GLM_FALLBACK_UNTIL: ${{ vars.GLM_FALLBACK_UNTIL }}
           REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}
           # WP4b: "on" lets the official Codex review decide routine (NORMAL) heads (scripts/merge-gates/codex.mjs).
+          # #2802: only words what a pending head waits for; a given review counts under every value.
+          AUTO_REVIEW_PROVIDER: ${{ vars.AUTO_REVIEW_PROVIDER }}
           CODEX_AUTO_REVIEW: ${{ vars.CODEX_AUTO_REVIEW }}
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
           LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
@@ -223,10 +273,41 @@ jobs:
           # V3-4: "on" arms the WP4 review loop and, with it, the qualified-resolver rule for Codex P0/P1 threads (codex.mjs resolverRule).
           CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
       - name: Save PR evaluation times
-        if: always() && steps.evaluation_times.outcome == 'success' && hashFiles('.merge-gates-pr-evaluations.json') != ''
+        if: always() && contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) && steps.evaluation_times.outcome == 'success' && hashFiles('.merge-gates-pr-evaluations.json') != ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         timeout-minutes: 1
         continue-on-error: true
         with:
           path: .merge-gates-pr-evaluations.json
           key: ${{ steps.evaluation_times.outputs.cache-primary-key }}
+  # #2425: a group run whose queue branch is gone ends here, before it waits for the publisher slot. A failed or skipped check
+  # decides nothing: the evaluator then runs and asks again itself.
+  decide:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && inputs.group_sha && !inputs.queue_recovery
+      || github.event_name == 'workflow_run' && github.event.action == 'completed' && github.event.workflow_run.event == 'merge_group'
+      && !startsWith(github.event.workflow_run.path, '.github/workflows/merge-gates-probe.yml') }}
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    uses: ./.github/workflows/merge-gates-decide.yml
+    with:
+      group_sha: ${{ inputs.group_sha || github.event.workflow_run.head_sha }}
+      group_branch: ${{ !inputs.group_sha && github.event.workflow_run.head_branch || '' }}
+  # #2425: a run that a spent budget or an interrupted sweep stopped starts its own wake, and so does a recovery that hands on
+  # the PR batch. Every other run starts none: a workflow_run trigger there created one more run for each run here.
+  # The write permission stays out of the job above, which holds the App secrets and evaluates.
+  recover:
+    needs: gates
+    if: >-
+      ${{ !cancelled() && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'
+      && (needs.gates.result == 'failure' || needs.gates.result == 'success' && inputs.queue_recovery != '' && inputs.recover_pr) }}
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    uses: ./.github/workflows/merge-gates-wake.yml
+    with:
+      run_id: ${{ github.run_id }}

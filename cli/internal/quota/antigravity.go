@@ -12,6 +12,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"net"
 	"net/http"
@@ -32,6 +33,8 @@ import (
 // No Panel code is copied. Only the already-running app's loopback server is used.
 var antigravityReader = &nativeReader{Name: "Antigravity", Regions: []string{"local"}, Collect: collectAntigravity, Fetch: fetchAntigravity}
 
+const antigravityGeminiGroup = "Gemini"
+
 type antigravityAdapter struct{}
 
 func init() { registerReaderAdapter(antigravityAdapter{}) }
@@ -47,12 +50,11 @@ func (antigravityAdapter) Vendor() string { return "antigravity" }
 func (antigravityAdapter) Routes() []contract.Route {
 	fallback := []string{"not_found", "no_figures"}
 	route := func(id string, priority int) contract.Route {
-		return contract.Route{ID: id, Permission: consent.ScopeAntigravityRuntimeUsage, Priority: priority, BudgetGroup: "antigravity.runtime", FallbackOn: fallback}
+		return contract.Route{ID: id, Owner: "antigravity", Permission: consent.ScopeAntigravityRuntimeUsage, Priority: priority, BudgetGroup: "antigravity.runtime", FallbackOn: fallback}
 	}
 	return []contract.Route{route("antigravity.hub", 1), route("antigravity.language_server", 2), route("antigravity.agy_cli", 3)}
 }
 
-func (antigravityAdapter) ConsentScope() string    { return consent.ScopeAntigravityRuntimeUsage }
 func (antigravityAdapter) DiagnosticRoute() string { return "loopback" }
 func (antigravityAdapter) Read() *nativeReader     { return antigravityReader }
 func (antigravityAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
@@ -640,6 +642,9 @@ func antigravityRaw(ctx context.Context, now time.Time, methods []string) (map[s
 	return out, ""
 }
 
+// antigravityWeeklyBlockPrefix opens the service's note on a five-hour bucket that an exhausted weekly cap blocks.
+const antigravityWeeklyBlockPrefix = "You have hit your weekly limit, the 5-hour limit does not currently apply."
+
 // parseAntigravitySummary reads RetrieveUserQuotaSummary: groups of 5-hour and weekly buckets.
 // Reference: Token Monitor@417f84d2 probe.js:530-610 (quotaSummaryWindows and its helpers).
 func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
@@ -649,6 +654,7 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 		DisplayName string   `json:"displayName"`
 		Window      string   `json:"window"`
 		Disabled    bool     `json:"disabled"`
+		Description string   `json:"description"`
 		Fraction    *float64 `json:"remainingFraction"`
 		Remaining   *struct {
 			Fraction *float64 `json:"remainingFraction"`
@@ -658,8 +664,9 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 		Reset json.RawMessage `json:"resetTime"`
 	}
 	type group struct {
-		DisplayName string   `json:"displayName"`
-		Buckets     []bucket `json:"buckets"`
+		DisplayName string          `json:"displayName"`
+		Description json.RawMessage `json:"description"`
+		Buckets     []bucket        `json:"buckets"`
 	}
 	type summary struct {
 		Groups []group `json:"groups"`
@@ -684,7 +691,7 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 	}
 	rank := func(name string) int {
 		switch name {
-		case "Gemini":
+		case antigravityGeminiGroup:
 			return 0
 		case "Gemini 4 Argon":
 			return 1
@@ -696,9 +703,31 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 	sort.SliceStable(groups, func(i, j int) bool {
 		return rank(antigravityGroupName(groups[i].DisplayName)) < rank(antigravityGroupName(groups[j].DisplayName))
 	})
-	for _, g := range groups {
+	// pooled counts the groups that belong to the third-party pool: a group moves into it only when it is the only one,
+	// so two groups never share a limit key and window IDs.
+	families, pooled := make([]string, len(groups)), 0
+	for i, g := range groups {
+		switch antigravityGroupName(g.DisplayName) {
+		case "Claude/GPT":
+			families[i], pooled = antigravityThirdParty(g.DisplayName, g.Description), pooled+1
+		case "Other models":
+			if families[i] = antigravityThirdParty(g.DisplayName, g.Description); families[i] != "" {
+				pooled++
+			}
+		}
+	}
+	for i, g := range groups {
 		name := antigravityGroupName(g.DisplayName)
+		if families[i] != "" && pooled == 1 {
+			name = "Claude/GPT"
+		}
+		// The one family a shared pool's model list names; "" keeps the pool's own label.
+		member := ""
+		if name == "Claude/GPT" && families[i] != "Claude/GPT" {
+			member = families[i]
+		}
 		var session, weekly []Window
+		blocked := -1 // index in session of the five-hour bucket the weekly cap blocks
 		for _, bk := range g.Buckets {
 			kind := antigravityBucketKind(bk.Window, bk.BucketID, bk.DisplayName)
 			if kind == "" {
@@ -720,20 +749,37 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 			// (AntigravityStatusProbe primary = Gemini, secondary = Claude/GPT): its windows are the plan-wide 5-hour
 			// and weekly limits the ring and the general rows show. Every other group keeps its reviewed name.
 			limit := name
-			if name == "Gemini" {
+			if name == antigravityGeminiGroup {
 				limit = ""
 			}
-			w := Window{Kind: kind, Limit: limit, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC(), Disabled: bk.Disabled}
+			w := Window{Kind: kind, Limit: limit, ScopeName: member, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC(), Disabled: bk.Disabled}
 			if fr != nil && !bk.Disabled {
 				used := 100 * (1 - *fr)
 				w.UsedPercent = &used
 			}
 			if kind == "five_hour" {
+				// Reference: Token Monitor@55ea864e renderer/providers/antigravity/presentation.js:antigravityWeeklyBlockedWindow.
+				// A disabled five-hour bucket whose note is the service's weekly-cap reason is blocked, not unknown. The
+				// service also sends a reset time on such a bucket; that time stays on the row.
+				if bk.Disabled && strings.HasPrefix(bk.Description, antigravityWeeklyBlockPrefix) {
+					blocked = len(session)
+				}
 				w.WindowMinutes = 300
 				session = append(session, w)
 			} else {
 				w.WindowMinutes = 7 * 24 * 60
 				weekly = append(weekly, w)
+			}
+		}
+		// The weekly cap must be fully used (a real zero, not a rounded reading) before the blocked five-hour row shows
+		// zero left. It must be the group's only five-hour bucket.
+		if blocked >= 0 && len(session) == 1 {
+			for _, w := range weekly {
+				if w.UsedPercent != nil && *w.UsedPercent == 100 {
+					used := 100.0
+					session[blocked].UsedPercent = &used
+					break
+				}
 			}
 		}
 		e.Windows = append(e.Windows, append(session, weekly...)...)
@@ -747,7 +793,10 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 func antigravityReset(raw json.RawMessage) *time.Time {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
-		return stamp(text)
+		if at := stamp(text); at != nil && !antigravityUnscheduled(*at) {
+			return at
+		}
+		return nil
 	}
 	var millis float64
 	if json.Unmarshal(raw, &millis) != nil || millis <= 0 {
@@ -766,13 +815,60 @@ func antigravityReset(raw json.RawMessage) *time.Time {
 	return &at
 }
 
+// antigravityUnscheduled: agy sends the Unix epoch (or the zero time) for an untouched quota with no reset scheduled.
+// Reference: CodexBar@39dbfc2b5 AntigravityStatusProbe.swift:knownReset; Token Monitor cliQuota.js:parseCliUsage.
+func antigravityUnscheduled(at time.Time) bool { return !at.After(time.Unix(0, 0)) }
+
+// antigravityThirdParty names the model families of a third-party group: Claude, GPT, Claude/GPT, or "" when
+// the report does not say. agy can keep an older group name, so only an explicit model list overrides the name,
+// never incidental prose. A list that cannot be read in full never narrows: a name of one family then keeps the
+// shared pool. Neither text is stored or shown.
+// Reference: CodexBar@4f9045bfa AntigravityStatusProbe.swift:displayTitle(forQuotaGroup:).
+func antigravityThirdParty(display string, description json.RawMessage) string {
+	named := ""
+	switch lower := strings.ToLower(strings.Join(strings.Fields(display), " ")); {
+	case lower == toolid.Claude || lower == toolid.Claude+" models":
+		named = rows.PoolClaude
+	case lower == "gpt" || lower == "gpt models":
+		named = rows.PoolGPT
+	}
+	var text string
+	if json.Unmarshal(description, &text) == nil {
+		if list, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(text)), "models within this group:"); ok {
+			every := !slices.ContainsFunc(strings.FieldsFunc(list, func(r rune) bool { return r == ',' }),
+				func(model string) bool { return antigravityModelFamily(model) == "" })
+			if family := antigravityModelFamily(list); every && family != "" {
+				return family
+			}
+			if named != "" {
+				return "Claude/GPT"
+			}
+		}
+	}
+	return named
+}
+
+// antigravityModelFamily reads lower-case text for the two third-party families.
+func antigravityModelFamily(text string) string {
+	claude, gpt := strings.Contains(text, toolid.Claude), strings.Contains(text, "gpt") || strings.Contains(text, "openai")
+	switch {
+	case claude && gpt:
+		return "Claude/GPT"
+	case claude:
+		return rows.PoolClaude
+	case gpt:
+		return rows.PoolGPT
+	}
+	return ""
+}
+
 // antigravityGroupName maps a vendor group display name to a reviewed label. An unrecognised name is
 // vendor text and is never stored or shown: it becomes a fixed label.
 func antigravityGroupName(display string) string {
 	lower := strings.ToLower(strings.Join(strings.Fields(display), " "))
 	switch {
 	case lower == "gemini" || lower == "gemini models":
-		return "Gemini"
+		return antigravityGeminiGroup
 	case lower == "gemini 4 argon":
 		return "Gemini 4 Argon"
 	case antigravityClaudeGPT.MatchString(lower):

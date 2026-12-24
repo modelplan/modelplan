@@ -15,10 +15,7 @@ if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te
     tePanel?: { postMessage(message: string): void };
     tePanelReady?: { postMessage(message: string): void };
   } } | undefined;
-  const hostChrome = url.searchParams.get('chrome') === 'host';
-  Object.defineProperty(window, 'modelPlanTEPanel', {
-    value: mountTEPanel(root, panel, message => host?.messageHandlers?.tePanel?.postMessage(message), hostChrome),
-  });
+  Object.defineProperty(window, 'modelPlanTEPanel', { value: mountTEPanel(root,panel,message=>host?.messageHandlers?.tePanel?.postMessage(message)) });
   host?.messageHandlers?.tePanelReady?.postMessage(JSON.stringify({ action: 'ready' }));
 } else if(pageId&&origin&&root&&window.top===window) {
   let bridge:CockpitBridge;

@@ -269,6 +269,14 @@ Clients can declare `cockpitModelsV1`, together with `cockpitDetailsV1`, to rece
 order, for the Model Map and the frontier. `details.publication` keeps its
 three-model lineup. Without the capability the field is omitted.
 
+Clients can declare `cockpitVisibleScopeV1`, together with `cockpitModelsV1`, to send
+`hiddenSubscriptions` in `cockpit/query`: the references (at most 128, distinct) of the
+subscriptions they do not show. The `all` scope of `details.effortComparisons` then leaves those
+out of its ranking and its current efforts, and `effortComparisons.hiddenSubscriptions` names the
+ones that were applied; a reference that is not a verified subscription is ignored. A client uses
+`all` only when that set is exactly the one it hides. Without the capability the parameter is
+rejected.
+
 Clients can declare `cockpitSessionsV1`, together with `cockpitDetailsV1`, to receive
 `details.recentSessions`: the sessions this device recorded with a last sighting within the past
 seven days, newest first, at most 200, from admitted sources only. Each has its reference, source,
@@ -362,6 +370,19 @@ for the Deck conclusion. An expired reading can supply a notice alongside
 available subscriptions. Clients without the capability receive neither field.
 The generator captures the timeline in `rows-quota-display.json` and the
 snapshot rebuilt at its last window's deadline in `rows-quota-display-rebuilt.json`.
+
+`widgetRefillV1` (D875) adds optional `widgetRefill` on the account in
+the rows stream. `windowId` matches the displayed window's ID. `at` is the
+observation time of a confirmed fresh increase across that window's reset.
+A repeated observation keeps the same cue. A widget can play the cue once,
+when that window was already displayed for the same account in this session.
+
+`windowExpiryV1` adds optional `expiresAt` on a window: the instant a one-time
+grant, such as Kiro's bonus credits, lapses with whatever is left of it. It is
+not a reset. Beside it `resetsAt` is null, `resetMode` is `unknown`, `poolKey`
+is `other`, and `displayUntil` is never later, with `displayEnds: "retention"`.
+A client words it as an expiry and draws no reset. Without the capability the
+field is removed, and the window reads as one with no known reset.
 
 `surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
 content of the two native forms, the Glance and the widget: rows in the shared

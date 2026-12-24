@@ -24,11 +24,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	files, err := swiftwire.Captures(*root)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
 	environment, err := swiftwire.ChildEnvironmentContract()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -44,12 +39,17 @@ func main() {
 		filepath.Join(*root, "clients/swift/ModelPlanWire/Sources/ModelPlanWire/Generated.swift"):       generated,
 		filepath.Join(*root, "schema/app-cli/child-environment.json"):                                   environment,
 	}
-	for name, data := range files {
-		path := filepath.Join(*root, "schema/app-cli/captures", name)
-		if name == "CaptureTypes.swift" {
-			path = filepath.Join(*root, "clients/swift/ModelPlanWire/Tests/ModelPlanWireTests/CaptureTypes.swift")
-		}
-		outputs[path] = data
+	providerFiles, err := swiftwire.ProviderOutputs(*root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	for path, data := range providerFiles {
+		outputs[filepath.Join(*root, path)] = data
+	}
+	if _, err := swiftwire.SyncCaptures(*root, *write); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 	for path, generated := range outputs {
 		if *write {

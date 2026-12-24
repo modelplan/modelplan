@@ -11,6 +11,20 @@ import ModelPlanWire
 private let fakeKey = "fake-normal-entry-key-0001"
 private let zaiScope = "zai.account_usage.api_key"
 
+/// The backend as the last comparison left it: a found key, or one that only the signed app reads (P2-54).
+@MainActor private final class ComparedKeys: ReaderKeyBackend {
+    var found = false, signedAppKeeps = false
+    private var state: ReaderKeyStatus { .init(present: signedAppKeeps, region: nil, inKeychain: signedAppKeeps, foundInKeychain: found, keptBySignedApp: signedAppKeeps) }
+    func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { state }
+    func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
+    func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
+    func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
+    func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
+    func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { found }
+    func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { signedAppKeeps }
+    func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
+}
+
 /// A stand-in engine: it answers `readerkey/*` like the real one and, once it is asked to allow the
 /// provider's reading scope after a key was saved, publishes that provider's row.
 private actor KeyEngine: EngineClient {
@@ -22,6 +36,7 @@ private actor KeyEngine: EngineClient {
     let context = EngineDeliveryContext(sessionID: "synthetic-key", floor: .init(storeEpoch: "synthetic-key", generation: 1), revision: 1)
     private(set) var keyCalls: [KeyCall] = []
     private(set) var grants: [[String]] = []
+    private var denials: [[String]] = []
     private var saved = false
     private var savedKey = ""
     /// The GLM key the engine's latest reading detected (nil: none). Only compared, as the real engine does.
@@ -46,6 +61,7 @@ private actor KeyEngine: EngineClient {
     func retry() async throws -> EngineDeliveryContext { try await start() }
     func recordedKeyCalls() -> [KeyCall] { keyCalls }
     func recordedGrants() -> [[String]] { grants }
+    func recordedDenials() -> [[String]] { denials }
     /// A reading that detected `key`: the engine publishes new rows (an accepted refresh).
     func reading(detected key: String?) async throws {
         detectedKey = key
@@ -55,6 +71,7 @@ private actor KeyEngine: EngineClient {
     func consent(timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("facts")) }
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion {
         grants.append(request.allow)
+        denials.append(request.deny)
         if saved && request.allow.contains(zaiScope) {
             await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: rowsWithZai), delivery: context), invalidRowCount: 0))
         }
@@ -68,9 +85,10 @@ private actor KeyEngine: EngineClient {
         case .set: saved = true; savedKey = params.key; savedRegion = params.region; outcome = .saved
         case .remove: saved = false; savedKey = ""; savedRegion = .none; outcome = .removed
         case .status: outcome = .ok
+        case .handoff, .moved, .kept: throw EngineClientError.unsupportedCapability // no vault in this journey
         }
         let id = WireRequestID.string("key-\(keyCalls.count)")
-        let result = try WireReaderKeyResult(schemaVersion: 1, provider: params.provider, region: saved ? savedRegion : .none, present: saved,
+        let result = try WireReaderKeyResult(schemaVersion: 1, provider: params.provider, region: saved ? savedRegion : .none, present: saved, inKeychain: false,
                                              otherKeyFound: saved && detectedKey != nil && detectedKey != savedKey, outcome: outcome)
         await store.consume(.response(requestID: id, .readerKey(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: result), delivery: context))))
         return .init(requestID: id)
@@ -102,7 +120,7 @@ private actor KeyEngine: EngineClient {
         ])
     }
 
-    private func teSubscriptions(facts: WireConsentFacts, root: URL) throws -> (TEManagedSubscriptions, ScopeConsentEntry, KeyEngine) {
+    private func teSubscriptions(facts: WireConsentFacts, root: URL, context: SettingsPageContext = SettingsPageContext()) throws -> (TEManagedSubscriptions, ScopeConsentEntry, KeyEngine) {
         _ = NSApplication.shared
         let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures").standardizedFileURL
@@ -115,7 +133,7 @@ private actor KeyEngine: EngineClient {
         })
         entry.readerKeys = AppServerReaderKeyBackend(client: client, store: store, allow: { _ in false })
         entry.acceptedFacts(facts)
-        let editor = SettingsEditor(store: try SettingsStore(url: root.appendingPathComponent("settings.json")))
+        let editor = SettingsEditor(store: try SettingsStore(url: root.appendingPathComponent("settings.json")), context: context)
         return (TEManagedSubscriptions(entry: entry, editor: editor, focus: "zai"), entry, client)
     }
 
@@ -124,7 +142,7 @@ private actor KeyEngine: EngineClient {
         return try XCTUnwrap(tools.first { ($0["id"] as? String) == "zai" })
     }
 
-    func testTEBlockedToolKeepsPerScopeRevocationForEveryAdmittedRoute() async throws {
+    func testTEBlockedToolRevokesEveryAdmittedRoute() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-revoke-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root)
@@ -148,14 +166,51 @@ private actor KeyEngine: EngineClient {
         XCTAssertTrue(try XCTUnwrap(first["actions"] as? [String]).contains("revoke"), "blocked status must not hide revocation for two allowed routes")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         manager.perform(tool: "zai", action: "revoke", window: window)
-        guard case .confirmation(let firstRevoke) = entry.controller.phase else { return XCTFail("expected a per-scope revocation confirmation") }
-        XCTAssertEqual(firstRevoke.intent.denyIDs, ["zai.local_history"])
+        guard case .confirmation(let firstRevoke) = entry.controller.phase else { return XCTFail("expected a whole-tool revocation confirmation") }
+        XCTAssertEqual(firstRevoke.intent.denyIDs, [zaiScope, "zai.local_history"])
 
         entry.acceptedFacts(try zcodeFacts(key: .allowed, history: .denied))
         manager.factsChanged()
         manager.perform(tool: "zai", action: "revoke", window: window)
         guard case .confirmation(let secondRevoke) = entry.controller.phase else { return XCTFail("the remaining route stays withdrawable") }
         XCTAssertEqual(secondRevoke.intent.denyIDs, [zaiScope])
+    }
+
+    func testTEUninstalledToolRevokesBothSavedGrants() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-revoke-absent-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let facts = try WireConsentFacts(consentTextVersion: 17, scopes: [
+            .init(scope: "zai.local_history", tool: "zai", route: .localLog, detected: false, retired: false,
+                  state: .allowed, defaultCheck: false, cleanupPending: false),
+            .init(scope: zaiScope, tool: "zai", route: .apiKeyApi, detected: false, retired: true,
+                  state: .allowed, defaultCheck: false, cleanupPending: false),
+        ])
+        let (manager, entry, client) = try teSubscriptions(facts: facts, root: root)
+        XCTAssertTrue(entry.controller.firstRunTools.isEmpty)
+        XCTAssertTrue(try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String]).contains("revoke"))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        manager.perform(tool: "zai", action: "revoke", window: window)
+        guard case .confirmation(let revoke) = entry.controller.phase else { return XCTFail("expected revocation") }
+        XCTAssertEqual(revoke.intent.denyIDs, [zaiScope, "zai.local_history"])
+        XCTAssertTrue(revoke.intent.allowIDs.isEmpty)
+        XCTAssertTrue(revoke.intent.forgetIDs.isEmpty)
+        let attempt = await entry.controller.confirm(revoke.id)
+        XCTAssertEqual(attempt, .sent)
+        let denials = await client.recordedDenials()
+        XCTAssertEqual(denials, [[zaiScope, "zai.local_history"]])
+        // Model the accepted engine facts after applying exactly the dispatched deny set.
+        let denied = Set(denials.flatMap { $0 })
+        let updated = try facts.scopes.map { scope in
+            try WireConsentScope(scope: scope.scope, tool: scope.tool, route: scope.route, detected: scope.detected,
+                                 retired: scope.retired, state: denied.contains(scope.scope) ? .denied : scope.state,
+                                 defaultCheck: scope.defaultCheck, cleanupPending: scope.cleanupPending)
+        }
+        entry.acceptedFacts(try .init(consentTextVersion: 17, scopes: updated))
+        XCTAssertFalse(updated.contains { entry.controller.isReading($0.scope) })
+        let actions = try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String])
+        XCTAssertFalse(actions.contains("revoke"))
+        XCTAssertTrue(actions.contains("paths"))
+        XCTAssertNotNil(entry.controller.requestForget(zaiScope), "retired permission stays forgettable")
     }
 
     func testTESubscriptionsOffersSecureKeyEntryWithLocalHistoryAlreadyReading() async throws {
@@ -167,6 +222,25 @@ private actor KeyEngine: EngineClient {
         XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("key"))
         let grants = await client.recordedGrants()
         XCTAssertTrue(grants.isEmpty)
+    }
+
+    /// P2-54: a key found without a record is offered even while its scope is on; an unsigned build names the signed app.
+    func testTESubscriptionsOffersAFoundKeyAndNamesTheSignedApp() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-found-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var context = SettingsPageContext()
+        context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable, causeCode: "keychain_not_found", tool: "zai")]
+        let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root, context: context)
+        let keys = ComparedKeys()
+        entry.readerKeys = keys
+        XCTAssertFalse(try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String]).contains("key"))
+        keys.found = true
+        XCTAssertTrue(try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String]).contains("key"))
+        keys.found = false
+        let signedAppLines = [ReaderKeyStatus.keptBySignedAppLine.english, ReaderKeyStatus.keptBySignedAppLine.chinese]
+        XCTAssertFalse(signedAppLines.contains(try XCTUnwrap(try zcodeRow(manager)["reasonLabel"] as? String)))
+        keys.signedAppKeeps = true
+        XCTAssertTrue(signedAppLines.contains(try XCTUnwrap(try zcodeRow(manager)["reasonLabel"] as? String)))
     }
 
     func testTESubscriptionsAsksToAllowOnlyTheUndecidedZCodeHistoryScope() async throws {

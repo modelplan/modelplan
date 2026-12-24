@@ -103,6 +103,13 @@ final class CommunityReaderReasonTests: XCTestCase {
         XCTAssertNil(reader.beta)
     }
 
+    func testHarnessIdsNameTheirToolAndVendorAliasesStayUnknown() throws {
+        for (id, expected) in ["claude-code": "claude", "native:zcode": "zai", "codexbar:opencode": "opencodego", "codex": "codex"] {
+            XCTAssertEqual(try diagnostic(.init(providerID: id)).providerID, expected, id)
+        }
+        for id in ["glm", "droid", "deepseek"] { XCTAssertNil(try diagnostic(.init(providerID: id)).providerID, id) }
+    }
+
     func testDifferentUnknownToolsCannotBorrowEachOthersConsent() throws {
         let result = CommunityReaderReason.project(snapshot: nil, diagnostics: StoreDiagnostics(),
             now: Date(timeIntervalSince1970: 1_800_000_000), facts: [

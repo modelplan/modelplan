@@ -21,9 +21,12 @@ public enum EngineFeature: Sendable, Equatable {
     case rows, consent, history, cockpit, publication, pluginInstall, diagnostics, historyImport, readerKey, unread, surfaces, desktopNotices
 }
 
-/// D90: the three manual-key methods. The key travels only in the request params.
+/// D90: the manual-key methods. The key travels only in the request params.
+/// P2-54: `handoff` gives the file's key once to the app that keeps it in the Keychain; `moved` drops the
+/// file's key after the item was read back, and `kept` records a newly pasted key that is already in its item.
 public enum EngineReaderKeyMethod: String, Sendable, Equatable {
     case set = "readerkey/set", test = "readerkey/test", remove = "readerkey/remove", status = "readerkey/status"
+    case handoff = "readerkey/handoff", moved = "readerkey/moved", kept = "readerkey/kept"
 }
 
 public enum EngineRequestDisposition: Sendable, Equatable {
@@ -59,6 +62,8 @@ public enum EngineResponse: Sendable {
     case publication(EngineReply<WirePublicationResult>)
     case diagnostics(EngineReply<WireDiagnostics>)
     case readerKey(EngineReply<WireReaderKeyResult>)
+    /// Carries a key: for the one caller that asked, never kept as state. Its description is redacted.
+    case readerKeyHandoff(EngineReply<WireReaderKeyHandoff>)
     case historyImport(EngineReply<WireHistoryImportStatus>)
     case surfaces(EngineReply<WireSurfaces>)
 }
@@ -116,8 +121,11 @@ public protocol EngineClient: Actor {
     func start() async throws -> EngineDeliveryContext
     func stop() async
     func retry() async throws -> EngineDeliveryContext
-    /// Reports a wake or a network change, also while no engine runs. Never waits for the engine.
+    /// Reports a wake, an unlock or a network change, also while no engine runs. Never waits for the engine.
     func system(_ signal: EngineSystemSignal, at instant: ContinuousClock.Instant) async
+    /// Replaces the list of subscriptions the engine must not read (hidden in the app), also while no engine runs.
+    /// A request made after this returns is sent after the list. Never waits for the engine.
+    func exclude(_ members: [String], revision: UInt64) async
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion
     func consent(timeout: Duration?) async throws -> EngineRequestCompletion
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?,
@@ -134,6 +142,8 @@ public protocol EngineClient: Actor {
                            timeout: Duration?) async throws -> EngineRequestCompletion
     func configureDesktopNotices(_ policy: WireDesktopNoticeSettings, in context: EngineDeliveryContext) async throws
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion
+    /// The same query, with the verified subscriptions the app hides: the comparison's "all" scope leaves them out (AUD-05).
+    func cockpit(hiddenSubscriptions: [String], timeout: Duration?) async throws -> EngineRequestCompletion
     /// The finished rows of the native Glance and widget (`surfacesV1`); the reply is a `.surfaces` response.
     func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion
     func pluginInstall(_ request: WirePluginInstallParams,
@@ -152,6 +162,9 @@ public protocol EngineClient: Actor {
 }
 
 extension EngineClient {
+    public func cockpit(hiddenSubscriptions: [String], timeout: Duration?) async throws -> EngineRequestCompletion {
+        try await cockpit(timeout: timeout)
+    }
     public func configureDesktopNotices(_ policy: WireDesktopNoticeSettings, in context: EngineDeliveryContext) async throws {
         throw EngineClientError.unsupportedCapability
     }
@@ -170,6 +183,7 @@ extension EngineClient {
     }
     public func supportsCapability(_ capability: String) async -> Bool { false }
     public func system(_ signal: EngineSystemSignal, at instant: ContinuousClock.Instant) async {}
+    public func exclude(_ members: [String], revision: UInt64) async {}
     public func acceptedServerVersion() async -> String? { nil }
     public func historyImportStart(_ request: WireHistoryImportStartParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     public func historyImportStatus(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }

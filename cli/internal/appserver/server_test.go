@@ -206,8 +206,12 @@ func (c *pipeClient) response(t *testing.T, id int) map[string]json.RawMessage {
 }
 func (c *pipeClient) initialize(t *testing.T) {
 	t.Helper()
+	c.initializeWith(t, []string{"rows", "consent", "credentials", "diagnostics"})
+}
+func (c *pipeClient) initializeWith(t *testing.T, capabilities []string) {
+	t.Helper()
 	c.readMessages()
-	c.send(t, 1, "initialize", wire.InitializeParams{SessionID: "s-test", ProtocolVersion: wire.ProtocolVersion, AppVersion: "test", Capabilities: []string{"rows", "consent", "credentials", "diagnostics"}})
+	c.send(t, 1, "initialize", wire.InitializeParams{SessionID: "s-test", ProtocolVersion: wire.ProtocolVersion, AppVersion: "test", Capabilities: capabilities})
 	m := c.response(t, 1)
 	if m["error"] != nil {
 		t.Fatalf("initialize: %s", m["error"])
@@ -224,6 +228,22 @@ func errorOf(t *testing.T, m map[string]json.RawMessage) wire.RPCError {
 }
 func deny(id string, gen uint64) wire.ConsentGrantParams {
 	return wire.ConsentGrantParams{RequestID: id, ExpectStoreEpoch: "epoch-test", ExpectGeneration: gen, TextVersion: 2, Allow: []string{}, Deny: []string{testScope}}
+}
+
+func TestSubscribeReturnsUnchangedCurrentSnapshot(t *testing.T) {
+	c := startClient(t, Config{Backend: newMemoryBackend()})
+	c.initialize(t)
+	c.send(t, 2, "rows/subscribe", wire.Empty{})
+	first := c.response(t, 2)
+	c.send(t, 3, "rows/subscribe", wire.Empty{})
+	second := c.response(t, 3)
+	var snapshot wire.Envelope[wire.RowsSnapshot]
+	if err := json.Unmarshal(first["result"], &snapshot); err != nil || len(snapshot.Data.Projection.Rows) == 0 {
+		t.Fatalf("initial snapshot missing: %v", err)
+	}
+	if !bytes.Equal(first["result"], second["result"]) {
+		t.Fatalf("unchanged subscription did not return the current snapshot: %s", second["result"])
+	}
 }
 
 func TestHandshakeRowsGenerationAndEOF(t *testing.T) {
@@ -890,5 +910,90 @@ func TestKeychainAllowOwnsProviderBeforeConsentCommits(t *testing.T) {
 	var protocol ProtocolError
 	if raced := <-backend.raced; !errors.As(raced, &protocol) || protocol.Code != wire.CodeBusy {
 		t.Fatalf("background operation during the grant: %v", raced)
+	}
+}
+
+func TestKeychainAllowResumesAfterDisconnectCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		revoked bool
+		expired bool
+	}{
+		{name: "same generation"},
+		{name: "superseded grant", revoked: true},
+		{name: "expired action", expired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := newMemoryBackend()
+			backend.view.Consent.Scopes[0].CleanupPending = true
+			stamp := backend.view.Stamp
+			c := startClient(t, Config{Backend: backend})
+			c.initialize(t)
+			c.send(t, 2, "consent/grant", wire.ConsentGrantParams{
+				RequestID: "pending-keychain", ExpectStoreEpoch: stamp.Epoch, ExpectGeneration: stamp.Generation,
+				TextVersion: 1, Allow: []string{testScope}, Deny: []string{},
+				Keychain: map[string]wire.KeychainChoice{testScope: wire.KeychainAllow},
+			})
+			if m := c.response(t, 2); m["error"] != nil {
+				t.Fatalf("re-grant failed: %s", m["error"])
+			}
+			for _, m := range c.pending {
+				if string(m["method"]) == `"credentials/request"` {
+					t.Fatal("credential request dispatched during cleanup")
+				}
+			}
+			if held, _ := c.server.CredentialHold("claude"); !held {
+				t.Fatal("background reader could displace the deferred interactive request")
+			}
+			if tc.expired {
+				c.server.mu.Lock()
+				grant := c.server.deferredCredentialGrants["claude"]
+				grant.expires = time.Now().Add(-time.Second)
+				c.server.deferredCredentialGrants["claude"] = grant
+				c.server.mu.Unlock()
+			}
+			backend.mu.Lock()
+			scope := backend.view.Consent.Scopes[0]
+			scope.CleanupPending = false
+			if tc.revoked {
+				backend.view.Stamp.Generation++
+				backend.view.Projection.ConsentGeneration = backend.view.Stamp.Generation
+				scope.State = wire.ConsentDenied
+			}
+			backend.view.Consent.Scopes = []wire.ConsentScope{scope}
+			stamp = backend.view.Stamp
+			backend.mu.Unlock()
+			// The same readView path handles watcher changes. The readback response
+			// marks the end of the control frames emitted by this refresh.
+			c.send(t, 3, "consent/get", wire.Empty{})
+			if m := c.response(t, 3); m["error"] != nil {
+				t.Fatalf("consent readback failed: %s", m["error"])
+			}
+			c.send(t, 4, "consent/get", wire.Empty{})
+			if m := c.response(t, 4); m["error"] != nil {
+				t.Fatalf("second consent readback failed: %s", m["error"])
+			}
+			count := 0
+			for _, m := range c.pending {
+				if string(m["method"]) != `"credentials/request"` {
+					continue
+				}
+				count++
+				var request wire.Envelope[wire.CredentialRequest]
+				if err := json.Unmarshal(m["params"], &request); err != nil {
+					t.Fatal(err)
+				}
+				if request.StoreEpoch != stamp.Epoch || request.ConsentGeneration != stamp.Generation || !request.Data.Interactive || request.Data.Scope != testScope {
+					t.Fatalf("wrong credential request after cleanup: %+v", request)
+				}
+			}
+			want := 1
+			if tc.revoked || tc.expired {
+				want = 0
+			}
+			if count != want {
+				t.Fatalf("credential requests after cleanup = %d, want %d", count, want)
+			}
+		})
 	}
 }

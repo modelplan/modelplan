@@ -114,6 +114,9 @@ type dbRow struct {
 	// counts it while the Claude history is admitted: this source then leaves it out, or takes it out when it was
 	// counted before its link was written.
 	linked bool
+	// badTokens: an OpenCode row records a tokens value its decoder cannot read. unscanned: a token
+	// count column of that row cannot be scanned as a number, so the ledger leaves the row out.
+	badTokens, unscanned bool
 }
 
 // openRO opens an existing database for reading only.
@@ -594,11 +597,13 @@ func (l *PerfLedger) liveDB(source string, r dbRow, now time.Time) {
 	}
 	cfg := config{model: clip(r.model)}
 	q := dbRequest(r, cfg, last)
-	var qs []request
+	var qs, open []request
 	if r.end > 0 {
 		qs = []request{q}
+	} else {
+		open = []request{{cfg: cfg, end: at}}
 	}
-	l.setLive(fileKey(source+":"+r.session), source, liveProbe{cfg: cfg, start: at, last: last, running: r.end <= 0, requests: qs, cwd: r.cwd, np: r.np}, "", now)
+	l.setLive(fileKey(source+":"+r.session), source, liveProbe{cfg: cfg, start: at, last: last, running: r.end <= 0, requests: qs, asked: open, cwd: r.cwd, np: r.np}, "", now)
 }
 func nullCount(n sql.NullInt64) *int64 {
 	if !n.Valid || n.Int64 < 0 {

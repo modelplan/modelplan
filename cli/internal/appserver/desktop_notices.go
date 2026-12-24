@@ -31,7 +31,7 @@ const desktopCycleJitter = int64(30 * time.Minute / time.Second)
 type DesktopPaceRule func(quota.Report, rows.Row, rows.Account, rows.Window, time.Time) []DesktopPaceFact
 
 type DesktopPaceFact struct {
-	Key         wire.DesktopNoticeKey
+	Key         DesktopNoticeKey
 	UsedPercent float64
 	DaysBegun   int
 	RunsOutAt   *time.Time
@@ -39,7 +39,7 @@ type DesktopPaceFact struct {
 }
 
 type noticeCandidate struct {
-	notice   wire.DesktopNotice
+	notice   DesktopNotice
 	slot     string
 	cycle    int64
 	due, end time.Time
@@ -51,7 +51,7 @@ type noticeMarks map[string]int64
 
 type noticeState struct {
 	at, next time.Time
-	active   []wire.DesktopNotice
+	active   []DesktopNotice
 	marks    noticeMarks
 }
 
@@ -63,7 +63,7 @@ func desktopEpisodeID(slot string, cycle int64) string {
 	return noticeHash(fmt.Sprintf("%s|%d", slot, cycle))
 }
 
-func desktopNoticeCandidates(view View, settings wire.DesktopNoticeSettings, now time.Time, pace DesktopPaceRule) []noticeCandidate {
+func desktopNoticeCandidates(view View, settings DesktopNoticeSettings, now time.Time, pace DesktopPaceRule) []noticeCandidate {
 	if !settings.Enabled {
 		return nil
 	}
@@ -76,7 +76,7 @@ func desktopNoticeCandidates(view View, settings wire.DesktopNoticeSettings, now
 	}
 	var candidates []noticeCandidate
 	latest := map[string]time.Time{}
-	add := func(n wire.DesktopNotice, cycle int64, due, end time.Time) {
+	add := func(n DesktopNotice, cycle int64, due, end time.Time) {
 		if !end.IsZero() && (!due.Before(end) || !now.Before(end)) {
 			return
 		}
@@ -105,7 +105,7 @@ func desktopNoticeCandidates(view View, settings wire.DesktopNoticeSettings, now
 			if seen := account.ObservedAt; seen != nil && !seen.After(now) && seen.After(latest[ref]) {
 				latest[ref] = *seen
 			}
-			if cards := account.ResetCards; settings.Expiring && cards != nil && cards.State != rows.ResetCardUnknown {
+			if cards := account.ResetCards; settings.Expiring && cards != nil && cards.State != rows.ResetCardUnknown && len(cards.Sources) > 0 {
 				for _, card := range cards.Items {
 					if card.ExpiresAt == nil || card.ID == "" || len(card.ID) > 128 {
 						continue
@@ -115,15 +115,26 @@ func desktopNoticeCandidates(view View, settings wire.DesktopNoticeSettings, now
 					if account.FreshUntil != nil && account.FreshUntil.Before(end) {
 						end = *account.FreshUntil
 					}
+					// Cards are unknown an hour after their source observed them (rows.sanitizeResetCards).
+					// A merged set does not say which source gave which card, so the oldest one bounds all.
+					for _, source := range cards.Sources {
+						end = minTime(end, source.ObservedAt.Add(time.Hour))
+					}
 					// The card ID in the slot identifies the reset even if its expiry is corrected.
-					add(wire.DesktopNotice{Kind: wire.DesktopNoticeExpiring, SubscriptionRef: ref, WindowID: card.ID,
-						TextKey: wire.DesktopExtraResetExpiry, Form: wire.DesktopFormGlance,
+					add(DesktopNotice{Kind: DesktopNoticeExpiring, SubscriptionRef: ref, WindowID: card.ID,
+						TextKey: DesktopExtraResetExpiry, Form: DesktopFormGlance,
 						Text: rows.Text{EN: "An extra reset is about to expire.", ZH: "一次额外重置即将过期。"}},
 						0, expiry.Add(-desktopResetNoticeLead), end)
 				}
 			}
 			if settings.Forecast && pace != nil && account.ValueState == rows.ValueStateCurrent {
-				display := rows.QuotaDisplayAt(row, account, now)
+				var display rows.QuotaDisplay
+				for _, verdict := range account.QuotaDisplay {
+					if verdict.From != nil && verdict.From.After(now) {
+						break
+					}
+					display = verdict
+				}
 				for _, window := range account.Windows {
 					usable := slices.ContainsFunc(display.Windows, func(d rows.QuotaWindowDisplay) bool {
 						return d.ID == window.ID && (d.State == rows.QuotaStateNormal || d.State == rows.QuotaStateRunsOut)
@@ -135,8 +146,8 @@ func desktopNoticeCandidates(view View, settings wire.DesktopNoticeSettings, now
 						text, ok := paceNoticeText(fact)
 						if !ok || fact.ValidUntil.IsZero() || math.IsNaN(fact.UsedPercent) ||
 							fact.UsedPercent < 0 || fact.UsedPercent >= 100 ||
-							(fact.Key != wire.DesktopPaceFiveHour && fact.DaysBegun <= 0) ||
-							(fact.Key != wire.DesktopPaceNearlyOut && fact.RunsOutAt == nil) {
+							(fact.Key != DesktopPaceFiveHour && fact.DaysBegun <= 0) ||
+							(fact.Key != DesktopPaceNearlyOut && fact.RunsOutAt == nil) {
 							continue
 						}
 						end := fact.ValidUntil
@@ -146,8 +157,8 @@ func desktopNoticeCandidates(view View, settings wire.DesktopNoticeSettings, now
 						if fact.RunsOutAt != nil && fact.RunsOutAt.Before(end) {
 							end = *fact.RunsOutAt
 						}
-						n := wire.DesktopNotice{Kind: wire.DesktopNoticeForecast, SubscriptionRef: ref, WindowID: window.ID,
-							TextKey: fact.Key, Text: text, Form: wire.DesktopFormDeck,
+						n := DesktopNotice{Kind: DesktopNoticeForecast, SubscriptionRef: ref, WindowID: window.ID,
+							TextKey: fact.Key, Text: text, Form: DesktopFormDeck,
 							UsedPercent: &fact.UsedPercent, RunsOutAt: fact.RunsOutAt}
 						if fact.DaysBegun > 0 {
 							n.DaysBegun = &fact.DaysBegun
@@ -160,8 +171,8 @@ func desktopNoticeCandidates(view View, settings wire.DesktopNoticeSettings, now
 	}
 	if settings.Stale {
 		for ref, seen := range latest {
-			add(wire.DesktopNotice{Kind: wire.DesktopNoticeStale, SubscriptionRef: ref,
-				TextKey: wire.DesktopDataStale, Form: wire.DesktopFormDiagnostics,
+			add(DesktopNotice{Kind: DesktopNoticeStale, SubscriptionRef: ref,
+				TextKey: DesktopDataStale, Form: DesktopFormDiagnostics,
 				Text: rows.Text{EN: "Data has not been updated for one hour.", ZH: "数据已一小时未更新。"}},
 				seen.UnixNano(), seen.Add(time.Hour), time.Time{})
 		}
@@ -171,14 +182,14 @@ func desktopNoticeCandidates(view View, settings wire.DesktopNoticeSettings, now
 
 func paceNoticeText(fact DesktopPaceFact) (rows.Text, bool) {
 	switch fact.Key {
-	case wire.DesktopPaceTooFast, wire.DesktopPaceNearlyOut:
+	case DesktopPaceTooFast, DesktopPaceNearlyOut:
 		if fact.RunsOutAt != nil {
 			return rows.Text{EN: "Quota used: {usedPercent}%. Days begun: {daysBegun}. Expected run-out: {runsOutAt}.",
 				ZH: "已用额度 {usedPercent}%。已开始 {daysBegun} 天。预计用完时间：{runsOutAt}。"}, true
 		}
 		return rows.Text{EN: "Quota used: {usedPercent}%. Days begun: {daysBegun}.",
 			ZH: "已用额度 {usedPercent}%。已开始 {daysBegun} 天。"}, true
-	case wire.DesktopPaceFiveHour:
+	case DesktopPaceFiveHour:
 		return rows.Text{EN: "Quota used: {usedPercent}%. Expected run-out: {runsOutAt}.",
 			ZH: "已用额度 {usedPercent}%。预计用完时间：{runsOutAt}。"}, true
 	}
@@ -188,7 +199,7 @@ func paceNoticeText(fact DesktopPaceFact) (rows.Text, bool) {
 // stepNotices is a pure replay step. It maintains an active set for the client
 // to reconcile, marks simultaneous forecasts together, and skips startup backlog.
 func stepNotices(previous noticeState, marks noticeMarks, now time.Time, candidates []noticeCandidate) noticeState {
-	next := noticeState{at: previous.at, active: []wire.DesktopNotice{}, marks: make(noticeMarks, len(marks))}
+	next := noticeState{at: previous.at, active: []DesktopNotice{}, marks: make(noticeMarks, len(marks))}
 	maps.Copy(next.marks, marks)
 	if now.After(next.at) {
 		next.at = now
@@ -196,7 +207,7 @@ func stepNotices(previous noticeState, marks noticeMarks, now time.Time, candida
 	candidates = slices.Clone(candidates)
 	for i := range candidates {
 		c := &candidates[i]
-		if c.notice.Kind != wire.DesktopNoticeForecast {
+		if c.notice.Kind != DesktopNoticeForecast {
 			continue
 		}
 		if last, ok := marks[c.slot]; ok && c.cycle >= last-desktopCycleJitter && c.cycle <= last+desktopCycleJitter {
@@ -218,7 +229,7 @@ func stepNotices(previous noticeState, marks noticeMarks, now time.Time, candida
 		active[n.ID] = true
 	}
 	type group struct {
-		kind wire.DesktopNoticeKind
+		kind DesktopNoticeKind
 		ref  string
 	}
 	occupied := map[group]bool{}
@@ -234,7 +245,7 @@ func stepNotices(previous noticeState, marks noticeMarks, now time.Time, candida
 	for _, c := range candidates {
 		wake(c.due)
 		wake(c.end)
-		if c.due.After(now) || (!c.end.IsZero() && !c.end.After(now)) || now.Before(previous.at) || len(next.active) >= wire.DesktopNoticeLimit {
+		if c.due.After(now) || (!c.end.IsZero() && !c.end.After(now)) || now.Before(previous.at) || len(next.active) >= DesktopNoticeLimit {
 			continue
 		}
 		if cycle, ok := next.marks[c.slot]; ok && cycle >= c.cycle {
@@ -242,13 +253,13 @@ func stepNotices(previous noticeState, marks noticeMarks, now time.Time, candida
 		}
 		next.marks[c.slot] = c.cycle
 		g := group{c.notice.Kind, c.notice.SubscriptionRef}
-		if previous.at.IsZero() || occupied[g] && c.notice.Kind == wire.DesktopNoticeForecast {
+		if previous.at.IsZero() || occupied[g] && c.notice.Kind == DesktopNoticeForecast {
 			continue
 		}
 		next.active = append(next.active, c.notice)
 		occupied[g] = true
 	}
-	slices.SortFunc(next.active, func(a, b wire.DesktopNotice) int {
+	slices.SortFunc(next.active, func(a, b DesktopNotice) int {
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.SubscriptionRef, b.SubscriptionRef), cmp.Compare(a.ID, b.ID))
 	})
 	return next

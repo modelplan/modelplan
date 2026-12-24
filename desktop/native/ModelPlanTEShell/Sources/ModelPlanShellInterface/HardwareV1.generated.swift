@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: a5ffe609f6e0be039a834bd3877b4c765600e20dc96ca4ff1d194785253613f3
+// Schema SHA-256: 1e2772364f052012724b219a2ce4d7099e38d0e2431b6c131544075ae7bdf955
 
 import Foundation
 
@@ -160,6 +160,33 @@ public struct HardwareKnobScroll: Codable, Equatable, Sendable {
   }
 }
 
+public enum HardwareTapeScrollPhase: String, Codable, Equatable, Sendable {
+  case began
+  case changed
+  case ended
+  case momentum
+  case wheel
+}
+
+public struct HardwareTapeScroll: Codable, Equatable, Sendable {
+  public let phase: HardwareTapeScrollPhase
+  public let x: Int
+  public let y: Int
+  public let delta: Int
+
+  public init(
+    phase: HardwareTapeScrollPhase,
+    x: Int,
+    y: Int,
+    delta: Int
+  ) {
+    self.phase = phase
+    self.x = x
+    self.y = y
+    self.delta = delta
+  }
+}
+
 public struct HardwareKnobHold: Codable, Equatable, Sendable {
   public let partId: String
   public let phase: HardwareHoldPhase
@@ -257,6 +284,7 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
   case knobStep(HardwareKnobStep)
   case knobDrag(HardwareKnobDrag)
   case knobScroll(HardwareKnobScroll)
+  case tapeScroll(HardwareTapeScroll)
   case knobHold(HardwareKnobHold)
   case knobPreviewExit(HardwareKnobPreviewExit)
   case knobEndStop(HardwareKnobEndStop)
@@ -266,7 +294,7 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
   case lockedKeyHint(HardwareLockedKeyHint)
 
   private enum CodingKeys: String, CodingKey { case kind }
-  private enum Kind: String, Codable { case commit, cancel, knobStep, knobDrag, knobScroll, knobHold, knobPreviewExit, knobEndStop, slider, key, focusChanged, lockedKeyHint }
+  private enum Kind: String, Codable { case commit, cancel, knobStep, knobDrag, knobScroll, tapeScroll, knobHold, knobPreviewExit, knobEndStop, slider, key, focusChanged, lockedKeyHint }
 
   public init(from decoder: Decoder) throws {
     let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -276,6 +304,7 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
     case .knobStep: self = .knobStep(try HardwareKnobStep(from: decoder))
     case .knobDrag: self = .knobDrag(try HardwareKnobDrag(from: decoder))
     case .knobScroll: self = .knobScroll(try HardwareKnobScroll(from: decoder))
+    case .tapeScroll: self = .tapeScroll(try HardwareTapeScroll(from: decoder))
     case .knobHold: self = .knobHold(try HardwareKnobHold(from: decoder))
     case .knobPreviewExit: self = .knobPreviewExit(try HardwareKnobPreviewExit(from: decoder))
     case .knobEndStop: self = .knobEndStop(try HardwareKnobEndStop(from: decoder))
@@ -303,6 +332,9 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
       try payload.encode(to: encoder)
     case let .knobScroll(payload):
       try fields.encode(Kind.knobScroll, forKey: .kind)
+      try payload.encode(to: encoder)
+    case let .tapeScroll(payload):
+      try fields.encode(Kind.tapeScroll, forKey: .kind)
       try payload.encode(to: encoder)
     case let .knobHold(payload):
       try fields.encode(Kind.knobHold, forKey: .kind)
@@ -510,7 +542,9 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
   public let currentTier: HardwareTier?
   public let previewTier: HardwareTier?
   public let recommendedTier: HardwareTier?
+  public let fallbackTier: HardwareTier?
   public let sliderPosition: Int?
+  public let sliderPreview: Int?
   public let a11ySummary: String
   public let focus: HardwareFocus?
   public let inputLock: HardwareInputLock?
@@ -525,7 +559,9 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     currentTier: HardwareTier? = nil,
     previewTier: HardwareTier? = nil,
     recommendedTier: HardwareTier? = nil,
+    fallbackTier: HardwareTier? = nil,
     sliderPosition: Int? = nil,
+    sliderPreview: Int? = nil,
     a11ySummary: String,
     focus: HardwareFocus? = nil,
     inputLock: HardwareInputLock? = nil,
@@ -539,7 +575,9 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     self.currentTier = currentTier
     self.previewTier = previewTier
     self.recommendedTier = recommendedTier
+    self.fallbackTier = fallbackTier
     self.sliderPosition = sliderPosition
+    self.sliderPreview = sliderPreview
     self.a11ySummary = a11ySummary
     self.focus = focus
     self.inputLock = inputLock

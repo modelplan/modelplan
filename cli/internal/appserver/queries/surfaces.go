@@ -38,7 +38,7 @@ func SurfacesHandler(config SurfacesConfig) (appserver.Handler, error) {
 		if err != nil {
 			return appserver.Reply{}, err
 		}
-		view, err := config.State.Get(ctx)
+		view, err := appserver.BoundView(ctx, config.State)
 		if err != nil {
 			return appserver.Reply{}, err
 		}
@@ -46,6 +46,9 @@ func SurfacesHandler(config SurfacesConfig) (appserver.Handler, error) {
 			return appserver.Reply{}, protocol(wire.CodeConsentChanged)
 		}
 		in := surfaces.Input{Projection: view.Projection, Params: p, Zone: zone, Now: config.Now()}
+		if view.Unread != nil {
+			in.Unread = view.Unread.Records
+		}
 		if config.Peaks != nil {
 			if in.Peaks, err = config.Peaks(ctx, view, in.Now); err != nil {
 				return appserver.Reply{}, err

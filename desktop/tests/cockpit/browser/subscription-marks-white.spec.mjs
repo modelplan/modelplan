@@ -13,8 +13,8 @@ function data(){
  const g=d.projection.rows.find(r=>r.id==='gemini');if(g){g.id='antigravity';g.name={en:'Antigravity',zh:'Antigravity'};}
  // An admitted OpenCode subscription, with its catalogue vendor key.
  const o=d.projection.rows.find(r=>r.id==='cursor');if(o){o.id='opencodego';o.name={en:'OpenCode Go',zh:'OpenCode Go'};o.vendorKey='opencode';}
- // A tool with no checked mark in either edition.
- const c=d.projection.rows.find(r=>r.id==='claude');if(c){c.id='droid';c.name={en:'Droid',zh:'Droid'};}
+ // A tool the provider table does not declare has no mark in either edition (#2987: every declared one has).
+ const c=d.projection.rows.find(r=>r.id==='claude');if(c){c.id='acme';c.name={en:'Acme Code',zh:'Acme Code'};}
  return d;
 }
 async function open(page,{community,theme=appearance.theme,payload=data()}){
@@ -49,8 +49,18 @@ for(const community of [false,true])test(`every subscription key shows the vendo
  expect(ag,'the Antigravity key is shown').toBeTruthy();
  if(community)expect(ag.mono?.text).toBe('An');
  else expect(ag.img?.src).toMatch(/antigravity\.png$/);
- expect(list.find(k=>k.name==='Droid')?.mono?.text,'a vendor without a mark gets its monogram').toBe('Dr');
+ expect(list.find(k=>k.name==='Acme Code')?.mono?.text,'a vendor without a mark gets its monogram').toBe('Ac');
  if(community)expect(list.every(k=>!k.img)).toBe(true);
+ expect(failed).toEqual([]);
+});
+
+// #2987: these four had no mark in this skin, so their keys printed letters.
+for(const [id,name,file] of [['grok','Grok Build','grok.svg'],['kiro','Kiro','kiro.svg'],['amp','Amp','amp.svg'],['droid','Droid','droid.png']])test(`#2987 the ${name} key shows its mark`,async({page})=>{
+ const payload=data(),row=payload.projection.rows.find(r=>r.id==='acme');
+ row.id=id;row.name={en:name,zh:name};
+ const failed=await open(page,{community:false,payload});
+ await expect.poll(async()=>(await keys(page)).find(k=>k.name===name)?.img?.loaded).toBe(true);
+ expect((await keys(page)).find(k=>k.name===name).img.src).toBe('assets/brands/'+file);
  expect(failed).toEqual([]);
 });
 

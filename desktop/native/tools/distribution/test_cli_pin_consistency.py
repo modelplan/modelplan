@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 import plistlib
 import subprocess
 import sys
@@ -42,6 +43,10 @@ class SyntheticRepo:
         self.git('add', '.')
         self.git('commit', '-qm', 'change')
 
+    def merge_of_head(self, base=None):
+        """The pull request's merge commit, made without moving HEAD off the pull request head."""
+        return self.git('commit-tree', 'HEAD^{tree}', '-p', base or self.base, '-p', 'HEAD', '-m', 'merge').strip()
+
 
 class CLIPinConsistencyTests(SyntheticRepo, unittest.TestCase):
     def test_unchanged_cli_passes_and_stale_cli_fails(self):
@@ -60,14 +65,16 @@ class CLIPinConsistencyTests(SyntheticRepo, unittest.TestCase):
             module.assert_pin_matches(self.repo)
 
     def test_candidate_or_pin_change_triggers(self):
+        (self.repo / 'cli/source.go').write_text('two\n')
+        self.commit()
         event = {'pull_request': {'base': {'sha': self.base}, 'head': {'ref': 'feature'}, 'labels': [], 'title': 'routine'}}
-        self.assertFalse(module.requires_check(self.repo, event))
+        self.assertFalse(module.requires_check(self.repo, event, self.merge_of_head()))
         event['pull_request']['labels'] = [{'name': 'release-candidate'}]
-        self.assertTrue(module.requires_check(self.repo, event))
+        self.assertTrue(module.requires_check(self.repo, event, self.merge_of_head()))
         event['pull_request']['labels'] = []
         self.pin.write_text(json.dumps({'version': '0.5.51'}))
         self.commit()
-        self.assertTrue(module.requires_check(self.repo, event))
+        self.assertTrue(module.requires_check(self.repo, event, self.merge_of_head()))
 
     def test_new_tag_and_repin_accept_matching_tree(self):
         (self.repo / 'cli/source.go').write_text('two\n')
@@ -198,6 +205,100 @@ class CandidateCommandTests(SyntheticRepo, unittest.TestCase):
         self.addCleanup(outside.cleanup)
         return write_app(Path(outside.name) / 'candidate.app', reports, release=False)
 
+    def write_exception(self, **overrides):
+        record = {
+            'pin_commit': self.base,
+            'candidate_cli_tree': self.git('rev-parse', 'HEAD:cli').strip(),
+            'changed_paths': ['cli/source.go'],
+            'reason': 'Reviewed older engine for this candidate',
+            'missing_claimed_fixes': ['New provider fix'],
+        }
+        record.update(overrides)
+        path = self.repo / module.EXCEPTION
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(record))
+        self.commit()
+
+    def change_cli(self):
+        (self.repo / 'cli/source.go').write_text('newer engine\n')
+        self.commit()
+
+    def test_release_candidate_default_gate(self):
+        self.assertEqual(self.run_gate('--release-candidate').returncode, 0)
+        self.change_cli()
+        result = self.run_gate('--release-candidate')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('cli/source.go', result.stderr)
+        self.assertIn('Cut a CLI release and re-pin', result.stderr)
+        self.assertIn(module.EXCEPTION, result.stderr)
+        self.write_exception()
+        result = self.run_gate('--release-candidate')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('New provider fix', result.stdout)
+        # Even edits to the same changed path invalidate the reviewed tree.
+        (self.repo / 'cli/source.go').write_text('another engine fix\n')
+        self.commit()
+        result = self.run_gate('--release-candidate')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('stale engine pin exception', result.stderr)
+        (self.repo / 'cli/source.go').write_text('one\n')
+        self.commit()
+        result = self.run_gate('--release-candidate')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('stale engine pin exception', result.stderr)
+
+    def test_exception_must_match_pin_and_paths_and_describe_missing_fixes(self):
+        self.change_cli()
+        for overrides, message in (
+                ({'pin_commit': '0' * 40}, 'stale'),
+                ({'changed_paths': []}, 'stale'),
+                ({'reason': ''}, 'invalid'),
+                ({'missing_claimed_fixes': []}, 'invalid')):
+            with self.subTest(overrides=overrides):
+                self.write_exception(**overrides)
+                result = self.run_gate('--release-candidate')
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message + ' engine pin exception', result.stderr)
+
+    def test_ordinary_pr_does_not_enforce_candidate_tree(self):
+        self.change_cli()
+        event = {'pull_request': {'base': {'sha': self.base}, 'head': {'ref': 'feature'},
+                                  'labels': [], 'title': 'routine'}}
+        path = self.repo / 'event.json'
+        path.write_text(json.dumps(event))
+        result = self.run_gate('--event', str(path), '--merge', self.merge_of_head())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        event['pull_request']['labels'] = [{'name': 'release-candidate'}]
+        path.write_text(json.dumps(event))
+        self.assertEqual(self.run_gate('--event', str(path), '--merge', self.merge_of_head()).returncode, 1)
+
+    def test_event_without_a_merge_commit_of_the_head_is_refused(self):
+        self.change_cli()
+        path = self.repo / 'event.json'
+        path.write_text(json.dumps({'pull_request': {'base': {'sha': self.base}, 'head': {'ref': 'feature'},
+                                                     'labels': [], 'title': 'routine'}}))
+        head = self.git('rev-parse', 'HEAD').strip()
+        reversed_parents = self.git('commit-tree', 'HEAD^{tree}', '-p', head, '-p', self.base, '-m', 'merge').strip()
+        for merge, message in (([], 'missing pull request merge commit'),
+                               (['--merge', 'HEAD'], 'missing pull request merge commit'),
+                               (['--merge', head], 'not a merge of'),
+                               (['--merge', reversed_parents], 'not a merge of'),
+                               (['--merge', '0' * 40], 'not a merge of')):
+            with self.subTest(merge=merge):
+                result = self.run_gate('--event', str(path), *merge)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+
+    def test_path_diagnostic_is_capped(self):
+        for index in range(module.PATH_LIMIT + 2):
+            (self.repo / 'cli' / f'file-{index:02}.go').write_text('new\n')
+        self.commit()
+        result = self.run_gate('--release-candidate')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('changed paths (22)', result.stderr)
+        self.assertIn('... and 2 more', result.stderr)
+        self.assertNotIn('cli/file-21.go', result.stderr)
+
     def test_stale_engine_candidate_is_refused_even_when_helper_matches_the_pin(self):
         # Today's owner build: the released 0.5.52 helper inside an App whose cli/ moved on.
         app = self.make_app('modelplan 0.5.52')
@@ -220,7 +321,89 @@ class CandidateCommandTests(SyntheticRepo, unittest.TestCase):
         self.assertIn('lacks a release helper identity', result.stderr)
 
 
+class StaleEventBaseTests(SyntheticRepo, unittest.TestCase):
+    """#2956: the shipped repo-checks step, with an event base.sha from before a re-pin on main."""
+
+    STEP = '      - name: "CLI candidate pin: compare candidate or changed native pin to its release tag"\n'
+
+    def setUp(self):
+        super().setUp()
+        script = self.repo / PATH.relative_to(ROOT)
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_bytes(PATH.read_bytes())
+        self.commit()
+        self.event_base = self.git('rev-parse', 'HEAD').strip()
+        self.git('branch', '-M', 'main')
+        self.git('checkout', '-qb', 'pr')
+        (self.repo / 'cli/feature.go').write_text('pull request\n')
+        self.commit()
+        # Main releases a new CLI and re-pins after the event base.
+        self.git('checkout', '-q', 'main')
+        (self.repo / 'cli/source.go').write_text('released\n')
+        self.commit()
+        self.git('tag', 'v0.5.53')
+        self.pin.write_text(json.dumps({'version': '0.5.53'}))
+        self.commit()
+
+    def merge_main_into_pr(self):
+        self.git('checkout', '-q', 'pr')
+        self.git('merge', '-q', '--no-edit', 'main')
+
+    def run_step(self, **event):
+        """Run the step's own command in a merge checkout, with the PR head in a second worktree."""
+        head = self.git('rev-parse', 'pr').strip()
+        self.git('checkout', '-q', '--detach', 'main')
+        self.git('merge', '-q', '--no-ff', '--no-edit', 'pr')
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        temp = Path(outside.name)
+        self.git('worktree', 'add', '-q', '--detach', str(temp / 'pr-head'), head)
+        pr = {'base': {'sha': self.event_base}, 'head': {'ref': 'pr', 'sha': head}, 'labels': [], 'title': 'routine'}
+        (temp / 'pr-event.json').write_text(json.dumps({'pull_request': {**pr, **event}}))
+        step = (ROOT / '.github/workflows/repo-checks.yml').read_text().split(self.STEP)[1].split('\n      - ')[0]
+        command = step.split('        run: ')[1].split('\n')[0]
+        environment = {**os.environ, 'RUNNER_TEMP': str(temp),
+                       'GITHUB_SHA': self.git('rev-parse', 'HEAD').strip()}
+        return subprocess.run(['bash', '-eo', 'pipefail', '-c', command], cwd=self.repo, env=environment,
+                              capture_output=True, text=True)
+
+    def assert_refused(self, result):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('differs from pinned CLI tag', result.stderr)
+
+    def test_repin_on_main_is_not_the_pull_requests_pin_change(self):
+        self.merge_main_into_pr()
+        result = self.run_step()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('not a release candidate or native CLI pin change', result.stdout)
+
+    def test_release_candidate_is_still_enforced(self):
+        self.merge_main_into_pr()
+        self.assert_refused(self.run_step(labels=[{'name': 'release-candidate'}]))
+
+    def test_pull_request_that_moves_the_pin_back_is_still_enforced(self):
+        self.merge_main_into_pr()
+        self.pin.write_text(json.dumps({'version': '0.5.52'}))
+        self.commit()
+        self.assert_refused(self.run_step())
+
+    def test_pull_request_that_repins_like_main_is_still_enforced(self):
+        # Same pin bytes as main, so the merge commit shows no pin change; the pull request's own diff does.
+        self.git('checkout', '-q', 'pr')
+        self.pin.write_text(json.dumps({'version': '0.5.53'}))
+        self.commit()
+        self.assert_refused(self.run_step())
+
+
 class WorkflowWiringTests(unittest.TestCase):
+    def test_official_release_enforces_source_tree_before_packaging(self):
+        workflow = (ROOT / '.github/workflows/macos-release.yml').read_text()
+        step = ('      - name: Require the release candidate CLI tree to match its reviewed pin\n'
+                '        if: ${{ !inputs.owner_test }}\n'
+                '        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --release-candidate')
+        self.assertIn(step, workflow)
+        self.assertLess(workflow.index(step), workflow.index('Fetch CLI archives from the reviewed native consent pin'))
+
     def test_built_apps_are_checked_against_the_pin_they_were_packaged_from(self):
         neutral = (ROOT / '.github/workflows/macos-distribution.yml').read_text()
         self.assertIn('check_cli_pin_consistency.py --app "$RUNNER_TEMP/neutral-build/ModelPlan.app" '

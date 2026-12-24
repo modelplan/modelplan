@@ -5,6 +5,7 @@ import ModelPlanEngineStoreCore
 import ModelPlanWire
 
 // Keep the native facade stable while the portable package owns value storage.
+public typealias RowsAcceptance = ModelPlanEngineStoreCore.RowsAcceptance
 public typealias EngineStoreSnapshot = ModelPlanEngineStoreCore.EngineStoreSnapshot
 public typealias EngineStoreFeatureFailure = ModelPlanEngineStoreCore.EngineStoreFeatureFailure
 
@@ -28,9 +29,12 @@ public typealias EngineStoreFeatureFailure = ModelPlanEngineStoreCore.EngineStor
 /// Native UI fanout only. Core applies accepted values; EngineClient owns
 /// protocol admission. UI sinks clear before this consumer acknowledges.
 @MainActor public final class EngineStore: EngineClientEventConsumer {
+    public let deliveryTrace = DeliveryTrace()
     private var core = EngineStoreCore()
     public var snapshot: EngineStoreSnapshot { core.snapshot }
-    private var sinks: [UUID: WeakSink] = [:]
+    /// In attach order: the content provider attaches first, so it has decided what stays on screen before the
+    /// lifecycle coordinator withdraws presentation for the same clear.
+    private var sinks: [(id: UUID, sink: WeakSink)] = []
     private var readerLog = ReaderStateLog()
     /// WP-17 cold-start stages; tests inject their own clock and sink.
     var launchTiming: LaunchTimingLog = .shared
@@ -46,17 +50,18 @@ public typealias EngineStoreFeatureFailure = ModelPlanEngineStoreCore.EngineStor
     @discardableResult
     public func attach(_ sink: any EngineStoreSink) -> UUID {
         let id = UUID()
-        sinks[id] = WeakSink(sink)
+        sinks.append((id, WeakSink(sink)))
         sink.apply(snapshot)
         return id
     }
 
-    public func detach(_ id: UUID) { sinks.removeValue(forKey: id) }
+    public func detach(_ id: UUID) { sinks.removeAll { $0.id == id } }
 
     public func consume(_ event: EngineClientEvent) async {
         // No suspension or RPC: the UI/cache barrier is acknowledged only
         // after Core reset, synchronous sink clearing, and empty-state fanout.
         let effect = core.apply(event)
+        deliveryTrace.observe(event)
         switch event {
         case .rowsChanged, .clearPrivateViews:
             for line in readerLog.changes(core.snapshot.rows) { DiagnosticsLog.shared.info("readers", line) }
@@ -77,8 +82,8 @@ public typealias EngineStoreFeatureFailure = ModelPlanEngineStoreCore.EngineStor
     }
 
     private func liveSinks() -> [any EngineStoreSink] {
-        sinks = sinks.filter { $0.value.value != nil }
-        return sinks.values.compactMap(\.value)
+        sinks.removeAll { $0.sink.value == nil }
+        return sinks.compactMap { $0.sink.value }
     }
 }
 

@@ -224,7 +224,7 @@ func windowValidUntil(account Account, window Window) *time.Time {
 		return nil
 	}
 	deadline := window.ObservedAt.Add(interval)
-	return earlier(earlier(knownTime(account.FreshUntil), &deadline), window.ResetsAt)
+	return earlier(earlier(earlier(knownTime(account.FreshUntil), &deadline), window.ResetsAt), window.ExpiresAt)
 }
 
 func roleRank(r Role) int {
@@ -258,13 +258,10 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 			continue
 		}
 		r, _ := role(v.Kind)
-		key := limitKey(v.Limit)
-		// Unknown limits never acquire a provider-supplied label, even with a familiar role.
-		label := windowLabel(r, key, scope, SafeScopeName(v.ScopeName))
-		if isOtherModel(v, scope, key) {
-			other++
-			label = otherModelLabel(other, others)
+		if v.OneTime {
+			r = RoleOther // A grant has no period, whatever the kind it is stored under.
 		}
+		key := limitKey(v.Limit)
 		mode := ResetModeUnknown
 		switch v.ResetMode {
 		case "fixed":
@@ -277,6 +274,12 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 			value := *v.DurationSeconds
 			duration = &value
 		}
+		// Unknown limits never acquire a provider-supplied label, even with a familiar role.
+		label := windowLabel(r, duration, key, scope, SafeScopeName(v.ScopeName))
+		if isOtherModel(v, scope, key) {
+			other++
+			label = otherModelLabel(other, others)
+		}
 		durationKey := "unknown"
 		if duration != nil {
 			durationKey = strconv.FormatInt(*duration, 10)
@@ -288,9 +291,12 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 			source = &value
 		}
 		w := Window{Forecast: v.Forecast, Source: source, ModelScope: scope, ID: string(r) + ":" + durationKey + ":" + key + ":" + poolKey(v.Pool), Role: r, DurationSeconds: duration, Label: label, LimitKey: key, PoolKey: poolKey(v.Pool), ResetMode: mode, RemainingPercent: finite(v.RemainingPercent, 0, 100), ResetsAt: knownTime(v.ResetsAt), ObservedAt: observed(v.ObservedAt, now)}
+		if v.OneTime {
+			w.OneTime, w.ResetsAt, w.ExpiresAt = true, nil, knownTime(v.ExpiresAt)
+		}
 		w.Full = v.Forecast != nil && v.Forecast.Pace == "full"
 		w.ValidUntil = windowValidUntil(account, w)
-		w.DisplayUntil, w.DisplayEnds = windowDisplayEnd(w.ResetsAt, v.KeepUntil)
+		w.DisplayUntil, w.DisplayEnds = windowDisplayEnd(w.ResetsAt, earlier(knownTime(v.KeepUntil), w.ExpiresAt))
 		if w.DisplayUntil != nil && !now.Before(*w.DisplayUntil) {
 			// Q1: past its display deadline a value is withdrawn, never shown as the new cycle's.
 			w.expiredValue = w.RemainingPercent != nil

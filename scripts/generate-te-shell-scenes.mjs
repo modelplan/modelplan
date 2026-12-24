@@ -32,10 +32,16 @@ function largeLCD(wells, count) {
   return openings[0];
 }
 
+/** The D26 capture with the approved hull finish on top; later layers win. */
+function finishValues(captured, theme, kind) {
+  const layers = [captured, captured.finishes[theme], captured.hull, captured.hull.finishes[theme]].map(layer => layer[kind]);
+  return Object.assign({}, ...layers);
+}
+
 export function buildMetalScenes(shared, prototypeSHA256) {
   const captured = JSON.parse(readFileSync(source, 'utf8'));
   assert.equal(captured.prototypeSHA256, prototypeSHA256, 'Metal geometry and TE parameters come from different snapshots');
-  const { WALL89, SEAL89, PRINT89, CAST89, SLOT89, DEPTH89, LIP89 } = shared.shaderConstants;
+  const { WALL89, SEAL89, PRINT89, CAST89, SLOT89, DEPTH89 } = shared.shaderConstants;
   const [edge0, edge1] = shared.light89Smoothstep;
   const sharedValues = {
     'light.edge0': edge0,
@@ -46,21 +52,20 @@ export function buildMetalScenes(shared, prototypeSHA256) {
     'pocket.cast': CAST89,
     'pocket.slot': SLOT89,
     'pocket.depth': DEPTH89,
-    'key.lip': LIP89,
   };
   assert.ok(Object.values(sharedValues).every(Number.isFinite), 'missing TE scene parameter');
   const outer = section16Radius(shared.lcdRadii, shared.shaderConstants);
+  const { source: hullSource, pageSHA256, finishesSHA256, deckSHA256, referenceSHA256 } = captured.hull;
   const outputs = {};
   for (const theme of ['silver', 'black']) {
-    const overrides = captured.finishes[theme];
-    const uniforms = { ...captured.uniforms, ...overrides.uniforms };
+    const uniforms = finishValues(captured, theme, 'uniforms');
     const wells = uniforms.uWP.slice();
     const lcd = largeLCD(wells, uniforms.uNW[0]);
     assert.equal(wells[lcd], null, 'large LCD radius belongs to the shared parameter table');
     wells[lcd] = outer;
     uniforms.uWP = wells;
 
-    const material = { ...captured.params, ...overrides.params };
+    const material = finishValues(captured, theme, 'params');
     for (const name of Object.keys(sharedValues)) assert.equal(material[name], null, name + ' belongs to the shared parameter table');
     const scene = {
       'SPDX-License-Identifier': license,
@@ -68,11 +73,14 @@ export function buildMetalScenes(shared, prototypeSHA256) {
       theme,
       source: captured.source,
       prototypeSHA256,
+      hull: { source: hullSource, pageSHA256, finishesSHA256, deckSHA256, referenceSHA256: referenceSHA256[theme] },
       browser: captured.browser,
       size: captured.size,
       pixels: captured.pixels,
       dpr: captured.dpr,
       uniforms: Object.fromEntries(Object.keys(uniforms).sort().map(key => [key, uniforms[key]])),
+      // The small surfaces share the hull code but keep their own finish (TECompactPlate).
+      compact: captured.hull.compact.finishes[theme],
       params: { ...material, ...sharedValues },
     };
     outputs[theme + 'Scene'] = JSON.stringify(scene, null, 1) + '\n';

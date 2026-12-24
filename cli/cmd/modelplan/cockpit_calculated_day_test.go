@@ -71,7 +71,9 @@ func TestCockpitReplyNamesTheLocalDayItCounted(t *testing.T) {
 					ObservedRequests: 1, ObservedOutputTokens: output, EligibleRequests: 1, EligibleOutputTokens: output, GenMs: 1000}
 			}
 			cache, ref := t.TempDir(), "0123456789abcdef"
-			writeHistoryLedger(t, cache, speed.PerfLedger{SchemaVersion: 1, Since: late.AddDate(0, 0, -40), Rows: []speed.PerfRow{row("2026-12-14", 14), row("2026-12-15", 15)}})
+			ledger := speed.PerfLedger{SchemaVersion: 1, Since: late.AddDate(0, 0, -40), Rows: []speed.PerfRow{row("2026-12-14", 14), row("2026-12-15", 15)}}
+			ledger.Sessions = boundFixtureSessions(ledger.Rows, map[string]string{"codex": ref})
+			writeHistoryLedger(t, cache, ledger)
 			view := appserver.View{Stamp: appserver.Stamp{Epoch: state.StoreEpoch, Generation: state.Generation}, Scopes: []string{consent.ScopeCodexLocalHistory},
 				Projection:  rows.Projection{RowsVersion: rows.Version, Rows: []rows.Row{{ID: "codex", Accounts: []rows.Account{{SubscriptionRef: &ref}}}}},
 				QuotaReport: quota.Report{Accounts: []quota.Account{{Source: "codex", Subscription: &quota.Binding{Ref: ref, Status: "verified", ObservedAt: late.Add(-30 * time.Minute)}}}}}

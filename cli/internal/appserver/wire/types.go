@@ -81,6 +81,17 @@ type InitializeParams struct {
 	Capabilities    []string `json:"capabilities"`
 	// Signals: what the app saw before this engine started, a wake or a lost network.
 	Signals []SystemSignal `json:"signals,omitempty" schema:"maxItems=4" null:"forbidden"`
+	// DoNotRead: the subscriptions hidden in the app, known before the first automatic read. Absent: read as usual.
+	DoNotRead *ReadExclusions `json:"doNotRead,omitempty" null:"forbidden"`
+}
+
+// MaxReadExclusions is as many hidden subscriptions as the app's settings can hold.
+const MaxReadExclusions = 1000
+
+// ReadExclusions names the subscriptions the engine starts no account read for, by the app's member id. It replaces
+// the earlier list, lasts for this session and never changes a row.
+type ReadExclusions struct {
+	Members []string `json:"members" schema:"maxItems=1000"`
 }
 
 // SystemSignal is a fact the app observed. The engine decides what it means for reads (D791).
@@ -109,9 +120,10 @@ type RowsSnapshot struct {
 // RowsProjection excludes consent context, which belongs only in Envelope.
 // The standalone desktop projection retains its independent legacy contract.
 type RowsProjection struct {
-	DesktopNotices *[]DesktopNotice   `json:"desktopNotices,omitempty" schema:"maxItems=128" null:"forbidden"`
-	ResetEvents    *[]rows.ResetEvent `json:"resetEvents,omitempty" null:"forbidden"`
-	Unread         *UnreadState       `json:"unread,omitempty" null:"forbidden"`
+	DesktopNotices   *[]DesktopNotice      `json:"desktopNotices,omitempty" schema:"maxItems=128" null:"forbidden"`
+	PublicationState PublicationCacheState `json:"publicationState,omitempty" null:"forbidden"`
+	ResetEvents      *[]rows.ResetEvent    `json:"resetEvents,omitempty" null:"forbidden"`
+	Unread           *UnreadState          `json:"unread,omitempty" null:"forbidden"`
 	// Forecasts is present only for a client that negotiated cockpitForecastV1, so the App can
 	// notify while the cockpit is closed.
 	Forecasts   *[]CockpitForecast `json:"forecasts,omitempty" schema:"maxItems=128" null:"forbidden"`
@@ -127,7 +139,9 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	api := len(sourceEnabled) > 6 && sourceEnabled[6]       // after the fallback flag (D544 follows resetEventFallbackV1)
 	deadlines := len(sourceEnabled) > 7 && sourceEnabled[7] // Q1 windowDeadlinesV1 follows apiAccountsV1
 	display := len(sourceEnabled) > 8 && sourceEnabled[8]   // Q2 quotaDisplayV1 follows windowDeadlinesV1
-	result := project(value, expose, members, today, api, deadlines, display)
+	refill := len(sourceEnabled) > 9 && sourceEnabled[9]
+	expiry := len(sourceEnabled) > 10 && sourceEnabled[10] // windowExpiryV1 follows widgetRefillV1
+	result := project(value, expose, members, today, api, deadlines, display, refill, expiry)
 	if len(sourceEnabled) > 4 && sourceEnabled[4] {
 		forecasts := ProjectForecasts(value, func(string) bool { return true }, time.Now())
 		result.Forecasts = &forecasts
@@ -176,17 +190,18 @@ func ProjectResetEventLinks(events []rows.ResetEvent, enabled bool) []rows.Reset
 }
 
 func Project(value rows.Projection) RowsProjection {
-	return project(value, false, false, false, false, false, false)
+	return project(value, false, false, false, false, false, false, false, false)
 }
 
 // project removes the additive fields a client did not negotiate. Without apiAccountsV1 (D544) an API
 // account loses its kind and baseline, so an older app (whose decoders refuse unknown keys) reads it as
 // the plain balance-only account it showed before. Without windowDeadlinesV1 (Q1) the per-window and
 // per-wallet display deadlines and next-change instants are removed, for the same reason. Without
-// quotaDisplayV1 (Q2) the rows and accounts lose their display object.
-func project(value rows.Projection, expose, members, today, api, deadlines, display bool) RowsProjection {
+// quotaDisplayV1 (Q2) the rows and accounts lose their display object. Without windowExpiryV1 a one-time grant
+// loses its expiry and reads as a window with no known reset, never as one that resets on that date.
+func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry bool) RowsProjection {
 	result := RowsProjection{RowsVersion: value.RowsVersion, Rows: append([]rows.Row{}, value.Rows...), RowsSummary: value.RowsSummary}
-	if expose && members && today && api && deadlines && display {
+	if expose && members && today && api && deadlines && display && refill && expiry {
 		return result
 	}
 	for i := range result.Rows {
@@ -201,6 +216,9 @@ func project(value rows.Projection, expose, members, today, api, deadlines, disp
 			account := &result.Rows[i].Accounts[j]
 			if !today {
 				account.Today = nil
+			}
+			if !refill {
+				account.WidgetRefill = nil
 			}
 			if !display {
 				account.QuotaDisplay = nil
@@ -224,11 +242,14 @@ func project(value rows.Projection, expose, members, today, api, deadlines, disp
 					account.Credits = &credits
 				}
 			}
-			if !expose || !deadlines {
+			if !expose || !deadlines || !expiry {
 				account.Windows = append([]rows.Window{}, account.Windows...)
 				for k := range account.Windows {
 					if !expose {
 						account.Windows[k].Source = nil
+					}
+					if !expiry {
+						account.Windows[k].ExpiresAt = nil
 					}
 					if !deadlines {
 						account.Windows[k].DisplayUntil, account.Windows[k].DisplayEnds, account.Windows[k].NextChangeAt = nil, "", nil
@@ -261,10 +282,21 @@ type FirstRunUsage struct {
 	AfterDone   *rows.Text           `json:"afterDone,omitempty" null:"coalesced"`
 }
 
+// ReaderRouteFact contains only reviewed route and permission metadata.
+type ReaderRouteFact struct {
+	Route    string `json:"route" schema:"pattern=^(pasted-key|saved-login|history|api-key|stored-key)$"`
+	Scope    string `json:"scope" schema:"pattern=^[a-z0-9_.]+$,maxLength=96"`
+	Consent  string `json:"consent" schema:"pattern=^(unset|granted|denied|outdated)$"`
+	Presence string `json:"presence" schema:"pattern=^(present|absent|unknown)$"`
+	Admitted bool   `json:"admitted"`
+	Reason   string `json:"reason" schema:"pattern=^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted)$"`
+}
+
 type ConsentFacts struct {
-	TextVersion   int            `json:"consentTextVersion"`
-	Scopes        []ConsentScope `json:"scopes"`
-	FirstRunUsage *FirstRunUsage `json:"firstRunUsage,omitempty" null:"coalesced"`
+	ReaderRoutes  []ReaderRouteFact `json:"readerRoutes,omitempty" schema:"maxItems=8" null:"coalesced"`
+	TextVersion   int               `json:"consentTextVersion"`
+	Scopes        []ConsentScope    `json:"scopes"`
+	FirstRunUsage *FirstRunUsage    `json:"firstRunUsage,omitempty" null:"coalesced"`
 }
 
 type ConsentGrantParams struct {
@@ -387,9 +419,9 @@ type PluginInstallParams struct {
 	Offline bool       `json:"offline,omitempty" null:"coalesced"`
 }
 
-// ReaderKeyParams is the input of readerkey/set, readerkey/test and readerkey/remove (D90). Key is
-// the only secret on the wire besides credentials/result: empty means "the stored key" for test and
-// is ignored by remove; set needs it. Region is "none" for providers without a choice. The key is
+// ReaderKeyParams is the input of every readerkey/* method (D90). Key is a secret on the wire, like
+// credentials/result and ReaderKeyHandoff: empty means "the stored key" for test and is ignored by
+// the methods that need none (remove, status, handoff, moved, kept); set needs it. Region is "none" for providers without a choice. The key is
 // never echoed: see ReaderKeyParams.String and LogValue.
 type ReaderKeyParams struct {
 	Provider ReaderKeyProvider `json:"provider"`
@@ -397,12 +429,23 @@ type ReaderKeyParams struct {
 	Key      string            `json:"key" schema:"maxLength=4096"`
 }
 
-// ReaderKeyResult is the output of the three readerkey/* methods. It never carries the key.
+// ReaderKeyHandoff is the output of readerkey/handoff (P2-54): the key the file holds, given to the
+// app once per session so that it can move it into the Keychain. An empty key: nothing to move.
+type ReaderKeyHandoff struct {
+	SchemaVersion int               `json:"schemaVersion" schema:"minimum=1,maximum=1"`
+	Provider      ReaderKeyProvider `json:"provider"`
+	Region        ReaderKeyRegion   `json:"region"`
+	Key           string            `json:"key" schema:"maxLength=4096"`
+}
+
+// ReaderKeyResult is the output of the other readerkey/* methods. It never carries the key.
 type ReaderKeyResult struct {
 	SchemaVersion int               `json:"schemaVersion" schema:"minimum=1,maximum=1"`
 	Provider      ReaderKeyProvider `json:"provider"`
 	Region        ReaderKeyRegion   `json:"region"`
 	Present       bool              `json:"present"`
+	// InKeychain (P2-54): the app holds the key in its Keychain item; the engine's file does not.
+	InKeychain bool `json:"inKeychain"`
 	// OtherKeyFound (owner 2026-11-14): the entered key is in use and a different key was also detected.
 	OtherKeyFound bool             `json:"otherKeyFound"`
 	Outcome       ReaderKeyOutcome `json:"outcome"`

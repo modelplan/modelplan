@@ -3,9 +3,10 @@ import AppKit
 import ModelPlanSettings
 import ModelPlanTEShell
 
-/// P2-40 Appearance: the body finish, contrast, reduced motion, the run lamp, key sound, haptics and the start-up self
-/// test (settings table, "外观"). The old Rocket theme, transparency and hidden skin are not shown; their stored
-/// values stay on disk (the old theme is carried into the finish once, see SettingsPreferences).
+/// P2-40 Appearance: the body finish, contrast, reduced motion, the run lamp, haptics and the start-up self test
+/// (settings table, "外观"). The old Rocket theme, transparency and hidden skin are not shown; their stored values
+/// stay on disk (the old theme is carried into the finish once, see SettingsPreferences). The key sound switch is
+/// hidden until a sample ships (#2608); its stored choice stays too.
 @MainActor final class TEAppearanceSection: NSObject, TESettingsSection {
     let page: TESettingsPage
     private let editor: SettingsEditor
@@ -16,7 +17,6 @@ import ModelPlanTEShell
     private var contrast: TEWindowRocker?
     private var motion: TEWindowRocker?
     private var lamp: TEWindowRocker?
-    private var sounds: TEWindowRocker?
     private var haptics: TEWindowRocker?
     private var selfTest: TEWindowRocker?
 
@@ -69,23 +69,20 @@ import ModelPlanTEShell
                           name: t("运行灯", "Run lamp")) { [weak self] index in
             self?.commit { try await $0.commit(TESurfaceEdit.runLamp(index == 1 ? .steady : .breathing)) }
         }
-        let sounds = rocker(offOn, selected: p.te.keySounds ? 1 : 0, name: t("按键声音", "Key sound")) { [weak self] index in
-            self?.commit { try await $0.commit(TESurfaceEdit.keySounds(index == 1)) }
-        }
         let haptics = rocker(offOn, selected: p.te.haptics ? 1 : 0, name: t("触感", "Haptics")) { [weak self] index in
             self?.commit { try await $0.commit(TESurfaceEdit.haptics(index == 1)) }
         }
         let selfTest = rocker(offOn, selected: p.te.selfTest ? 1 : 0, name: t("启动自检", "Start-up self test")) { [weak self] index in
             self?.commit { try await $0.commit(TESurfaceEdit.selfTest(index == 1)) }
         }
-        (self.appearance, self.contrast, self.motion, self.lamp, self.sounds, self.haptics, self.selfTest) =
-            (appearance, contrast, motion, lamp, sounds, haptics, selfTest)
+        (self.appearance, self.contrast, self.motion, self.lamp, self.haptics, self.selfTest) =
+            (appearance, contrast, motion, lamp, haptics, selfTest)
         page.setGroups([
             .init(id: "body", title: t("机身", "BODY"), rows: [
                 .init(id: "teAppearance", title: t("外观", "Appearance"),
                       note: t("跟随系统：浅色用银色，深色用黑色", "Follow System: silver in light mode, black in dark mode"), controls: [appearance]),
                 .init(id: "teContrast", title: t("对比度", "Contrast"),
-                      note: t("增强：屏内灰字更亮，刻字更深", "Increased: brighter grey text on the screen, darker engraving"), controls: [contrast]),
+                      note: t("增强：屏内灰字更亮，机身刻字更清楚", "Increased: brighter grey text on the screen, clearer engraving"), controls: [contrast]),
                 .init(id: "motion", title: t("减少动态", "Reduce motion"),
                       note: t("开：窗口淡入淡出，按键直接到位，不播自检", "On: windows fade, keys jump into place, no self test"), controls: [motion]),
             ]),
@@ -95,12 +92,10 @@ import ModelPlanTEShell
                               "White lamp = a run signal in the last 10 minutes; Steady only stops the breathing"), controls: [lamp]),
             ]),
             .init(id: "sound", title: t("声音与触感", "SOUND AND HAPTICS"), rows: [
-                .init(id: "teKeySounds", title: t("按键声音", "Key sound"),
-                      note: t("只在完整面板上按键时响", "Only when keys on the full panel are pressed"), controls: [sounds]),
                 .init(id: "teHaptics", title: t("触感", "Haptics"),
                       note: t("转旋钮过一档时轻震一下（触控板）", "A light tap on each knob detent (trackpad)"), controls: [haptics]),
                 .init(id: "teSelfTest", title: t("启动自检", "Start-up self test"),
-                      note: t("你打开完整面板时全亮 0.3 秒，再落到读数", "All lamps for 0.3 s when you open the full panel, then the readings"), controls: [selfTest]),
+                      note: t("你打开完整面板时全亮 0.3 秒，再落到读数", "All lamps for 0.3 s when you open the Deck, then the readings"), controls: [selfTest]),
             ]),
         ])
     }
@@ -110,7 +105,6 @@ import ModelPlanTEShell
         contrast?.selectDetent(p.te.contrast ? 1 : 0)
         motion?.selectDetent(Self.index(p.motion))
         lamp?.selectDetent((p.te.runLamp ?? .breathing) == .steady ? 1 : 0)
-        sounds?.selectDetent(p.te.keySounds ? 1 : 0)
         haptics?.selectDetent(p.te.haptics ? 1 : 0)
         selfTest?.selectDetent(p.te.selfTest ? 1 : 0)
     }

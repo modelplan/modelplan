@@ -36,8 +36,10 @@ import ModelPlanWire
   /// D695: `open()` now takes the running user close back and keeps this page. False with no close, and once the page is
   /// being disposed of.
   var closeCanBeUndone: Bool { get }
-  /// D695: flash the window's edge (the Deck is already visible where the user asked for it).
-  func flashEdge()
+  /// #2624: another window lies over a part of this one.
+  var isOverlapped: Bool { get }
+  /// #2624: the open window goes to its attached place on the app's target display, without a flight.
+  func goHome()
   /// b9-owner-81: the cockpit is the key window of the active app, i.e. in front of the user. False for a covered one.
   var isInFront: Bool { get }
   /// CKP-SHELL-33: the open just made runs the rack-first entrance, so the page is shown only once the rack is out.
@@ -84,6 +86,7 @@ import ModelPlanWire
   /// macrevb-1104-8: a screen request the page holds and has not delivered yet.
   var heldPluginScreen: String? { get }
   func display(_ data: WireCockpitData, ticket: CockpitQueryTicket)
+  func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?)
   func clearPrivateViews(adopting: CockpitEngineContext?) async
   func discard()
   /// b8-owner-63: the engine is slow to answer this page's read (a busy Mac). The page says so in its waiting line; no alert.
@@ -93,6 +96,9 @@ import ModelPlanWire
   func reviewConsent(_ tool: String) -> Bool
 }
 public extension CockpitPageSurface {
+  func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?) {
+    display(data, ticket: ticket)
+  }
   func setEngineBusy(_ busy: Bool) {}
   func setReadersOffText(_ text: [String: String]?) {}
   func reviewConsent(_ tool: String) -> Bool { false }
@@ -110,7 +116,8 @@ public extension CockpitPageSurface {
   var isVisibleToUser: Bool { true }
   var isClosing: Bool { false }
   var closeCanBeUndone: Bool { false }
-  func flashEdge() {}
+  var isOverlapped: Bool { false }
+  func goHome() {}
   var isInFront: Bool { true }
   var entersWithRack: Bool { false }
   func prewarm() {}
@@ -296,6 +303,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private var scopeMembers = Set<String>()
   private var hiddenMembers = Set<String>()
+  /// The hidden members the engine knows by reference; a fallback key (tool#route) names none. At most 128 (the wire's limit).
+  private var hiddenReferences: [String] {
+    Array(hiddenMembers.filter { $0 != "all" && !$0.contains("#") && CockpitMemberScopes.isValidKey($0) }.sorted().prefix(128))
+  }
   private struct ReplyScope {
     let key: String
     let replyID: UUID
@@ -307,6 +318,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private var request: Task<Void, Never>?
   private var requestToken: UUID?
   private var requestTicket: CockpitQueryTicket?
+  private var requestTrace: (mark: DeliveryTrace.QueryMark, surface: DeliveryTraceEvent.Surface)?
+  public var deliveryTrace: DeliveryTrace?
   private var refreshAgain = false
   /// True from open() until the shown page closes. A prewarmed page is not presented.
   public private(set) var presented = false
@@ -323,6 +336,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let id = UUID()
     let delivery: EngineDeliveryContext
     let data: WireCockpitData
+    let trace: DeliveryTrace.QueryMark?
   }
   private var lastReply: ReadingReply? {
     didSet { cachedReplyBytes = nil; if lastReply == nil { openingReply = nil; openingFreshPending = false; openingShown = false } }
@@ -459,7 +473,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
   }
   /// D88: forwarded from the presented page only.
-  public var onTEUpdateAcknowledged: ((UUID) -> Void)?
   public var onShellChanged: (() -> Void)?
   /// D88: the presented page's detach / put-back key, for the one-time hints.
   public var attachmentHintAnchor: CockpitAttachmentHintAnchor? { presented ? page?.attachmentHintAnchor : nil }
@@ -474,8 +487,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var isClosing: Bool { presented ? page?.isClosing ?? false : false }
   /// D695: `open()` would keep the presented page although its close runs.
   public var closeCanBeUndone: Bool { presented && client != nil && delivery != nil && page?.closeCanBeUndone == true }
-  /// D695: the presented page's edge flash.
-  public func flashEdge() { if presented { page?.flashEdge() } }
+  public var isOverlapped: Bool { presented && page?.isOverlapped == true }
+  public func goHome() { if presented { page?.goHome() } }
   /// b9-owner-81: whether the shown cockpit is in front of the user (key window of the active app).
   public var isInFront: Bool { presented ? page?.isInFront ?? true : false }
   // MARK: D695 TE Glance (spec 1.3, F01)
@@ -487,6 +500,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var onGlancePageChanged: (((any CockpitGlancePage)?) -> Void)?
   /// What the Glance page asks the app for (its three entry actions, Alerts' retry and Settings keys).
   public var onGlanceIntent: ((CockpitIntent) -> Void)?
+  public var onTEUpdateAcknowledged: ((UUID) -> Void)?
   public private(set) var glancePage: (any CockpitGlancePage)?
   /// The theme the Glance page shows. The app answers with its plate's finish (black is night, silver is day), so the
   /// plate and the page cannot disagree; nil leaves the Deck's theme. Read at every send to the Glance page.
@@ -619,7 +633,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       if CockpitMemberScopes.isIndexedFallback(selectedScope) || !scopeMembers.contains(selectedScope) { selectedScope = "all" }
     }
     glanceReplyID = reply.id
-    page.display(reply.data, ticket: ticket)
+    page.display(reply.data, ticket: ticket, trace: deliveryTrace?.displayReceipt(reply.trace, surface: .glance))
     page.updateScope("all")
     return true
   }
@@ -841,7 +855,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     CockpitTimingLog.record("open display=last clickMs=\(CockpitTimingLog.sinceClick())")
     trace("display.last")
     deckReplyID = last.id
-    page.display(last.data, ticket: ticket)
+    page.display(last.data, ticket: ticket, trace: deliveryTrace?.displayReceipt(last.trace, surface: .deck))
     page.updateScope(selectedScope)
     return true
   }
@@ -960,7 +974,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private func stopWatchingMemoryPressure() { memorySource?.cancel(); memorySource = nil }
   private func receiveIntent(_ intent:CockpitIntent) {
-    if case .teAcknowledgeUpdate(let id) = intent { onTEUpdateAcknowledged?(id); return }
     if case .pluginsRunning(let ids) = intent {
       guard CockpitPluginWire.validRunning(ids) else { return }
       reportPluginsRunning(ids); return
@@ -968,6 +981,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if case .pluginsEdit(let state) = intent { onPluginsEdit?(state); return }
     if case .newsLook(let events) = intent { if (1...64).contains(events.count) { onNewsLook?(events) }; return }
     if case .pluginClose(let id) = intent { if CockpitPluginWire.validID(id) { onPluginClose?(id) }; return }
+    if case .teAcknowledgeUpdate(let id) = intent { onTEUpdateAcknowledged?(id); return }
     if case .unreadAck(let ids) = intent {
       guard let client, let delivery, let params = try? WireUnreadAcknowledgeParams(ids: ids) else { return }
       // A lost request can be tried again by the user. Rows from Go drive both lamps.
@@ -996,6 +1010,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private var lastAppearance: CockpitAppearance?
   public func updateAppearance(_ appearance: CockpitAppearance) {
+    let previouslyHidden = hiddenReferences
     hiddenMembers = Set(appearance.hiddenMembers)
     if hiddenMembers.contains(selectedScope) {
       selectedScope = "all"; scopeMemory?.save(nil); page?.updateScope("all"); glancePage?.updateScope("all")
@@ -1004,6 +1019,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     lastAppearance = appearance
     page?.updateAppearance(appearance)
     if let glance = glancePage { glance.updateAppearance(glanceAppearance(appearance)) }
+    // The engine ranks "all" without the hidden subscriptions, so a change asks again (AUD-05).
+    if hiddenReferences != previouslyHidden { refresh() }
   }
   /// WP-22 (macrevb-1062-3): the enlarged field's selection reaches the cockpit page (HUD, faders, porthole).
   public func selectModel(_ id: String?) { page?.selectModel(id) }
@@ -1039,7 +1056,14 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     request = nil
     requestToken = nil
     requestTicket = nil
+    requestTrace = nil
     refreshAgain = false
+  }
+  /// #2157 L4: the app's presentation is ready again. Ask once more although no row changed: the read made when the
+  /// context arrived can have been refused before consent and rows were accepted, and nothing else would ask.
+  public func recover() {
+    cancelReadRetry(); readRetryAttempt = 0
+    refresh()
   }
   public func refresh() {
     // D695 (F01): a shown Glance asks with its own ticket while the Deck has no loaded page; the reply feeds both.
@@ -1055,10 +1079,15 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let token = UUID()
     requestToken = token
     requestTicket = ticket
+    let surface: DeliveryTraceEvent.Surface = page?.queryTicket == nil ? .glance : .deck
+    if let mark = deliveryTrace?.queryStarted(for: delivery, surface: surface) {
+      requestTrace = (mark, surface)
+    }
+    let hiddenSubscriptions = hiddenReferences
     trace("query.start")
     if presented, busyTimer == nil { armBusy() }
     request = Task { @MainActor [weak self] in
-      do { _ = try await client.cockpit(timeout: .seconds(10)) }
+      do { _ = try await client.cockpit(hiddenSubscriptions: hiddenSubscriptions, timeout: .seconds(10)) }
       catch EngineClientError.featureDecode(.cockpit) {
         // ProcessEngineClient pairs this completion with the ordered feature
         // event. That event alone owns the notice, in either scheduling order.
@@ -1083,6 +1112,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       self.request = nil
       self.requestToken = nil
       self.requestTicket = nil
+      self.requestTrace = nil
       if self.refreshAgain {
         self.refreshAgain = false
         self.refresh()
@@ -1156,7 +1186,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
         reply.envelope.storeEpoch == delivery.floor.storeEpoch,
         reply.envelope.consentGeneration == delivery.floor.generation
       {
-        let reading = ReadingReply(delivery: delivery, data: reply.envelope.data)
+        if let requestTrace { deliveryTrace?.queryAccepted(requestTrace.mark, surface: requestTrace.surface) }
+        let reading = ReadingReply(delivery: delivery, data: reply.envelope.data, trace: requestTrace?.mark)
         lastReply = reading; readRetryAttempt = 0
         engineRestarting = false
         if presented { endBusy() }
@@ -1170,7 +1201,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
           scopeMembers=CockpitMemberScopes.keys(reply.envelope.data)
           if CockpitMemberScopes.isIndexedFallback(selectedScope) || !scopeMembers.contains(selectedScope) { selectedScope="all"; indexedGlanceScope = nil }
           deckReplyID = reading.id
-          page?.display(reply.envelope.data, ticket: ticket)
+          page?.display(reply.envelope.data, ticket: ticket, trace: deliveryTrace?.displayReceipt(reading.trace, surface: .deck))
           page?.updateScope(selectedScope)
           onDisplayed?()
         }

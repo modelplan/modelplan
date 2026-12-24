@@ -39,7 +39,7 @@ private actor G1SettingsEngine: EngineClient {
 /// Waits on concrete state: yields first so a state that is already true costs nothing, then polls every 2 ms.
 /// On timeout it fails with what was awaited and stops the test; it never falls through to the next step.
 private struct G1WaitTimedOut: Error {}
-@MainActor private func g1Wait(_ what: String, seconds: Double = 5, file: StaticString = #filePath, line: UInt = #line,
+@MainActor func g1Wait(_ what: String, seconds: Double = 5, file: StaticString = #filePath, line: UInt = #line,
                           _ ready: () async -> Bool) async throws {
     let end = ContinuousClock.now + .seconds(seconds)
     var spins = 0
@@ -52,8 +52,24 @@ private struct G1WaitTimedOut: Error {}
 
 /// Window journeys are compiled locally; execution requires an admitted GUI CI runner.
 @MainActor final class G1SettingsJourneys: XCTestCase {
-    private func entry(locale: String, discoveredMembers: Int? = nil, profileURL: URL? = nil,
-                       startsComposition: Bool = true, handshake: Bool = false) async throws -> EngineDockMenuApplication {
+    func testHostedDesignCaptureSettingsGeneral() async throws {
+        guard let capture = try HostedDesignCapture() else {
+            throw XCTSkip("Design captures require an explicit output directory")
+        }
+        let locale = "en-US"
+        NSApplication.shared.setActivationPolicy(.regular)
+        let app = try await entry(locale: locale)
+        let window = try await settings(app, pane: "general")
+        window.appearance = NSAppearance(named: .aqua)
+        window.center()
+        let image = try await capture.capture(window, scenario: "settings-general", locale: locale)
+        try capture.writeManifest(image)
+    }
+
+    func entry(locale: String, discoveredMembers: Int? = nil, profileURL: URL? = nil,
+                       startsComposition: Bool = true, handshake: Bool = false,
+                       updateService: (any AppUpdateServing)? = nil, automaticUpdates: Bool? = nil,
+                       captureSkin: SettingsSkin? = nil, captureRows: WireRowsSnapshot? = nil) async throws -> EngineDockMenuApplication {
         let profile = profileURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("g1-settings-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
@@ -76,7 +92,7 @@ private struct G1WaitTimedOut: Error {}
             rows = discoveredMembers == 0 ? [] : [row]
             projection["rows"] = rows; root["projection"] = projection
         }
-        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+        let rows = try captureRows ?? WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
         var facts: WireConsentFacts?
         if handshake {
             // The captured facts with no tool scopes: the reader answered and found nothing to tick, so Done needs no choice.
@@ -86,13 +102,16 @@ private struct G1WaitTimedOut: Error {}
             facts = try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: object))
         }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), makeClient: { _, target in G1SettingsEngine(store: target, rows: rows, facts: facts) }, activateSettings: {})
+        if let automaticUpdates { try await store.update { $0.automaticUpdates = automaticUpdates } }
+        if let captureSkin { try await store.update { $0.skin = captureSkin; $0.theme = captureSkin == .teBlack ? .night : .day } }
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), edition: captureSkin == nil ? .current : .official, makeClient: { _, target in G1SettingsEngine(store: target, rows: rows, facts: facts) }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
+        app.updateService = updateService
         await app.prepare()
         if startsComposition { await app.composition.start() }
         return app
     }
-    private func flatten(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(flatten) }
+    func flatten(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(flatten) }
     /// First run v1 (#881, owner 11-12 answer 3): Done opens with the reader's handshake. Wait for that state change.
     private func waitUntilEnabled(_ button: NSButton, file: StaticString = #filePath, line: UInt = #line) async throws {
         try await g1Wait("the first-run Done button to enable (reader handshake answered)", file: file, line: line) { button.isEnabled }
@@ -109,7 +128,7 @@ private struct G1WaitTimedOut: Error {}
         let root = try XCTUnwrap(window.contentView)
         return try XCTUnwrap(flatten(root).first { $0.accessibilityIdentifier() == id } as? T, "Missing \(id)")
     }
-    private func settings(_ app: EngineDockMenuApplication, pane: String) async throws -> NSWindow {
+    func settings(_ app: EngineDockMenuApplication, pane: String) async throws -> NSWindow {
         let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
         let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible })
@@ -309,8 +328,7 @@ private struct G1WaitTimedOut: Error {}
         }
     }
 
-    // SET-9-07 (automatic update checks) and SET-9-20 (manual check) are removed in v1 by D16.
-    // The normal entry must not offer any update control, in either language, on any pane.
+    // #2390: builds without an update service keep the About row with a disabled key.
     func testG1_SET_9_07_D16_NoUpdateControlsInV1() async throws {
         for locale in ["en-US", "zh-CN"] {
             let app = try await entry(locale: locale)
@@ -318,12 +336,14 @@ private struct G1WaitTimedOut: Error {}
             for pane in SettingsStructure.task65.panes {
                 await app.settingsHost.present(paneID: pane.id, origin: .userInitiated)
                 let views = flatten(try XCTUnwrap(window.contentView)).filter { !$0.isHiddenOrHasHiddenAncestor }
-                for id in ["settings.automaticUpdates", "settings.updateStatus"] {
-                    XCTAssertFalse(views.contains { $0.accessibilityIdentifier() == id }, "\(pane.id) offers \(id)")
-                }
-                let labels = views.compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title }
-                for title in ["Check for updates automatically", "App updates", "自动检查更新", "应用更新"] {
-                    XCTAssertFalse(labels.contains(title), "\(pane.id) shows \(title)")
+                XCTAssertFalse(views.contains { $0.accessibilityIdentifier() == "settings.automaticUpdates" })
+                let button = views.first { $0.accessibilityIdentifier() == "settings.updateStatus" } as? NSButton
+                if pane.id == "about" {
+                    XCTAssertFalse(try XCTUnwrap(button).isEnabled)
+                    let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
+                    XCTAssertTrue(labels.contains(locale == "zh-CN" ? "更新服务不可用" : "Update service unavailable"))
+                } else {
+                    XCTAssertNil(button)
                 }
             }
         }

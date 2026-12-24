@@ -1,5 +1,5 @@
 {
- "note": "Part map of te-proto-diff.mjs. proto/impl: {sel, nth?, text?} inside that side root; proto may be {region:[x,y,w,h]} (pixel only, root-relative). states: \"*\" or a list. interact: states where hover/press/focus are captured. selected: states where the part is the selected one. focus: {proto,impl} selectors of the focus target when it is not the part itself.",
+ "note": "Part map of te-proto-diff.mjs. proto/impl: {sel, nth?, text?} inside that side root; proto may be {region:[x,y,w,h], drag:cursor} (root-relative; aims and crops, and the token step fails unless the page itself shows that drag pointer in exactly this box). states: \"*\" or a list. interact: states where hover/press/focus are captured. selected: states where the part is the selected one. focus: {proto,impl} selectors of the focus target when it is not the part itself.",
  "root": {
   "proto": "#deck .d6",
   "impl": "[data-role=te-deck]"
@@ -29,7 +29,7 @@
    "id": "key-range-today",
    "states": "*",
    "proto": {
-    "sel": ".k7",
+    "sel": ".rsw17 .ink26:not(.w) > span",
     "nth": 0
    },
    "impl": {
@@ -41,7 +41,7 @@
    "id": "key-range-7d",
    "states": "*",
    "proto": {
-    "sel": ".k7",
+    "sel": ".rsw17 .ink26.w > span",
     "nth": 1
    },
    "impl": {
@@ -53,7 +53,7 @@
    "id": "key-range-30d",
    "states": "*",
    "proto": {
-    "sel": ".k7",
+    "sel": ".rsw17 .ink26:not(.w) > span",
     "nth": 2
    },
    "impl": {
@@ -302,11 +302,12 @@
    ],
    "proto": {
     "region": [
-     116,
-     332,
-     435,
-     69
-    ]
+     212,
+     324,
+     344,
+     84
+    ],
+    "drag": "ew-resize"
    },
    "impl": {
     "sel": "[data-role=quota-tape]"

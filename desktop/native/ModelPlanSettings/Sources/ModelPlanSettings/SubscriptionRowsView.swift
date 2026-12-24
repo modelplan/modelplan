@@ -62,6 +62,9 @@ import AppKit
     static func lockedAliasTip(_ language: SettingsLanguage) -> String {
         SettingsWords.text("Verify the account before saving an alias.", "验证账号后才能保存", language)
     }
+    /// The real default (D240): a found tool's local logs are read without a click. A refusal and a consent reset both win.
+    static let detectedNote = SettingsText("By default, ModelPlan reads the local usage logs of a tool it finds, even before you add it, unless you turned that off. After a permission reset, it reads no usage until you allow it again.",
+                                           "默认情况下，检测到工具后，即使尚未添加，ModelPlan 也会读取它的本机用量记录，除非你已关闭。重置权限后，在你重新允许之前，不会读取任何用量。")
     static func keyboardHint(_ language: SettingsLanguage) -> String {
         SettingsWords.text("Keyboard: select a row, then ⌥↑ / ⌥↓ moves it; the ↑ ↓ buttons work too.",
                            "键盘：选中一行，⌥↑ / ⌥↓ 移动；也可用 ↑ ↓ 按钮。", language)
@@ -134,7 +137,7 @@ import AppKit
     private func build() {
         let model = configuration.model
         heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading")
-        note(.init("The order sets the Quota Bar rings and the Full Panel columns. An alias changes only the displayed name.",
+        note(.init("The order sets the Quota Bar rings and the Deck columns. An alias changes only the displayed name.",
                    "顺序同时决定额度条的圈和完整面板的列。别名只改显示名。"), id: "subscriptions.added.note")
         if model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
         if model.added.isEmpty {
@@ -155,7 +158,7 @@ import AppKit
         if !model.detected.isEmpty {
             if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) }
             heading(.init("Detected, not added yet", "已检测到，尚未添加"), id: "subscriptions.detected.heading")
-            note(.init("ModelPlan reads a tool only after you add it.", "添加之后，ModelPlan 才会读取这个工具。"), id: "subscriptions.detected.note")
+            note(Self.detectedNote, id: "subscriptions.detected.note")
             for (index, row) in model.detected.enumerated() {
                 detectedRow(row)
                 if index < model.detected.count - 1 { divider() }
@@ -195,7 +198,10 @@ import AppKit
         // The plan sits under the name: beside it, the three reading-part columns left it too little width and it was truncated.
         let title = NSStackView(views: titleViews); title.orientation = .vertical; title.alignment = .leading; title.spacing = 1
         let column = NSStackView(views: [title]); column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
-        // The reason in grey (orange when it needs attention), then the fix as a blue word in the same line.
+        // #2989: the reason, its details, the key entry and the notice sit under the grid line, not in the name column,
+        // which the reading-part columns leave too narrow for a sentence and its links.
+        let below = NSStackView(); below.orientation = .vertical; below.alignment = .leading; below.spacing = 2
+        // The reason in grey (orange when it needs attention), then the fix as a blue word after it, or under it (#2989).
         // b8-owner-56: an added subscription says nothing when every part reads fine; a tool with a problem gets one line naming
         // the part, the state and the cause, with at most one button. No red or amber in Settings (D516): the line is plain ink.
         let capability = row.position == nil ? nil : row.capability
@@ -204,45 +210,60 @@ import AppKit
             let status = NSTextField(wrappingLabelWithString: text(lineText))
             status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? UIToken.warn : (capability?.hasProblem == true ? .labelColor : .secondaryLabelColor)
             status.setAccessibilityIdentifier(prefix + "status." + row.id)
-            status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            status.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            wrappingLabels.append(status)
-            var statusViews: [NSView] = [status]
-            if let fix { SettingsGrid.styleAsLink(fix); statusViews.append(fix) }
+            var links: [NSButton] = []
+            if let fix { SettingsGrid.styleAsLink(fix); links.append(fix) }
             if fix != nil, row.fix?.alternateKey == true {
                 // b8-owner-38: the row's own action comes first (ZCode's sign-in permission); the key entry stays a second choice.
                 let key = button(RowFixEntry.alternateKeyAction, id: prefix + "fix.key." + row.id, enabled: configuration.canMutate) { [handlers = configuration.handlers] in handlers.addKey(row) }
-                SettingsGrid.styleAsLink(key); statusViews.append(key)
+                SettingsGrid.styleAsLink(key); links.append(key)
             }
             if let capability, capability.hasProblem {
                 let open = configuration.expandedDetails.contains(row.id)
                 let toggle = button(open ? .init("Hide details ▾", "收起详情 ▾") : .init("Details ▸", "详情 ▸"), id: prefix + "details." + row.id, enabled: true) {
                     [handlers = configuration.handlers] in handlers.toggleDetails(row.id)
                 }
-                SettingsGrid.styleAsLink(toggle); statusViews.append(toggle)
+                SettingsGrid.styleAsLink(toggle); links.append(toggle)
             }
-            let statusLine = NSStackView(views: statusViews); statusLine.orientation = .horizontal; statusLine.alignment = .firstBaseline; statusLine.spacing = 6
-            column.addArrangedSubview(statusLine)
-            statusLine.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+            let statusLine = SubscriptionStatusLine(reason: status, links: links)
+            below.addArrangedSubview(statusLine)
+            statusLine.widthAnchor.constraint(equalTo: below.widthAnchor).isActive = true
         }
         if let capability, capability.hasProblem, configuration.expandedDetails.contains(row.id) {
             let details = detailsBlock(row, capability: capability, prefix: prefix)
-            column.addArrangedSubview(details); details.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+            below.addArrangedSubview(details); details.widthAnchor.constraint(equalTo: below.widthAnchor).isActive = true
         }
-        if let entry = configuration.keyEntry(row) { column.addArrangedSubview(entry) }
+        if let entry = configuration.keyEntry(row) { below.addArrangedSubview(entry) }
         if let notice = configuration.notices[row.id] {
             let field = NSTextField(wrappingLabelWithString: text(notice))
             field.font = .systemFont(ofSize: 11); field.textColor = UIToken.warn; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
-            column.addArrangedSubview(field); wrappingLabels.append(field)
-            field.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+            below.addArrangedSubview(field); wrappingLabels.append(field)
+            field.widthAnchor.constraint(equalTo: below.widthAnchor).isActive = true
         }
         column.setContentHuggingPriority(.init(1), for: .horizontal)
         column.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let grid = NSStackView(views: [mark, column] + cells)
+        grid.orientation = .horizontal; grid.alignment = .centerY; grid.distribution = .fill; grid.spacing = SettingsGrid.gap
         let line = SubscriptionDropRow(frame: .zero)
-        for view in [mark, column] + cells { line.addArrangedSubview(view) }
         line.rowID = row.id
-        line.orientation = .horizontal; line.alignment = .centerY; line.distribution = .fill; line.spacing = SettingsGrid.gap
+        line.orientation = .vertical; line.alignment = .leading; line.spacing = 2
+        line.addArrangedSubview(grid)
+        grid.widthAnchor.constraint(equalTo: line.widthAnchor).isActive = true
         line.heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsGrid.rowHeight).isActive = true
+        if below.arrangedSubviews.isEmpty {
+            grid.heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsGrid.rowHeight).isActive = true
+        } else {
+            line.edgeInsets = .init(top: 6, left: 0, bottom: 6, right: 0)
+            let indent = NSView(); indent.translatesAutoresizingMaskIntoConstraints = false
+            below.translatesAutoresizingMaskIntoConstraints = false; indent.addSubview(below)
+            line.addArrangedSubview(indent)
+            NSLayoutConstraint.activate([
+                indent.widthAnchor.constraint(equalTo: line.widthAnchor),
+                below.leadingAnchor.constraint(equalTo: indent.leadingAnchor, constant: SettingsGrid.statusLeading),
+                below.trailingAnchor.constraint(equalTo: indent.trailingAnchor, constant: -SettingsGrid.statusTrailing),
+                below.topAnchor.constraint(equalTo: indent.topAnchor),
+                below.bottomAnchor.constraint(equalTo: indent.bottomAnchor),
+            ])
+        }
         line.setAccessibilityIdentifier(prefix + "row." + row.id)
         rowViews[row.id] = line
         if configuration.highlightedID == row.id {
@@ -361,8 +382,8 @@ import AppKit
         visibility.becomeSwitch(); buttons.append(visibility)
         visibility.isEnabled = editable; visibility.state = row.visible ? .on : .off
         if !editable, let locked { visibility.toolTip = text(locked); visibility.setAccessibilityHelp(text(locked)) }
-        visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Bar and Full Panel" : "在额度条和完整面板显示 \(row.name.chinese)")
-        if editable { visibility.toolTip = language == .english ? "Show in the Quota Bar and full panel (display only)" : "在额度条和完整面板显示（仅影响显示）" }
+        visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Bar and Deck" : "在额度条和完整面板显示 \(row.name.chinese)")
+        if editable { visibility.toolTip = language == .english ? "Show in the Quota Bar and Deck (display only)" : "在额度条和完整面板显示（仅影响显示）" }
         let movable = Self.movableOrder(configuration.model) { configuration.lockedReason($0) != nil }
         let index = movable.firstIndex(of: row.id)
         let up = button(.init("↑", "↑"), id: "subscriptions.up." + row.id, enabled: editable && (index.map { $0 > 0 } ?? false)) { [handlers = configuration.handlers] in handlers.move(row.id, -1) }

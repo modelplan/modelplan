@@ -10,18 +10,23 @@ import ModelPlanTEWindowLayout
 /// route through SettingsWindowHost.
 @MainActor final class SettingsFramePreview {
     private let window: NSWindow
+    /// The calling window of what its pages start.
+    var hostWindow: NSWindow { window }
     private let presence: PulseDockPresence
     private var frame: TEWindowFrame
     private let surface: TELayout.Surface
     private let editor: SettingsEditor
     private let titleHeight: CGFloat
-    private let scopeConsent: ScopeConsentController?
-    private var section: TESettingsSection?
+    private let openPane: ((String) -> Void)?
+    private(set) var section: TESettingsSection?
+    private let measureCache: @Sendable () -> Int64?
+    private var restoreObserver: NSObjectProtocol?
     private var closeObserver: NSObjectProtocol?
     private var editorObserver: UUID?
     private var english: Bool
+    private var selectedSection = "section-general"
     /// Opens subscription management; wired by the host (the Quota Bar order row leaves ordering there).
-    var onManageSubscriptions: ((String?) -> Void)?
+    var onManageSubscriptions: (() -> Void)?
 
     private static let sections = ["section-general": "general", "section-appearance": "appearance", "section-widget": "dock",
                                    "section-notify": "notifications", "section-subs": "subscriptions", "section-models": "models",
@@ -32,6 +37,11 @@ import ModelPlanTEWindowLayout
         let preferences = editor.snapshot?.preferences ?? SettingsPreferences()
         let dark = preferences.te.appearance == .night || (preferences.te.appearance == .system && editor.environment.darkAppearance)
         return dark ? .black : .silver
+    }
+
+    /// The saved Reduce Motion choice, which follows the system only when it says so.
+    static func reducesMotion(_ editor: SettingsEditor) -> Bool {
+        editor.effective?.reduceMotion ?? editor.environment.reduceMotion
     }
 
     private static func names(english: Bool) -> [String: String] {
@@ -45,11 +55,17 @@ import ModelPlanTEWindowLayout
         TEWindowFrame.latinFont = StaticDockPreviewHost.teWidgetFont
     }
 
+    func isCurrent(for editor: SettingsEditor) -> Bool {
+        let english = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
+        return Self.finish(editor) == frame.finish && english == self.english
+    }
+
     /// Where the window is now; a rebuilt preview takes over this place.
     var windowFrame: CGRect { window.frame }
 
-    init(editor: SettingsEditor, presence: PulseDockPresence, scopeConsent: ScopeConsentController? = nil,
-         replacing previousFrame: CGRect? = nil) throws {
+    init(editor: SettingsEditor, presence: PulseDockPresence, replacing previousFrame: CGRect? = nil,
+         openPane: ((String) -> Void)? = nil,
+         measureCache: @escaping @Sendable () -> Int64? = { EngineAppCache.currentAppSize() }) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
             throw CocoaError(.fileReadCorruptFile)
@@ -64,15 +80,20 @@ import ModelPlanTEWindowLayout
         self.editor = editor
         self.english = english
         self.presence = presence
-        self.scopeConsent = scopeConsent
-        frame.onSelectSection = { [weak self] id in self?.select(id) }
+        self.openPane = openPane
+        self.measureCache = measureCache
+        frame.onSelectSection = { [weak self] id in self?.handleSectionSelection(id) }
         select("section-general")
         window.center()
-        // The previous window's place, as long as its title bar can still be reached; a display that is gone keeps the centre.
+        // Restore the previous place only when its title bar can still be reached.
         let titleBar = CGRect(x: 0, y: window.frame.height - titleHeight, width: window.frame.width, height: titleHeight)
         if let previousFrame, let placed = CockpitScreenSelection.replayFrame(origin: previousFrame.origin, size: window.frame.size,
                                                                               screens: CockpitScreenSelection.system(), handle: titleBar) {
             window.setFrameOrigin(placed.origin)
+        }
+        restoreObserver = NotificationCenter.default.addObserver(forName: NSWindow.didDeminiaturizeNotification,
+                                                                 object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.section?.shown() }
         }
         editorObserver = editor.observeChanges { [weak self] in self?.reskinIfNeeded() }
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
@@ -81,33 +102,34 @@ import ModelPlanTEWindowLayout
         }
     }
 
-    /// True while the window shows the saved language and finish. The host rebuilds a preview that does not (#1860 review);
-    /// this one re-skins itself when the editor reports a change, so it is current unless that has not run yet.
-    func isCurrent(for editor: SettingsEditor) -> Bool {
-        let english = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
-        return Self.finish(editor) == frame.finish && english == self.english
-    }
-
     /// Appearance and language apply at once: the same window takes a new chassis, and the page is rebuilt on it.
     private func reskinIfNeeded() {
-        guard window.isVisible || window.isMiniaturized else { return }
         let finish = Self.finish(editor)
         let nowEnglish = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
-        guard finish != frame.finish || nowEnglish != english,
+        guard window.isVisible, finish != frame.finish || nowEnglish != english,
               let next = try? TEWindowFrame(surface: surface, finish: finish, navigationTitles: Self.names(english: nowEnglish)) else { return }
-        let selected = frame.selectedSection ?? "section-general"
         let bodyHeight = frame.bounds.height - titleHeight
         english = nowEnglish
         frame = next
         next.install(in: window, title: nowEnglish ? "Settings" : "设置")
-        next.onSelectSection = { [weak self] id in self?.select(id) }
-        next.selectSection(selected)
+        next.onSelectSection = { [weak self] id in self?.handleSectionSelection(id) }
+        next.selectSection(selectedSection)
         next.setBodyHeight(bodyHeight, reduceMotion: true)
-        select(selected)
+        select(selectedSection)
+    }
+
+    private func handleSectionSelection(_ id: String) {
+        if let pane = Self.sections[id], pane == "about" || pane == "diagnostics", let openPane {
+            frame.selectSection(selectedSection)
+            openPane(pane)
+            return
+        }
+        select(id)
     }
 
     /// P2-40 builds the pages one by one; a section without a page yet stays empty.
-    private func select(_ id: String) {
+    func select(_ id: String) {
+        selectedSection = id
         frame.setLegend(Self.names(english: english)[id] ?? window.title)
         frame.layoutSubtreeIfNeeded()
         section = nil
@@ -120,20 +142,11 @@ import ModelPlanTEWindowLayout
         case "section-appearance":
             page = TEAppearanceSection(editor: editor, finish: frame.finish)
         case "section-widget":
-            page = TEQuotaBarSection(editor: editor, finish: frame.finish, manageSubscriptions: { [weak self] in self?.onManageSubscriptions?(nil) })
-        case "section-notify":
-            page = TENotificationsSection(editor: editor, finish: frame.finish)
-        case "section-subs":
-            page = TESubscriptionsSection(editor: editor, finish: frame.finish, consent: scopeConsent,
-                                          manage: { [weak self] focus in self?.onManageSubscriptions?(focus) })
+            page = TEQuotaBarSection(editor: editor, finish: frame.finish, manageSubscriptions: { [weak self] in self?.onManageSubscriptions?() })
         case "section-models":
             page = TEModelsSection(editor: editor, finish: frame.finish)
-        case "section-diag":
-            page = TEDiagnosticsSection(editor: editor, finish: frame.finish)
-        case "section-about":
-            page = TEAboutSection(editor: editor, finish: frame.finish)
         case "section-privacy":
-            page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: { EngineAppCache.currentAppSize() })
+            page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: measureCache)
         default:
             return
         }
@@ -143,7 +156,7 @@ import ModelPlanTEWindowLayout
         frame.bodyView.addSubview(view)
         view.onContentHeightChange = { [weak self] height in
             guard let self else { return }
-            self.frame.setBodyHeight(height, reduceMotion: self.editor.environment.reduceMotion)
+            self.frame.setBodyHeight(height, reduceMotion: Self.reducesMotion(self.editor))
         }
         view.linkKeyViews(after: frame.navigationKeys.last, before: frame.navigationKeys.first)
         section = page
@@ -153,19 +166,17 @@ import ModelPlanTEWindowLayout
     deinit {
         MainActor.assumeIsolated {
             if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+            if let restoreObserver { NotificationCenter.default.removeObserver(restoreObserver) }
             if let editorObserver { editor.removeChangeObserver(editorObserver) }
         }
     }
 
-    func show(paneID: String? = nil) {
-        if let paneID, let key = Self.sections.first(where: { $0.value == paneID })?.key {
-            frame.selectSection(key)
-            select(key)
-        }
+    func show() {
         window.orderFront(nil)
         presence.track(window)
         presence.apply()
         window.makeKeyAndOrderFront(nil)
+        section?.shown()
     }
 
     func hide() {

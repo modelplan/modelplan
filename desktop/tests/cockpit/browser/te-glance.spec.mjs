@@ -2,7 +2,7 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
-// Spec 1.3 (速览 352 × 396) and D695: the Glance form of the TE page (form=glance), drawn by the same renderer as the Deck.
+// #2607 (速览 368 × 424) and D695: the Glance form of the TE page (form=glance), drawn by the same renderer as the Deck.
 const now = new Date('2026-11-04T12:00:00Z');
 const unreadID = 'a'.repeat(32);
 
@@ -15,9 +15,10 @@ function keyParts(key) {
     const left = svgs[0].getBoundingClientRect().left - box.left, right = box.right - Math.max(...rects.map(rect => rect.right));
     const style = getComputedStyle(node);
     return {
-      type: `${style.fontSize} ${style.columnGap}`, first: node.firstChild.nodeName.toLowerCase(), last: last.nodeType === 3 ? 'text' : last.nodeName.toLowerCase(), marks: svgs.length,
+      type: `${style.fontSize} ${style.fontWeight} ${style.columnGap}`, lamp: getComputedStyle(node, '::after').content,
+      first: node.firstChild.nodeName.toLowerCase(), last: last.nodeType === 3 ? 'text' : last.nodeName.toLowerCase(), marks: svgs.length,
       filled: [...svgs[0].querySelectorAll('rect[fill=currentColor]')].map(rect => ['x', 'y', 'width', 'height'].map(name => +rect.getAttribute(name))),
-      fits: left >= 8 && right >= 8 && Math.abs(left - right) <= 2 && new Set(rects.map(rect => Math.round(rect.top))).size <= 2 && node.scrollWidth <= node.clientWidth,
+      fits: style.paddingLeft === '9px' && style.paddingRight === '9px' && left >= 9 && right >= 9 && Math.abs(left - right) <= 2 && new Set(rects.map(rect => Math.round(rect.top))).size <= 2 && node.scrollWidth <= node.clientWidth,
     };
   });
 }
@@ -37,7 +38,7 @@ function readings() {
       account.valueState = 'current';
       const seed = account.windows[0];
       account.windows = [
-        { ...seed, id: 'five', role: 'session', durationSeconds: 18_000, label: { en: '5 hours', zh: '5时' } },
+        { ...seed, id: 'five', role: 'session', durationSeconds: 18_000, label: { en: '5 hours', zh: '5 小时' } },
         { ...seed, id: 'week', role: 'weekly', durationSeconds: 604_800, label: { en: 'Week', zh: '周' } },
       ];
       for (const window of account.windows) {
@@ -60,7 +61,7 @@ function readings() {
 
 
 async function open(page, theme = 'day', locale = 'en', form = 'glance') {
-  await page.setViewportSize({ width: 352, height: 396 });
+  await page.setViewportSize({ width: 368, height: 424 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
     window.sent = [];
@@ -108,27 +109,6 @@ test('Glance sends the displayed record IDs on the second Alerts press and waits
   await expect(alerts).toHaveAttribute('data-unread', '0');
 });
 
-test('D667: an update adds one unread item and the second Alerts press acknowledges its offer', async ({ page }) => {
-  const { receive } = await open(page);
-  const offer = '00000000-0000-4000-8000-000000000041';
-  const alerts = page.locator('[data-role=te-alert]');
-  await expect(alerts).toHaveAttribute('data-unread', '1');
-  expect(await receive('appearance', { ...appearance, teUpdateReminder: offer })).toBe(true);
-  await expect(alerts).toHaveAttribute('data-unread', '2');
-  await alerts.press('Enter');
-  await expect(page.getByText('A ModelPlan update is available')).toHaveCount(1);
-  expect(await actions(page)).toEqual([]);
-  await alerts.press('Enter');
-  expect(await page.evaluate(() => window.sent.find(item => item.action === 'teAcknowledgeUpdate')?.key)).toBe(offer);
-  expect(await page.evaluate(() => window.sent.find(item => item.action === 'unreadAck')?.ids)).toEqual([unreadID]);
-  expect(await receive('appearance', appearance)).toBe(true);
-  await expect(alerts).toHaveAttribute('data-unread', '1');
-  const read = readings();
-  read.projection.unread.records = [];
-  expect(await receive('display', { data: read })).toBe(true);
-  await expect(alerts).toHaveAttribute('data-unread', '0');
-});
-
 test('F06: Glance Alerts follows the shared news clock for a published reset', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
@@ -151,12 +131,11 @@ test('F06: Glance Alerts follows the shared news clock for a published reset', a
 test('D695: keys 1–4 select a subscription in Glance like on the Deck', async ({ page }) => {
   await open(page);
   await expect(page.locator('[data-role=te-subscription]')).toHaveCount(0);
-  await expect(page.locator('[data-role=te-screen]')).toHaveCSS('height', '340px');
+  await expect(page.locator('[data-role=te-screen]')).toHaveCSS('height', '360px');
   const rows = page.locator('[data-role=glance-row-open]');
   await expect(rows).toHaveCount(4);
   await expect(rows.first()).toHaveCSS('height', '48px');
-  await expect(rows.first().locator('.te-window-name')).toHaveText('5h');
-  await expect(rows.first().locator('[data-role=glance-usage]')).toHaveText('No record');
+  await expect(rows.first().locator('[data-role=quota-value]')).toHaveCount(2);
   const messages = () => page.evaluate(() => window.sent.filter(message => message.type === 'action').map(({ action, key }) => ({ action, key })));
   const member = readings().subscriptions[0].subscriptionRef;
   const box = await rows.first().boundingBox();
@@ -171,51 +150,6 @@ test('D695: keys 1–4 select a subscription in Glance like on the Deck', async 
   expect(await messages()).toEqual(Array.from({ length: 3 }, () => ({ action: 'glanceOpenMember', key: member })));
 });
 
-test('Signed Glance usage follows the host range and verified subscription binding', async ({ page }) => {
-  const { receive } = await open(page);
-  const data = readings();
-  const member = data.subscriptions[0].subscriptionRef;
-  const sums = { inputTokens: null, outputTokens: 0, cacheReadTokens: null, cacheWriteTokens: null, eligibleRequests: 0,
-    observedRequests: 0, generationTps: null, cacheHitRatio: null };
-  const bucket = (at, source, pricedTokens) => ({ at, source, pricedTokens, unpricedTokens: 0, estimatedUsd: pricedTokens / 1e6 });
-  const blank = { entities: 0, top: [], totalObservedOutputTokens: 0 };
-  const ranking = { attribution: 'source', measure: 'observed-output-tokens', recent7d: blank, recent30d: blank };
-  data.history = {
-    version: 1, coverage: 'local-history', dailyFrom: null, recordingSince: null, cycles: [], daily: [], hourly: [],
-    sources: ['codex', 'claude'], tools: ranking, models: ranking, projects: { recent7d: [], recent30d: [] },
-    subscriptions: [{ subscriptionRef: member, sources: [{ source: 'codex', bindingBasis: 'source-wide-current-binding', recent7d: sums, recent30d: sums }] }],
-    cost: { basis: 'api-list-price', currency: 'USD', pricesAsOf: null, models: { today: [], recent7d: [], recent30d: [] }, hourly: [],
-      daily: [bucket('2026-11-03', 'codex', 2_000_000), bucket('2026-11-04', 'codex', 1_000_000), bucket('2026-11-04', 'claude', 9_000_000)] },
-  };
-  expect(await receive('display', { data })).toBe(true);
-  const title = page.locator('[data-role=glance-range]');
-  const usage = page.locator('[data-role=glance-usage]');
-  expect(await receive('shell', { ...shell, range: 'today', scope: member })).toBe(true);
-  await expect(title).toHaveText('Usage · Today');
-  await expect(usage).toHaveCount(4);
-  await expect(usage.first()).toHaveText(/1 M≈\$1/);
-  await expect(usage.nth(1)).toHaveText('No record');
-  expect(await receive('shell', { ...shell, range: '7d', scope: member })).toBe(true);
-  await expect(title).toHaveText(/Usage · 7/);
-  await expect(usage.first()).toHaveText(/3 M≈\$3/);
-
-  data.history.subscriptions[0].usage = {
-    today: { state: 'measured', tokens: 0, unit: 'total' },
-    recent7d: { state: 'measured', tokens: 42_000, unit: 'total', estimatedUsd: 2 },
-    recent30d: { state: 'not-reported', tokens: 0, unit: 'total' },
-  };
-  expect(await receive('display', { data })).toBe(true);
-  await expect(usage.first()).toHaveText(/42 K≈\$2/);
-  expect(await receive('shell', { ...shell, range: 'today', scope: member })).toBe(true);
-  await expect(usage.first()).toHaveText('0');
-  expect(await receive('shell', { ...shell, range: '30d', scope: member })).toBe(true);
-  await expect(usage.first()).toHaveText('No record');
-  expect(await receive('shell', { ...shell, range: '7d', scope: member })).toBe(true);
-  data.history.subscriptions = [];
-  expect(await receive('display', { data })).toBe(true);
-  await expect(usage.first()).toHaveText('No record');
-});
-
 for (const theme of ['day', 'night']) {
   test(`Glance draws the ringed logo from the library (${theme})`, async ({ page }) => {
     await open(page, theme);
@@ -226,7 +160,7 @@ for (const theme of ['day', 'night']) {
         mask: logo.maskImage,
       };
     });
-    expect(header.image).toContain(`/assets/te/logo/ring-${theme === 'day' ? 'silver' : 'black'}-ink-24.svg`);
+    expect(header.image).toContain(`/assets/te/logo/ring-${theme === 'day' ? 'silver' : 'black'}-ink-32.svg`);
     expect(header.mask).toBe('none');
   });
 
@@ -244,18 +178,18 @@ for (const theme of ['day', 'night']) {
     expect(await receive('appearance', { ...appearance, theme })).toBe(true);
     await expect(glance).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
     const after = await paint();
-    expect(after.logo).toContain(`/assets/te/logo/ring-${theme === 'day' ? 'silver' : 'black'}-ink-24.svg`);
+    expect(after.logo).toContain(`/assets/te/logo/ring-${theme === 'day' ? 'silver' : 'black'}-ink-32.svg`);
     expect(after.logo).not.toBe(before.logo);
     expect(after.wordmark).not.toBe(before.wordmark);
   });
 
-  test(`D695 spec 1.3: the Glance form sits on the 4 pt grid at 352 × 396 (${theme})`, async ({ page }, testInfo) => {
+  test(`D695: the Glance form sits on the grid of the approved scene at 368 × 424 (${theme})`, async ({ page }, testInfo) => {
     await open(page, theme);
     const glance = page.locator('[data-role=te-deck]');
     await expect(glance).toHaveAttribute('data-form', 'glance');
     await expect(glance).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
     const title = glance.locator('.te-screen-title > b');
-    await expect(title).toHaveCSS('font-size', '14px');
+    await expect(title).toHaveCSS('font-size', '11px');
     await expect(title).toHaveCSS('font-weight', '700');
     const layout = await glance.evaluate(root => {
       const origin = root.getBoundingClientRect();
@@ -272,23 +206,23 @@ for (const theme of ['day', 'night']) {
           .filter(role => [...root.querySelectorAll(`[data-role=${role}]`)].some(node => node.getClientRects().length)),
       };
     });
-    expect(layout.size).toEqual([352, 396]);
+    expect(layout.size).toEqual([368, 424]);
     for (const edges of layout.grid) for (const edge of edges) expect(edge % 4).toBe(0);
-    expect(layout.brand).toEqual([12, 12, 36, 36]);
-    expect(layout.baseline).toBe(32);
-    expect(layout.roles['te-alert']).toEqual([180, 12, 256, 36]);
-    expect(layout.roles['te-expand']).toEqual([264, 12, 340, 36]);
-    expect(layout.roles['te-screen']).toEqual([12, 44, 340, 384]);
+    expect(layout.brand).toEqual([12, 16, 44, 48]);
+    expect(layout.baseline).toBe(44); // TE-D26-156: the Deck's title row, 4 above the logo box
+    expect(layout.roles['te-alert']).toEqual([196, 20, 272, 44]);
+    expect(layout.roles['te-expand']).toEqual([280, 20, 356, 44]);
+    expect(layout.roles['te-screen']).toEqual([12, 52, 356, 412]);
     expect(layout.keys).toEqual([]);
     expect(layout.hidden).toEqual([]);
-    // One line per subscription, its tightest window only (prototype compactSVG).
+    // One row per subscription with its 5 hours and its week; Gemini has the one window.
     const rows = page.locator('.te-glance-row');
     await expect(rows).toHaveCount(4);
-    for (const row of await rows.all()) await expect(row.locator('[data-role=quota-value]')).toHaveCount(1);
-    // Must-check §2: nothing is cut off. The window column reads 5h, never "5 ho…".
-    expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5h', '5h', '5h', '5h']);
-    expect(await page.locator('.te-glance-row .te-window-name').evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
-    await expect(page.locator('[data-role=glance-conclusion]')).toHaveAccessibleName(/^Codex .* resets /);
+    for (const [index, count] of [2, 2, 2, 1].entries()) await expect(rows.nth(index).locator('[data-role=quota-value]')).toHaveCount(count);
+    // Must-check §2: nothing is cut off. The columns read 5h and Week, never "5 ho…".
+    await expect(page.locator('.te-glance-labels small')).toHaveText(['5h', 'Week']);
+    expect(await page.locator('.te-glance-labels small, .te-glance-row .te-reading-name, .te-glance-row .te-value > small').evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
+    await expect(page.locator('[data-role=glance-conclusion]')).toHaveAccessibleName(/^Gemini CLI back within quota /);
     const tape = page.locator('[data-role=quota-tape]');
     await expect(tape.locator('[data-role=tape-lane]')).toHaveCount(4);
     await expect(tape.locator('.te-tape-now')).toBeVisible();
@@ -299,31 +233,48 @@ for (const theme of ['day', 'night']) {
     const screen = await page.locator('[data-role=te-screen]').boundingBox();
     const lastLane = await tape.locator('[data-role=tape-lane]').last().boundingBox();
     expect(lastLane.y + lastLane.height).toBeLessThanOrEqual(screen.y + screen.height - 4);
-    // Design review #1716 r3: a window at its limit that may run over (AUD-07) reads 0%, with "Overage · resets in 1h" below.
+    // Design review #1716 r3: a window at its limit that may run over (AUD-07) reads 0%, with the narrow "PAYG · in 1h" below: two columns stand there now.
     await expect(page.locator('.te-glance-row').nth(3).locator('[data-role=reading-number]')).toHaveText('0%');
-    await expect(page.locator('.te-glance-row').nth(3).locator('.te-value > small')).toHaveText('Overage · resets in 1h');
+    await expect(page.locator('.te-glance-row').nth(3).locator('.te-value > small')).toHaveText('PAYG · in 1h');
     await glance.evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-1x.png`), scale: 'css' });
   });
 }
 
+// D908: one word in both states; the mark and the spoken label say that the Deck is open elsewhere.
 test('D695: 展开 keeps its word but swaps its mark when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
   const { receive } = await open(page);
   const expand = page.locator('[data-role=te-expand]');
   await expect(expand).toHaveText('Expand');
   // Prototype key: the mark first (a window with a small filled window inside), then the word, no trailing arrow.
-  expect(await keyParts(expand)).toEqual({ type: '11px 4px', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
-  await expect(expand).toHaveAccessibleName('Expand to the Full Panel (⌘↩)');
+  expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
+  await expect(expand).toHaveAccessibleName('Expand to the Deck (⌘↩)');
   expect(await receive('glance', { offersDeck: true })).toBe(true);
   await expect(expand).toHaveText('Expand');
-  await expect(expand).toHaveAccessibleName('Expand to the Full Panel (⌘↩)');
-  expect(await keyParts(expand)).toEqual({ type: '11px 4px', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
+  await expect(expand).toHaveAccessibleName('Expand — bring the Deck forward (⌘↩)');
+  expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
   expect(await receive('glance', { offersDeck: 'yes' })).toBe(false);
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-to-deck-1x.png'), scale: 'css' });
   await expand.click();
   await page.locator('[data-role=te-deck]').press('Meta+Enter');
   expect(await actions(page)).toEqual(['glanceToDeck', 'glanceToDeck']);
 });
+
+for (const [locale, word, closed, elsewhere] of [
+  ['en', 'Expand', 'Expand to the Deck (⌘↩)', 'Expand — bring the Deck forward (⌘↩)'],
+  ['zh-CN', '展开', '展开为完整面板（⌘↩）', '展开，切换到完整面板（⌘↩）'],
+]) {
+  test(`D908: the top key reads ${word} behind its window mark, whether the Deck is closed or open elsewhere (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    const expand = page.locator('[data-role=te-expand]');
+    for (const [offersDeck, name] of [[false, closed], [true, elsewhere], [false, closed]]) {
+      expect(await receive('glance', { offersDeck })).toBe(true);
+      await expect(expand).toHaveText(word);
+      await expect(expand).toHaveAccessibleName(name);
+      expect(await expand.evaluate(node => [node.firstChild.nodeName, node.lastChild.textContent])).toEqual(['svg', word]);
+    }
+  });
+}
 
 test('D695: Esc closes a layer first and only then asks to close Glance; ⌘W closes it; Deck-only keys do nothing', async ({ page }) => {
   await open(page);
@@ -341,7 +292,7 @@ test('D695: Esc closes a layer first and only then asks to close Glance; ⌘W cl
 
 test('D695: Chinese Glance fits 展开 and 5时 without cutting (silver and black)', async ({ page }, testInfo) => {
   for (const theme of ['day', 'night']) {
-    await page.setViewportSize({ width: 352, height: 396 });
+    await page.setViewportSize({ width: 368, height: 424 });
     await page.clock.setFixedTime(now);
     await page.addInitScript(() => {
       window.sent = [];
@@ -356,30 +307,23 @@ test('D695: Chinese Glance fits 展开 and 5时 without cutting (silver and blac
     expect(await receive('glance', { offersDeck: true })).toBe(true);
     const expand = page.locator('[data-role=te-expand]');
     await expect(expand).toHaveText('展开');
-    expect(await keyParts(expand)).toEqual({ type: '11px 4px', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
+    await expect(expand).toHaveAccessibleName('展开，切换到完整面板（⌘↩）');
+    expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
     await receive('glance', { offersDeck: false });
     await expect(expand).toHaveText('展开');
-    expect(await keyParts(expand)).toEqual({ type: '11px 4px', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
+    expect(await keyParts(expand)).toEqual({ type: '11px 500 3px', lamp: 'none', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-zh-expand-1x.png`), scale: 'css' });
     await receive('glance', { offersDeck: true });
     // One line, not cut: the key's text sits on a single line box.
     expect(await expand.evaluate(node => {
-      const range = document.createRange(); range.selectNodeContents(node);
+      const range = document.createRange(); range.selectNode(node.lastChild);
       return new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size === 1 && node.scrollWidth <= node.clientWidth;
     })).toBe(true);
-    // The label and icon keep at least 4 px of the key's width on each side.
-    const room = await expand.evaluate(node => {
-      const range = document.createRange(); range.selectNodeContents(node);
-      const rects = [...range.getClientRects()].filter(rect => rect.width > 0), key = node.getBoundingClientRect();
-      return { left: Math.min(...rects.map(rect => rect.left)) - key.left, right: key.right - Math.max(...rects.map(rect => rect.right)) };
-    });
-    expect(room.left).toBeGreaterThanOrEqual(4);
-    expect(room.right).toBeGreaterThanOrEqual(4);
-    expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5时', '5时', '5时', '5时']);
+    await expect(page.locator('.te-glance-labels small')).toHaveText(['5时', '周']);
     const line = page.locator('[data-role=glance-conclusion]');
-    expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height <= 24)).toBe(true);
-    await expect(line).toHaveAccessibleName(/^Codex .+ 重置$/);
-    await expect(page.locator('.te-glance-row').nth(3).locator('.te-value > small')).toHaveText('超额按量 · 1时后恢复');
+    expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height <= 25)).toBe(true);
+    await expect(line).toHaveAccessibleName(/^Gemini CLI .+ 回到额度内（现在按量）$/);
+    await expect(page.locator('.te-glance-row').nth(3).locator('.te-value > small')).toHaveText('按量 · 1时后');
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-zh-to-deck-1x.png`), scale: 'css' });
   }
 });
@@ -397,8 +341,8 @@ test('Design review #1716 r2: the cell bar follows the actual remaining amount; 
   await expect(row(3).locator('.te-bar .lit')).toHaveCount(12);
   await expect(row(3).locator('.te-bar .needle')).toHaveCount(1);
   // A window the engine calls full (it may run over) but with 30% left reads and draws 30%: 4 of 12 cells.
-  await expect(row(1).locator('[data-role=reading-number]')).toHaveText('30%');
-  await expect(row(1).locator('.te-bar .lit')).toHaveCount(4);
+  await expect(row(1).locator('[data-role=reading-number]')).toHaveText(['30%', '30%']);
+  await expect(row(1).locator('.te-bar .lit')).toHaveCount(8);
   await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-100-1x.png'), scale: 'css' });
 });
@@ -427,7 +371,7 @@ test('Codex review #1716: the Glance strip lets an exhausted hard limit win over
   await expect(lane.locator('.te-tape-available').first()).toBeVisible();
 });
 
-test('D757: Glance announces a known five-hour reset without a run-out forecast', async ({ page }) => {
+test('#2067: an ordinary reset stays on the Glance strip and is no news in the conclusion', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   const row = data.projection.rows[0];
@@ -440,20 +384,18 @@ test('D757: Glance announces a known five-hour reset without a run-out forecast'
   data.details.forecasts = [];
   data.details.resetEvents = [];
 
-  const markers = page.locator('[data-role=tape-lane][aria-label=Codex] .te-tape-reset');
+  // With one subscription each of its windows has a lane.
+  const markers = page.locator('[data-role=tape-lane] .te-tape-reset');
   const conclusion = page.locator('[data-role=glance-conclusion]');
-  const clock = await page.evaluate(at => new Date(at).toLocaleTimeString('en', {
-    hour: '2-digit', minute: '2-digit', hour12: false,
-  }), session.resetsAt);
   expect(await receive('display', { data })).toBe(true);
   await expect(markers).toHaveCount(1);
   await expect(markers.first()).toBeVisible();
-  await expect(conclusion).toHaveAccessibleName(`Codex 5 hours resets ${clock}`);
+  await expect(conclusion).toHaveAccessibleName('No early run-out known');
 
   account.windows.push(week);
   expect(await receive('display', { data })).toBe(true);
   await expect(markers).toHaveCount(2);
-  await expect(conclusion).toHaveAccessibleName(`Codex 5 hours resets ${clock}`);
+  await expect(conclusion).toHaveAccessibleName('No early run-out known');
 });
 
 test('D757: the Glance conclusion waits for all currently exhausted windows', async ({ page }) => {
@@ -470,7 +412,7 @@ test('D757: the Glance conclusion waits for all currently exhausted windows', as
   expect(await receive('display', { data })).toBe(true);
   const clock = await page.evaluate(at => new Date(at).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false }), last);
   const conclusion = page.locator('[data-role=glance-conclusion]');
-  await expect(conclusion).toHaveText('Nothing available now · earliest: Codex back ' + clock);
+  await expect(conclusion).toHaveText('None available · Codex back ' + clock);
   account.windows[1].resetsAt = null;
   expect(await receive('display', { data })).toBe(true);
   await expect(conclusion).toHaveText('Nothing available now · return time unknown');
@@ -495,7 +437,7 @@ test('Glance recovery follows overlapping hard-limit forecasts and preserves gap
     const clock = await page.evaluate(value => new Date(value).toLocaleTimeString('en', {
       hour: '2-digit', minute: '2-digit', hour12: false,
     }), at);
-    await expect(conclusion).toHaveText('Nothing available now · earliest: Codex back ' + clock);
+    await expect(conclusion).toHaveText('None available · Codex back ' + clock);
   };
   await expectRecovery(last);
   forecast.runsOutAt = first;
@@ -525,14 +467,15 @@ test('P2-28: Glance announces a run-out only before a known reset', async ({ pag
     hour: '2-digit', minute: '2-digit', hour12: false,
   }), runsOutAt);
   const conclusion = page.locator('[data-role=glance-conclusion]');
-  await expect(conclusion.locator('[data-estimate=true]')).toContainText(`runs out ~${clock} (at current pace)`);
+  await expect(conclusion.locator('[data-estimate=true]')).toContainText(`weekly runs out ~${clock}`);
+  await expect(conclusion.locator('small')).toHaveText('(at current pace)');
   week.resetsAt = null;
   expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion).not.toContainText('runs out');
-  await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
+  // The row's other window still names a reset, so the sentence does not say that nothing changes.
+  await expect(conclusion).toHaveText('No early run-out known');
   week.resetsAt = '2026-11-04T12:15:00Z';
   expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
+  await expect(conclusion).toHaveText('No early run-out known');
 });
 
 test('D895 x51: Glance names the local day of a forecast and reset', async ({ browser }, testInfo) => {
@@ -550,10 +493,20 @@ test('D895 x51: Glance names the local day of a forecast and reset', async ({ br
       runsOutAt: '2026-11-05T04:07:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
     expect(await receive('display', { data })).toBe(true);
     const conclusion = page.locator('[data-role=glance-conclusion]');
-    await expect(conclusion.locator('[data-estimate=true]')).toContainText('约 周四 04:00 用完');
+    await expect(conclusion.locator('[data-estimate=true]')).toContainText('周额约 四 04:00 用完');
+    // An ordinary reset, with quota left: the strip still marks it on its local day, and it is not the conclusion (D926).
     data.details.forecasts = [];
+    expect(week.remainingPercent).toBeGreaterThan(0);
     expect(await receive('display', { data })).toBe(true);
-    await expect(conclusion.locator('[data-estimate=false]')).toContainText('周五 04:08 重置');
+    const reset = page.locator('[data-role=tape-lane] .te-tape-reset');
+    await expect(reset).toHaveCount(1);
+    await expect(reset).toBeVisible();
+    await expect(reset).toHaveAttribute('data-tip', /周五 04:08$/);
+    await expect(conclusion).toHaveText('没有已知的提前用完');
+    // Used up, the same reset is what comes back.
+    week.remainingPercent = 0;
+    expect(await receive('display', { data })).toBe(true);
+    await expect(conclusion).toHaveText('现在都用不了 · 最早 Codex 五 04:08 恢复');
   } finally {
     await page.close();
   }
@@ -570,77 +523,43 @@ test('Codex review #1716: Glance reads the plan-wide window, never a model-scope
   ];
   expect(await receive('display', { data })).toBe(true);
   const row = page.locator('.te-glance-row').first();
-  await expect(row.locator('.te-window-name')).toHaveText('30d');
+  await expect(row.locator('.te-value > small')).toHaveText(/^mo · /);
   await expect(row.locator('[data-role=reading-number]')).toHaveText('60%');
 });
 
-for (const theme of ['day', 'night']) {
-  test(`D695: Glance title pages six subscriptions by pointer and keyboard (${theme})`, async ({ page }, testInfo) => {
-    const { receive } = await open(page, theme, 'zh-CN');
-    const data = readings();
-    for (const [index, [id, name]] of [['kimi', 'Kimi'], ['antigravity', 'Antigravity']].entries()) {
-      const subscriptionRef = '000000000000001' + index;
-      const row = structuredClone(data.projection.rows[0]);
-      Object.assign(row, { id, vendorKey: id, name: { en: name, zh: name } });
-      Object.assign(row.accounts[0], { subscriptionRef, accountLocator: null });
-      data.projection.rows.push(row);
-      data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef });
-    }
-    const pager = page.locator('[data-role=page-index]');
-    const rows = page.locator('.te-glance-row .te-reading-name');
-    const targets = page.locator('[data-role=glance-row-open]');
-    const marker = expected => expect(pager).toHaveText(expected, { timeout: 1500 });
-    const first = ['Codex', 'Claude Code', 'Cursor', 'Gemini CLI'];
-    const second = ['Kimi', 'Antigravity'];
-    const finish = theme === 'day' ? 'silver' : 'black';
-    const capture = async bank => {
-      await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({ path: testInfo.outputPath(`glance-${finish}-${bank}.png`), scale: 'css' });
-    };
+test('D695: Glance keeps six subscriptions on one page and opens the fifth and sixth by pointer and arrows', async ({ page }) => {
+  const { receive } = await open(page, 'day', 'zh-CN');
+  const data = scene([codex, max, zcode, antigravity, kimi, gemini]), targets = page.locator('[data-role=glance-row-open]');
+  expect(await receive('display', { data })).toBe(true);
+  await expect(targets).toHaveCount(6);
+  await expect(page.locator('[data-role=page-index]')).toHaveCount(0);
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(targets).toHaveCount(6);
+  await targets.nth(4).click();
+  await targets.nth(4).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(targets.nth(5)).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => window.sent.filter(m => m.type === 'action').map(({ action, key }) => ({ action, key })))).toEqual(
+    [4, 5].map(index => ({ action: 'glanceOpenMember', key: 'c' + String(index).padStart(15, '0') })));
+});
 
-    await expect(pager).toHaveCount(0);
-    expect(await receive('display', { data })).toBe(true);
-    await expect(rows).toHaveText(first);
-    await expect(page.locator('[data-role=tape-lane]')).toHaveCount(4);
-    const firstPage = /.+ · 1\/2 ›/;
-    const secondPage = /.+ · 2\/2 ›/;
-    await marker(firstPage);
-    await page.keyboard.press('Alt+ArrowDown');
-    await expect(rows).toHaveText(second);
-    await expect(page.locator('[data-role=tape-lane]')).toHaveCount(2);
-    await page.keyboard.press('Alt+ArrowDown');
-    await expect(rows).toHaveText(first);
-
-    await capture('1-of-2');
-    await pager.click();
-    await marker(secondPage);
-    await expect(rows).toHaveText(second);
-    await expect(targets).toHaveCount(2);
-    await expect(targets.nth(0)).toHaveAccessibleName(/Kimi/);
-    await expect(targets.nth(1)).toHaveAccessibleName(/Antigravity/);
-    await page.keyboard.press('3');
-    expect(await actions(page)).toEqual([]);
-    await page.keyboard.press('2');
-    expect(await page.evaluate(() => window.sent.filter(m => m.type === 'action').map(({ action, key }) => ({ action, key })))).toEqual([
-      { action: 'glanceOpenMember', key: '0000000000000011' },
-    ]);
-    await capture('2-of-2');
-    await expect(pager).toHaveAccessibleName(/翻页.*2\/2/);
-    await pager.focus();
-    await page.keyboard.press('Space');
-    await marker(firstPage);
-    await expect(pager).toBeFocused();
-    await page.keyboard.press('Enter');
-    await marker(secondPage);
-    await expect(pager).toBeFocused();
-
-    data.projection.rows.splice(4);
-    data.subscriptions.splice(1);
-    expect(await receive('display', { data })).toBe(true);
-    await expect(pager).toHaveCount(0);
-    await expect(rows).toHaveText(first);
-  });
-}
+test('#2644: waiting, failed and pay-as-you-go rows keep to the columns and never read as a number', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = scene([codex, max, antigravity, kimi]);
+  const [, claude, failed, api] = data.projection.rows;
+  claude.consent = 'unset'; claude.accounts = [];
+  Object.assign(failed, { state: 'failed' });
+  Object.assign(failed.accounts[0], { valueState: 'none', windows: [], observedAt: null, lastFailure: { code: 'network', at: '2026-11-04T11:59:00Z' } });
+  Object.assign(api.accounts[0], { kind: 'api', windows: [], credits: { unit: 'money', currency: 'USD', balance: 3.4 } });
+  expect(await receive('display', { data })).toBe(true);
+  const row = name => page.locator('.te-glance-row').filter({ hasText: name });
+  await expect(row('Claude').locator('[data-act="consent-review:claude"]')).toContainText('not read yet · see what first');
+  await expect(row('Antigravity')).toContainText("? Can't read");
+  await expect(row('Kimi')).toContainText('$3.40');
+  await expect(row('Kimi')).toContainText('Wallet balance');
+  for (const name of ['Claude', 'Antigravity', 'Kimi']) await expect(row(name).locator('[data-role=reading-number]')).toHaveCount(0);
+});
 
 test('#1756 macrevb-1756-1: Glance hands the consent disclosure for that tool to the Deck and never grants by itself', async ({ page }) => {
   const { receive } = await open(page);
@@ -653,7 +572,7 @@ test('#1756 macrevb-1756-1: Glance hands the consent disclosure for that tool to
   const first = data.projection.rows[0];
   await page.getByRole('row').filter({ hasText: first.name.en }).getByRole('button', { name: first.name.en, exact: true }).click();
   await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
-  const handoff = page.getByRole('button', { name: /Allow in the Full Panel/ });
+  const handoff = page.getByRole('button', { name: /Allow in the Deck/ });
   await expect(handoff).toBeVisible();
   await page.keyboard.press('Enter');
   await handoff.click();
@@ -692,3 +611,682 @@ test('D887: TE Glance strip keeps seven days when the Deck changes range', async
   }
   await expect(tape).toHaveAttribute('data-read-only', '');
 });
+
+test('P2-51 the Glance hatches a peak with the Deck strip dark pattern at its own 7 pt height', async ({ page }) => {
+  const data = readings();
+  data.details.peaks = [{ rowId: data.projection.rows[0].id, status: 'tentative', startsAt: '2026-11-05T12:00:00Z', endsAt: '2026-11-05T18:00:00Z' }];
+  const drawn = async form => {
+    const { receive } = await open(page, 'day', 'en', form);
+    expect(await receive('display', { data })).toBe(true);
+    return page.locator('[data-role=quota-tape] .te-tape-peak').first().evaluate(node => {
+      const style = getComputedStyle(node);
+      return { pattern: style.backgroundImage, opacity: style.opacity, height: style.height, strip: !!node.closest('[data-strip]') };
+    });
+  };
+  const strip = await drawn('deck'), glance = await drawn('glance');
+  expect(strip.strip).toBe(true);
+  expect(glance).toEqual({ pattern: strip.pattern, opacity: '1', height: '7px', strip: false });
+});
+
+test('TE-D26-156 the Deck and the Glance share one title row: 13 pt wordmark, 8 pt after the logo, baseline 4 pt above the logo box, all on the 4 pt grid', async ({ page }) => {
+  const rows = {};
+  for (const form of ['glance', 'deck']) {
+    await open(page, 'day', 'en', form);
+    rows[form] = await page.locator('[data-role=te-deck]').evaluate(root => {
+      const origin = root.getBoundingClientRect(), scale = origin.width / root.offsetWidth;
+      const box = node => {
+        const rect = node.getBoundingClientRect();
+        return { x: (rect.left - origin.left) / scale, y: (rect.top - origin.top) / scale, right: (rect.right - origin.left) / scale, bottom: (rect.bottom - origin.top) / scale };
+      };
+      const logo = box(root.querySelector('.te-brand'));
+      const mark = root.querySelector('[data-role=wordmark]');
+      const svg = box(mark.ownerSVGElement);
+      const pages = [...root.querySelectorAll('[data-role=te-page-key]')].map(node => box(node).y);
+      return { logo, size: getComputedStyle(mark).fontSize, gap: svg.x - logo.right, above: logo.bottom - (svg.y + Number(mark.getAttribute('y'))),
+        left: svg.x, top: svg.y, pages, all: box(root.querySelector('[data-role=te-all]')).y };
+    });
+  }
+  for (const row of Object.values(rows)) {
+    expect(row.size).toBe('13px');
+    expect(row.gap).toBeCloseTo(8, 1);
+    expect(row.above).toBeCloseTo(4, 1);
+    for (const edge of [row.logo.x, row.logo.y, row.logo.right, row.logo.bottom, row.left, row.top]) expect(Math.abs(edge / 4 - Math.round(edge / 4)) * 4).toBeLessThanOrEqual(0.05);
+  }
+  expect(rows.deck.all).toBeCloseTo(52, 1);
+  expect(rows.deck.pages.map(top => Math.round(top * 10) / 10)).toEqual([420, 420, 420, 420]);
+});
+
+test('D831: the Glance keeps an acknowledged update as a read row with the lamp off', async ({ page }) => {
+  const offer = '00000000-0000-4000-8000-000000000123';
+  const { receive } = await open(page);
+  expect(await receive('appearance', { ...appearance, teUpdateReminder: offer, teUpdateRead: true })).toBe(true);
+  const key = page.locator('[data-role=te-alert]');
+  await key.press('Enter');
+  await expect(page.locator('[data-role=te-reminder-list] li', { hasText: 'App update available' })).toHaveAttribute('data-unread', 'false');
+  await expect(key).toHaveAttribute('data-unread', '1'); // the fixture's one unread quota record, not the update
+});
+
+// #2607, #2644: the subscriptions of the approved scene, with made-up numbers. `windows`: [kind, percent left, hours to the reset, hours to a run-out].
+const HOUR = 3_600_000;
+const kinds = { h: ['session', 18_000, 'main', '5 hours', '5 小时'], w: ['weekly', 604_800, 'main', 'Weekly', '每周'],
+  d: ['daily', 86_400, 'main', 'Daily', '每日'], t: ['other', 259_200, 'main', 'Three days', '三天'],
+  m: ['monthly', 2_592_000, 'main', 'Monthly', '每月'], mcp: ['monthly', 2_592_000, 'mcp', 'MCP', 'MCP'] };
+function scene(members, { judged = true } = {}) {
+  const data = readings(), seed = data.projection.rows[0], account = seed.accounts[0], at = hours => new Date(now.getTime() + hours * HOUR).toISOString();
+  data.details.forecasts = []; data.details.resetEvents = []; data.details.recentSessions = []; data.projection.unread = { records: [] };
+  data.subscriptions = [];
+  data.projection.rows = [];
+  members.forEach(([id, name, plan, ...windows], index) => {
+    const subscriptionRef = 'c' + String(index).padStart(15, '0');
+    const own = { ...structuredClone(account), subscriptionRef, accountLocator: null, plan: { id: plan.toLowerCase(), name: { en: plan, zh: plan } },
+      windows: windows.map(([kind, left, reset]) => {
+        const [role, durationSeconds, limitKey, en, zh] = kinds[kind];
+        return { ...account.windows[0], id: kind, role, durationSeconds, limitKey, poolKey: 'main', label: { en, zh }, remainingPercent: left, full: false, resetsAt: reset === null ? null : at(reset) };
+      }) };
+    windows.forEach(([kind, , , out]) => (out || judged) && data.details.forecasts.push({ source: id, subscriptionRef, windowId: kind, observedAt: account.observedAt,
+      ...(out ? { runsOutAt: at(out), pace: 'tight', basis: 'recent-rate' } : { runsOutAt: null, pace: 'on_track', basis: 'cycle-average' }) }));
+    const row = data.projection.rows.find(entry => entry.id === id);
+    if (row) row.accounts.push(own);
+    else data.projection.rows.push({ ...structuredClone(seed), id, vendorKey: id, name: { en: name, zh: name }, accounts: [own] });
+    data.subscriptions.push({ subscriptionRef, accounts: [{ tool: id, account: own }] });
+  });
+  return data;
+}
+const codex = ['codex', 'Codex', 'Pro 200', ['w', 38, 111, 38]], max = ['claude', 'Claude', 'Max', ['h', 62, 3], ['w', 71, 99]],
+  pro = ['claude', 'Claude', 'Pro', ['h', 90, 4], ['w', 18, 21]], zcode = ['zai', 'ZCode', 'GLM Pro', ['h', 68, 3.1], ['w', 61, 96], ['mcp', 2, 300]],
+  antigravity = ['antigravity', 'Antigravity', 'Pro', ['w', 100, 166]], kimi = ['kimi', 'Kimi', 'Plus', ['w', 66, 72]],
+  gemini = ['gemini', 'Gemini', 'Ultra', ['h', 90, 4], ['w', 81, 120]];
+const boxes = (page, selector) => page.locator(selector).evaluateAll(nodes => {
+  const glass = document.querySelector('.te-top').getBoundingClientRect();
+  return nodes.map(node => { const box = node.getBoundingClientRect(); return { text: node.textContent.trim(), x: Math.round(box.x - glass.x), y: Math.round(box.y - glass.y), right: Math.round(box.right - glass.x), cut: node.scrollWidth > node.clientWidth + 1 }; });
+});
+const settle = page => page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
+
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN', name = zh ? 'zh' : 'en';
+  const show = async (page, data, testInfo, file) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await receive('display', { data })).toBe(true);
+    await settle(page);
+    await page.screenshot({ path: testInfo.outputPath(`scene-${file}-${name}.png`) });
+    return receive;
+  };
+  const line = page => page.locator('[data-role=glance-conclusion]');
+  const back = page => page.locator('[data-role=glance-back]').allTextContents();
+
+  test(`#2644: three subscriptions stand on the grid of the scene (${locale})`, async ({ page }, testInfo) => {
+    await show(page, scene([codex, zcode, antigravity]), testInfo, 'three');
+    expect(await page.locator('#cockpit').evaluate(node => [node.offsetWidth, node.offsetHeight])).toEqual([368, 424]);
+    expect((await boxes(page, '.te-glance-labels small')).map(({ text, x }) => [text, x])).toEqual([[zh ? '5时' : '5h', 150], [zh ? '周' : 'Week', 246]]);
+    expect((await boxes(page, '.te-glance-row')).map(({ y }) => y)).toEqual([40, 88, 136]);
+    expect((await boxes(page, '.te-glance-row .te-reading-name')).map(({ text, x, cut }) => [text, x, cut])).toEqual([['Codex', 30, false], ['ZCode', 30, false], ['Antigravity', 30, false]]);
+    expect((await boxes(page, '.te-glance-row .te-bar')).map(({ x, right }) => [x, right])).toEqual([[246, 326], [150, 230], [246, 326], [246, 326]]);
+    await expect(page.locator('[data-role=glance-usage], [data-role=page-index]')).toHaveCount(0);
+    await expect(page.locator('.te-glance-row').nth(1)).not.toContainText('MCP');
+    await expect(line(page)).toContainText(zh ? '周额约 五 02:00 用完' : 'weekly runs out ~Fri 02:00');
+    expect(await line(page).evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect((await boxes(page, '[data-role=tape-lane] .te-tape-track')).map(({ x, right }) => [x, right])).toEqual([[104, 330], [104, 330], [104, 330]]);
+    await expect(page.locator('[data-role=tape-day]').first()).toHaveText(zh ? '7天' : '7d');
+  });
+
+  test(`#2644: from five subscriptions every row says when its white quota is back (${locale})`, async ({ page }, testInfo) => {
+    const receive = await show(page, scene([codex, max, pro, zcode, antigravity]), testInfo, 'five');
+    const title = page.locator('.te-screen-title b');
+    await expect(title).toHaveText(zh ? '额度 · 全部 5 个' : 'Quota · All 5');
+    expect((await boxes(page, '.te-glance-row')).map(({ y }) => y)).toEqual([40, 72, 104, 136, 168]);
+    expect(await back(page)).toEqual(zh ? ['5天后', '3时后', '21时后', '4天后', '7天后'] : ['in 5d', 'in 3h', 'in 21h', 'in 4d', 'in 7d']);
+    // Right of the number, at the bar's end, inside its column.
+    expect((await boxes(page, '[data-role=glance-back]')).map(({ right }) => right)).toEqual([326, 230, 326, 326, 326]);
+    await expect(page.locator('.te-glance-row strong small')).toHaveText(['Max', 'Pro']);
+    await expect(page.locator('[data-role=tape-lane]')).toHaveCount(3);
+    await expect(page.locator('[data-role=glance-lanes-rest]')).toHaveText(zh ? '其余 2 个都够用到恢复' : 'The other 2 last to their reset');
+    // Eight fit without a second page; nothing is said to last without the engine's judgement.
+    expect(await receive('display', { data: scene([codex, max, pro, zcode, antigravity, kimi, gemini, ['grok', 'Grok', 'Pro', ['m', 40, 400]]], { judged: false }) })).toBe(true);
+    await settle(page);
+    expect((await boxes(page, '.te-glance-row')).map(({ y }) => y)).toEqual([40, 64, 88, 112, 136, 160, 184, 208]);
+    expect(await back(page)).toHaveLength(8);
+    await expect(page.locator('[data-role=glance-lanes-rest]')).toHaveText(zh ? '其余 5 个没有已知的提前用完' : 'No early run-out known for the other 5');
+    await expect(page.locator('[data-role=page-index], [data-role=glance-rest]')).toHaveCount(0);
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect(page.locator('.te-glance-row')).toHaveCount(8);
+    await page.screenshot({ path: testInfo.outputPath(`scene-eight-${name}.png`) });
+  });
+
+  test(`#2644: the last line names the others, used up first, and opens the Deck (${locale})`, async ({ page }, testInfo) => {
+    const others = [['cursor', 'Cursor', 'Pro', ['w', 44, 50]], ['grok', 'Grok', 'Pro', ['m', 5, 400, 40]], ['minimax', 'MiniMax', 'Pro', ['w', 0, 60]]];
+    await show(page, scene([codex, max, pro, zcode, antigravity, kimi, gemini, ...others]), testInfo, 'ten');
+    await expect(page.locator('[data-role=glance-row-open]')).toHaveCount(7);
+    const last = page.locator('[data-role=glance-rest]');
+    await expect(last.locator('span span')).toHaveText(zh ? '另外 3 个' : '3 more');
+    await expect(last.locator('small')).toHaveText(zh ? 'MiniMax 用完、Grok !、Cursor' : 'MiniMax used, Grok !, Cursor');
+    expect((await boxes(page, '.te-glance-rest'))[0].y).toBe(208);
+    await page.locator('[data-role=glance-row-open]').nth(6).focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(last).toBeFocused();
+    await last.click();
+    expect(await actions(page)).toEqual(['glanceToDeck']);
+  });
+
+  test(`#2644: weeks and months share the second Glance column; used up, short and unknown stay apart (${locale})`, async ({ page }, testInfo) => {
+    const month = (plan, ...window) => ['kimi', 'Kimi', plan, ['m', ...window]];
+    await show(page, scene([codex, month('Plus', 0, 60), month('Pro', 9, 284, 40), zcode, ['gemini', 'Gemini', 'Ultra', ['m', 50, null]], antigravity]), testInfo, 'months');
+    await expect(page.locator('.te-glance-labels small')).toHaveText(zh ? ['5时', '周 / 月'] : ['5h', 'Week / Month']);
+    expect(await back(page)).toEqual(zh ? ['5天后', '月 · 2天12时后', '月 12天', '4天后', '月 · ?天后', '7天后'] :
+      ['in 5d', 'mo · in 2d 12h', 'mo 12d', 'in 4d', 'mo · in ?', 'in 7d']);
+    expect((await boxes(page, '.te-glance-row')).map(({ y }) => y)).toEqual([40, 72, 104, 136, 168, 200]);
+    expect((await boxes(page, '[data-role=glance-back]')).every(({ right, cut }) => right <= 326 && !cut)).toBe(true);
+    await expect(page.locator('.te-screen')).not.toContainText('MCP');
+  });
+
+  test(`#2644: only monthly quotas: 30 days, and a single one by its windows (${locale})`, async ({ page }, testInfo) => {
+    const only = ['kimi', 'Kimi', 'Plus', ['m', 72, 284]];
+    const receive = await show(page, scene([only]), testInfo, 'month-only');
+    const tape = page.locator('[data-role=quota-tape]');
+    await expect(page.locator('.te-screen-title b')).toHaveText(zh ? '额度 · Kimi' : 'Quota · Kimi');
+    await expect(page.locator('.te-home-plan')).toHaveText('Plus');
+    await expect(page.locator('.te-glance-row .te-reading-name')).toHaveText(zh ? '月' : 'Month');
+    await expect(page.locator('[data-role=glance-row-open]')).toHaveAccessibleName(/^Kimi /);
+    await expect(tape).toHaveAttribute('data-range', '30d');
+    await expect(page.locator('[data-role=tape-day]')).toHaveText(zh ? ['30天', '11/9', '11/16', '11/23', '11/30'] : ['30d', 'Nov 9', 'Nov 16', 'Nov 23', 'Nov 30']);
+    await expect(line(page).locator('span')).toHaveText(zh ? '够用到恢复' : 'Lasts to the reset');
+    expect(await receive('display', { data: scene([only, ['gemini', 'Gemini', 'Pro', ['m', 41, 500]]]) })).toBe(true);
+    await settle(page);
+    await expect(page.locator('.te-glance-labels small')).toHaveText([zh ? '月' : 'Month']);
+    await expect(page.locator('.te-glance-row .te-value > small').first()).toHaveText(zh ? '11天20时后' : 'In 11d 20h');
+    await expect(line(page).locator('span')).toHaveText(zh ? '都够用到恢复' : 'All last to their reset');
+    // One week among them, and the strip is seven days again.
+    expect(await receive('display', { data: scene([only, codex]) })).toBe(true);
+    await expect(tape).toHaveAttribute('data-range', '7d');
+    await expect(page.locator('.te-glance-row .te-value > small').first()).toHaveText(zh ? '月 · 11天20时后' : 'mo · in 11d 20h');
+  });
+}
+
+// #2733, design review of 90543ea2: what the rows show when they cannot all show everything.
+const grok = ['grok', 'Grok', 'Pro', ['m', 40, 400]];
+// A subscription of the scene turned into a pay-as-you-go account with a balance.
+const asWallet = (data, id, balance) => Object.assign(data.projection.rows.find(row => row.id === id).accounts[0],
+  { kind: 'api', windows: [], credits: { unit: 'money', currency: 'USD', balance } });
+const failRead = (account, observedAt = '2026-11-04T11:55:00Z') =>
+  Object.assign(account, { valueState: 'retained', observedAt, lastFailure: { code: 'network', at: '2026-11-04T11:59:00Z' } });
+const uncut = locator => locator.evaluateAll(nodes => nodes.every(node => node.getClientRects().length > 0 && node.scrollWidth <= node.clientWidth));
+
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN', name = zh ? 'zh' : 'en';
+  const clock = (page, at) => page.evaluate(([at, locale]) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false }), [at, locale]);
+
+  test(`#2733: from five rows a kept figure keeps the time it was read and twins keep their plan (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const read = await clock(page, '2026-11-04T11:55:00Z'), earlier = await clock(page, '2026-11-04T11:40:00Z');
+    const failed = zh ? '读不到 · ' : "Can't read · ", none = zh ? '没有当前读数 · ' : 'No current reading · ';
+    const kept = ['codex', 'Codex', 'Pro 200', ['h', 80, 3], ['w', 38, 111]];
+    const build = members => {
+      const data = scene(members);
+      for (const id of ['zai', 'antigravity', 'claude']) for (const account of data.projection.rows.find(row => row.id === id).accounts) failRead(account);
+      // The 5-hour window has the most left, so it is kept while the row itself has a current reading.
+      Object.assign(data.projection.rows.find(row => row.id === 'codex').accounts[0].windows[0], { current: false, observedAt: '2026-11-04T11:40:00Z' });
+      return data;
+    };
+    const five = [zcode, antigravity, max, pro, kept];
+    for (const [count, members] of [[5, five], [8, [...five, kimi, gemini, grok]]]) {
+      expect(await receive('display', { data: build(members) })).toBe(true);
+      await settle(page);
+      await page.screenshot({ path: testInfo.outputPath(`glance-kept-rows-${count}-${name}.png`) });
+      await expect(page.locator('.te-glance-row')).toHaveCount(count);
+      // ZCode, Antigravity, the two Claude plans and the kept window: each bare time, and the plan that tells twins apart.
+      await expect(page.locator('.te-glance-read')).toHaveText([read, read, read, read, earlier]);
+      await expect(page.locator('.te-glance-row strong small:not(.te-glance-read)')).toHaveText(['Max', 'Pro']);
+      expect(await uncut(page.locator('.te-glance-row strong > .te-reading-name, .te-glance-row strong small'))).toBe(true);
+      for (const { right } of await boxes(page, '.te-glance-row strong small')) expect(right).toBeLessThanOrEqual(148);
+      const row = index => page.locator('.te-glance-row').nth(index).locator('.te-glance-row-target');
+      await expect(row(0)).toHaveAccessibleName(new RegExp('^ZCode ' + failed + read));
+      await expect(row(2)).toHaveAccessibleName(new RegExp('^Claude Max ' + failed + read));
+      await expect(row(3)).toHaveAccessibleName(new RegExp('^Claude Pro ' + failed + read));
+      await expect(row(4)).toHaveAccessibleName(new RegExp('^Codex .*' + none + earlier));
+      await expect(page.locator('.te-glance-read').nth(2)).toHaveAttribute('title', 'Max · ' + failed + read);
+      await expect(page.locator('.te-glance-read').nth(4)).toHaveAttribute('title', new RegExp(none + earlier + '$'));
+    }
+    // A reading of another day is written as its date, which fits where the word would not.
+    const data = build(five);
+    failRead(data.projection.rows.find(row => row.id === 'antigravity').accounts[0], '2026-11-03T12:00:00Z');
+    expect(await receive('display', { data })).toBe(true);
+    await settle(page);
+    await expect(page.locator('.te-glance-read').nth(1)).toHaveText('11/3');
+    await expect(page.locator('.te-glance-read').nth(1)).toHaveAttribute('title', failed + (zh ? '昨天' : 'yesterday'), { ignoreCase: true });
+    expect(await uncut(page.locator('.te-glance-row strong > .te-reading-name, .te-glance-row strong small'))).toBe(true);
+  });
+
+  test(`#2733: from five rows the label of a wallet is read whole beside its amount (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const wallets = [['deepseek', 'DeepSeek', 'API', ['w', 50, 60]], ['openrouter', 'OpenRouter', 'API', ['w', 50, 60]]];
+    for (const [count, members] of [[5, [codex, max, zcode]], [8, [codex, max, zcode, antigravity, kimi, gemini]]]) {
+      const data = scene([...members, ...wallets]);
+      asWallet(data, 'deepseek', 3.4);
+      asWallet(data, 'openrouter', 128);
+      expect(await receive('display', { data })).toBe(true);
+      await settle(page);
+      await page.screenshot({ path: testInfo.outputPath(`glance-wallet-rows-${count}-${name}.png`) });
+      await expect(page.locator('.te-glance-row')).toHaveCount(count);
+      const labels = page.locator('.te-glance-wallet-label'), amounts = page.locator('.te-glance-wallet b');
+      await expect(labels).toHaveText(Array(2).fill(zh ? '钱包余额' : 'Wallet balance'));
+      await expect(amounts).toHaveText(zh ? ['US$3.40', 'US$128.00'] : ['$3.40', '$128.00']);
+      expect(await uncut(labels)).toBe(true);
+      expect(await uncut(page.locator('.te-glance-wallet .te-reading-clip'))).toBe(true);
+      const label = await boxes(page, '.te-glance-wallet-label'), amount = await boxes(page, '.te-glance-wallet b');
+      const names = await boxes(page, '.te-glance-row:has(.te-glance-wallet) strong');
+      for (const index of [0, 1]) {
+        expect([label[index].x, amount[index].x]).toEqual([150, 246]);
+        expect(label[index].right).toBeLessThan(amount[index].x);
+        expect(names[index].right).toBeLessThan(label[index].x);
+      }
+    }
+  });
+
+  test(`#2733: a waiting row says what opening it shows, whole and above the row line (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const build = members => {
+      const data = scene(members);
+      const waiting = data.projection.rows.find(row => row.id === 'claude');
+      waiting.consent = 'unset'; waiting.accounts = [];
+      failRead(data.projection.rows.find(row => row.id === 'antigravity').accounts[0]);
+      Object.assign(data.projection.rows.find(row => row.id === 'gemini').accounts[0].windows[0], { remainingPercent: 0, full: true });
+      return data;
+    };
+    const state = page.locator('.te-glance-state');
+    // The words sit above the row line (the row's own bottom edge), with at least 3 to spare.
+    const spare = () => state.evaluate(node => node.closest('.te-glance-row').getBoundingClientRect().bottom -
+      Math.max(...[node, ...node.querySelectorAll('small')].map(part => part.getBoundingClientRect().bottom)));
+    const four = build([codex, max, antigravity, gemini]), five = build([codex, max, antigravity, gemini, kimi]);
+    for (const [count, data, words] of [[4, four, zh ? '还没读 · 进去看要读什么' : 'not read yet · see what first'], [5, five, zh ? '等你同意' : 'waiting for consent']]) {
+      expect(await receive('display', { data })).toBe(true);
+      for (const theme of ['day', 'night']) {
+        expect(await receive('appearance', { ...appearance, theme, locale })).toBe(true);
+        await settle(page);
+        await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
+        const finish = theme === 'day' ? 'silver' : 'black';
+        await page.screenshot({ path: testInfo.outputPath(`glance-failed-waiting-overage-rows-${count === 4 ? '' : count + '-'}${finish}-${name}.png`) });
+      }
+      await expect(page.locator('.te-glance-row')).toHaveCount(count);
+      expect(await state.first().evaluate(node => node.firstChild.textContent)).toBe(words);
+      expect(await uncut(state.first())).toBe(true);
+      await expect(state.first()).not.toContainText(/key|number|编号|按键/i);
+      await expect(state.first().locator(':scope > small')).toHaveCount(count === 4 ? 1 : 0);
+      expect(await spare()).toBeGreaterThanOrEqual(3);
+    }
+    // Two found sources share the one second line.
+    expect(await receive('detected', { tools: [{ id: 'claude', name: 'Claude', detected: true, quotaSources: ['runtime', 'status'] }] })).toBe(true);
+    expect(await receive('display', { data: four })).toBe(true);
+    await settle(page);
+    await expect(state.first().locator(':scope > small > small')).toHaveCount(2);
+    expect(await spare()).toBeGreaterThanOrEqual(3);
+  });
+}
+
+// #2733, design review of ba5446dd.
+const spent = (data, id, index = 0, full = true) => Object.assign(data.projection.rows.find(row => row.id === id).accounts[0].windows[index], { remainingPercent: 0, full });
+// Each text stays inside its own box and left of the column's right limit.
+const inside = locator => locator.evaluateAll(nodes => {
+  const glass = document.querySelector('.te-top').getBoundingClientRect();
+  return nodes.map(node => {
+    const clip = node.closest('.te-reading-clip'), box = node.getBoundingClientRect();
+    return { over: clip.scrollWidth - clip.clientWidth, past: Math.max(0, box.right - clip.getBoundingClientRect().right, box.right - glass.x - 330) };
+  });
+});
+const finishes = async (page, receive, locale, check) => {
+  for (const theme of ['day', 'night']) {
+    expect(await receive('appearance', { ...appearance, theme, locale })).toBe(true);
+    await settle(page);
+    await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(animation => animation.finished)));
+    await check(theme === 'day' ? 'silver' : 'black');
+  }
+};
+
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN', name = zh ? 'zh' : 'en';
+
+  test(`#2733: from five rows a quota now billed says so with its return time (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    for (const [count, members] of [[5, [codex, max, zcode, antigravity, gemini]], [8, [codex, max, pro, zcode, antigravity, kimi, grok, gemini]]]) {
+      const data = scene(members);
+      spent(data, 'gemini');
+      expect(await receive('display', { data })).toBe(true);
+      await finishes(page, receive, locale, async finish => {
+        await page.screenshot({ path: testInfo.outputPath(`glance-billed-rows-${count}-${finish}-${name}.png`) });
+        await expect(page.locator('.te-glance-row')).toHaveCount(count);
+        const row = page.locator('.te-glance-row').filter({ hasText: 'Gemini' });
+        const short = row.locator('[data-column=short]'), back = short.locator('[data-role=glance-back]');
+        await expect(back).toHaveText(zh ? /^按量( · | )4时(后)?$/ : /^PAYG( · | )(in )?4h$/);
+        for (const { over, past } of await inside(back)) expect([over <= 0, past]).toEqual([true, 0]);
+        // The same white as the week's number beside it.
+        const color = locator => locator.evaluate(node => getComputedStyle(node).color);
+        expect(await color(back)).toBe(await color(row.locator('[data-column=long] [data-role=reading-number]')));
+        await expect(row.locator('[data-column=long] [data-role=reading-number]')).toHaveText('81%');
+        await expect(row.locator('[data-column=long] [data-role=glance-back]')).toHaveText(zh ? '5天后' : 'in 5d');
+      });
+    }
+  });
+
+  test(`#2733: from five rows a long amount and a used-up month are shortened, never cut (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const month = ['kimi', 'Kimi', 'Pro', ['m', 0, 500]];
+    const wallets = [['deepseek', 'DeepSeek', 'API', ['w', 50, 60]], ['openrouter', 'OpenRouter', 'API', ['w', 50, 60]]];
+    for (const [count, members] of [[5, [codex, max, month]], [8, [codex, max, month, zcode, antigravity, gemini]]]) {
+      for (const currency of ['USD', 'CNY']) {
+        for (const balances of [[2500, 12345.67], [123456789.01, 3.4]]) {
+          const data = scene([...members, ...wallets]);
+          wallets.forEach(([id], index) => { asWallet(data, id, balances[index]); data.projection.rows.find(row => row.id === id).accounts[0].credits.currency = currency; });
+          expect(await receive('display', { data })).toBe(true);
+          await finishes(page, receive, locale, async finish => {
+            await page.screenshot({ path: testInfo.outputPath(`glance-long-rows-${count}-${currency}-${Math.round(balances[0])}-${finish}-${name}.png`) });
+            await expect(page.locator('.te-glance-row')).toHaveCount(count);
+            const texts = page.locator('.te-glance-wallet b, b.te-glance-used');
+            await expect(texts).toHaveCount(3);
+            // Half a point is the rounding of a text box, not a cut glyph.
+            for (const { over, past } of await inside(texts)) expect([over <= 0, past < 0.5]).toEqual([true, true]);
+          });
+          const amounts = await page.locator('.te-glance-wallet b').allTextContents();
+          // Cents go first; what is written is never more than the balance.
+          if (balances[0] === 2500) {
+            expect(amounts[0]).toMatch(/2,500(\.00)?$/);
+            expect(amounts[1]).toMatch(/12,345(\.67)?$/);
+          } else expect(amounts[0]).toMatch(zh ? /1\.2亿$/ : /123\.4M$/);
+        }
+      }
+      await expect(page.locator('b.te-glance-used')).toHaveText(zh ? /^月 · 20天(20时)?后$/ : /^mo · in 20d( 20h)?$/);
+    }
+  });
+
+  test(`#2733: one subscription does not say it lasts for a listed count that is ahead of pace (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const line = page.locator('[data-role=glance-conclusion] > span'), lanes = page.locator('[data-role=tape-lane]');
+    expect(await receive('display', { data: scene([zcode]) })).toBe(true);
+    await finishes(page, receive, locale, async finish => {
+      await page.screenshot({ path: testInfo.outputPath(`glance-one-subscriptions-${finish}-${name}.png`) });
+      await expect(page.locator('.te-glance-row')).toContainText(['', '', 'MCP']);
+      await expect(line).toHaveText(zh ? '5时和周都够用到恢复' : '5h and week last to their reset');
+      expect(await page.locator('[data-role=glance-conclusion]').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await expect(lanes).toHaveCount(2);
+      await expect(page.locator('[data-role=quota-tape]')).not.toContainText('MCP');
+    });
+    // On pace, the count does not change the sentence or the strip.
+    const calm = scene([['zai', 'ZCode', 'GLM Pro', ['h', 68, 3.1], ['w', 61, 96], ['mcp', 80, 300]]]);
+    expect(await receive('display', { data: calm })).toBe(true);
+    await settle(page);
+    await expect(line).toHaveText(zh ? '够用到恢复' : 'Lasts to the reset');
+    await expect(lanes).toHaveCount(3);
+  });
+}
+
+// #2733, design review of 1ec2ba5c.
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN', name = zh ? 'zh' : 'en';
+  const kimiMonth = ['kimi', 'Kimi', 'Pro', ['m', 40, 284]];
+  const account = (data, id) => data.projection.rows.find(row => row.id === id).accounts[0];
+  const states = [
+    // The kept window has the most left, so the row itself still has a current reading.
+    ['kept-five', [['codex', 'Codex', 'Pro 200', ['h', 80, 3], ['w', 38, 111]], max], data => Object.assign(account(data, 'codex').windows[0], { current: false }), zh ? /^\d\d:\d\d 读到$/ : /^read \d\d:\d\d$/],
+    ['kept-week', [['codex', 'Codex', 'Pro 200', ['h', 38, 3], ['w', 80, 111]], max], data => Object.assign(account(data, 'codex').windows[1], { current: false }), zh ? /^\d\d:\d\d 读到$/ : /^read \d\d:\d\d$/],
+    ['month-unknown', [kimiMonth, codex], data => Object.assign(account(data, 'kimi').windows[0], { resetsAt: null }), zh ? /^月 · 时间未知$/ : /^mo · unknown$/],
+    ['month-billed', [kimiMonth, codex], data => Object.assign(account(data, 'kimi').windows[0], { remainingPercent: 0, full: true }), zh ? /^月 · 按量 11天$/ : /^mo · PAYG 11d$/],
+  ];
+
+  test(`#2733: with two to four rows a small line stays in its column (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    for (const [state, members, change, words] of states) {
+      for (const all of [members, [...members, zcode], [...members, zcode, antigravity]]) {
+        const data = scene(all);
+        change(data);
+        expect(await receive('display', { data })).toBe(true);
+        await finishes(page, receive, locale, async finish => {
+          await page.screenshot({ path: testInfo.outputPath(`glance-${state}-rows-${all.length}-${finish}-${name}.png`) });
+          await expect(page.locator('.te-glance-row')).toHaveCount(all.length);
+          const lines = await page.locator('.te-glance-row .te-value > small').evaluateAll(nodes => {
+            const glass = document.querySelector('.te-top').getBoundingClientRect();
+            return nodes.map(node => {
+              const range = document.createRange(); range.selectNodeContents(node);
+              return { text: node.textContent, column: node.closest('[data-column]').dataset.column, right: range.getBoundingClientRect().right - glass.x };
+            });
+          });
+          for (const line of lines) expect(line.right, line.text).toBeLessThanOrEqual(line.column === 'short' ? 240 : 330);
+          expect(lines.some(line => words.test(line.text)), `${state} ${all.length} ${finish} ${JSON.stringify(lines)}`).toBe(true);
+        });
+      }
+    }
+  });
+
+  test(`#2733: with no current reading the last line speaks of no other subscription (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    for (const [kind, retain] of [['failed', failRead], ['old', own => Object.assign(own, { valueState: 'retained', observedAt: '2026-11-04T09:00:00Z' })]]) {
+      for (const members of [[codex, max, pro, zcode, antigravity], [codex, max, pro, zcode, antigravity, kimi, gemini, grok]]) {
+        const data = scene(members);
+        for (const row of data.projection.rows) row.accounts.forEach(own => retain(own));
+        expect(await receive('display', { data })).toBe(true);
+        await finishes(page, receive, locale, async finish => {
+          await page.screenshot({ path: testInfo.outputPath(`glance-none-current-${kind}-rows-${members.length}-${finish}-${name}.png`) });
+          await expect(page.locator('[data-role=tape-lane]')).toHaveCount(0);
+          await expect(page.locator('[data-role=glance-lanes-rest]')).toHaveText(zh ? `${members.length} 个都没有当前读数` : `None of the ${members.length} has a current reading`);
+          await expect(page.locator('[data-role=te-screen]')).not.toContainText(zh ? '其余' : /\bother\b/);
+        });
+      }
+    }
+  });
+}
+
+// #2733, design round 4 at 6fa9a59d: R1 (the time a kept figure was read), R2 with F1 (the sentences), R3 (wide times).
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN', name = zh ? 'zh' : 'en';
+  const account = (data, id) => data.projection.rows.find(row => row.id === id).accounts[0];
+  const spanWords = zh ? /天内没有已知变化/ : /No known changes/;
+
+  test(`#2733 R1: with two to four rows a kept figure says when it was read (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    for (const [kind, windows, index] of [['five', [['h', 80, 3], ['w', 38, 111]], 0], ['week', [['h', 38, 3], ['w', 80, 111]], 1]]) {
+      const members = [['codex', 'Codex', 'Pro 200', ...windows], max];
+      for (const [day, observedAt, when] of [['', '2026-11-04T11:40:00Z', '11:40'], ['-yesterday', '2026-11-03T11:40:00Z', '11/3']]) {
+        for (const all of [members, [...members, zcode], [...members, zcode, antigravity]]) {
+          const data = scene(all);
+          Object.assign(account(data, 'codex').windows[index], { current: false, observedAt });
+          expect(await receive('display', { data })).toBe(true);
+          await finishes(page, receive, locale, async finish => {
+            await page.screenshot({ path: testInfo.outputPath(`glance-kept-${kind}${day}-rows-${all.length}-${finish}-${name}.png`) });
+            const line = page.locator('.te-glance-row .te-value.te-muted > small');
+            await expect(line).toHaveText(zh ? `${when} 读到` : `read ${when}`);
+            expect(await uncut(line)).toBe(true);
+            await expect(page.locator('[data-role=te-screen]')).not.toContainText(zh ? /没有当前读数|没有读数/ : /no reading/i);
+            await expect(page.locator('[data-role=te-screen]')).not.toContainText(spanWords);
+          });
+        }
+      }
+    }
+  });
+
+  test(`#2733 R2 and F1: the sentences claim no more than is known (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const conclusion = page.locator('[data-role=glance-conclusion]'), rest = page.locator('[data-role=glance-lanes-rest]');
+    const fits = () => conclusion.evaluate(node => node.scrollWidth <= node.clientWidth);
+    const five = [codex, max, pro, zcode, antigravity], eight = [...five, kimi, gemini, grok];
+    for (const members of [five, eight]) {
+      for (const [kind, retain, words] of [['old', own => Object.assign(own, { valueState: 'retained', observedAt: '2026-11-04T09:00:00Z' }), zh ? '没有当前读数' : 'No current reading'],
+        ['failed', failRead, zh ? '现在都读不到' : 'Nothing can be read now']]) {
+        const data = scene(members);
+        for (const row of data.projection.rows) row.accounts.forEach(own => retain(own));
+        expect(await receive('display', { data })).toBe(true);
+        await settle(page);
+        await page.screenshot({ path: testInfo.outputPath(`glance-none-current-${kind}-rows-${members.length}-${name}.png`) });
+        await expect(conclusion).toHaveText(words);
+        expect(await fits()).toBe(true);
+      }
+    }
+    // Current readings with ordinary resets ahead, and rows nobody judged.
+    const data = scene([kimi, max, pro, zcode, antigravity], { judged: false });
+    for (const id of ['zai', 'antigravity', 'claude']) for (const own of data.projection.rows.find(row => row.id === id).accounts) failRead(own);
+    expect(await receive('display', { data })).toBe(true);
+    await settle(page);
+    await expect(conclusion).toHaveText(zh ? '没有已知的提前用完' : 'No early run-out known');
+    await expect(rest).toHaveText(zh ? '其余 4 个没有已知的提前用完' : 'No early run-out known for the other 4');
+    expect(await fits()).toBe(true);
+    expect(await uncut(rest)).toBe(true);
+    await expect(page.locator('[data-role=te-screen]')).not.toContainText(spanWords);
+  });
+
+  test(`#2733 R3: with five and eight rows a wide time cuts no name or plan (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    for (const [hours, minutes] of [['09', '00'], ['08', '08'], ['20', '48']]) {
+      await page.clock.setFixedTime(new Date(`2026-11-04T${hours === '20' ? '21' : '12'}:00:00Z`));
+      for (const members of [[codex, max, pro, zcode, antigravity], [codex, max, pro, zcode, antigravity, kimi, gemini, grok]]) {
+        const data = scene(members);
+        for (const row of data.projection.rows) row.accounts.forEach(own => Object.assign(own, { valueState: 'retained', observedAt: `2026-11-04T${hours}:${minutes}:00Z` }));
+        expect(await receive('display', { data })).toBe(true);
+        await finishes(page, receive, locale, async finish => {
+          await page.screenshot({ path: testInfo.outputPath(`glance-none-current-old-rows-${members.length}-${hours}${minutes}-${finish}-${name}.png`) });
+          const read = await page.evaluate(([at, locale]) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false }),
+            [`2026-11-04T${hours}:${minutes}:00Z`, locale]);
+          await expect(page.locator('.te-glance-read').first()).toHaveText(read);
+          expect(await uncut(page.locator('.te-glance-row strong > .te-reading-name, .te-glance-row strong small'))).toBe(true);
+          await expect(page.locator('.te-glance-row strong small:not(.te-glance-read)')).toHaveText(['Max', 'Pro']);
+        });
+      }
+    }
+  });
+}
+
+// #2733, review of 239057e0: from five rows no cell shows another window under a column title without naming it.
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN', name = zh ? 'zh' : 'en';
+  const row = (page, member) => page.locator('[data-role=glance-row-open]').filter({ hasText: member });
+  const cell = (page, member, column) => row(page, member).locator(`.te-glance-dense[data-column=${column}]`);
+  // Claude Max has a model's week tighter than its plan week.
+  const scoped = data => {
+    const own = data.projection.rows.find(entry => entry.id === 'claude').accounts[0];
+    own.windows.push({ ...own.windows[1], id: 'extra', poolKey: 'models', remainingPercent: 5, label: { en: 'Extra model', zh: '专项型号' } });
+    return data;
+  };
+  const members = [['codex', 'Codex', 'Pro 200', ['d', 20, 9], ['w', 38, 111]], max, ['claude', 'Claude', 'Pro', ['h', 90, 4], ['d', 5, 9], ['w', 18, 21]],
+    zcode, ['antigravity', 'Antigravity', 'Pro', ['h', 70, 2], ['t', 55, 50]]];
+  const more = [kimi, ['gemini', 'Gemini', 'Ultra', ['d', 90, 9], ['w', 10, 120]], ['grok', 'Grok', 'Pro', ['d', 0, 9], ['w', 80, 100]]];
+
+  test(`#2733: from five rows a cell holds the window its title names, or says which it holds (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    for (const all of [members, [...members, ...more]]) {
+      expect(await receive('display', { data: scoped(scene(all)) })).toBe(true);
+      await settle(page);
+      await page.screenshot({ path: testInfo.outputPath(`glance-titles-rows-${all.length}-${name}.png`) });
+      await expect(page.locator('.te-glance-labels small')).toHaveText(zh ? ['5时', '周'] : ['5h', 'Week']);
+      // The plan's own window takes the cell from a tighter daily one, and needs no name.
+      const pro = cell(page, /Pro(?! 200)/, 'short').and(page.locator('[data-reading$=":h"]'));
+      await expect(pro).toContainText('90%');
+      await expect(pro).not.toHaveAttribute('title');
+      // The model's tighter week is left out, and the cell says so to the pointer and to a screen reader.
+      const week = cell(page, 'Max', 'long'), hidden = zh ? '专项型号更紧，这里没显示' : 'Extra model is tighter, not shown here';
+      await expect(week).toHaveAttribute('data-reading', /:w$/);
+      await expect(week).toContainText('71%');
+      await expect(week).toHaveAttribute('title', hidden);
+      await expect(row(page, 'Max')).toHaveAccessibleName(new RegExp(hidden));
+      // Without a 5-hour or week of its own, the window is named in short on the row and in full off it.
+      for (const [member, column, word, full] of [['Codex', 'short', zh ? '日' : 'day', zh ? '每日' : 'Daily'],
+        ['Antigravity', 'long', zh ? '3天' : '3d', zh ? '三天' : 'Three days'],
+        ...(all.length > 5 ? [['Gemini', 'short', zh ? '日' : 'day', zh ? '每日' : 'Daily'], ['Grok', 'short', zh ? '日' : 'day', zh ? '每日' : 'Daily']] : [])]) {
+        const own = cell(page, member, column);
+        // In Chinese "3天 · 3天后" has no room, so the wait stands alone.
+        await expect(own.locator('[data-role=glance-back]')).toHaveText(zh && word === '3天' ? '3天后' : new RegExp(`^${word}($| )`));
+        await expect(own).toHaveAttribute('title', full);
+        await expect(row(page, member)).toHaveAccessibleName(new RegExp(full));
+        expect(await uncut(own.locator('.te-reading-clip'))).toBe(true);
+      }
+      await expect(page.locator('.te-glance-row')).toHaveCount(all.length);
+    }
+  });
+
+  test(`#2733: a month used up for more than 30 days still says when it is back (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const line = page.locator('[data-role=glance-conclusion]');
+    expect(await receive('display', { data: scene([['kimi', 'Kimi', 'Plus', ['m', 0, 732]]]) })).toBe(true);
+    await settle(page);
+    await expect(line).toContainText('Kimi');
+    await expect(line).toContainText(zh ? /12月5日|12\/5/ : /Dec 5|12\/5/);
+  });
+
+  test(`#2733: focus stays on its row through a repaint (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const others = [['cursor', 'Cursor', 'Pro', ['w', 44, 50]], ['grok', 'Grok', 'Pro', ['m', 5, 400, 40]], ['minimax', 'MiniMax', 'Pro', ['w', 0, 60]]];
+    const many = left => scene([['codex', 'Codex', 'Pro 200', ['w', left, 111]], max, pro, zcode, antigravity, kimi, gemini, ...others]);
+    expect(await receive('display', { data: many(38) })).toBe(true);
+    const rest = page.locator('[data-role=glance-rest]');
+    await rest.focus();
+    expect(await receive('display', { data: many(37) })).toBe(true);
+    await expect(page.locator('.te-glance-row').first()).toContainText('37%');
+    await expect(rest).toBeFocused();
+    // One subscription: every row opens the same one, and each row is its own target.
+    const one = left => scene([['zai', 'ZCode', 'GLM Pro', ['h', left, 3.1], ['w', 61, 96], ['mcp', 2, 300]]]);
+    expect(await receive('display', { data: one(68) })).toBe(true);
+    const second = page.locator('[data-role=glance-row-open]').nth(1);
+    await second.focus();
+    const window = await second.getAttribute('data-window');
+    expect(await receive('display', { data: one(67) })).toBe(true);
+    await expect(page.locator('.te-glance-row').filter({ hasText: '67%' })).toHaveCount(1);
+    await expect(page.locator(`[data-role=glance-row-open][data-window="${window}"]`)).toBeFocused();
+  });
+}
+
+// #2733: three text faults in the pictures of 1ce9f2e4.
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN';
+  const show = async (page, receive, members) => {
+    expect(await receive('display', { data: scene(members) })).toBe(true);
+    await settle(page);
+  };
+
+  test(`#2733: with everything used up the line keeps its time (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const words = page.locator('[data-role=glance-conclusion] .te-name');
+    await show(page, receive, [['codex', 'Codex', 'Pro', ['w', 0, 1]]]);
+    const time = await page.evaluate(([at, locale]) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false }),
+      [new Date(now.getTime() + HOUR).toISOString(), locale]);
+    await expect(words).toHaveText(zh ? `现在都用不了 · 最早 Codex ${time} 恢复` : `None available · Codex back ${time}`);
+    expect(await uncut(words)).toBe(true);
+    if (zh) return;
+    // A long name and a date leave no room for the opening words; the time stays, and the whole sentence is the tooltip.
+    await show(page, receive, [['copilot', 'GitHub Copilot', 'Pro', ['m', 0, 732]]]);
+    await expect(words).toHaveText(/^GitHub Copilot back Dec [4-6] \d\d:\d\d$/);
+    expect(await uncut(words)).toBe(true);
+    await expect(words).toHaveAttribute('title', /^None available · GitHub Copilot back Dec /);
+  });
+
+  test(`#2733: the run-out beside a single subscription's window is whole, without its basis (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const pace = page.locator('.te-glance-pace').first();
+    for (const [window, words] of [[['h', 40, 4, 2], zh ? /^约 \d\d:\d\d 用完$/ : /^Runs out ~\d\d:\d\d$/],
+      [['m', 40, 480, 240], zh ? /^约 11月1[3-5]日 \d\d:\d\d 用完$/ : /^Out ~Nov 1[3-5] \d\d:\d\d$/]]) {
+      await show(page, receive, [['kimi', 'Kimi', 'Pro', window]]);
+      await expect(pace).toHaveText(words);
+      expect(await pace.evaluate(node => node.scrollHeight <= node.clientHeight && node.scrollWidth <= node.clientWidth)).toBe(true);
+    }
+  });
+
+  test(`#2733: a three-day window does not read its length twice (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const cell = page.locator('.te-glance-dense[data-reading$=":t"]');
+    for (const [left, words] of [[80, zh ? '3天后' : '3d · in 3d'], [100, zh ? '3天后' : 'in 3d']]) {
+      await show(page, receive, [codex, max, pro, zcode, ['antigravity', 'Antigravity', 'Pro', ['t', left, 62]]]);
+      await expect(cell.locator('[data-role=glance-back]')).toHaveText(words);
+      expect(await uncut(cell.locator('.te-reading-clip'))).toBe(true);
+    }
+  });
+}

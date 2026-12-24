@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 import { cautionItems, type CautionItem } from '../../../caution.js';
+import { reminderUnreadIDs } from '../../../caution-ack.js';
 import { teCommonWords, teDuration } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
+import { readAt } from '../page.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
@@ -12,9 +14,9 @@ export function paintReminderKey(c: TE, now: number) {
   const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow, true, (member, window) =>
     c.rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
     .filter(item => item.topic !== 'advice' && (!visibleMembers || visibleMembers.has(item.member))) : [];
-  const unreadIDs = [...new Set(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []))];
+  const unreadIDs = reminderUnreadIDs(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []), c.appearance.teUpdateRead ? undefined : c.appearance.teUpdateReminder);
   c.openedAlertIDs = c.alerts ? c.openedAlertIDs ?? unreadIDs : null;
-  const unreadCount = unreadIDs.length + Number(!!c.appearance.teUpdateReminder), reminderKey = c.get<HTMLButtonElement>('te-alert');
+  const unreadCount = unreadIDs.length, reminderKey = c.get<HTMLButtonElement>('te-alert');
   const reminderWords = teReminderWords[c.appearance.locale];
   const unreadLabel = unreadCount ? reminderWords.unread.replace('{n}', String(unreadCount)) : reminderWords.none;
   const alertsLabel = print(c, reminderKey, { text: c.text('alerts'), icon: 'alert' }).text;
@@ -90,7 +92,7 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const failure = item.readFailure;
     const retry = failure?.cause === 'causeNetwork' || failure?.cause === 'causeSignIn';
     const last = failure && Number.isFinite(failure.lastSuccessfulAt) ?
-      `<small>${html(teQuotaWords[locale].lastSuccessful + c.shortTime(failure.lastSuccessfulAt))}</small>` : '';
+      `<small>${html(teQuotaWords[locale].lastSuccessful + readAt(c, failure.lastSuccessfulAt, now))}</small>` : '';
     const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') :
       item.detail ? `<small>${html(c.local(item.detail))}</small>` : '';
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';
@@ -104,7 +106,7 @@ export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: Re
   const reminderWords = teReminderWords[c.appearance.locale];
   const pendingRows = pending.map(tool =>
     `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${c.text('waiting')}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
-  const update = c.appearance.teUpdateReminder ? `<li data-level="blue" data-unread="true"><i aria-hidden="true"></i><span>${reminderWords.updateAvailable}</span></li>` : '';
+  const update = c.appearance.teUpdateReminder ? `<li data-level="blue" data-unread="${!c.appearance.teUpdateRead}"><i aria-hidden="true"></i><span>${html(reminderWords.updateAvailable)}</span></li>` : '';
   return `<section data-role="te-reminder-list">${reminders.length || pending.length || update ?
     `<h2>${c.text('alerts')} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>
       <small>${reminderWords.hide}</small></h2>

@@ -9,6 +9,12 @@ import ModelPlanTEShell
     var page: TESettingsPage { get }
     /// Re-reads the saved snapshot. Rebuilds the rows only when their structure changed, so focus is kept.
     func refresh()
+    /// The window came on screen again with this page in it: what is measured rather than saved is read again.
+    func shown()
+}
+
+extension TESettingsSection {
+    func shown() {}
 }
 
 /// Text in the language saved in Settings.

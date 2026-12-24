@@ -182,17 +182,8 @@ public struct FirstRunReading: Sendable, Equatable {
         requestTightening(id, mutation: .revoke(scope: id))
     }
     @discardableResult public func requestForget(_ id: String) -> ScopeConsentConfirmation? {
-        requestForget(scopes: [id])
+        requestTightening(id, mutation: .forget(scope: id))
     }
-
-    @discardableResult public func requestForget(scopes: [String]) -> ScopeConsentConfirmation? {
-        guard canMutate, !scopes.isEmpty, Set(scopes).count == scopes.count, let facts else { return nil }
-        let accepted = facts.scopes.filter { scopes.contains($0.scope) }
-        guard accepted.count == scopes.count, Set(accepted.map(\.tool)).count == 1 else { return nil }
-        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .forget(scopes: scopes)))
-        phase = .confirmation(value); changed(); return value
-    }
-
     private func requestTightening(_ id: String, mutation: ScopeConsentMutation) -> ScopeConsentConfirmation? {
         // Detection and reader availability cannot hide revocation of a saved scope.
         guard canMutate, facts?.scopes.contains(where: { $0.scope == id }) == true else { return nil }
@@ -236,6 +227,10 @@ public struct FirstRunReading: Sendable, Equatable {
     // Visible-draft equality only, not a canonicalizer, freshness test or protocol acceptance rule.
     private func sameVisibleFacts(_ old: WireConsentFacts?, _ new: WireConsentFacts) -> Bool {
         guard let old, old.consentTextVersion == new.consentTextVersion, old.scopes.count == new.scopes.count else { return false }
+        let oldRoutes = old.readerRoutes ?? [], newRoutes = new.readerRoutes ?? []
+        guard oldRoutes.count == newRoutes.count, zip(oldRoutes, newRoutes).allSatisfy({ a, b in
+            a.route == b.route && a.scope == b.scope && a.consent == b.consent && a.presence == b.presence && a.admitted == b.admitted && a.reason == b.reason
+        }) else { return false }
         return zip(old.scopes, new.scopes).allSatisfy { a, b in
             a.scope == b.scope && a.tool == b.tool && a.route == b.route && a.detected == b.detected &&
             a.retired == b.retired && a.state == b.state && a.defaultCheck == b.defaultCheck &&
@@ -389,7 +384,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// decision yet and on by the compiled policy (defaultCheck). Browser sessions always ask first.
     public func isOnByDefault(_ id: String) -> Bool {
         guard let scope = facts?.scopes.first(where: { $0.scope == id }) else { return false }
-        return scope.state == .unset && scope.defaultCheck && scope.route.isKnown && scope.route != .knownUnknown &&
+        return id != "antigravity.local_history" && scope.state == .unset && scope.defaultCheck && scope.route.isKnown && scope.route != .knownUnknown &&
             scope.route != .browserSession && !scope.retired && scope.disabledReason == nil
     }
     /// Whether ModelPlan reads this path now: explicitly allowed or on by default.
@@ -480,6 +475,7 @@ public struct FirstRunReading: Sendable, Equatable {
             // Decided before the token check: a privacy clear during the request resets the UI, not
             // what the engine did with it.
             let attempt = Self.attempt(after: error)
+            if attempt == .rejected { logSaveRefusal(DiagnosticsLog.errorName(error)) }
             guard activeRequestToken == token else { return attempt }
             activeRequestToken = nil
             // A transport failure after dispatch may have committed. Never replay it automatically.
@@ -527,6 +523,8 @@ public struct FirstRunReading: Sendable, Equatable {
         }
         return result
     }
+    /// Issue #2984: why a choice was not saved, for the diagnostics export: an error's case name or one fixed word.
+    private func logSaveRefusal(_ code: String) { DiagnosticsLog.shared.notice("consent", "save failed error=\(code)") }
     /// Not committed: refused before dispatch, not sent, or answered by the engine with an error.
     private static func attempt(after error: Error) -> ScopeConsentAttempt {
         if let error = error as? EngineClientError {
@@ -628,7 +626,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// The usage tab and the 7/30-day views come only from that path, and a tool row that shows On gives no other way
     /// to grant it, so Settings offers it on the row. A path the user refused is not offered again.
     public func undecidedHistoryScope(forTool tool: String) -> WireConsentScope? {
-        guard canMutate, isToolReading(tool) else { return nil }
+        guard canMutate, isToolReading(tool) || tool == "antigravity" else { return nil }
         return facts?.scopes.first { $0.tool == tool && ($0.route == .localLog || $0.route == .localSqlite) && $0.state == .unset
             && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
     }
@@ -642,22 +640,29 @@ public struct FirstRunReading: Sendable, Equatable {
     /// that is undetected at this moment (an OpenCode Go key that is absent) would otherwise resume reading
     /// against the user's Off once it is detected again. On still allows only the paths shown on the row.
     @discardableResult public func requestToolChoice(_ tool: String, on: Bool) -> ScopeConsentConfirmation? {
+        if !on { return requestToolRevoke(tool) }
         guard canMutate, let facts, let entry = firstRunTools.first(where: { $0.tool == tool && $0.canRead }) else { return nil }
-        var allow: [String] = [], deny: [String] = [], keychain: [String] = []
-        if on {
-            for id in entry.scopes {
-                guard let scope = facts.scopes.first(where: { $0.scope == id }) else { continue }
-                if scope.state != .allowed { allow.append(id) }
-            }
-            // b8-owner-36: when ZCode's sign-in is the route, switching the tool on allows that sign-in too.
-            if savedLoginFollowsTool(tool), let optIn = firstRunOptIn(forTool: tool) { savedLoginAllow(optIn, allow: &allow, keychain: &keychain) }
-        } else {
-            for scope in facts.scopes where scope.tool == tool && !scope.retired && scope.state != .denied {
-                if entry.scopes.contains(scope.scope) || scope.state == .allowed || isOnByDefault(scope.scope) { deny.append(scope.scope) }
-            }
+        var allow: [String] = [], keychain: [String] = []
+        for id in entry.scopes {
+            guard let scope = facts.scopes.first(where: { $0.scope == id }) else { continue }
+            if scope.state != .allowed { allow.append(id) }
         }
-        guard !allow.isEmpty || !deny.isEmpty else { return nil }
-        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .choose(allow: allow, deny: deny, keychain: keychain)))
+        // When ZCode's sign-in is the route, switching the tool on allows that sign-in too.
+        if savedLoginFollowsTool(tool), let optIn = firstRunOptIn(forTool: tool) { savedLoginAllow(optIn, allow: &allow, keychain: &keychain) }
+        guard !allow.isEmpty else { return nil }
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .choose(allow: allow, deny: [], keychain: keychain)))
+        phase = .confirmation(value); changed(); return value
+    }
+    /// Tightening uses the accepted consent facts, including saved permissions for retired paths.
+    @discardableResult public func requestToolRevoke(_ tool: String) -> ScopeConsentConfirmation? {
+        guard canMutate, let facts else { return nil }
+        let standard = Set(firstRunTools.first(where: { $0.tool == tool })?.scopes ?? [])
+        let deny = facts.scopes.filter { scope in
+            scope.tool == tool && scope.state != .denied &&
+                (scope.state == .allowed || isOnByDefault(scope.scope) || standard.contains(scope.scope))
+        }.map(\.scope)
+        guard !deny.isEmpty else { return nil }
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .revokeTool(scopes: deny)))
         phase = .confirmation(value); changed(); return value
     }
     public func chooseFirstRunTool(_ tool: String, chosen: Bool) {
@@ -694,8 +699,9 @@ public struct FirstRunReading: Sendable, Equatable {
         guard savedLoginIsTheRoute(tool), let optIn = firstRunOptIn(forTool: tool) else { return false }
         return optIn.state != .denied && optIn.keychain != .deny
     }
+    /// Not `keychain_not_found`: for this tool that is the pasted key's own item (P2-54).
     static let savedLoginWaitingCodes: Set<String> = ["consent_required", "consent_denied", "keychain_unset", "keychain_denied",
-                                                      "keychain_unavailable", "keychain_not_found"]
+                                                      "keychain_unavailable"]
     /// The saved-login allow with its own Keychain choice, as one consent (D380): the engine reads a ZCode store only
     /// after both, and its foreground read after this grant is what lets macOS ask (Always Allow).
     private func savedLoginAllow(_ scope: WireConsentScope, allow: inout [String], keychain: inout [String]) {
@@ -711,9 +717,25 @@ public struct FirstRunReading: Sendable, Equatable {
     /// D529: an OpenCode Go row that reads nothing for want of a key, while OpenCode's own store has one and that path was
     /// never decided, offers to read it. A refusal is remembered (never offered again); Settings › Data & Privacy withdraws.
     public func openCodeStoredKeyOffer(forTool tool: String) -> WireConsentScope? {
-        guard canMutate, tool == "opencodego", isToolReading(tool), rowCodes[tool] == .keyMissing else { return nil }
+        guard canMutate, tool == "opencodego" else { return nil }
+        if let route = facts?.readerRoutes?.first(where: { $0.scope == OpenCodeStoredKey.scope }) {
+            guard route.presence == "present", route.reason == "consent_required", !route.admitted else { return nil }
+        } else {
+            guard isToolReading(tool), rowCodes[tool] == .keyMissing else { return nil }
+        }
         return facts?.scopes.first { $0.tool == tool && $0.scope == OpenCodeStoredKey.scope && $0.state == .unset
             && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
+    }
+    public func openCodeAPIKeyOffer(forTool tool: String) -> WireConsentScope? {
+        let id = "opencodego.account_usage.api_key"
+        guard tool == "opencodego", canChoose(id), let route = facts?.readerRoutes?.first(where: { $0.scope == id }),
+              route.presence == "present", route.reason == "consent_required", !route.admitted else { return nil }
+        return facts?.scopes.first { $0.scope == id && $0.state == .unset }
+    }
+    @discardableResult public func requestOpenCodeAPIKey(forTool tool: String) -> ScopeConsentConfirmation? {
+        guard let scope = openCodeAPIKeyOffer(forTool: tool) else { return nil }
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .allow(scopes: [scope.scope], keychain: [])))
+        phase = .confirmation(value); changed(); return value
     }
     /// D529: allow (by itself, as a separate opt-in must be) or refuse the OpenCode store path, after confirmation.
     @discardableResult public func requestOpenCodeStoredKey(forTool tool: String, allow: Bool) -> ScopeConsentConfirmation? {
@@ -772,15 +794,17 @@ public struct FirstRunReading: Sendable, Equatable {
     /// Done's one consent request (owner 10-27: one first-run consent). Returns false when the request
     /// was not sent or the engine rejected it, so the page stays open with the user's choices.
     public func commitFirstRunChoices() async -> Bool {
-        guard !factsClearedSinceAccepted else { return false }
+        guard !factsClearedSinceAccepted else { logSaveRefusal("factsCleared"); return false }
         guard facts != nil else { return true }
-        guard firstRunChoiceSatisfied else { return false }
+        guard firstRunChoiceSatisfied else { logSaveRefusal("noToolChosen"); return false }
         guard let intent = firstRunChoiceIntent() else { return true }
-        guard canMutate else { return false }
+        guard canMutate else { logSaveRefusal("notReady"); return false }
         let value = ScopeConsentConfirmation(id: UUID(), intent: intent)
         firstRunGrantRequestID = intent.requestID
         phase = .confirmation(value); changed()
-        return await confirm(value.id) == .sent
+        let attempt = await confirm(value.id)
+        if attempt == .notSent { logSaveRefusal("notSent") }
+        return attempt == .sent
     }
     /// HIST-IMP-03: true once, for the committed receipt of the first-run Done grant. Ordinary
     /// Settings allow, revoke and forget receipts never start the first-run import.

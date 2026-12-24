@@ -30,13 +30,21 @@ await cp(resolve(here,'web/index.html'),resolve(output,'index.html'));
 await cp(resolve(here,'prototype'),resolve(output,'prototype'),{recursive:true});
 // Renderer code only. Visual resources are managed separately by their owner.
 const studyModules=[
-  'alert-sentence.js','chart-colours.js','colour-mode.js','empty-bays.js','engine-model.js','engine-view.js','fader-view.js','help-routing.js','i18n.js',
-  'mfd-pages/alerts.js','mfd-pages/engine-fmt.js','mfd-pages/fmt.js','mfd-pages/frontier.js','mfd-pages/overview.js','mfd-pages/plans.js',
+  'chart-colours.js','colour-mode.js','empty-bays.js','engine-model.js','engine-view.js','fader-view.js','help-routing.js',
+  'mfd-pages/alerts.js','mfd-pages/engine-fmt.js','mfd-pages/frontier.js','mfd-pages/overview.js','mfd-pages/plans.js',
   'mfd-pages/page-range.js',
   'mfd-pages/public-helpers.js','mfd-pages/scope.js','mfd-pages/share.js','mfd-pages/tune.js','mfd-pages/views.js','mfd-pages/where.js',
-  'project-attribution.js','quota-colour.js','reserve-expiry.js','session-line.js','short-label.js','strings/common.js','strings/engine.js','strings/faders.js',
-  'strings/mfd.js','strings/review49.js','strings/run-out-words.js','strings/where-usage.js','strings/host.js','strings/plugins.js','strings/calendar.js','window-time.js',
+  'project-attribution.js','session-line.js','short-label.js','strings/engine.js','strings/faders.js',
+  'strings/review49.js','strings/where-usage.js','window-time.js',
 ];
+const sharedModules=[
+  'alert-sentence.js','model-display.js','i18n.js','quota-colour.js','reserve-expiry.js','mfd-pages/fmt.js',
+  'strings/calendar.js','strings/plugins.js','strings/common.js','strings/mfd.js','strings/host.js','strings/run-out-words.js',
+];
+for(const name of sharedModules){
+  const target=resolve(output,'shared/runtime',name);await mkdir(dirname(target),{recursive:true});
+  await cp(resolve(here,'shared/runtime',name),target);
+}
 for(const name of studyModules){
   const target=resolve(output,'study/rocket-r1',name);await mkdir(dirname(target),{recursive:true});
   await cp(resolve(here,'study/rocket-r1',name),target);
@@ -62,10 +70,11 @@ if (official) {
   }
   await rm(rocketPack,{recursive:true});
   // D43: the field draws vendor marks on its rockets and asks for them by these names under ./assets/brands/ (WP-22: the
-  // component's logo map names Alibaba's models alibaba.svg; the cockpit's mark for them is the Qwen mark);
+  // component's logo map names Alibaba's models alibaba.svg; the cockpit's mark for them is the Qwen mark); every provider's
+  // mark (src/provider-marks.ts) ships here, the filled tiles as their glyphs (#2987);
   // the engine keys use the same folder (G3-47 review: the key marks pointed at a folder that never shipped).
   const marks=resolve(repo,'desktop/third-party/dock-resources/Resources/Marks'),brands=resolve(output,'assets/brands');await mkdir(brands,{recursive:true});
-  for(const [name,source] of Object.entries({'openai-white.svg':'openai.svg','claude-rounded.svg':'claude.svg','claude.svg':'claude.svg','zhipu.svg':'zhipu.svg','x-white.svg':'x.svg','qwen.svg':'qwen.svg','alibaba.svg':'qwen.svg','deepseek.svg':'deepseek.svg','kimi-white.svg':'kimi.svg','minimax.svg':'minimax.svg','gemini.svg':'gemini.svg','xiaomi.svg':'xiaomi.svg','cursor.svg':'cursor.svg','copilot.svg':'copilot.svg','opencode.svg':'opencode-outline.svg','zai-white.svg':'zai-white.svg','antigravity.png':'antigravity.png','SOURCES.md':'SOURCES.md'}))await cp(resolve(marks,source),resolve(brands,name));
+  for(const [name,source] of Object.entries({'openai-white.svg':'openai.svg','claude-rounded.svg':'claude.svg','claude.svg':'claude.svg','zhipu.svg':'zhipu.svg','x-white.svg':'x.svg','qwen.svg':'qwen.svg','alibaba.svg':'qwen.svg','deepseek.svg':'deepseek.svg','kimi-white.svg':'kimi.svg','minimax.svg':'minimax.svg','gemini.svg':'gemini.svg','xiaomi.svg':'xiaomi.svg','cursor.svg':'cursor.svg','copilot.svg':'copilot.svg','opencode.svg':'opencode-outline.svg','zai-white.svg':'zai-white.svg','antigravity.png':'antigravity.png','grok.svg':'grok.svg','kiro.svg':'kiro-glyph.svg','amp.svg':'amp.svg','droid.png':'droid-glyph.png','SOURCES.md':'SOURCES.md'}))await cp(resolve(marks,source),resolve(brands,name));
   // The CSP forbids fetch, so the porthole still's placement table ships as a module carrying the
   // default public fleet's two projections (night, day; D444: 890 only) (src/skins/rocket/porthole-still.ts). Derived from the reserved pack,
   // it carries the pack's licence; the community edition gets null below.

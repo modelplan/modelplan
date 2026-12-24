@@ -60,6 +60,15 @@ public struct TEFeedbackParameters: Equatable, Sendable {
 /// start budget is skipped.
 public final class TEFeedbackCenter {
   public var params: TEFeedbackParameters
+#if DEBUG
+  public var debugPreviewsSound = false {
+    didSet {
+      #if canImport(AppKit)
+      (player as? TEBundledSoundPlayer)?.debugPreviewsSystemSounds = debugPreviewsSound
+      #endif
+    }
+  }
+#endif
   private let haptics: TEHapticPerforming
   private let player: TESoundPlaying
   private let clock: TEControlClock
@@ -81,7 +90,12 @@ public final class TEFeedbackCenter {
     set { params.hapticsEnabled = newValue }
   }
   public var soundEnabled: Bool {
-    get { params.soundEnabled }
+    get {
+#if DEBUG
+      if debugPreviewsSound { return true }
+#endif
+      return params.soundEnabled
+    }
     set { params.soundEnabled = newValue }
   }
 
@@ -114,7 +128,7 @@ public final class TEFeedbackCenter {
   public func handle(_ event: TEPressEvent) {
     switch event {
     case .pressed:
-      guard params.soundEnabled, params.pressSamples > 0 else { return }
+      guard soundEnabled, params.pressSamples > 0 else { return }
       let cue = TESoundCue.press(nextPressSample % params.pressSamples)
       if start(cue) {
         nextPressSample = (nextPressSample + 1) % params.pressSamples
@@ -133,7 +147,7 @@ public final class TEFeedbackCenter {
   public func pressReleased(_ controlId: String) { releaseCue() }
 
   private func releaseCue() {
-    guard params.soundEnabled, clock.nowMs - lastPressSoundAt >= params.releaseConflictMs else { return }
+    guard soundEnabled, clock.nowMs - lastPressSoundAt >= params.releaseConflictMs else { return }
     _ = start(.release)
   }
 

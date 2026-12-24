@@ -27,6 +27,13 @@ private let fakeKey = "fake-test-key-0001"
         calls.append(.init(verb: "remove", key: nil, region: nil)); stored = .init(present: false, region: nil)
         return .init(outcome: .removed, status: stored)
     }
+    func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply {
+        calls.append(.init(verb: "use", key: nil, region: region))
+        if testOutcome == .ok { stored = .init(present: true, region: region, inKeychain: true) }
+        return .init(outcome: testOutcome == .ok ? .saved : testOutcome, status: stored)
+    }
+    func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { stored.foundInKeychain }
+    func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { stored.keptBySignedApp }
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool { allowed.append(provider); return allowResult }
 }
 
@@ -143,6 +150,37 @@ private let fakeKey = "fake-test-key-0001"
         let go = made(.opencodego, FakeKeyBackend(), language: .english)
         XCTAssertTrue(descendants(go).compactMap { ($0 as? NSTextField)?.stringValue }.contains("Stored on this Mac and sent only to opencode.ai to read plan usage"))
     }
+    /// #2986: a saved key was shown as "Add a key (optional)" over an empty field, as if nothing were saved.
+    func testTheKeyFieldSaysThatAKeyIsSaved() async {
+        let words: [(SettingsLanguage, add: String, paste: String, saved: String, replace: String)] = [
+            (.english, "Add a key (optional)", "Paste your API key", "A key is saved", "Paste a new key to replace it"),
+            (.chinese, "添加密钥（可选）", "粘贴你的密钥", "已保存密钥", "粘贴新密钥可替换"),
+        ]
+        for (language, add, paste, saved, replace) in words {
+            let backend = FakeKeyBackend(stored: .init(present: true, region: .global))
+            let view = ReaderKeyEntryView(entry: .init(provider: .zai, backend: backend), language: language, inline: true)
+            let texts = { self.descendants(view).compactMap { ($0 as? NSTextField)?.stringValue } }
+            let field = find(view, "readerkey.zai.field", as: NSSecureTextField.self)!
+            await view.entry.load()
+            XCTAssertTrue(texts().contains(saved), "\(texts())"); XCTAssertFalse(texts().contains(add), "\(texts())")
+            XCTAssertEqual(field.placeholderString, replace)
+            XCTAssertEqual(field.stringValue, "", "the saved key is never put back into the field")
+            await view.entry.remove()
+            XCTAssertTrue(texts().contains(add), "\(texts())"); XCTAssertFalse(texts().contains(saved), "\(texts())")
+            XCTAssertEqual(field.placeholderString, paste)
+            type(view, fakeKey); await view.entry.save()
+            XCTAssertTrue(texts().contains(saved), "\(texts())"); XCTAssertEqual(field.placeholderString, replace)
+        }
+        // The full entry keeps the provider as its heading; its field says the same.
+        let full = made(.opencodego, FakeKeyBackend(stored: .init(present: true, region: nil)))
+        await full.entry.load()
+        XCTAssertTrue(descendants(full).compactMap { ($0 as? NSTextField)?.stringValue }.contains(ReaderKeyProvider.opencodego.title.english))
+        XCTAssertEqual(find(full, "readerkey.opencodego.field", as: NSSecureTextField.self)?.placeholderString, "Paste a new key to replace it")
+        // A key the Keychain holds without a record is not in use, so the field does not call it saved.
+        let found = made(.zai, FakeKeyBackend(stored: .init(present: false, region: nil, foundInKeychain: true)))
+        await found.entry.load()
+        XCTAssertEqual(find(found, "readerkey.zai.field", as: NSSecureTextField.self)?.placeholderString, "Paste your API key")
+    }
     func testInlineEntryNamesTheActionNotTheProvider() {
         let section = ReaderKeySection(backend: FakeKeyBackend(), language: .english)
         let inline = section.inlineEntry(for: .zai)
@@ -203,6 +241,46 @@ private let fakeKey = "fake-test-key-0001"
         await view.entry.refreshStatus()
         XCTAssertTrue(line()?.isHidden ?? true)
     }
+    /// P2-54: a save ended before the engine recorded its key. The entry says so and offers use and removal.
+    func testAKeyFoundInTheKeychainCanBeUsedOrRemoved() async {
+        for language in [SettingsLanguage.english, .chinese] {
+            let backend = FakeKeyBackend(stored: .init(present: false, region: nil, foundInKeychain: true))
+            let view = made(.zai, backend, language: language)
+            XCTAssertTrue(button(view, "usefound").isHidden)
+            await view.entry.load()
+            XCTAssertEqual(find(view, "readerkey.zai.keychain", as: NSTextField.self)?.stringValue, ReaderKeyStatus.foundLine.value(language))
+            XCTAssertFalse(button(view, "usefound").isHidden)
+            XCTAssertTrue(button(view, "usefound").isEnabled); XCTAssertTrue(button(view, "remove").isEnabled)
+            XCTAssertFalse(button(view, "test").isEnabled, "it is not a saved key yet")
+            view.entry.region = .china
+            backend.setTestOutcome(.keyRefused)
+            await view.entry.useFound()
+            XCTAssertTrue(backend.allowed.isEmpty)
+            XCTAssertTrue(button(view, "usefound").isEnabled, "still offered, for example for the other region")
+            backend.setTestOutcome(.ok)
+            await view.entry.useFound()
+            XCTAssertEqual(backend.calls.last, .init(verb: "use", key: nil, region: .china))
+            XCTAssertTrue(backend.allowed.isEmpty, "the backend granted it before the test; a second grant could undo a withdrawal")
+            XCTAssertEqual(view.entry.message, ReaderKeyOutcome.saved.message)
+            XCTAssertTrue(button(view, "usefound").isHidden); XCTAssertTrue(button(view, "test").isEnabled)
+        }
+        let backend = FakeKeyBackend(stored: .init(present: false, region: nil, foundInKeychain: true))
+        let view = made(.opencodego, backend)
+        await view.entry.load(); await view.entry.remove()
+        XCTAssertEqual(backend.calls.map(\.verb), ["remove"])
+        XCTAssertFalse(button(view, "remove").isEnabled)
+        XCTAssertEqual(find(view, "readerkey.opencodego.keychain", as: NSTextField.self)?.isHidden, true)
+    }
+    func testABuildWithoutASignatureSaysThatTheSignedAppKeepsTheKey() async {
+        for language in [SettingsLanguage.english, .chinese] {
+            let view = made(.zai, FakeKeyBackend(stored: .init(present: true, region: .china, inKeychain: true, keptBySignedApp: true)), language: language)
+            await view.entry.load()
+            let line = find(view, "readerkey.zai.keychain", as: NSTextField.self)
+            XCTAssertEqual(line?.isHidden, false)
+            XCTAssertEqual(line?.stringValue, ReaderKeyStatus.keptBySignedAppLine.value(language))
+            XCTAssertTrue(button(view, "usefound").isHidden)
+        }
+    }
     func testDismissClearsTheTypedKey() {
         let view = made(.zai, FakeKeyBackend())
         type(view, fakeKey)
@@ -213,8 +291,12 @@ private let fakeKey = "fake-test-key-0001"
         XCTAssertEqual(ReaderKeyOutcome(wire: "key_refused"), .keyRefused)
         XCTAssertEqual(ReaderKeyOutcome(wire: "plan_lapsed"), .planLapsed)
         XCTAssertEqual(ReaderKeyOutcome(wire: "file_unsafe"), .fileUnsafe)
+        XCTAssertEqual(ReaderKeyOutcome(wire: "not_allowed"), .notAllowed)
+        XCTAssertEqual(ReaderKeyOutcome(wire: "keychain_unavailable"), .keychainUnavailable)
+        XCTAssertTrue(ReaderKeyOutcome.notAllowed.message.english.contains("Permissions"))
+        XCTAssertTrue(ReaderKeyOutcome.notAllowed.message.chinese.contains("权限"))
         XCTAssertEqual(ReaderKeyOutcome(wire: "anything else"), .failed)
-        for outcome in [ReaderKeyOutcome.saved, .removed, .ok, .keyRefused, .planLapsed, .noKey, .unreachable, .failed, .notAccepted, .fileUnsafe] {
+        for outcome in [ReaderKeyOutcome.saved, .removed, .ok, .keyRefused, .planLapsed, .noKey, .unreachable, .failed, .notAccepted, .fileUnsafe, .notAllowed, .keychainUnavailable, .keptBySignedApp] {
             XCTAssertFalse(outcome.message.english.isEmpty); XCTAssertFalse(outcome.message.chinese.isEmpty)
             XCTAssertFalse(outcome.message.english.contains(fakeKey))
         }

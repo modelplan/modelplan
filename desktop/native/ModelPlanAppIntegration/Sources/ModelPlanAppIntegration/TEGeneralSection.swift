@@ -18,8 +18,9 @@ import ModelPlanTEShell
     private var channelRocker: TEWindowRocker?
     private var readouts: [ShortcutAction: TEWindowReadout] = [:]
     private var recordKeys: [ShortcutAction: NSButton] = [:]
-    private var recording: ShortcutAction?
+    private(set) var recording: ShortcutAction?
     private var monitor: Any?
+    private var windowObservers: [NSObjectProtocol] = []
 
     init(editor: SettingsEditor, finish: TEWindowFrame.Finish,
          openSystemSettings: @escaping (SettingsSystemPane) -> Void = { _ in }) {
@@ -36,6 +37,7 @@ import ModelPlanTEShell
         MainActor.assumeIsolated {
             if let observer { editor.removeChangeObserver(observer) }
             if let monitor { NSEvent.removeMonitor(monitor) }
+            for observer in windowObservers { NotificationCenter.default.removeObserver(observer) }
         }
     }
 
@@ -48,6 +50,7 @@ import ModelPlanTEShell
         let capabilities = editor.context.capabilities
         let policy = editor.context.shortcutPolicy(preferences: p)
         let key = [p.language.rawValue, String(capabilities.login.rawValue), String(capabilities.loginNotInApplications),
+                   String(capabilities.loginTranslocated), capabilities.loginFailureReason ?? "",
                    String(capabilities.updateServiceAvailable), String(p.openShortcut.isUnassigned), String(p.dockShortcut.isUnassigned),
                    String(describing: policy.openRegistration), String(describing: policy.dockRegistration)].joined(separator: "|")
         if key != structure {
@@ -67,14 +70,26 @@ import ModelPlanTEShell
         let loginAvailable = capabilities.login != .unavailable
         var loginControls: [NSView] = [loginRocker]
         var loginNote = ""
-        if capabilities.login == .requiresApproval || capabilities.login == .unavailable {
-            loginNote = capabilities.login == .unavailable && capabilities.loginNotInApplications
-                ? t("先把 ModelPlan 放进“应用程序”文件夹", "Move ModelPlan to the Applications folder first")
-                : t("需要在 系统设置 › 登录项 里允许", "Allow it in System Settings › Login Items")
+        var loginKeys: [NSView] = []
+        // Outside the Applications folder (or run from a temporary copy) System Settings has nothing to allow.
+        let outsideApplications = capabilities.login == .unavailable
+            && (capabilities.loginNotInApplications || capabilities.loginTranslocated)
+        let failure = capabilities.login == .enabled ? nil : capabilities.loginFailureReason
+        let needsSystemSettings = capabilities.login == .requiresApproval || capabilities.login == .unavailable || failure != nil
+        if let failure {
+            loginNote = t("无法开启开机时启动：\(failure)", "Couldn't turn on Open at login: \(failure)")
+        } else if outsideApplications {
+            loginNote = t("先把 ModelPlan 放进“应用程序”文件夹", "Move ModelPlan to the Applications folder first")
+        } else if needsSystemSettings {
+            loginNote = t("需要在 系统设置 › 登录项 里允许", "Allow it in System Settings › Login Items")
+        }
+        if needsSystemSettings && !outsideApplications {
             let open = TEWindowFrame.makeKey(t("打开系统设置", "Open System Settings"), style: .grey, finish: finish)
             open.target = self
             open.action = #selector(openLoginItems)
+            open.setAccessibilityLabel(t("打开系统设置", "Open System Settings"))
             loginControls.insert(open, at: 0)
+            loginKeys = [open]
         }
 
         let popup = TEWindowFrame.makePopup([t("跟随系统", "Follow System"), "中文", "English"], selected: languageIndex(p), finish: finish)
@@ -86,7 +101,7 @@ import ModelPlanTEShell
         readouts = [:]
         recordKeys = [:]
         let openRow = shortcutRow(.openCockpit, chord: p.openShortcut, registration: policy.openRegistration,
-                                  title: t("打开完整面板", "Open the full panel"),
+                                  title: t("打开完整面板", "Open the Deck"),
                                   note: t("在任何应用里按下都能打开", "Opens from any app"))
         let findRow = shortcutRow(.toggleDock, chord: p.dockShortcut, registration: policy.dockRegistration,
                                   title: t("找到额度条", "Find the Quota Bar"),
@@ -109,7 +124,8 @@ import ModelPlanTEShell
 
         page.setGroups([
             .init(id: "startup", title: t("启动", "STARTUP"), rows: [
-                .init(id: "login", title: t("开机时启动", "Open at login"), note: loginNote, controls: loginControls, enabled: loginAvailable),
+                .init(id: "login", title: t("开机时启动", "Open at login"), note: loginNote, controls: loginControls, enabled: loginAvailable,
+                      alwaysEnabled: loginKeys),
                 .init(id: "language", title: t("语言", "Language"),
                       note: t("跟随系统：中文系统显示中文，其他显示英文", "Follow System: English unless macOS is in Chinese"),
                       controls: [popup]),
@@ -125,7 +141,7 @@ import ModelPlanTEShell
             ]),
             .init(id: "hints", title: t("提示与导览", "HINTS AND TOUR"), rows: [
                 .init(id: "resetHints", title: t("一次性提示和导览", "One-time hints and tour"),
-                      note: t("下次打开完整面板时再出现一次", "Appear once more the next time you open the full panel"), controls: [hints]),
+                      note: t("下次打开完整面板时再出现一次", "Appear once more the next time you open the Deck"), controls: [hints]),
             ]),
         ])
     }
@@ -145,7 +161,12 @@ import ModelPlanTEShell
             recordKeys[action] = record
             controls.append(record)
         }
-        let detail = registration == .conflict ? t("这个快捷键被别的应用占用了", "Another app already uses this shortcut") : note
+        let detail: String
+        switch registration {
+        case .conflict: detail = t("这个快捷键被别的应用占用了", "Another app already uses this shortcut")
+        case .denied, .unavailable: detail = t("系统没有接受这个快捷键，换一个试试", "macOS did not accept this shortcut; try another one")
+        case .registered, .notRequested: detail = note
+        }
         return .init(id: action.rawValue, title: title, note: detail, controls: controls)
     }
 
@@ -194,12 +215,30 @@ import ModelPlanTEShell
 
     private func beginRecording(_ action: ShortcutAction) {
         cancelRecording()
+        guard let window = page.window else { return }
         recording = action
         readouts[action]?.setText(text("输入快捷键…", "Type a shortcut…"), empty: true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, let action = self.recording else { return event }
-            return self.handle(event, for: action) ? nil : event
+            guard let self else { return event }
+            return self.capture(event)
         }
+        // Recording belongs to this window: it ends when the window stops being key (another window or app) or closes.
+        windowObservers = [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.cancelRecording()
+                    self.sync(self.preferences)
+                }
+            }
+        }
+    }
+
+    /// What the key monitor does with an event: nil when the recorder takes it. The monitor sees the whole app, so
+    /// typing in another window passes through.
+    func capture(_ event: NSEvent) -> NSEvent? {
+        guard let action = recording, event.window === page.window else { return event }
+        return handle(event, for: action) ? nil : event
     }
 
     private func handle(_ event: NSEvent, for action: ShortcutAction) -> Bool {
@@ -220,6 +259,8 @@ import ModelPlanTEShell
     private func cancelRecording() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        for observer in windowObservers { NotificationCenter.default.removeObserver(observer) }
+        windowObservers = []
         recording = nil
     }
 }

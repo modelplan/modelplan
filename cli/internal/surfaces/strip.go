@@ -58,14 +58,14 @@ func (b *builder) lane(m member) *wire.SurfaceLane {
 // return of what is used up, then each projected run-out until that window's reset. What cannot be read, or waits for
 // consent, is not known to be usable at any time.
 func (b *builder) outages(m member) []outage {
-	if !m.known() || !m.api() && m.left == nil || m.api() && !m.room() {
+	if !m.ReadingUsable || !m.api() && m.left == nil || m.api() && !m.Available {
 		return []outage{{}}
 	}
 	if m.api() {
 		return nil
 	}
 	list := []outage{}
-	if m.usedUp {
+	if m.blocker != nil {
 		list = append(list, outage{until: m.returnsAt})
 		if m.returnsAt == nil {
 			return list
@@ -77,7 +77,7 @@ func (b *builder) outages(m member) []outage {
 			continue
 		}
 		// Nothing is spent while another limit blocks the subscription, so a run-out inside that time does not happen.
-		if m.usedUp && d.RunsOutAt.Before(*m.returnsAt) {
+		if m.blocker != nil && d.RunsOutAt.Before(*m.returnsAt) {
 			continue
 		}
 		list = append(list, outage{from: d.RunsOutAt, until: m.account.Windows[i].ResetsAt})

@@ -91,6 +91,14 @@ func TestEligibleCockpitVendorsRequireCurrentReading(t *testing.T) {
 	}
 }
 
+// The generated provider table must keep the values the hand copy had (#2107).
+func TestToolDevelopersKeepTheReplacedCopy(t *testing.T) {
+	want := map[string]string{"codex": "openai", "claude": "anthropic", "gemini": "google", "grok": "xai", "kimi": "kimi", "zai": "zhipuai", "minimax": "minimax", "qwen": "alibaba"}
+	if got := toolDevelopers(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("tool developers: got %v, want %v", got, want)
+	}
+}
+
 func TestMaterializeCockpitPublicationPreservesVerifiedFacts(t *testing.T) {
 	model := digest.Model{ID: "model", Name: "Synthetic model", DeveloperID: "openai", Recommended: "high", Efforts: []digest.Effort{{Effort: "low", Label: "Low"}, {Effort: "high", Label: "High"}}}
 	d := &digest.Digest{Source: digest.ComponentClient, PublicationID: "0123456789abcdef01234567", PublishedAt: "2026-10-24T12:00:00Z"}

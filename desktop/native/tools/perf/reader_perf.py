@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""WP-17 Linux reader and engine measurements. See docs/mac-ci.md for reproduction."""
+"""WP-17 reader and engine measurements. See docs/mac-ci.md for reproduction."""
 from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import math
 import os
 from pathlib import Path
 import select
@@ -27,6 +28,17 @@ LIMITS = {
     "firstCodexReadingMs": ("Engine start to fixture-backed Codex quota, p90 (ms)", 2000),
     "idleCpuMs": ("Idle engine CPU (ms per 60 s)", 1500),
     "idleRssMiB": ("Idle engine peak sampled RSS (MiB)", 96),
+}
+MAC_IDLE_SECONDS = 30 * 60
+# Prospective package ceilings, using the existing scheduler cadence and cockpit
+# CPU budget, with headroom for the native shell, WebKit and credential handoff.
+PACKAGE_LIMITS = {
+    **{f"requestsPerHour.{tool}": (f"{tool} automatic requests per hour", REQUESTS_PER_HOUR)
+       for tool in TOOLS},
+    "idleCpuPercent": ("Packaged process tree mean CPU (% of one core, 30 min)", 10),
+    "idleRssMiB": ("Packaged process tree peak sampled RSS (MiB, 30 min)", 512),
+    "manualRefreshMs": ("Packaged manual refresh p90 (ms)", 5000),
+    "firstCodexReadingMs": ("Packaged engine start to current rows p90 (ms)", 2000),
 }
 ACCOUNTING_FIXTURE = Path(__file__).resolve().parents[4] / (
     "cli/internal/speed/testdata/accounting/sessions/2026/11/16/rollout-redacted.jsonl"
@@ -114,11 +126,25 @@ def first_rows(proc: subprocess.Popen, observed_at: str, reset_at: str) -> None:
 
 
 def process_usage(pid: int) -> tuple[float, float]:
+    if sys.platform == "darwin":
+        # BSD ps reports accumulated user+system time as minutes:seconds
+        # (or hours:minutes:seconds), and resident memory in KiB.
+        output = subprocess.check_output(
+            ["/bin/ps", "-p", str(pid), "-o", "time=", "-o", "rss="], text=True)
+        return parse_mac_usage(output)
     # Fields after the parenthesized process name begin with state (field 3).
     fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
     cpu_ms = (int(fields[11]) + int(fields[12])) * 1000 / os.sysconf("SC_CLK_TCK")
     rss_mib = int(fields[21]) * os.sysconf("SC_PAGE_SIZE") / (1024 * 1024)
     return cpu_ms, rss_mib
+
+
+def parse_mac_usage(output: str) -> tuple[float, float]:
+    cpu, rss = output.split()
+    elapsed = 0.0
+    for part in cpu.split(":"):
+        elapsed = elapsed * 60 + float(part)
+    return elapsed * 1000, int(rss) / 1024
 
 
 def require_running(proc: subprocess.Popen) -> None:
@@ -127,7 +153,7 @@ def require_running(proc: subprocess.Popen) -> None:
         raise RuntimeError(f"engine exited before stdin closed (exit code {exit_code})")
 
 
-def measure_engine(engine: Path) -> dict:
+def measure_engine(engine: Path, idle_seconds: int | None = None) -> dict:
     first_codex_reading_ms = []
     for attempt in range(REQUIRED):
         with tempfile.TemporaryDirectory(prefix="wp17-engine-") as directory:
@@ -147,7 +173,7 @@ def measure_engine(engine: Path) -> dict:
                     first_rows(proc, observed_at, reset_at)
                     first_codex_reading_ms.append((time.monotonic() - started) * 1000)
                     if attempt == REQUIRED - 1:
-                        idle = measure_idle(proc)
+                        idle = measure_idle(proc, idle_seconds)
                     require_running(proc)
                 finally:
                     proc.stdin.close()
@@ -163,14 +189,21 @@ def measure_engine(engine: Path) -> dict:
             "firstCodexReadingSamplesMs": first_codex_reading_ms, **idle}
 
 
-def measure_idle(proc: subprocess.Popen) -> dict:
+def measure_idle(proc: subprocess.Popen, idle_seconds: int | None = None) -> dict:
+    idle_seconds = IDLE_SECONDS if idle_seconds is None else idle_seconds
     time.sleep(2)  # Let startup activity settle before taking the first idle sample.
     started = time.monotonic()
     require_running(proc)
     initial_cpu, rss = process_usage(proc.pid)
-    for second in range(1, IDLE_SECONDS + 1):
+    for second in range(1, idle_seconds + 1):
         time.sleep(max(0, started + second - time.monotonic()))
         require_running(proc)
+        # Drain unsolicited row updates so the subscribed engine cannot block
+        # on a full pipe during the longer macOS idle window.
+        if sys.platform == "darwin":
+            while select.select([proc.stdout], [], [], 0)[0]:
+                if not os.read(proc.stdout.fileno(), 65536):
+                    raise RuntimeError("engine stdout closed during idle measurement")
         cpu, current_rss = process_usage(proc.pid)
         rss = max(rss, current_rss)
     elapsed = time.monotonic() - started
@@ -188,7 +221,7 @@ def read_scheduler(path: Path) -> dict:
     return {**result, "manualRefreshSamplesMs": result["manualRefreshMs"], "manualRefreshMs": manual}
 
 
-def summarize(current: dict, baseline: dict | None) -> tuple[list[dict], str]:
+def summarize(current: dict, baseline: dict | None, idle_seconds: int = IDLE_SECONDS) -> tuple[list[dict], str]:
     checks = []
 
     def check(label: str, measured, before, budget: int, status: bool, exact: bool = False) -> None:
@@ -208,11 +241,19 @@ def summarize(current: dict, baseline: dict | None) -> tuple[list[dict], str]:
     check("Automatic scheduler backend views per day", views, baseline["automaticViews"] if baseline else None,
           AUTOMATIC_VIEWS_PER_DAY, views == AUTOMATIC_VIEWS_PER_DAY, exact=True)
     for key, (label, limit) in LIMITS.items():
+        if key == "idleCpuMs" and idle_seconds != IDLE_SECONDS:
+            label = f"Idle engine CPU (ms per {idle_seconds} s)"
+            limit *= idle_seconds / IDLE_SECONDS
         value = current[key]["p90"] if key in ("manualRefreshMs", "firstCodexReadingMs") else current[key]
         old = (baseline[key]["p90"] if isinstance(baseline[key], dict) else baseline[key]) if baseline else None
         check(label, value, old, limit, value <= limit)
 
-    lines = ["## WP-17 Linux reader and engine measurements", "",
+    platform = "macOS" if sys.platform == "darwin" else "Linux"
+    return checks, render_checks(checks, f"WP-17 {platform} reader and engine measurements")
+
+
+def render_checks(checks: list[dict], title: str) -> str:
+    lines = [f"## {title}", "",
              "| Measurement | Before | Measured | Budget | Status |",
              "|---|---:|---:|---:|---|"]
     for item in checks:
@@ -221,31 +262,96 @@ def summarize(current: dict, baseline: dict | None) -> tuple[list[dict], str]:
         value = measured if isinstance(measured, str) else fmt(measured)
         operator = "=" if item["rule"] == "exact" else "≤"
         lines.append(f"| {item['measurement']} | {old} | {value} | {operator} {item['budget']} | {item['status']} |")
-    return checks, "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n"
+
+
+def compare_package(current: dict, baseline: dict | None = None) -> tuple[list[dict], str]:
+    checks = []
+    for key, (label, limit) in PACKAGE_LIMITS.items():
+        value = current.get(key)
+        valid = type(value) in (int, float) and math.isfinite(value) and value >= 0
+        old = (baseline or {}).get(key)
+        if type(old) not in (int, float) or not math.isfinite(old) or old < 0:
+            old = None
+        status = ("within" if value <= limit else "over") if valid else "missing"
+        if baseline is not None and old is None:
+            status = "missing"
+        checks.append({"measurement": label, "before": old, "measured": value if valid else None,
+                       "budget": limit, "rule": "at most", "status": status})
+    return checks, render_checks(checks, "WP-17 packaged Mac app measurements")
+
+
+def missing_reasons(current: dict, baseline: dict | None) -> str:
+    """Why a packaged value is missing, one line per distinct reason."""
+    grouped: dict[tuple[str, str], list[str]] = {}
+    for column, values in (("Measured", current), ("Before", baseline or {})):
+        reasons = values.get("notMeasured")
+        for key, reason in (reasons if isinstance(reasons, dict) else {}).items():
+            if key in PACKAGE_LIMITS and key not in values:
+                grouped.setdefault((column, str(reason).replace("\n", " ")), []).append(PACKAGE_LIMITS[key][0])
+    if not grouped:
+        return ""
+    return "\nNot measured:\n\n" + "".join(
+        f"- {column}: {', '.join(labels)}: {reason}\n" for (column, reason), labels in grouped.items())
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dir", type=Path, required=True)
-    parser.add_argument("--engine", type=Path, required=True)
-    parser.add_argument("--scheduler", type=Path, required=True)
+    parser.add_argument("--engine", type=Path)
+    parser.add_argument("--packaged", type=Path, help="JSON of packaged-app measurements keyed by PACKAGE_LIMITS")
+    parser.add_argument("--baseline-packaged", type=Path)
+    parser.add_argument("--scheduler", type=Path)
     parser.add_argument("--baseline-engine", type=Path)
     parser.add_argument("--baseline-scheduler", type=Path)
     parser.add_argument("--report-only", action="store_true")
+    parser.add_argument("--packaged-collect", action="store_true",
+                        help="with --packaged: print the table without judging it, while the budgets await first numbers")
     parser.add_argument("--meta", nargs="*", default=[])
     args = parser.parse_args()
-    if sys.platform != "linux":
-        parser.error("engine process measurements require Linux procfs")
+    if args.packaged:
+        if args.engine or args.scheduler or args.baseline_engine or args.baseline_scheduler:
+            parser.error("package comparison and fixture measurements are separate modes")
+        current = json.loads(args.packaged.read_text())
+        baseline = None
+        if args.baseline_packaged:
+            try:
+                baseline = json.loads(args.baseline_packaged.read_text())
+            except ValueError:
+                pass
+            if not isinstance(baseline, dict):
+                parser.error("--baseline-packaged must contain a JSON object")
+        checks, table = compare_package(current, baseline)
+        table += missing_reasons(current, baseline)
+        meta = dict(item.split("=", 1) for item in args.meta)
+        table += (f"\nBefore commit: {meta.get('baselineSha', 'open')}  \n"
+                  f"After commit: {meta.get('sha', 'open')}\n")
+        result = {"schema": 2, "meta": meta,
+                  "baseline": baseline, "current": current, "budgetCheck": checks}
+        args.dir.mkdir(parents=True, exist_ok=True)
+        write_summary(args.dir, "packaged-reader-perf-summary", result, table)
+        print(table, end="")
+        if args.packaged_collect:
+            return 0
+        return int(any(c["status"] == "missing" or
+                       (c["status"] == "over" and not args.report_only) for c in checks))
+    if args.baseline_packaged or args.packaged_collect or not args.engine or not args.scheduler:
+        parser.error("supply --engine and --scheduler or --packaged")
+    if sys.platform not in ("linux", "darwin"):
+        parser.error("engine process measurements require Linux or macOS")
+    idle_seconds = MAC_IDLE_SECONDS if sys.platform == "darwin" else IDLE_SECONDS
     if bool(args.baseline_engine) != bool(args.baseline_scheduler):
         parser.error("supply both baseline paths")
     baseline = None
     if args.baseline_engine:
-        baseline = {**measure_engine(args.baseline_engine.resolve()), **read_scheduler(args.baseline_scheduler)}
-    current = {**measure_engine(args.engine.resolve()), **read_scheduler(args.scheduler)}
-    checks, table = summarize(current, baseline)
+        baseline = {**measure_engine(args.baseline_engine.resolve(), idle_seconds), **read_scheduler(args.baseline_scheduler)}
+    current = {**measure_engine(args.engine.resolve(), idle_seconds), **read_scheduler(args.scheduler)}
+    checks, table = summarize(current, baseline, idle_seconds)
     result = {"schema": 2, "meta": dict(item.split("=", 1) for item in args.meta),
               "baseline": baseline, "current": current, "budgetCheck": checks}
     args.dir.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "darwin":
+        table += "\nThe packaged app is measured in its own job of this workflow; see docs/mac-ci.md.\n"
     write_summary(args.dir, "reader-perf-summary", result, table)
     print(table, end="")
     return int(not args.report_only and any(c["status"] == "over" for c in checks))

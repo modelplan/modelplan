@@ -841,6 +841,35 @@ func TestNarrowMemberPathsSelectsExactlyOneOfMultipleProfiles(t *testing.T) {
 	}
 }
 
+// #2672: a reader with separate profiles skips only the hidden one.
+func TestWithoutMemberPathsLeavesOutOnlyHiddenProfiles(t *testing.T) {
+	p := claudeTestPaths(t)
+	grant := p.ReaderAccess.Grants["claude"]
+	grant.Profiles = []ReaderProfile{{Root: t.TempDir()}, {Root: t.TempDir()}}
+	p.ReaderAccess.Grants["claude"] = grant
+	refs := []string{}
+	for _, profile := range grant.Profiles {
+		key := readerHash(p.Cache, "claude:profile", profile.Root+"\x00"+profile.AccountFile)
+		refs = append(refs, assignSubscription(p.Cache, readerProfileBasis("claude"), key, claudeTestNow))
+	}
+	for i := range refs {
+		left, ok := WithoutMemberPaths(p, "claude", func(ref string) bool { return ref == refs[i] })
+		profiles := left.ReaderAccess.Grants["claude"].Profiles
+		if !ok || len(profiles) != 1 || profiles[0].Root != grant.Profiles[1-i].Root {
+			t.Fatalf("hiding profile %d leaves %v", i, profiles)
+		}
+	}
+	if _, ok := WithoutMemberPaths(p, "claude", func(ref string) bool { return ref == refs[0] || ref == refs[1] }); ok {
+		t.Fatal("every profile is hidden and one is still read")
+	}
+	if left, ok := WithoutMemberPaths(p, "claude", func(string) bool { return false }); !ok || len(left.ReaderAccess.Grants["claude"].Profiles) != 2 {
+		t.Fatal("a shown profile was left out")
+	}
+	if len(p.ReaderAccess.Grants["claude"].Profiles) != 2 {
+		t.Fatal("narrowing mutated the shared grant")
+	}
+}
+
 func TestManagedReaderWindowProvenanceThroughCacheAndWire(t *testing.T) {
 	p := claudeTestPaths(t)
 	status, paths := http.StatusOK, []string{}

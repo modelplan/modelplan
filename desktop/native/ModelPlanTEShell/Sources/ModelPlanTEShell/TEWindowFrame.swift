@@ -115,10 +115,6 @@ import ModelPlanShellInterface
     windowTitle.attributedStringValue = legend
   }
 
-  public static func noticeText(_ text: String) -> NSAttributedString {
-    TEWindowDrawing.text(text, size: WindowDesign.Page.nameSize, color: .textColor)
-  }
-
   public func setDefaultKey(_ button: NSButton?) {
     window?.defaultButtonCell?.keyEquivalent = ""
     window?.defaultButtonCell = button?.cell as? NSButtonCell

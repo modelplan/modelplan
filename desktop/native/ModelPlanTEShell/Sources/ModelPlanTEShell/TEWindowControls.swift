@@ -55,10 +55,7 @@ struct TEWindowPalette {
   }
 
   private func color(_ silver: [Double], _ black: [Double]) -> NSColor {
-    Self.rgb(dark ? black : silver)
-  }
-
-  static func rgb(_ rgb: [Double]) -> NSColor {
+    let rgb = dark ? black : silver
     return NSColor(srgbRed: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
   }
 }
@@ -74,7 +71,7 @@ struct TEWindowPalette {
     let latin = TEWindowFrame.latinFont(size, style)
     let result = NSMutableAttributedString(string: title, attributes: [.font: latin, .foregroundColor: color])
     if tracking != 0 { result.addAttribute(.kern, value: tracking, range: NSRange(location: 0, length: result.length)) }
-    let chinese = NSFont(name: style == .medium ? T.controlCJKFont : T.titleCJKFont, size: size)
+    let chinese = NSFont(name: style == .semibold ? T.titleCJKFont : T.controlCJKFont, size: size)
     var offset = 0
     for scalar in title.unicodeScalars {
       defer { offset += scalar.utf16.count }

@@ -26,7 +26,8 @@ import (
 type gatedEngine struct {
 	importEngine
 	hold       atomic.Bool
-	release    chan bool // true: settle by importing; false: fail the attempt
+	held       chan struct{} // a held run has begun
+	release    chan bool     // true: settle by importing; false: fail the attempt
 	manualFail atomic.Bool
 	autoRuns   atomic.Int32
 }
@@ -35,6 +36,7 @@ func (g *gatedEngine) RunOwed(ctx context.Context, days int, progress func(int, 
 	g.autoRuns.Add(1)
 	ok := true
 	if g.hold.Load() {
+		g.held <- struct{}{}
 		select {
 		case ok = <-g.release:
 		case <-ctx.Done():
@@ -94,7 +96,7 @@ func newRetryHarness(t *testing.T) *retryHarness {
 	if err := speed.MarkAutoRequested(cache, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	r.e = &gatedEngine{importEngine: importEngine{st: &store.Store{Dir: cache}}, release: make(chan bool, 1)}
+	r.e = &gatedEngine{importEngine: importEngine{st: &store.Store{Dir: cache}}, held: make(chan struct{}, 1), release: make(chan bool, 1)}
 	r.launch()
 	return r
 }
@@ -129,18 +131,9 @@ func (r *retryHarness) phase() wire.HistoryImportPhase {
 	return res.Data.(wire.HistoryImportStatus).Phase
 }
 
-// settle waits until no import runs and none is about to start.
-func (r *retryHarness) settle() {
-	quiet := 0
-	for i := 0; i < 400 && quiet < 4; i++ {
-		time.Sleep(15 * time.Millisecond)
-		if r.phase() == wire.ImportRunning {
-			quiet = 0
-		} else {
-			quiet++
-		}
-	}
-}
+// settle waits until no import runs. timer has waited for the decision of every check a
+// cell fires, so none is about to start.
+func (r *retryHarness) settle() { r.c.Wait() }
 
 func (r *retryHarness) covered() bool {
 	l, _ := speed.LoadImported(r.cache)
@@ -164,8 +157,9 @@ func (r *retryHarness) advance() {
 	}
 }
 
-// timer: what any scheduled retry does when it fires.
-func (r *retryHarness) timer() { r.c.StartOwedAfter(time.Millisecond, 30) }
+// timer: what any scheduled retry does when it fires. It returns once that check was decided: the
+// import it started or queued is then known to the controller, however late the timer fired.
+func (r *retryHarness) timer() { <-r.c.StartOwedAfter(time.Millisecond, 30) }
 
 // The retry state machine for one source (Codex), with the real ledger, consent store and logs.
 // States: idle (imported), owed (due now), scheduled (backing off after a failed attempt, a
@@ -209,12 +203,10 @@ func TestImportRetryStateMachine(t *testing.T) {
 			case "running":
 				r.e.hold.Store(true)
 				r.c.StartOwed(30)
-				for i := 0; i < 200 && r.e.autoRuns.Load() == 0; i++ {
-					time.Sleep(5 * time.Millisecond)
-				}
 				if r.phase() != wire.ImportRunning {
 					t.Fatal("setup: no automatic import running")
 				}
+				<-r.e.held // counted, so the reset below cannot come before it
 			}
 			r.e.autoRuns.Store(0)
 			running := tc.state == "running"
@@ -263,7 +255,7 @@ func TestImportRetryStateMachine(t *testing.T) {
 				r.e.hold.Store(false)
 				r.launch()
 				running = false
-				r.c.StartOwedAfter(time.Millisecond, 30) // the launch check
+				r.timer() // the launch check
 			case "timer":
 				if tc.state == "scheduled" {
 					r.advance()

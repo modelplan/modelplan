@@ -44,6 +44,7 @@ type sub struct {
 	consent    rows.Consent // default allowed
 	unread     bool         // allowed, never read
 	ref        string
+	key        bool // read with a pasted API key
 }
 
 func window(kind string, length time.Duration, left float64, reset time.Duration) rows.WindowInput {
@@ -97,6 +98,9 @@ func project(subs ...sub) rows.Projection {
 		for _, w := range s.windows {
 			w.ObservedAt = observed
 			account.Windows = append(account.Windows, w)
+		}
+		if s.key {
+			account.Route = rows.RouteAPIKeyAPI
 		}
 		if s.balance != nil {
 			account.Route = rows.RouteAPIKeyAPI
@@ -180,6 +184,40 @@ func scenes() []scene {
 	return out
 }
 
+// #2592: a ZCode key's reading kept through a timeout stays usable for its first hour, and is still no calm state.
+func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
+	kept := sub{tool: "zai", plan: "pro", key: true, failed: string(rows.CodeTimeout), age: 11 * time.Minute,
+		windows: []rows.WindowInput{five(75, 4*hour), week(55, 5*day)}}
+	broken := claudeOK
+	broken.failed = string(rows.CodeNetwork)
+	const cannot, calm = "Nothing can be read right now", "No known changes in the next 7 days"
+	for _, c := range []struct {
+		name, en, note string
+		subs           []sub
+	}{
+		{"alone", cannot, "click its row for the reason", []sub{kept}},
+		{"beside a failed read", cannot, "click its row for the reason", []sub{kept, broken}},
+		{"beside one waiting for consent", cannot, "click its row for the reason", []sub{kept, {tool: "codex", consent: rows.ConsentUnset}}},
+		{"beside a failed read and one waiting for consent", cannot, "click its row for the reason",
+			[]sub{kept, broken, {tool: "codex", consent: rows.ConsentUnset}}},
+		{"beside a good one", calm, "", []sub{kept, gravity}},
+	} {
+		p := project(c.subs...)
+		got := at(p, now).Glance
+		waits := slices.ContainsFunc(c.subs, func(s sub) bool { return s.consent == rows.ConsentUnset })
+		if waits != slices.ContainsFunc(got.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "codex" }) {
+			t.Fatalf("%s: the fixture does not list the waiting one: %+v", c.name, got.Rows)
+		}
+		zcode := slices.IndexFunc(got.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "zai" })
+		if zcode < 0 || got.Rows[zcode].Plan.EN != "Can't read · 10:19" {
+			t.Fatalf("%s: the fixture is no kept reading: %+v", c.name, got.Rows)
+		}
+		if got.Sentence.EN != c.en || got.Note.EN != c.note {
+			t.Errorf("%s: %q / %q, want %q / %q", c.name, got.Sentence.EN, got.Note.EN, c.en, c.note)
+		}
+	}
+}
+
 // The golden file is what the native drawing and the web page are held to, in both languages.
 func TestScenesMatchTheGoldenFile(t *testing.T) {
 	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai", "scenes": scenes()}, "", "  ")
@@ -257,6 +295,251 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 		if got.Sentence.ZH != c.zh || got.Note.ZH != c.note {
 			t.Errorf("%s: %q / %q, want %q / %q", c.name, got.Sentence.ZH, got.Note.ZH, c.zh, c.note)
 		}
+	}
+}
+
+func TestHeldWindowDoesNotHidePlanOutage(t *testing.T) {
+	refresh := now.Add(2 * time.Minute)
+	unknown := week(0, 26*hour)
+	unknown.ResetsAt = nil
+	for _, tc := range []struct {
+		name     string
+		short    rows.WindowInput
+		weekly   rows.WindowInput
+		sentence string
+		lane     string
+	}{
+		{"only the weekly window is exhausted", five(60, hour), week(0, 26*hour), "Codex 周额 1天1时后恢复", "-26 + | 26"},
+		{"both windows are exhausted", five(0, hour), week(0, 26*hour), "Codex 周额 1天1时后恢复", "-26 + | 26"},
+		{"one reset is unknown", five(0, hour), unknown, "现在都用不了", "-"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			makeProjection := func(windows ...rows.WindowInput) rows.Projection {
+				return project(sub{tool: "codex", plan: "prolite", windows: windows})
+			}
+			var holds rows.QuotaWindowHolds
+			initial := makeProjection(five(60, hour), week(80, 26*hour))
+			holds.Apply(&initial, "consent", 1, now)
+			heldID := initial.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+			initialRow := at(initial, now).Glance.Rows[0]
+
+			refreshed := makeProjection(tc.short, tc.weekly)
+			holds.Apply(&refreshed, "consent", 1, refresh)
+			verdict := refreshed.Rows[0].Accounts[0].QuotaDisplay[0]
+			if heldID == "" || verdict.LimitingWindowID != heldID || verdict.Available || verdict.State != rows.QuotaStateUsedUp {
+				t.Fatalf("expected a held display window and an unavailable plan, got %+v", verdict)
+			}
+			surfaces := at(refreshed, refresh)
+			if *tc.short.RemainingPercent == 0 {
+				want := "26h"
+				if tc.weekly.ResetsAt == nil {
+					want = "—"
+				}
+				widget := surfaces.Widget.Rows[0]
+				if got := widget.Value.EN + widget.Unit.EN; got != want {
+					t.Errorf("widget recovery = %q, want %q", got, want)
+				}
+				if widget.LabelLong.EN != "wk back" {
+					t.Errorf("widget recovery label = %q, want wk back", widget.LabelLong.EN)
+				}
+			}
+			glance := surfaces.Glance
+			row := glance.Rows[0]
+			if row.Label != initialRow.Label || (*tc.short.RemainingPercent > 0 && row.Value != initialRow.Value) {
+				t.Errorf("held display changed: %v %v, previously %v %v", row.Label, row.Value, initialRow.Label, initialRow.Value)
+			}
+			if glance.Sentence.ZH != tc.sentence {
+				t.Errorf("sentence = %q, want %q", glance.Sentence.ZH, tc.sentence)
+			}
+			if got := drawn(row.Lane); got != tc.lane {
+				t.Errorf("lane = %q, want %q", got, tc.lane)
+			}
+		})
+	}
+}
+
+func TestHeldWindowDoesNotHidePlanRunOut(t *testing.T) {
+	refresh := now.Add(2 * time.Minute)
+	for _, tc := range []struct {
+		name  string
+		short rows.WindowInput
+	}{
+		{"weekly forecast only", five(60, hour)},
+		{"weekly forecast is earlier", runsOut(five(60, hour), 45*time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			makeProjection := func(windows ...rows.WindowInput) rows.Projection {
+				return project(sub{tool: "codex", plan: "prolite", windows: windows})
+			}
+			var holds rows.QuotaWindowHolds
+			initial := makeProjection(five(60, hour), week(80, 26*hour))
+			holds.Apply(&initial, "consent", 1, now)
+			heldID := initial.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+			initialRow := at(initial, now).Glance.Rows[0]
+
+			refreshed := makeProjection(tc.short, runsOut(week(80, 26*hour), 30*time.Minute))
+			holds.Apply(&refreshed, "consent", 1, refresh)
+			verdict := refreshed.Rows[0].Accounts[0].QuotaDisplay[0]
+			if heldID == "" || verdict.LimitingWindowID != heldID || !verdict.Available || verdict.State != rows.QuotaStateRunsOut {
+				t.Fatalf("expected a held display window and an available plan with risk, got %+v", verdict)
+			}
+			surfaces := at(refreshed, refresh)
+			row := surfaces.Glance.Rows[0]
+			if row.Label != initialRow.Label || row.Value != initialRow.Value {
+				t.Errorf("held display changed: %v %v, previously %v %v", row.Label, row.Value, initialRow.Label, initialRow.Value)
+			}
+			if got := surfaces.Glance.Sentence.ZH; got != "Codex 周额约 28分后用完" {
+				t.Errorf("sentence = %q, want the weekly forecast", got)
+			}
+			if row.Mark != wire.SurfaceMarkWarning || surfaces.Widget.Rows[0].Mark != wire.SurfaceMarkInverted {
+				t.Errorf("warnings = %q and %q", row.Mark, surfaces.Widget.Rows[0].Mark)
+			}
+			if got := drawn(row.Lane); got != "+0.5 -26 + | 26" {
+				t.Errorf("lane = %q, want the weekly forecast outage", got)
+			}
+		})
+	}
+}
+
+func TestHeldWindowRetainsItsOwnFreshness(t *testing.T) {
+	build := func(weekly float64) rows.Projection {
+		return project(sub{tool: "codex", plan: "prolite", windows: []rows.WindowInput{five(60, hour), week(weekly, 26*hour)}})
+	}
+	var holds rows.QuotaWindowHolds
+	initial := build(80)
+	holds.Apply(&initial, "consent", 1, now)
+	heldID := initial.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+	refreshed := build(45)
+	for i := range refreshed.Rows[0].Accounts[0].Windows {
+		w := &refreshed.Rows[0].Accounts[0].Windows[i]
+		if w.ID == heldID {
+			w.ObservedAt = in(-11 * time.Minute)
+		}
+	}
+	refresh := now.Add(2 * time.Minute)
+	holds.Apply(&refreshed, "consent", 1, refresh)
+	verdict := refreshed.Rows[0].Accounts[0].QuotaDisplay[0]
+	if verdict.LimitingWindowID != heldID || verdict.State != rows.QuotaStateNormal || !verdict.Available {
+		t.Fatalf("expected a held display window and a usable plan, got %+v", verdict)
+	}
+	surfaces := at(refreshed, refresh)
+	glance, widget := surfaces.Glance.Rows[0], surfaces.Widget.Rows[0]
+	if glance.Value.EN != "60" || glance.Emphasis != wire.SurfaceEmphasisNone || glance.Plan.EN != "13m ago" ||
+		!strings.Contains(glance.Spoken.EN, "read 13 min ago") {
+		t.Errorf("Glance must show the held value with its own age: %+v", glance)
+	}
+	if widget.Value.EN != "60" || widget.Label.EN != "old" || widget.Emphasis != wire.SurfaceEmphasisNone {
+		t.Errorf("widget must caption the held value as old: %+v", widget)
+	}
+}
+
+func TestRetainedWindowAvailabilityFollowsEngine(t *testing.T) {
+	for _, tc := range []struct {
+		age       time.Duration
+		available bool
+		sentence  string
+		lane      string
+	}{
+		{45 * time.Minute, true, "No known changes in the next 7 days", "+ | 26"},
+		{70 * time.Minute, false, "Readings are out of date", "- | 26"},
+	} {
+		t.Run(tc.age.String(), func(t *testing.T) {
+			p := project(sub{tool: "codex", plan: "prolite", age: tc.age, windows: []rows.WindowInput{week(70, 26*hour)}})
+			verdict := p.Rows[0].Accounts[0].QuotaDisplay[0]
+			if verdict.State != rows.QuotaStateStale || verdict.ReadingUsable != tc.available || verdict.Available != tc.available {
+				t.Fatalf("unexpected engine verdict: %+v", verdict)
+			}
+			glance := at(p, now).Glance
+			if glance.Rows[0].Value.EN != "70" {
+				t.Errorf("kept percentage = %q, want 70", glance.Rows[0].Value.EN)
+			}
+			if got := glance.Sentence.EN; got != tc.sentence {
+				t.Errorf("sentence = %q, want %q", got, tc.sentence)
+			}
+			if got := drawn(glance.Rows[0].Lane); got != tc.lane {
+				t.Errorf("lane = %q, want %q", got, tc.lane)
+			}
+		})
+	}
+}
+
+func TestD791SurfacesDrawTheEngineAvailabilityNotice(t *testing.T) {
+	expiring := sub{tool: "codex", windows: []rows.WindowInput{five(42, time.Minute)}}
+	deadline := now.Add(time.Minute)
+	every := text("读数已过期", "Readings are out of date")
+	codex := text("Codex 读数已过期", "Codex reading is out of date")
+	wantDetail := text("下次成功读取后更新", "Updates after the next successful read.")
+
+	for _, c := range []struct {
+		name     string
+		subs     []sub
+		at       time.Time
+		forecast bool
+		heading  rows.Text
+		widget   rows.Text
+	}{
+		{"clock-only expiry", []sub{expiring}, deadline, false, every, every},
+		{"mixed current and expired", []sub{expiring, claudeOK}, deadline, false, codex, codex},
+		{"forecast still comes first in Glance", []sub{expiring, zcodeRisk}, deadline, true, codex,
+			text("ZCode / GLM 会提前用完；Codex 读数已过期", "ZCode / GLM runs out early; Codex reading is out of date")},
+		{"rebuilt after expiry", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, now, false, every, every},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			projection := project(c.subs...)
+			if c.at.After(now) {
+				before := at(projection, now)
+				if before.NextChangeAt == nil || !before.NextChangeAt.Equal(deadline) {
+					t.Fatalf("next change = %v, want expiry deadline %v", before.NextChangeAt, deadline)
+				}
+			}
+			got := at(projection, c.at, func(in *Input) { in.Params.Seen = ptr([]string{}) })
+			if got.Widget.Sentence != c.widget || got.Widget.Note != wantDetail {
+				t.Errorf("widget notice = %+v / %+v, want %+v / %+v", got.Widget.Sentence, got.Widget.Note, c.widget, wantDetail)
+			}
+			if c.forecast {
+				if got.Glance.Note.EN != "Estimate at the current pace" {
+					t.Errorf("Glance lost its forecast: %+v / %+v", got.Glance.Sentence, got.Glance.Note)
+				}
+			} else if got.Glance.Sentence != c.heading || got.Glance.Note != wantDetail {
+				t.Errorf("Glance notice = %+v / %+v, want %+v / %+v", got.Glance.Sentence, got.Glance.Note, c.heading, wantDetail)
+			}
+		})
+	}
+}
+
+// One old reading never sounds like all of them: beside a usable reading, used up or not, the notice names the old ones.
+func TestD791TheExpiryNoticeNamesTheOldReadingsBesideAUsableOne(t *testing.T) {
+	old := func(tool string) sub {
+		return sub{tool: tool, windows: []rows.WindowInput{five(42, -time.Minute)}}
+	}
+	spentBeyondTheRange := sub{tool: "cursor", plan: "pro", windows: []rows.WindowInput{month(0, 310*hour)}}
+	for _, c := range []struct {
+		name         string
+		subs         []sub
+		want, widget rows.Text
+	}{
+		{"two old beside a current one", []sub{old("codex"), old("claude"), gravity},
+			text("Claude Code、Codex 读数已过期", "Claude Code, Codex readings are out of date"),
+			text("Claude Code、Codex 读数已过期", "Claude Code, Codex readings are out of date")},
+		{"old beside a current one that is used up", []sub{old("codex"), spentBeyondTheRange},
+			text("Codex 读数已过期", "Codex reading is out of date"),
+			text("Cursor 已用完；Codex 读数已过期", "Cursor used up; Codex reading is out of date")},
+		{"every reading old", []sub{old("codex"), old("claude")}, text("读数已过期", "Readings are out of date"),
+			text("读数已过期", "Readings are out of date")},
+	} {
+		got := at(project(c.subs...), now)
+		if got.Glance.Sentence != c.want || got.Widget.Sentence != c.widget {
+			t.Errorf("%s: %+v / %+v, want %+v / %+v", c.name, got.Glance.Sentence, got.Widget.Sentence, c.want, c.widget)
+		}
+	}
+}
+
+// What comes back goes ahead of the expiry notice, directly after a run-out (D26 8, #2644).
+func TestD791AReturnComesBeforeTheExpiryNotice(t *testing.T) {
+	expired := sub{tool: "claude", windows: []rows.WindowInput{five(42, -time.Minute)}}
+	got := at(project(codexOut, expired), now).Glance
+	if got.Sentence != text("Codex 周额 1天2时后恢复", "Codex weekly back in 1d 2h") || got.Note != (rows.Text{}) {
+		t.Errorf("sentence = %+v / %+v, want the return ahead of the expiry notice", got.Sentence, got.Note)
 	}
 }
 
@@ -540,6 +823,9 @@ func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
 		{"two records", "有 2 条未读记录", "2 unread records", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour), record(2 * hour)}},
 		{"an expired record is no record", "", "", []sub{claudeOK}, []wire.UnreadRecord{record(-time.Minute)}},
 		{"after the marks", "ZCode / GLM 会提前用完；有 1 条未读记录", "ZCode / GLM runs out early; 1 unread record", []sub{claudeOK, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
+		{"after the expiry notice", "读数已过期；有 1 条未读记录", "Readings are out of date; 1 unread record", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, []wire.UnreadRecord{record(time.Hour)}},
+		{"marks, then the expiry notice, then the records", "ZCode / GLM 会提前用完；Codex 读数已过期；有 1 条未读记录", "ZCode / GLM runs out early; Codex reading is out of date; 1 unread record",
+			[]sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
 	} {
 		got := at(project(c.subs...), now, func(in *Input) { in.Unread = c.unread }).Widget.Sentence
 		if got.ZH != c.zh || got.EN != c.en {

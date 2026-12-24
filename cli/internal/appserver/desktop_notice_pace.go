@@ -5,7 +5,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
@@ -30,11 +29,16 @@ func DesktopQuotaPace(_ quota.Report, _ rows.Row, _ rows.Account, window rows.Wi
 		if !ok || !facts.TooFast() && !facts.NearlyOut() {
 			return nil
 		}
-		fact.Key, fact.DaysBegun = wire.DesktopPaceNearlyOut, facts.DaysBegun
+		fact.Key, fact.DaysBegun = DesktopPaceNearlyOut, facts.DaysBegun
 		if facts.TooFast() {
-			fact.Key = wire.DesktopPaceTooFast
+			fact.Key = DesktopPaceTooFast
 		} else {
 			fact.ValidUntil = minTime(fact.ValidUntil, window.ResetsAt.Add(-time.Duration(quota.NearMinResetMinutes)*time.Minute))
+		}
+		// The days begun, and with them the even share, step up a full minute into the next day.
+		if facts.DaysBegun < facts.DaysTotal {
+			left := input.WindowMinutes - facts.DaysBegun*24*60 - 1
+			fact.ValidUntil = minTime(fact.ValidUntil, window.ResetsAt.Add(-time.Duration(left)*time.Minute))
 		}
 		// State the cycle-average deadline from the actual observation.
 		// Rechecking an unchanged reading must not move that deadline.
@@ -56,7 +60,7 @@ func DesktopQuotaPace(_ quota.Report, _ rows.Row, _ rows.Account, window rows.Wi
 		if input.FiveHourRunout(now) == nil {
 			return nil
 		}
-		fact.Key, fact.RunsOutAt = wire.DesktopPaceFiveHour, outlook.RunsOutAt
+		fact.Key, fact.RunsOutAt = DesktopPaceFiveHour, outlook.RunsOutAt
 	default:
 		return nil
 	}

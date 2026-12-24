@@ -182,7 +182,7 @@ func antigravityAgyAtLeast(v, min [3]int) bool {
 func antigravityAgyEnv(stubDir string) []string {
 	env := make([]string, 0, len(os.Environ())+3)
 	path := "/usr/bin:/bin"
-	for _, kv := range os.Environ() {
+	for _, kv := range toolcli.Environment(os.Environ()) {
 		k, v, _ := strings.Cut(kv, "=")
 		switch k {
 		case "PATH":
@@ -355,9 +355,11 @@ func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
 			Name string `json:"name"`
 			Data *struct {
 				Groups []struct {
-					Name    string `json:"name"`
+					Name    string          `json:"name"`
+					About   json.RawMessage `json:"description"`
 					Buckets []struct {
 						ID       string          `json:"id"`
+						Note     json.RawMessage `json:"description"`
 						Window   string          `json:"window"`
 						Fraction *float64        `json:"remaining_fraction"`
 						Reset    json.RawMessage `json:"reset_time"`
@@ -392,18 +394,28 @@ func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
 		Fraction  *float64        `json:"remainingFraction"`
 		ResetTime json.RawMessage `json:"resetTime,omitempty"`
 		Disabled  bool            `json:"disabled"`
+		Note      string          `json:"description,omitempty"`
 	}
 	type group struct {
-		DisplayName string   `json:"displayName"`
-		Buckets     []bucket `json:"buckets"`
+		DisplayName string          `json:"displayName"`
+		Description json.RawMessage `json:"description,omitempty"`
+		Buckets     []bucket        `json:"buckets"`
 	}
 	var summary struct {
 		Groups []group `json:"groups"`
 	}
 	for _, g := range r.Command.Data.Groups {
-		out := group{DisplayName: g.Name}
+		out := group{DisplayName: g.Name, Description: g.About}
 		for _, bk := range g.Buckets {
-			out.Buckets = append(out.Buckets, bucket{BucketID: bk.ID, Window: bk.Window, Fraction: bk.Fraction, ResetTime: bk.Reset, Disabled: bk.Disabled})
+			var note string
+			if json.Unmarshal(bk.Note, &note) != nil {
+				note = "" // a note that is not text is ignored (Token Monitor probe.js:quotaSummaryWindows)
+			}
+			reset := bk.Reset
+			if string(reset) == `""` {
+				reset = nil // an empty reset is no reset, like an omitted one (Token Monitor cliQuota.js:parseCliUsage)
+			}
+			out.Buckets = append(out.Buckets, bucket{BucketID: bk.ID, Window: bk.Window, Fraction: bk.Fraction, ResetTime: reset, Disabled: bk.Disabled, Note: note})
 		}
 		summary.Groups = append(summary.Groups, out)
 	}

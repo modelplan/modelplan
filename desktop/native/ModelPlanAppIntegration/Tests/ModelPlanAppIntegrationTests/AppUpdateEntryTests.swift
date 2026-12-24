@@ -6,12 +6,12 @@ import XCTest
 import ModelPlanEngineStore
 import ModelPlanEngineClient
 import ModelPlanWire
+import ModelPlanCockpitWeb
 @testable import ModelPlanAppIntegration
 
 /// Records what the app asks of the updater (no Sparkle).
 @MainActor private final class RecordingUpdater: AppUpdateServing {
-    var onStateChange: ((SettingsUpdateState, String?) -> Void)?
-    var lastUpdateCheckDate: Date?
+    var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
     var starts: [(Bool, UpdateChannel)] = []
     var applies: [(Bool, UpdateChannel)] = []
     var checks = 0
@@ -56,10 +56,9 @@ private actor IdleEngineClient: EngineClient {
         let settingsStore = try SettingsStore(url: profile.appendingPathComponent("settings.json"))
         try await settingsStore.update { $0.automaticUpdates = false; $0.updateChannel = .beta }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
-            settingsStore: settingsStore, createsNativePanels: false, edition: .official,
+            settingsStore: settingsStore, createsNativePanels: false,
             makeClient: { _, store in IdleEngineClient(store: store) },
             makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
-        app.usesPackagedTEDeck = true
         let updater = RecordingUpdater()
         app.updateService = updater
         XCTAssertNil(app.settingsHost.application.editor.snapshot, "cold launch: nothing loaded before prepare()")
@@ -69,39 +68,73 @@ private actor IdleEngineClient: EngineClient {
         XCTAssertEqual(updater.starts.first?.1, .beta)
         try app.settingsHost.application.editor.request(.checkForUpdates)
         XCTAssertEqual(updater.checks, 1, "Check for updates reaches the updater")
-        let editor = app.settingsHost.application.editor
-        try await editor.commit(SettingsB21Edit.language(.chinese))
-        try await editor.commit(SettingsB21Edit.automaticUpdates(true))
-        let about = TEAboutSection(editor: editor, finish: .silver)
-        about.page.frame = NSRect(x: 0, y: 0, width: 464, height: 650)
-        func notes() -> [String] {
-            about.page.layoutSubtreeIfNeeded()
-            return about.page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
-        }
-        updater.onStateChange?(.current, nil)
-        XCTAssertTrue(notes().contains("已是最新"))
-        for minute in [12, 16] {
-            updater.lastUpdateCheckDate = Calendar.current.date(bySettingHour: 10, minute: minute, second: 0, of: Date())
-            updater.onStateChange?(.current, nil)
-            XCTAssertTrue(notes().contains("已是最新 · 今天 10:\(minute) 检查过"))
-        }
-        updater.onStateChange?(.available, "1.2.0")
+        let offer = AppUpdateOffer(buildVersion: "120", displayVersion: "1.2.0")
+        updater.onStateChange?(.available, offer)
         XCTAssertEqual(app.settingsHost.application.editor.context.updateState, .available)
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
-
-        XCTAssertTrue(app.teStatusHasUnread, "the update offer alone lights the shared status dot")
-        let offer = try XCTUnwrap(app.teUpdateReminder)
-        app.acknowledgeTEUpdate(offer)
-        XCTAssertFalse(app.teStatusHasUnread)
-        XCTAssertEqual(editor.context.availableUpdateVersion, "1.2.0")
-        let menu = try XCTUnwrap(app.liveStatusMenu)
-        let install = try XCTUnwrap(menu.items.firstIndex { $0.accessibilityIdentifier() == "status.installUpdate" })
-        menu.performActionForItem(at: install)
-        XCTAssertEqual(updater.checks, 2)
-
-        try await editor.commit(SettingsB21Edit.automaticUpdates(false))
-        updater.onStateChange?(.available, "1.3.0")
+        XCTAssertNil(app.teUpdateReminder, "Automatic checks off: a manual offer never creates an unread reminder")
+        try await app.settingsHost.application.editor.commit(SettingsB21Edit.automaticUpdates(true))
+        let id = try XCTUnwrap(app.teUpdateReminder)
+        app.acknowledgeTEUpdate(id)
         XCTAssertNil(app.teUpdateReminder)
-        XCTAssertFalse(app.teStatusHasUnread)
+        XCTAssertEqual(app.teUpdateAlert, .init(id: id, read: true), "A read offer stays listed while it is offered")
+        XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
+        var reminderChanges = 0
+        app.onTEReminderChange = { reminderChanges += 1 }
+        updater.onStateChange?(.available, offer)
+        XCTAssertNil(app.teUpdateReminder, "Repeated delivery of the same offer stays read")
+        XCTAssertEqual(reminderChanges, 0)
+        updater.onStateChange?(.available, .init(buildVersion: "121", displayVersion: "1.2.0"))
+        let next = try XCTUnwrap(app.teUpdateReminder)
+        XCTAssertNotEqual(next, id)
+        XCTAssertEqual(reminderChanges, 1, "Publish the new unread offer even when the About row is unchanged")
+        XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
+        app.acknowledgeTEUpdate(id)
+        XCTAssertEqual(app.teUpdateReminder, next)
+        app.acknowledgeTEUpdate(next)
+        XCTAssertNil(app.teUpdateReminder)
+        updater.onStateChange?(.failed, nil)
+        XCTAssertEqual(app.teUpdateAlert, .init(id: next, read: true), "A failed check keeps the read row")
+        updater.onStateChange?(.current, nil)
+        XCTAssertNil(app.teUpdateAlert, "Installed or withdrawn: the row leaves the list")
+
+        // Restart: the same build is found again and stays read.
+        let relaunched = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: try SettingsStore(url: profile.appendingPathComponent("settings.json")), createsNativePanels: false,
+            makeClient: { _, store in IdleEngineClient(store: store) },
+            makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
+        let again = RecordingUpdater()
+        relaunched.updateService = again
+        await relaunched.prepare()
+        again.onStateChange?(.available, .init(buildVersion: "121", displayVersion: "1.2.0"))
+        XCTAssertEqual(relaunched.teUpdateAlert?.read, true)
+        XCTAssertNil(relaunched.teUpdateReminder)
+    }
+
+    /// The production writer through to the page text: local time, both languages, no machine strings.
+    func testRefreshRepliesReachDiagnosticsAsLocalTimeAndPlainWords() async throws {
+        _ = NSApplication.shared
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("refresh-history-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let moment = Date(timeIntervalSince1970: 1_797_768_180) // 2026-12-20T12:03:00Z
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: try SettingsStore(url: profile.appendingPathComponent("settings.json")), createsNativePanels: false,
+            deadlineNow: { moment },
+            makeClient: { _, store in IdleEngineClient(store: store) },
+            makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
+        await app.prepare()
+        let delivery = EngineDeliveryContext(sessionID: "synthetic-update-entry", floor: .init(storeEpoch: "synthetic-update-entry", generation: 1), revision: 1)
+        let scheduled = [try WireRefreshScheduled(scope: "a", at: WireTimestamp("2026-12-20T12:03:00Z")),
+                         try WireRefreshScheduled(scope: "b", at: WireTimestamp("2026-12-20T12:03:00Z"), disabledReason: .cooldown)]
+        let envelope = try WireEnvelope(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch, consentGeneration: 1, data: scheduled)
+        await app.composition.store.consume(.response(requestID: .string("synthetic-refresh"), .refresh(.init(envelope: envelope, delivery: delivery))))
+        var context = app.settingsHost.application.editor.context
+        context.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        for (language, expected) in [(SettingsLanguage.english, "Dec 20, 20:03 · Refresh started: 1; Skipped (just refreshed): 1"),
+                                     (.chinese, "12月20日 20:03 · 开始刷新 1 项；刚刷新过，跳过 1 项")] {
+            var preferences = SettingsPreferences(); preferences.language = language
+            let rows = try SettingsCatalogue.rows(preferences: preferences, context: context, paneID: "diagnostics")
+            XCTAssertEqual(rows.first { $0.key == .refreshHistory }?.value, .text(expected))
+        }
     }
 }

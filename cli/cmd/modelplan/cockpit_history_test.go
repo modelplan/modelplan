@@ -4,8 +4,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
@@ -36,6 +40,21 @@ func historyLedger(t *testing.T, epoch string, now time.Time) speed.PerfLedger {
 			TokenKinds:       speed.TokenKinds{InputTokens: i(100), CacheReadTokens: i(900), CacheWriteTokens: i(100)},
 			ObservedRequests: 3, ObservedOutputTokens: 300, EligibleRequests: 2, EligibleOutputTokens: 200, GenMs: 10000},
 	}}
+}
+
+// boundFixtureSessions supplies the session identity underlying synthetic source rows.
+func boundFixtureSessions(rows []speed.PerfRow, refs map[string]string) []speed.PerfSession {
+	var sessions []speed.PerfSession
+	for i, row := range rows {
+		ref := refs[row.Source]
+		if ref == "" || row.Origin == speed.OriginImport {
+			continue
+		}
+		at, _ := time.ParseInLocation(time.DateOnly, row.Day, time.Local)
+		kinds := row.TokenKinds
+		sessions = append(sessions, speed.PerfSession{GrantEpoch: row.GrantEpoch, Ref: fmt.Sprintf("%016x", i+1), Key: fmt.Sprint(i), Source: row.Source, SubscriptionRef: ref, FirstAt: at, LastAt: at, Days: []speed.SessionDay{{Day: row.Day, Model: row.Model, Kinds: &kinds, ObservedRequests: row.ObservedRequests, ObservedOutputTokens: row.ObservedOutputTokens}}})
+	}
+	return sessions
 }
 
 func writeHistoryLedger(t *testing.T, cache string, ledger speed.PerfLedger) {
@@ -85,14 +104,22 @@ func TestCockpitHistoryBindsWindowsAndRanks(t *testing.T) {
 		t.Fatalf("subscriptions: %+v", data.Subscriptions)
 	}
 	codex := data.Subscriptions[0].Sources[0]
-	if codex.Source != "codex" || codex.BindingBasis != "source-wide-current-binding" {
+	if codex.Source != "codex" || codex.BindingBasis != "session-binding" {
 		t.Fatalf("binding basis: %+v", codex)
 	}
-	w7, w30 := codex.Recent7d, codex.Recent30d
-	if *w7.InputTokens != 1000 || *w7.CacheReadTokens != 4000 || w7.OutputTokens != 2000 || *w7.CacheHitRatio != 0.8 || *w7.GenerationTps != 60 {
+	if codex.Recent30d.OutputTokens != 0 {
+		t.Fatal("sessionless source history assigned to subscription")
+	}
+	// Source timing is still available on the original source view, without account attribution.
+	sourceView := speed.PerfView{Ledger: historyLedger(t, state.StoreEpoch, now), OK: true, Now: now}
+	windows := sourceView.HistoryWindows()
+	w7, w30 := windows[1].Recent7d, windows[1].Recent30d
+	ratio7 := float64(*w7.CacheReadTokens) / float64(*w7.CacheReadTokens+*w7.InputTokens)
+	ratio30 := float64(*w30.CacheReadTokens) / float64(*w30.CacheReadTokens+*w30.InputTokens)
+	if *w7.InputTokens != 1000 || *w7.CacheReadTokens != 4000 || w7.ObservedOutputTokens != 2000 || ratio7 != 0.8 || float64(w7.EligibleOutputTokens)/(float64(w7.GenMs)/1000) != 60 {
 		t.Fatalf("codex 7d: %+v", w7)
 	}
-	if w30.CacheWriteTokens != nil || *w30.CacheReadTokens != 4500 || *w30.CacheHitRatio != 0.75 || *w30.GenerationTps != 48.9 {
+	if w30.CacheWriteTokens != nil || *w30.CacheReadTokens != 4500 || ratio30 != 0.75 || math.Round(float64(w30.EligibleOutputTokens)/(float64(w30.GenMs)/1000)*10)/10 != 48.9 {
 		t.Fatalf("codex 30d keeps unknown cache write: %+v", w30)
 	}
 	// claude-code's unknown cache sums stay null on the wire, never zero.
@@ -208,5 +235,57 @@ func TestReadCockpitOmitsHistoryWithoutNegotiation(t *testing.T) {
 	b, _ := json.Marshal(data)
 	if strings.Contains(string(b), `"history"`) {
 		t.Fatal("client without cockpitHistoryV1 received history")
+	}
+}
+
+// #2271: the notice belongs to the tool row. An account without a bound subscription, and a row with
+// no account yet, explain their empty history too, and neither gains subscription history (#2375).
+func TestReadCockpitExplainsEmptyHistoryWithoutBoundSubscription(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "0123456789abcdef"
+	view := appserver.View{Stamp: appserver.Stamp{Epoch: state.StoreEpoch, Generation: state.Generation}, Scopes: []string{consent.ScopeCodexLocalHistory},
+		Projection: rows.Projection{RowsVersion: rows.Version, Rows: []rows.Row{
+			{ID: "copilot", Accounts: []rows.Account{{}}},
+			{ID: "grok", Accounts: []rows.Account{{SubscriptionRef: &ref}, {}}},
+			{ID: "kimi"},
+			{ID: "codex", Accounts: []rows.Account{{}}}, // no local-history reader, so no notice
+		}}}
+	source := sharedCockpit{backend: cockpitViewBackend{view: view}, cache: t.TempDir()}
+	ctx := appserver.WithCockpitHistoryForTest(context.Background())
+	admission, err := source.AdmitCockpit(ctx, view.Stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := source.ReadCockpit(ctx, admission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []wire.CockpitProviderHistory{{Tool: "copilot", Availability: "consent_required"},
+		{Tool: "grok", Availability: "consent_required"}, {Tool: "kimi", Availability: "consent_required"}}
+	if data.History == nil || !slices.Equal(data.History.ProviderHistory, want) {
+		t.Fatalf("history notices: %+v", data.History)
+	}
+	if len(data.History.Subscriptions) != 0 {
+		t.Fatalf("unbound history gained a subscription: %+v", data.History.Subscriptions)
+	}
+}
+
+func TestCockpitProviderHistoryRequiresIndependentConsent(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	toolRows := []rows.Row{{ID: "antigravity"}}
+	statuses := cockpitProviderHistory(t.TempDir(), toolRows, []string{consent.ScopeAntigravityRuntimeUsage}, consent.Capture(), time.Now())
+	if len(statuses) != 1 || statuses[0].Tool != "antigravity" || statuses[0].Availability != "consent_required" {
+		t.Fatalf("history status: %+v", statuses)
 	}
 }

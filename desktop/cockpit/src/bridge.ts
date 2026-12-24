@@ -8,20 +8,20 @@ import { cockpitMembers } from './members.js';
 import {forgetReserveReadings} from './reset-evidence.js';
 import {effectiveRedBelow,effectiveYellowBelow,type RedBelow} from './threshold.js';
 import {isCockpitRange,type CockpitRange} from './range.js';
-import {parsePluginState,type PluginState} from './plugin-state.js';
+import {parsePluginState,pluginStateFault,type PluginState} from './plugin-state.js';
 import {PLUGIN_ID} from './plugin-registry.js';
 import {validDetection,type DetectedTool} from './first-run-detection.js';
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 export interface Context { readonly sessionId:string; readonly storeEpoch:string; readonly generation:string; readonly viewRevision:string }
 export interface BridgeSource { readonly origin:string; readonly isMainFrame:boolean }
-export interface Appearance { readonly theme:'day'|'night'; readonly locale:'en'|'zh-CN'; readonly reduceMotion:boolean; readonly reduceTransparency:boolean; readonly showProjectNames:boolean; readonly teContrast?:boolean; readonly teKeySounds?:boolean; readonly teSelfTest?:boolean; readonly teMotionOff?:boolean; readonly teTour?:boolean; readonly teCanUpdate?:boolean; readonly teUpdateReminder?:string }
+export interface Appearance { readonly theme:'day'|'night'; readonly locale:'en'|'zh-CN'; readonly reduceMotion:boolean; readonly reduceTransparency:boolean; readonly showProjectNames:boolean; readonly teContrast?:boolean; readonly teKeySounds?:boolean; readonly teSelfTest?:boolean; readonly teMotionOff?:boolean; readonly teTour?:boolean; readonly teCanUpdate?:boolean; readonly teSteadyLamp?:boolean; readonly teUpdateReminder?:string; readonly teUpdateRead?:boolean }
 export type LiveAppearance = Appearance;
 /** D604: deep graphite (default) or the original side-frame grey. */
 export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
 export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOffText?:WireText }
-export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'teAcknowledgeUpdate'|'openReaderPermissions'|'glanceToDeck'|'glanceOpenMember'|'glanceEscape'|'glanceDismiss'|'glanceConsent';
+export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'historyConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'teAcknowledgeUpdate'|'openReaderPermissions'|'glanceToDeck'|'glanceOpenMember'|'glanceEscape'|'glanceDismiss'|'glanceConsent';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
   {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
@@ -30,7 +30,7 @@ export type HostMessage = Header & (
   {readonly type:'ignition'; readonly on:boolean} |
   {readonly type:'select'; readonly model:string|null} |
   {readonly type:'fieldClosed'} |
-  /** Spec 1.3 / D695 (TE Glance form): the Deck is open elsewhere, so the top key reads 到完整面板 instead of 展开. No receipt. */
+  /** Spec 1.3 / D908 (TE Glance form): the Deck is open elsewhere, so the top key swaps its mark. No receipt. */
   {readonly type:'glance'; readonly offersDeck:boolean} |
   /** #1756 (TE Deck): open the consent disclosure of this detected tool (Glance's "Allow in the Deck" handed it over). No receipt. */
   {readonly type:'consentReview'; readonly tool:string} |
@@ -73,7 +73,7 @@ export interface CockpitView {
   selectModel?(id:string|null):void;
   /** Owner 11-19 (#1062): the enlarged field just closed (any close path); the porthole ignores its bounce. */
   fieldClosed?():void;
-  /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到完整面板). */
+  /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到面板). */
   glance?(offersDeck:boolean):void;
   /** P2-22: present only while the native shell draws the machine (te-hardware v1, skins/te/hardware.ts). */
   readonly hardware?:{view(context:string,viewRevision:number):void;receive(input:HardwareInput):boolean}|undefined;
@@ -88,7 +88,8 @@ export interface CockpitView {
   active(active:boolean,now?:number):void;
   /** Open = visible and not occluded (key or not); plugins sample only while this is true (D124). */
   visible?(visible:boolean):void;
-  /** Host plugin state; false when it does not fit this page's registry rules. */
+  /** Host plugin state; false when it does not fit this page's registry rules. Absent on a page without plugin columns
+   *  (the TE Deck and Glance), which takes the message and does nothing with it. */
   plugins?(state:PluginState):boolean;
   pluginData?(id:string,data:unknown):boolean;
   /** D466: the host's shared news clock answers. */
@@ -136,14 +137,14 @@ export function dataFingerprint(data:unknown):string {
   for(let i=0;i<text.length;i++){hash^=text.charCodeAt(i);hash=Math.imul(hash,0x01000193)>>>0;}
   return text.length.toString(36)+':'+hash.toString(36);
 }
-const teAppearanceKeys=['teContrast','teKeySounds','teSelfTest','teMotionOff','teTour','teCanUpdate'] as const;
-const tePresentationKeys=[...teAppearanceKeys,'teUpdateReminder'] as const;
+const teAppearanceKeys=['teContrast','teKeySounds','teSelfTest','teMotionOff','teTour','teCanUpdate','teSteadyLamp'] as const;
+const tePresentationKeys=[...teAppearanceKeys,'teUpdateReminder','teUpdateRead'] as const;
 function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:unknown)=>void):HostMessage|null {
   if(typeof raw!=='string'||raw.length>MAX_MESSAGE_BYTES||new TextEncoder().encode(raw).length>MAX_MESSAGE_BYTES) return no('msg.size');
   let m:unknown; try {m=parseMessage(raw);} catch {return no('msg.parse');}
   if(!record(m)||m.version!==2||!uuid(m.pageId)||!uuid(m.requestId)||!uint(m.sequence)||!uuid(m.sessionId)||!identity(m.storeEpoch)||['unavailable','legacy'].includes(m.storeEpoch)||!uint(m.generation)||!uint(m.viewRevision)) return no('msg.header');
   const keys=(extra:string[]=[],optional:string[]=[])=>exact(m,[...header,'type',...extra,...optional.filter(key=>Object.hasOwn(m,key))]);
-  const validTEAppearance=(v:Record<string,unknown>)=>teAppearanceKeys.every(key=>v[key]===undefined||typeof v[key]==='boolean') && (v.teUpdateReminder===undefined || uuid(v.teUpdateReminder));
+  const validTEAppearance=(v:Record<string,unknown>)=>teAppearanceKeys.every(key=>v[key]===undefined||typeof v[key]==='boolean') && (v.teUpdateReminder===undefined || uuid(v.teUpdateReminder)) && (v.teUpdateRead===undefined || typeof v.teUpdateRead==='boolean');
   const validAppearance=(v:unknown):boolean=>record(v)&&exact(v,['theme','locale','reduceMotion','reduceTransparency','showProjectNames',...tePresentationKeys.filter(key=>Object.hasOwn(v,key))])&&validTEAppearance(v)&&typeof v.showProjectNames==='boolean'&&['day','night'].includes(v.theme as string)&&['en','zh-CN'].includes(v.locale as string)&&typeof v.reduceMotion==='boolean'&&typeof v.reduceTransparency==='boolean';
   const validScope=(v:unknown):boolean=>{if(typeof v!=='string')return false;if(v==='all'||/^[a-f0-9]{16}$/.test(v))return true;const parts=v.split('#');let last=parts.pop()??'';if(/^\d+$/.test(last)){if(!/^[1-9]\d*$/.test(last)||Number(last)>1024)return false;last=parts.pop()??'';}return identity(parts.join('#'))&&['saved_login_api','runtime_rpc','local_log','api_key_api','local_sqlite','status_line','browser_session','manual','unknown'].includes(last);};
   // D244: the saved member order is member keys only, at most 256, no repeats.
@@ -174,7 +175,10 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     case 'hardware': if(!keys(['visible','occluded','key','input'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')||!conforms(m.input,{$ref:'#/$defs/HardwareInput'},hardwareDefinitions)) return no('hardware.fields'); break;
     case 'tick': if(!keys(['nowUnixMs','reason'])||!timestamp(m.nowUnixMs)||!['deadline','show','wake','unlock','clockChange'].includes(m.reason as string)) return no('tick.fields'); break;
     case 'clear': case 'unload': if(!keys()) return no('clear.keys'); break;
-    case 'plugins': if(!keys(['plugins'])||!parsePluginState(m.plugins)) return no('plugins.fields'); break;
+    case 'plugins': {
+      if(!keys(['plugins'])) return no('plugins.fields.keys');
+      const fault=pluginStateFault(m.plugins);if(fault) return no('plugins.fields.'+fault);
+    } break;
     case 'pluginData': if(!keys(['id','data'])||typeof m.id!=='string'||!PLUGIN_ID.test(m.id)) return no('pluginData.fields'); break;
     case 'pluginScreen': if(!keys(['id'])||typeof m.id!=='string'||!PLUGIN_ID.test(m.id)) return no('pluginScreen.fields'); break;
     case 'news': if(!keys(['items'])||!Array.isArray(m.items)||m.items.length>64||!m.items.every(x=>exact(x,['id','status','untilUnixMs'])&&identity(x.id)&&(x.status==='announced'||x.status==='confirmed')&&(x.untilUnixMs===null||timestamp(x.untilUnixMs)))) return no('news.fields'); break;
@@ -361,7 +365,8 @@ export class CockpitBridge {
       case 'plugins':
         // A host that sends its plugin state also accepts the page's plugin edits (pluginsEdit).
         {const before=this.pluginsNegotiated;this.pluginsNegotiated=true;
-        if(!this.view.plugins?.(m.plugins)){this.pluginsNegotiated=before;return this.no('plugins.view');}}
+        // Only a view's own `false` refuses: a page without plugin columns has no handler, and that is not a refusal (#2998).
+        if(this.view.plugins?.(m.plugins)===false){this.pluginsNegotiated=before;return this.no('plugins.view');}}
         this.sequence=BigInt(m.sequence);return true;
       case 'pluginData':
         // Readings are only for a host that negotiated plugins and only reach a running plugin.
@@ -427,16 +432,16 @@ export class CockpitBridge {
   private detectedIds=new Set<string>();
   action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
     const resetsTape = action === 'deckTape' && tool === 'now' && !this.ended && !this.cleared;
-    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions','glanceToDeck','glanceOpenMember','glanceEscape','glanceDismiss','glanceConsent'].includes(action)) return false;
+    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions','glanceToDeck','glanceOpenMember','glanceEscape','glanceDismiss','glanceConsent'].includes(action)) return false;
     // #1756: Glance hands a consent disclosure to the Deck, by the tool's id.
-    if (action === 'teAcknowledgeUpdate') {
-      if (!uuid(tool)) return false;
-      this.emit('action', this.requestId(), { action, key: tool });
-      return true;
-    }
     if(action==='glanceConsent') {
       if(!tool||!identity(tool))return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;
+    }
+    if (action === 'teAcknowledgeUpdate') {
+      if (!tool || !uuid(tool)) return false;
+      this.emit('action', this.requestId(), { action, key: tool });
+      return true;
     }
     if (action === 'deckTape') {
       if (!this.hasDisplay || !tool || !(tool === 'now' || /^[0-9]{13}$/.test(tool))) return false;
@@ -444,6 +449,10 @@ export class CockpitBridge {
       return true;
     }
     // b8-owner-55 (D549): open Settings › Subscriptions at one detected tool's row, the detected section or the supported list.
+    if(action==='historyConsent') {
+      if(tool!=='antigravity'||!this.detectedIds.has(tool))return false;
+      this.emit('action',this.requestId(),{action,key:tool});return true;
+    }
     if(action==='openSettingsRow') {
       if(!tool||!(tool==='supported'||tool==='detected'||this.detectedIds.has(tool)))return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;

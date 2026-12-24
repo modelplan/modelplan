@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 import type { HardwareDisabledPart, HardwareFocus, HardwareFrame, HardwareInput, HardwareInputEvent, HardwareLamp, HardwareLegend, HardwareTier } from '../../../generated/hardware.js';
 import { COCKPIT_RANGES } from '../../range.js';
-import { armTapeReturn } from './tape-input.js';
+import { keepTape } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { effortMark } from './dot.js';
-import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, showLockedKeyHint } from './input.js';
+import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, modelsWaiting, showLockedKeyHint } from './input.js';
 import type { TE } from './state.js';
+import { leverPosition } from './tape-push.js';
 
 export type TELegend = Omit<HardwareLegend, 'partId'>;
 
@@ -36,6 +37,7 @@ export interface TEHardware {
 
 const LCD = 'lcd-main', KNOB = 'knob';
 const tiers: readonly (readonly [HardwareTier, string])[] = [['L', 'low'], ['M', 'medium'], ['H', 'high'], ['XH', 'xhigh'], ['MAX', 'max']];
+const tierPartId = (index: number) => 'knob-tier-' + tiers[index][0].toLowerCase();
 
 export function mountHardware(c: TE, port: HardwarePort): TEHardware {
   const { signal } = c.abort;
@@ -79,7 +81,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       if (button.disabled && (id.startsWith('key-sub-') || id.startsWith('key-model-'))) continue;
       const partId = id + '-lamp';
       if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
-      else if (button.dataset.running === 'true') list.push({ partId, state: 'white', breathing: c.root.dataset.reduceMotion !== 'true' });
+      else if (button.dataset.running === 'true') list.push({ partId, state: 'white', breathing: c.root.dataset.reduceMotion !== 'true' && c.root.dataset.steadyLamp !== 'true' });
       else list.push({ partId, state: Number(button.dataset.unread) > 0 ? 'white' : 'off' });
     }
     return list;
@@ -87,7 +89,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
 
   function disabled(): HardwareDisabledPart[] {
     const words = teHardwareWords[c.appearance.locale];
-    const waiting = !c.models.length && c.rows.some(row => row.consent);
+    const waiting = modelsWaiting(c);
     const list: HardwareDisabledPart[] = [];
     for (const [partId, button] of parts) {
       if (!button.disabled) continue;
@@ -95,7 +97,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         (waiting ? words.locked : partId === KNOB ? words.noTiers : words.noMoreModels) });
     }
     if (!dial.disabled) tierKeys.forEach((button, index) => {
-      if (button.disabled) list.push({ partId: 'knob-tier-' + tiers[index][0].toLowerCase(), reason: words.noTier });
+      if (button.disabled) list.push({ partId: tierPartId(index), reason: words.noTier });
     });
     return list;
   }
@@ -115,9 +117,12 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       else if (owner && !next && !focus && beforeOverlay) requestFocus(beforeOverlay);
       owner = next;
     }
-    const currentTier = dial.disabled ? undefined : tierOf(dialModel(c)?.current);
+    const model = dialModel(c);
+    const currentTier = dial.disabled ? undefined : tierOf(model?.current);
     const previewTier = dial.disabled || c.holdingDial ? undefined : tierOf(c.preview);
-    const recommendedTier = tierOf(dialModel(c)?.model.recommended);
+    const recommendedTier = tierOf(model?.model.recommended);
+    const fallbackTier = !dial.disabled && !currentTier && !recommendedTier && model?.ladder?.baseline?.basis === 'fallback' ?
+      tierOf(model.base) : undefined;
     const tour = c.tour.frame();
     const words = teHardwareWords[c.appearance.locale];
     const tourParts = tour ? [...parts].filter(([, button]) => c.tour.allows(button)).map(([id]) => id) : [];
@@ -131,7 +136,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       ...(inputLock ? { inputLock } : {}),
       ...(tour ? { tour: { ...tour, lockedParts, lockReason: words.tour } } : {}),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
+      ...(fallbackTier ? { fallbackTier } : {}),
       sliderPosition: COCKPIT_RANGES.indexOf(c.range),
+      ...(c.tapeOffset ? { sliderPreview: Math.round(1000 * leverPosition(c.tapeOffset)) } : {}),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
     };
     const key = JSON.stringify(frame);
@@ -188,7 +195,12 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     if (c.tour.key(input) || key === 'Tab' && inputOwner(c) !== 'alerts') return;
     // A web click follows Enter on the focused dial; the shell's knob leaves Enter to the page.
     if (key === 'Enter' && target === dial && !input.metaKey && available(dial)) { if (!event.isRepeat) c.act('dial'); }
-    else keyInput(c, input, target);
+    else {
+      const pageKey = !inputOwner(c) && focusPart === LCD && input.metaKey && /^[1-4]$/.test(key)
+        ? c.buttons('te-page-key')[Number(key) - 1] : undefined;
+      keyInput(c, input, target);
+      if (pageKey && !pageKey.disabled) requestFocus(partOf(pageKey)!);
+    }
   }
 
   /** False: a pointer sequence that already ended here. */
@@ -228,14 +240,16 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         hold(false);
         if (c.preview && available(dial)) c.act('dial');
         return true;
+      case 'tapeScroll': c.nativeTapeScroll?.(event); return true;
       case 'slider': {
         const range = COCKPIT_RANGES[event.position];
-        if (event.phase === 'committed' && range && (range !== c.range || c.tapeBaseRange !== null) && available(c.buttons('te-range-key')[event.position])) c.act(range);
+        if (event.phase === 'committed' && range && (range !== c.range || c.tapeHome !== null) && available(c.buttons('te-range-key')[event.position])) c.act(range);
         return true;
       }
       case 'key': if (c.active) press(event); return true;
       case 'lockedKeyHint': {
-        const button = parts.get(event.partId);
+        // A printed tier is no part of its own: its line comes from the web dial's detent key.
+        const button = parts.get(event.partId) ?? tierKeys.find((_, index) => tierPartId(index) === event.partId);
         if (button) showLockedKeyHint(c, button);
         return true;
       }
@@ -275,7 +289,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       let applied = false;
       try { applied = apply(input.event); } finally { applying = false; }
       if (applied) {
-        if (input.event.kind !== 'focusChanged') armTapeReturn(c);
+        if (input.event.kind !== 'focusChanged') keepTape(c);
         emit(input);
       }
       return applied;

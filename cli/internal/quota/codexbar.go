@@ -417,7 +417,11 @@ type codexbarEntry struct {
 	// ReportedModels (D99): model slugs the tool itself lists for the signed-in account; slugs only.
 	ReportedModels []string `json:"reportedModels,omitempty"`
 	// Cards: the account's reserve (extra resets) when the reader reads one (ZCode Coding Plan, zcode_reset.go).
-	Cards []Card `json:"cards,omitempty"`
+	Cards   []Card   `json:"cards,omitempty"`
+	PoolKey string   `json:"pool,omitempty"`
+	Balance *Credits `json:"balance,omitempty"`
+	// Withheld: the account is hidden in the app; this entry only names it (hidden_account.go).
+	Withheld bool `json:"withheld,omitempty"`
 
 	identity string
 }
@@ -499,7 +503,7 @@ func RefreshCodexBar(ctx context.Context, p Paths, bin string, now time.Time) er
 	if len(enabled) == 0 {
 		return errors.New("no CodexBar provider enabled")
 	}
-	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "codexbar.lock"), now, time.Duration(len(enabled)+1)*codexbarTimeout)
+	unlock, ok := consent.TryCacheLock(filepath.Join(p.Cache, "observed", "codexbar.lock"))
 	if !ok {
 		return errors.New("another refresh is running")
 	}

@@ -11,7 +11,7 @@ async function open(page, { name = 'normal', locale = 'en', theme = 'day', form 
   const { scene, mut } = FIXTURES[name].skin;
   const made = scenes[scene]();
   const data = mut ? mut(made.data) : made.data;
-  await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+  await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.goto('/?skin=te' + (form === 'glance' ? '&form=glance' : '') + '&pageId=' + pageId);
   await page.waitForFunction(() => typeof window.modelPlanCockpit?.receive === 'function');
@@ -47,7 +47,9 @@ for (const theme of ['day', 'night']) {
     expect((await box(page, '.te-screen-title > b')).x).toBeCloseTo(138, 0);
     await open(page, { form: 'glance', theme });
     await expect(page.locator('[data-role=te-deck]')).toHaveCSS('-webkit-font-smoothing', 'antialiased');
-    await expect(page.locator('.te-screen-title > b')).toHaveCSS('font-size', '14px');
+    // #2607: one glass, one title size.
+    await expect(page.locator('.te-screen-title > b')).toHaveCSS('font-size', '11px');
+    await expect(page.locator('.te-screen-title > b')).toHaveCSS('font-weight', '700');
   });
 
   test('LCD C/D/E/F/G: used-up, baselines, marks, bar cells and the lines (' + theme + ')', async ({ page }) => {
@@ -84,15 +86,15 @@ for (const theme of ['day', 'night']) {
     // The row name and the plan name both start at x 142 (the gap before them is 8).
     expect(Math.abs((await box(page, '.te-quota-home-row .te-reading-name', 0)).x - 142)).toBeLessThanOrEqual(.5);
     expect(Math.abs((await box(page, '.te-quota-home-row > strong small', 0)).x - 142)).toBeLessThanOrEqual(.5);
-    // G: title line y 96-97 and x 114-550, time line 336, weekdays +3.5, first bar 354.5 and 7 high
+    // G: title line y 96-97 and x 114-550, time line 320.5 (signed strip layout), weekdays +3.5, first bar 345 and 7 high
     await expect(page.locator('[data-role=quota-tape]')).toHaveAttribute('data-range', '7d');
     expect([m.title.x, m.title.y + m.title.h - 1, m.title.x + m.title.w, m.title.y + m.title.h]).toEqual([114, 96, 550, 97]);
-    expect(m.time.y).toBeCloseTo(336, 0);
+    expect(m.time.y).toBeCloseTo(320.5, 0);
     expect([m.time.x, m.time.x + m.time.w]).toEqual([114, 550]); // the time line
     expect(m.track.x + m.track.w).toBeCloseTo(550, 0); // the white bar's right end
-    expect((await box(page, '.te-tape-now', 0)).y).toBeCloseTo(352.5, 0); // the orange now line
-    expect(m.days.y).toBeCloseTo(339.5, 0);
-    expect(m.track.y).toBeCloseTo(354.5, 0);
+    expect((await box(page, '.te-tape-now', 0)).y).toBeCloseTo(340.5, 0); // the orange now line
+    expect(m.days.y).toBeCloseTo(324, 0);
+    expect(m.track.y).toBeCloseTo(345, 0);
     expect(m.track.h).toBeCloseTo(7, 0);
   });
 }

@@ -1,0 +1,75 @@
+{
+  "admission": {
+    "storeEpoch": "c88014263150900abbe40b023b4b1415",
+    "generation": 1,
+    "scope": "claude.local_history"
+  },
+  "schemaVersion": 1,
+  "source": "claude-code-statusline",
+  "observedAt": "2026-12-23T12:14:02.384907048Z",
+  "harness": {
+    "model": "claude-opus-5-5",
+    "effort": "high"
+  },
+  "windows": [
+    {
+      "kind": "five_hour",
+      "usedPercent": 39,
+      "windowMinutes": 300,
+      "resetsAt": "2026-12-23T14:14:02Z",
+      "resetMode": "fixed",
+      "observedAt": "2026-12-23T12:14:02.384907048Z",
+      "remainingPercent": null,
+      "resetsInMinutes": null,
+      "elapsedPercent": null,
+      "projectedPercent": null,
+      "ageMinutes": null,
+      "recentPercentPerHour": null,
+      "runsOutInMinutes": null,
+      "pace": ""
+    },
+    {
+      "kind": "weekly",
+      "usedPercent": 39,
+      "windowMinutes": 10080,
+      "resetsAt": "2026-12-28T05:20:42Z",
+      "resetMode": "fixed",
+      "observedAt": "2026-12-23T12:14:02.384907048Z",
+      "remainingPercent": null,
+      "resetsInMinutes": null,
+      "elapsedPercent": null,
+      "projectedPercent": null,
+      "ageMinutes": null,
+      "recentPercentPerHour": null,
+      "runsOutInMinutes": null,
+      "pace": ""
+    }
+  ],
+  "sessionKey": "f7be318ab8ce3bcf",
+  "recent": {
+    "five_hour": [
+      {
+        "at": "2026-12-23T12:14:02.371717366Z",
+        "used": 12,
+        "resetsAt": "2026-12-23T14:14:02Z"
+      }
+    ],
+    "weekly": [
+      {
+        "at": "2026-12-23T12:14:02.371717366Z",
+        "used": 12,
+        "resetsAt": "2026-12-28T05:20:42Z"
+      }
+    ]
+  },
+  "sessions": [
+    {
+      "sessionKey": "f7be318ab8ce3bcf",
+      "observedAt": "2026-12-23T12:14:02.384907048Z",
+      "harness": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      }
+    }
+  ]
+}

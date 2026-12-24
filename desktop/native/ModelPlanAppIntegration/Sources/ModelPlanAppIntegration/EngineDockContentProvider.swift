@@ -365,9 +365,11 @@ public enum EngineDeadlineFacts {
             let account=member.account
             let hasWindowSources = account.windows.contains { $0.source != nil }
             var resets:[String:Date]=[:]
+            var expiries:[String:Date]=[:]
             var descriptions:[String:String]=[:]
             for window in account.windows {
                 if let reset=date(window.resetsAt) { resets[window.id]=reset }
+                else if window.role == .other, let expiry=date(window.expiresAt) { expiries[window.id]=expiry }
                 switch window.role {
                 case .daily: descriptions[window.id]=english ? "Daily":"每日"
                 case .monthly: descriptions[window.id]=english ? "Monthly":"每月"
@@ -560,6 +562,7 @@ public enum EngineDeadlineFacts {
                 windowObservations: observations, cardReadingState: cardState,
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
+            presentation.expiryTimes=expiries
             let memberPeaks=EngineDockPeaks.forMember(rowID:member.rowID,wire:wirePeaks)
             presentation.peaks=memberPeaks.windows
             // b8-owner-65: every announced official reset of this member with a scheduled time, news or not (one post can
@@ -721,9 +724,11 @@ public enum EngineDeadlineFacts {
               observed.timeIntervalSinceReferenceDate.isFinite, observed <= now else { return nil }
         // macrevb-1051-1: only a producer-stated reset ends a kept reading. A guessed end (reading time plus duration) can
         // outlive the real reset by hours when the reading was taken near the window's end, so no reset means no kept value.
-        guard let reset = date(window.resetsAt) else { return nil }
+        // A one-time grant has no reset; its producer-stated expiry ends it in the same way.
+        let reset = date(window.resetsAt)
+        guard let end = reset ?? (window.role == .other ? date(window.expiresAt) : nil) else { return nil }
         // Q1: the engine's display deadline (reset, or 24 h after this window's own reading) ends a kept value too.
-        let until = date(window.displayUntil).map { min($0, reset) } ?? reset
+        let until = date(window.displayUntil).map { min($0, end) } ?? end
         guard until.timeIntervalSinceReferenceDate.isFinite, until > now else { return nil }
         return .init(memberID: member.id, windowID: window.id, remainingPercent: percent, resetsAt: reset, observedAt: observed, until: until)
     }
@@ -929,7 +934,7 @@ public enum EngineDeadlineFacts {
             var currentReading = false, keptReading = false
             // D539: the admitted forecast can turn the ring yellow above the fixed threshold.
             let runOuts = runOutTimes(member, forecasts: source.dockContent.forecasts, now: now)
-            for window in account.windows {
+            for (engineOrder, window) in account.windows.enumerated() {
                 let current = accountCurrent && window.current && (date(window.validUntil).map { now < $0 } ?? true)
                 let period:DockQuotaPeriod
                 switch window.role {
@@ -949,6 +954,7 @@ public enum EngineDeadlineFacts {
                     (period == .week && ["main", "weekly"].contains(window.limitKey)) ||
                     (period == .month && ["main", "monthly"].contains(window.limitKey))
                 projected.isGeneral = window.modelScope == nil && window.poolKey == "main" && generalLimit
+                projected.cardOrder = engineOrder
                 if current { projected.runOutAt = runOuts[window.id] }
                 if current { currentReading = currentReading || window.remainingPercent != nil }
                 else if let kept = retainedWindow(member, window, now: now) {
@@ -962,7 +968,7 @@ public enum EngineDeadlineFacts {
         func rank(_ period:DockQuotaPeriod) -> Int {
             switch period { case .fiveHour:return 0;case .week:return 1;case .month:return 2;case .day:return 3;case .other:return 4 }
         }
-        // Canonicalize each role's tightest first for rings and the shared pin consumer.
+        // Canonicalize each role's tightest first for rings and the shared pin consumer; the card lists by `cardOrder`.
         input.windows.sort { left,right in
             if rank(left.period) != rank(right.period) { return rank(left.period) < rank(right.period) }
             let a=left.remainingPercent ?? .infinity,b=right.remainingPercent ?? .infinity

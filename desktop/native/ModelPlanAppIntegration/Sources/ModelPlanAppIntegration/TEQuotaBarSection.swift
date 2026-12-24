@@ -113,13 +113,13 @@ import ModelPlanTEShell
             .init(id: "collapse", title: t("自动收起", "AUTO-COLLAPSE"), rows: [
                 .init(id: "autoHide", title: t("自动收起", "Auto-collapse"), controls: [autoHide]),
                 .init(id: "reveal", title: t("唤出", "Reveal"),
-                      note: t("停一下：指针在细条上停 0.15 秒才展开，路过不误开", "After a pause: the bar opens only after the pointer rests on it for 0.15 s"),
+                      note: t("停一下：指针停稳片刻才展开，路过不误开", "After a pause: the bar opens only once the pointer rests on it"),
                       controls: [reveal], indented: true),
             ]),
             .init(id: "order", title: t("顺序", "ORDER"), rows: [
                 .init(id: "order", title: t("订阅顺序", "Subscription order"),
                       note: t("在订阅管理里拖动；额度条、速览、完整面板用同一个顺序",
-                              "Drag in subscription management; the Quota Bar, glance and full panel share one order"), controls: [order]),
+                              "Drag in subscription management; the Quota Bar, glance and Deck share one order"), controls: [order]),
             ]),
         ])
     }
@@ -138,7 +138,7 @@ import ModelPlanTEShell
         display?.selectItem(at: index)
         let edgeName = p.dockEdge == .left ? t("左边", "left") : t("右边", "right")
         page.update(row: "dockEdge", enabled: true,
-                    note: floating ? t("放在哪就停在哪，不吸边", "Stays where you leave it; it does not snap to an edge")
+                    note: floating ? t("停在你放下的位置；放到屏幕边缘时会贴边。", "Stays where you leave it. Dropped at a screen edge, it docks there.")
                                    : t("贴在屏幕\(edgeName)，可以沿边上下拖", "Docked to the \(edgeName) edge of the screen; drag it up or down along the edge"))
         page.update(row: "autoHide", enabled: !floating,
                     note: floating ? t("自由浮动时不收起；位置改成左或右才能用", "A free-floating bar does not collapse; set Position to Left or Right to use it")

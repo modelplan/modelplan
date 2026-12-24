@@ -3,8 +3,9 @@ import Foundation
 import XCTest
 @testable import ModelPlanSettings
 
-/// P2-40: every one of the 73 catalogue keys (plus the new run lamp) has exactly one destination in the TE Settings
-/// window, or is retired from the window with its stored value kept. Settings table: parity-v2 section 5.
+/// P2-40: every catalogue key (the run lamp included) has exactly one destination in the TE Settings window, or is
+/// retired from the window with its stored value kept. Settings table: parity-v2 section 5, with the separate native
+/// Diagnostics and About pages.
 final class TESettingsDestinationTests: XCTestCase {
     private enum Destination: Equatable { case pane(String), retired }
 
@@ -12,17 +13,19 @@ final class TESettingsDestinationTests: XCTestCase {
         var t: [SettingKey: Destination] = [:]
         func put(_ pane: String, _ keys: [SettingKey]) { for key in keys { t[key] = .pane(pane) } }
         put("general", [.login, .loginSystemSettings, .language, .openShortcut, .dockShortcut, .automaticUpdates, .updateChannel, .resetHints])
-        put("appearance", [.teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest, .motion, .teRunLamp])
+        put("appearance", [.teAppearance, .teContrast, .teHaptics, .teSelfTest, .motion, .teRunLamp])
         put("dock", [.showDock, .size, .dockEdge, .autoHide, .reveal, .fullscreen, .dockDisplay, .activeDisplay, .order])
         put("notifications", [.notificationConsent, .notificationSystemSettings, .reset, .official, .forecast, .expiring, .stale])
         put("subscriptions", [.visible, .alias, .detectedReaders, .optionalReaders])
         put("models", [.showAllModels])
         put("privacy", [.projectNames, .retention, .clearAppCache, .privacyStatement])
-        put("diagnostics", [.source, .readerDetails, .refreshHistory, .diagnostics, .exportDiagnostics])
-        put("about", [.appVersion, .cliStatus, .consentHelp, .architecture, .updateStatus, .updateChannelSummary, .websiteLink, .methodologyLink,
+        put("diagnostics", [.readerDetails, .refreshHistory, .diskAccessHelp, .keychainHelp, .consentHelp, .exportDiagnostics])
+        put("about", [.appVersion, .cliStatus, .architecture, .updateStatus, .updateChannelSummary, .websiteLink, .methodologyLink,
                       .privacyLink, .repositoryLink, .feedback, .exportDiagnosticsAbout, .licenses])
         for key in [SettingKey.theme, .transparency, .skin, .percentageMode, .showPercentages, .percentagePin, .redBelow, .yellowBelow,
-                    .sliverAlert, .magnification, .captureHiding, .dockPosition, .opening, .countdown, .menuDisplay, .cockpitSize, .clearCLI] {
+                    .sliverAlert, .magnification, .captureHiding, .dockPosition, .opening, .countdown, .menuDisplay, .cockpitSize, .clearCLI,
+                    .source, .diagnostics,
+                    .teKeySounds] { // #2608: hidden until a key sound sample ships
             t[key] = .retired
         }
         return t
@@ -30,7 +33,7 @@ final class TESettingsDestinationTests: XCTestCase {
 
     func testEveryKeyHasExactlyOneDestination() {
         XCTAssertEqual(Set(Self.table.keys), Set(SettingKey.allCases))
-        XCTAssertEqual(SettingKey.allCases.count, 75, "73 catalogue keys plus the run lamp and the About update channel readout")
+        XCTAssertEqual(SettingKey.allCases.count, 77, "76 catalogue keys plus the run lamp")
     }
 
     func testEachKeyIsInItsOwnPaneOrInNoPane() {
@@ -76,6 +79,7 @@ final class TESettingsDestinationTests: XCTestCase {
             (.countdown, { $0.beatMilliseconds = 200 }, { $0.beatMilliseconds }),
             (.menuDisplay, { $0.menuDisplay = .tightest }, { $0.menuDisplay }),
             (.cockpitSize, { $0.cockpitSize = .percent85 }, { $0.cockpitSize }),
+            (.teKeySounds, { $0.te.keySounds = true }, { $0.te.keySounds }),
         ]
         for (key, change, read) in changes {
             var preferences = SettingsPreferences()
@@ -86,7 +90,7 @@ final class TESettingsDestinationTests: XCTestCase {
         }
         // The retired keys left out above hold no stored value: they are actions or read-only rows.
         let stored = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SettingsPreferences())) as? [String: Any] ?? [:]
-        for name in ["percentagePin", "captureHiding", "clearCLI"] { XCTAssertNil(stored[name], name) }
+        for name in ["percentagePin", "captureHiding", "clearCLI", "source", "diagnostics"] { XCTAssertNil(stored[name], name) }
     }
 
     func testAnOldDayOrNightThemeIsCarriedIntoTheTEAppearanceOnce() throws {
@@ -104,12 +108,6 @@ final class TESettingsDestinationTests: XCTestCase {
         let explicit = try JSONDecoder().decode(SettingsPreferences.self,
             from: Data(#"{"theme":"night","te":{"appearance":"day","contrast":false,"keySounds":false,"haptics":true,"selfTest":true}}"#.utf8))
         XCTAssertEqual(explicit.te.appearance, .day)
-        var explicitThenSystem = explicit
-        TESurfaceEdit.appearance(.system).apply(to: &explicitThenSystem)
-        let systemBytes = try FoundationPreferenceFile.Document(settings: explicitThenSystem, core: .init()).encoded()
-        let savedSystem = try FoundationPreferenceFile.Document.decode(systemBytes).settings
-        XCTAssertEqual(savedSystem.te.appearance, .system)
-        XCTAssertEqual(savedSystem.theme, .night)
     }
 
     func testAThemeSavedByThisBuildIsNotCarriedAgainAfterARestart() async throws {

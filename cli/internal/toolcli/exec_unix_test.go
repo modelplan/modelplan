@@ -39,8 +39,13 @@ func waitDead(t *testing.T, pid int) {
 			return
 		}
 	}
+	// What the survivor looks like, taken before it is stopped (Linux only; empty elsewhere).
+	proc := "/proc/" + strconv.Itoa(pid)
+	stat, _ := os.ReadFile(proc + "/stat")
+	env, envErr := os.ReadFile(proc + "/environ")
+	exe, _ := os.Readlink(proc + "/exe")
 	_ = syscall.Kill(pid, syscall.SIGKILL)
-	t.Fatalf("grandchild %d outlived the read", pid)
+	t.Fatalf("grandchild %d outlived the read: exe %q, environ %d bytes (%v), stat %q", pid, exe, len(env), envErr, stat)
 }
 
 func grandchildPID(t *testing.T, out []byte) int {
@@ -117,7 +122,11 @@ func TestKillGroupStopsPipeReaderDescendants(t *testing.T) {
 // "worker" in a new session (out of the process group, as a daemonizing launcher does), prints the
 // worker's pid and exits or stays; as a "worker" it sleeps.
 func TestToolcliHelperProcess(t *testing.T) {
-	switch os.Getenv("TOOLCLI_HELPER") {
+	mode := os.Getenv("TOOLCLI_HELPER")
+	if len(os.Args) > 2 && os.Args[len(os.Args)-2] == "--" {
+		mode = os.Args[len(os.Args)-1]
+	}
+	switch mode {
 	case "worker":
 		time.Sleep(60 * time.Second)
 		os.Exit(0)
@@ -139,7 +148,7 @@ func TestToolcliHelperProcess(t *testing.T) {
 			os.Exit(2)
 		}
 		os.Stdout.WriteString(strconv.Itoa(w.Process.Pid) + "\n")
-		if os.Getenv("TOOLCLI_HELPER") == "launcher-stay" {
+		if mode == "launcher-stay" {
 			time.Sleep(60 * time.Second)
 		}
 		os.Exit(0)
@@ -148,11 +157,10 @@ func TestToolcliHelperProcess(t *testing.T) {
 
 func detachedLauncher(t *testing.T, ctx context.Context, mode string) *exec.Cmd {
 	t.Helper()
-	cmd, err := Command(ctx, os.Args[0], "-test.run=^TestToolcliHelperProcess$")
+	cmd, err := Command(ctx, os.Args[0], "-test.run=^TestToolcliHelperProcess$", "--", mode)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd.Env = append(os.Environ(), "TOOLCLI_HELPER="+mode)
 	return cmd
 }
 

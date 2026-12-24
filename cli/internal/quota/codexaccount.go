@@ -11,6 +11,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"os"
 	"path/filepath"
@@ -131,6 +132,8 @@ type accountSnap struct {
 	// ModelsAt: when ReportedModels was read; ModelsTriedAt: the last attempt (codexModelsEvery).
 	ModelsAt      *time.Time `json:"modelsAt,omitempty"`
 	ModelsTriedAt *time.Time `json:"modelsTriedAt,omitempty"`
+	// Withheld: the account is hidden in the app; this snapshot only names it (hidden_account.go).
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 const (
@@ -822,6 +825,31 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		if s.UsageRead && s.Usage != nil {
 			s.UsageRoute, s.UsageLoginGeneration, s.UsageSubscriptionRef, s.UsageAdmission = s.Route, s.LoginGeneration, s.SubscriptionRef, s.Admission
 		}
+		if s.Withheld {
+			// Nothing of an earlier reading stays with a hidden account. Only the time of a login
+			// change does: it keeps older session logs from standing in for this login.
+			if previous != nil {
+				s.LoginChangedAt = previous.LoginChangedAt
+				if previous.loginChanged(loginGeneration) {
+					at := now.UTC()
+					s.LoginChangedAt = &at
+				}
+			}
+			if err := finishReaderAttempt(ctx, cache, toolid.Codex, "", now.Add(AccountEvery)); err != nil {
+				return err
+			}
+			lease.hold()
+			return consent.PublishContext(context.Background(), state.Fence(), func() error {
+				if CodexLoginGeneration(loginHome) != loginGeneration || s.loginCurrent != nil && !s.loginCurrent() {
+					return errCodexAccountChanged
+				}
+				if err := save(cache, s); err != nil {
+					return err
+				}
+				published = true
+				return nil
+			})
+		}
 		old := codexGood(previous)
 		attemptWindows := len(s.Windows)
 		empty := s.Status == "ok" && attemptWindows == 0
@@ -945,7 +973,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return errors.New("disabled by MODELPLAN_CODEX_ACCOUNT")
 	}
 
-	unlock, ok := lock(cache, now)
+	unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "codex-account.lock"))
 	if !ok {
 		bb.Skip("busy")
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
@@ -994,7 +1022,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	// macrev2-1493-1: only its own grant (codex.account_usage.saved_login, an extension of the
 	// runtime scope, never inherited from an older runtime-only allow) opens this route; the passive
 	// mode never allows a credential scope.
-	if state.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, mode) {
+	if routePermitted("codex.oauth", state, mode) {
 		octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, func() bool {
 			if !consent.CurrentFence(state.Fence()) {
 				return false
@@ -1066,6 +1094,10 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		}
 		return errors.Join(safeErr, commit(failed))
 	}
+	if resp.withheld {
+		return commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "ok", Route: route, Withheld: true,
+			loginCurrent: resp.loginCurrent, SubscriptionRef: lookupSubscription(cache, "codex-account", resp.identity)})
+	}
 	s := snapFrom(resp, now)
 	s.Route = route
 	s.loginCurrent = resp.loginCurrent
@@ -1124,20 +1156,6 @@ func short(s string) string {
 	return s
 }
 
-func lock(cache string, now time.Time) (func(), bool) {
-	p := filepath.Join(cache, "observed", "codex-account.lock")
-	_ = os.MkdirAll(filepath.Dir(p), 0o700)
-	if fi, err := os.Stat(p); err == nil && now.Sub(fi.ModTime()) > 2*accountTimeout {
-		_ = os.Remove(p) // left behind by a killed refresh
-	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, false
-	}
-	f.Close()
-	return func() { _ = os.Remove(p) }, true
-}
-
 func save(cache string, s *accountSnap) error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -1179,6 +1197,7 @@ type rlResponse struct {
 	RateLimits           *rlSnapshot            `json:"rateLimits"`
 	RateLimitsByLimitID  map[string]*rlSnapshot `json:"rateLimitsByLimitId"`
 	identity             string                 // from account/read; never cached
+	withheld             bool                   // the account is hidden: no usage was asked for
 	models               []string               // model/list: model ids only; empty when unanswered
 	RateLimitResetCredit *rlResetCredits        `json:"rateLimitResetCredits"`
 }
@@ -1209,11 +1228,30 @@ func askCodexModelsOnly(ctx context.Context, codex string) []string {
 	return r.models
 }
 
+// codexPluginsOff starts the app-server without plugins: #2474 reports that with them on, Codex
+// 0.145.0 downloads the whole global plugin directory on every start before it answers.
+// The flag and the single retry in askCodexWith follow Pulse f0dd7b1 CodexAppServer.swift.
+var codexPluginsOff = []string{"-c", "features.plugins=false"}
+
+// askCodexWith asks the app-server with plugins off. A CLI that exits with a failure before it
+// answers initialize may not know the flag, so it is started once more without it, under the same
+// deadline and launch gate.
 func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlResponse, error) {
+	failedStart := false
+	r, err := askCodexOnce(ctx, codex, modelsOnly, &failedStart, codexPluginsOff...)
+	if failedStart && ctx.Err() == nil {
+		return askCodexOnce(ctx, codex, modelsOnly, &failedStart)
+	}
+	return r, err
+}
+
+// askCodexOnce is one app-server run. It sets failedStart when the CLI itself exited with a failure
+// code before it answered initialize (not a clean exit, and not a process this read had to stop).
+func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStart *bool, flags ...string) (*rlResponse, error) {
 	if err := codexLaunchRefused(ctx); err != nil {
 		return nil, err
 	}
-	cmd, err := toolcli.CommandContext(ctx, codex, "app-server")
+	cmd, err := toolcli.CommandContext(ctx, codex, append([]string{"app-server"}, flags...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1230,6 +1268,7 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 		return nil, err
 	}
 	markReadingDispatched(ctx)
+	answered := false // initialize got its answer, a result or an error
 	// A descendant that inherited stdout can keep the pipe open after the launcher dies: on the
 	// deadline, stop the whole group and close the read end so the scan below returns.
 	fired := make(chan struct{})
@@ -1242,6 +1281,8 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 		}
 		_ = in.Close()
 		_ = toolcli.Finish(cmd)
+		// A process stopped by a signal, ours included, has no exit code (-1).
+		*failedStart = !answered && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() > 0
 	}()
 	send := func(v any) error { b, _ := json.Marshal(v); _, err := in.Write(append(b, '\n')); return err }
 	sc := bufio.NewScanner(out)
@@ -1261,6 +1302,9 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 			}
 			if json.Unmarshal(sc.Bytes(), &m) != nil || m.ID == nil || *m.ID != id {
 				continue
+			}
+			if id == 1 {
+				answered = true
 			}
 			if m.Error != nil {
 				rpcMessage = m.Error.Message
@@ -1296,6 +1340,25 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 	if modelsOnly {
 		return &rlResponse{models: askCodexModels(send, wait)}, nil
 	}
+	hidden := hiddenAccountsOf(ctx)
+	identity := ""
+	if hidden != nil {
+		// With hidden accounts the account is asked for first, and a hidden one ends the read here.
+		raw, err := codexAccountRead(send, wait)
+		if err == nil {
+			identity = codexIdentity(raw)
+		}
+		// An error, or an answer that names no account: either may be the hidden one.
+		if identity == "" && hidden.knows("codex-account") {
+			if err == nil {
+				err = codeError("rpc_error", "rpc_error")
+			}
+			return nil, err
+		}
+		if hidden.codex(identity) {
+			return &rlResponse{identity: identity, withheld: true}, nil
+		}
+	}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": map[string]any{}}); err != nil {
 		return nil, codeError("closed", "closed")
 	}
@@ -1328,13 +1391,20 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 	}
 	// Which account the meters belong to: account/read, without refreshing the login. A failure
 	// leaves the reading without a subscription.
-	if send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "account/read", "params": map[string]any{"refreshToken": false}}) == nil {
-		if raw, err := wait(3); err == nil {
-			r.identity = codexIdentity(raw)
-		}
+	if hidden != nil {
+		r.identity = identity
+	} else if raw, err := codexAccountRead(send, wait); err == nil {
+		r.identity = codexIdentity(raw)
 	}
 	r.models = askCodexModels(send, wait)
 	return &r, nil
+}
+
+func codexAccountRead(send func(any) error, wait func(int) (json.RawMessage, error)) (json.RawMessage, error) {
+	if err := send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "account/read", "params": map[string]any{"refreshToken": false}}); err != nil {
+		return nil, codeError("closed", "closed")
+	}
+	return wait(3)
 }
 
 const (
@@ -1594,6 +1664,14 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 				}
 			}
 		}
+	}
+	if s != nil && s.Withheld {
+		account := Account{Source: toolid.Codex, ObservedAt: s.ObservedAt, Via: "codex-account"}
+		if s.SubscriptionRef != "" && !IdentityOff() {
+			account.Subscription = &Binding{Ref: s.SubscriptionRef, Status: "verified", Basis: "codex-account", ObservedAt: s.ObservedAt}
+		}
+		r.expiredAccounts = append(r.expiredAccounts, account)
+		return
 	}
 	if s != nil && s.Status == toolcli.RuntimeMissing && now.Sub(s.ObservedAt) <= accountKeep && !s.ObservedAt.After(now) {
 		r.Sources = append(r.Sources, SourceStatus{Source: "codex-account", Status: toolcli.RuntimeMissing, Reason: toolcli.RuntimeNextStep, ErrorCode: "runtime_missing"})

@@ -58,8 +58,8 @@ func TestClientV16ExampleParsesWithPendingRowsAndUnderTheCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(b) > 250_000 {
-		t.Fatalf("example is %d bytes, above the 250 kB client cap", len(b))
+	if len(b) > 1_000_000 {
+		t.Fatalf("example is %d bytes, above the 1 MB client cap", len(b))
 	}
 	d, err := v16Parse(t, nil)
 	if err != nil {

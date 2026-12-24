@@ -3,6 +3,7 @@ package localusage
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/publication"
 )
 
 const projectionTool = "claude-projection"
@@ -151,6 +154,15 @@ func projectionNext(state string) string {
 	}
 }
 
+// ModelValidationRevision identifies the accepted publication IDs independent of map order.
+func ModelValidationRevision(ids map[string]bool) string {
+	if ids == nil {
+		ids = map[string]bool{}
+	}
+	encoded, _ := json.Marshal(ids)
+	return fmt.Sprintf("%x", sha256.Sum256(encoded))
+}
+
 // ReadProjectionCache reads ModelPlan's derived cache and scheduling gate only.
 // It never discovers, opens, stats or reads a source transcript.
 func ReadProjectionCache(cache, kind string, a HistoryAccess, now time.Time) ProjectionResult {
@@ -169,6 +181,10 @@ func ReadProjectionCache(cache, kind string, a HistoryAccess, now time.Time) Pro
 		r.Availability = "stale"
 	}
 	r.Complete = s.Complete
+	if s.Projection != nil && s.ModelValidationRevision != ModelValidationRevision(publication.CachedModelIDs(cache, kind)) {
+		r.Availability, r.Complete = "stale", false
+		s.Projection = nil
+	}
 	r.BytesRead, r.ValidationBytes = s.BytesRead, s.ValidationBytes
 	if s.Projection != nil && validProjection(*s.Projection, now) {
 		r.Snapshot = append(json.RawMessage(nil), s.Projection.Snapshot...)
@@ -193,7 +209,7 @@ func ReadProjectionCache(cache, kind string, a HistoryAccess, now time.Time) Pro
 // is supported: <root>/projects/<project>/<session>.jsonl main files. The caller
 // supplies the authorized root and trusted provider reducer; Claude decoding
 // belongs to that reducer. No credential, subprocess or network I/O occurs.
-func RefreshProjection(ctx context.Context, kind, root, cache string, a HistoryAccess, now time.Time, reduce ProjectionReducer) ProjectionResult {
+func RefreshProjection(ctx context.Context, kind, root, cache string, a HistoryAccess, now time.Time, reduce ProjectionReducer, modelIDs ...map[string]bool) ProjectionResult {
 	if projectionAdmission(kind, a) != "" {
 		return ReadProjectionCache(cache, kind, a, now)
 	}
@@ -203,10 +219,14 @@ func RefreshProjection(ctx context.Context, kind, root, cache string, a HistoryA
 		r.NextStep = projectionNext(r.Availability)
 		return r
 	}
-	p := &projectionRun{ctx: ctx, reduce: reduce, now: now}
-	hr := refreshHistory(ctx, projectionTool, root, cache, a, now, p)
+	ids := publication.CachedModelIDs(cache, kind)
+	if len(modelIDs) > 0 {
+		ids = modelIDs[0]
+	}
+	p := &projectionRun{ctx: ctx, reduce: reduce, now: now, modelRevision: ModelValidationRevision(ids)}
+	hr := refreshHistory(ctx, projectionTool, root, cache, a, now, p, nil)
 	r := ReadProjectionCache(cache, kind, a, now)
-	if hr.Availability != r.Availability {
+	if hr.Availability != r.Availability && hr.Availability != "ok" {
 		r.Availability, r.Complete, r.Freshness = hr.Availability, false, "stale"
 		r.NextStep = projectionNext(r.Availability)
 	}
@@ -229,6 +249,7 @@ func validProjection(s ProjectionState, now time.Time) bool {
 }
 
 type projectionRun struct {
+	modelRevision             string
 	ctx                       context.Context
 	reduce                    ProjectionReducer
 	state, prior              ProjectionState

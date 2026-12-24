@@ -82,6 +82,14 @@ func (b *builder) back(to *time.Time) rows.Text {
 	return wordf("%s后恢复", "back in %s", b.span(to))
 }
 
+// expires is the end of a one-time grant: "X后到期" / "expires in X". It never says that anything comes back.
+func (b *builder) expires(to *time.Time) rows.Text {
+	if to == nil || !to.After(b.in.Now) {
+		return unknownTime
+	}
+	return wordf("%s后到期", "expires in %s", b.span(to))
+}
+
 // compact is the widget's return time: always rounded up, never earlier than true (D26 8). Minutes below an hour, whole
 // hours to 100, then days with one decimal: 140 h is 5.9 days.
 func (b *builder) compact(to *time.Time) (value, unit rows.Text) {
@@ -181,7 +189,12 @@ func (b *builder) clock(at time.Time) rows.Text {
 
 // readAt says how old a reading is: short for the plan line, long for VoiceOver.
 func (b *builder) readAt(m member) (short, long rows.Text) {
+	// #2592: the verdict keeps a reading as old although the last read failed, so it says that the read failed.
+	unread := m.keptAfterFailure()
 	at := m.account.ObservedAt
+	if !unread && m.State != rows.QuotaStateFailed && m.windowState == rows.QuotaStateStale {
+		at = m.window.ObservedAt
+	}
 	if at == nil || at.After(b.in.Now) {
 		if m.State == rows.QuotaStateFailed {
 			return text("读不到", "failed"), text("读不到", "can't read")
@@ -191,6 +204,10 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 	if m.State == rows.QuotaStateFailed {
 		when := b.clock(*at)
 		return wordf("读不到 · %s", "failed %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
+	}
+	if unread {
+		when := b.clock(*at)
+		return wordf("读不到 · %s", "Can't read · %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
 	}
 	if age := b.in.Now.Sub(*at); age < time.Hour {
 		minutes := int(age / time.Minute)

@@ -71,7 +71,7 @@ test("rules: a queue commit with a deferred run needs the verified cover; unread
   assert.notEqual(q.state, R.SUCCESS);
 });
 
-function stub({ queues = [[]], runs = () => [], compare = {}, jobs = {}, mainRules = `${M.COVER_MARKER_LINE}\n`, files = {}, graphqlFail = 0 } = {}) {
+function stub({ queues = [[]], runs = () => [], ciRuns = () => [], compare = {}, jobs = {}, mainRules = `${M.COVER_MARKER_LINE}\n`, files = {}, graphqlFail = 0 } = {}) {
   let poll = 0, qi = 0, fails = graphqlFail;
   const calls = [];
   const rules = mainRules;
@@ -85,6 +85,7 @@ function stub({ queues = [[]], runs = () => [], compare = {}, jobs = {}, mainRul
     },
     all: async (path) => {
       calls.push(path);
+      if (/\/workflows\/ci\.yml\/runs\?event=merge_group/.test(path)) return ciRuns(poll);
       if (/\/workflows\/[^/]+\/runs\?event=merge_group/.test(path)) { poll++; return runs(poll); }
       const m = /\/runs\/(\d+)\/jobs/.exec(path);
       if (m) { const j = jobs[m[1]]; if (!j) throw new Error("404"); return typeof j === "function" ? j(poll) : j; }
@@ -239,6 +240,7 @@ function scopeRun(commits) {
   const body = [];
   for (const l of lines.slice(r + 1)) { if (l.trim() && !l.startsWith("          ")) break; body.push(l.slice(10)); }
   const queuePaths = /QUEUE_PATHS: (.+)$/m.exec(step)[1];
+  const macPaths = /MAC_PATHS: (.+)$/m.exec(text)[1];
   const repo = mkdtempSync(join(tmpdir(), "queue-scope-"));
   const sh = (...a) => { const x = spawnSync(a[0], a.slice(1), { cwd: repo, encoding: "utf8" }); assert.equal(x.status, 0, x.stderr); return x.stdout.trim(); };
   sh("git", "init", "-q"); sh("git", "config", "user.email", "t@example.com"); sh("git", "config", "user.name", "t");
@@ -248,7 +250,7 @@ function scopeRun(commits) {
   let base = null;
   commits.forEach(([f, c], i) => { if (i === commits.length - 1) base = sh("git", "rev-parse", "HEAD"); commit(f, c); });
   const out = join(repo, "out.txt"); writeFileSync(out, "");
-  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths } });
+  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, EVENT: "merge_group", GITHUB_WORKSPACE: root, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, MAC_PATHS: macPaths } });
   assert.equal(x.status, 0, x.stderr + x.stdout);
   return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
 }
@@ -317,14 +319,18 @@ test("mac legs: every queue workflow knows the macOS jobs a cover must have run"
 });
 
 test("workflows: Linux never depends on the macOS tail decision (macrev2-1467-3)", () => {
-  for (const [file, linux, mac] of [["u14-engine-drive.yml", "engine-drive-linux", "engine-drive"], ["u4b-engine-client.yml", "transport-linux", "transport"], ["u6-engine-store-core.yml", "sequences-linux", "sequences"]]) {
+  for (const [file, linux, mac, macDependencies] of [
+    ["u14-engine-drive.yml", "engine-drive-linux", "engine-drive", "queue-scope, mac-tail"],
+    ["u4b-engine-client.yml", "transport-linux", "transport", "queue-scope, mac-tail, nongui-pool"],
+    ["u6-engine-store-core.yml", "sequences-linux", "sequences", "queue-scope, mac-tail, nongui-pool"],
+  ]) {
     const text = readFileSync(join(root, ".github/workflows", file), "utf8");
     const block = (id) => new RegExp(`^  ${id}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)[1];
     const l = block(linux), m = block(mac);
     assert.match(l, /needs: queue-scope\n/, `${file}: Linux waits for queue-scope only`);
     assert.doesNotMatch(l, /mac-tail/, `${file}: Linux ignores the Mac decision`);
     assert.match(l, /needs\.queue-scope\.outputs\.run == 'true'/, `${file}: Linux keeps its own scope`);
-    assert.match(m, /needs: \[queue-scope, mac-tail\]/);
+    assert.ok(m.includes(`    needs: [${macDependencies}]\n`), `${file}: Mac waits for its scoped dependencies`);
     assert.match(m, /needs\.mac-tail\.outputs\.mac == 'true'/);
     assert.doesNotMatch(m, /needs\.queue-scope\.outputs\.run/, `${file}: the Mac leg ignores the Linux scope`);
     assert.doesNotMatch(text, /needs\.mac-tail\.outputs\.mac != /, `${file}: no matrix selection by the Mac decision`);

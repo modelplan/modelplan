@@ -57,11 +57,6 @@ func (a Account) TrustedRunOutUntil(windowID string, now time.Time) *time.Time {
 	return nil
 }
 
-// QuotaDisplayAt gives an engine consumer the shared display verdict at its clock.
-func QuotaDisplayAt(row Row, account Account, now time.Time) QuotaDisplay {
-	return decideQuota(row, account, now)
-}
-
 // attachQuotaDisplays gives every account its timeline, and a row without an account its own.
 func attachQuotaDisplays(all []Row, now time.Time) {
 	for i := range all {
@@ -112,9 +107,14 @@ func quotaTimelineHeld(row Row, a Account, now time.Time, held *windowHold) ([]Q
 			if len(changes) == 0 || changes[len(changes)-1].hold != *held {
 				changes = append(changes, windowHoldChange{at: at, hold: *held})
 			}
-			if until := held.since.Add(quotaHoldDuration).UTC(); held.id != "" && until.After(at) {
-				if i, exists := slices.BinarySearchFunc(instants, until, time.Time.Compare); !exists {
-					instants = slices.Insert(instants, i, until)
+			if held.id != "" {
+				for _, deadline := range [...]time.Time{held.since.Add(quotaHoldDuration).UTC(), held.resetsAt.UTC()} {
+					if !deadline.After(at) {
+						continue
+					}
+					if i, exists := slices.BinarySearchFunc(instants, deadline, time.Time.Compare); !exists {
+						instants = slices.Insert(instants, i, deadline)
+					}
 				}
 			}
 		}
@@ -195,6 +195,11 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 
 func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDisplay {
 	consent, failed := waitsForConsent(row), readFailed(row, a)
+	// A timed-out refresh still has a reading when the engine kept it for this subscription. Any vendor and route can
+	// reach that. The row must be only stale: one that needs the Keychain or an action has a different failure.
+	retainedTimeout := row.State == StateStale && a.SubscriptionRef != nil &&
+		a.ValueState == ValueStateRetained && a.LastFailure != nil && a.LastFailure.Code == CodeTimeout
+	failed = failed && !retainedTimeout
 	old := func(observed *time.Time) bool { return observed != nil && !at.Before(observed.Add(StaleHintAfter)) }
 	// Freshness is the account's own: a row reads stale as soon as any one of its accounts does. A row in any other state
 	// (retired, off) shows no current value, and after a failed read only a kept one.
@@ -202,7 +207,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 	fresh := row.Reason.Code != CodeEstimated && a.ValueState == ValueStateCurrent &&
 		(a.FreshUntil == nil || at.Before(*a.FreshUntil)) && !old(a.ObservedAt)
 	// A retained value is never a forecast source. It only gets the old-value presentation at the age boundary.
-	recentRetained := row.Reason.Code != CodeEstimated && a.ValueState == ValueStateRetained &&
+	recentRetained := !retainedTimeout && row.Reason.Code != CodeEstimated && a.ValueState == ValueStateRetained &&
 		a.ObservedAt != nil && !at.Before(*a.ObservedAt) && !old(a.ObservedAt)
 	out := QuotaDisplay{Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
 
@@ -375,7 +380,7 @@ func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 			if w.planWide && (primary == nil || compare(*w, *primary) < 0) {
 				primary = w
 			}
-			if !w.planWide && w.usable() && *w.RemainingPercent > 0 && (scoped == nil || compare(*w, *scoped) < 0) {
+			if !w.planWide && !w.OneTime && w.usable() && *w.RemainingPercent > 0 && (scoped == nil || compare(*w, *scoped) < 0) {
 				scoped = w
 			}
 		}

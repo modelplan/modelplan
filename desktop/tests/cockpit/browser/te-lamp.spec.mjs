@@ -4,7 +4,7 @@ import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixtu
 
 for (const [form, theme] of [['deck', 'day'], ['deck', 'night'], ['glance', 'day']]) {
   test(`D24: the ${form} subscription activity uses the shared phase and respects Reduce Motion (${theme})`, async ({ page }) => {
-    await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+    await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
     await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.addInitScript(() => {
@@ -35,7 +35,7 @@ for (const [form, theme] of [['deck', 'day'], ['deck', 'night'], ['glance', 'day
       const lamp = document.querySelector(selector);
       const animation = lamp?.getAnimations()[0];
       const elapsed = document.timeline.currentTime - animation?.startTime;
-      return { ok, error: Math.abs(elapsed - Date.now() % 2800) };
+      return { ok, error: Math.abs(elapsed - Date.now() % 4000) };
     }, { message: send('display', { data }), selector });
     expect(sample.ok).toBe(true);
     expect(sample.error).toBeLessThan(5);
@@ -43,11 +43,13 @@ for (const [form, theme] of [['deck', 'day'], ['deck', 'night'], ['glance', 'day
     const lamp = page.locator(selector);
     await expect(lamp).toHaveCount(1);
     await expect(lamp).toHaveCSS('animation-name', 'te-breathe');
-    await expect(lamp).toHaveCSS('animation-duration', '2.8s');
+    await expect(lamp).toHaveCSS('animation-duration', '4s');
     await expect(lamp).toHaveCSS('animation-timing-function', 'cubic-bezier(0.45, 0, 0.55, 1)');
     await expect(lamp).toHaveCSS('animation-play-state', 'running');
     expect(await lamp.evaluate(node => node.getAnimations()[0].effect.getKeyframes().map(frame => Number(frame.opacity))))
       .toEqual([1, 0.35, 1]);
+    expect(await lamp.evaluate(node => node.getAnimations()[0].effect.getKeyframes().map(frame => frame.computedOffset)))
+      .toEqual([0, 0.6, 1]);
 
     if (form === 'deck') {
       const key = page.getByRole('button', { name: /1 · Codex/ });

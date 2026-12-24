@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+// #2325: the synthetic readings behind each state of the Deck click list. The WebKit check imports this file; the native
+// test runs it, because its clocks must be near the Mac's own.
+import { pathToFileURL } from 'node:url';
+import { withEffortComparisons } from './te-comparison-fixture.mjs';
+import { edgeClock, teEdgeFixture } from './te-edge-fixture.mjs';
+import { withQuotaDisplay } from './quota-display-fixture.mjs';
+
+const waiting = [
+  { id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] },
+  { id: 'claude', name: 'Claude Code', detected: true },
+];
+
+/** What the host sends for one state: `data` in the display message, `detected` in the detected message. */
+export function deckClickFixture(state, clock = edgeClock) {
+  if (state === 'empty') return { data: teEdgeFixture('deck-waiting', clock), detected: [] };
+  if (state === 'waiting') return { data: teEdgeFixture('deck-waiting', clock), detected: waiting };
+  if (!['ready', 'stale', 'failed', 'format'].includes(state)) throw new Error('Unknown Deck click state: ' + state);
+  const now = Date.parse(clock);
+  const at = minutes => new Date(now + minutes * 60_000).toISOString();
+  // Only Antigravity asks for its history separately, so it takes the third place.
+  const data = JSON.parse(JSON.stringify(teEdgeFixture('deck', clock)).replaceAll('"cursor"', '"antigravity"').replaceAll('"Cursor"', '"Antigravity"'));
+  // A fifth subscription gives the bank key something to turn to; more models than keys give the fourth key its list.
+  const extra = structuredClone(data.projection.rows[0]);
+  const subscriptionRef = '00000000000000e5';
+  Object.assign(extra, { id: 'kimi', vendorKey: 'kimi', name: { en: 'Kimi', zh: 'Kimi' }, order: data.projection.rows.length + 1 });
+  Object.assign(extra.accounts[0], { subscriptionRef, accountLocator: null });
+  data.projection.rows.push(extra);
+  data.subscriptions.push({ subscriptionRef, accounts: [{ tool: extra.id, account: structuredClone(extra.accounts[0]) }] });
+  const models = teEdgeFixture('models-five', clock).details;
+  Object.assign(data.details, { publication: models.publication, publishedModels: models.publishedModels,
+    recentSessions: models.recentSessions, subscriptions: models.subscriptions });
+  withEffortComparisons(data);
+  // An announced reset puts its own mark on the tape.
+  if (state === 'ready') data.details.resetEvents = [{ version: 1, id: 'deck-click-reset', rowId: 'codex', provider: 'openai', status: 'announced',
+    kind: 'direct_reset', planIds: [data.projection.rows[0].accounts[0].plan.id], publishedAt: at(-5), expiresAt: at(9 * 60),
+    schedule: { from: at(6 * 60), through: at(6 * 60), precision: 'deadline' },
+    source: { kind: 'publication', publicationId: data.details.publication.publicationId } }];
+  if (state === 'stale') for (const row of data.projection.rows) {
+    // Every reading was taken two hours ago and nothing newer has arrived.
+    row.state = 'stale';
+    const [account] = row.accounts;
+    Object.assign(account, { observedAt: at(-120), freshUntil: at(-60) });
+    for (const window of account.windows) Object.assign(window, { current: false, observedAt: at(-120), validUntil: at(-60) });
+  }
+  if (state === 'format') {
+    // The tool answered in a form this version does not know. It has its own state so that `failed` keeps Alerts short.
+    const row = data.projection.rows[0];
+    row.state = 'failed';
+    row.reason = { ...row.reason, code: 'schema_changed' };
+    Object.assign(row.accounts[0], { valueState: 'retained', lastFailure: { code: 'schema_changed', at: at(-1) } });
+  }
+  let detected = [];
+  if (state === 'failed') {
+    // One subscription for each thing the glass can offer after a failed read, and one whose history is not allowed yet.
+    for (const [index, code] of ['network', 'file_unreadable'].entries()) {
+      const row = data.projection.rows[index];
+      row.state = 'failed';
+      row.reason = { ...row.reason, code };
+      Object.assign(row.accounts[0], { valueState: 'retained', lastFailure: { code, at: at(-1) } });
+    }
+    // Enough quota everywhere else, so that the failures are all that Alerts list and every action is in view.
+    for (const row of data.projection.rows) for (const window of row.accounts[0].windows) Object.assign(window, { remainingPercent: 90, full: false });
+    // The first one has no earlier reading either, so Alerts offer to read it again.
+    Object.assign(data.projection.rows[0].accounts[0], { valueState: 'none', windows: [] });
+    const { id, name } = data.projection.rows[2];
+    detected = [{ id, name: name.en, detected: true, quotaSources: [], historyConsentPending: true }];
+  }
+  for (const group of data.subscriptions) for (const member of group.accounts) {
+    member.account = structuredClone(data.projection.rows.find(row => row.id === member.tool).accounts[0]);
+  }
+  return { data: withQuotaDisplay(data), detected };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.stdout.write(JSON.stringify(deckClickFixture(process.argv[2], process.argv[3])));
+}
