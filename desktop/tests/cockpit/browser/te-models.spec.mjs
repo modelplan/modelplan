@@ -3463,3 +3463,55 @@ test('#2855 second review 5: with the knob turned no answer stays lit, and the r
     }
   }
 });
+
+// The states the second design review asked about lie one action past the resting entry view: their pictures.
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: Models entry after one action ${finish} ${locale}`, async ({ page }) => {
+      test.setTimeout(120000);
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      if (out) await mkdir(out, { recursive: true });
+      const chart = page.locator('[data-role=te-effort-map]');
+      const lit = chart.locator('g.lit .model-name'), note = page.locator('[data-role=te-entry-note]');
+      const open = async (name, data) => {
+        const receive = await openEntry(page, entryNamed(name), locale, data ?? entryNamed(name).data());
+        expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+        await still(page);
+      };
+      const capture = async name => {
+        if (!out) return;
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => document.fonts.ready);
+        await page.locator('[data-role=te-deck]').screenshot({
+          path: join(out, `models-entry-${name}-${finish}-${locale}-1x.png`), scale: 'device', animations: 'disabled' });
+      };
+      for (const [name, model] of [['all-subscriptions', 4], ['nine-used', 8]]) {
+        await open(name);
+        await chooseModel(page, model);
+        await expect(lit).toHaveText(`Model ${model + 1}`);
+        await capture(`${name}-model-${model + 1}`);
+      }
+      const noHistory = locale === 'en' ? 'no local history' : '没有本机历史';
+      await open('quota-only');
+      await chart.locator('g.lit circle').click();
+      await chart.locator('[data-role=te-model-point] circle').first().click({ force: true });
+      await expect(note).toHaveText(noHistory);
+      await capture('quota-only-chosen');
+      await chart.locator('[data-role=te-model-point]').last().focus();
+      await expect(page.locator('[data-role=te-model-comparison]')).toBeVisible();
+      await capture('quota-only-pointed');
+      const oneModel = entryNamed('subscription-one').data();
+      delete oneModel.history;
+      await open('subscription-one', oneModel);
+      await expect(note).toHaveText(noHistory);
+      await capture('one-model-no-history');
+      await open('all-subscriptions');
+      for (const level of ['high', 'low']) {
+        await detentKey(page, level).click();
+        await expect(chart.locator('g.focus')).toHaveCount(1);
+        await capture(`knob-${level}`);
+        await endPreview(page);
+      }
+    });
+  }
+}
