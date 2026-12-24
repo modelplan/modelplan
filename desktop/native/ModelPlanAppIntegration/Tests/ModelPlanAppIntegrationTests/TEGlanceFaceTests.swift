@@ -31,6 +31,28 @@ import XCTest
         return (try XCTUnwrap(all.scenes.first { $0.name == name }, name).surfaces.glance, all.now)
     }
 
+    /// A scene with rows changed as another state of the engine would have them.
+    private func edited(_ surface: WireSurface, _ edit: (inout [[String: Any]]) throws -> Void) throws -> WireSurface {
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(surface)) as? [String: Any])
+        var rows = try XCTUnwrap(object["rows"] as? [[String: Any]])
+        try edit(&rows)
+        object["rows"] = rows
+        return try JSONDecoder().decode(WireSurface.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    private static func text(_ en: String, _ zh: String) -> [String: Any] { ["en": en, "zh": zh] }
+
+    /// Greys a whole row, as the engine does with a kept reading, and writes `plan` in the place of the plan.
+    private static func keep(_ row: inout [String: Any], plan: [String: Any]) {
+        row["emphasis"] = "none"
+        row["plan"] = plan
+        for key in ["short", "long"] {
+            guard var cell = row[key] as? [String: Any] else { continue }
+            cell["emphasis"] = "none"
+            row[key] = cell
+        }
+    }
+
     private func picture(_ surface: WireSurface, now: Date, chinese: Bool, dark: Bool = true, unread: Bool = false,
                          file name: String) throws -> Picture {
         let face = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: dark, zaiMarkEnabled: true,
@@ -172,6 +194,99 @@ import XCTest
         XCTAssertFalse(texts(drawn).contains("?"))
         let lane = channels(drawn, 110, 292.5)
         XCTAssertTrue(zip(lane, [106, 106, 102]).allSatisfy { abs($0 - $1) <= 2 }, "a kept lane is grey, not \(lane)")
+    }
+
+    /// `failed-reading-user-must-act` in desktop/tests/shared/states/glance.json, with two rows and with eight.
+    func testARowTheUserMustActOnKeepsItsGreyNumbersBehindAQuestionMark() throws {
+        for (name, baseline, laneY) in [("unreadable", CGFloat(82.25), CGFloat(292.5)), ("eight", CGFloat(54), CGFloat(288.5))] {
+            let (scene, now) = try glance(name)
+            let surface = try edited(scene) { rows in
+                rows[0]["mark"] = "question"
+                Self.keep(&rows[0], plan: Self.text("Sign-in expired", "登录过期"))
+            }
+            let row = surface.rows[0]
+            for chinese in [true, false] {
+                let place = "\(name), \(chinese ? "zh" : "en")"
+                let drawn = try picture(surface, now: now, chinese: chinese, file: "must-act-\(name)")
+                XCTAssertEqual(texts(drawn).filter { $0 == "?" }.count, 1, place)
+                let mark = try XCTUnwrap(drawn.lines.first { $0.text == "?" }, place)
+                let cause = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? row.plan.zh : row.plan.en) }, place)
+                XCTAssertEqual(mark.frame.minY + 0.8 * mark.size, baseline, accuracy: 0.01, place)
+                XCTAssertEqual(cause.frame.minY + 0.8 * cause.size, baseline, accuracy: 0.01, place)
+                XCTAssertLessThan(mark.frame.maxX, cause.frame.minX, place)
+                XCTAssertLessThanOrEqual(cause.frame.maxX, 148.1, place)
+                for (cell, x) in [(row.short, CGFloat(150)), (row.long, CGFloat(246))] {
+                    let value = try XCTUnwrap(cell).value
+                    let number = try XCTUnwrap(drawn.lines.first {
+                        $0.text == (chinese ? value.zh : value.en) && $0.frame.minX == x && $0.frame.minY < 60
+                    }, place)
+                    XCTAssertFalse(number.white, place)
+                }
+                let lane = channels(drawn, 110, laneY)
+                XCTAssertTrue(zip(lane, [106, 106, 102]).allSatisfy { abs($0 - $1) <= 2 }, "\(place): a kept lane is grey, not \(lane)")
+            }
+        }
+    }
+
+    /// Up to four rows: the shorter form of a time that is too long, and no line when that is too long as well.
+    func testATimeThatDoesNotFitIsShortenedOrLeftOutButNeverCut() throws {
+        let (scene, now) = try glance("unreadable")
+        let long = Self.text("a month after that in 28d 23h", "再过一个月之后的28天23时后"), brief = Self.text("in 29d", "29天后")
+        for (short, expected) in [(brief, true), (long, false)] {
+            let surface = try edited(scene) { rows in
+                var cell = try XCTUnwrap(rows[0]["short"] as? [String: Any])
+                cell["detail"] = long
+                cell["detailShort"] = short
+                rows[0]["short"] = cell
+            }
+            for chinese in [true, false] {
+                let drawn = try picture(surface, now: now, chinese: chinese, file: "long-time")
+                let language = chinese ? "zh" : "en"
+                XCTAssertFalse(texts(drawn).contains(try XCTUnwrap(long[language] as? String)), language)
+                let line = drawn.lines.first { $0.text == brief[language] as? String }
+                XCTAssertEqual(line != nil, expected, language)
+                XCTAssertNotEqual(line?.cut, true, language)
+            }
+        }
+    }
+
+    /// Two old subscriptions of one tool, read at the same time, in rows without a second line.
+    func testOldTwinsStayApartInDenseRows() throws {
+        let (scene, now) = try glance("eight")
+        func twins(_ first: String, _ second: String, _ age: [String: Any]) throws -> Picture {
+            let surface = try edited(scene) { rows in
+                rows[1]["rowId"] = rows[0]["rowId"]
+                rows[1]["vendorKey"] = rows[0]["vendorKey"]
+                for (index, name) in [first, second].enumerated() {
+                    rows[index]["name"] = Self.text(name, name)
+                    Self.keep(&rows[index], plan: age)
+                }
+            }
+            return try picture(surface, now: now, chinese: false, file: "old-twins")
+        }
+        // The engine numbers the second one. The number is written in full, between the name and the age.
+        let numbered = try twins("Claude Code", "Claude Code · 2", Self.text("failed yesterday 23:30", "读不到 · 昨天 23:30"))
+        let number = try XCTUnwrap(numbered.lines.first { $0.text == "· 2" })
+        XCTAssertFalse(number.cut)
+        XCTAssertEqual(number.frame.minY + 0.8 * number.size, 78, accuracy: 0.01)
+        let ages = numbered.lines.filter { $0.text == "failed yesterday 23:30" }
+        XCTAssertEqual(ages.count, 2)
+        XCTAssertLessThan(number.frame.maxX, try XCTUnwrap(ages.last).frame.minX)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(ages.last).frame.maxX, 148.1)
+
+        // Names of the user's own that differ only at the end: the pictures of the two names differ as well.
+        func difference(_ picture: Picture) -> Int {
+            var count = 0
+            for x in stride(from: CGFloat(30), to: 91, by: 0.5) {
+                for y in stride(from: CGFloat(42), to: 57, by: 0.5) where (red(picture, x, y) > 128) != (red(picture, x, y + 24) > 128) {
+                    count += 1
+                }
+            }
+            return count
+        }
+        let age = Self.text("last 09:20", "上次 09:20")
+        let same = difference(try twins("Claude Code home", "Claude Code home", age))
+        XCTAssertGreaterThan(difference(try twins("Claude Code home", "Claude Code work", age)), same + 10)
     }
 
     /// Without an engine there are no numbers: the cause stands beside "?".

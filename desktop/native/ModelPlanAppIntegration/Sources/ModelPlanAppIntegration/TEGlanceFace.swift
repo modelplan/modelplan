@@ -158,23 +158,45 @@ import ModelPlanWire
         // From five rows there is no second line: the age of an old value, or the plan that tells twins apart, stands
         // behind the name. The name gives way first, and the time at the end of the age is never cut.
         let old = row.kind == .subscription && row.emphasis == .none
-        let tag = dense && (old || isTwin(row)) ? plan : ""
-        let tagRoom = min(ink.width(tag, size: 11), 76)
-        let nameRoom = tag.isEmpty ? room : room - tagRoom - 5
-        let nameWidth = ink.text(name, x: Self.left, baseline: base, width: nameRoom, size: 14, color: TEQuotaInk.light, bold: true)
-        var end = Self.left + nameWidth
-        if !tag.isEmpty {
-            end += 5 + ink.text(tag, x: end + 5, baseline: base, width: tagRoom + 0.1, size: 11,
-                                color: old ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
+        // The user must act, but the old numbers stay in the columns: "?" stands before the cause.
+        let asks = row.mark == .question && hasNumbers(row)
+        let badge: CGFloat = asks ? 15 : 0
+        let tag = dense && (old || asks || isTwin(row)) ? plan : ""
+        let tagRoom = min(ink.width(tag, size: 11), 76 - badge)
+        let besideName = dense && asks || !tag.isEmpty
+        let nameRoom = besideName ? room - (dense ? badge : 0) - tagRoom - 5 : room
+        // Old twins have no plan to tell them apart: the number the engine puts behind the second name stays whole, and
+        // a name of the user's own keeps its end.
+        let oldTwin = besideName && (old || asks) && isTwin(row)
+        var shown = name, number = ""
+        if oldTwin, ink.width(name, size: 14, bold: true) > nameRoom,
+           let suffix = name.range(of: " · [0-9]+$", options: .regularExpression) {
+            shown = String(name[..<suffix.lowerBound])
+            number = String(name[suffix].dropFirst())
+        }
+        let numberRoom = number.isEmpty ? 0 : ink.width(number, size: 11) + 3
+        var end = Self.left + ink.text(shown, x: Self.left, baseline: base, width: nameRoom - numberRoom, size: 14,
+                                       color: TEQuotaInk.light, bold: true, cut: oldTwin && number.isEmpty ? .middle : .end)
+        if !number.isEmpty {
+            end += 3 + ink.text(number, x: end + 3, baseline: base, width: numberRoom, size: 11, color: TEQuotaInk.light)
+        }
+        if besideName {
+            end += 5
+            if asks {
+                ink.badge("?", x: end, baseline: base)
+                end += badge
+            }
+            end += ink.text(tag, x: end, baseline: base, width: tagRoom + 0.1, size: 11,
+                            color: old || asks ? TEQuotaInk.muted : TEQuotaInk.light, cut: asks ? .end : .middle)
         }
         // The name takes the arrow's room first; the whole row opens the Deck either way.
         if !row.memberId.isEmpty || row.kind == .add, end + 10 <= Self.left + room { ink.chevron(x: end + 4, baseline: base) }
-        let cells = row.short != nil || row.long != nil || row.bar != nil
         if !dense {
             // The wallet's label stands on this line in the second column; every other row without numbers leaves it free.
-            let width: CGFloat = cells || !local(row.detail).isEmpty ? 118 : Self.right - Self.left
-            ink.text(plan, x: Self.left, baseline: y + 42.25, width: width, size: 11,
-                     color: row.emphasis == .plan ? TEQuotaInk.light : TEQuotaInk.muted, cut: old ? .middle : .end)
+            let width: CGFloat = hasNumbers(row) || !local(row.detail).isEmpty ? 118 : Self.right - Self.left
+            if asks { ink.badge("?", x: Self.left, baseline: y + 42.25) }
+            ink.text(plan, x: Self.left + badge, baseline: y + 42.25, width: width - badge, size: 11,
+                     color: row.emphasis == .plan ? TEQuotaInk.light : TEQuotaInk.muted, cut: old && !asks ? .middle : .end)
         }
         if row.kind != .add { drawReading(row, at: y, alone: alone, ink) }
     }
@@ -183,6 +205,8 @@ import ModelPlanWire
     private func isTwin(_ row: WireSurfaceRow) -> Bool {
         !row.rowId.isEmpty && rows.filter { $0.rowId == row.rowId }.count > 1
     }
+
+    private func hasNumbers(_ row: WireSurfaceRow) -> Bool { row.short != nil || row.long != nil || row.bar != nil }
 
     private func drawReading(_ row: WireSurfaceRow, at y: CGFloat, alone: Bool, _ ink: TEQuotaInk) {
         let base = y + firstLine, value = local(row.value), detail = local(row.detail)
@@ -201,7 +225,7 @@ import ModelPlanWire
             }
             return
         }
-        if row.mark == .question {
+        if row.mark == .question, !hasNumbers(row) {
             // The cause. A row without a tool carries it on its own second line.
             let line = alone && !dense ? y + 42.25 : base, x = alone && !dense ? Self.left : Self.short
             ink.badge("?", x: x, baseline: line)
@@ -255,11 +279,9 @@ import ModelPlanWire
             end += 15
         }
         if let bar = cell.bar { ink.bar(bar, in: CGRect(x: x, y: y + barTop, width: 79.8, height: 4), lit: color) }
-        // A time is never cut: its shorter form, else nothing (from five rows), else what the line holds.
-        let forms = cell.details.filter { !$0.isEmpty }
+        // A time is never cut: its shorter form, else nothing.
         let room = dense ? x + width - end - 4 : 84
-        let fitting = forms.first { ink.width($0, size: 11) <= room }
-        guard let detail = fitting ?? (dense ? nil : forms.last) else { return }
+        guard let detail = cell.details.first(where: { !$0.isEmpty && ink.width($0, size: 11) <= room }) else { return }
         ink.text(detail, x: dense ? end + 4 : x, baseline: dense ? base : y + 42.25, width: room, size: 11,
                  color: cell.emphasis == .detail ? TEQuotaInk.light : TEQuotaInk.muted, align: dense ? .right : .left)
     }
@@ -314,7 +336,7 @@ import ModelPlanWire
             var start = Self.laneLeft
             // An old value does not say when the subscription can be used now: its lane is one grey band. One that has
             // no value, or waits for consent, has an empty lane.
-            let known = row.mark != .question && row.emphasis != .plan
+            let known = (row.mark != .question || hasNumbers(row)) && row.emphasis != .plan
             if old, known {
                 ink.fill(CGRect(x: start, y: middle - height / 2, width: Self.right - start, height: height), TEQuotaInk.retained)
             }
