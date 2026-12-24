@@ -759,33 +759,28 @@ async function refreshGroupAndLater(groupSha, { completion = false } = {}) {
 // cannot be read is evaluated. A run that ended meanwhile is kept for the evaluation, whose own list may be as old, and the next
 // unfinished run is asked about: several can end at once, and the wake of each may be served here. The answer "waits" holds for the whole run: it was read after the wakes were listed.
 const waitingCommits = new Set();
-// #2925: the workflow_run payload that started this run, if that run did not end green. A list can still show it as unfinished, and
-// asking about another open run first would then put its failure off to a later wake. So its own commit never waits, and the end
-// that a read by id confirms is kept for the lists of the evaluation. A rerun that the read shows is judged like any open run.
+// #2925: the workflow_run payload that started this run, if that run did not end green. A list can still show it as unfinished or
+// as the green attempt before, so it is read by its id first and unfinishedRequired decides on the result. A read that does not
+// confirm that attempt or a later one changes nothing.
 let redWake = null;
 async function waitsForRequired(sha, scope) {
   if (waitingCommits.has(sha)) return true;
   try {
-    if (redWake?.head_sha === sha && scope(repo, sha)(redWake)) {
-      const live = await gh.get(`/actions/runs/${redWake.id}`);
-      if (live?.id !== redWake.id || live.head_sha !== sha || typeof live.status !== "string") return false;
-      if (live.status === "completed") {
-        if (live.run_attempt >= redWake.run_attempt) finishedRuns.set(live.id, live);
-        return false;
-      }
-    }
     // The same requests as headGroupWaits and the evaluation of a PR head make, so a repeated one is free (github.mjs etags).
     const { items, complete } = await gh.pages(`/actions/runs?head_sha=${sha}${scope === groupRuns ? "&event=merge_group" : ""}`, "workflow_runs", 500);
-    let runs = items, open;
-    for (;;) {
-      open = complete ? unfinishedRequired(runs, scope(repo, sha)) : null;
+    let runs = items, open, red = runs.some((run) => run.id === redWake?.id) ? redWake : null;
+    for (;; red = null) {
+      open = red ?? (complete ? unfinishedRequired(runs, scope(repo, sha)) : null);
       if (!open) return false;
-      const live = await gh.get(`/actions/runs/${open.id}`);
-      if (live?.id !== open.id || live.head_sha !== sha || typeof live.status !== "string") return false;
-      if (live.status !== "completed") break;
-      if (!(live.run_attempt >= open.run_attempt)) return false;
-      finishedRuns.set(live.id, live);
-      runs = runs.map((run) => run.id === live.id ? live : run);
+      const live = await gh.get(`/actions/runs/${open.id}`).catch((e) => { if (!red || e instanceof RateLimitError) throw e; });
+      const read = live?.id === open.id && live.head_sha === sha && typeof live.status === "string";
+      if (read && !red && live.status !== "completed") break;
+      if (!read || !(live.run_attempt >= open.run_attempt)) {
+        if (red) continue;
+        return false;
+      }
+      if (live.status === "completed") finishedRuns.set(live.id, live);
+      runs = runs.map((run) => run.id === live.id && (run.run_attempt < live.run_attempt || run.status !== "completed" && run.run_attempt === live.run_attempt) ? live : run);
     }
     const { statuses } = await gh.get(`/commits/${sha}/status`);
     if (!Array.isArray(statuses) || ![undefined, PENDING].includes(gateStatus(statuses)?.state)) return false;

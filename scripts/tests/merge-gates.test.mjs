@@ -7936,53 +7936,62 @@ test("#2425: a failed workflow, an old list and an unreadable list still evaluat
   });
 });
 
-test("#2925: a failed completion is evaluated at once although its list is old and another required workflow still runs", async () => {
-  const [ci, desktop] = [R.ANCHOR_WORKFLOW, ".github/workflows/desktop.yml"];
-  // The lists never catch up: they show the failed run as unfinished, behind CI, which really runs. A read by id knows the end.
-  const old = (state, runs, sha, over = {}) => {
-    state.also = (path, query) => path === "/actions/runs" && query.get("head_sha") === sha
-      ? { workflow_runs: runs.get(sha).map((run) => run.path === desktop ? { ...run, status: "in_progress", conclusion: null, ...over } : run) } : undefined;
+// #2925: PR 7 outside the queue, where CI and desktop are separate runs. CI still runs; desktop.yml's second attempt just failed and wakes the gate.
+// change gets that run and the runs of the head: list is what the lists show in its place, read what a read by its id answers.
+const redWakeReplay = (change, check) => stackReplay(async ({ go, heads, runs, start, endAll, end, state, posts, statuses, setRefs }) => {
+  setRefs([]);
+  const [ci, desktop] = [R.ANCHOR_WORKFLOW, ".github/workflows/desktop.yml"], head = heads[0];
+  start(head, 9, { event: "pull_request", head_branch: "feature/7", pull_requests: [{ number: 7 }] });
+  endAll(head, ci);
+  end(head, desktop, "failure");
+  const failed = Object.assign(runs.get(head).find((run) => run.path === desktop), { run_attempt: 2 });
+  const { wr = failed, list = [wr], read = wr } = change(failed);
+  let lists = 0;
+  state.also = (path, query) => {
+    if (path === `/actions/runs/${wr.id}`) return read;
+    // CI ends right after the first list: whatever is evaluated now sees it green.
+    if (path === "/actions/runs" && query.get("head_sha") === head)
+      return { workflow_runs: [...runs.get(head).filter((run) => run !== failed).map((run) => run.path === ci && lists ? { ...run, status: "completed", conclusion: "success" } : run), ...(lists++, list)] };
   };
-  await stackReplay(async ({ go, groups, runs, end, endAll, wake, state, statuses }) => {
-    endAll(groups[0], ci, desktop);
-    end(groups[0], desktop, "failure");
-    old(state, runs, groups[0]);
-    const result = await go(100, wake(groups[0], desktop));
+  const result = await go(100, { name: "workflow_run", wr });
+  assert.equal(result.code, 0, result.out);
+  check({ result, state: statuses.get(head)?.state, posts });
+});
+
+test("#2925: a failed completion is evaluated at once although its list is old and another required workflow still runs", async () => {
+  for (const over of [{ status: "in_progress", conclusion: null }, { run_attempt: 1, conclusion: "success" }])
+    await redWakeReplay((failed) => ({ list: [{ ...failed, ...over }] }), ({ result, state }) => assert.equal(state, R.FAILURE, result.out));
+  // A group has one run: ci.yml, which calls desktop.yml. The entries above still run and are left alone.
+  await stackReplay(async ({ go, groups, runs, end, wake, state, posts, statuses }) => {
+    const ci = R.ANCHOR_WORKFLOW;
+    for (const sha of groups) runs.set(sha, runs.get(sha).filter((run) => run.path === ci));
+    end(groups[0], ci, "failure");
+    const [failed] = runs.get(groups[0]);
+    state.also = (path, query) => path === "/actions/runs" && query.get("head_sha") === groups[0] ? { workflow_runs: [{ ...failed, status: "in_progress", conclusion: null }] }
+      : path.startsWith(`/actions/runs/${failed.id}/`) ? { jobs: [{ name: "desktop / native-partition", status: "completed", conclusion: "failure", steps: [] }] } : undefined;
+    const result = await go(100, wake(groups[0], ci));
     assert.equal(result.code, 0, result.out);
     assert.equal(statuses.get(groups[0])?.state, R.FAILURE, result.out);
+    assert.deepEqual([...posts.keys()], [groups[0]], result.out);
   });
-  await stackReplay(async ({ go, heads, runs, start, end, endAll, wake, state, statuses, setRefs }) => {
-    setRefs([]);
-    const head = heads[0];
-    start(head, 9, { event: "pull_request", head_branch: "feature/7", pull_requests: [{ number: 7 }] });
-    endAll(head, ci, desktop);
-    end(head, desktop, "failure");
-    old(state, runs, head);
-    const result = await go(100, wake(head, desktop));
-    assert.equal(result.code, 0, result.out);
-    assert.equal(statuses.get(head)?.state, R.FAILURE, result.out);
-  });
-  // The run cannot be read by its id: evaluated all the same, and an unfinished run never gets a success.
-  await stackReplay(async ({ go, groups, runs, end, endAll, wake, state, statuses }) => {
-    endAll(groups[0], ci, desktop);
-    end(groups[0], desktop, "failure");
-    old(state, runs, groups[0]);
-    const list = state.also, failed = runs.get(groups[0]).find((run) => run.path === desktop).id;
-    state.also = (path, query) => path === `/actions/runs/${failed}` ? null : list(path, query);
-    const result = await go(100, wake(groups[0], desktop));
-    assert.equal(result.code, 0, result.out);
-    assert.equal(statuses.get(groups[0])?.state, R.PENDING, result.out);
-  });
-  // The failed attempt is running again: its old failure is not taken over, and the run waits for the next completion.
-  await stackReplay(async ({ go, groups, runs, end, endAll, wake, posts }) => {
-    endAll(groups[0], ci, desktop);
-    end(groups[0], desktop, "failure");
-    const last = wake(groups[0], desktop), payload = { ...last.wr };
-    Object.assign(runs.get(groups[0]).find((run) => run.path === desktop), { status: "in_progress", conclusion: null, run_attempt: 2 });
-    const result = await go(100, { ...last, wr: payload });
-    assert.equal(result.code, 0, result.out);
-    assert.match(result.out, /"skipped":"required workflow unfinished: ci\.yml"/);
-    assert.equal(posts.size, 0, result.out);
+});
+
+test("#2925: a failed completion that is not confirmed or decides nothing waits for the open required workflow", async () => {
+  const newer = (failed) => ({ ...failed, id: failed.id + 500, run_attempt: 1, conclusion: "success" });
+  for (const [why, change] of Object.entries({
+    "stale success, unreadable by id": (failed) => ({ list: [{ ...failed, run_attempt: 1, conclusion: "success" }], read: null }),
+    "stale success, old read by id": (failed) => ({ list: [{ ...failed, run_attempt: 1, conclusion: "success" }], read: { ...failed, run_attempt: 1, conclusion: "success" } }),
+    "replaced by a newer attempt": (failed) => ({ read: { ...failed, run_attempt: 3, conclusion: "success" } }),
+    "replaced by a newer attempt that runs": (failed) => ({ read: { ...failed, run_attempt: 3, status: "in_progress", conclusion: null } }),
+    "replaced by a newer run": (failed) => ({ list: [failed, newer(failed)] }),
+    "cancelled duplicate": (failed) => ({ wr: { ...failed, conclusion: "cancelled" }, list: [{ ...failed, conclusion: "cancelled" }, newer(failed)] }),
+    "not required": (failed) => {
+      const wr = { ...failed, id: failed.id + 500, path: R.REPORT_ONLY_WORKFLOWS[0], workflow_id: "report", name: "report" };
+      return { wr, list: [{ ...failed, conclusion: "success" }, wr] };
+    },
+  })) await redWakeReplay(change, ({ result, posts }) => {
+    assert.match(result.out, /"skipped":"required workflow unfinished: (?:ci|desktop)\.yml"/, `${why}\n${result.out}`);
+    assert.equal(posts.size, 0, `${why}\n${result.out}`);
   });
 });
 
