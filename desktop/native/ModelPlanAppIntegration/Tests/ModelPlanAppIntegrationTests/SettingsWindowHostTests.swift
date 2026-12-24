@@ -222,7 +222,19 @@ import ModelPlanWire
         let kiro = try XCTUnwrap(tools.first { $0["id"] as? String == "kiro" })
         XCTAssertEqual(kiro["localLocation"] as? String,
                        "Kiro 本机服务的用量接口（_kiro/account/getUsage） · Kiro 的本机状态栏读数")
-        XCTAssertEqual(kiro["actions"] as? [String], ["allow", "paths"])
+        XCTAssertEqual(kiro["actions"] as? [String], ["allow", "paths", "dismiss"])
+
+        // A found, not connected tool can be hidden and shown again.
+        func found() throws -> [String: Any] {
+            try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first { $0["id"] as? String == "kiro" })
+        }
+        XCTAssertEqual(try found()["attached"] as? Bool, false)
+        try await app.editor.commit(TESurfaceEdit.dismissSubscription("kiro", true))
+        XCTAssertEqual(try found()["dismissed"] as? Bool, true)
+        XCTAssertEqual(try found()["actions"] as? [String], ["restore"])
+        try await app.editor.commit(TESurfaceEdit.dismissSubscription("kiro", false))
+        XCTAssertEqual(try found()["dismissed"] as? Bool, false)
+        XCTAssertEqual(try found()["actions"] as? [String], ["allow", "paths", "dismiss"])
     }
 
     func testEntryPointsReuseOneEditorAndLazySurface() async throws {

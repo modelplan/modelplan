@@ -603,6 +603,38 @@ for (const [locale, label] of [['en', 'Remove…'], ['zh-CN', '移除…']]) {
   });
 }
 
+for (const [locale, hide, title, show] of [['en', 'Hide', 'Hidden subscriptions', 'Show gemini'],
+  ['zh-CN', '隐藏', '已隐藏的订阅', '显示 gemini']]) {
+  test(`a found, not connected row is hidden from its opened row and shown again (${locale})`, async ({ page }) => {
+    const found = reviewTool('gemini', { attached: false, status: 'waiting', actions: ['allow', 'dismiss'] });
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    await openReview(page, locale, [reviewTool('codex', { actions: ['dismiss'] }), found]);
+    const row = page.locator('[data-sub-row=gemini]');
+    await row.locator('button[data-sub-action=expand]').press('Enter');
+    const key = page.locator('#te-sub-gemini .te-sub-disclosure-actions').getByRole('button', { name: hide, exact: true });
+    await expect(key).toHaveClass('te-sub-outline');
+    await key.press('Enter');
+    expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'gemini', value: 'dismiss' });
+
+    const receive = tool => page.evaluate(value => window.modelPlanTEPanel.receive(value),
+      reviewState(locale, [reviewTool('codex', { actions: ['dismiss'] }), tool]));
+    expect(await receive({ ...found, dismissed: true, actions: ['restore'] })).toBe(true);
+    const hidden = page.locator('details');
+    await expect(hidden.locator('summary')).toHaveText(title);
+    await expect(hidden.locator('[data-sub-row=gemini]')).toHaveCount(1);
+    await expect(row).toBeHidden();
+    await hidden.locator('summary').click();
+    await hidden.getByRole('button', { name: show, exact: true }).press('Enter');
+    expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'gemini', value: 'restore' });
+    expect(await receive(found)).toBe(true);
+    await expect(page.locator('details')).toHaveCount(0);
+    await expect(row.locator('button[data-sub-action=pick]')).toBeVisible();
+  });
+}
+
 for (const [locale, route, paused] of [['en', 'Local sign-in', 'Hidden · reading paused'], ['zh-CN', '本机登录', '隐藏 · 不读']]) {
   test(`found and hidden rows are read whole (${locale})`, async ({ page }) => {
     const found = (id, extra) => reviewTool(id, { attached: false, status: 'waiting', actions: ['allow'], ...extra });
@@ -610,8 +642,10 @@ for (const [locale, route, paused] of [['en', 'Local sign-in', 'Hidden · readin
       found('codex', { localLocation: 'Codex local app server (account/rateLimits/read)' }),
       found('antigravity', { localLocation: 'Antigravity language server at 127.0.0.1 or the local Antigravity CLI' }),
       found('kimi', { dismissed: true, actions: ['restore'] })]);
+    await page.locator('details > summary').click();
     const lines = page.locator('.te-sub-manage-row .te-sub-name small');
     await expect(lines).toHaveCount(3);
+    for (const line of await lines.all()) await expect(line).toBeVisible();
     for (const line of await lines.all()) await expect(line).toContainText(route);
     const status = page.locator('[data-sub-row=kimi] .te-sub-status');
     await expect(status).toHaveText(paused);

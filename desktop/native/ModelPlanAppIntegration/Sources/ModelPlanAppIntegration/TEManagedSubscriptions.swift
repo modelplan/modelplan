@@ -175,7 +175,7 @@ import ModelPlanWire
                 let isDismissed = !declared && (isHidden || dismissed.contains(dismissalKey))
                 if declared { actions = [] }
                 else if isDismissed { actions = actions.filter { $0 == "move" || $0 == "alias" } + ["restore"] }
-                else if canChangeVisibility || (attached && status != "reading") { actions.append("dismiss") }
+                else if canChangeVisibility || ((attached || tool?.detected == true) && status != "reading") { actions.append("dismiss") }
                 let observed = found?.observedAt
                 // The engine cannot know why the app gave no key; a build without a signature says who keeps it.
                 let signedAppKey = cause == "keychain_not_found" && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesKeyToSignedApp($0) == true } ?? false

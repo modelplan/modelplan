@@ -902,6 +902,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-sub-primary { color:#000; background:var(--te-ink) }
 .te-sub-outline { color:var(--te-ink); background:none }
 .te-sub-disclosure { padding:8px 14px 12px 70px; border-bottom:1px solid var(--te-empty) }
+details.te-sub-disclosure { padding:8px 0 }
+details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 .te-sub-disclosure dl { margin:0 }
 .te-sub-disclosure dl > div { display:grid; grid-template-columns:64px minmax(0,1fr); margin-bottom:6px }
 .te-sub-disclosure dt { color:var(--te-muted) }
