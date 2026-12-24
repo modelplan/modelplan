@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 92668803cd0861954b0e871883d7b90a3679ae214e1f165a854ea26c09857b4e
+// Schema SHA-256: 4079e8dab9e4c9db9b5eb82b8bd7463c78c3d6625b6ef8cb0539170f194d2106
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -260,6 +260,20 @@ export type WireCockpitLadderBaseline = {
   readonly "effort": string;
 };
 
+export type WireCockpitMainModel = {
+  readonly "basis": string;
+  readonly "coverage": string;
+  readonly "effort": string | null;
+  readonly "model": string;
+  readonly "name": string;
+  readonly "recommended": boolean;
+  readonly "sessionCount": number;
+  readonly "tokenSessionCount": number;
+  readonly "totalTokens": number;
+  readonly "validUntil": string;
+  readonly "windowSessionCount": number;
+};
+
 export type WireCockpitModelCost = {
   readonly "approximate"?: boolean;
   readonly "estimatedUsd": number | null;
@@ -451,6 +465,7 @@ export type WireCockpitSubscription = {
 
 export type WireCockpitSubscriptionDetails = {
   readonly "credits": WireCockpitCredits | null;
+  readonly "mainModel"?: WireCockpitMainModel;
   readonly "reportedModels"?: ReadonlyArray<string>;
   readonly "resetCards"?: WireResetCards;
   readonly "resetCounts": ReadonlyArray<WireCockpitResetCount>;
@@ -605,6 +620,20 @@ export type WireCredits = {
   readonly "unit": string;
 };
 
+export type WireDesktopNotice = {
+  readonly "daysBegun"?: number;
+  readonly "expiresAt"?: string;
+  readonly "form": "deck" | "glance" | "diagnostics";
+  readonly "id": string;
+  readonly "kind": "forecast" | "expiring" | "stale";
+  readonly "runsOutAt"?: string;
+  readonly "subscriptionRef": string;
+  readonly "text": WireText;
+  readonly "textKey": "quotaTooFast" | "quotaNearlyOut" | "quotaFiveHourRunOut" | "extraResetExpiring" | "dataStale";
+  readonly "usedPercent"?: number;
+  readonly "windowId"?: string;
+};
+
 export type WireExpiryState = {
   readonly "nextStep": WireNextStep | null;
   readonly "reason": WireReason;
@@ -756,6 +785,7 @@ export type WireRow = {
 };
 
 export type WireRowsProjection = {
+  readonly "desktopNotices"?: ReadonlyArray<WireDesktopNotice>;
   readonly "forecasts"?: ReadonlyArray<WireCockpitForecast>;
   readonly "publicationState"?: "absent" | "stale" | "rejected" | "current";
   readonly "resetEvents"?: ReadonlyArray<WireResetEvent>;
@@ -2221,6 +2251,70 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitMainModel": {
+    "additionalProperties": false,
+    "properties": {
+      "basis": {
+        "type": "string"
+      },
+      "coverage": {
+        "type": "string"
+      },
+      "effort": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "model": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "recommended": {
+        "type": "boolean"
+      },
+      "sessionCount": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "tokenSessionCount": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "totalTokens": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "validUntil": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "windowSessionCount": {
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "model",
+      "name",
+      "effort",
+      "recommended",
+      "sessionCount",
+      "totalTokens",
+      "windowSessionCount",
+      "tokenSessionCount",
+      "basis",
+      "coverage",
+      "validUntil"
+    ],
+    "type": "object"
+  },
   "CockpitModelCost": {
     "additionalProperties": false,
     "properties": {
@@ -3168,6 +3262,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
           }
         ]
       },
+      "mainModel": {
+        "$ref": "#/$defs/CockpitMainModel"
+      },
       "reportedModels": {
         "items": {
           "type": "string"
@@ -4003,6 +4100,80 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "required": [
       "balance",
       "unit"
+    ],
+    "type": "object"
+  },
+  "DesktopNotice": {
+    "additionalProperties": false,
+    "properties": {
+      "daysBegun": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "expiresAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "form": {
+        "enum": [
+          "deck",
+          "glance",
+          "diagnostics"
+        ],
+        "type": "string"
+      },
+      "id": {
+        "maxLength": 32,
+        "pattern": "^[a-f0-9]{32}$",
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "forecast",
+          "expiring",
+          "stale"
+        ],
+        "type": "string"
+      },
+      "runsOutAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "subscriptionRef": {
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$",
+        "type": "string"
+      },
+      "text": {
+        "$ref": "#/$defs/Text"
+      },
+      "textKey": {
+        "enum": [
+          "quotaTooFast",
+          "quotaNearlyOut",
+          "quotaFiveHourRunOut",
+          "extraResetExpiring",
+          "dataStale"
+        ],
+        "type": "string"
+      },
+      "usedPercent": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "number"
+      },
+      "windowId": {
+        "maxLength": 128,
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "kind",
+      "subscriptionRef",
+      "textKey",
+      "text",
+      "form"
     ],
     "type": "object"
   },
@@ -4902,6 +5073,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "RowsProjection": {
     "additionalProperties": false,
     "properties": {
+      "desktopNotices": {
+        "items": {
+          "$ref": "#/$defs/DesktopNotice"
+        },
+        "maxItems": 128,
+        "type": "array"
+      },
       "forecasts": {
         "items": {
           "$ref": "#/$defs/CockpitForecast"

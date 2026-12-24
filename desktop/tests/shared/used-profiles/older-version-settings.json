@@ -1,0 +1,107 @@
+{
+ "about": "Settings saved by a version before the store had scopes (schema 1): Gemini allowed, Claude Code refused.",
+ "files": {
+  "config/consent.json": {
+   "schemaVersion": 1,
+   "generation": 3,
+   "privacy": "automatic",
+   "tools": {
+    "gemini": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:gemini",
+     "backend": "native"
+    },
+    "claude": {
+     "allowed": false,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:claude",
+     "backend": "native"
+    }
+   }
+  },
+  "cache/observed/subscriptions.json": {
+   "schemaVersion": 1,
+   "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+   "refs": {}
+  },
+  "home/.gemini/oauth_creds.json": {
+   "access_token": "invented-gemini-access",
+   "expiry_date": "{{unixms:5h}}"
+  },
+  "home/.claude/.credentials.json": {
+   "claudeAiOauth": {
+    "accessToken": "invented-claude-access",
+    "expiresAt": "{{unixms:5h}}",
+    "scopes": [
+     "user:profile"
+    ],
+    "subscriptionType": "max"
+   }
+  }
+ },
+ "expect": [
+  {
+   "surface": "settings",
+   "row": "gemini",
+   "table": "issue:#3037",
+   "want": {
+    "shown": "yes",
+    "consent": "allowed"
+   }
+  },
+  {
+   "surface": "settings",
+   "row": "claude",
+   "table": "issue:#3037",
+   "want": {
+    "shown": "yes",
+    "consent": "denied"
+   }
+  },
+  {
+   "surface": "deck",
+   "row": "claude",
+   "table": "quota:no-permission-consent-later",
+   "want": {
+    "shown": "no"
+   }
+  },
+  {
+   "surface": "glance",
+   "row": "claude",
+   "table": "glance:consent-later",
+   "want": {
+    "shown": "no"
+   }
+  },
+  {
+   "surface": "widget",
+   "row": "claude",
+   "table": "widget:tile-no-consent",
+   "want": {
+    "shown": "no"
+   }
+  },
+  {
+   "surface": "engine",
+   "row": "claude",
+   "table": "issue:#3037",
+   "want": {
+    "allowedAfterUpgrade": "no",
+    "requests": "0"
+   }
+  },
+  {
+   "surface": "engine",
+   "row": "gemini",
+   "table": "issue:#3037",
+   "want": {
+    "allowedAfterUpgrade": "yes",
+    "oldStoreKept": "yes"
+   }
+  }
+ ]
+}

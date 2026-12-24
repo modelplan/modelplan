@@ -45,7 +45,9 @@ import ModelPlanResources
         #else
         let ledger = isolatedResetNotificationLedger
         #endif
-        app.composition.installResetEvents(settings: settingsStore, live: createsNativePanels, isolatedLedger: ledger)
+        app.composition.installResetEvents(settings: settingsStore, live: createsNativePanels, isolatedLedger: ledger) { [weak app] form, ref in
+            app?.openDesktopNotice(form, subscription: ref)
+        }
         return app
     }
     #if DEBUG

@@ -2,9 +2,12 @@
 name: design-captures
 run-name: "design-captures PR #${{ github.event.pull_request.number || inputs.pr || 2466 }} @ ${{ github.event.pull_request.head.sha || inputs.sha || github.sha }}"
 
+# #3044: a draft of this repository's own branch is captured only while it carries the label `pictures` (docs/design-captures.md);
+# without it a draft starts no Mac job. A ready pull request is captured with or without the label. Adding another label
+# skips the job and joins no pull request's group, so it cancels nothing.
 on:
   pull_request:
-    types: [ready_for_review, synchronize]
+    types: [ready_for_review, synchronize, labeled]
     paths:
       - 'desktop/native/**'
       - '.github/workflows/design-captures.yml'
@@ -30,14 +33,24 @@ permissions:
   actions: read
 
 concurrency:
-  group: design-captures-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  group: design-captures-${{ github.event.action == 'labeled' && github.event.label.name != 'pictures' && format('label-{0}', github.run_id) || github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   design-captures:
     if: >-
-      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
-      (github.event_name != 'pull_request' || github.event.pull_request.number != 2466)
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.number != 2466 &&
+      (github.event.action != 'labeled' || github.event.label.name == 'pictures') &&
+      (!github.event.pull_request.draft ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'pictures'))))
+    # #3032: one of the four pull request Mac lanes (docs/mac-ci.md). The group of the whole workflow above cancels an
+    # outdated head; the lane only queues.
+    concurrency:
+      group: ${{ (github.event.pull_request.number || inputs.pr) && ((endsWith(github.event.pull_request.number || inputs.pr, '0') || endsWith(github.event.pull_request.number || inputs.pr, '1')) && 'mac-pr-lane-0-3' || (endsWith(github.event.pull_request.number || inputs.pr, '2') || endsWith(github.event.pull_request.number || inputs.pr, '3')) && 'mac-pr-lane-2-3' || (endsWith(github.event.pull_request.number || inputs.pr, '4') || endsWith(github.event.pull_request.number || inputs.pr, '5') || endsWith(github.event.pull_request.number || inputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-captures-{0}', github.run_id) }}
+      queue: max
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 25
     defaults:

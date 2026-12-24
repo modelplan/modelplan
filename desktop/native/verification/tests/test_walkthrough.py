@@ -69,8 +69,8 @@ class AcceptanceSeedTests(unittest.TestCase):
         self.assertEqual(tokens, [8000, 6000, 4000, 2000])
         self.assertEqual(sum(tokens), 20000)
         self.assertEqual({Path(rollout[0]["payload"]["cwd"]).name for rollout in rollouts}, {"Workshop"})
-        first = min(datetime.datetime.fromisoformat(rollout[0]["timestamp"]) for rollout in rollouts)
-        last = max(datetime.datetime.fromisoformat(rollout[-1]["timestamp"]) for rollout in rollouts)
+        first = min(datetime.datetime.fromisoformat(rollout[0]["timestamp"].replace("Z", "+00:00")) for rollout in rollouts)
+        last = max(datetime.datetime.fromisoformat(rollout[-1]["timestamp"].replace("Z", "+00:00")) for rollout in rollouts)
         self.assertEqual(last - first, datetime.timedelta(minutes=114))
         self.assertEqual(last, self.now - datetime.timedelta(minutes=5))
 

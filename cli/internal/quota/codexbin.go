@@ -146,6 +146,32 @@ func codexOverride() string {
 	return ""
 }
 
+func codexExe() string {
+	if runtime.GOOS == "windows" {
+		return "codex.exe"
+	}
+	return "codex"
+}
+
+// codexProgramKind is the kind of the file a read starts first, in codexOrder's order but without
+// its --version probes, so nothing runs (#2985).
+func codexProgramKind() string {
+	if p := codexOverride(); p != "" {
+		return toolcli.RuntimeKind(p)
+	}
+	home, _ := os.UserHomeDir()
+	for _, p := range codexAppPaths(home) {
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 && !toolcli.InsideOtherApp(p) {
+			return toolcli.RuntimeKind(p)
+		}
+	}
+	first := ""
+	if found := codexCandidates(home, codexExe()); len(found) > 0 {
+		first = found[0]
+	}
+	return installedKind(first, codexExe())
+}
+
 // codexOrder lists the codex binaries a read may run, best first: an explicit path alone; else the
 // desktop apps' CLIs that answer --version, then the installed copies (the newest-rule pick first,
 // then the rest in lookup order). override reports the explicit path.
@@ -153,10 +179,7 @@ func codexOrder(ctx context.Context, m *codexMemo, home string) (order []string,
 	if p := codexOverride(); p != "" {
 		return []string{p}, true
 	}
-	exe := "codex"
-	if runtime.GOOS == "windows" {
-		exe = "codex.exe"
-	}
+	exe := codexExe()
 	now := codexClock()
 	for _, p := range codexAppPaths(home) {
 		info, err := os.Stat(p)

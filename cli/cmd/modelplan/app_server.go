@@ -263,7 +263,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			fetcher.Start()
 		}
 	}
-	serverConfig := appserver.Config{Version: version, Backend: backend, Handlers: handlers, SessionStarted: sessionStarted, RefreshDecisions: decisions, LastErrorClass: func() string {
+	serverConfig := appserver.Config{Version: version, Backend: backend, Handlers: handlers, SessionStarted: sessionStarted, RefreshDecisions: decisions, Now: clock, LastErrorClass: func() string {
 		state, err := st.State()
 		if err != nil {
 			return ""
@@ -273,6 +273,10 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	if scheduler != nil {
 		serverConfig.SystemSignal, serverConfig.HoldUpdates = scheduler.Signal, scheduler.HoldUpdates
 		serverConfig.Exclude = scheduler.Exclude
+	}
+	if !options.ReadOnly {
+		serverConfig.DesktopPaceRule = appserver.DesktopQuotaPace
+		serverConfig.DesktopNoticeMarksPath = filepath.Join(st.Dir, "desktop-notice-marks.json")
 	}
 	server = appserver.New(serverConfig)
 	broker.Request = server.ReadCredential
