@@ -304,6 +304,11 @@ jobs:
   compile-hosted:
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'hosted' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005')) }}
+    # #3032: one of the three pull request Mac lanes (docs/mac-ci.md). Every run of this job builds a PR head.
+    concurrency:
+      group: ${{ needs.plan.outputs.pr && ((endsWith(needs.plan.outputs.pr, '0') || endsWith(needs.plan.outputs.pr, '1') || endsWith(needs.plan.outputs.pr, '2') || endsWith(needs.plan.outputs.pr, '3')) && 'mac-pr-lane-0-3' || (endsWith(needs.plan.outputs.pr, '4') || endsWith(needs.plan.outputs.pr, '5') || endsWith(needs.plan.outputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-compile-{0}', github.run_id) }}
+      queue: max
+      cancel-in-progress: false
     runs-on: macos-15
     # A cold build on a 3-core hosted VM: ModelPlanAppIntegration alone built cold in 12.7 min on the owner Macs (11-15),
     # roughly twice that here, plus its tests and any other touched package. A hung hosted job blocks no owner runner

@@ -75,6 +75,7 @@
       "detected": "no",
       "last": "unknown",
       "provider": "codex",
+      "runtimeKind": "script",
       "state": "unavailable:not_admitted",
       "windows": 0
     },
@@ -97,6 +98,7 @@
       "detected": "no",
       "last": "unknown",
       "provider": "copilot",
+      "runtimeKind": "standalone",
       "state": "unavailable:not_admitted",
       "windows": 0
     },
@@ -229,6 +231,7 @@
       "detected": "no",
       "last": "unknown",
       "provider": "kiro",
+      "runtimeKind": "script",
       "state": "unavailable:not_admitted",
       "windows": 0
     },

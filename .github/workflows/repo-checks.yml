@@ -286,7 +286,7 @@ jobs:
         run: node --test scripts/tests/queue-parity.test.mjs
       - name: "source-policy: Mac CI routing table (D512)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
-        run: node --test scripts/tests/mac-ci-routing.test.mjs
+        run: node --test scripts/tests/mac-ci-routing.test.mjs scripts/tests/mac-pr-lanes.test.mjs
       - name: "source-policy: Mac pool selector and runner inventory (#2430)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/pool-select.test.mjs
@@ -325,6 +325,12 @@ jobs:
       - name: "source-policy: adapter levels inventory (D540)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/adapter-levels.test.mjs
+      # #2933: every pull request runs the whole cockpit unit suite here, and the WebKit job does not. Many of these tests read
+      # files outside desktop/cockpit (native Swift text among them), which that job's watched paths miss. No browser.
+      - name: "source-policy: cockpit unit tests (#2933)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        timeout-minutes: 10
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix desktop/cockpit && npm test --prefix desktop/cockpit
       - name: "source-policy: reader tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix reader && npm test --prefix reader

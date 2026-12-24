@@ -803,9 +803,10 @@ test('#2710 the Deck strip writes missing peak rules and the hatched hours on sc
 });
 
 // The pasted-key ZCode lane, by the classes drawn on it, with one tentative peak four hours after the reading.
-function zcodeLane(valueState, hoursLater, compact, range = 'today') {
+function zcodeLane(valueState, hoursLater, compact, range = 'today', state) {
   const data = engineProviders()['zcode-quota-only'].display;
   data.projection.rows[0].accounts[0].valueState = valueState;
+  if (state) data.projection.rows[0].state = state;
   data.details = { version: 1, sources: [], subscriptions: [], sessions: [], sessionCoverage: 'unavailable', resetEvents: [], alerts: [], peaks: [
     { rowId: 'zai', startsAt: '2026-11-04T16:00:00Z', endsAt: '2026-11-04T20:00:00Z', status: 'tentative' },
   ] };
@@ -825,6 +826,16 @@ test('P2-51 an old reading shows the kept state with the published peak on the G
   for (const compact of [undefined, () => 'GLM']) {
     for (const range of ['today', '7d']) assert.deepEqual(zcodeLane('retained', 2, compact, range), new Set(['retained', 'retained-reset', 'peak']), range);
     assert.ok(!zcodeLane('retained', 2, compact, '30d').has('peak'), 'thirty days draws no hatching');
+  }
+});
+
+// #2926: published peak hours do not come from the failed read, so the grey lane of its last value keeps them.
+test('#2926 a failed ZCode read keeps the published peak on its grey lane, today and in seven days', () => {
+  for (const compact of [undefined, () => 'GLM']) {
+    for (const range of ['today', '7d']) {
+      assert.deepEqual(zcodeLane('retained', 2, compact, range, 'failed'), new Set(['retained', 'retained-reset', 'peak']), range);
+    }
+    assert.ok(!zcodeLane('retained', 2, compact, '30d', 'failed').has('peak'), 'thirty days draws no hatching');
   }
 });
 

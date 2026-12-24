@@ -354,12 +354,31 @@ public struct CockpitShellLayout: Equatable, Sendable {
     public var shutterClosed = false
     /// Set by the console just before an open and consumed by it; the menu bar icon opens rack-first (CKP-SHELL-33).
     public var nextEntrance: CockpitEntrance = .fade
+    /// P2-50: Glance's frame, set by the console just before the open that grows from it and consumed by that open.
+    public var nextGlance: CGRect?
+    /// P2-50: the Glance this open of the panel grew from; while it is set the attached panel keeps that place (rule 3).
+    /// Cleared when the panel closes, is dragged or is put back. Never a record.
+    public var glanceGrown: CGRect?
+    /// P2-50: the display (its frame) the open being laid out was made on; the record of that display is read until the
+    /// first layout of the open has been applied.
+    public var openingDisplay: CGRect?
+    /// P2-50: the user's places, one per display (the key is `CockpitDeckPlacement.key(for:)` of the display). A record
+    /// of a display that is gone stays until it is pushed out, so it is used again when the display returns.
     private var origins: [(String, CGPoint)] = []
     public init() {}
-    public func origin(for arrangement: String) -> CGPoint? { origins.first { $0.0 == arrangement }?.1 }
-    public func remember(_ origin: CGPoint, arrangement: String) {
-        origins.removeAll { $0.0 == arrangement }; origins.append((arrangement, origin))
+    public func origin(for key: String) -> CGPoint? { origins.first { $0.0 == key }?.1 }
+    public func remember(_ origin: CGPoint, arrangement key: String) {
+        origins.removeAll { $0.0 == key }; origins.append((key, origin))
         if origins.count > 8 { origins.removeFirst() }
+    }
+    public var hasRecords: Bool { !origins.isEmpty }
+    /// P2-50: Put back clears the record of the display the panel was on.
+    public func forget(_ key: String) { origins.removeAll { $0.0 == key } }
+    /// P2-50: the records of the connected `displays`.
+    public func records(on displays: [CockpitScreen]) -> [CockpitDeckPlacement.Record] {
+        displays.compactMap { display in
+            origin(for: CockpitDeckPlacement.key(for: display.frame)).map { CockpitDeckPlacement.Record(display: display.frame, origin: $0) }
+        }
     }
 }
 

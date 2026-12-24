@@ -11793,7 +11793,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "premium_interactions",
                     "poolKey": "main",
@@ -11983,7 +11983,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "premium_interactions",
                     "poolKey": "main",
@@ -12167,7 +12167,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "premium_interactions",
                     "poolKey": "main",
@@ -12357,7 +12357,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "premium_interactions",
                     "poolKey": "main",
@@ -12726,14 +12726,14 @@
                 "lastFailure": null,
                 "windows": [
                   {
-                    "id": "monthly:unknown:other:main",
+                    "id": "monthly:unknown:main:main",
                     "role": "monthly",
                     "durationSeconds": null,
                     "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
+                      "en": "Monthly",
+                      "zh": "每月"
                     },
-                    "limitKey": "other",
+                    "limitKey": "main",
                     "poolKey": "main",
                     "resetMode": "fixed",
                     "remainingPercent": 60,
@@ -12744,25 +12744,6 @@
                     "displayUntil": "2026-11-05T11:55:00Z",
                     "displayEnds": "retention",
                     "nextChangeAt": "2026-11-04T12:05:00Z"
-                  },
-                  {
-                    "id": "other:unknown:other:main",
-                    "role": "other",
-                    "durationSeconds": null,
-                    "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
-                    },
-                    "limitKey": "other",
-                    "poolKey": "main",
-                    "resetMode": "fixed",
-                    "remainingPercent": null,
-                    "resetsAt": "2026-11-07T12:00:00Z",
-                    "observedAt": "2026-11-04T11:55:00Z",
-                    "current": false,
-                    "validUntil": "2026-11-04T12:55:00Z",
-                    "displayUntil": "2026-11-05T11:55:00Z",
-                    "displayEnds": "retention"
                   }
                 ],
                 "nextChangeAt": "2026-11-04T12:05:00Z",
@@ -12773,17 +12754,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "monthly:unknown:other:main",
-                    "tightestWindowId": "monthly:unknown:other:main",
+                    "limitingWindowId": "monthly:unknown:main:main",
+                    "tightestWindowId": "monthly:unknown:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "monthly:unknown:other:main"
+                        "windowId": "monthly:unknown:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "monthly:unknown:other:main",
+                        "id": "monthly:unknown:main:main",
                         "state": "normal"
                       }
                     ]
@@ -12795,17 +12776,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "monthly:unknown:other:main",
-                    "tightestWindowId": "monthly:unknown:other:main",
+                    "limitingWindowId": "monthly:unknown:main:main",
+                    "tightestWindowId": "monthly:unknown:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "monthly:unknown:other:main"
+                        "windowId": "monthly:unknown:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "monthly:unknown:other:main",
+                        "id": "monthly:unknown:main:main",
                         "state": "stale"
                       }
                     ]
@@ -12817,17 +12798,17 @@
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "monthly:unknown:other:main",
-                    "tightestWindowId": "monthly:unknown:other:main",
+                    "limitingWindowId": "monthly:unknown:main:main",
+                    "tightestWindowId": "monthly:unknown:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "monthly:unknown:other:main"
+                        "windowId": "monthly:unknown:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "monthly:unknown:other:main",
+                        "id": "monthly:unknown:main:main",
                         "state": "stale"
                       }
                     ],
@@ -12939,14 +12920,14 @@
                 "lastFailure": null,
                 "windows": [
                   {
-                    "id": "monthly:unknown:other:main",
+                    "id": "monthly:unknown:main:main",
                     "role": "monthly",
                     "durationSeconds": null,
                     "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
+                      "en": "Monthly",
+                      "zh": "每月"
                     },
-                    "limitKey": "other",
+                    "limitKey": "main",
                     "poolKey": "main",
                     "resetMode": "fixed",
                     "remainingPercent": 60,
@@ -12957,25 +12938,6 @@
                     "displayUntil": "2026-11-05T11:55:00Z",
                     "displayEnds": "retention",
                     "nextChangeAt": "2026-11-04T12:05:00Z"
-                  },
-                  {
-                    "id": "other:unknown:other:main",
-                    "role": "other",
-                    "durationSeconds": null,
-                    "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
-                    },
-                    "limitKey": "other",
-                    "poolKey": "main",
-                    "resetMode": "fixed",
-                    "remainingPercent": null,
-                    "resetsAt": "2026-11-07T12:00:00Z",
-                    "observedAt": "2026-11-04T11:55:00Z",
-                    "current": false,
-                    "validUntil": "2026-11-04T12:55:00Z",
-                    "displayUntil": "2026-11-05T11:55:00Z",
-                    "displayEnds": "retention"
                   }
                 ],
                 "nextChangeAt": "2026-11-04T12:05:00Z",
@@ -12986,17 +12948,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "monthly:unknown:other:main",
-                    "tightestWindowId": "monthly:unknown:other:main",
+                    "limitingWindowId": "monthly:unknown:main:main",
+                    "tightestWindowId": "monthly:unknown:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "monthly:unknown:other:main"
+                        "windowId": "monthly:unknown:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "monthly:unknown:other:main",
+                        "id": "monthly:unknown:main:main",
                         "state": "normal"
                       }
                     ]
@@ -13008,17 +12970,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "monthly:unknown:other:main",
-                    "tightestWindowId": "monthly:unknown:other:main",
+                    "limitingWindowId": "monthly:unknown:main:main",
+                    "tightestWindowId": "monthly:unknown:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "monthly:unknown:other:main"
+                        "windowId": "monthly:unknown:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "monthly:unknown:other:main",
+                        "id": "monthly:unknown:main:main",
                         "state": "stale"
                       }
                     ]
@@ -13030,17 +12992,17 @@
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "monthly:unknown:other:main",
-                    "tightestWindowId": "monthly:unknown:other:main",
+                    "limitingWindowId": "monthly:unknown:main:main",
+                    "tightestWindowId": "monthly:unknown:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "monthly:unknown:other:main"
+                        "windowId": "monthly:unknown:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "monthly:unknown:other:main",
+                        "id": "monthly:unknown:main:main",
                         "state": "stale"
                       }
                     ],
@@ -13146,14 +13108,14 @@
                 "lastFailure": null,
                 "windows": [
                   {
-                    "id": "monthly:unknown:other:main",
+                    "id": "monthly:unknown:main:main",
                     "role": "monthly",
                     "durationSeconds": null,
                     "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
+                      "en": "Monthly",
+                      "zh": "每月"
                     },
-                    "limitKey": "other",
+                    "limitKey": "main",
                     "poolKey": "main",
                     "resetMode": "fixed",
                     "remainingPercent": 60,
@@ -13164,25 +13126,6 @@
                     "displayUntil": "2026-11-05T11:55:00Z",
                     "displayEnds": "retention",
                     "nextChangeAt": "2026-11-04T12:05:00Z"
-                  },
-                  {
-                    "id": "other:unknown:other:main",
-                    "role": "other",
-                    "durationSeconds": null,
-                    "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
-                    },
-                    "limitKey": "other",
-                    "poolKey": "main",
-                    "resetMode": "fixed",
-                    "remainingPercent": null,
-                    "resetsAt": "2026-11-07T12:00:00Z",
-                    "observedAt": "2026-11-04T11:55:00Z",
-                    "current": false,
-                    "validUntil": "2026-11-04T12:55:00Z",
-                    "displayUntil": "2026-11-05T11:55:00Z",
-                    "displayEnds": "retention"
                   }
                 ],
                 "nextChangeAt": "2026-11-04T12:05:00Z",
@@ -13193,17 +13136,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "monthly:unknown:other:main",
-                    "tightestWindowId": "monthly:unknown:other:main",
+                    "limitingWindowId": "monthly:unknown:main:main",
+                    "tightestWindowId": "monthly:unknown:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "monthly:unknown:other:main"
+                        "windowId": "monthly:unknown:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "monthly:unknown:other:main",
+                        "id": "monthly:unknown:main:main",
                         "state": "normal"
                       }
                     ]
@@ -13215,17 +13158,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "monthly:unknown:other:main",
-                    "tightestWindowId": "monthly:unknown:other:main",
+                    "limitingWindowId": "monthly:unknown:main:main",
+                    "tightestWindowId": "monthly:unknown:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "monthly:unknown:other:main"
+                        "windowId": "monthly:unknown:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "monthly:unknown:other:main",
+                        "id": "monthly:unknown:main:main",
                         "state": "stale"
                       }
                     ]
@@ -13237,17 +13180,17 @@
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "monthly:unknown:other:main",
-                    "tightestWindowId": "monthly:unknown:other:main",
+                    "limitingWindowId": "monthly:unknown:main:main",
+                    "tightestWindowId": "monthly:unknown:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "monthly:unknown:other:main"
+                        "windowId": "monthly:unknown:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "monthly:unknown:other:main",
+                        "id": "monthly:unknown:main:main",
                         "state": "stale"
                       }
                     ],
@@ -13359,14 +13302,14 @@
                 "lastFailure": null,
                 "windows": [
                   {
-                    "id": "monthly:unknown:other:main",
+                    "id": "monthly:unknown:main:main",
                     "role": "monthly",
                     "durationSeconds": null,
                     "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
+                      "en": "Monthly",
+                      "zh": "每月"
                     },
-                    "limitKey": "other",
+                    "limitKey": "main",
                     "poolKey": "main",
                     "resetMode": "fixed",
                     "remainingPercent": 60,
@@ -13377,25 +13320,6 @@
                     "displayUntil": "2026-11-05T11:55:00Z",
                     "displayEnds": "retention",
                     "nextChangeAt": "2026-11-04T12:05:00Z"
-                  },
-                  {
-                    "id": "other:unknown:other:main",
-                    "role": "other",
-                    "durationSeconds": null,
-                    "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
-                    },
-                    "limitKey": "other",
-                    "poolKey": "main",
-                    "resetMode": "fixed",
-                    "remainingPercent": null,
-                    "resetsAt": "2026-11-07T12:00:00Z",
-                    "observedAt": "2026-11-04T11:55:00Z",
-                    "current": false,
-                    "validUntil": "2026-11-04T12:55:00Z",
-                    "displayUntil": "2026-11-05T11:55:00Z",
-                    "displayEnds": "retention"
                   }
                 ],
                 "nextChangeAt": "2026-11-04T12:05:00Z",
@@ -13406,17 +13330,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "monthly:unknown:other:main",
-                    "tightestWindowId": "monthly:unknown:other:main",
+                    "limitingWindowId": "monthly:unknown:main:main",
+                    "tightestWindowId": "monthly:unknown:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "monthly:unknown:other:main"
+                        "windowId": "monthly:unknown:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "monthly:unknown:other:main",
+                        "id": "monthly:unknown:main:main",
                         "state": "normal"
                       }
                     ]
@@ -13428,17 +13352,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "monthly:unknown:other:main",
-                    "tightestWindowId": "monthly:unknown:other:main",
+                    "limitingWindowId": "monthly:unknown:main:main",
+                    "tightestWindowId": "monthly:unknown:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "monthly:unknown:other:main"
+                        "windowId": "monthly:unknown:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "monthly:unknown:other:main",
+                        "id": "monthly:unknown:main:main",
                         "state": "stale"
                       }
                     ]
@@ -13450,17 +13374,17 @@
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "monthly:unknown:other:main",
-                    "tightestWindowId": "monthly:unknown:other:main",
+                    "limitingWindowId": "monthly:unknown:main:main",
+                    "tightestWindowId": "monthly:unknown:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "monthly:unknown:other:main"
+                        "windowId": "monthly:unknown:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "monthly:unknown:other:main",
+                        "id": "monthly:unknown:main:main",
                         "state": "stale"
                       }
                     ],
@@ -14038,7 +13962,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "other",
                     "poolKey": "main",
@@ -14225,7 +14149,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "other",
                     "poolKey": "main",
@@ -14406,7 +14330,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "other",
                     "poolKey": "main",
@@ -14593,7 +14517,7 @@
                     "durationSeconds": null,
                     "label": {
                       "en": "Other limit",
-                      "zh": "其他限额"
+                      "zh": "其他额度"
                     },
                     "limitKey": "other",
                     "poolKey": "main",
@@ -14954,14 +14878,14 @@
                 "lastFailure": null,
                 "windows": [
                   {
-                    "id": "weekly:604800:other:main",
+                    "id": "weekly:604800:main:main",
                     "role": "weekly",
                     "durationSeconds": 604800,
                     "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
+                      "en": "Weekly",
+                      "zh": "每周"
                     },
-                    "limitKey": "other",
+                    "limitKey": "main",
                     "poolKey": "main",
                     "resetMode": "fixed",
                     "remainingPercent": 60,
@@ -14982,17 +14906,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "weekly:604800:other:main",
-                    "tightestWindowId": "weekly:604800:other:main",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "weekly:604800:other:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "weekly:604800:other:main",
+                        "id": "weekly:604800:main:main",
                         "state": "normal"
                       }
                     ]
@@ -15004,17 +14928,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "weekly:604800:other:main",
-                    "tightestWindowId": "weekly:604800:other:main",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "weekly:604800:other:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "weekly:604800:other:main",
+                        "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
                     ]
@@ -15026,17 +14950,17 @@
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "weekly:604800:other:main",
-                    "tightestWindowId": "weekly:604800:other:main",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "weekly:604800:other:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "weekly:604800:other:main",
+                        "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
                     ],
@@ -15148,14 +15072,14 @@
                 "lastFailure": null,
                 "windows": [
                   {
-                    "id": "weekly:604800:other:main",
+                    "id": "weekly:604800:main:main",
                     "role": "weekly",
                     "durationSeconds": 604800,
                     "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
+                      "en": "Weekly",
+                      "zh": "每周"
                     },
-                    "limitKey": "other",
+                    "limitKey": "main",
                     "poolKey": "main",
                     "resetMode": "fixed",
                     "remainingPercent": 60,
@@ -15176,17 +15100,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "weekly:604800:other:main",
-                    "tightestWindowId": "weekly:604800:other:main",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "weekly:604800:other:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "weekly:604800:other:main",
+                        "id": "weekly:604800:main:main",
                         "state": "normal"
                       }
                     ]
@@ -15198,17 +15122,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "weekly:604800:other:main",
-                    "tightestWindowId": "weekly:604800:other:main",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "weekly:604800:other:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "weekly:604800:other:main",
+                        "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
                     ]
@@ -15220,17 +15144,17 @@
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "weekly:604800:other:main",
-                    "tightestWindowId": "weekly:604800:other:main",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "weekly:604800:other:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "weekly:604800:other:main",
+                        "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
                     ],
@@ -15336,14 +15260,14 @@
                 "lastFailure": null,
                 "windows": [
                   {
-                    "id": "weekly:604800:other:main",
+                    "id": "weekly:604800:main:main",
                     "role": "weekly",
                     "durationSeconds": 604800,
                     "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
+                      "en": "Weekly",
+                      "zh": "每周"
                     },
-                    "limitKey": "other",
+                    "limitKey": "main",
                     "poolKey": "main",
                     "resetMode": "fixed",
                     "remainingPercent": 60,
@@ -15364,17 +15288,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "weekly:604800:other:main",
-                    "tightestWindowId": "weekly:604800:other:main",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "weekly:604800:other:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "weekly:604800:other:main",
+                        "id": "weekly:604800:main:main",
                         "state": "normal"
                       }
                     ]
@@ -15386,17 +15310,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "weekly:604800:other:main",
-                    "tightestWindowId": "weekly:604800:other:main",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "weekly:604800:other:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "weekly:604800:other:main",
+                        "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
                     ]
@@ -15408,17 +15332,17 @@
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "weekly:604800:other:main",
-                    "tightestWindowId": "weekly:604800:other:main",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "weekly:604800:other:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "weekly:604800:other:main",
+                        "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
                     ],
@@ -15530,14 +15454,14 @@
                 "lastFailure": null,
                 "windows": [
                   {
-                    "id": "weekly:604800:other:main",
+                    "id": "weekly:604800:main:main",
                     "role": "weekly",
                     "durationSeconds": 604800,
                     "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
+                      "en": "Weekly",
+                      "zh": "每周"
                     },
-                    "limitKey": "other",
+                    "limitKey": "main",
                     "poolKey": "main",
                     "resetMode": "fixed",
                     "remainingPercent": 60,
@@ -15558,17 +15482,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "weekly:604800:other:main",
-                    "tightestWindowId": "weekly:604800:other:main",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "weekly:604800:other:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "weekly:604800:other:main",
+                        "id": "weekly:604800:main:main",
                         "state": "normal"
                       }
                     ]
@@ -15580,17 +15504,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "weekly:604800:other:main",
-                    "tightestWindowId": "weekly:604800:other:main",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "weekly:604800:other:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "weekly:604800:other:main",
+                        "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
                     ]
@@ -15602,17 +15526,17 @@
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "weekly:604800:other:main",
-                    "tightestWindowId": "weekly:604800:other:main",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {},
                       {
-                        "windowId": "weekly:604800:other:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
                       {
-                        "id": "weekly:604800:other:main",
+                        "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
                     ],
@@ -17052,14 +16976,14 @@
                 "lastFailure": null,
                 "windows": [
                   {
-                    "id": "session:18000:other:main",
+                    "id": "session:18000:main:main",
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
-                    "limitKey": "other",
+                    "limitKey": "main",
                     "poolKey": "main",
                     "resetMode": "fixed",
                     "remainingPercent": 60,
@@ -17080,17 +17004,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "008206196349999040.00",
-                    "limitingWindowId": "session:18000:other:main",
-                    "tightestWindowId": "session:18000:other:main",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
                     "cells": [
                       {
-                        "windowId": "session:18000:other:main"
+                        "windowId": "session:18000:main:main"
                       },
                       {}
                     ],
                     "windows": [
                       {
-                        "id": "session:18000:other:main",
+                        "id": "session:18000:main:main",
                         "state": "runs_out",
                         "runsOutAt": "2026-11-04T14:47:30Z"
                       }
@@ -17103,17 +17027,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "session:18000:other:main",
-                    "tightestWindowId": "session:18000:other:main",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
                     "cells": [
                       {
-                        "windowId": "session:18000:other:main"
+                        "windowId": "session:18000:main:main"
                       },
                       {}
                     ],
                     "windows": [
                       {
-                        "id": "session:18000:other:main",
+                        "id": "session:18000:main:main",
                         "state": "stale"
                       }
                     ]
@@ -17125,17 +17049,17 @@
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "session:18000:other:main",
-                    "tightestWindowId": "session:18000:other:main",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
                     "cells": [
                       {
-                        "windowId": "session:18000:other:main"
+                        "windowId": "session:18000:main:main"
                       },
                       {}
                     ],
                     "windows": [
                       {
-                        "id": "session:18000:other:main",
+                        "id": "session:18000:main:main",
                         "state": "stale"
                       }
                     ],
@@ -17247,14 +17171,14 @@
                 "lastFailure": null,
                 "windows": [
                   {
-                    "id": "session:18000:other:main",
+                    "id": "session:18000:main:main",
                     "role": "session",
                     "durationSeconds": 18000,
                     "label": {
-                      "en": "Other limit",
-                      "zh": "其他限额"
+                      "en": "5 hours",
+                      "zh": "5 小时"
                     },
-                    "limitKey": "other",
+                    "limitKey": "main",
                     "poolKey": "main",
                     "resetMode": "fixed",
                     "remainingPercent": 60,
@@ -17275,17 +17199,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "008206196349999040.00",
-                    "limitingWindowId": "session:18000:other:main",
-                    "tightestWindowId": "session:18000:other:main",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
                     "cells": [
                       {
-                        "windowId": "session:18000:other:main"
+                        "windowId": "session:18000:main:main"
                       },
                       {}
                     ],
                     "windows": [
                       {
-                        "id": "session:18000:other:main",
+                        "id": "session:18000:main:main",
                         "state": "runs_out",
                         "runsOutAt": "2026-11-04T14:47:30Z"
                       }
@@ -17298,17 +17222,17 @@
                     "payAsYouGo": false,
                     "readingUsable": true,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "session:18000:other:main",
-                    "tightestWindowId": "session:18000:other:main",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
                     "cells": [
                       {
-                        "windowId": "session:18000:other:main"
+                        "windowId": "session:18000:main:main"
                       },
                       {}
                     ],
                     "windows": [
                       {
-                        "id": "session:18000:other:main",
+                        "id": "session:18000:main:main",
                         "state": "stale"
                       }
                     ]
@@ -17320,17 +17244,17 @@
                     "payAsYouGo": false,
                     "readingUsable": false,
                     "order": "000000000000000040.00",
-                    "limitingWindowId": "session:18000:other:main",
-                    "tightestWindowId": "session:18000:other:main",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
                     "cells": [
                       {
-                        "windowId": "session:18000:other:main"
+                        "windowId": "session:18000:main:main"
                       },
                       {}
                     ],
                     "windows": [
                       {
-                        "id": "session:18000:other:main",
+                        "id": "session:18000:main:main",
                         "state": "stale"
                       }
                     ],

@@ -39,7 +39,7 @@ function withoutLedger(data) {
 }
 
 export function teEdgeFixture(scenario, clock = edgeClock) {
-  const data = mutators.rich(scenes.default().data);
+  const data = mutators.rich(scenes['edge-base']().data);
   const now = Date.parse(clock);
   const at = minutes => new Date(now + minutes * 60_000).toISOString();
   data.calculatedOn = new Date(now).toISOString().slice(0, 10);

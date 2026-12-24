@@ -184,14 +184,14 @@ import XCTest
     let home = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
     let origin = CGPoint(x: 200, y: home.minY + 5)
     XCTAssertLessThan(origin.y, a.visibleFrame.minY, "the remembered flame hangs below A")
-    session.remember(origin, arrangement: page.arrangement)
+    session.remember(origin, arrangement: page.recordKey)
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, a.visibleFrame)
     let placed = try XCTUnwrap(page.placement()).frame
     XCTAssertEqual(placed.origin, origin, "at its last position")
     XCTAssertTrue(CockpitShellLayout.bodyContained(placed, in: a.visibleFrame))
     // An origin whose body would leave the frame (bottom-flush: the body's top is above the menu bar) moves by the least needed.
-    session.remember(CGPoint(x: 200, y: 0), arrangement: page.arrangement)
+    session.remember(CGPoint(x: 200, y: 0), arrangement: page.recordKey)
     let pulled = try XCTUnwrap(page.placement()).frame
     XCTAssertEqual(pulled.origin.x, 200); XCTAssertEqual(pulled.maxY, a.visibleFrame.maxY, accuracy: 1e-9, "only down, to the top edge")
   }
