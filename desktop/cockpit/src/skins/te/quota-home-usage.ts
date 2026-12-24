@@ -2,6 +2,7 @@
 import type { CockpitRange } from '../../range.js';
 import { shortModelName } from '../../../shared/runtime/model-display.js';
 import { sessionTool } from '../../session-binding.js';
+import { providerCatalogue } from '../../../generated/providers.js';
 import { unlistedHTML } from './label.js';
 import { estCostText } from '../../prototype-cost.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
@@ -13,6 +14,8 @@ import { modelKeys, type QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
 import { quotaOnlyUsage, quotaUsageView, usageNumber } from './usage-data.js';
+
+const zcodeProvider = providerCatalogue.scopes.find(scope => scope.id === 'zai.account_usage.api_key')?.owner;
 
 export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number, now: number) {
   const all = homeUsage(c, currentDay, countedAt, c.tapeHome ?? c.range, now);
@@ -56,8 +59,14 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     }
     // D895 B1: English breaks the sentence over two lines ("Nothing recorded" / "today yet"); Chinese is one line.
     if (newDay) return usageWords.noTodayHome.map((line, index) => '<small class="te-home-line-' + (index ? 'two' : 'one') + '">' + html(line) + '</small>').join('');
-    if (!usage) return '<small class="te-home-line-one">' + usageWords.noRecord + '</small>' +
-      (quotaOnlyUsage(row) ? '<small class="te-home-line-two">' + words.noUsageSource + '</small>' : '');
+    if (!usage) {
+      // #2592: this column describes usage only. The quota status says the read failed, and a failed ZCode read is no
+      // proof that the provider reports no usage.
+      const unread = row.failed || (row.account?.lastFailure?.code ?? 'ok') !== 'ok';
+      const note = !quotaOnlyUsage(row) || row.row.id === zcodeProvider && unread ? '' :
+        '<small class="te-home-line-two">' + words.noUsageSource + '</small>';
+      return '<small class="te-home-line-one">' + usageWords.noRecord + '</small>' + note;
+    }
     const [amount, suffix] = usageNumber(usage.tokens);
     const output = usage.unit === 'output';
     const unit = output ? usageWords.outputShort : usageWords.tokens;

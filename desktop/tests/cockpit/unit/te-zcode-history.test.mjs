@@ -193,3 +193,25 @@ test('#2095 Quota describes measured zero usage as local in both languages', () 
     assert.ok(column(row).includes(label));
   }
 });
+
+test('#2592 the usage column describes usage only: a failed ZCode read is neither named there nor called unreported', () => {
+  const timedOut = { ...row, account: { ...row.account, lastFailure: { code: 'timeout' } } };
+  const firstFailure = { ...row, account: undefined, failed: true };
+  for (const [locale, noRecord, notReported, cannotRead] of [
+    ['en', 'No record', 'Not reported', "Can't read"], ['zh-CN', '没有记录', '这家不给用量', '读不到'],
+  ]) {
+    const { column, detailRows } = renderHomeUsage({ appearance: { locale }, range: 'today', rows: [row] }, true, now, now);
+    const detailRow = item => detailRows(item).join('');
+    for (const draw of [column, detailRow]) {
+      // #2501: only a vendor with neither local history nor model usage is called unreported; ZCode keeps local history.
+      const walletOnly = { ...row, row: { id: 'deepseek', kind: 'tool', name: { en: 'DeepSeek', zh: 'DeepSeek' } } };
+      assert.ok(draw(walletOnly).includes(notReported), locale + ' keeps the usual missing-usage label');
+      assert.ok(draw(row).includes(noRecord) && !draw(row).includes(notReported), locale + ' does not call ZCode unreported');
+      for (const failed of [timedOut, firstFailure]) {
+        const html = draw(failed).replaceAll('&#39;', "'");
+        assert.ok(html.includes(noRecord), locale + ' says there is no usage record');
+        assert.ok(!html.includes(notReported) && !html.includes(cannotRead), locale + ' says nothing about the quota read');
+      }
+    }
+  }
+});
