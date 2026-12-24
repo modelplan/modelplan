@@ -1801,14 +1801,14 @@ public enum GeneratedProviders {
     {
       "id": "zcode.provider_file_key",
       "owner": "zai",
-      "adapter": "",
+      "adapter": "zai",
       "scope": "zai.account_usage.api_key",
       "configSource": "zcode"
     },
     {
       "id": "zcode.signin",
       "owner": "zai",
-      "adapter": "",
+      "adapter": "zai",
       "scope": "zai.account_usage.saved_login",
       "configSource": "zcode-login"
     },
@@ -1857,21 +1857,21 @@ public enum GeneratedProviders {
     {
       "id": "zai.env_key",
       "owner": "zai",
-      "adapter": "",
+      "adapter": "zai",
       "scope": "zai.account_usage.api_key",
       "configSource": "env"
     },
     {
       "id": "zai.claude_code_settings_key",
       "owner": "zai",
-      "adapter": "",
+      "adapter": "zai",
       "scope": "zai.account_usage.api_key",
       "configSource": "claude-code"
     },
     {
       "id": "zai.manual_key",
       "owner": "zai",
-      "adapter": "",
+      "adapter": "zai",
       "scope": "zai.account_usage.api_key",
       "configSource": "manual"
     },
