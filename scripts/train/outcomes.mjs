@@ -33,6 +33,7 @@ export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
   }
   // Include physical failures outside the proof policy (e.g. called workflow Linux jobs).
   for (const job of jobs.filter((j) => !["success", "skipped", "neutral"].includes(j.conclusion))) {
+    if (verdict.legs.some((l) => l.report && l.id === job.id)) continue; // a hosted measurement is a report (#3053)
     if (verdict.legs.some((l) => l.id === job.id && verdict.failed.some((f) => f.key === l.key)) || failures.some((f) => f.key === job.name)) continue;
     const stage = failingStep(job);
     const acquired = unstarted(job) && (notes.get(job.id) ?? []).some((a) => a.message === NOT_ACQUIRED);
@@ -47,7 +48,7 @@ export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
     : outcomes.has("runner admission failure") ? "runner admission failure"
     : outcomes.has("incomplete evidence") || (!passed && !failures.length) ? "incomplete evidence"
     : outcomes.has("acquisition miss") ? "acquisition miss" : run.conclusion === "success" || (onlyStartFailed && passed) ? "success" : "incomplete evidence";
-  return { run: run.id, attempt: run.run_attempt, sha: run.head_sha, day: run.created_at.slice(0, 10), outcome, deferred: verdict.state === "deferred", failures };
+  return { run: run.id, attempt: run.run_attempt, sha: run.head_sha, day: run.created_at.slice(0, 10), outcome, deferred: passed && !!verdict.deferred?.length, failures };
 }
 
 export function dailyRates(records) {
