@@ -59,7 +59,7 @@ export function emptyState(c: TE) {
   // of its list, so only an idle list proves there is none.
   if (!found.length && c.detectedIdle && c.detected.length) return noToolHTML(locale, 'data-act="subscriptions"');
   // A list that says a tool reads: there are subscriptions, only their figures are not here. No list says neither.
-  const reading = c.detectedIdle === false;
+  const reading = c.detectedReading;
   const intro = (lead: string) => `<div class="te-empty-intro"><h2 id="te-empty-title" data-role="te-empty">${
     reading ? words.emptyUnread : teEdgeWords[locale].noSubscriptions}</h2>
       ${lead ? `<p class="te-muted">${html(lead)}</p>` : ''}</div>`;
