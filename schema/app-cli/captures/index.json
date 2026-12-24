@@ -1584,6 +1584,32 @@
       ]
     },
     {
+      "file": "WireCockpitMainModel.json",
+      "type": "WireCockpitMainModel",
+      "optional": [
+        {
+          "field": "effort",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "model",
+        "name",
+        "recommended",
+        "sessionCount",
+        "totalTokens",
+        "windowSessionCount",
+        "tokenSessionCount",
+        "basis",
+        "coverage",
+        "validUntil"
+      ]
+    },
+    {
       "file": "WireCockpitModelCost.json",
       "type": "WireCockpitModelCost",
       "optional": [
@@ -2182,6 +2208,14 @@
       "type": "WireCockpitSubscriptionDetails",
       "optional": [
         {
+          "field": "mainModel",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "resetCountsTruncated",
           "omission": true,
           "null": false,
@@ -2771,6 +2805,72 @@
       "required": [
         "operationId",
         "outcome"
+      ]
+    },
+    {
+      "file": "WireDesktopNotice.json",
+      "type": "WireDesktopNotice",
+      "optional": [
+        {
+          "field": "windowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "expiresAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "usedPercent",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "daysBegun",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "runsOutAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "id",
+        "kind",
+        "subscriptionRef",
+        "textKey",
+        "text",
+        "form"
+      ]
+    },
+    {
+      "file": "WireDesktopNoticeSettings.json",
+      "type": "WireDesktopNoticeSettings",
+      "optional": [],
+      "required": [
+        "enabled",
+        "forecast",
+        "expiring",
+        "stale",
+        "hiddenSubscriptions"
       ]
     },
     {
@@ -3410,6 +3510,14 @@
       "file": "WireRowsProjection.json",
       "type": "WireRowsProjection",
       "optional": [
+        {
+          "field": "desktopNotices",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "publicationState",
           "omission": true,

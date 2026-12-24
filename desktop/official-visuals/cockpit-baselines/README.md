@@ -9,9 +9,11 @@ regenerate them, so parallel visual PRs conflicted on the same four files.
 CI now renders the PR's base and head on one runner and diffs the two renders;
 see docs/cockpit-visual-diff.md.
 
-This directory stays the Playwright snapshot path (playwright.config.mjs) for
-images that are not shared across PRs, such as the pending zoom baselines in
-desktop/tests/cockpit/cockpit-zoom-baselines.pending.json. Such images are
+This directory stays the Playwright snapshot path (playwright.config.mjs).
+behaviour/quota/ holds the pictures of the Deck's Quota page (#3018; see
+docs/cockpit-visual-diff.md), which every change to that page shares. Other
+images here are not shared across PRs, such as the pending zoom baselines in
+desktop/tests/cockpit/cockpit-zoom-baselines.pending.json. All of them are
 implementation regression references, not owner-confirmed prototype fidelity,
 a WKWebView baseline or native acceptance; their hashes belong in the public
 source-policy registry before publication.

@@ -75,9 +75,9 @@ jobs:
   mac:
     needs: plan
     if: ${{ needs.plan.outputs.mac == 'true' }}
-    # #3032: one of the three pull request Mac lanes; a priority:P0 pull request takes none (docs/mac-ci.md).
+    # #3032: one of the four pull request Mac lanes; a priority:P0 pull request takes none (docs/mac-ci.md).
     concurrency:
-      group: ${{ needs.plan.outputs.p0 != 'true' && needs.plan.outputs.pr && ((endsWith(needs.plan.outputs.pr, '0') || endsWith(needs.plan.outputs.pr, '1') || endsWith(needs.plan.outputs.pr, '2') || endsWith(needs.plan.outputs.pr, '3')) && 'mac-pr-lane-0-3' || (endsWith(needs.plan.outputs.pr, '4') || endsWith(needs.plan.outputs.pr, '5') || endsWith(needs.plan.outputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-pr-{0}', github.run_id) }}
+      group: ${{ needs.plan.outputs.p0 != 'true' && needs.plan.outputs.pr && ((endsWith(needs.plan.outputs.pr, '0') || endsWith(needs.plan.outputs.pr, '1')) && 'mac-pr-lane-0-3' || (endsWith(needs.plan.outputs.pr, '2') || endsWith(needs.plan.outputs.pr, '3')) && 'mac-pr-lane-2-3' || (endsWith(needs.plan.outputs.pr, '4') || endsWith(needs.plan.outputs.pr, '5') || endsWith(needs.plan.outputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-pr-{0}', github.run_id) }}
       queue: max
       cancel-in-progress: false
     permissions:

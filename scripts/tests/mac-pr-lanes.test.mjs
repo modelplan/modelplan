@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
-// #3032 part 1: the hosted Mac jobs of pull requests share three lanes. The workflows' own group expressions are evaluated
+// #3032: the hosted Mac jobs of pull requests share four lanes. The workflows' own group expressions are evaluated
 // here as GitHub evaluates them.
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { test } from "node:test";
 import { jobLines, read } from "../mac-ci-routing.mjs";
 
-const LANES = ["0-3", "0-3", "0-3", "0-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((r) => "mac-pr-lane-" + r);
+// Lane 0-1 keeps the key of the former lane 0-3, so old and new workflow files share that place (docs/mac-ci.md).
+const LANES = ["0-3", "0-3", "2-3", "2-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((r) => "mac-pr-lane-" + r);
 const JOBS = [["mac-compile-pr.yml", "mac"], ["desktop.yml", "native-headless"]];
 
 function evaluate(source, context) {
@@ -41,14 +42,17 @@ const planned = (number, run_id = 90) => ({ github: { event_name: "pull_request"
 
 test("#3032: each last digit of a pull request number has its lane in both hosted Mac jobs", () => {
   const [mac, headless] = JOBS.map(([w, j]) => laneBlock(w, j));
+  const keys = new Set();
   for (let digit = 0; digit <= 9; digit++) {
     for (const number of [digit || 10, 3030 + digit]) {
       const lane = LANES[number % 10];
       assert.equal(evaluate(mac, planned(number)), lane, `mac pr #${number}`);
       assert.equal(evaluate(headless, pr(number)), lane, `native-headless #${number}`);
       assert.equal(evaluate(headless, dispatch({ pr: String(number) })), lane, `native-headless dispatch pr=${number}`);
+      keys.add(evaluate(mac, planned(number))).add(evaluate(headless, pr(number)));
     }
   }
+  assert.deepEqual([...keys].sort(), ["mac-pr-lane-0-3", "mac-pr-lane-2-3", "mac-pr-lane-4-6", "mac-pr-lane-7-9"]);
 });
 
 test("#3032: merge groups, pushes, schedules, the train, main dispatches and the owner pool stay outside the lanes", () => {
