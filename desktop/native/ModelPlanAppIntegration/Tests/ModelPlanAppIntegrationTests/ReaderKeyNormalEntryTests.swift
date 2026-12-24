@@ -22,6 +22,8 @@ private let zaiScope = "zai.account_usage.api_key"
     func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { found }
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { signedAppKeeps }
+    var refused = false
+    func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { refused }
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
 }
 
@@ -241,6 +243,30 @@ private actor KeyEngine: EngineClient {
         XCTAssertFalse(signedAppLines.contains(try XCTUnwrap(try zcodeRow(manager)["reasonLabel"] as? String)))
         keys.signedAppKeeps = true
         XCTAssertTrue(signedAppLines.contains(try XCTUnwrap(try zcodeRow(manager)["reasonLabel"] as? String)))
+    }
+
+    /// #2986: the Deck's list names a refused saved key and offers the key step, not a retry, also while another source reads.
+    func testTESubscriptionsNamesARefusedSavedKey() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-refused-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var context = SettingsPageContext()
+        context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable, causeCode: "saved_key_refused", tool: "zai")]
+        let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root, context: context)
+        entry.readerKeys = ComparedKeys()
+        let row = try zcodeRow(manager), actions = try XCTUnwrap(row["actions"] as? [String])
+        XCTAssertEqual(row["status"] as? String, "failed"); XCTAssertEqual(row["keyRefused"] as? Bool, true)
+        XCTAssertTrue(actions.contains("key")); XCTAssertFalse(actions.contains("retry"))
+        XCTAssertTrue([ReaderCauseTable.savedKeyRefused.english, ReaderCauseTable.savedKeyRefused.chinese].contains(try XCTUnwrap(row["reasonLabel"] as? String)))
+
+        let other = FileManager.default.temporaryDirectory.appendingPathComponent("te-refused-reading-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: other) }
+        let (reading, readingEntry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: other)
+        let keys = ComparedKeys()
+        readingEntry.readerKeys = keys
+        XCTAssertNil(try zcodeRow(reading)["keyRefused"])
+        keys.refused = true
+        XCTAssertEqual(try zcodeRow(reading)["keyRefused"] as? Bool, true)
+        XCTAssertTrue(try XCTUnwrap(try zcodeRow(reading)["actions"] as? [String]).contains("key"))
     }
 
     func testTESubscriptionsAsksToAllowOnlyTheUndecidedZCodeHistoryScope() async throws {

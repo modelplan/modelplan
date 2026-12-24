@@ -131,6 +131,9 @@ extension ReaderCauseTable {
         case "parse_error", "schema_changed":
             return .init(reason: .init("The saved reading could not be parsed", "无法解析保存的读数"),
                          action: .init("Open Settings", "打开设置"), target: .openSettings)
+        case "saved_key_refused":
+            // #2986: the button opens this row's key field, which replaces or removes the saved key.
+            return .init(reason: savedKeyRefused, action: .init("Replace key", "更换密钥"), target: keyEntryAvailable ? .addKey : .openSettings)
         case "http_401":
             return .init(reason: .init("The sign-in was rejected", "登录信息被拒绝"),
                          action: .init("Check the sign-in", "检查登录状态"), target: .openTool)

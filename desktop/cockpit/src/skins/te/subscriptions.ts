@@ -19,7 +19,7 @@ type Tool = {
   localLocation?: string; routeFacts?: string[];
   status: typeof states[number]; routes: Route[]; actions: Action[];
   activeRoute?: Route; reason?: string; reasonLabel?: string; age?: string; metered?: boolean;
-  tool?: string; dismissed?: boolean;
+  tool?: string; dismissed?: boolean; keyRefused?: boolean;
 };
 export type TESubscriptionSnapshot = {
   subscriptionTools?: Tool[];
@@ -46,6 +46,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
       bounded(tool.id, 128) && /^[a-z0-9][a-z0-9#_.:-]{0,127}$/.test(tool.id) && bounded(tool.name, 256) && bounded(tool.plan, 256) &&
       (tool.tool === undefined || typeof tool.tool === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(tool.tool)) &&
       (tool.dismissed === undefined || typeof tool.dismissed === 'boolean') &&
+      (tool.keyRefused === undefined || typeof tool.keyRefused === 'boolean') &&
       bounded(tool.last, 64) && bounded(tool.location, 512) && oneOf(tool.status, states) && typeof tool.attached === 'boolean' &&
       (tool.localLocation === undefined || bounded(tool.localLocation, 512)) &&
       (tool.routeFacts === undefined || Array.isArray(tool.routeFacts) && tool.routeFacts.length <= 4 && tool.routeFacts.every((fact: unknown) => bounded(fact, 256))) &&
@@ -100,6 +101,7 @@ export function subscriptionPanel(post: (message: string) => void) {
     const nothingToDo = (tool: Tool) => tool.status === 'failed' && !!tool.last && [words.network, words.changed].some(text => text === failure(tool));
     const actionFor = (tool: Tool) => {
       if (tool.status === 'signed-out') return tool.actions.includes('retry') ? 'retry' : undefined;
+      if (tool.reason === 'saved_key_refused') return tool.actions.includes('key') ? 'key' : undefined;
       if (tool.status === 'failed') return tool.actions.find(action => action === 'retry' || action === 'permissions' || action === 'update');
       if (tool.status === 'reading' || tool.status === 'not-open') return undefined;
       return tool.actions.find(action => action === 'allow' || action === 'key');
@@ -139,6 +141,7 @@ export function subscriptionPanel(post: (message: string) => void) {
       heading((attached.length === 1 ? words.countOne : words.countMany).replace('{n}', String(attached.length)), words.details) +
       (attached.length ? attached.map(tool => {
         const primary = actionFor(tool);
+        const replaces = !!tool.keyRefused;
         const selected = expanded === tool.id || pending?.id === tool.id;
         const signIn = tool.status === 'signed-out';
         const declared = isDeclared(tool);
@@ -149,6 +152,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         const plate = tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
         const disclosure = selected ? `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}"><dl>
           ${definition(words.reads, routeDetails(tool, currentRoute(tool)))}${definition(words.keeps, words.storage)}
+          ${replaces ? definition(words.keyName, words.keyRefused) : ''}
           ${definition(words.last, tool.last || words.dash)}
           ${(tool.routeFacts ?? []).map(fact => definition(words.reads, fact)).join('')}
           ${pending?.id === tool.id && pending.action === 'history' ? definition(words.historySource,
@@ -158,7 +162,7 @@ export function subscriptionPanel(post: (message: string) => void) {
               if (Object.hasOwn(confirmations, action) && pending?.id === tool.id && pending.action === action) {
                 return button(words[confirmations[action as keyof typeof confirmations]], confirmAction(action as keyof typeof confirmations), tool.id, 'te-sub-outline');
               }
-              return button(words[action], action, tool.id, 'te-sub-outline');
+              return button(action === 'key' && replaces ? words.replaceKey : words[action], action, tool.id, 'te-sub-outline');
             }).join('')}</div></div>` : '';
         return `<div class="te-sub-manage-row" data-expanded="${selected}">
           <button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
@@ -167,9 +171,9 @@ export function subscriptionPanel(post: (message: string) => void) {
           </button>
           <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
             ${signIn ? `<small>${words.relogin}</small>` : ''}</span></span>
-          <div class="te-sub-row-action">${primary ? button(signIn ? words.retryLogin : shortActions[primary],
-            primary === 'allow' || primary === 'key' ? 'pick' : primary, tool.id, 'te-sub-primary',
-            signIn ? words.retryLogin : words[primary]) : ''}</div></div>${disclosure}`;
+          <div class="te-sub-row-action">${primary ? button(signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : shortActions[primary],
+            primary === 'allow' || primary === 'key' && !replaces ? 'pick' : primary, tool.id, 'te-sub-primary',
+            signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : words[primary]) : ''}</div></div>${disclosure}`;
       }).join('') : empty(words.empty, words.emptyHint)) +
       (dismissed.length ? `<details class="te-sub-disclosure"><summary>${words.dismissed}</summary>
         ${hiddenRows}</details>` : '');

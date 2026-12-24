@@ -37,7 +37,7 @@ const CAUSES = {
   // retired for the account and an option the installed tool rejects each say what they are (desktop/tests/shared/reader-causes.json).
   not_signed_in: 'causeSignIn', login_expired: 'causeSignIn', http_401: 'causeSignIn', unsupported_login: 'causeUnsupported',
   unsupported_client: 'causeRetired', option_rejected: 'causeIncompatible',
-  key_missing: 'causeKey',
+  key_missing: 'causeKey', saved_key_refused: 'causeKeyRefused',
   keychain_unset: 'causeKeychain', keychain_denied: 'causeKeychain', keychain_canceled: 'causeKeychain', keychain_not_found: 'causeKeychain', keychain_unavailable: 'causeKeychain', keychain_confirmation_needed: 'causeKeychain',
   consent_required: 'causePermission', consent_denied: 'causePermission', consent_outdated: 'causePermission', consent_changed: 'causePermission', no_consent: 'causePermission', browser_session_consent_required: 'causePermission', privacy_blocked: 'causePermission',
   tool_not_found: 'causeInstall', runtime_missing: 'causeInstall', file_missing: 'causeInstall',

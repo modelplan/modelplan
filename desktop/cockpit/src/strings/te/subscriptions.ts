@@ -2,6 +2,7 @@
 export const teSubscriptionWords = {
   en: {
     title: 'Subscriptions', add: 'Add…', back: 'Back', local: 'Use local sign-in', key: 'Paste an API key',
+    keyRefused: 'The saved key no longer works', replaceKey: 'Replace or remove key…',
     localName: 'Local sign-in', keyName: 'API key', addTitle: 'Add a subscription', pickOne: 'Pick a provider', connect: 'Add {name}',
     chooseRoute: 'Choose how to read', added: 'Added', countOne: '{n} subscription', countMany: '{n} subscriptions',
     details: 'click a row for details', noRoute: 'No quota route yet', noManualReading: 'No manual reading yet',
@@ -28,6 +29,7 @@ export const teSubscriptionWords = {
   },
   'zh-CN': {
     title: '订阅', add: '接入…', back: '返回', local: '用本机登录', key: '粘贴 API 密钥',
+    keyRefused: '保存的密钥已失效', replaceKey: '更换或移除密钥…',
     localName: '本机登录', keyName: 'API 密钥', addTitle: '接入新订阅', pickOne: '选一家', connect: '接入 {name}',
     chooseRoute: '选一种读法', added: '已接入', countOne: '{n} 个订阅', countMany: '{n} 个订阅',
     details: '点一行看详情', noRoute: '没有额度读法', noManualReading: '尚无手动读数',

@@ -30,7 +30,7 @@ func ManualKeyInKeychain(dir, provider string) bool {
 // line alone leaves that provider to the app: no request, no budget, no change to its reading. The
 // selected ZCode sign-in never reads the pasted key, so it goes on.
 func ManualKeyNeedsApp(p Paths, provider string) bool {
-	return p.ManualKeychain == nil && ManualKeyInKeychain(p.Cache, provider) && !zcodeLoginRoute(p, provider)
+	return p.ManualKeychain == nil && ManualKeyInKeychain(p.Cache, provider) && !zcodeLoginRoute(p, provider) && !(provider == zaiVendor && p.ZaiPastedKeyPassed)
 }
 
 // ManualKeyNeedsAppText says so in one sentence, with the environment variable as the alternative.
