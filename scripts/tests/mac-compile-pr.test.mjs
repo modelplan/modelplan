@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import path from "node:path";
+import path, { posix } from "node:path";
 import { test } from "node:test";
 import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
-import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, macAffected, needsCompile, needsMac } from "../merge-gates/rules.mjs";
+import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, macAffected, needsCompile, needsMac } from "../merge-gates/rules.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -55,18 +55,57 @@ test("#3032 review 8: a file list GitHub cut off compiles, for the planner as fo
   assert.equal(ask(docs, { changed_files: 1 }).mac, false);
 });
 
-test("#3032: a repository file that a Swift source reads is never listed as unaffected", () => {
+// The folders in which only the files of MAC_READS start the Mac, and the files outside Swift that the job's planner reads.
+const WATCHED = /^desktop\/(cockpit|tests\/(cockpit|shared))\//;
+const PLANNERS = ["scripts/mac-compile/plan.mjs", "scripts/mac-compile/pr.mjs", "desktop/native/tools/ci/native_test_partition.py"];
+
+test("#3032: a repository file that a Swift source or the Mac job's planner reads is never listed as unaffected", () => {
   const tracked = execFileSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 << 20 }).split("\0").filter(Boolean);
-  const files = new Set(tracked), named = new Set();
-  // A string literal that is the path of a tracked file, as written from the root or climbing to it with "../".
-  for (const source of tracked.filter((f) => f.endsWith(".swift"))) {
-    for (const [, literal] of read(source).matchAll(/"([^"\\\n]+\/[^"\\\n]+)"/g)) {
-      const file = literal.replace(/^(\.\.\/)+/, "");
-      if (files.has(file) && !file.endsWith(".md")) named.add(file);
+  const files = new Set(tracked), named = new Set(), folders = [];
+  const dirs = new Set(tracked.flatMap((f) => f.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"))));
+  // A string literal that holds a path, as written from the root, from a folder above the reader, or climbing with "../".
+  // An interpolated literal counts up to its first "\(", so a path put together in a watched folder shows as that folder.
+  for (const source of tracked.filter((f) => f.endsWith(".swift") || PLANNERS.includes(f))) {
+    for (const [, , literal] of read(source).matchAll(/(["'])((?:(?!\1)(?:[^\\\n]|\\.))*)\1/g)) {
+      const path = literal.split("\\(")[0].replace(/^(\.\.?\/)+/, "").replace(/\/$/, "");
+      if (!path.includes("/")) continue;
+      const hits = files.has(path) ? [path] : tracked.filter((f) => f.endsWith("/" + path));
+      // The planner runs on Linux; of what it reads, only a file in the watched folders shapes the Mac job.
+      for (const file of hits) if (!file.endsWith(".md") && (source.endsWith(".swift") || WATCHED.test(file))) named.add(file);
+      for (const dir of dirs) if ((dir === path || dir.endsWith("/" + path)) && WATCHED.test(dir + "/")) folders.push(`${source}: ${literal}`);
+    }
+  }
+  // A test runs some of these fixtures with node, so what they import or open is read too. Swift tests only look for
+  // build.mjs, to find the repository root.
+  for (const file of named) if (file.endsWith(".mjs") && WATCHED.test(file) && file !== "desktop/cockpit/build.mjs") {
+    for (const [, spec] of read(file).matchAll(/(?:\bfrom\s+|\bimport\s*\(?\s*|new URL\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      const next = posix.join(posix.dirname(file), spec);
+      if (files.has(next)) named.add(next);
     }
   }
   assert.ok(named.has("cli/internal/quota/routes.registry.json") && named.size > 5, "the scan sees the reads");
-  assert.deepEqual([...named].filter((file) => !macAffected(file)), [], "take these out of MAC_UNAFFECTED (scripts/merge-gates/rules.mjs)");
+  assert.deepEqual([...named].filter((file) => !macAffected(file)), [], "add these to MAC_READS (scripts/merge-gates/rules.mjs)");
+  assert.deepEqual(folders, [], "a whole folder is read: name its files, so that MAC_READS can");
+  assert.deepEqual([...named].filter((file) => WATCHED.test(file)).sort(), [...MAC_READS].sort(), "MAC_READS is what the scan finds");
+});
+
+test("#3032 ruling on point 2: tests and TE drawings that no Swift file reads take no Mac", () => {
+  const te = "desktop/official-visuals/te/", drawings = ["deck-black.svg", "deck-silver.svg", "deck.css"];
+  const unseen = ["desktop/tests/cockpit/browser/te-deck.spec.mjs", "desktop/tests/cockpit/unit/bridge.test.mjs",
+    "desktop/tests/shared/provider-zcode-login.json", ...drawings.map((name) => te + name)];
+  assert.equal(needsCompile(unseen), false);
+  assert.equal(needsMac({ paths: unseen }), false);
+  assert.equal(needsMac({ paths: unseen, body: "Design-captures: settings-general" }), true);
+  for (const file of [...MAC_READS, te + "Package.swift", te + "TEBrandMarks.swift", te + "logo/ring-black-ink-32.svg", te + "menubar-mark-v2-16.png", te + "a-new-file.svg"])
+    assert.equal(needsCompile([...unseen, file]), true, file);
+  // The package leaves the three drawings out, and no other Swift file names one of them.
+  const excluded = read(te + "Package.swift").match(/exclude: \[([^\]]*)\]/)[1];
+  for (const name of drawings) {
+    assert.ok(excluded.includes(`"${name}"`), name);
+    const naming = execFileSync("git", ["-C", root, "ls-files", "-z", "*.swift"], { encoding: "utf8" }).split("\0")
+      .filter((f) => f && f !== te + "Package.swift" && new RegExp(`["/]${name.replace(".", "\\.")}"`).test(read(f)));
+    assert.deepEqual(naming, [], name);
+  }
 });
 
 test("#3032: a draft gets the job only with the label pictures and a native change, or by hand", () => {

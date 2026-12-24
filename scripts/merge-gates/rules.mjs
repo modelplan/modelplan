@@ -192,16 +192,45 @@ export const MAC_UNAFFECTED = Object.freeze([
   /(^|\/)(AGENTS|CLAUDE|README)(\.[\w-]+)?\.md$/,
   /^(docs|data|reader|changelog\.d|claude-code|skills|\.claude-plugin|\.agents)\//,
   /^codex\/(?!cli-pin\.json$)/,
-  // The web cockpit: its Linux checks judge it until the merge group (#3032 review point 2). Its build script stays: it is
-  // a build setting, and Swift tests look for it.
-  /^desktop\/cockpit\/(?!build\.mjs$)/,
+  // The web cockpit, its tests and their shared tables: their Linux checks judge them until the merge group (#3032 review
+  // point 2 and its ruling). MAC_READS names the files in these folders that the Mac job does read.
+  /^desktop\/cockpit\//,
+  /^desktop\/tests\/(cockpit|shared)\//,
+  // The TE drawings no Swift file reads; a visual change still declares its captures, and gets the Mac through that. The
+  // package's resources, sources and menu bar pictures count.
+  /^desktop\/official-visuals\/te\/(deck-(black|silver)\.svg|deck\.css)$/,
   /^cli\/(?!go\.(mod|sum)$|internal\/(snapshot|digest|desktopcontract|contracttest|detect)\/|internal\/quota\/routes\.registry\.json$)/,
   /^\.github\/(?!workflows\/(mac-compile|desktop\.yml$|trusted-mac\.yml$)|actions\/)/,
   // Of scripts/, only what a build or the Mac job reads counts: its own scripts, the generators and the pack checks.
   /^scripts\/(?!mac-compile\/|gen|check-[a-z-]+-pack|visual-pack|design-captures-plan|quota-colour)/,
   /^desktop\/native\/verification\/tests\/[^/]+\.py$/,
 ]);
-export const macAffected = (path) => !MAC_UNAFFECTED.some((re) => re.test(path));
+// What Swift sources, Swift tests and the Mac job's planner read in the folders above, and what those fixtures import.
+// scripts/tests/mac-compile-pr.test.mjs finds the reads and fails when this list differs from them.
+export const MAC_READS = Object.freeze([
+  "desktop/cockpit/build.mjs",
+  "desktop/cockpit/prototype/prototype-theme.css",
+  "desktop/cockpit/tools/te-proto-diff-scenes.mjs",
+  "desktop/tests/cockpit/acceptance-fixture.mjs",
+  "desktop/tests/cockpit/deck-click-fixture.mjs",
+  "desktop/tests/cockpit/fidelity/provider-surfaces.json",
+  "desktop/tests/cockpit/fixture.mjs",
+  "desktop/tests/cockpit/port.mjs",
+  "desktop/tests/cockpit/quota-display-fixture.mjs",
+  "desktop/tests/cockpit/rocket-frozen.json",
+  "desktop/tests/cockpit/te-comparison-fixture.mjs",
+  "desktop/tests/cockpit/te-edge-fixture.mjs",
+  "desktop/tests/shared/alert-sentences.json",
+  "desktop/tests/shared/direct-reset-restart.json",
+  "desktop/tests/shared/provider-surfaces.json",
+  "desktop/tests/shared/reader-causes.json",
+  "desktop/tests/shared/reserve-expiry.json",
+  "desktop/tests/shared/run-out-wording.json",
+  "desktop/tests/shared/seen-subscriptions.json",
+  "desktop/tests/shared/states/movements.json",
+  "desktop/tests/shared/states/widget.json",
+]);
+export const macAffected = (path) => MAC_READS.includes(path) || !MAC_UNAFFECTED.some((re) => re.test(path));
 // A PR that changes (or renames away) such a file cannot merge without a mac-compile success status at its head.
 // Except a PR of the approved target alone (#3052): it needs no Mac job. Swift tests read some state tables, so this holds
 // only for the change as a whole; beside any other file a target counts like every file.

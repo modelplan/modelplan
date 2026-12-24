@@ -233,7 +233,7 @@ jobs:
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         env:
           MODELPLAN_REQUIRE_YAML: '1'
-        run: node --test scripts/tests/mac-compile-pr.test.mjs
+        run: node --test scripts/tests/mac-compile-pr.test.mjs scripts/tests/mac-compile-proof.test.mjs
       - name: "source-policy: rerun-once tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/rerun-once.test.mjs

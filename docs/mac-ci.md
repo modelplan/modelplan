@@ -870,9 +870,12 @@ the harness files and the verifier it runs are `main`'s.
 
 1. **`plan`** (Linux) decides whether a Mac is needed, with the same function as the merge gate (`needsMac` in
    `scripts/merge-gates/rules.mjs`). It is not needed only when every changed file is provably unaffected
-   (`MAC_UNAFFECTED`) and the body declares no capture. The web cockpit (`desktop/cockpit/`, not its `build.mjs`) is
-   among them: its Linux checks judge it until the merge group. Shared schemas, generators, build settings, test fixtures and any unknown
-   path count, and so does a list of 3000 or more files, which GitHub cuts off. A change of the approved target alone
+   (`MAC_UNAFFECTED`) and the body declares no capture. The web cockpit (`desktop/cockpit/`), its tests and their shared
+   tables (`desktop/tests/cockpit/`, `desktop/tests/shared/`) and the TE drawings that no Swift file reads are among
+   them: their Linux checks judge them until the merge group. A file of those folders that a Swift source, a Swift test
+   or the job's planner reads counts all the same; `MAC_READS` lists them, and a test finds the reads and fails on one
+   the list misses. Shared schemas, generators, build settings, other test fixtures and any unknown path count, and so
+   does a list of 3000 or more files, which GitHub cuts off. A change of the approved target alone
    needs none either (#3052, `scripts/approved-target.mjs`); beside any other file a target counts like every file. On
    a pull request event it also skips a head that an earlier run for this pull request already did, and it builds the
    package plan (`scripts/mac-compile/pr.mjs`): the touched packages and their dependents, the test-only-SPI
