@@ -60,6 +60,56 @@ final class TEShellDynamicRenderTests: XCTestCase {
     }
   }
 
+  /// Shadows follow the height of the part. With a number key and the knob cap pressed to the end of their strokes, the shadow below
+  /// each is the one the approved prototype draws with the same press values (mean colour of the knob ring below the cap and of the
+  /// plate between the pressed key and the key under it): shorter than at rest, so the plate is lighter.
+  func testPressedKeyAndKnobCastTheShadowOfTheirLowerHeight() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let renderer = try TEShellRenderer(device: device)
+    let layout = try deck()
+    let clock = TEManualClock()
+    let animator = TEShellAnimator(clock: clock)
+    animator.setControls(pressed: ["key-sub-2": .dark, "knob": .knob], knobAngle: nil, leverPosition: nil, focus: nil)
+    _ = animator.nextFrame()
+    clock.advance(400)
+    let frame = try XCTUnwrap(animator.nextFrame())
+    XCTAssertEqual(frame.pressDepth["key-sub-2"], 1, "the eased stroke ends exactly at the target")
+    XCTAssertEqual(frame.pressDepth["knob"], 1)
+    // Device pixels at DPR 2: x, y, width, height, then the mean R, G, B.
+    let areas: [String: [(name: String, box: [Int], mean: [Double])]] = [
+      "silver": [
+        ("knob ring below the cap", [1118, 1120, 16, 6], [157.49, 158.28, 159.75]),
+        ("plate below the pressed key", [188, 509, 32, 6], [209.30, 210.30, 211.30]),
+      ],
+      "black": [
+        ("knob ring below the cap", [1118, 1120, 16, 6], [32.79, 33.40, 35.29]),
+        ("plate below the pressed key", [188, 509, 32, 6], [54.69, 55.69, 57.69]),
+      ],
+    ]
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let rest = try renderer.render(scene, frame: .rest, layout: layout)
+      let pressed = try renderer.render(scene, frame: frame, layout: layout)
+      func mean(_ image: TEShellImage, _ box: [Int]) -> [Double] {
+        var sum = [0.0, 0.0, 0.0]
+        for row in box[1]..<(box[1] + box[3]) {
+          for column in box[0]..<(box[0] + box[2]) {
+            let p = image.pixel(column, row)
+            sum[0] += Double(p.r); sum[1] += Double(p.g); sum[2] += Double(p.b)
+          }
+        }
+        return sum.map { $0 / Double(box[2] * box[3]) }
+      }
+      for area in try XCTUnwrap(areas[theme]) {
+        let shown = mean(pressed, area.box), before = mean(rest, area.box)
+        for channel in 0..<3 {
+          XCTAssertEqual(shown[channel], area.mean[channel], accuracy: 1.5, "\(theme) \(area.name) channel \(channel)")
+        }
+        XCTAssertGreaterThan(shown[1], before[1] + 3, "\(theme) \(area.name): the pressed part casts a shorter shadow than at rest")
+      }
+    }
+  }
+
   /// A model key with no model (and More with no further models) is the page key's blank disabled face: no model window.
   func testBlankModelKeysTakeTheDisabledPath() throws {
     let layout = try deck()

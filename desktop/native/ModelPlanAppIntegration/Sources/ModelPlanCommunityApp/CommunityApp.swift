@@ -6,6 +6,7 @@ import ModelPlanCommunityHost
 import ModelPlanAppIntegration
 import ModelPlanCore
 import ModelPlanEngineClient
+import ModelPlanCredentialAgent
 import ModelPlanWire
 
 /// Normal entry is above both packages. Probe modes remain in the shared root host and skip Settings.
@@ -159,10 +160,13 @@ import ModelPlanWire
         let app = EngineRowsEntry.make(configuration: .init(
             executableURL: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan"),
             applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "community",
-            allowedEnvironment: profile.childEnvironment(ProcessInfo.processInfo.environment.filter { WireChildEnvironment.allowedKeys.contains($0.key) }),
+            allowedEnvironment: profile.childEnvironment(ProcessInfo.processInfo.environment.filter { WireChildEnvironment.allows(key: $0.key, value: $0.value) }),
             minimumServerVersion: EngineRowsEntry.minimumAppServerVersion), settingsStore: preferences,
             // D324: the installed app is the one that samples this Mac (resource plugin, default on).
-            installsResourcePlugin: true)
+            installsResourcePlugin: true,
+            // P2-54: only the installed app on the real profile has the Keychain; there is one item set per Mac user.
+            readerKeyVault: profile.isFresh ? nil : ReaderKeyVault.installed(),
+            credentialReader: SecurityItemReader())
         NSApplication.shared.delegate = app
         // D57: once the run loop is up, ask the person to remove a pre-rename app that is still running.
         Task { @MainActor in LegacyAppNotice.presentIfNeeded() }

@@ -123,7 +123,7 @@ func TestNullableHistoryAndTokenOnlyCredentialResult(t *testing.T) {
 	if err := validate(t, s, ok); err != nil {
 		t.Fatal(err)
 	}
-	for _, outcome := range []wire.CredentialOutcome{wire.OutcomeCanceled, wire.OutcomeDenied, wire.OutcomeNotFound, wire.OutcomeInteractionRequired, wire.OutcomeTimeout, wire.OutcomeError} {
+	for _, outcome := range []wire.CredentialOutcome{wire.OutcomeCanceled, wire.OutcomeDenied, wire.OutcomeNotFound, wire.OutcomeInteractionRequired, wire.OutcomeTimeout, wire.OutcomeError, wire.OutcomeLoginExpired, wire.OutcomeTemporarilyUnavailable} {
 		result := wire.CredentialResult{OperationID: "op-1", Outcome: outcome}
 		if err := validate(t, s, result); err != nil {
 			t.Fatal(err)

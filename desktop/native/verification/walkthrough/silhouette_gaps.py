@@ -11,9 +11,10 @@ import struct
 import zlib
 
 
-def read_rgba(path):
-    """(width, height, rows) of an 8-bit RGB or RGBA PNG; each row is the list of its alpha values (255 for RGB)."""
-    data = open(path, "rb").read()
+def read_pixels(path):
+    """Return width, height, channels per pixel and decoded scanlines of an 8-bit RGB or RGBA PNG."""
+    with open(path, "rb") as image:
+        data = image.read()
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("not a PNG: %s" % path)
     pos, idat, header = 8, b"", None
@@ -46,9 +47,40 @@ def read_rgba(path):
             elif kind == 4:
                 pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
                 line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        rows.append([line[x * bpp + 3] if bpp == 4 else 255 for x in range(width)])
+        rows.append(line)
         prev = line
-    return width, height, rows
+    return width, height, bpp, rows
+
+
+def read_rgba(path):
+    """Return width, height and alpha scanlines (255 for RGB)."""
+    width, height, bpp, rows = read_pixels(path)
+    return width, height, [list(row[3::4]) if bpp == 4 else [255] * width for row in rows]
+
+
+def plate_luma(path):
+    """Sample the right margin of the opaque Deck, excluding padding around the window."""
+    width, height, bpp, rows = read_pixels(path)
+    left, top, right, bottom = 0, 0, width - 1, height - 1
+    if bpp == 4:
+        opaque = []
+        for y, row in enumerate(rows):
+            alpha = row[3::4]
+            first = alpha.find(b"\xff")
+            if first >= 0:
+                opaque.append((y, first, alpha.rfind(b"\xff")))
+        if not opaque:
+            raise ValueError("Deck capture has no opaque plate")
+        top, bottom = opaque[0][0], opaque[-1][0]
+        left = min(first for _, first, _ in opaque)
+        right = max(last for _, _, last in opaque)
+
+    x = left + int((right - left + 1) * 0.98)
+    samples = [rows[top + int((bottom - top + 1) * y)][x * bpp:(x + 1) * bpp]
+               for y in (0.2, 0.4, 0.6, 0.8)]
+    if bpp == 4 and any(pixel[3] != 255 for pixel in samples):
+        raise ValueError("Deck plate samples are not opaque")
+    return sum(sum(pixel[:3]) for pixel in samples) / (3 * len(samples))
 
 
 def interior_gaps(rows, share=0.2, core=0.6, solid=0.5, bottom_solid=0.9):

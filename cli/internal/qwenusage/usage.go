@@ -4,6 +4,8 @@ package qwenusage
 
 import (
 	"encoding/json"
+	"github.com/modelplan/modelplan/cli/internal/publication"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"os"
 	"path/filepath"
@@ -55,9 +57,13 @@ func Configured() string { return os.Getenv(ExportEnv) }
 // Read is off before any filesystem access when path is empty. Directory reads
 // are bounded to Qwen's own export filename pattern; monthly/day buckets remain
 // separate. Re-exporting the same bucket replaces it, never adds it twice.
-func Read(path string, now time.Time) Report {
+func Read(path string, now time.Time) Report { return ReadWhile(path, now, nil) }
+
+// ReadWhile is Read that asks stillValid before it lists the folder and before it opens each file,
+// and stops with status off and no periods once the answer is no.
+func ReadWhile(path string, now time.Time, stillValid func() bool) Report {
 	r := Report{Source: "qwen-code-export", Status: "off", Periods: []Period{}}
-	if path == "" {
+	if path == "" || (stillValid != nil && !stillValid()) {
 		return r
 	}
 	fi, err := os.Lstat(path)
@@ -98,16 +104,20 @@ func Read(path string, now time.Time) Report {
 		r.Status = "too-large"
 		return r
 	}
+	published := publication.CachedModelIDs("", toolid.Qwen)
 	by := map[string]Period{}
 	failed := false
 	for _, p := range paths {
+		if stillValid != nil && !stillValid() {
+			return Report{Source: r.Source, Status: "off", Periods: []Period{}}
+		}
 		data, status := readFile(p)
 		if status != "" {
 			r.Reason = status
 			failed = true
 			continue
 		}
-		v, ok := parse(data, now)
+		v, ok := parsePublished(data, now, published)
 		if !ok {
 			r.Reason = "unsupported-export"
 			failed = true
@@ -165,6 +175,10 @@ func readFile(path string) ([]byte, string) {
 var modelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,159}$`)
 
 func parse(b []byte, now time.Time) (Period, bool) {
+	return parsePublished(b, now, nil)
+}
+
+func parsePublished(b []byte, now time.Time, published map[string]bool) (Period, bool) {
 	// Only the exported TokenUsageSummary contract. Raw usage_record.jsonl,
 	// sessions, OAuth and cloud billing responses are deliberately unsupported.
 	var raw struct {
@@ -198,7 +212,7 @@ func parse(b []byte, now time.Time) (Period, bool) {
 		if id == "" {
 			id = m.Key
 		}
-		if !modelID.MatchString(id) || seen[id] {
+		if (!published[id] && !modelID.MatchString(id)) || seen[id] {
 			return Period{}, false
 		}
 		seen[id] = true

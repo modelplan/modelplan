@@ -3,6 +3,7 @@
   "version": 1,
   "allowedKeys": [
     "ALL_PROXY",
+    "CODEXBAR_DISABLE_KEYCHAIN_ACCESS",
     "DEEPSEEK_API_KEY",
     "HOME",
     "HTTPS_PROXY",
@@ -12,9 +13,17 @@
     "LC_ALL",
     "LC_CTYPE",
     "MINIMAX_CODING_API_KEY",
+    "MODELPLAN_CODEXBAR",
     "MODELPLAN_CODEX_ACCOUNT",
+    "MODELPLAN_EFFORT_SUGGESTION",
+    "MODELPLAN_GEMINI",
+    "MODELPLAN_HISTORY",
+    "MODELPLAN_IDENTITY",
+    "MODELPLAN_NATIVE",
     "MODELPLAN_PROFILE_ROOT",
+    "MODELPLAN_QWEN",
     "MODELPLAN_READERS",
+    "MODELPLAN_TASK_BRIEF",
     "MODELPLAN_VERIFY_READERS",
     "NO_PROXY",
     "OPENCODE_API_KEY",
@@ -25,5 +34,18 @@
     "http_proxy",
     "https_proxy",
     "no_proxy"
-  ]
+  ],
+  "restrictedValues": {
+    "CODEXBAR_DISABLE_KEYCHAIN_ACCESS": [
+      "1"
+    ],
+    "MODELPLAN_CODEXBAR": [
+      "off",
+      "0",
+      "false"
+    ],
+    "MODELPLAN_EFFORT_SUGGESTION": [
+      "off"
+    ]
+  }
 }

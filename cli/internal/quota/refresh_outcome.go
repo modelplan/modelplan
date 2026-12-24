@@ -38,6 +38,9 @@ func ScopeRefreshOutcome(p Paths, scope string, at time.Time) string {
 				if entry.Status == "ok" {
 					return "succeeded"
 				}
+				if state.keychainRecovering() {
+					return "recovering"
+				}
 				return "failed"
 			}
 		}

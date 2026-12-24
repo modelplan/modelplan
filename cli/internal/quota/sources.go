@@ -14,6 +14,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -76,6 +77,22 @@ type ccSnapshot struct {
 	// Sessions: the latest model and effort of each recently rendered session, newest first, so
 	// a session reads its own when several are open (the top level is only the latest writer's).
 	Sessions []ccSession `json:"sessions,omitempty"`
+	// Readings, Evidence and Conflict (claude_shared_reading.go): what each open session last
+	// reported, what backs the shared windows, and whether an open session disputes them.
+	Readings []ccSessionReading    `json:"readings,omitempty"`
+	Evidence map[string]ccEvidence `json:"evidence,omitempty"`
+	Conflict bool                  `json:"conflict,omitempty"`
+	// WindowsRef is the subscription the windows belong to, "" on a custom endpoint. Pools holds the shared readings of the
+	// other endpoints in use; Windows, Recent, Evidence and Conflict are the latest writer's.
+	WindowsRef string   `json:"windowsRef,omitempty"`
+	Pools      []ccPool `json:"pools,omitempty"`
+	// Elsewhere: shortened one-way keys, separated by spaces, of the sessions last seen on a custom
+	// endpoint whose reading is no longer in Readings. ElsewhereFull: some no longer fit here either.
+	Elsewhere     string `json:"elsewhere,omitempty"`
+	ElsewhereFull bool   `json:"elsewhereFull,omitempty"`
+	// Unbound: the windows are Claude's own, but were recorded before the account in Identity was
+	// known. Without it, Claude's windows that name no subscription belong to Identity.
+	Unbound bool `json:"windowsUnbound,omitempty"`
 }
 
 type ccSession struct {
@@ -174,7 +191,8 @@ func (in StatuslineInput) Account(now time.Time) Account {
 
 // RecordClaudeCode saves the sanitised snapshot. The status line renders often, so an
 // unchanged snapshot is rewritten at most once a minute. The previous day of readings
-// is kept sparsely, with a dense recent hour, for quota-rate estimates.
+// is kept sparsely, with a dense recent hour, for quota-rate estimates. The windows saved are
+// the endpoint's shared reading, not simply the latest writer's (shareReading).
 func RecordClaudeCode(cache string, in StatuslineInput, now time.Time) error {
 	a := in.Account(now)
 	if a.Harness.Model == "" && len(a.Windows) == 0 {
@@ -192,20 +210,57 @@ func RecordClaudeCode(cache string, in StatuslineInput, now time.Time) error {
 	}
 	snap.Identity = claudeIdentity(cache, prev, now)
 	snap.Sessions = keepSessions(prev, snap)
-	if prev != nil {
-		if now.Sub(prev.ObservedAt) < time.Minute && bytes.Equal(content(*prev), content(snap)) {
-			return nil
-		}
-		snap.Recent = keepRecent(*prev, snap.Windows)
+	shareReading(prev, &snap, now)
+	if prev != nil && now.Sub(prev.ObservedAt) < time.Minute && bytes.Equal(content(*prev), content(snap)) {
+		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	return writeAtomic(p, marshal(snap))
+	return writeAtomic(p, snap.bounded())
 }
 
-// AttachRecent gives a Claude Code account read from status-line input the earlier readings the
-// snapshot keeps, so the status line sees the same recent rate as the hook and `quota`.
+// snapshotBudget stays under the 64 KB every reader accepts.
+const snapshotBudget = 62 << 10
+
+// bounded is the snapshot as saved, within the budget: a larger one would read as no quota at all.
+// It gives up, in this order, the indentation, the endpoint unused for longest, and the oldest
+// history of the window that has most.
+func (s ccSnapshot) bounded() []byte {
+	b := marshal(s)
+	if len(b) <= snapshotBudget {
+		return b
+	}
+	compact := func() []byte {
+		b, _ := json.Marshal(s)
+		return append(b, '\n')
+	}
+	b = compact()
+	for len(b) > snapshotBudget && len(s.Pools) > 0 {
+		s.Pools = s.Pools[:len(s.Pools)-1]
+		b = compact()
+	}
+	s.Recent = maps.Clone(s.Recent)
+	for len(b) > snapshotBudget {
+		longest := ""
+		for kind, ss := range s.Recent {
+			if len(ss) > len(s.Recent[longest]) {
+				longest = kind
+			}
+		}
+		if longest == "" {
+			break // the windows and sessions alone are far below it
+		}
+		s.Recent[longest] = s.Recent[longest][len(s.Recent[longest])/4+1:]
+		b = compact()
+	}
+	return b
+}
+
+// AttachRecent gives a Claude Code account read from status-line input the shared reading of its
+// endpoint, with the earlier readings, so every session's status line sees the same windows and recent
+// rate as the hook and `quota`: also a window the session itself no longer reports, and not one that
+// recording refused as the previous subscription's.
 func AttachRecent(cache string, a *Account) {
 	if a.Source != "claude-code" {
 		return // the snapshot holds Claude Code readings only; another provider's windows must not borrow them
@@ -219,33 +274,18 @@ func AttachRecent(cache string, a *Account) {
 	if !state.CaptureAllowed(s.Admission, consent.ScopeClaudeLocalHistory) {
 		return
 	}
-	for i := range a.Windows {
-		for _, x := range s.Recent[a.Windows[i].Kind] {
-			if x.At.Before(a.Windows[i].ObservedAt) {
-				a.Windows[i].addSample(x)
-			}
-		}
+	endpoint := ""
+	if a.Harness != nil {
+		endpoint = a.Harness.Endpoint
 	}
-}
-
-// keepRecent: the previous snapshot's samples and readings that belong to the new readings' cycles.
-func keepRecent(prev ccSnapshot, ws []Window) map[string][]Sample {
-	out := map[string][]Sample{}
-	for _, w := range ws {
-		older := Window{recent: prev.Recent[w.Kind]}
-		for _, x := range prev.Windows {
-			if x.Kind == w.Kind {
-				older.UsedPercent, older.ObservedAt, older.ResetsAt = x.UsedPercent, x.ObservedAt, x.ResetsAt
-			}
-		}
-		if rec := withHistory(w, older).recent; len(rec) > 0 {
-			out[w.Kind] = rec
-		}
+	// The account is the snapshot's latest writer: the status line records before it reads.
+	if len(a.Windows) == 0 && s.reading(s.SessionKey, endpoint) == nil {
+		return
 	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	pool, held := s.windowsFor(s.SessionKey, endpoint)
+	shared := visibleQuotaWindows(held, pool.ObservedAt, a.ObservedAt) // a.ObservedAt: the render's time
+	a.Windows = append([]Window{}, shared...)
+	a.ObservedAt = answeredAt(shared, a.ObservedAt)
 }
 
 // content is the snapshot without its observation times and history.
@@ -254,6 +294,10 @@ func content(s ccSnapshot) []byte {
 	s.Sessions = append([]ccSession(nil), s.Sessions...)
 	for i := range s.Sessions {
 		s.Sessions[i].ObservedAt = time.Time{}
+	}
+	s.Readings = append([]ccSessionReading(nil), s.Readings...)
+	for i := range s.Readings {
+		s.Readings[i].ObservedAt = time.Time{}
 	}
 	s.Windows = append([]Window(nil), s.Windows...)
 	for i := range s.Windows {
@@ -286,13 +330,8 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 		st.Reason = "no reading under current consent"
 		return nil, st
 	}
-	a := Account{Source: "claude-code", ObservedAt: s.ObservedAt, Harness: &s.Harness, Windows: s.Windows}
-	for i := range a.Windows {
-		a.Windows[i].Origin = "local_history" // PRIV-09: the status-line snapshot (Origin is not saved)
-		for _, x := range s.Recent[a.Windows[i].Kind] {
-			a.Windows[i].addSample(x)
-		}
-	}
+	a := Account{Source: "claude-code", ObservedAt: s.ObservedAt, Harness: &s.Harness}
+	endpoint, resolved := s.Harness.Endpoint, true
 	if session != "" {
 		// The latest writer may be another session, or one without an id; then this session's
 		// own kept reading, while under a day old, gives its model and effort.
@@ -306,6 +345,10 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 				break
 			}
 		}
+		endpoint = a.Harness.Endpoint
+		if !own {
+			endpoint, resolved = s.endpointOf(key, endpoint)
+		}
 		switch {
 		case own:
 			a.Harness.Attribution = "current-thread"
@@ -313,14 +356,27 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 			a.Harness.Attribution = "recent-thread"
 		}
 	}
+	withdrawn := false
+	if resolved {
+		pool, held := s.windowsFor(SessionKey(session), endpoint)
+		shared := visibleQuotaWindows(held, pool.ObservedAt, now)
+		// With every window withdrawn the account keeps the age of the last response, not of the render.
+		a.ObservedAt, a.Windows, a.Subscription = answeredAt(shared, answeredAt(held, pool.ObservedAt)), shared, s.binding(pool)
+		if len(shared) < len(held) {
+			// Retention, not a new observation, took a window away (as for the other sources).
+			withdrawn = len(shared) == 0
+			a.RevisionWindows = held
+			a.expiredQuotaReading = expiredQuotaWindows(held, pool.ObservedAt, now, "", true)
+		}
+	}
 	if a.Windows == nil {
 		a.Windows = []Window{}
 	}
-	if id := s.Identity; id != nil && id.Ref != "" && !IdentityOff() {
-		a.Subscription = &Binding{Ref: id.Ref, Status: "verified", Basis: "claude-config", ObservedAt: id.ObservedAt}
-	}
 	st.Status = "ok"
-	if len(a.Windows) == 0 {
+	switch {
+	case withdrawn:
+		st.Reason = "Claude Code's last reading is older than 24 hours or its window has reset"
+	case len(a.Windows) == 0:
 		st.Reason = "Claude Code reported no usage windows (API key or not yet a response this session)"
 	}
 	return []Account{a}, st
@@ -1021,9 +1077,10 @@ func oneOf(v string, allowed ...string) string {
 
 var endpointRe = regexp.MustCompile(`^https?://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$`)
 
-// clipEndpoint keeps an already reduced base URL (scheme, host, path) and nothing else.
+// clipEndpoint keeps an already reduced base URL (scheme, host, path) and nothing else. Claude's own
+// address set explicitly is no custom endpoint: the signed-in account meters it as it does by default.
 func clipEndpoint(s string) string {
-	if len(s) > 200 || !endpointRe.MatchString(s) {
+	if s == claudeOAuthHost || len(s) > 200 || !endpointRe.MatchString(s) {
 		return ""
 	}
 	return s

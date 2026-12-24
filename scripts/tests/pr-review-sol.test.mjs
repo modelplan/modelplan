@@ -37,6 +37,11 @@ const green = { ci: true, compile: true };
 const decide = ({ files = t1, comments = [], lane = S.SOL_LANE, checks = green, ...rest } = {}) =>
   S.decideSol({ pr: pr(rest.pr), files, items: R.feed(comments), lane, triggerSha: rest.triggerSha ?? H, checks, force: rest.force, glmTiers: rest.glmTiers });
 
+// AbortSignal.timeout does not keep the process alive, and a test's fake fetch opens no socket that would. Without this timer
+// the process can end before a request times out, which cancels every test that follows.
+const alive = setInterval(() => {}, 1000);
+test.after(() => clearInterval(alive));
+
 test("decide: open, ready, trusted same-repository tier 1 and 2 heads only; the trigger must be for the current head", () => {
   const d = decide();
   assert.equal(d.review, true);
@@ -1466,14 +1471,14 @@ test("macrev2-1254-2: a GLM fallback never counts on an IMPORTANT PR: no marker 
 test("macrev2-1254 r2: GPT-quota fallback + GLM merge on IMPORTANT counts only when the tier is in REVIEW_GLM_TIERS; REVIEWER: ghsol still admits the advisory post", () => {
   const pin = comment("REVIEWER: ghsol");
   const conf = { include: [], exclude: [], pinonly: [] };
-  const lock = [{ filename: "cli/internal/advise/lock_unix.go" }];
-  const ev = (items, glmTiers, p = pr()) => R.evaluatePr({ pr: p, items: R.feed(items), files: lock, runs: [], statuses: [], verifiedEdge: () => false, conf, glmTiers });
+  const ev = (items, glmTiers, p = pr()) => R.evaluatePr({ pr: p, items: R.feed(items), files: t1, runs: [], statuses: [], verifiedEdge: () => false, conf, glmTiers });
   const glm = comment(v("merge", H, "ghglm"));
   for (const items of [[glm], [pin, glm]]) {
     assert.notEqual(ev(items, []).state, R.SUCCESS, "tier not listed: a GLM merge never counts");
     assert.notEqual(ev(items, [2]).state, R.SUCCESS, "other tier listed: never counts");
     assert.equal(R.eligibleLanes(1, [2], R.IMPORTANT).includes("(ghglm)"), false);
   }
+  assert.equal(ev([glm, comment(v("merge", H, "ghsol"))], []).state, R.SUCCESS, "a Sol verdict admits the IMPORTANT head");
   assert.equal(R.eligibleLanes(1, [1], R.IMPORTANT).includes("(ghglm)"), false, "D482: no REVIEW_GLM_TIERS window on an IMPORTANT PR");
   assert.equal(R.eligibleLanes(1, [1]).includes("(ghglm)"), true, "a caller without a class keeps the listed tier");
   // the advisory post is admitted with the tier not listed, whatever is assigned, and once per head
@@ -1653,7 +1658,7 @@ test("app-review.mjs: re-reads the head, submits once as the App, checks the aut
     const u = req.url.split("?")[0];
     res.setHeader("content-type", "application/json");
     if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return res.end(JSON.stringify(pr({ head: { sha: state.head, repo: { full_name: repo } } })));
-    if (req.method === "GET" && u === `/repos/${repo}/pulls/7/reviews`) return res.end(JSON.stringify(state.reviews));
+    if (req.method === "GET" && u === `/repos/${repo}/pulls/7/reviews`) { if (state.moveTo) state.head = state.moveTo; return res.end(JSON.stringify(state.reviews)); }
     if (req.method === "POST" && u === `/repos/${repo}/pulls/7/reviews`) {
       let b = ""; req.on("data", (d) => (b += d));
       return req.on("end", () => {
@@ -1689,6 +1694,10 @@ test("app-review.mjs: re-reads the head, submits once as the App, checks the aut
     const moved = await run(appJob({ verdict: "block" }));
     assert.equal(moved.code, 0, moved.log);
     assert.equal(state.posted.length, 1, "a moved head gets no review");
+    Object.assign(state, { head: H, moveTo: OLD });
+    const late = await run(appJob({ verdict: "block" }));
+    assert.deepEqual([late.code, state.posted.length], [0, 1], "nor does a head that moves during the duplicate lookup");
+    state.moveTo = null;
     state.head = H;
     assert.notEqual((await run(appJob({ head: OLD }))).code, 0, "the job's head must be the step's reviewed head");
     assert.notEqual((await run(null)).code, 0, "no job file");
@@ -1725,11 +1734,43 @@ test("WP4b decideSol: with Codex on, a routine head waits for Codex unless the f
   for (const files of [t1, t2]) assert.equal(d({ files, localScope: "sensitive" }).review, false, "D870: a sensitive head is the local Sol's, not the hosted reviewer's");
 });
 
+test("#2414: automatic review state and CI success govern the first recovery request", () => {
+  const ciSucceededAt = "2026-12-04T00:30:00Z";
+  const ciStartedAt = "2026-12-04T00:20:00Z";
+  const next = (comments, minutes, extra = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true,
+    ciSucceededAt, ciStartedAt, now: Date.parse(ciSucceededAt) + minutes * 60000, ...extra });
+  const active = (status, updated_at = "2026-12-04T00:40:00Z") => ({
+    ...cxDone(H), updated_at, body: cxDone(H).body.replace('"completed"', JSON.stringify(status)),
+  });
+  const quota = { user: CXBOT, created_at: "2026-12-04T00:25:00Z", body: "Codex usage limit reached" };
+  assert.equal(next([cxDone(H)], 60).action, "none", "completed review at head");
+  for (const status of ["queued", "in_progress"]) {
+    assert.equal(next([active(status)], 69).action, "none", `${status} review within the inactivity deadline`);
+    assert.equal(next([active(status)], 70).action, "request", `${status} review inactive for an hour`);
+    assert.equal(next([active(status, "2026-12-04T01:30:00Z")], 70).action, "none", "a recent status update restarts the inactivity clock");
+    assert.equal(next([active(status, "2026-12-03T23:00:00Z")], 29).action, "none", "an old status still gets the CI grace period");
+  }
+  const undated = { ...active("queued", null), created_at: null };
+  assert.equal(next([undated], 59).action, "none", "an undated review gets an hour from CI completion");
+  assert.equal(next([undated], 60).action, "request", "an undated review cannot suppress recovery indefinitely");
+  assert.equal(next([], 29).action, "none", "missing review within grace period");
+  assert.equal(next([cxDone(OLD)], 29).action, "none", "stale summary within grace period");
+  assert.equal(next([cxDone(OLD)], 31).action, "request", "stale summary never satisfies the current head");
+  assert.equal(next([], 31).action, "request", "missing review beyond the deadline");
+  const request = { user: ME, body: C.requestBody(H), created_at: "2026-12-04T01:01:00Z" };
+  assert.equal(next([request], 32).action, "none", "one recovery request");
+  assert.deepEqual(next([request], 62), { action: "fallback", reason: "timeout" });
+  assert.deepEqual(next([quota], 1), { action: "fallback", reason: "quota" });
+  assert.equal(next([{ ...quota, created_at: "2026-12-04T00:19:00Z" }], 1).action, "none", "old quota reply");
+  assert.equal(next([{ ...quota, user: { ...CXBOT, id: 2 } }], 1).action, "none", "untrusted quota reply");
+  assert.equal(next([], 60, { ciSucceededAt: undefined }).action, "none", "unknown CI completion cannot prove timeout");
+});
+
 test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> one GLM fallback", () => {
   const T0 = Date.parse("2026-12-04T01:00:00Z");
-  const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, ...o });
+  const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, ciSucceededAt: "2026-12-04T00:20:00Z", now: T0, ...o });
   const req = { user: ME, created_at: "2026-12-04T00:50:00Z", body: C.requestBody(H) };
-  assert.deepEqual(next([]), { action: "request", reason: "no request for this head" });
+  assert.equal(next([]).action, "request");
   assert.equal(next([], { ciGreen: false }).action, "none", "only after the PR-stage checks are green");
   assert.equal(next([], { routine: false }).action, "none", "risk paths keep Sol");
   assert.equal(next([], { pr: pr({ draft: true }) }).action, "none");
@@ -1812,7 +1853,7 @@ test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL 
   const pre = S.prRoute(pr(), gate, old, true);
   assert.equal(pre.cls, R.IMPORTANT); assert.equal(pre.codexDecided, true);
   assert.equal(C.reviewSettled(R.verdicts(old, H, []), pre.tier, pre.cls, []), false, "an advisory GLM merge does not settle it");
-  assert.equal(C.codexNext({ pr: pr(), comments: [], routine: pre.codexDecided, ciGreen: true, reviewed: false, now: 0 }).action, "request");
+  assert.equal(C.codexNext({ pr: pr(), comments: [], routine: pre.codexDecided, ciGreen: true, ciSucceededAt: "1969-12-31T23:00:00Z", reviewed: false, now: 0 }).action, "request");
   const post = S.prRoute(pr(), gate, R.feed([...fb, ...old]), true);
   assert.equal(post.cls, R.NORMAL, "after the fallback marker GLM counts");
   assert.equal(S.decideSol({ pr: pr(), files: gate, items: old, lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, comments: [] }).review, false, "no workflow review before the fallback");
@@ -1882,6 +1923,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
   const repo = "modelplan/modelplan";
   const TOKEN = "github_pat_testtoken0123456789";
   const state = { comments: [], dispatched: [], files: t1n, ci: "success", pr: pr() };
+  const automaticCompletion = cxDone(H);
   const syncBot = { ...R.DATA_SYNC.bot, type: "Bot" };
   const repoRecord = { full_name: repo };
   const syncBranch = "data/sync-0.5.21-42";
@@ -1895,14 +1937,24 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(state.pr);
     if (u === `/repos/${repo}/pulls/7/files`) return send(state.files);
     if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
-    if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
+    if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) {
+      if (state.completeOnRead && --state.completeOnRead === 0) state.comments.push(automaticCompletion);
+      return send(state.comments);
+    }
     if (u === `/repos/${repo}/pulls`) return send([state.pr]);
     if (u === `/repos/${repo}/actions/runs/42`) return send(syncEvidence);
     if (u === `/repos/${repo}/commits/${H}`) return send({ sha: H, author: syncBot, parents: [{ sha: OLD }] });
-    if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{
-      created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: state.ci, head_sha: H, head_repository: repoRecord,
-      head_branch: req.url.includes("event=workflow_dispatch") ? syncBranch : "feature/x", pull_requests: [],
-    }] });
+    if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) {
+      const manual = req.url.includes("event=workflow_dispatch");
+      const ownRun = {
+        created_at: "2026-12-04T00:00:00Z", updated_at: "2026-12-04T00:20:00Z", status: "completed",
+        conclusion: state.ci, head_sha: H, head_repository: repoRecord,
+        head_branch: manual ? syncBranch : "feature/x", pull_requests: manual ? [] : [{ number: 7 }],
+      };
+      const otherRun = { ...ownRun, created_at: "2026-12-04T00:05:00Z", conclusion: state.otherCi,
+        head_branch: "train/x", pull_requests: [{ number: 8 }] };
+      return send({ workflow_runs: state.otherCi ? [otherRun, ownRun] : [ownRun] });
+    }
     let b = ""; req.on("data", (d) => (b += d));
     req.on("end", () => {
       if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T00:50:00Z", body: JSON.parse(b).body }); return send({}); }
@@ -1923,7 +1975,27 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     c.on("close", (code) => ok({ code, log }));
   });
   try {
-    let r = await run({ PR_INPUT: "7", TRIGGER_SHA: H });
+    let r = await run({ PR_INPUT: "7", TRIGGER_SHA: H, CODEX_NOW: "2026-12-04T00:25:00Z" });
+    assert.equal(r.code, 0, r.log);
+    assert.equal(state.comments.length, 0, "CI completion inside the automatic-review grace period");
+    r = await run({ CODEX_NOW: "2026-12-04T00:49:00Z" });
+    assert.equal(r.code, 0, r.log);
+    assert.equal(state.comments.length, 0, "sweep uses CI completion, not run creation");
+    state.otherCi = "failure";
+    r = await run();
+    assert.equal(r.code, 0, r.log);
+    assert.deepEqual(state.comments.map((c) => c.body), [C.requestBody(H)], "a newer failure on another PR sharing the SHA cannot hide this PR's success");
+    Object.assign(state, { comments: [], ci: "failure", otherCi: "success" });
+    r = await run();
+    assert.equal(r.code, 0, r.log);
+    assert.equal(state.comments.length, 0, "a newer success on another PR sharing the SHA cannot satisfy this PR's CI");
+    Object.assign(state, { ci: "success", otherCi: null });
+    state.completeOnRead = 2;
+    r = await run({ PR_INPUT: "7", TRIGGER_SHA: H });
+    assert.equal(r.code, 0, r.log);
+    assert.deepEqual(state.comments, [automaticCompletion], "an automatic completion during the sweep cancels the request");
+    state.comments = [];
+    r = await run({ PR_INPUT: "7", TRIGGER_SHA: H });
     assert.equal(r.code, 0, r.log);
     assert.equal(state.comments.length, 1);
     assert.equal(state.comments[0].body, C.requestBody(H));
@@ -2228,7 +2300,7 @@ test("verdict watch in codex-request.mjs: re-requests once, then falls back with
 test("verdict watch for Codex: a finished Codex review with an unreadable state is re-requested once, then falls back", () => {
   const T0 = Date.parse("2026-12-04T01:00:00Z");
   const junk = { user: CXBOT, created_at: "2026-12-04T00:40:00Z", updated_at: "2026-12-04T00:41:00Z", body: "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {broken -->" };
-  const next = (comments, min) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0 + min * 60000 });
+  const next = (comments, min) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, ciSucceededAt: "2026-12-04T00:20:00Z", now: T0 + min * 60000 });
   assert.equal(C.codexReview({ head: H, comments: [junk], threads: [] }).state, "pending", "never a pass");
   assert.equal(next([junk], 0).action, "request");
   const req = { user: ME, created_at: "2026-12-04T01:00:00Z", body: C.requestBody(H) };
@@ -2251,7 +2323,10 @@ for (const mode of ["codex", "watch"]) {
       if (u === `/repos/${repo}/pulls/7/files`) return send(mode === "codex" ? t1n : t2);
       if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
       if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
-      if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: "success" }] });
+      if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{
+        created_at: "2026-12-04T00:00:00Z", updated_at: "2026-12-04T00:20:00Z", status: "completed", conclusion: "success",
+        head_sha: H, head_repository: { full_name: repo }, head_branch: "feature/x", pull_requests: [{ number: 7 }],
+      }] });
       if (req.method === "GET" && u === `/repos/${repo}/actions/runs/42`) return send(state.fallbackRun);
       let b = ""; req.on("data", (d) => (b += d));
       req.on("end", () => {
@@ -2317,24 +2392,53 @@ test("AUD-04: a completed but unusable Codex review keeps the request/fallback p
   const unresolved = { ...cxDone(H), body: cxDone(H).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true') };
   // the shared evaluator cannot read a pass or block from it (findings reported, none readable)
   assert.equal(C.codexReview({ comments: [unresolved], reviewComments: [], threads: [], head: H }).state, "pending");
-  const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, ...o });
+  const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, ciSucceededAt: "2026-12-04T00:20:00Z", now: T0, ...o });
   assert.equal(next([unresolved, req], { codex: { state: "pending" } }).action, "fallback", "40 minutes after the request, GLM takes it");
-  assert.equal(next([unresolved], { codex: { state: "pending" } }).action, "request", "no request yet: ask once");
+  assert.equal(next([unresolved], { codex: { state: "pending" } }).action, "request", "an unusable completion without a request can recover");
   assert.equal(next([unresolved, { ...req, created_at: "2026-12-04T00:50:00Z" }], { codex: { state: "pending" } }).action, "none", "inside the wait");
   assert.equal(next([cxDone(H), req], { codex: { state: "pass" } }).action, "none", "a usable review suppresses the fallback");
   assert.equal(next([cxDone(H), req]).action, "none", "default: unchanged for callers without the evaluator result");
   assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /readCodexForLoop\(\{ gh, repo, number: n, comments, head/);
 });
 
-// x182: a completed summary that still flags unresolved findings while every Codex thread is resolved gets ONE more request at the same head.
-test("x182 codexNext: one second request per head once the Codex threads are all resolved; the fallback clock then runs from it", () => {
+test("#2414: resolved threads with a stale automatic summary get one recovery request and a bounded fallback", async () => {
+  const ciSucceededAt = "2026-12-04T00:20:00Z";
+  const summary = { ...cxDone(H), body: cxDone(H).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true') };
+  const finding = { id: 1, user: CXBOT, body: "[P1] Blocking finding" };
+  const comments = [summary];
+  const read = (isResolved) => C.readCodexForLoop({
+    gh: {
+      pages: async () => ({ items: [finding], complete: true }),
+      graphql: async () => ({ repository: { pullRequest: { reviewThreads: {
+        totalCount: 1, nodes: [{ isResolved, comments: { nodes: [{ databaseId: finding.id }] } }],
+      } } } }),
+    },
+    repo: "modelplan/modelplan", number: 7, comments, head: H, loopMode: "off",
+  });
+  const codex = await read(true);
+  assert.equal(codex.state, "pending");
+  assert.equal(codex.threadsResolved, true);
+  const next = (minutes, extra = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true,
+    ciSucceededAt, now: Date.parse(ciSucceededAt) + minutes * 60000, codex, ...extra });
+  const blocking = await read(false);
+  assert.equal(blocking.state, "block");
+  assert.equal(next(31, { codex: blocking }).action, "none", "an open blocker is a usable review");
+  assert.equal(next(29).action, "none");
+  assert.equal(next(30).action, "request");
+  const request = { user: ME, created_at: "2026-12-04T00:50:00Z", body: C.requestBody(H) };
+  assert.equal(next(31, { comments: [...comments, request] }).action, "none");
+  assert.deepEqual(next(61, { comments: [...comments, request] }), { action: "fallback", reason: "timeout" });
+});
+
+// #2414: one recovery request per head, even when the completed summary still flags resolved findings.
+test("#2414 codexNext: no second request after recovery; legacy second requests retain their fallback clock", () => {
   const T0 = Date.parse("2026-12-04T01:00:00Z");
   const summary = (sha = H, status = "completed") => ({ ...cxDone(sha), created_at: "2026-12-04T00:40:00Z", updated_at: "2026-12-04T00:40:00Z",
     body: cxDone(sha).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true').replace('"status":"completed"', `"status":"${status}"`) });
   const req = (iso) => ({ user: ME, created_at: iso, body: C.requestBody(H) });
   const first = req("2026-12-04T00:20:00Z"), second = req("2026-12-04T00:50:00Z");
   const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, codex: { state: "pending", threadsResolved: true }, ...o });
-  assert.deepEqual(next([summary(), first]).action, "request", "the #1975 case: asked before the summary, all threads resolved");
+  assert.equal(next([summary(), first]).action, "fallback", "all threads resolved: recovery request already spent");
   assert.equal(next([summary(), first], { codex: { state: "pending", threadsResolved: false } }).action, "fallback", "a thread is open or unreadable: the old timing");
   assert.equal(next([summary(), first], { codex: { state: "pending" } }).action, "fallback", "callers without the thread read: unchanged");
   assert.equal(next([summary(), first, second]).action, "none", "not twice: the second request waits for Codex");
@@ -2345,7 +2449,7 @@ test("x182 codexNext: one second request per head once the Codex threads are all
   assert.equal(next([summary(OLD), first]).action, "fallback", "the summary is of an older head: no second request");
   assert.equal(next([summary(H, "in_progress"), first]).action, "fallback", "a running review is not asked again");
   assert.equal(next([cxDone(H), first], { codex: { state: "pass" } }).action, "none", "a usable review suppresses everything");
-  assert.equal(next([summary(), { ...first, user: { login: "x", id: 3 } }]).action, "request", "only the trusted account's request counts: this is the ordinary first ask");
+  assert.equal(next([summary(), { ...first, user: { login: "x", id: 3 } }]).action, "none", "only the trusted account's request counts; the summary already names the head");
 });
 
 test("x182 allCodexThreadsResolved: every Codex finding has a resolved thread, read completely, at least one finding", () => {
@@ -2385,6 +2489,7 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
       return send(state.reviewPages[page - 1]);
     }
     if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
+    if (req.method === "GET" && u === `/repos/${repo}/actions/runs/42`) return send({ status: "in_progress", run_attempt: 1 });
     if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: "success", head_sha: H, head_repository: repoRecord, head_branch: "feature/x", pull_requests: [] }] });
     let b = ""; req.on("data", (d) => (b += d));
     req.on("end", () => {
@@ -2403,27 +2508,28 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
     c.on("close", (code) => ok({ code, log }));
   });
   try {
-    // x182: unarmed, all threads resolved and the summary still flagged: the requester asks once more (not twice) instead of dispatching at once; armed: unchanged.
-    for (const [mode, gate, asks] of [[undefined, "pending", true], ["off", "pending", true], ["shadow", "pending", true], ["on", "block", false]]) {
+    // Unarmed, all threads resolved and the summary still flagged: the requester falls back after a spent recovery request; armed: unchanged.
+    for (const [mode, gate, fallsBack] of [[undefined, "pending", true], ["off", "pending", true], ["shadow", "pending", true], ["on", "block", false]]) {
       state.comments = [summary, { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) }];
       state.dispatched = [];
       const seen = await C.readCodexForLoop({ gh, repo, number: 7, comments: state.comments, head: H, loopMode: mode });
       assert.equal(seen.state, gate, `gate, loop mode ${mode}: ${seen.why}`);
       const r = await request(mode);
       assert.equal(r.code, 0, r.log);
-      assert.deepEqual(state.dispatched, [], `requester, loop mode ${mode}: ${r.log}`);
+      assert.equal(state.dispatched.length, fallsBack ? 1 : 0, `requester, loop mode ${mode}: ${r.log}`);
       const requests = () => state.comments.filter((c) => String(c.body).includes(C.requestMark(H))).length;
-      assert.equal(requests(), asks ? 2 : 1, `one second request, loop mode ${mode}`);
-      await request(mode);
-      assert.equal(requests(), asks ? 2 : 1, `never a third, loop mode ${mode}`);
-      assert.deepEqual(state.dispatched, [], `still waiting on the second request, loop mode ${mode}`);
+      assert.equal(requests(), 1, `one recovery request, loop mode ${mode}`);
+      const repeated = await request(mode);
+      assert.equal(repeated.code, 0, repeated.log);
+      assert.equal(requests(), 1, `never a second, loop mode ${mode}`);
+      assert.equal(state.dispatched.length, fallsBack ? 1 : 0, `one fallback, loop mode ${mode}`);
     }
     // More review comments than the client reads: an open finding can sit on the unread page, so no second request is made
-    // and no timeout fallback is dispatched. The same 3,000 comments read to the end still ask again.
+    // and no timeout fallback is dispatched. The same 3,000 comments read to the end allow fallback.
     const full = Array.from({ length: 30 }, (_, p) => Array.from({ length: 100 }, (_, i) =>
       p === 0 && i === 0 ? finding : { id: 1000 + p * 100 + i, in_reply_to_id: 501, user: CXBOT, body: "reply" }));
     for (const [label, reviewPages, initialComments, requests] of [
-      ["complete at the limit", full, [summary], 2],
+      ["complete at the limit", full, [summary], 1],
       ["an unread page holds a finding", [...full, [{ ...finding, id: 9999 }]], [summary], 1],
       ["incomplete without a summary", [...full, [{ ...finding, id: 9999 }]], [], 1],
       ["incomplete with a tracked fallback run", [...full, [{ ...finding, id: 9999 }]],
@@ -2435,8 +2541,8 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
       const r = await request();
       assert.equal(r.code, 0, r.log);
       assert.equal(state.comments.filter((c) => String(c.body).includes(C.requestMark(H))).length, requests, `${label}: ${r.log}`);
-      assert.deepEqual(state.dispatched, [], `${label}: ${r.log}`);
-      if (requests === 1) assert.match(r.log, /Codex comment read incomplete.*Maintainer/);
+      assert.equal(state.dispatched.length, label === "complete at the limit" ? 1 : 0, `${label}: ${r.log}`);
+      if (label !== "complete at the limit") assert.match(r.log, /Codex comment read incomplete.*Maintainer/);
     }
   } finally { server.close(); }
 });
@@ -2475,6 +2581,7 @@ test("AUD-06: the requester dispatches a fallback only if the head has no counti
     if (path === `/repos/${repo}/pulls/7`) return send(pr());
     if (path === `/repos/${repo}/pulls/7/files`) return send(state.files);
     if (path === `/repos/${repo}/pulls/7/reviews`) return send([]);
+    if (path === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", updated_at: "2026-12-04T00:10:00Z", status: "completed", conclusion: "success" }] });
     if (path === `/repos/${repo}/issues/7/comments`) return send(req.method === "GET" ? state.comments : {});
     if (req.method === "POST" && path === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
       state.dispatches++;

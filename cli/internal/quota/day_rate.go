@@ -17,16 +17,25 @@ const dayRateLook = 24 * time.Hour
 // A boundary between nearby samples is interpolated in percentage points only.
 // Endpoint observations define the average; unobserved interior drops are unknown.
 func (w Window) LastDayRunout(now time.Time) *int {
+	rise := w.sampledRise(now, dayRateLook)
+	if rise < recentMinRise {
+		return nil
+	}
+	return projectedRunout(&w, rise/dayRateLook.Hours(), now)
+}
+
+// sampledRise measures usage over a fully covered lookback in the current cycle.
+func (w Window) sampledRise(now time.Time, lookback time.Duration) float64 {
 	if os.Getenv("MODELPLAN_HISTORY") == "off" || w.UsedPercent == nil || w.ResetsAt == nil ||
 		w.ElapsedPercent == nil || w.ResetsInMinutes == nil || w.ResetMode == "rolling" ||
 		w.ObservedAt.IsZero() || w.ObservedAt.After(now) || now.Sub(w.ObservedAt) > recentFresh ||
 		!w.ResetsAt.After(now) || *w.UsedPercent >= 100 {
-		return nil
+		return 0
 	}
 	samples := append([]Sample(nil), w.recent...)
 	samples = append(samples, Sample{At: w.ObservedAt, Used: *w.UsedPercent, ResetsAt: w.ResetsAt})
 	sort.SliceStable(samples, func(i, j int) bool { return samples[i].At.Before(samples[j].At) })
-	boundary := w.ObservedAt.Add(-dayRateLook)
+	boundary := w.ObservedAt.Add(-lookback)
 	var before, after, previous *Sample
 	for i := range samples {
 		sample := &samples[i]
@@ -34,14 +43,14 @@ func (w Window) LastDayRunout(now time.Time) *int {
 			continue
 		}
 		if math.IsNaN(sample.Used) || math.IsInf(sample.Used, 0) || sample.Used < 0 {
-			return nil
+			return 0
 		}
 		if !sample.At.After(boundary) {
 			before, previous = sample, sample
 			continue
 		}
 		if before == nil || sample.Used < previous.Used {
-			return nil
+			return 0
 		}
 		if after == nil {
 			after = sample
@@ -49,21 +58,17 @@ func (w Window) LastDayRunout(now time.Time) *int {
 		previous = sample
 	}
 	if before == nil || after == nil || boundary.Sub(before.At) > time.Hour {
-		return nil
+		return 0
 	}
 	used := before.Used
 	if !before.At.Equal(boundary) {
 		span := after.At.Sub(before.At)
 		if span <= 0 || span > time.Hour || after.Used < used {
-			return nil
+			return 0
 		}
 		used += (after.Used - used) * float64(boundary.Sub(before.At)) / float64(span)
 	}
-	rise := *w.UsedPercent - used
-	if rise < recentMinRise {
-		return nil
-	}
-	return projectedRunout(&w, rise/dayRateLook.Hours(), now)
+	return *w.UsedPercent - used
 }
 
 // RunOutForecast is the window's outlook for a consumer that needs a stable moment rather
@@ -73,6 +78,9 @@ func (w Window) LastDayRunout(now time.Time) *int {
 // Both rates come from the account's own percent readings, which the provider counts for the whole
 // account, so use on another machine is already in them; this machine's token log never enters.
 func (w Window) RunOutForecast() *rows.WindowForecast {
+	if w.OneTime() {
+		return nil // A grant has no cycle to run out before.
+	}
 	switch w.Pace {
 	case "tight", "on_track", "surplus", "exhausted", "full":
 	default:

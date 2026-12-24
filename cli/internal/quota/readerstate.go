@@ -18,6 +18,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -59,6 +60,8 @@ type readerMetadata struct {
 	Plan            string             `json:"plan,omitempty"`
 	ScopeKey        string             `json:"scopeKey,omitempty"`
 	PlanDetails     *readerPlanDetails `json:"planDetails,omitempty"`
+	// FromKeychain: the reading was made with Claude's Keychain login, not the file's (#2706).
+	FromKeychain bool `json:"fromKeychain,omitempty"`
 }
 
 // Stable metadata is projected explicitly, never a persisted raw vendor payload.
@@ -120,6 +123,10 @@ type readerState struct {
 	// A later credential outcome overlays the entry, so this is kept apart from it, and a
 	// cache without it keeps its deadline: only recorded proof waives a back-off.
 	LocalBackoff bool `json:"localBackoff,omitempty"`
+	// KeychainRetries counts temporary Keychain failures in a row (issue #2157). Such a read asked
+	// no provider, so it retries on its own short, bounded schedule and leaves Failures alone; past
+	// the bound it is an ordinary failure. Any other result, or an unlock, starts it again.
+	KeychainRetries int `json:"keychainRetries,omitempty"`
 	// EarlyFloorAt (G3-103): the earliest an early re-read after a new sign-in or grant may go,
 	// recorded with each failure: the five-minute floor and any provider Retry-After. Only the
 	// failure back-off is shortened. A cache without it keeps its deadline.
@@ -139,6 +146,8 @@ type readerOutcome struct {
 	Entry      readerEntry
 	Invalidate bool
 	RetryAfter time.Time
+	// Hidden: the account is hidden in the app; Entry only names it (hidden_account.go).
+	Hidden bool
 }
 
 func readerPath(cache, provider string) string {
@@ -160,7 +169,7 @@ func readerHash(cache, domain, value string) string {
 			return keyedReaderHash(key, domain, value)
 		}
 	}
-	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), time.Now(), 10*time.Second)
+	unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "subscriptions.lock"))
 	if !ok {
 		return ""
 	}
@@ -229,7 +238,7 @@ func loadReaderState(cache, provider string) (*readerState, error) {
 		return &readerState{SchemaVersion: 1, Provider: provider, Entries: []readerEntry{}}, nil
 	}
 	var s readerState
-	if status != "" || json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 || s.Provider != provider || len(s.Entries) > 16 || len(s.GenerationDiscards) > 16 || len(s.PendingAttempts) > 16 || s.NextProfile < 0 || s.Failures < 0 {
+	if status != "" || json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 || s.Provider != provider || len(s.Entries) > 16 || len(s.GenerationDiscards) > 16 || len(s.PendingAttempts) > 16 || s.NextProfile < 0 || s.Failures < 0 || s.KeychainRetries < 0 {
 		return nil, errors.New("reader cache unavailable")
 	}
 	return &s, nil
@@ -277,8 +286,69 @@ func managedDue(p Paths, provider string, now time.Time) bool {
 // the next read at the provider's five-minute floor. A rate limit, a Keychain outcome or a busy
 // reader keeps its back-off, and the floor still holds.
 func (s *readerState) retryEarly(p Paths, provider string, g ReaderGrant, now time.Time) bool {
+	next, ok := s.earlyAt(p, provider, g)
+	return ok && !now.Before(next)
+}
+
+// earlyAt is when the read may go ahead of its own failure deadline, false when nothing ended that
+// wait. The plan and the locked read both ask it, so they admit the same read.
+func (s *readerState) earlyAt(p Paths, provider string, g ReaderGrant) (time.Time, bool) {
+	if s.unlockedSince(p) {
+		return s.unlockNext(p.Cache, provider)
+	}
 	next, ok := s.earlyNext(p.Cache, provider)
-	return ok && !now.Before(next) && s.earlyEligible(p, provider, g)
+	return next, ok && s.earlyEligible(p, provider, g)
+}
+
+// keychainTemporary is the CredentialReadState of a temporary Keychain failure.
+const keychainTemporary = "temporarily-unavailable"
+
+// keychainRetryLimit and keychainRetryFirst bound the retry of a temporary Keychain failure: after
+// 30 seconds, then 1, 2 and 4 minutes. The next one waits like any other failure.
+const (
+	keychainRetryLimit = 4
+	keychainRetryFirst = 30 * time.Second
+)
+
+// keychainTemporary reports whether the newest attempt stopped at a temporarily unavailable
+// Keychain, before any provider request. The count is the proof: only such an attempt raises it.
+// A Settings read that records the same result over an earlier attempt leaves it at zero, and
+// that attempt's holds stay.
+func (s *readerState) keychainTemporary() bool {
+	if s.KeychainRetries == 0 {
+		return false
+	}
+	for _, e := range s.Entries {
+		if e.CredentialReadState == keychainTemporary && !e.AttemptedAt.IsZero() && e.AttemptedAt.Equal(s.AttemptedAt) {
+			return true
+		}
+	}
+	return false
+}
+
+// keychainRecovering: that failure is still inside its bounded retry window.
+func (s *readerState) keychainRecovering() bool {
+	return s.keychainTemporary() && s.KeychainRetries <= keychainRetryLimit
+}
+
+// unlockedSince: the user unlocked the Mac after that failure. The retry is a newer attempt, so
+// one unlock gives one early read.
+func (s *readerState) unlockedSince(p Paths) bool {
+	return p.UnlockedAt.After(s.AttemptedAt) && s.keychainTemporary()
+}
+
+// unlockNext is the earliest read after an unlock. The failed read was itself admitted by every
+// provider gate and sent nothing, so only its own wait ends; a later reservation still holds.
+func (s *readerState) unlockNext(cache, provider string) (time.Time, bool) {
+	gate, err := loadReaderAttempt(cache, provider)
+	if err != nil {
+		return time.Time{}, false
+	}
+	next := s.AttemptedAt
+	if !gate.Equal(s.NextAttemptAt) && gate.After(next) {
+		next = gate
+	}
+	return next.UTC(), true
 }
 
 // earlyNext is when an early re-read may go: the recorded floor and Retry-After, and the
@@ -425,7 +495,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 			round.Finish()
 		}()
 	}
-	unlock, ok := lockFile(readerPath(p.Cache, provider)+".lock", now, time.Minute)
+	unlock, ok := consent.TryCacheLock(readerPath(p.Cache, provider) + ".lock")
 	if !ok {
 		round.Skip("busy")
 		return fmt.Errorf("another provider read is running: %w", consent.ErrReaderBusy)
@@ -438,6 +508,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	origState := cloneReaderState(s)
 	due := !now.Before(s.deadline(p.Cache)) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
+	if s.unlockedSince(p) {
+		s.KeychainRetries = 0
+	}
 	if !due && !early && IsManualRefresh(ctx) {
 		at, ok := s.manualRetryAt(p.Cache, provider)
 		early = ok && !at.After(now)
@@ -495,6 +568,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	}
 	failureDeadline := s.NextAttemptAt
 	s.AttemptedAt, s.NextAttemptAt = now.UTC(), now.Add(5*time.Minute).UTC()
+	reserved := s.NextAttemptAt
 	reserve := reserveReaderAttempt
 	if early {
 		// The read ends the failure back-off early, so its reservation replaces the failure
@@ -608,7 +682,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		e.Account.Subscription != nil && previous.Account.Subscription != nil &&
 		e.Account.Subscription.Status == "verified" && previous.Account.Subscription.Status == "verified" &&
 		e.Account.Subscription.Ref != "" && e.Account.Subscription.Ref == previous.Account.Subscription.Ref
-	if (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
+	if !out.Hidden && (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
 		!generationChanged && captureAllowed(p, provider, previous.Admission, false) {
 		old := displayReading{windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
 		attempt := displayAttempt{ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
@@ -644,12 +718,20 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		s.GenerationDiscards = kept
 	}
 	s.clearPending(profileKey)
-	s.LocalBackoff = e.Status != "ok" && credentialStageFailure(e)
+	s.LocalBackoff = e.Status != "ok" && (credentialStageFailure(e) || provider == toolid.Claude && claudeFileExpiredFailure(e) && !dispatched.Load())
 	if e.Status != "ok" {
 		if !out.Invalidate && e.Account == nil && e.ErrorCode != "not_signed_in" {
 			e.Account, e.Metadata, e.Admission = previous.Account, previous.Metadata, previous.Admission
 		}
-		s.Failures++
+		if e.CredentialReadState == keychainTemporary {
+			s.KeychainRetries = min(s.KeychainRetries+1, keychainRetryLimit+1)
+		} else {
+			s.KeychainRetries = 0
+		}
+		retrying := s.KeychainRetries > 0 && s.KeychainRetries <= keychainRetryLimit
+		if !retrying {
+			s.Failures++
+		}
 		wait := 10 * time.Minute
 		for i := 1; i < s.Failures && wait < time.Hour; i++ {
 			wait *= 2
@@ -657,9 +739,12 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		if wait > time.Hour {
 			wait = time.Hour
 		}
+		if retrying {
+			wait = keychainRetryFirst << (s.KeychainRetries - 1)
+		}
 		s.NextAttemptAt = now.Add(wait).UTC()
 	} else {
-		s.Failures = 0
+		s.Failures, s.KeychainRetries = 0, 0
 		interval := 5
 		if sameReaderValues(previous.Account, e.Account) {
 			switch s.IntervalMinutes {
@@ -703,7 +788,15 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 			return err
 		}
 	}
-	if err := reserveReaderAttempt(p.Cache, provider, s.NextAttemptAt); err != nil {
+	settleAttempt := reserveReaderAttempt
+	if s.KeychainRetries > 0 {
+		// Nothing was asked of the provider, so this read's own five-minute reservation is not
+		// spent; one that anything else made still holds.
+		settleAttempt = func(cache, provider string, next time.Time) error {
+			return replaceReaderAttempt(cache, provider, reserved, next)
+		}
+	}
+	if err := settleAttempt(p.Cache, provider, s.NextAttemptAt); err != nil {
 		return err
 	}
 	lease.hold()
@@ -790,6 +883,8 @@ func readerAttemptCode(e readerEntry) string {
 			return "keychain_not_found"
 		case "unavailable":
 			return "keychain_unavailable"
+		case keychainTemporary:
+			return "keychain_temporarily_unavailable"
 		case "keychain-confirmation-needed":
 			return "keychain_confirmation_needed"
 		case "busy":
@@ -1005,7 +1100,7 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		if provider == "claude" && !displayWindowCurrent(w, a.ObservedAt, now) {
 			continue
 		}
-		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w.Limit), ResetMode: w.ResetMode, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
+		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
 			KeepUntil: retentionCeiling(quotaWindowObservedAt(w, a.ObservedAt))} // Q1: same ceiling visibleQuotaWindows applied above
 		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
@@ -1145,7 +1240,7 @@ func ForgetReader(cache, provider string) error {
 	if !consent.ValidTool(provider) {
 		return errors.New("invalid reader ID")
 	}
-	unlock, ok := lockFile(readerPath(cache, provider)+".lock", time.Now(), time.Minute)
+	unlock, ok := consent.TryCacheLock(readerPath(cache, provider) + ".lock")
 	if !ok {
 		return errors.New("another provider read is running")
 	}

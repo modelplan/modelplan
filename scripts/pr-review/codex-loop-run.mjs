@@ -8,7 +8,7 @@
 // applied to another). One worker per PR at a time (deps.lock; in Actions, the worker job's per-PR concurrency group).
 import { feed, isTrusted, TRUSTED } from "../merge-gates/rules.mjs";
 import { prRoute } from "./sol.mjs";
-import { CLEARED_RE, clearedBody, requestBody } from "../merge-gates/codex.mjs";
+import { CLEARED_HEAD_RE, CLEARED_RE, clearedBody, requestBody } from "../merge-gates/codex.mjs";
 import { isReviewerApp } from "../merge-gates/rules.mjs";
 import { appJobProblem, appReviewRequest } from "./app.mjs";
 import { ackBody, approvalJob, assignBody, collectFindings, fixListBody, fixListComment, followupIssue, followupMark, followupReply, loopMode, nextStep, readSlots, resultBody } from "./codex-loop.mjs";
@@ -99,7 +99,7 @@ export async function act({ gh, repo, n, snap, decision, mode, deps = {}, log = 
         note = "Filed as follow-up #" + num + " (" + a.why + ").";
       }
       if (!(await fresh("resolving " + f.id))) return done;
-      await deps.reviewerApp.resolve({ n, threadId: f.threadId, commentId: f.commentId, body: clearedBody(f.commentId, note) });
+      await deps.reviewerApp.resolve({ n, threadId: f.threadId, commentId: f.commentId, body: clearedBody(f.commentId, note, a.sha) });
       say("resolved " + f.id + ": " + note);
     } else if (a.kind === "park") {
       if (!(await fresh("parking"))) return done;
@@ -124,7 +124,8 @@ export async function act({ gh, repo, n, snap, decision, mode, deps = {}, log = 
 export function reviewerAppClient({ gh, log = () => {} }) {
   return {
     async resolve({ n, threadId, commentId, body }) {
-      if (!Number.isInteger(n) || !Number.isInteger(commentId) || CLEARED_RE.exec(String(body ?? "").split("\n")[0])?.[1] !== String(commentId)) throw new Error("reviewer App: bad clearance");
+      const [first, second] = String(body ?? "").split("\n");
+      if (!Number.isInteger(n) || !Number.isInteger(commentId) || CLEARED_RE.exec(first)?.[1] !== String(commentId) || !CLEARED_HEAD_RE.test(second)) throw new Error("reviewer App: bad clearance");
       const r = await gh.post("/pulls/" + n + "/comments/" + commentId + "/replies", { body });
       if (!isReviewerApp(r?.user) || r?.in_reply_to_id !== commentId) throw new Error("reviewer App: the clearance was not posted as " + REVIEWER_LOGIN + " in thread " + commentId);
       if (threadId) {

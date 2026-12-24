@@ -16,19 +16,29 @@ import AppKit
     let now: Date
     let showsPercentages: Bool
     let reduceMotion: Bool
+    let steadyLamp: Bool
     let tapeTime: Date?
     let font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)?
     var hoveredID: String?
     var deckOpen: Bool
+    /// The top lamp turns white for unread items while the Deck is closed.
+    var unread: Bool
 
     private let light = DockInstrumentView.teWidgetLegendInk
     private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
     private let accent = NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1)
+    /// The prototype's band number is black and its percent sign is #3a3a38.
+    static let bandNumberInk = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+    static let bandUnitInk = NSColor(srgbRed: 58 / 255, green: 58 / 255, blue: 56 / 255, alpha: 1)
     private var plate: NSColor { NSColor(white: dark ? 0.025 : 0.045, alpha: 1) }
 
-    func draw(order: [String], readings: [String: DockInstrumentReading], activityTime: TimeInterval) {
-        NSColor(white: dark ? 0.16 : 0.84, alpha: 1).setFill()
-        NSBezierPath(roundedRect: layout.body, xRadius: 9, yRadius: 9).fill()
+    func draw(order: [String], readings: [String: DockInstrumentReading], activityTime: TimeInterval, aluminium: NSImage?) {
+        if let aluminium {
+            aluminium.draw(in: layout.body, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        } else {
+            NSColor(white: dark ? 0.16 : 0.84, alpha: 1).setFill()
+            NSBezierPath(roundedRect: layout.body, xRadius: 9, yRadius: 9).fill()
+        }
         // Give the antialiased rocket at least 3:1 on the silver cap at 1×.
         (dark ? NSColor(srgbRed: 74 / 255, green: 76 / 255, blue: 80 / 255, alpha: 1)
               : NSColor(srgbRed: 96 / 255, green: 97 / 255, blue: 99 / 255, alpha: 1)).setFill()
@@ -41,12 +51,14 @@ import AppKit
             let logo = CGRect(x: layout.topKey.midX - 6.5, y: layout.topKey.midY - 6.5, width: 13, height: 13)
             topMark?.draw(in: logo, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
-        (deckOpen ? accent : NSColor(white: dark ? 0.22 : 0.79, alpha: 1)).setFill()
+        // Off is darker than the key cap on both bodies; a light grey reads as lit (#2608).
+        (deckOpen ? accent : unread ? light : NSColor(white: 0.22, alpha: 1)).setFill()
         NSGraphicsContext.saveGraphicsState()
-        if deckOpen {
+        if deckOpen || unread {
+            // Unread blooms like the web --te-white-glow; the open Deck keeps its orange bloom.
             let glow = NSShadow()
-            glow.shadowColor = accent.withAlphaComponent(dark ? 0.50 : 0.38)
-            glow.shadowBlurRadius = dark ? 6 : 5
+            glow.shadowColor = deckOpen ? accent.withAlphaComponent(dark ? 0.50 : 0.38) : light.withAlphaComponent(0.66)
+            glow.shadowBlurRadius = deckOpen ? (dark ? 6 : 5) : (dark ? 5 : 4)
             glow.set()
         }
         let key = layout.topKey
@@ -59,8 +71,11 @@ import AppKit
             let overflow = index == layout.tiles.count - 1 && layout.hidden > 0
             let reading = !overflow && order.indices.contains(index) ? readings[order[index]] : nil
             let runsOut = reading.map { state($0) == .ready && $0.widgetRunOutAt != nil } ?? false
-            (runsOut ? light : plate).setFill()
-            NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
+            // The tile stays black even when the quota will not last until the reset: only the number band inverts.
+            if aluminium == nil {
+                plate.setFill()
+                NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
+            }
             if overflow {
                 label("+\(layout.hidden)", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: light, weight: .bold)
             } else if let reading {
@@ -132,7 +147,7 @@ import AppKit
     }
 
     func activityLampRects(order: [String], readings: [String: DockInstrumentReading]) -> [CGRect] {
-        guard !reduceMotion else { return [] }
+        guard !reduceMotion, !steadyLamp else { return [] }
         return zip(order, layout.tiles).compactMap { id, tile in
             guard let row = readings[id], showsActivity(row) else { return nil }
             return lampRect(in: tile).insetBy(dx: -5, dy: -5).intersection(tile)
@@ -156,24 +171,26 @@ import AppKit
         let overage = state == .ready && row.atOverageLimit && !blocked && !runsOut
         let used = state == .ready && (blocked || DockRestoreText.isUsedUp(row))
         let recoveryAt = blocked ? row.widgetHardLimit?.restoresAt : row.selectedResetAt
-        let ink = runsOut ? plate : state == .ready ? light : muted
-        let secondaryInk = runsOut ? plate.withAlphaComponent(0.72) : muted
+        let ink = state == .ready ? light : muted
+        let secondaryInk = muted
+        // Early run-out: the number and its percent sign sit on the light band; the window label turns light on black.
+        let captionInk = runsOut ? light : muted
+        let band = TEWidgetLayout.riskBand(side: side).offsetBy(dx: tile.minX, dy: tile.minY)
+        if runsOut {
+            light.setFill()
+            band.fill()
+        }
         let markBox = CGRect(x: tile.minX + 4, y: tile.minY + 3, width: markSide, height: markSide)
         if let mark = marks[row.subscriptionID] {
-            // Maker marks are already white coverage. Difference against the light plate draws the dark mark.
-            mark.draw(in: markBox, from: .zero, operation: runsOut ? .difference : .sourceOver,
+            mark.draw(in: markBox, from: .zero, operation: .sourceOver,
                       fraction: used || state == .failed || state == .retainedFailure ? 0.45 : 1, respectFlipped: true, hints: nil)
         } else {
             label(String((row.alias ?? row.name).prefix(2)), at: markBox.insetBy(dx: -5, dy: 0), size: markSide - 1,
                   ink: ink, weight: .semibold)
         }
         if showsActivity(row) {
-            let alpha = CGFloat(reduceMotion ? 1 : TEWidgetActivityLamp.opacity(at: activityTime))
+            let alpha = CGFloat(reduceMotion || steadyLamp ? 1 : TEWidgetActivityLamp.opacity(at: activityTime))
             let lamp = lampRect(in: tile)
-            if runsOut {
-                plate.setFill()
-                NSBezierPath(ovalIn: lamp.insetBy(dx: -0.75, dy: -0.75)).fill()
-            }
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
             shadow.shadowColor = light.withAlphaComponent(0.55 * alpha)
@@ -208,7 +225,7 @@ import AppKit
         case .ready where runsOut:
             if showsPercentages {
                 drawValue(value, at: readout, size: value == "100%" ? type - 4 : type,
-                          unitSize: side > 56 ? 12 : 11, ink: ink, unitInk: secondaryInk)
+                          unitSize: side > 56 ? 12 : 11, ink: Self.bandNumberInk, unitInk: Self.bandUnitInk)
             }
         case .ready where overage:
             if showsPercentages {
@@ -247,19 +264,19 @@ import AppKit
             }
             let x = markBox.maxX + 2
             label(caption, at: CGRect(x: x, y: markBox.minY + 4, width: tile.maxX - x - 3, height: 12),
-                  size: 9, ink: secondaryInk, weight: .medium, alignment: .left)
+                  size: 9, ink: captionInk, weight: .medium, alignment: .left)
         }
         let slots = 12, step = (side - 8) / 12
         let fraction = row.remainingPercent.map { max(0, min(1, $0 / 100)) } ?? 0
         let bar = CGRect(x: tile.minX + 4, y: barY, width: side - 8, height: 3)
-        let track = runsOut ? plate.withAlphaComponent(0.22) : NSColor(white: 0.16, alpha: 1)
+        let track = NSColor(white: 0.16, alpha: 1)
         for i in 0..<slots {
             (CGFloat(i) < round(CGFloat(fraction) * 12) ? ink : track).setFill()
             CGRect(x: bar.minX + step * CGFloat(i), y: bar.minY, width: step - 1, height: bar.height).fill()
         }
         if !overage, side > 56, let other = [row.outer, row.inner].compactMap({ $0 }).first(where: { $0.windowID != row.selectedWindowID }),
            let rest = other.remainingFraction {
-            let secondaryTrack = runsOut ? track : NSColor(white: 0.24, alpha: 1)
+            let secondaryTrack = NSColor(white: 0.24, alpha: 1)
             for i in 0..<slots {
                 (Double(i) < ceil(rest * 12) ? secondaryInk : secondaryTrack).setFill()
                 CGRect(x: bar.minX + step * CGFloat(i), y: bar.maxY + 4, width: step - 1, height: 1.5).fill()
@@ -267,7 +284,7 @@ import AppKit
         }
         if peakIDs.contains(row.subscriptionID), let context = NSGraphicsContext.current?.cgContext {
             context.saveGState(); context.clip(to: bar)
-            context.setStrokeColor((runsOut ? plate : light).withAlphaComponent(0.7).cgColor); context.setLineWidth(0.5)
+            context.setStrokeColor(light.withAlphaComponent(0.7).cgColor); context.setLineWidth(0.5)
             for x in stride(from: bar.minX - 3, to: bar.maxX, by: 3) {
                 context.move(to: CGPoint(x: x, y: bar.maxY))
                 context.addLine(to: CGPoint(x: x + 3, y: bar.minY))
@@ -276,7 +293,7 @@ import AppKit
         }
         if state == .ready, let timeLeft = row.timeLeftFraction {
             let x = bar.minX + bar.width * CGFloat(timeLeft)
-            (runsOut ? plate : light).setFill()
+            light.setFill()
             CGRect(x: x - 0.75, y: bar.minY - 1, width: 1.5, height: bar.height + 2).fill()
         }
     }

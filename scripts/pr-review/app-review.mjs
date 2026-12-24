@@ -8,12 +8,25 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
 import { appReviewVerdict, isReviewerApp, REVIEWER_APP } from "../merge-gates/rules.mjs";
-import { appJobProblem, appReviewRequest } from "./app.mjs";
+import { translate } from "./translator.mjs";
+import { appJobProblem, appReviewRequest, appReviewSelected } from "./app.mjs";
 
 const env = process.env;
 const dir = join(env.RUNNER_TEMP ?? "", "pr-review-sol");
 const fail = (why) => { console.error(`app-review: not submitted: ${why}`); process.exit(1); };
 const say = (s) => { console.log(`app-review: ${s}`); if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, s + "\n"); };
+
+if (env.TRANSLATE_CONNECTOR === "true") {
+  if (!env.GH_TOKEN) fail("translator credentials missing");
+  const repo = env.GITHUB_REPOSITORY;
+  const api = env.GITHUB_API_URL || "https://api.github.com";
+  const gh = client({ token: env.GH_TOKEN, repo, api });
+  const open = await gh.all("/pulls?state=open", null, 3000);
+  for (const pr of open.filter((p) => !p.draft && appReviewSelected(env.CODEX_TRANSLATOR_PRS, p.number))) {
+    say(`#${pr.number}: ${await translate({ gh, repo, number: pr.number })}`);
+  }
+  process.exit(0);
+}
 
 const jobFile = join(dir, "app-review.json");
 if (!existsSync(jobFile)) fail("no job file (sol-post.mjs posted no verdict for an App-selected PR)");
@@ -26,9 +39,12 @@ if (!env.GH_TOKEN) fail("no App token (the mint step did not run or failed)");
 
 const gh = client({ token: env.GH_TOKEN, repo: env.GITHUB_REPOSITORY, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
 const req = appReviewRequest(job, env.RUN_URL ?? "");
-const pr = await gh.get(`/pulls/${job.pr}`);
-if (pr?.head?.sha !== job.head) { say(`#${job.pr}: head moved from ${job.head} to ${pr?.head?.sha}; no native review`); process.exit(0); }
-if (pr?.state !== "open") { say(`#${job.pr}: not open; no native review`); process.exit(0); }
+async function checkHead() {
+  const pr = await gh.get(`/pulls/${job.pr}`);
+  if (pr?.head?.sha !== job.head) { say(`#${job.pr}: head moved from ${job.head} to ${pr?.head?.sha}; no native review`); process.exit(0); }
+  if (pr?.state !== "open") { say(`#${job.pr}: not open; no native review`); process.exit(0); }
+}
+await checkHead();
 // A second delivery of the same run step (or a re-run) never stacks a duplicate review for the same commit and verdict.
 const first = req.body.split("\n")[0];
 const reviews = await gh.all(`/pulls/${job.pr}/reviews`);
@@ -36,6 +52,7 @@ if (reviews.some((r) => isReviewerApp(r.user) && r.commit_id === job.head && r.s
   say(`#${job.pr}: modelplan-reviewer already reviewed ${job.head} as "${first}"`);
   process.exit(0);
 }
+await checkHead();   // again, directly before the write
 const r = await gh.post(`/pulls/${job.pr}/reviews`, req);
 // The acceptance facts, checked on the API's answer: the author is the App's bot user and the review is bound to the head.
 if (!isReviewerApp(r?.user)) fail(`the review was submitted as ${r?.user?.login ?? "?"} (id ${r?.user?.id ?? "?"}), not ${REVIEWER_APP.login}`);

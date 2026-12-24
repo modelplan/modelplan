@@ -3,6 +3,7 @@ package quota
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -31,6 +32,7 @@ func fakeCodex(t *testing.T, result string) (bin, log string) {
 	dir := t.TempDir()
 	bin, log = filepath.Join(dir, "codex"), filepath.Join(dir, "calls")
 	script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 [ "$1" = app-server ] || exit 2
 email=${MODELPLAN_TEST_CODEX_EMAIL:-Someone@Example.com}
 while IFS= read -r line; do
@@ -521,6 +523,7 @@ func TestModelListIsBestEffort(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "codex")
 	script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 while IFS= read -r line; do
   case "$line" in
     *'"id":1,'*) echo '{"id":1,"result":{}}' ;;
@@ -563,6 +566,7 @@ func TestModelListLaterPageFailureAdvertisesNoPartialList(t *testing.T) {
 			cache := t.TempDir()
 			bin := filepath.Join(t.TempDir(), "codex")
 			script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 while IFS= read -r line; do
   case "$line" in
     *'"id":1,'*) echo '{"id":1,"result":{}}' ;;
@@ -633,5 +637,156 @@ func TestModelListOverTheCapsIsNotAdvertised(t *testing.T) {
 	// A complete two-page list is kept.
 	if got := askCodexModels(send, func(id int) (json.RawMessage, error) { return page(id, 2, id == 4), nil }); strings.Join(got, ",") != "m-4-0,m-4-1,m-5-0,m-5-1" {
 		t.Fatalf("complete list = %v", got)
+	}
+}
+
+// fakeCodexLaunches (#2474) records the arguments of every app-server start, one line each. onFlag runs only in
+// a start that carries the plugins flag, before the ordinary fakeCodex conversation.
+func fakeCodexLaunches(t *testing.T, onFlag string) (bin string, launches func() []string) {
+	t.Helper()
+	inner, _ := fakeCodex(t, acctResponse)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "launches")
+	bin = filepath.Join(dir, "codex")
+	script := "#!/bin/sh\n[ \"$1\" != app-server ] || echo \"$*\" >> '" + log + "'\ncase \"$*\" in *features.plugins*)\n:\n" + onFlag + "\n;; esac\nexec '" + inner + "' \"$@\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin, func() []string {
+		b, _ := os.ReadFile(log)
+		return strings.FieldsFunc(string(b), func(r rune) bool { return r == '\n' })
+	}
+}
+
+const (
+	codexPluginsOffLaunch = "app-server -c features.plugins=false"
+	codexPlainLaunch      = "app-server"
+)
+
+func wantLaunches(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("launches = %q, want %q", got, want)
+	}
+}
+
+// #2474: both reads start the app-server with plugins off. A CLI that exits with a failure on the
+// flag, before it answers initialize, is started once more without it.
+func TestCodexAppServerStartsWithPluginsOff(t *testing.T) {
+	for _, c := range []struct {
+		name, onFlag string
+		want         []string
+	}{
+		{"flag accepted", "", []string{codexPluginsOffLaunch}},
+		{"flag refused", "exit 2", []string{codexPluginsOffLaunch, codexPlainLaunch}},
+		{"flag refused after reading the request", "read -r line; exit 1", []string{codexPluginsOffLaunch, codexPlainLaunch}},
+	} {
+		t.Run(c.name+"/limits", func(t *testing.T) {
+			isolateHome(t)
+			bin, launches := fakeCodexLaunches(t, c.onFlag)
+			cache := t.TempDir()
+			if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow); err != nil {
+				t.Fatal(err)
+			}
+			if s := loadAccount(cache); s == nil || s.Status != "ok" || len(s.Windows) != 2 || len(s.ReportedModels) != 3 {
+				t.Fatalf("snap = %+v", s)
+			}
+			wantLaunches(t, launches(), c.want...)
+		})
+		t.Run(c.name+"/models only", func(t *testing.T) {
+			isolateHome(t)
+			bin, launches := fakeCodexLaunches(t, c.onFlag)
+			if got := strings.Join(askCodexModelsOnly(context.Background(), bin), ","); got != "native-a,native-b,native-c" {
+				t.Fatalf("models = %q", got)
+			}
+			wantLaunches(t, launches(), c.want...)
+		})
+	}
+}
+
+// #2474: only a failed exit before the initialize answer earns the second start, and only one.
+func TestCodexAppServerPluginsRetryIsBounded(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		timeout    time.Duration
+		starts     int
+	}{
+		{"fails with and without the flag", "exit 2", 0, 2},
+		{"clean exit", "exit 0", 0, 1},
+		{"initialize answered with an error", `read -r line; echo '{"id":1,"error":{"code":-32000,"message":"no"}}'; exit 1`, 0, 1},
+		{"exit after initialize", `read -r line; echo '{"id":1,"result":{}}'; read -r line; exit 1`, 0, 1},
+		{"output closed while still running", "exec >&-; exec sleep 20", 0, 1},
+		{"deadline", "exec sleep 20", 300 * time.Millisecond, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			isolateHome(t)
+			log := filepath.Join(t.TempDir(), "launches")
+			bin := codexScript(t, "echo \"$*\" >> '"+log+"'\n"+c.body+"\n")
+			ctx := context.Background()
+			if c.timeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, c.timeout)
+				defer cancel()
+			}
+			if _, err := askCodex(ctx, bin); err == nil {
+				t.Fatal("a failed runtime reported success")
+			}
+			b, _ := os.ReadFile(log)
+			if n := strings.Count(string(b), "\n"); n != c.starts {
+				t.Fatalf("%d starts, want %d:\n%s", n, c.starts, b)
+			}
+		})
+	}
+}
+
+// #2474: a process the refused start left in its group is stopped before the read goes on.
+func TestCodexAppServerPluginsRetryLeavesNoProcess(t *testing.T) {
+	isolateHome(t)
+	late := filepath.Join(t.TempDir(), "late")
+	bin, launches := fakeCodexLaunches(t, "(sleep 1; : > '"+late+"') >/dev/null 2>&1 </dev/null &\nexit 2")
+	if _, err := askCodex(context.Background(), bin); err != nil {
+		t.Fatal(err)
+	}
+	wantLaunches(t, launches(), codexPluginsOffLaunch, codexPlainLaunch)
+	time.Sleep(1500 * time.Millisecond)
+	if _, err := os.Stat(late); err == nil {
+		t.Fatal("a process of the refused start outlived it")
+	}
+}
+
+// #2474: consent withdrawn while the first start runs. The retry must not start a second process,
+// and nothing is recorded.
+func TestCodexConsentWithdrawnBeforePluginsRetryStartsNothingMore(t *testing.T) {
+	isolateHome(t)
+	grantCodexRuntime(t)
+	release := filepath.Join(t.TempDir(), "release")
+	bin, launches := fakeCodexLaunches(t, "while [ ! -e '"+release+"' ]; do sleep 0.05; done; exit 2")
+	cache := t.TempDir()
+	done := make(chan error, 1)
+	go func() { done <- RefreshCodexAccount(context.Background(), cache, bin, acctNow) }()
+	for deadline := time.Now().Add(10 * time.Second); len(launches()) == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first start never ran")
+		}
+	}
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		return consent.Set(s, "codex", false, "", "", acctNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, errCodexLaunchRevoked) {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the read did not end")
+	}
+	wantLaunches(t, launches(), codexPluginsOffLaunch)
+	if s := loadAccount(cache); s != nil && s.Status == "ok" {
+		t.Fatalf("a reading was recorded after the revocation: %+v", s)
 	}
 }

@@ -4,6 +4,14 @@
 
 export const STYLE_PROPS=['color','backgroundColor','backgroundImage','borderTopColor','borderTopWidth','borderTopStyle','borderBottomColor','borderBottomWidth',
  'borderTopLeftRadius','boxShadow','opacity','fontFamily','fontSize','fontWeight','letterSpacing','textTransform','outlineColor','outlineWidth','outlineStyle'];
+/** The look of the reference that counts (#2640): the page as it opens. The older CSS layer in the same file proves nothing. */
+export const REFERENCE_MATERIAL='d26';
+// In that material a canvas draws the surface of the keys, the knob and the screen. Their elements compute to "transparent" and "none" there,
+// which says nothing about the design, so these properties are neither recorded nor compared. Text, boxes, opacity and outlines are.
+const SURFACE=['backgroundColor','backgroundImage','borderTopColor','borderTopWidth','borderTopStyle','borderBottomColor','borderBottomWidth','borderTopLeftRadius','boxShadow'];
+export const drawnOnCanvas=part=>part.startsWith('key-')||part==='knob'||part==='screen';
+export const comparedProps=(part,props=STYLE_PROPS)=>drawnOnCanvas(part)?props.filter(p=>!SURFACE.includes(p)):props;
+
 const COLOUR=new Set(['color','backgroundColor','borderTopColor','borderBottomColor','outlineColor']);
 const LENGTH=new Set(['borderTopWidth','borderBottomWidth','borderTopLeftRadius','fontSize','letterSpacing','outlineWidth']);
 export const BOX_TOLERANCE=1;

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
 func TestAccountingUnfinishedResponsesNotSpeedSamples(t *testing.T) {
@@ -32,9 +34,89 @@ func TestAccountingUnfinishedResponsesNotSpeedSamples(t *testing.T) {
 	if s.EligibleRequests != 0 || s.GenMs != 0 {
 		t.Fatal("accounting invented speed samples")
 	}
+	usage := view(t, cache, now).UsageCappedWithProjectScopes(nil, RankCap, func(string) bool { return false }).Today
+	if usage.Sessions != 0 || len(usage.Bindings) != 1 {
+		t.Fatalf("expected accounting usage without a completed session: %+v", usage)
+	}
+	if b := usage.Bindings[0]; b.SubscriptionRef != "" || b.Source != "codex" || b.Tokens.Total != 3030 {
+		t.Fatalf("unfinished response accounting lost attribution or tokens: %+v", b)
+	}
+	if got := usage.UnboundModels[UsageModelKey{Source: "codex", Model: "gpt-5.2"}].Tokens; got != 3030 {
+		t.Fatalf("unfinished model usage = %d, want 3030", got)
+	}
 	observeCx(t, cache, now.Add(time.Second), path)
 	if got := view(t, cache, now).TodayTotals()[0].Sums.ObservedOutputTokens; got != 30 {
 		t.Fatalf("re-read double-counted: %d", got)
+	}
+}
+
+func TestAccountingUnfinishedModelAwaitsAccountEvidence(t *testing.T) {
+	now := time.Date(2026, 11, 16, 12, 0, 15, 0, time.UTC)
+	date := day(now)
+	view := PerfView{OK: true, Now: now, Ledger: PerfLedger{
+		UsageRows: []PerfRow{{Day: date, Source: "codex"}},
+		UsageSessions: map[string][]SessionResponse{
+			"file": {
+				{Source: "codex", Model: "finished", Response: Response{At: now.Add(-time.Hour), Buckets: tokenacct.Buckets{Output: 30}}},
+				{Source: "codex", Model: "unfinished", Response: Response{At: now.Add(-time.Minute), Buckets: tokenacct.Buckets{Output: 70}}},
+			},
+		},
+		Sessions: []PerfSession{{
+			Key: "file", Source: "codex", SubscriptionRef: "account", LastAt: now.Add(-time.Hour).Truncate(time.Minute),
+			LastRequests: []SessionRequest{{Model: "finished", At: now.Add(-time.Hour), Exact: true}},
+			Days: []SessionDay{{Day: date, Model: "finished", ObservedRequests: 1, ObservedOutputTokens: 30,
+				Kinds: &TokenKinds{InputTokens: i64(0), CacheReadTokens: i64(0), CacheWriteTokens: i64(0)}}},
+		}},
+	}}
+	usage := view.UsageCappedWithProjectScopes(nil, RankCap, func(ref string) bool { return ref == "account" }).Today
+	if len(usage.Bindings) != 2 || usage.Bindings[0].SubscriptionRef != "" || usage.Bindings[0].Tokens.Total != 70 ||
+		usage.Bindings[1].SubscriptionRef != "account" || usage.Bindings[1].Tokens.Total != 30 || len(usage.ProjectScopes) != 1 {
+		t.Fatalf("unfinished response must stay visible without inheriting the account: %+v", usage)
+	}
+	models := usage.ProjectScopes[0].Models
+	if models[UsageModelKey{Source: "codex", Model: "finished"}].Tokens != 30 ||
+		models[UsageModelKey{Source: "codex", Model: "unfinished"}].Tokens != 0 ||
+		usage.UnboundModels[UsageModelKey{Source: "codex", Model: "unfinished"}].Tokens != 70 {
+		t.Fatalf("unfinished model must still be unbound: scoped %+v, unbound %+v", models, usage.UnboundModels)
+	}
+	s := &view.Ledger.Sessions[0]
+	s.LastRequests = append(s.LastRequests, SessionRequest{Model: "unfinished", At: now.Add(-time.Minute), Exact: true})
+	usage = view.UsageCappedWithProjectScopes(nil, RankCap, func(ref string) bool { return ref == "account" }).Today
+	if len(usage.Bindings) != 1 || usage.Bindings[0].SubscriptionRef != "account" || usage.Bindings[0].Tokens.Total != 100 ||
+		len(usage.ProjectScopes) != 1 || usage.ProjectScopes[0].Models[UsageModelKey{Source: "codex", Model: "unfinished"}].Tokens != 70 {
+		t.Fatalf("response should follow the account after a completed turn confirms it: %+v", usage)
+	}
+}
+
+func TestAccountingLegacyRoundedCutoffCountsResponseOnce(t *testing.T) {
+	now := time.Date(2026, 11, 16, 12, 5, 0, 0, time.UTC)
+	cutoff := now.Add(-5 * time.Minute)
+	date := day(now)
+	view := PerfView{OK: true, Now: now, Ledger: PerfLedger{
+		UsageRows: []PerfRow{{Day: date, Source: "codex"}},
+		UsageSessions: map[string][]SessionResponse{"file": {{Source: "codex", Model: "m", Response: Response{
+			At: cutoff.Add(30 * time.Second), Buckets: tokenacct.Buckets{Output: 100},
+		}}}},
+		Sessions: []PerfSession{{
+			Key: "file", Source: "codex", SubscriptionRef: "account", LastAt: cutoff,
+			Days: []SessionDay{{Day: date, Model: "m", ObservedRequests: 1, ObservedOutputTokens: 100,
+				Kinds: &TokenKinds{InputTokens: i64(0), CacheReadTokens: i64(0), CacheWriteTokens: i64(0)}}},
+		}},
+	}}
+	w := view.UsageCappedWithProjectScopes(nil, RankCap, func(string) bool { return true }).Today
+	if w.Total.Total != 100 || w.Sessions != 0 || len(w.SessionRows) != 0 || len(w.ProjectScopes) != 0 || len(w.Bindings) != 1 {
+		t.Fatalf("expected a single unbound response and no overlapping session rows: %+v", w)
+	}
+	b := w.Bindings[0]
+	if b.SubscriptionRef != "" || b.Tokens.Total != 100 {
+		t.Fatalf("ambiguous response should remain unbound: %+v", b)
+	}
+	view.Ledger.UsageSessions["other"] = view.Ledger.UsageSessions["file"]
+	delete(view.Ledger.UsageSessions, "file")
+	w = view.UsageCappedWithProjectScopes(nil, RankCap, func(string) bool { return true }).Today
+	if w.Total.Total != 200 || w.Sessions != 1 || len(w.ProjectScopes) != 1 || len(w.Bindings) != 2 ||
+		w.Bindings[1].SubscriptionRef != "account" || w.Bindings[1].Tokens.Total != 100 {
+		t.Fatalf("accounting in another session must preserve non-overlapping stored usage: %+v", w)
 	}
 }
 
@@ -77,7 +159,7 @@ func TestAccountingReferenceLocalLogs(t *testing.T) {
 			}
 		}
 		if len(records) > 0 {
-			l.Files[fileKey(path)] = usageFile{Source: source, Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started}
+			l.Files[fileKey(path)] = usageFile{Source: source, Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Ownership: ownershipRead}
 		}
 		return nil
 	})
@@ -340,7 +422,7 @@ func TestAccountingClaudeAdvisorCacheWrites(t *testing.T) {
 		{`{"cache_creation":{"ephemeral_5m_input_tokens":3},"iterations":[{"type":"message"}]}`, 3},
 		{`{"cache_creation":{"ephemeral_5m_input_tokens":3},"iterations":false}`, 3},
 	} {
-		if got := claudeCacheWrites([]byte(test.usage), 99); got != test.want {
+		if got, ok := claudeCacheWrites([]byte(test.usage), nil); !ok || got != test.want {
 			t.Fatalf("cache writes=%d want %d: %s", got, test.want, test.usage)
 		}
 	}

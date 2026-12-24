@@ -64,17 +64,21 @@ public struct DockInstrumentInput: Sendable {
     public var balanceReadout: String?
     /// D507 / Pulse b22fcc3: windows at 0 % that may run over are full, not used up (ring at 100 % in the normal ink, never red).
     public var fullWindowIDs: Set<String> = []
-    /// D661a: what this subscription showed last, so the automatic choice holds. Nil = no hysteresis.
+    /// D661: the Go display verdict for the widget dial.
+    public var engineBindingWindowID: String?
+    /// Legacy engine fallback when the wire has no display verdict.
     public var selectionMemory: DockWindowSelectionMemory?
     /// Window tag language (D661a A1).
     public var englishLabels = false
-    /// D661: only the widget dial follows the window that stops the user first. Menu, console and cockpit keep the least-remaining pick.
+    /// Enables the widget dial's automatic selection. Menu and console use their own readout.
     public var bindingWindowSelection = false
     /// D661-3 (ruling 1646b): the one place an input opts in. Only the widget dial calls it; every other builder (menu title,
     /// menu lines, readings console, community menu bar, settings) keeps the least-remaining pick and never touches the hold.
     /// An input without a hold memory (not the engine's) stays on the default pick.
     public func forWidgetDial() -> DockInstrumentInput {
-        var copy = self; copy.bindingWindowSelection = selectionMemory != nil; return copy
+        var copy = self
+        copy.bindingWindowSelection = engineBindingWindowID != nil || selectionMemory != nil
+        return copy
     }
     public init(id: String, name: String, windows: [DockQuotaWindowInput]) {self.id=id;self.name=name;self.windows=windows}
     /// D40 / DOCK-3.5-01: a subscription that shares its name shows "name · alias" when the user
@@ -240,6 +244,12 @@ public enum TEWidgetTime {
         return chinese ? "\(duration)后" : "in \(duration)"
     }
 
+    /// A one-time grant's end: "5天2时后到期" / "Expires in 5d 2h". It is not a reset, so nothing comes back.
+    public static func expires(until expiry: Date?, now: Date, chinese: Bool) -> String? {
+        guard let duration = duration(until: expiry, now: now, chinese: chinese) else { return nil }
+        return chinese ? "\(duration)后到期" : "Expires in \(duration)"
+    }
+
     public static func earlyRunOut(until runOut: Date?, now: Date, chinese: Bool) -> String? {
         guard let duration = duration(until: runOut, now: now, chinese: chinese) else { return nil }
         return chinese ? "预计\(duration)后用完" : "Est. out in \(duration)"
@@ -364,8 +374,15 @@ public enum DockInstrumentProjection {
         // A pinned window never reaches the selection, so it never touches the hold either: the card evaluates every window
         // with a pin (DockCardContent), and those single-window passes used to overwrite the held window.
         let pinned=input.selectedWindowID.flatMap{id in general.first{$0.id==id}}
-        let automatic=pinned == nil && input.bindingWindowSelection
-            ? DockBindingWindow.select(candidates,now:now,memory:input.selectionMemory).flatMap{c in general.first{$0.id==c.id}} : nil
+        var automatic: DockQuotaWindowInput? = nil
+        if pinned == nil && input.bindingWindowSelection {
+            if let id = input.engineBindingWindowID {
+                automatic = input.windows.first { $0.id == id && value($0) != nil }
+            } else {
+                automatic = DockBindingWindow.select(candidates, now: now, memory: input.selectionMemory)
+                    .flatMap { candidate in general.first { $0.id == candidate.id } }
+            }
+        }
         let selected=pinned
             ?? automatic ?? general.filter{value($0) != nil}.min{value($0)!<value($1)!} ?? general.first
         let windowTag=general.count>=2 ? selected.flatMap{DockBindingWindow.tag(period:$0.period,english:input.englishLabels)} : nil
@@ -399,6 +416,7 @@ public enum TEWidgetTimeline {
     /// Matches the Deck's tape: use only an admitted live window, with its first reset and the producer's paced estimate.
     public static func preview(_ reading: DockInstrumentInput, now: Date, at: Date) -> DockInstrumentInput {
         var result = reading
+        result.engineBindingWindowID = nil
         result.selectionMemory = nil
         result.windows = reading.windows.map { window in
             var projected = window

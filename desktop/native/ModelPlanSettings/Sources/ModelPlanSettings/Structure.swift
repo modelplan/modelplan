@@ -49,25 +49,28 @@ public struct SettingsStructure: Equatable, Sendable {
     public static let task65 = SettingsStructure(provisional: [
         .init(id: "general", title: .init("General", "通用"), groups: [Settings65Homes.general]),
         .init(id: "dock", title: .init("Quota Bar", "额度条"), groups: Settings65Homes.dock),
-        .init(id: "cockpit", title: .init("Full Panel", "完整面板"), groups: [Settings65Homes.cockpit]),
+        .init(id: "cockpit", title: .init("Deck", "完整面板"), groups: [Settings65Homes.cockpit]),
         .init(id: "appearance", title: .init("Appearance", "外观"), groups: [Settings65Homes.appearance, teAppearance]),
         .init(id: "subscriptions", title: .init("Subscriptions", "订阅"), groups: [Settings65Homes.subscriptionOrder, Settings65Homes.subscriptions]),
         // D376: the cockpit plugins have their own pane right after Subscriptions; its rows are SettingsCockpitPluginsView.
         .init(id: "plugins", title: .init("Plugins", "插件"), groups: []),
         .init(id: "notifications", title: .init("Notifications", "通知"), groups: [.init(id: "main", keys: [.notificationConsent,.notificationSystemSettings,.forecast,.reset,.official,.expiring,.stale])]),
         .init(id: "privacy", title: .init("Data & Privacy", "数据与隐私"), groups: [.init(id: "main", keys: [.projectNames,.retention,.clearCLI,.clearAppCache,.privacyStatement])]),
-        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source,.readerDetails,.refreshHistory,.diagnostics,.exportDiagnostics])]),
-        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion,.cliStatus,.consentHelp,.architecture,.updateStatus,.updateChannel,.websiteLink,.methodologyLink,.privacyLink,.repositoryLink,.feedback,.exportDiagnosticsAbout,.licenses])]),
+        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source,.readerDetails,.refreshHistory,.diagnostics,.diskAccessHelp,.keychainHelp,.consentHelp,.exportDiagnostics])]),
+        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion,.updateStatus,.updateChannelSummary,.cliStatus,.architecture,.websiteLink,.methodologyLink,.privacyLink,.repositoryLink,.feedback,.exportDiagnosticsAbout,.licenses])]),
     ])
     // Retained in the preference decoder for existing profiles and the legacy surface.
     static let teRetiredKeys: Set<SettingKey> = [
+        .source, .diagnostics,
         .theme, .transparency, .skin, .percentageMode, .showPercentages, .percentagePin,
         .redBelow, .yellowBelow, .sliverAlert, .magnification, .captureHiding, .dockPosition,
         .opening, .countdown, .menuDisplay, .cockpitSize, .clearCLI,
+        // #2608: no key sound sample ships yet; the stored choice stays, the switch returns with the samples.
+        .teKeySounds,
     ]
     public static let te = SettingsStructure(provisional: [
         .init(id: "general", title: .init("General", "通用"), groups: [.init(id: "general", keys: [.login, .loginSystemSettings, .language, .openShortcut, .dockShortcut, .automaticUpdates, .updateChannel, .resetHints])]),
-        .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "te", keys: [.teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest, .motion, .teRunLamp])]),
+        .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "te", keys: [.teAppearance, .teContrast, .teHaptics, .teSelfTest, .motion, .teRunLamp])]),
         .init(id: "dock", title: .init("Quota Bar", "额度条"), groups: [
             .init(id: "display", keys: [.showDock, .size, .dockEdge, .autoHide, .reveal, .fullscreen, .dockDisplay, .activeDisplay]),
             .init(id: "sequence", title: .init("Order", "顺序"), keys: [.order]),
@@ -76,8 +79,8 @@ public struct SettingsStructure: Equatable, Sendable {
         .init(id: "subscriptions", title: .init("Subscriptions", "订阅"), groups: [.init(id: "subscriptions", keys: [.visible, .alias, .detectedReaders, .optionalReaders])]),
         .init(id: "models", title: .init("Models", "模型"), groups: [.init(id: "main", keys: [.showAllModels])]),
         .init(id: "privacy", title: .init("Data & Privacy", "数据与隐私"), groups: [.init(id: "main", keys: [.projectNames, .retention, .clearAppCache, .privacyStatement])]),
-        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source, .readerDetails, .refreshHistory, .diagnostics, .exportDiagnostics])]),
-        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion, .cliStatus, .consentHelp, .architecture, .updateStatus, .websiteLink, .methodologyLink, .privacyLink, .repositoryLink, .feedback, .exportDiagnosticsAbout, .licenses])]),
+        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.readerDetails, .refreshHistory, .diskAccessHelp, .keychainHelp, .consentHelp, .exportDiagnostics])]),
+        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion, .updateStatus, .updateChannelSummary, .cliStatus, .architecture, .websiteLink, .methodologyLink, .privacyLink, .repositoryLink, .feedback, .exportDiagnosticsAbout, .licenses])]),
         .init(id: "plugins", title: .init("Plugins", "插件"), groups: []),
     ])
     /// Historical input only; not the default. Retained for generic compatibility/regression tests.
@@ -86,11 +89,11 @@ public struct SettingsStructure: Equatable, Sendable {
         .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "main", keys: [.theme,.size,.motion,.transparency]), teAppearance]),
         .init(id: "rings", title: .init("Rings and numbers", "圈和数字"), groups: [.init(id: "main", keys: [.percentageMode,.showPercentages,.percentagePin,.redBelow,.yellowBelow,.sliverAlert,.showAllModels])]),
         .init(id: "position", title: .init("Position and behavior", "位置和行为"), groups: [.init(id: "main", keys: [.showDock,.autoHide,.reveal,.magnification,.fullscreen,.captureHiding,.activeDisplay,.dockDisplay,.dockEdge,.dockPosition,.order])]),
-        .init(id: "general", title: .init("General", "通用"), groups: [.init(id: "main", keys: [.login,.automaticUpdates,.menuDisplay,.openShortcut,.dockShortcut,.language,.cockpitSize,.opening,.countdown,.resetHints,.loginSystemSettings])]),
+        .init(id: "general", title: .init("General", "通用"), groups: [.init(id: "main", keys: [.login,.automaticUpdates,.updateChannel,.menuDisplay,.openShortcut,.dockShortcut,.language,.cockpitSize,.opening,.countdown,.resetHints,.loginSystemSettings])]),
         .init(id: "notifications", title: .init("Notifications", "通知"), groups: [.init(id: "main", keys: [.notificationConsent,.notificationSystemSettings,.forecast,.reset,.official,.expiring,.stale])]),
         .init(id: "subscriptions", title: .init("Subscriptions", "每个订阅"), groups: [.init(id: "main", keys: [.visible,.alias,.detectedReaders,.optionalReaders])]),
         .init(id: "privacy", title: .init("Data and privacy", "数据与隐私"), groups: [.init(id: "main", keys: [.projectNames,.retention,.clearCLI,.clearAppCache,.privacyStatement])]),
-        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source,.readerDetails,.refreshHistory,.diagnostics,.exportDiagnostics])]),
-        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion,.cliStatus,.consentHelp,.architecture,.updateStatus,.updateChannel,.websiteLink,.methodologyLink,.privacyLink,.repositoryLink,.feedback,.exportDiagnosticsAbout,.licenses])]),
+        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source,.readerDetails,.refreshHistory,.diagnostics,.diskAccessHelp,.keychainHelp,.consentHelp,.exportDiagnostics])]),
+        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion,.updateStatus,.updateChannelSummary,.cliStatus,.architecture,.websiteLink,.methodologyLink,.privacyLink,.repositoryLink,.feedback,.exportDiagnosticsAbout,.licenses])]),
     ])
 }

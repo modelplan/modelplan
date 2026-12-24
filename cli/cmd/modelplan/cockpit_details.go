@@ -21,6 +21,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/modelid"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 var cockpitSubscriptionRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
@@ -34,8 +35,11 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	}
 	// Publication is public but still comes from the verified local cache. The
 	// enclosing cockpit query rechecks the consent fence before delivery.
-	published, err := loadCockpitPublication(ctx, s.publicationStore)
-	if err != nil {
+	published := view.Publication
+	if appserver.CockpitPublicationStateEnabled(ctx) {
+		result.PublicationState = view.PublicationState
+	}
+	if err := ctx.Err(); err != nil {
 		return result, err
 	}
 	result.Publication = selectCockpitPublication(published, view.Projection, nil)
@@ -173,7 +177,14 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		peaks := cockpitPeakCalendar(published, view, now)
 		result.Peaks = &peaks
 	} else if appserver.CockpitPeaksEnabled(ctx) {
-		peaks := cockpitPeaks(published, view, now)
+		base := published
+		if published != nil {
+			copy := *published
+			copy.CalendarIntervals = nil
+			copy.CalendarFrom, copy.CalendarTo = time.Time{}, time.Time{}
+			base = &copy
+		}
+		peaks := cockpitPeaks(base, view, now)
 		result.Peaks = &peaks
 	}
 	if appserver.CockpitForecastEnabled(ctx) {
@@ -200,9 +211,11 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	for _, scope := range admission.Scopes {
 		allowed[scope] = true
 	}
-	sourceScope := map[string]string{"codex": "codex.local_history", "claude-code": "claude.local_history", "opencode": "opencodego.local_history", "zcode": "zai.local_history"}
+	sourceScope := map[string]string{}
 	any := false
-	for _, scope := range sourceScope {
+	for _, source := range toolid.LedgerSources() {
+		scope := toolid.LocalHistoryScope(source)
+		sourceScope[source] = scope
 		any = any || allowed[scope]
 	}
 	if !any {
@@ -291,7 +304,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		for ref := range byRef {
 			verified[ref] = true
 		}
-		result.EffortComparisons = cockpitComparisons(perf, published, sources, verified)
+		result.EffortComparisons = cockpitComparisons(perf, published, sources, verified, admission.HiddenSubscriptions, cockpitSubscriptionOrder(view.Projection)...)
 	}
 	if appserver.CockpitSessionsEnabled(ctx) {
 		result.RecentSessions = cockpitRecentSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)

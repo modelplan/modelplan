@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -183,7 +184,11 @@ func TestDisconnectBusyCacheKeepsRevocation(t *testing.T) {
 	home := consentFixtureHome(t)
 	cache := filepath.Join(home, "modelplan-cache", "observed")
 	os.MkdirAll(cache, 0700)
-	os.WriteFile(filepath.Join(cache, "native.lock"), nil, 0600)
+	unlock, ok := consent.TryCacheLock(filepath.Join(cache, "native.lock"))
+	if !ok {
+		t.Fatal("could not hold the cache lock")
+	}
+	defer unlock()
 	code, _, errOut := consentRun([]string{"disconnect", "cursor"}, "")
 	if code == 0 || !strings.Contains(errOut, "permissions revoked") {
 		t.Fatal(code, errOut)
@@ -225,9 +230,12 @@ func TestReview1905BusyDisconnectRemainsVisible(t *testing.T) {
 				t.Fatal(err)
 			}
 			lock := filepath.Join(observed, "native.lock")
-			if err := os.WriteFile(lock, nil, 0600); err != nil {
-				t.Fatal(err)
+			unlock, ok := consent.TryCacheLock(lock)
+			if !ok {
+				t.Fatal("could not hold the cache lock")
 			}
+			release := sync.OnceFunc(unlock)
+			defer release()
 
 			code, _, stderr := consentRun([]string{"disconnect", "copilot"}, "")
 			if code == 0 || !strings.Contains(stderr, "permissions revoked") {
@@ -285,9 +293,32 @@ func TestReview1905BusyDisconnectRemainsVisible(t *testing.T) {
 				t.Fatal("shared engine did not report Copilot cleanup pending")
 			}
 
-			if err := os.Remove(lock); err != nil {
+			state, err := consent.Load(consent.Path())
+			if err != nil {
 				t.Fatal(err)
 			}
+			grant := consent.Grant{RequestID: "regrant-copilot", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{consent.ScopeCopilotRuntimeUsage}}
+			receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+				return consent.Record{ReaderID: "native:copilot", Backend: "native"}, nil
+			}})
+			if err != nil || !receipt.Committed {
+				t.Fatalf("regrant: %+v, %v", receipt, err)
+			}
+			view, err = backend.Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pendingRow = false
+			for _, row := range view.Projection.Rows {
+				if row.ID == "copilot" {
+					pendingRow = row.State == rows.StatePending && row.Reason.Code == rows.CodeNotReadYet && row.Consent == rows.ConsentAllowed && len(row.Accounts) == 0
+				}
+			}
+			if !pendingRow {
+				t.Fatalf("regranted reader did not show the existing pending state: %+v", view.Projection.Rows)
+			}
+
+			release()
 			if existing {
 				backend.IdleSteps().Watch(time.Now())
 				deadline := time.Now().Add(5 * time.Second)
@@ -299,6 +330,9 @@ func TestReview1905BusyDisconnectRemainsVisible(t *testing.T) {
 			}
 			if consent.Capture().CleanupPending("copilot") {
 				t.Fatal("guarded retry did not clear the obligation")
+			}
+			if allowed, _, _, _ := consent.Capture().ScopeGrant(consent.ScopeCopilotRuntimeUsage); !allowed {
+				t.Fatal("successful cleanup did not release the regranted reader")
 			}
 			if got, err := os.ReadFile(path); err != nil || !bytes.Contains(got, []byte(`"consent_required"`)) ||
 				bytes.Contains(got, []byte(`"goodGeneration"`)) {

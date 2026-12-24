@@ -1,13 +1,36 @@
 name: U11 cockpit web
+run-name: "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'Ready-only CI deferred: draft PR (no ready proof)' || 'Ready-only CI: ready PR') || '' }}"
 on:
+  # Merge queue (#2312): ci.yml calls this workflow on the group commit with the decisions of its one shared scope job.
+  workflow_call:
+    inputs:
+      queue_run:
+        description: "Merge group only: ci.yml's shared scope decision for this workflow (true or false)"
+        type: string
+      queue_visual:
+        description: "The same decision for the visual job"
+        type: string
+      queue_rocket_frozen_base:
+        description: "The trusted main commit of the Rocket manifest"
+        type: string
+    # What each job behind this workflow's result ended as; ci.yml's result job judges them in a merge group.
+    outputs:
+      webkit-shard:
+        value: ${{ jobs.webkit-shard.result }}
+      webkit:
+        value: ${{ jobs.webkit.result }}
+      visual:
+        value: ${{ jobs.visual.result }}
   # WP3.1: no paths filter on pull_request; queue-scope below decides the scope, so the result job always reports.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
     paths:
       - 'desktop/cockpit/**'
       - 'desktop/tests/cockpit/**'
       - 'desktop/official-visuals/**'
+      - 'desktop/shared/te/params/**'
       - 'desktop/third-party/fonts/**'
       - 'schema/app-cli/**'
       - 'source-policy.json'
@@ -19,9 +42,6 @@ on:
       - 'scripts/visual-pack-format.mjs'
       - 'scripts/merge-gates/visual.mjs'
       - '.github/workflows/u11-cockpit.yml'
-  # Merge queue (D112): merge_group has no paths filter; queue-scope applies the list above.
-  merge_group:
-    types: [checks_requested]
 permissions:
   contents: read
 concurrency:
@@ -32,15 +52,16 @@ jobs:
   # base. merge_group: the group commit ("PR + latest main") against the queue base, unless the group commit's tree is the PR
   # head's tree (the head contains the base and its own run tested exactly this; linux-ok verifies that and requires the
   # head's result). push (path-filtered by its trigger): always. Linux only; no Mac time.
+  # Under ci.yml's shared scope this job is skipped, and its other name keeps it out of the gate's local scope records.
   queue-scope:
+    name: ${{ inputs.queue_run && 'queue-scope (shared)' || 'queue-scope' }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.queue_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
       contents: read
-      actions: read
     outputs:
       run: ${{ steps.scope.outputs.run }}
-      reuse: ${{ steps.scope.outputs.reuse }}
       rocket_frozen_base: ${{ steps.rocket-frozen-base.outputs.sha }}
       # D489 (macrevb-1320-3): the visual job never reuses the PR head's run. A PR report may be for an older base, and a
       # tree-equal group can still change pixels against merge_group.base_sha (a head that reverts a change main made
@@ -52,19 +73,20 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            scripts/ci-ok
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
-          GH_TOKEN: ${{ github.token }}
-          WORKFLOW_PATH: .github/workflows/u11-cockpit.yml
-          QUEUE_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|scripts/workflow-policy\.mjs$|scripts/check-porthole-pack\.mjs$|scripts/check-font-pack\.mjs$|scripts/visual-pack-format\.mjs$|scripts/merge-gates/visual\.mjs$|\.github/workflows/u11-cockpit\.yml$)
+          QUEUE_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/shared/te/params/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|scripts/workflow-policy\.mjs$|scripts/check-porthole-pack\.mjs$|scripts/check-font-pack\.mjs$|scripts/visual-pack-format\.mjs$|scripts/merge-gates/visual\.mjs$|\.github/workflows/u11-cockpit\.yml$)
           # The visual job's own scope: exactly the gate's list (scripts/merge-gates/visual.mjs VISUAL_PATHS), which decides when a
           # group needs a visual report. QUEUE_PATHS above adds the shared scripts the checks import (WP3.1).
           VISUAL_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|\.github/workflows/u11-cockpit\.yml$)
         run: |
           set -eu
+          full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")
           # D508 / WP3.1: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
           # job (and so the run's result job), never read as "no watched path".
           queue_paths_changed() {
@@ -72,21 +94,6 @@ jobs:
             rc=0; grep -qzE "${3:-$QUEUE_PATHS}" "$RUNNER_TEMP/queue-changed.z" || rc=$?
             [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
             return "$rc"
-          }
-          # WP3.1 (Astra r1 finding 4): reuse only with usable evidence. The tree-equal shortcut is taken only when this workflow's
-          # newest same-repository pull_request run at the PR head (a PR into main) has a green result job, the evidence linux-ok
-          # requires (scripts/ci-ok/run.mjs reuseRead). A head without one (a data-sync PR whose CI was dispatched, a run still
-          # going, an unreadable answer) is not reused: the applicable jobs run on the group commit instead.
-          head_result_green() {
-            local id concl
-            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=$1&per_page=100" \
-              --jq "[.workflow_runs[] | select((.path | split(\"@\")[0]) == \"$WORKFLOW_PATH\" and .head_sha == \"$1\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\" and any(.pull_requests[]?; .base.ref == \"main\"))] | max_by(.id) | .id // empty") \
-              || { echo "PR head runs unreadable: no reuse"; return 1; }
-            [ -n "$id" ] || { echo "PR head $1 has no pull_request run of $WORKFLOW_PATH: no reuse"; return 1; }
-            concl=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100" \
-              --jq '[.jobs[] | select(.name == "result")] | if length == 1 and .[0].status == "completed" then .[0].conclusion else "none" end') \
-              || { echo "PR head jobs unreadable: no reuse"; return 1; }
-            [ "$concl" = success ] || { echo "PR head $1 run $id result: $concl: no reuse"; return 1; }
           }
           case "${EVENT:-}" in
             pull_request)
@@ -99,17 +106,12 @@ jobs:
               if queue_paths_changed HEAD^1 "the PR base" "$VISUAL_PATHS"; then echo "visual=true" >> "$GITHUB_OUTPUT"; else echo "visual=false" >> "$GITHUB_OUTPUT"; fi
               ;;
             merge_group)
-              read -r _ p1 p2 extra <<<"$(git rev-list --parents -n 1 HEAD) x"
-              if queue_paths_changed "$BASE" "the queue base" "$VISUAL_PATHS"; then
+              if queue_paths_changed "$BASE" "the queue base" "$VISUAL_PATHS" || [ "$full_ci" = true ]; then
                 echo "visual=true" >> "$GITHUB_OUTPUT"; echo "visual: group changes watched paths against the queue base"
               else
                 echo "visual=false" >> "$GITHUB_OUTPUT"
               fi
-              if [ "$p1" = "$BASE" ] && [ "$extra" = x ] && git merge-base --is-ancestor "$BASE" "$p2" \
-                && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$p2^{tree}")" ] && head_result_green "$p2"; then
-                # linux-ok verifies this claim itself (same tree, base contained) and requires the PR head's own result.
-                echo "run=false" >> "$GITHUB_OUTPUT"; echo "reuse=true" >> "$GITHUB_OUTPUT"; echo "PR head $p2 contains the queue base: reusing its checks"
-              elif queue_paths_changed "$BASE" "the queue base"; then
+              if queue_paths_changed "$BASE" "the queue base" || [ "$full_ci" = true ]; then
                 echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
               else
                 echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
@@ -130,10 +132,6 @@ jobs:
           # All shards use the same trusted main commit even if main advances while jobs are starting.
           frozen_base=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')
           echo "sha=$frozen_base" >> "$GITHUB_OUTPUT"
-      # linux-ok (scripts/ci-ok/judge.mjs REUSE_STEP) reads this step: it then verifies the reuse and the PR head's own result.
-      - name: "scope: PR head results reused"
-        if: ${{ steps.scope.outputs.reuse == 'true' }}
-        run: echo "the group commit's tree is the PR head's tree; linux-ok requires the PR head's result"
       # D587 WP1 (macrevb-1541-1): the scope decision, made visible to the merge gate. A skipped job behind an output counts
       # only when this job recorded that output false (scripts/merge-gates/queue-mac.mjs TRAIN_LINUX). Only an explicit
       # true or false is recorded; a missing output records nothing, which the gate keeps pending. Keep the step names.
@@ -151,17 +149,19 @@ jobs:
         run: echo "scope decision visual=false - the jobs behind it skip on this group commit"
 
   # Sharded (todo webkit-long-pole): the suite ran 38 minutes on one arm runner (2026-12-06: 37.8 min of 41), the long pole of
-  # every merge group. Playwright --shard splits it by spec file across four runners (about 10 min each plus 3 of setup). The
-  # per-run checks that need one place (types, unit tests, source policy) run on shard 1; the evidence checks run on the shard
-  # whose own spec list holds the spec that writes the evidence, so every spec and every check still runs exactly once.
+  # every merge group. Playwright --shard splits it by spec file across the matrix runners below, balanced by test count, not by
+  # time (#2930: four took 14.5 to 17.5 min each, so eight). The per-run checks that need one place (types, unit tests, source
+  # policy) run on shard 1; the evidence checks run on the shard whose own spec list holds the spec that writes the evidence, so
+  # every spec and every check still runs exactly once. The matrix is the one place for the count here (strategy.job-total);
+  # the merge gate names the same shards in scripts/merge-gates/queue-mac.mjs WEBKIT_SHARDS (a test keeps them equal).
   webkit-shard:
     needs: queue-scope
-    if: ${{ !cancelled() && needs.queue-scope.outputs.run == 'true' }}
+    if: ${{ !cancelled() && (needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') }}
     name: webkit-shard / ${{ matrix.shard }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
-      ROCKET_FROZEN_BASE_REF: ${{ needs.queue-scope.outputs.rocket_frozen_base }}
+      ROCKET_FROZEN_BASE_REF: ${{ needs.queue-scope.outputs.rocket_frozen_base || inputs.queue_rocket_frozen_base }}
     # Each evidence producer lives in exactly one shard; that shard records here that it verified it. The aggregate requires both,
     # so a withheld or renamed producer turns the run red instead of skipping its check (macrevc-1548-1).
     outputs:
@@ -170,7 +170,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - name: Fetch the trusted Rocket manifest commit
@@ -202,17 +202,17 @@ jobs:
           git rev-parse HEAD > .tmp/u11/subject.txt
           node --version >> .tmp/u11/subject.txt
           node desktop/cockpit/node_modules/@playwright/test/cli.js --version >> .tmp/u11/subject.txt
-          echo "shard ${{ matrix.shard }}/4" >> .tmp/u11/subject.txt
-      - name: WebKit behaviour and callback counts (shard ${{ matrix.shard }}/4)
+          echo "shard ${{ matrix.shard }}/${{ strategy.job-total }}" >> .tmp/u11/subject.txt
+      - name: WebKit behaviour and callback counts (shard ${{ matrix.shard }}/${{ strategy.job-total }})
         timeout-minutes: 25
-        run: npm run test:webkit --prefix desktop/cockpit -- --shard=${{ matrix.shard }}/4
+        run: npm run test:webkit --prefix desktop/cockpit -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Find the evidence specs in this shard
         id: where
         working-directory: desktop/cockpit
         timeout-minutes: 3
         run: |
           set -eu
-          npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour --list --shard=${{ matrix.shard }}/4 > .tmp/shard-list.txt
+          npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour --list --shard=${{ matrix.shard }}/${{ strategy.job-total }} > .tmp/shard-list.txt
           for spec in cockpit click-walk; do
             if grep -q "› \(browser/\)\?$spec\.spec\.mjs" .tmp/shard-list.txt; then echo "has_${spec//-/_}=true" >> "$GITHUB_OUTPUT"; else echo "has_${spec//-/_}=false" >> "$GITHUB_OUTPUT"; fi
           done
@@ -274,7 +274,7 @@ jobs:
   # The single result the merge gate and ci-ok read under the old job name: green only when every shard is green.
   webkit:
     needs: [queue-scope, webkit-shard]
-    if: ${{ !cancelled() && needs.queue-scope.outputs.run == 'true' }}
+    if: ${{ !cancelled() && (needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -299,11 +299,11 @@ jobs:
   # strict and fails on any changed pixel, as the retired baselines did, so no mixed-revision group skips both rules.
   visual:
     needs: queue-scope
-    if: ${{ !cancelled() && needs.queue-scope.outputs.visual == 'true' }}
+    if: ${{ !cancelled() && (needs.queue-scope.outputs.visual == 'true' || inputs.queue_visual == 'true') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:
-      ROCKET_FROZEN_BASE_REF: ${{ needs.queue-scope.outputs.rocket_frozen_base }}
+      ROCKET_FROZEN_BASE_REF: ${{ needs.queue-scope.outputs.rocket_frozen_base || inputs.queue_rocket_frozen_base }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -373,27 +373,71 @@ jobs:
           path: .tmp/visual/diff/
           if-no-files-found: ignore
           retention-days: 14
+      - name: Render TE pages at the exact PR head
+        id: te
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_SHA: ${{ steps.base.outputs.head }}
+          COCKPIT_TE_VISUAL_OUT: ${{ github.workspace }}/.tmp/visual/te
+          TE_CAPTURES_SINCE: 6e8ff1f77d07f901da6067265e9b0e4da48d3998
+        run: |
+          set -eu
+          git fetch -q --no-tags --depth=1 origin "$HEAD_SHA"
+          # #2503: a head is from before #2442 only when that PR's merge, which brought the captures to main, is not its
+          # ancestor. This checkout is shallow, so a scratch repository takes the full history of both (commits only). Only a
+          # clear "not an ancestor" skips; if it cannot be determined, the head renders below like a new one.
+          history="$RUNNER_TEMP/te-history.git"
+          ancestor=unknown
+          if git init -q --bare "$history" && git -C "$history" remote add origin "$(git remote get-url origin)" &&
+             git -C "$history" fetch -q --no-tags --filter=tree:0 origin "$HEAD_SHA" "$TE_CAPTURES_SINCE"; then
+            rc=0; git -C "$history" merge-base --is-ancestor "$TE_CAPTURES_SINCE" "$HEAD_SHA" || rc=$?
+            case "$rc" in 0) ancestor=yes ;; 1) ancestor=no ;; esac
+          fi
+          [ "$ancestor" != unknown ] || echo "::warning::cannot tell whether PR head $HEAD_SHA is from before #2442; rendering it"
+          if [ "$ancestor" = no ]; then
+            reason="TE captures skipped: PR head $HEAD_SHA is from before #2442 and has no capture tests. Merge main into the branch to get them."
+            echo "::notice title=TE captures skipped::$reason"
+            echo "$reason" >> "$GITHUB_STEP_SUMMARY"
+            echo "captures=skipped" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git worktree add -q --detach .tmp/visual-te-head "$HEAD_SHA"
+          test "$(git -C .tmp/visual-te-head rev-parse HEAD)" = "$HEAD_SHA"
+          ln -s "$GITHUB_WORKSPACE/desktop/cockpit/node_modules" .tmp/visual-te-head/desktop/cockpit/node_modules
+          cd .tmp/visual-te-head/desktop/cockpit
+          node build.mjs --official
+          npx playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour te-models.spec.mjs --grep 'TE display visual evidence'
+          printf '%s\n' "$HEAD_SHA" > "$COCKPIT_TE_VISUAL_OUT/head-sha.txt"
+      - name: Preserve the TE captures
+        if: github.event_name == 'pull_request' && steps.te.outputs.captures != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cockpit-te-visual-${{ steps.base.outputs.head }}
+          path: .tmp/visual/te/
+          if-no-files-found: error
+          retention-days: 14
 
-  # WP3.1 (merge-pipeline-v2): this workflow's own fail-closed result, the only job linux-ok believes. It runs unless the run was cancelled (a superseded run reports skipped, never a failed result; linux-ok still fails a newest cancelled run) and is
-  # red on a failed, cancelled, unexpectedly skipped or omitted job (scripts/ci-ok/final.mjs). Keep the job id "result"; it
-  # needs every other job of this workflow (scripts/tests/ci-ok.test.mjs checks that none is left out).
+  # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:
+    name: u11-cockpit result
     needs: [queue-scope, webkit-shard, webkit, visual]
-    if: ${{ !cancelled() }}
+    # GitHub reports this named result check as skipped on draft PRs; the run title records the reason.
+    if: ${{ always() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || github.event_name == 'merge_group') && !inputs.queue_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/ci-ok
       - name: Every expected job ended as expected
-        if: ${{ !cancelled() }}
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-
-            {"queue-scope": "success",
-            "webkit-shard": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
-            "webkit": "${{ needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
-            "visual": "${{ needs.queue-scope.outputs.visual == 'true' && 'success' || needs.queue-scope.outputs.visual == 'false' && 'skipped' || 'unreadable' }}"}
+            {"queue-scope": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || 'success' }}",
+            "webkit-shard": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
+            "webkit": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || needs.queue-scope.outputs.run == 'true' && 'success' || needs.queue-scope.outputs.run == 'false' && 'skipped' || 'unreadable' }}",
+            "visual": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'skipped' || needs.queue-scope.outputs.visual == 'true' && 'success' || needs.queue-scope.outputs.visual == 'false' && 'skipped' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs

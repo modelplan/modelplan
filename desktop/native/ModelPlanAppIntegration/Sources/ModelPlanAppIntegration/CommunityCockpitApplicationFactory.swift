@@ -3,6 +3,7 @@ import AppKit
 import Foundation
 import ModelPlanCockpitWeb
 import ModelPlanEngineClient
+import ModelPlanCredentialAgent
 import ModelPlanEngineStore
 import ModelPlanSettings
 import ModelPlanWire
@@ -16,7 +17,11 @@ import ModelPlanResources
 @MainActor final class CockpitStoreFanout: EngineClientEventConsumer {
     let store: EngineStore
     let cockpit: EngineCockpitCoordinator
-    init(store: EngineStore, cockpit: EngineCockpitCoordinator) { self.store=store; self.cockpit=cockpit }
+    init(store: EngineStore, cockpit: EngineCockpitCoordinator) {
+        self.store = store
+        self.cockpit = cockpit
+        cockpit.deliveryTrace = store.deliveryTrace
+    }
     func consume(_ event: EngineClientEvent) async {
         await store.consume(event)
         // A readers-off query may be refused before it supplies a display. Use the accepted rows summary.
@@ -66,7 +71,9 @@ import ModelPlanResources
                             makeSettingsSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)? = nil,
                             makeConsole: (@MainActor (EngineDockMenuComposition) -> any EngineRowsConsoleSurface)? = nil,
                             installsResourcePlugin: Bool = false,
+                            readerKeyVault: ReaderKeyVault? = nil,
                             resourceReader: (() -> ResourceReader)? = nil,
+                            credentialReader: (any FixedItemReading)? = nil,
                             activateSettings: @escaping @MainActor () -> Void = { NSApplication.shared.activate() }) -> EngineDockMenuApplication {
         // Preserve the existing injected-client/console seam used by its callers.
         if let makeClient {
@@ -93,7 +100,9 @@ import ModelPlanResources
                 #if MODELPLAN_TEST_ONLY_SPI
                 coordinator.verificationTrace = { CommunityCockpitApplicationFactory.verificationCockpitTrace?($0) }
                 #endif
-                let client=ProcessEngineClient(configuration:configuration,consumer:CockpitStoreFanout(store:store,cockpit:coordinator))
+                let client = ProcessEngineClient(configuration: configuration, makeCredentialAgent: { isCurrent in
+                    credentialReader.map { NativeCredentialAgent(reader: $0, isCurrent: isCurrent) }
+                }, makeReaderKeyAgent: { isCurrent in readerKeyVault?.agent(isCurrent: isCurrent) }, consumer: CockpitStoreFanout(store: store, cockpit: coordinator))
                 coordinator.bind(client:client) // borrowed; hiding cockpit must not stop Dock/Settings.
                 coordinator.currentDate = deadlineNow
                 coordinator.scopeMemory = FileCockpitScopeMemory(url: settingsStore.directory.appendingPathComponent("cockpit-scope.json"))
@@ -117,6 +126,7 @@ import ModelPlanResources
                 #endif
                 return SharedEngineCockpitConsole(owner:owner,composition:composition)
             },activateSettings:activateSettings)
+        application.readerKeyVault = readerKeyVault
         // The package selects the Deck independently of the old Settings skin. Its mark uses the same decision.
         application.usesPackagedTEDeck = owner.usesTE
         // CKP-SHELL-50 / MENU-52: the page reads and requests the same app-owned range as the menu bar, before its load.
@@ -127,9 +137,15 @@ import ModelPlanResources
             case .subscription(let key): owner?.coordinator?.selectScope(key)
             }
         }
+        application.teDeckScope = { [weak owner] in
+            guard let scope = owner?.coordinator?.selectedScope, scope != "all" else { return .all }
+            return .subscription(scope)
+        }
+        owner.closesDeck = { [weak application] in application?.teDeckAsksToClose() ?? false }
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {
             application.teHelpPageReady = { [weak coordinator] in coordinator?.presentedPageRendered == true }
+            application.cockpitRecovery = { [weak coordinator] in coordinator?.recover() }
             let onRenderVerified = coordinator.onRenderVerified
             coordinator.onRenderVerified = { [weak application] in
                 onRenderVerified?()
@@ -144,10 +160,7 @@ import ModelPlanResources
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
             // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
             // D695 (F01): the Glance panel's content host shows the page's Glance form, fed by this coordinator.
-            coordinator.makeGlancePage = { [weak owner] context in
-                guard let owner else { throw CockpitBridgeError.unavailable }
-                return try owner.makeGlancePage(context: context)
-            }
+            owner.bindGlance(coordinator)
             application.teGlanceContent = TEGlancePageContent(owner: owner, coordinator: coordinator)
             let openedForGlance = coordinator.onOpened
             coordinator.onOpened = { [weak application] in
@@ -200,6 +213,9 @@ import ModelPlanResources
         owner.settingsSubscriptions = { [weak application] in
             Task { await application?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
         }
+        owner.coordinator?.onTEUpdateAcknowledged = { [weak application] id in application?.acknowledgeTEUpdate(id) }
+        owner.teUpdateAlert = { [weak application] in application?.teUpdateAlert }
+        application.onTEReminderChange = { [weak owner] in owner?.publishTEUpdateReminder() }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
         owner.deckConsent = { [weak application, weak owner] tool, sources in
@@ -236,6 +252,27 @@ import ModelPlanResources
                     controller.cancelConfirmation(id: confirmation.id)
                     return
                 }
+                await controller.confirm(confirmation.id)
+            }
+        }
+        owner.historyConsent = { [weak application, weak owner] tool in
+            guard let application, let owner, let page = owner.currentPage, let window = page.window,
+                  page.isInFront, window.attachedSheet == nil, tool == "antigravity" else { return }
+            let controller = application.scopeConsentEntry.controller
+            guard case .idle = controller.phase, let confirmation = controller.requestAllowHistory(forTool: tool) else { return }
+            let english = owner.appearance.locale == .en
+            let alert = NSAlert()
+            alert.messageText = english ? "Allow Antigravity local history?" : "允许读取 Antigravity 本机历史？"
+            alert.informativeText = english
+                ? "Read local conversation usage and model totals. Permission applies only to Antigravity local history."
+                : "读取本机对话用量和模型总数。此权限仅适用于 Antigravity 本机历史。"
+            alert.addButton(withTitle: english ? "Allow Reading" : "允许读取")
+            alert.addButton(withTitle: english ? "Later" : "以后再说").keyEquivalent = "\u{1b}"
+            Task { @MainActor [weak owner, weak page, weak window] in
+                defer { controller.cancelConfirmation(id: confirmation.id) }
+                guard let page, let window, owner?.currentPage === page, page.isInFront, window.attachedSheet == nil else { return }
+                let reply = await alert.beginSheetModal(for: window)
+                guard reply == .alertFirstButtonReturn, owner?.currentPage === page, window.isVisible else { return }
                 await controller.confirm(confirmation.id)
             }
         }
@@ -349,11 +386,24 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var retryReadings: (() -> Void)?
     var refreshMember: ((String) -> Void)?
+    var teUpdateAlert: (() -> TEUpdateAlert?)?
+    private weak var currentGlancePage: TEGlancePage?
+
+    func publishTEUpdateReminder() {
+        let alert = teUpdateAlert?()
+        currentPage?.bridge.teUpdateAlert = alert
+        currentGlancePage?.bridge.teUpdateAlert = alert
+        coordinator?.updateAppearance(appearance)
+    }
+
     var checkTEUpdates: (() -> Void)?
     var canCheckTEUpdates: (() -> Bool)?
     var hasSubscriptions: () -> Bool = { false }
     var finishTETour: (() -> Void)?
+    var historyConsent: ((String) -> Void)?
     var deckConsent: ((String, Set<String>) -> Void)?
+    /// #2624: the app's entry decision for a close the Deck's page asks for (`teDeckAsksToClose`).
+    var closesDeck: (() -> Bool)?
     var feedback: (() -> Void)?
     var deckTape: ((Date?) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
@@ -399,11 +449,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
 
     func deckSkin(_ preferences: SettingsPreferences) -> CockpitAppearance.Skin {
         guard usesTE else { return preferences.skin == .grey ? .grey : .graphite }
-        switch preferences.te.appearance {
-        case .day: return .teSilver
-        case .night: return .teBlack
-        case .system: return .teSystem
-        }
+        return TEAppearanceRule.deckSkin(preferences.te.appearance)
     }
     init(bundle: URL, settingsStore: SettingsStore) {
         self.bundle = bundle; self.settingsStore = settingsStore
@@ -501,7 +547,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         teFeel = snapshot.preferences.te
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
             redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true)
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
@@ -509,7 +555,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         teFeel = value.snapshot.preferences.te
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
             reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(value.snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off,teTour:usesTE && value.snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true)
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(value.snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off,teTour:usesTE && value.snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
@@ -518,10 +564,26 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         verifiedBundle=verified
         return makePage(context:context,verified:verified)
     }
+    /// Reads macOS light or dark; tests replace it.
+    var systemIsDark: @MainActor () -> Bool = { TEAppearanceRule.systemIsDark(NSApplication.shared.effectiveAppearance) }
+    /// The theme of the Glance page: its plate's finish, by the one rule (`TEAppearanceRule`) from the TE appearance setting.
+    func glanceTheme() -> CockpitAppearance.Theme {
+        TEAppearanceRule.glanceTheme(teFeel.appearance, systemIsDark: systemIsDark())
+    }
+    /// The coordinator builds the Glance page here and asks for its theme at every send.
+    func bindGlance(_ coordinator: EngineCockpitCoordinator) {
+        coordinator.makeGlancePage = { [weak self] context in
+            guard let self else { throw CockpitBridgeError.unavailable }
+            return try self.makeGlancePage(context: context)
+        }
+        coordinator.glanceTheme = { [weak self] in self?.glanceTheme() ?? .night }
+    }
     /// D695 (F01): the Glance form of the same verified page for the native Glance panel.
     func makeGlancePage(context: CockpitEngineContext) throws -> TEGlancePage {
         guard let verified = verifiedBundle else { throw CockpitBridgeError.unavailable }
-        let page = TEGlancePage(bundle: verified, context: context, appearance: appearance)
+        let page = TEGlancePage(bundle: verified, context: context, appearance: appearance.withTheme(glanceTheme()))
+        page.bridge.teUpdateAlert = teUpdateAlert?()
+        currentGlancePage = page
         #if MODELPLAN_TEST_ONLY_SPI
         CommunityCockpitApplicationFactory.verificationGlancePage?(page)
         #endif
@@ -554,11 +616,13 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             shellSession:shell,anchor:{ [weak self] in self?.anchor?() },
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
+        page.bridge.teUpdateAlert = teUpdateAlert?()
         page.hasSubscriptions = hasSubscriptions
         page.makeNativeDeck = { [weak self] in self?.nativeDeck($0, bundle: verified) }
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
         page.widgetFrame = { [weak self] in self?.widgetFrame?() }
+        page.closesThroughEntry = { [weak self] in self?.closesDeck?() ?? false }
         // Spec item 4: a detached cockpit gives the app its Dock icon and Cmd-Tab entry, through the one presence.
         if let presence {
             let adapter = DetachedCockpitPresence(page: page)
@@ -582,6 +646,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     private weak var coordinator: EngineCockpitCoordinator?
     var route: ((TEEntry) -> Void)?
     var onViewChanged: (() -> Void)?
+    func finishDidChange() { coordinator?.refreshGlanceTheme() }
     init(owner: CockpitConsoleOwner, coordinator: EngineCockpitCoordinator) {
         self.owner = owner
         self.coordinator = coordinator
@@ -837,6 +902,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .openWebsite(let link):owner.openWebsite(link.url)
         case .retryReadings:owner.retryReadings?()
         case .refreshMember(let key):owner.refreshMember?(key)
+        case .historyConsent(let tool): owner.historyConsent?(tool)
         case .deckConsent(let tool, let sources):
             owner.deckConsent?(tool, sources)
         // A native drag already performed its feedback locally, including any late web settle.
@@ -856,7 +922,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
+        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.teAcknowledgeUpdate,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
              .glanceToDeck,.glanceOpenMember,.glanceEscape,.glanceDismiss,.glanceConsent:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
@@ -899,7 +965,12 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var isVisibleToUser: Bool { wantsVisible && owner.coordinator?.isVisibleToUser == true }
     var isClosing: Bool { wantsVisible && owner.coordinator?.isClosing == true }
     var deckFrame: CGRect? { wantsVisible ? owner.coordinator?.cockpitFrame : nil }
-    func flashEdge() { if wantsVisible { owner.coordinator?.flashEdge() } }
+    var isOverlapped: Bool { wantsVisible && owner.coordinator?.isOverlapped == true }
+    func goHome() {
+        guard wantsVisible else { return }
+        // Not shown yet: the open that is under way takes the attached place.
+        if owner.coordinator?.presented == true { owner.coordinator?.goHome() } else { owner.shell.detached = false }
+    }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
     func centerCockpit(onDisplay displayFrame: CGRect?) { owner.coordinator?.centerCockpit(onDisplay: displayFrame) }
     func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }
@@ -980,7 +1051,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             let alert = NSAlert()
             alert.icon = NSApplication.shared.applicationIconImage
             if !notice.history {
-                alert.messageText = english ? "The Full Panel can’t open right now" : "完整面板暂时打不开"
+                alert.messageText = english ? "The Deck can’t open right now" : "完整面板暂时打不开"
                 alert.informativeText = notice.fullPanelMessage(english: english)
                 alert.addButton(withTitle: english ? "OK" : "好")
                 if let feedback = owner.feedback {

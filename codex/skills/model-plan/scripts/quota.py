@@ -175,6 +175,7 @@ def session_key(session_id):
 
 
 def read_claude_code(cache, session="", now=None):
+    clock = now  # retention is judged on the caller's clock, as report() gives it
     now = now or dt.datetime.now(dt.timezone.utc)
     st = {"source": "claude-code"}
     raw, status = read_bounded(os.path.join(cache, "observed", "claude-code.json"), 64 << 10)
@@ -211,31 +212,73 @@ def read_claude_code(cache, session="", now=None):
             harness["attribution"] = "current-thread"
         elif session and key:
             harness["attribution"] = "recent-thread"
+        # Sessions share windows only on one endpoint: the top level is the latest writer's, "pools"
+        # holds the others in use (history as "unix=used,..." in each window's cycle).
+        top = s.get("harness") if isinstance(s.get("harness"), dict) else {}
+        # key|since|observed|subscription|endpoint|flags|windows
+        rows = [f for f in (x.split("|") for x in s.get("readings") or [] if isinstance(x, str)) if len(f) == 7]
+        src, endpoint = s, h.get("endpoint") or ""
+        known = [f for f in rows if session and not own and f[0] == session_key(session)]
+        if known:  # its harness entry is gone, but its newest reading names its endpoint
+            newest = max(known, key=lambda f: int(f[2]))[4]
+            names = [""] + [p.get("endpoint") or "" for p in [top] + (s.get("pools") or []) if isinstance(p, dict)]
+            endpoint = next((e for e in names if session_key(e) == newest), None)
+        # Its reading was dropped after it ran on a custom endpoint, or may have been: not known.
+        if session and not own and (session_key(session)[:8] in (s.get("elsewhere") or "").split()
+                                    or not known and s.get("elsewhereFull") is True):
+            endpoint = None
+        if endpoint != (top.get("endpoint") or ""):
+            src = next((p for p in s.get("pools") or [] if isinstance(p, dict) and (p.get("endpoint") or "") == endpoint), {})
+            observed = parse_time(src.get("observedAt")) or observed
+        # Windows go only to a session that has reported one on its endpoint itself.
+        mine = [f for f in rows if session and f[0] == session_key(session) and f[4] == session_key(endpoint)]
+        ident = s.get("identity") if isinstance(s.get("identity"), dict) else {}
+        kept_ref = s.get("windowsRef") if src is s else src.get("subscriptionRef")
+        if src is s and not kept_ref and s.get("windowsUnbound") is not True and endpoint == "":
+            kept_ref = ident.get("subscriptionRef")  # saved before windows carried their own
+        other_account = bool(endpoint == "" and kept_ref and ident.get("subscriptionRef") and kept_ref != ident["subscriptionRef"])
+        if mine and not mine[0][6]:
+            src = {}
         windows = []
-        for w in s.get("windows") or []:
+        for w in src.get("windows") or []:
             kind = w.get("kind") if w.get("kind") in ("five_hour", "weekly", "spend") else "unknown"
             x = window(kind, finite(w.get("usedPercent"), 0, 1000), parse_time(w.get("resetsAt")),
                        parse_time(w.get("observedAt")) or observed, finite(w.get("windowMinutes"), 1, 10**6) or 0)
             for k in ("usedUsd", "limitUsd"):
                 if finite(w.get(k), 0, 1e9) is not None:
                     x[k] = w[k]
-            recent = s.get("recent") if isinstance(s.get("recent"), dict) else {}
+            recent = src.get("recent") if isinstance(src.get("recent"), dict) else {}
             samples = recent.get(kind) if isinstance(recent.get(kind), list) else []
+            history = src.get("history") if isinstance(src.get("history"), dict) else {}
+            if isinstance(history.get(kind), str) and history[kind]:
+                pairs = [f.split("=") for f in history[kind].split(",")]
+                samples = [{"at": from_unix(int(f[0])).isoformat(), "used": float(f[1]), "resetsAt": w.get("resetsAt")} for f in pairs]
             # Snapshots also retain a sparse day; keep the newest readings for the burst rate.
             x["_recent"] = [{"at": parse_time(r.get("at")), "used": finite(r.get("used"), 0, 1000), "resetsAt": parse_time(r.get("resetsAt"))}
                             for r in samples[-64:] if isinstance(r, dict) and parse_time(r.get("at")) and finite(r.get("used"), 0, 1000) is not None]
+            # Disputed by an open session, or recorded under another account: never surplus.
+            x["_disputed"], x["_from_session"] = src.get("conflict") is True or other_account, True
             windows.append(x)
+        # A window goes at its own reset or 24 hours after its observation, whichever is first.
+        held = windows
+        if clock:
+            windows = [x for x in windows if not (x["resetsAt"] and x["resetsAt"] <= clock)
+                       and not (x["observedAt"] and (clock - x["observedAt"]).total_seconds() >= 24 * 3600)]
+        if held:  # the age of the last response, not of the last render, also once all are withdrawn
+            observed = max((x["observedAt"] for x in windows or held if x["observedAt"]), default=observed)
     except (ValueError, AssertionError, AttributeError, TypeError):
         st["status"] = "invalid"
         return [], st
     st["status"] = "ok"
     if not windows:
-        st["reason"] = "Claude Code reported no usage windows (API key or not yet a response this session)"
+        st["reason"] = "Claude Code's last reading is older than 24 hours or its window has reset" if held else \
+            "Claude Code reported no usage windows (API key or not yet a response this session)"
     acct = {"source": "claude-code", "observedAt": observed, "harness": harness, "windows": windows}
-    # The subscription the CLI's status line recorded (a random local reference, never an identity).
-    ident = s.get("identity") if isinstance(s.get("identity"), dict) else {}
+    # The subscription the CLI's status line recorded (a random local reference, never an identity):
+    # the account these windows were recorded under, while it is the signed-in one. A custom endpoint's
+    # windows, and ones recorded before any account was known, do not inherit the signed-in account.
     ref = ident.get("subscriptionRef")
-    if isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{16}", ref) and parse_time(ident.get("observedAt")) \
+    if endpoint == "" and kept_ref == ref and isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{16}", ref) and parse_time(ident.get("observedAt")) \
             and os.environ.get("MODELPLAN_IDENTITY", "").lower() not in ("off", "0", "false"):
         acct["subscription"] = {"subscriptionRef": ref, "status": "verified", "basis": "claude-config", "observedAt": parse_time(ident["observedAt"])}
     return [acct], st
@@ -558,6 +601,7 @@ def read_local(path, now):
 def eval_window(w, now):
     observed = w.get("observedAt")
     recent = w.pop("_recent", [])
+    disputed, from_session = w.pop("_disputed", False), w.pop("_from_session", False)
     w["remainingPercent"] = w["resetsInMinutes"] = w["elapsedPercent"] = w["projectedPercent"] = None
     w["ageMinutes"] = int(max(0, (now - observed).total_seconds() / 60)) if observed else None
     if observed and (now - observed).total_seconds() / 60 > STALE_AFTER:
@@ -604,7 +648,7 @@ def eval_window(w, now):
     rem, time_left = 100 - used, left / length * 100
     if (rem < time_left - PACE_MARGIN and (elapsed >= 0.2 or used >= 50)) or (out is not None and out <= RUNS_OUT_TIGHT) or (rem < 10 and rem < time_left):
         w["pace"] = "tight"
-    elif out is None and rem >= time_left + PACE_MARGIN and rem >= 5:
+    elif out is None and not (from_session and (disputed or w.get("stale"))) and rem >= time_left + PACE_MARGIN and rem >= 5:
         w["pace"] = "surplus"
     else:
         w["pace"] = "on_track"

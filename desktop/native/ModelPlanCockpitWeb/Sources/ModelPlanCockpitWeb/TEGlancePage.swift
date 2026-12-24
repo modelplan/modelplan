@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import WebKit
+import ModelPlanEngineClient
 import ModelPlanWire
 
 /// D695 / spec 1.3 (F01): what the coordinator needs from the TE Glance page. The native Glance panel (#1704) installs
@@ -23,6 +24,7 @@ import ModelPlanWire
   /// kept in a hidden Glance; the next open is fed again.
   func present(_ shown: Bool, offersDeck: Bool)
   func display(_ data: WireCockpitData, ticket: CockpitQueryTicket)
+  func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?)
   func updateAppearance(_ appearance: CockpitAppearance)
   func updateScope(_ key: String)
   func updateRange(_ value: CockpitRange)
@@ -31,6 +33,12 @@ import ModelPlanWire
   func setDetected(_ tools: [CockpitDetectedTool], idle: Bool)
   func clearPrivateViews(adopting: CockpitEngineContext?) async
   func discard()
+}
+
+public extension CockpitGlancePage {
+  func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?) {
+    display(data, ticket: ticket)
+  }
 }
 
 /// #1756: the page's freshness clock while Glance stays open. The TE renderer ages its readings only on a host `tick`,
@@ -91,7 +99,7 @@ import ModelPlanWire
   private let web: CockpitWebView
   private let proxy: TEGlanceMessageProxy
   private var loadStarted = false, pageLoadStarted = false, ending = false
-  private struct Outbound { let code: String, raw: String, done: (@MainActor (Bool) -> Void)? }
+  private struct Outbound { let code: String, raw: String, receipt: DeliveryTrace.DisplayReceipt?, done: (@MainActor (Bool) -> Void)? }
   private var outbox: [Outbound] = []
   private var sending = false
   private var clearWaiters: [CheckedContinuation<Void, Never>] = []
@@ -99,6 +107,7 @@ import ModelPlanWire
   let freshness: TEGlanceFreshness
   public var onReady: (() -> Void)?
   public var onRendered: (() -> Void)?
+  private var deliveryDisplayTrace: DeliveryTrace.DisplayReceipt?
   public var onIntent: ((CockpitIntent) -> Void)?
   public var onClosed: (() -> Void)?
   public var view: NSView { web }
@@ -125,6 +134,23 @@ import ModelPlanWire
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(BundleScheme(bundle), forURLScheme: "modelplan-cockpit")
     config.userContentController.add(messages, name: "cockpit")
+    // Keep the browser's Glance styling available to browser previews. In the native page the hull
+    // and key cast shadows come from the Deck shader below WebKit, including the softened hull edge.
+    config.userContentController.addUserScript(WKUserScript(source: """
+      const nativePlate = new CSSStyleSheet();
+      nativePlate.replaceSync(`
+        #cockpit.te-deck[data-form=glance] { background:none; box-shadow:none }
+        #cockpit.te-deck[data-form=glance] > :is(.te-chassis,.te-face) { display:none }
+        #cockpit.te-deck[data-form=glance] > .te-key {
+          box-shadow:inset 0 calc(-1 * var(--te-key-lip-depth)) 0 var(--te-key-lip),
+            inset 0 var(--te-key-highlight-depth) 0 var(--te-key-highlight)
+        }
+        #cockpit.te-deck[data-form=glance] > .te-key[data-down=true] {
+          box-shadow:inset 0 -1px 0 var(--te-key-lip), inset 0 1px 1px rgba(0,0,0,.12)
+        }
+      `);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, nativePlate];
+      """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     web = CockpitWebView(frame: CGRect(origin: .zero, size: Self.size), configuration: config)
     super.init()
     proxy.owner = self
@@ -170,6 +196,7 @@ import ModelPlanWire
   }
 
   private func sendPresentation() {
+    if let raw = try? bridge.setAppearance(appearance) { send(raw) }
     if let raw = try? bridge.news(news) { send(raw) }
     if let seen, let raw = try? bridge.seen(seen) { send(raw) }
     sendDetected()
@@ -183,8 +210,12 @@ import ModelPlanWire
   }
 
   public func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) {
+    display(data, ticket: ticket, trace: nil)
+  }
+  public func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?) {
     guard shown, !ending, ticket == bridge.queryTicket, let raw = try? bridge.display(data, ticket: ticket) else { return }
-    send(raw)
+    deliveryDisplayTrace = trace
+    send(raw, receipt: trace)
   }
 
   public func updateAppearance(_ appearance: CockpitAppearance) {
@@ -248,7 +279,8 @@ import ModelPlanWire
     shown = false
     freshness.active = false
     clearDeadline?.cancel(); clearDeadline = nil
-    outbox.removeAll()
+    let undelivered = outbox; outbox.removeAll()
+    for message in undelivered { message.receipt?.abandoned(.dropped) }
     if let raw = bridge.unload() {
       web.callAsyncJavaScript("if(window.modelPlanCockpit)window.modelPlanCockpit.receive(raw)", arguments: ["raw": raw],
                               in: nil, in: .page, completionHandler: nil)
@@ -265,12 +297,14 @@ import ModelPlanWire
   // MARK: delivery
 
   /// One message at a time, in host sequence order (the page refuses an older sequence).
-  private func send(_ raw: String, clear: Bool = false, bootstrap: Bool = false, done: (@MainActor (Bool) -> Void)? = nil) {
-    guard !ending else { done?(false); return }
+  private func send(_ raw: String, clear: Bool = false, bootstrap: Bool = false, receipt: DeliveryTrace.DisplayReceipt? = nil,
+                    done: (@MainActor (Bool) -> Void)? = nil) {
+    guard !ending else { receipt?.abandoned(.dropped); done?(false); return }
     let call = clear ? "clear" : "receive"
     let code = (bootstrap ? "await import('modelplan-cockpit://bundle/src/main.js');" : "")
       + "if(!window.modelPlanCockpit)return 'missing';return window.modelPlanCockpit.\(call)(raw)===true?'accepted':'rejected'"
-    outbox.append(Outbound(code: code, raw: raw, done: done))
+    outbox.append(Outbound(code: code, raw: raw, receipt: receipt, done: done))
+    receipt?.installed()
     pump()
   }
   private func pump() {
@@ -279,11 +313,20 @@ import ModelPlanWire
     sending = true
     web.callAsyncJavaScript(next.code, arguments: ["raw": next.raw], in: nil, in: .page) { [weak self] result in
       Task { @MainActor in
+        let outcome: CockpitDeliveryResult
+        switch result {
+        case .success(let value):
+          switch value as? String {
+          case "accepted": outcome = .accepted
+          case "missing": outcome = .missing
+          default: outcome = .rejected
+          }
+        case .failure: outcome = .failed
+        }
+        next.receipt?.delivered(outcome)
         guard let self else { return }
         self.sending = false
-        var accepted = false
-        if case .success(let value) = result { accepted = value as? String == "accepted" }
-        next.done?(accepted)
+        next.done?(outcome == .accepted)
         self.pump()
       }
     }
@@ -310,6 +353,9 @@ import ModelPlanWire
         onReady?()
       }
     case .rendered:
+      let trace = deliveryDisplayTrace
+      deliveryDisplayTrace = nil
+      trace?.rendered()
       if let buffered = bridge.takeBufferedDeadline() { freshness.accept(buffered.value) }
       onRendered?()
     case .action(let intent):

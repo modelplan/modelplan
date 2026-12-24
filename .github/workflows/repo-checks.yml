@@ -1,29 +1,39 @@
 # SPDX-License-Identifier: MIT
 # The small Linux checks that used to be four workflows (source-policy, third-party notices, CLI candidate pin
 # consistency, PR-open gate lint), as one job with named steps, so a PR event takes one runner instead of five.
-# Every step but the third-party notices runs on every event; that one runs when one of its inputs changed.
-# No step is skipped because of the event type: a later event (an edit, a label) cancels the run for the same
-# head, and the run that replaces it must still check that head, or a skipped run would count as green.
+# The expensive steps run once per PR head and base (#2740): a later PR event reuses the finished full checks of an earlier
+# run and repeats only the stack check and the metadata checks. Without exact proof, and on every other event, all steps
+# run (the third-party notices when one of their inputs changed).
+# PR events are queued, so an earlier run records its results, including that proof and the PR skip for notices-macos,
+# before the later run starts. The metadata checks read the current PR, not the event, because events can arrive out of order.
 name: repo checks
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
+  # Merge queue (#2312): ci.yml calls this workflow on the group commit with the decisions of its one shared scope job.
   workflow_call:
+    inputs:
+      queue_run:
+        description: "Merge group only: ci.yml's shared scope decision for this workflow (true or false)"
+        type: string
+    # What each job behind this workflow's result ended as; ci.yml's result job judges them in a merge group.
+    outputs:
+      checks:
+        value: ${{ jobs.checks.result }}
   push:
     branches: [main]
   pull_request:
     # edited and labeled/unlabeled: the gate lint reads the PR body, the candidate pin check the labels and title.
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
-  # Merge queue (D508): every check below runs on the group commit (no path filter, as on push).
-  merge_group:
-    types: [checks_requested]
   workflow_dispatch:
 permissions:
   contents: read
   pull-requests: read
   issues: read
+  actions: read
 concurrency:
   group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  queue: max
+  cancel-in-progress: false
 
 jobs:
   checks:
@@ -37,6 +47,65 @@ jobs:
           # The merge commit, as before; full history for the base script, the PR head and the CLI release tags.
           fetch-depth: 0
           persist-credentials: false
+      # Read-only, and before any repository code runs. The newest full run of this PR and head decides: its completion marker
+      # (below) must also name the tested base, the first parent of the checked-out merge; the event's base value can lag behind.
+      # Anything missing, failed or unreadable leaves reuse=false, so the full checks run.
+      - name: Look for finished full checks of this head and base
+        id: proof
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS' || echo '::warning::The evidence reader failed; the full checks run.'
+          import { execFileSync } from "node:child_process";
+          import { appendFileSync, readFileSync } from "node:fs";
+          const { env } = process, repo = env.GITHUB_REPOSITORY, path = ".github/workflows/repo-checks.yml";
+          const list = async (route, key) => {
+            const response = await fetch(`${env.GITHUB_API_URL}/repos/${repo}${route}`, {
+              headers: { accept: "application/vnd.github+json", authorization: `Bearer ${env.GITHUB_TOKEN}` }, signal: AbortSignal.timeout(10_000) });
+            if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+            const page = await response.json();
+            if (!Array.isArray(page[key]) || page.total_count !== page[key].length) throw new Error(`incomplete ${key}`);
+            return page[key];
+          };
+          let exact = false, base = "", reuse = false, why = "no finished full run of this PR and head";
+          try {
+            const { number, head } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).pull_request;
+            const [, ...parents] = execFileSync("git", ["rev-list", "--parents", "-n", "1", "HEAD"], { encoding: "utf8" }).trim().split(" ");
+            exact = parents.length === 2 && parents[1] === head.sha;
+            if (!exact) throw new Error("the checkout is not a merge of the event's head");
+            base = parents[0];
+            const marker = `Full checks finished: PR ${number} head ${head.sha} base ${base}`;
+            if (env.GITHUB_RUN_ATTEMPT !== "1") throw new Error("a rerun repeats everything");
+            const runs = await list(`/actions/workflows/repo-checks.yml/runs?event=pull_request&head_sha=${head.sha}&per_page=100`, "workflow_runs");
+            const own = runs.find((run) => run.id === Number(env.GITHUB_RUN_ID));
+            if (!own) throw new Error("this run is not listed");
+            const earlier = runs.filter((run) => run.id !== own.id && run.status === "completed" && run.event === "pull_request"
+              && run.workflow_id === own.workflow_id && run.path === path && run.head_sha === head.sha
+              && run.repository?.full_name === repo && run.head_repository?.full_name === repo
+              && run.pull_requests?.some((pr) => pr.number === number))
+              .map((run) => ({ ...run, started: Date.parse(run.run_started_at) })).sort((a, b) => b.started - a.started || b.id - a.id);
+            if (earlier.some((run) => Number.isNaN(run.started))) throw new Error("a run has no start time");
+            // Ten job lists at most; a longer row of reused runs gets a new full run.
+            for (const run of earlier.slice(0, 10)) {
+              const jobs = (await list(`/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`, "jobs")).filter((job) => job.name === "checks");
+              const passed = (name) => jobs.length === 1 && jobs[0].steps?.filter((step) => step.name === name && step.conclusion === "success").length === 1;
+              if (passed("Full checks reused")) continue; // it proves nothing and disproves nothing
+              reuse = run.conclusion === "success" && passed(marker) && jobs[0].conclusion === "success"
+                && jobs[0].run_attempt === run.run_attempt && jobs[0].head_sha === head.sha;
+              why = `run ${run.id} ${reuse ? "finished them" : "is the newest full run and is no proof for this head and base"}`;
+              break;
+            }
+          } catch (error) {
+            why = error.message;
+          }
+          console.log(`${reuse ? "Reusing the full checks" : "Running the full checks"}: ${why}`);
+          appendFileSync(env.GITHUB_OUTPUT, `exact=${exact}\nbase=${base}\nreuse=${reuse}\n`);
+          JS
+      # Later evidence readers pass over a run with this step.
+      - name: Full checks reused
+        if: ${{ steps.proof.outputs.reuse == 'true' }}
+        run: echo 'Only the stack check and the metadata checks run.'
       - name: Scope (which inputs changed)
         id: scope
         run: |
@@ -63,75 +132,127 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify PR stack and undeclared dependencies
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          main=$(git rev-parse refs/remotes/origin/main)
+          # The trusted checker becomes available on main after its introduction.
+          checker=$(git ls-tree "$main" -- scripts/merge-gates/native-stacks.mjs)
+          if [ -z "$checker" ]; then
+            echo '::notice::The trusted stack checker is awaiting its introduction on main.'
+            exit 0
+          fi
+          trusted=$(mktemp -d "$RUNNER_TEMP/pr-stack.XXXXXX")
+          git archive "$main" scripts/merge-gates | tar -xf - -C "$trusted"
+          node "$trusted/scripts/merge-gates/native-stacks.mjs" "$PR_NUMBER" "$PR_HEAD"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       # The workflow policy reads workflows as parsed YAML; hosted images do not ship PyYAML, so it is installed here and
       # MODELPLAN_REQUIRE_YAML makes a missing parser a failure instead of a silent skip.
       - name: Install PyYAML for the workflow policy
+        if: ${{ steps.proof.outputs.reuse != 'true' }}
         run: python3 -m pip install --disable-pip-version-check pyyaml==6.0.2
       - uses: actions/setup-go@v5
-        if: steps.scope.outputs.notices == 'true'
+        if: ${{ steps.proof.outputs.reuse != 'true' }}
         with:
           go-version: '1.24'
           cache-dependency-path: cli/go.sum
 
       # Each check below runs even when an earlier one failed, so one run reports every failure.
       - name: "source-policy: check-source-policy"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node scripts/check-source-policy.mjs
+      - name: Provider literal inventory and shrink-only baseline
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        env:
+          # PR merge commits and historical train dispatches use their own first parent.
+          PROVIDER_LITERAL_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: |
+          git rev-parse --verify "$PROVIDER_LITERAL_BASE^{commit}" >/dev/null
+          node desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs --check-inventory
       - name: "source-policy: i18n pairs (D18)"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node scripts/check-i18n-pairs.mjs && node --test scripts/tests/i18n-pairs.test.mjs
+      - name: "source-policy: train and release workflow syntax (actionlint)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: |
+          archive="$RUNNER_TEMP/actionlint-1.7.12.tar.gz"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$archive"
+          printf '%s  %s\n' '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8' "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          # v1.7.12 predates GitHub's concurrency queue key; workflow-policy still checks queue: max.
+          # It also lacks jobs.<id>.result, which GitHub defines for on.workflow_call.outputs (#2312). The needs context lists
+          # "result" in its own type, so a wrong needs reference still fails.
+          "$RUNNER_TEMP/actionlint" -shellcheck='' -pyflakes='' \
+            -ignore '^unexpected key "queue" for "concurrency" section\.' \
+            -ignore '^property "result" is not defined in object type \{outputs: ' \
+            .github/workflows/ci.yml .github/workflows/train.yml .github/workflows/train-cadence.yml .github/workflows/train-ok.yml \
+            .github/workflows/desktop.yml .github/workflows/macos-release.yml .github/workflows/release.yml .github/workflows/repo-checks.yml
+      - name: "source-policy: once per head and base (#2740)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/repo-checks-reuse.test.mjs
       - name: "source-policy: workflow policy tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node --test scripts/tests/workflow-policy.test.mjs
       - name: "source-policy: auto-merge on approval tests (WP5)"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/auto-merge.test.mjs
       - name: "source-policy: mac-compile plan tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/mac-compile-plan.test.mjs
       - name: "source-policy: mac-compile runner tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/mac-compile-run.test.mjs
       - name: "source-policy: mac-compile sweep tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/mac-compile-sweep.test.mjs
       - name: "source-policy: mac-compile hosted overflow tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/mac-compile-overflow.test.mjs
       - name: "source-policy: rerun-once tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/rerun-once.test.mjs
       - name: "source-policy: hosted retry tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/hosted-retry.test.mjs
       - name: "source-policy: native-headless build seed tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/mac-compile-headless-seed.test.mjs
       - name: "source-policy: changelog tests and fragment check"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/changelog.test.mjs && node scripts/changelog.mjs --check
       - name: "source-policy: plugin version tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/plugin-versions.test.mjs
+      - name: "source-policy: CLI pin command tests"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/pin-cli.test.mjs
       - name: "source-policy: mac-scope tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/mac-scope.test.mjs
       - name: "source-policy: merge-gates tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/merge-gates.test.mjs
+      - name: "source-policy: native stack gate tests"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/merge-gates-native-stacks.test.mjs
       # D507 amendment (owner 2026-12-04, row D563): the pinned source-selection functions and the owner-Mac freshness agent's
       # tests (Linux; the agent itself runs only on an owner Mac). Pins are checked offline always; when a PR touches
       # a pin (registry, reference map) or a privacy rule (docs/readers, consent), the pinned bodies are also fetched at their
       # pinned commits (a mismatch fails) and compared with upstream (a change is a warning; the weekly run turns it into work).
       - name: "source-policy: route selector pins (D507 amendment)"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: |
           set -eu
           node --test scripts/tests/route-selectors.test.mjs scripts/tests/freshness.test.mjs
@@ -141,56 +262,78 @@ jobs:
             node scripts/route-selectors.mjs --check
           fi
       - name: "source-policy: PR-body checker parity with the gate"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/check-pr-body.test.mjs
       - name: "source-policy: merge-gates hosted-leg tests (D314)"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/merge-gates-hosted.test.mjs
-      - name: "source-policy: ci-ok shadow checks linux-ok / mac-ok (WP3)"
-        if: ${{ !cancelled() }}
+      - name: "final.mjs verdict tests"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/ci-ok.test.mjs
+      - name: "source-policy: native CI result producers"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/ci-result-producers.test.mjs scripts/tests/draft-proof.test.mjs
       - name: "source-policy: Linux-only merge queue switch (D587 WP1)"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/queue-mac.test.mjs
+      - name: "source-policy: one shared scope job per merge group (#2312)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        env:
+          MODELPLAN_REQUIRE_YAML: '1'
+        run: node --test scripts/tests/queue-scope.test.mjs
       - name: "source-policy: queue parity, no post-merge-only check (D508)"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/queue-parity.test.mjs
       - name: "source-policy: Mac CI routing table (D512)"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/mac-ci-routing.test.mjs
+      - name: "source-policy: Mac pool selector and runner inventory (#2430)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/pool-select.test.mjs
       - name: "source-policy: main train evidence and green ref (D587 WP2)"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/train.test.mjs
+      - name: "source-policy: main train GUI fallback (#2507)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/train-gui-fallback.test.mjs
+      - name: "source-policy: hosted macOS capacity while trains wait"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/train-capacity.test.mjs scripts/tests/train-cadence.test.mjs
       - name: "source-policy: red train attribution and revert (D587 WP3)"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/train-red.test.mjs
       - name: "source-policy: merge-gates visual check (D489)"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/merge-gates-visual.test.mjs
       - name: "source-policy: GUI test map (D481)"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/gui-test-map.test.mjs
-      - name: "source-policy: dependency wake tests"
-        if: ${{ !cancelled() }}
-        run: node --test scripts/tests/dependency-wake.test.mjs
       - name: "source-policy: workflow reviewer tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/pr-review.test.mjs
       - name: "source-policy: Sol workflow reviewer tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/pr-review-sol.test.mjs
+      - name: "source-policy: Claude reviewer tests"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/pr-review-claude.test.mjs
       - name: "source-policy: no sound or haptics (MOT-2.3-12)"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/no-sound-haptics.test.mjs
+      # #2150: the migration gate. Every reader in cli/internal has a row in docs/adapters/levels.json.
+      # It reads only the checked-out files, so its verdict is fixed by head and base and it takes the #2740 guard.
+      - name: "source-policy: adapter levels inventory (D540)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/adapter-levels.test.mjs
       - name: "source-policy: reader tests"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix reader && npm test --prefix reader
 
       - name: "third-party notices: shipped coverage and generated notices"
-        if: ${{ !cancelled() && steps.scope.outputs.notices == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.notices == 'true' && steps.proof.outputs.reuse != 'true' }}
         run: python3 scripts/third-party-notices.py
       - name: "third-party notices: coverage regressions and missing-entry negative controls"
-        if: ${{ !cancelled() && steps.scope.outputs.notices == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.notices == 'true' && steps.proof.outputs.reuse != 'true' }}
         run: |
           mkdir -p .tmp/notices
           TMPDIR="$GITHUB_WORKSPACE/.tmp/notices" python3 -m unittest discover -s scripts/tests -p test_third_party_notices.py -v
@@ -203,15 +346,43 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: git worktree add -q --detach "$RUNNER_TEMP/pr-head" "$HEAD_SHA"
       - name: "CLI candidate pin: test the candidate gate"
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.proof.outputs.reuse != 'true' }}
         run: python3 -m unittest discover -s "$RUNNER_TEMP/pr-head/desktop/native/tools/distribution" -p test_cli_pin_consistency.py -v
+      - name: "PR-open gate lint: test lint rules"
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.proof.outputs.reuse != 'true' }}
+        run: python3 -m unittest discover -s scripts/tests -p test_pr_open_gate_lint.py -v
+
+      # The proof a later run looks for. The tested merge must be of the event's own head, and every step above must have passed.
+      - name: "Full checks finished: PR ${{ github.event.pull_request.number }} head ${{ github.event.pull_request.head.sha }} base ${{ steps.proof.outputs.base }}"
+        if: ${{ success() && steps.proof.outputs.exact == 'true' && steps.proof.outputs.reuse != 'true' }}
+        run: echo 'Later events for this head and base reuse these checks.'
+
+      # Events can arrive out of order: a late label removal must not turn a newer candidate failure green. So the checks below
+      # judge the current PR, and an event for another head or base branch fails instead of reporting on it. Main may move on
+      # meanwhile: the event keeps its own base commit, which this checkout has.
+      - name: Read the current PR metadata
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          rm -f "$RUNNER_TEMP/pr-event.json"
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from "node:fs";
+          const { env } = process, event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")), was = event.pull_request;
+          const response = await fetch(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/pulls/${was.number}`, {
+            headers: { accept: "application/vnd.github+json", authorization: `Bearer ${env.GITHUB_TOKEN}` }, signal: AbortSignal.timeout(10_000) });
+          if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+          const now = await response.json();
+          if (now.number !== was.number || now.head?.sha !== was.head.sha || now.base?.ref !== was.base.ref) {
+            console.error("::error::The PR has another head or base branch than this event; the run of the newer event decides.");
+            process.exit(1);
+          }
+          writeFileSync(`${env.RUNNER_TEMP}/pr-event.json`, JSON.stringify({ ...event, pull_request: { ...now, base: was.base } }));
+          JS
       - name: "CLI candidate pin: compare candidate or changed native pin to its release tag"
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        run: python3 "$RUNNER_TEMP/pr-head/desktop/native/tools/distribution/check_cli_pin_consistency.py" --repo "$RUNNER_TEMP/pr-head" --event "$GITHUB_EVENT_PATH"
+        run: python3 "$RUNNER_TEMP/pr-head/desktop/native/tools/distribution/check_cli_pin_consistency.py" --repo "$RUNNER_TEMP/pr-head" --event "$RUNNER_TEMP/pr-event.json"
 
-      - name: "PR-open gate lint: test lint rules"
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        run: python3 -m unittest discover -s scripts/tests -p test_pr_open_gate_lint.py -v
       - name: "PR-open gate lint: warn on missing design IDs or unlisted staging"
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
@@ -219,7 +390,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if git show "$BASE_SHA:scripts/pr_open_gate_lint.py" > "$RUNNER_TEMP/pr_open_gate_lint.py" 2>/dev/null; then
-            python3 "$RUNNER_TEMP/pr_open_gate_lint.py"
+            GITHUB_EVENT_PATH="$RUNNER_TEMP/pr-event.json" python3 "$RUNNER_TEMP/pr_open_gate_lint.py"
           else
             echo '::warning::PR-open lint is not yet present on the base branch; verify design IDs and staging manually.'
           fi
@@ -264,21 +435,21 @@ jobs:
           TMPDIR="$GITHUB_WORKSPACE/.tmp/notices" python3 -m unittest discover -s scripts/tests -p test_third_party_notices.py -v
           rm -rf .tmp/notices
 
-  # WP3.1 (merge-pipeline-v2): this workflow's own fail-closed result, the only job linux-ok believes. It runs unless the run was cancelled (a superseded run reports skipped, never a failed result; linux-ok still fails a newest cancelled run) and is
-  # red on a failed, cancelled, unexpectedly skipped or omitted job (scripts/ci-ok/final.mjs). Keep the job id "result"; it
-  # needs every job of this workflow except the macOS legs (mac-tail, notices-macos), which linux-ok reads directly until WP3.2 gives them to mac-ok (scripts/ci-ok/checks.json producers).
+  # Native required check. Always evaluate dependencies, including cancelled and skipped jobs.
   result:
+    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'repo-checks result' || 'repo-checks result (non-admission)' }}
     needs: [checks]
-    if: ${{ !cancelled() }}
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.queue_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # Use the same trusted source as the main-branch merge-gates evaluator.
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/ci-ok
       - name: Every expected job ended as expected
-        if: ${{ !cancelled() }}
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECT: >-

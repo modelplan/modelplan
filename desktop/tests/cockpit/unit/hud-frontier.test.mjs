@@ -21,6 +21,12 @@ test('D386 an off-frontier model is not listed',()=>{
 test('D386 the list is ordered by ability at ★ effort, high to low',()=>{
  assert.deepEqual(frontierFleetOf(shortLabel,data(field),'all').map(m=>m.id),['strong','mid','cheap']);
 });
+test('Rocket model lists retain snapshot dates when the short label has no peer context',()=>{
+ const older={...model('qwen-0902',50,.2),name:'Qwen 3 (0902)'};
+ const newer={...model('qwen-1017',60,.4),name:'Qwen 3 (1017)'};
+ const labels=fleetOf(shortLabel,data([older,newer]),'all').map(m=>m.short);
+ assert.deepEqual(labels,[newer.name,older.name]);
+});
 test('D386 the scope switch changes the list',()=>{
  const d=data([...field,model('claude-a',50,.2,'anthropic'),model('claude-b',60,.5,'anthropic')]);
  const members=cockpitMembers(d),claude=members.find(m=>m.row.id==='claude');

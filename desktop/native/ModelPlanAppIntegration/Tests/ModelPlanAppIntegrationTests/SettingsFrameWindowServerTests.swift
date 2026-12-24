@@ -112,7 +112,7 @@ import ModelPlanWire
         await app.reload()
         try await app.editor.commit(SettingsB21Edit.language(.chinese))
 
-        let before = Set(NSApp.windows.map(\.windowNumber))
+        let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         await host.present(origin: .userInitiated)
         let first = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
         XCTAssertEqual(first.title, "设置")
@@ -121,9 +121,90 @@ import ModelPlanWire
         try await app.editor.commit(SettingsB21Edit.language(.english))
         try await app.editor.commit(TESurfaceEdit.appearance(.night))
         await host.present(origin: .userInitiated)
-        let second = try XCTUnwrap(NSApp.windows.first { $0 !== first && !before.contains($0.windowNumber) && $0.isVisible })
-        XCTAssertFalse(first.isVisible)
+        let second = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
+        XCTAssertTrue(second === first, "The live preview replaces the frame in the same window")
         XCTAssertEqual(second.title, "Settings")
         XCTAssertEqual((second.contentView as? TEWindowFrame)?.finish, .black)
+    }
+
+    /// #2007: rebuilding the frame for new inputs keeps the place the user moved it to.
+    func testRebuiltFrameKeepsThePlaceTheUserMovedItTo() async throws {
+        let name = "P239Placement-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
+        let app = try application()
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        defer { host.suspend() }
+        await app.reload()
+        try await app.editor.commit(SettingsB21Edit.language(.chinese))
+
+        var seen = Set(NSApp.windows.map(\.windowNumber))
+        func presentNewFrame() async throws -> NSWindow {
+            await host.present(origin: .userInitiated)
+            let window = try XCTUnwrap(NSApp.windows.first { !seen.contains($0.windowNumber) && $0.isVisible })
+            seen.insert(window.windowNumber)
+            return window
+        }
+
+        let first = try await presentNewFrame()
+        let visible = try XCTUnwrap(first.screen ?? NSScreen.main).visibleFrame
+        first.setFrameOrigin(NSPoint(x: visible.minX + 20, y: visible.minY + 30))
+        let chosen = first.frame.origin
+        first.close()
+
+        await host.present(origin: .userInitiated)
+        XCTAssertTrue(first.isVisible, "unchanged inputs reopen the same window")
+        XCTAssertEqual(first.frame.origin, chosen)
+        first.close()
+
+        try await app.editor.commit(SettingsB21Edit.language(.english))
+        let second = try await presentNewFrame()
+        XCTAssertEqual(second.title, "Settings")
+        XCTAssertEqual(second.frame.origin, chosen)
+
+        // A place on no display (it was unplugged) is not carried over.
+        second.close()
+        let farRight = NSScreen.screens.map(\.frame.maxX).max() ?? 0
+        second.setFrameOrigin(NSPoint(x: farRight + 2000, y: visible.minY + 30))
+        try await app.editor.commit(TESurfaceEdit.appearance(.night))
+        let third = try await presentNewFrame()
+        XCTAssertTrue(NSScreen.screens.contains { $0.visibleFrame.intersects(third.frame) })
+    }
+}
+
+extension SettingsFrameWindowServerTests {
+    func testPageSelectionFitsTheContentAndLinksKeyboardFocus() async throws {
+        let name = "P240Pages-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
+        let app = try application()
+        await app.reload()
+        try await app.editor.commit(SettingsB21Edit.language(.chinese))
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: {
+            var environment = SettingsEnvironment()
+            environment.reduceMotion = true
+            return environment
+        }, internalDefaults: defaults)
+        defer { host.suspend() }
+        let before = Set(NSApplication.shared.windows.map(\.windowNumber))
+        await host.present(origin: .userInitiated)
+        let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        let top = window.frame.maxY
+        for id in ["models", "privacy", "appearance", "widget", "general"] {
+            let key = try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-" + id })
+            key.performClick(nil)
+            frame.layoutSubtreeIfNeeded()
+            let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
+            XCTAssertEqual(frame.bounds.height, max(356, page.contentHeight + 40), accuracy: 0.5, id)
+            XCTAssertEqual(window.frame.maxY, top, accuracy: 1, id)
+            XCTAssertTrue(frame.navigationKeys.last?.nextKeyView === page.controls.first, id)
+            XCTAssertTrue(page.controls.last?.nextKeyView === frame.navigationKeys.first, id)
+            let first = try XCTUnwrap(page.controls.first)
+            XCTAssertTrue(window.makeFirstResponder(first), id)
+            XCTAssertTrue(window.firstResponder === first, id)
+        }
     }
 }

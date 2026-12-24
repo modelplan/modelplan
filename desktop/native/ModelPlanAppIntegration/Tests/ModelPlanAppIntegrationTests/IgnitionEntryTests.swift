@@ -5,7 +5,8 @@ import ModelPlanSettings
 @testable import ModelPlanAppIntegration
 
 /// The cockpit as the ignition sees it: showing or not, attached to the menu bar or detached (D204 v3).
-@MainActor private final class IgnitionConsole: EngineRowsConsoleSurface {
+/// `IgnitionHoldEntryTests` uses the same stand-in.
+@MainActor final class IgnitionConsole: EngineRowsConsoleSurface {
     var opens: [Bool] = [], closes = 0
     var showing = false, detached = false
     /// Covered by other windows, on another Space or minimised; an open brings it to the front.
@@ -18,6 +19,8 @@ import ModelPlanSettings
     var isShowing: Bool { showing }
     var isDetached: Bool { detached }
     var isInFront: Bool { !behindOtherWindows }
+    var isVisibleToUser: Bool { showing }
+    var isOverlapped: Bool { behindOtherWindows }
     func requestClose() { closes += 1; showing = false; onShowingChanged?() }
     /// The page's own close (the title strip's close key, an outside click).
     func closeFromPage() { showing = false; onShowingChanged?() }
@@ -27,8 +30,11 @@ import ModelPlanSettings
 /// detached, it always brings the cockpit to the front and never closes it. Normal entry: the real application and
 /// Dock host; the ignition is pressed through the Dock button's own action. Only the cockpit window is a stand-in
 /// (its bring-to-front and placement are tested on the real controller in `CockpitIgnitionVisibilityTests`).
+/// D204 is the Rocket ignition's rule. The application's own Dock host draws the TE widget, whose top key follows #2624,
+/// so the Rocket button is pressed on a Rocket Dock host wired to the application's ignition action.
 @MainActor final class IgnitionEntryTests: XCTestCase {
     private var console: IgnitionConsole?
+    private var rocket: StaticDockPreviewHost?
 
     private func makeApp() async throws -> EngineDockMenuApplication {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ign-entry-" + UUID().uuidString)
@@ -40,12 +46,20 @@ import ModelPlanSettings
             settingsStore: store, createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment,
             makeConsole: { [weak self] _ in let surface = IgnitionConsole(); self?.console = surface; return surface }, activateSettings: {})
         await app.prepare(); app.allowDockPresentation()
-        addTeardownBlock { @MainActor in app.composition.dock.close() }
+        addTeardownBlock { @MainActor [weak self] in self?.rocket?.close(); app.composition.dock.close() }
         return app
     }
-    /// The ignition button's own action, as a click on it sends it.
+    /// The Rocket ignition button's own action, as a click on it sends it.
     private func pressIgnition(_ app: EngineDockMenuApplication) {
-        XCTAssertTrue(NSApp.sendAction(NSSelectorFromString("ignitionPressed"), to: app.composition.dock, from: nil))
+        if rocket == nil {
+            let dock = StaticDockPreviewHost(currentDate: app.composition.currentDate, createsNativePanels: false,
+                                             nativeEnvironment: normalEntryTestEnvironment)
+            dock.pressIgnition = app.composition.dock.pressIgnition
+            dock.setPresentationAllowed(true)
+            rocket = dock
+        }
+        XCTAssertNotNil(rocket?.pressIgnition, "the application wired its ignition action")
+        XCTAssertTrue(NSApp.sendAction(NSSelectorFromString("ignitionPressed"), to: rocket, from: nil))
     }
 
     /// G3-94: attached, a press opens and a press while it is open closes it (it used to open it again).
@@ -73,6 +87,52 @@ import ModelPlanSettings
         pressIgnition(app)
         XCTAssertEqual(console.closes, 1)
         XCTAssertEqual(console.opens.count, 1)
+    }
+
+    func testAttachedIgnitionRaisesCockpitBehindAnotherApp() async throws {
+        _ = NSApplication.shared
+        let app = try await makeApp()
+        pressIgnition(app)
+        let console = try XCTUnwrap(console)
+        console.behindOtherWindows = true
+
+        pressIgnition(app)
+
+        XCTAssertEqual(console.opens, [true, true])
+        XCTAssertEqual(console.closes, 0)
+        XCTAssertTrue(console.isShowing && console.isInFront)
+    }
+
+    /// #2624 row 8 through the application: a covered Deck comes to the front first, the next press closes it.
+    func testTEWidgetEntriesRaiseACoveredDeckAndThenCloseIt() async throws {
+        _ = NSApplication.shared
+        let app = try await makeApp()
+        app.showConsole()
+        let console = try XCTUnwrap(console)
+        var selected: [TEDeckScope] = []
+        app.selectTEDeckScope = { selected.append($0) }
+        app.teDeckScope = { selected.last ?? .all }
+        app.teEntry.doubleClickMs = { 0 }
+
+        let point = CGPoint(x: 100, y: 100)
+        for subscription in ["codex#1", nil] as [String?] {
+            console.behindOtherWindows = true
+            XCTAssertTrue(console.isVisibleToUser)
+            XCTAssertTrue(app.teWidgetEntry(subscriptionID: subscription, at: point))
+            XCTAssertTrue(console.isInFront)
+        }
+
+        XCTAssertEqual(console.opens.count, 3, "each widget click brings the existing cockpit forward")
+        XCTAssertEqual(selected, [.subscription("codex#1")], "the mark brings the Deck forward as it is")
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "codex#2", at: point))
+        XCTAssertEqual(selected.last, .subscription("codex#2"))
+        XCTAssertEqual(console.opens.count, 3, "the uncovered Deck only changes its content")
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "codex#2", at: point))
+        XCTAssertEqual(console.closes, 1, "the cell it shows closes it")
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: nil, at: point))
+        XCTAssertEqual(selected.last, .all)
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: nil, at: point))
+        XCTAssertEqual(console.closes, 2, "and so does the mark on top")
     }
 
     /// Closed by its own title-strip close key, the cockpit opens again on the next press.

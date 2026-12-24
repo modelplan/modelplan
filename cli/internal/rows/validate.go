@@ -346,12 +346,12 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if !limitKeys[w.LimitKey] || !poolKeys[w.PoolKey] {
 			return fail("window key allow-lists")
 		}
-		expectedLabel := windowLabel(w.Role, w.LimitKey, w.ModelScope, "")
+		expectedLabel := windowLabel(w.Role, w.DurationSeconds, w.LimitKey, w.ModelScope, "")
 		if expectedLabel != w.Label && w.ModelScope != nil {
 			// A named unknown scope: the label must be the safe form of a name some input window carried.
 			for _, account := range in.Accounts {
 				for _, raw := range account.Windows {
-					if candidate, ok := modelScope(raw.ModelIDs); ok && reflect.DeepEqual(candidate, w.ModelScope) && windowLabel(w.Role, w.LimitKey, w.ModelScope, SafeScopeName(raw.ScopeName)) == w.Label {
+					if candidate, ok := modelScope(raw.ModelIDs); ok && reflect.DeepEqual(candidate, w.ModelScope) && windowLabel(w.Role, w.DurationSeconds, w.LimitKey, w.ModelScope, SafeScopeName(raw.ScopeName)) == w.Label {
 						expectedLabel = w.Label
 					}
 				}
@@ -361,6 +361,16 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 						if otherModelLabel(i, n) == w.Label && isOtherModel(WindowInput{OtherModel: true}, w.ModelScope, w.LimitKey) {
 							expectedLabel = w.Label
 						}
+					}
+				}
+			}
+		}
+		if expectedLabel != w.Label && w.ModelScope == nil {
+			// A shared pool named by the one family its model list holds: an input window of that pool carried the name.
+			for _, account := range in.Accounts {
+				for _, raw := range account.Windows {
+					if limitKey(raw.Limit) == w.LimitKey && windowLabel(w.Role, w.DurationSeconds, w.LimitKey, nil, SafeScopeName(raw.ScopeName)) == w.Label {
+						expectedLabel = w.Label
 					}
 				}
 			}
@@ -397,10 +407,13 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		default:
 			return fail("reset mode")
 		}
+		if w.ExpiresAt != nil && (w.ResetsAt != nil || w.ResetMode != ResetModeUnknown || PlanWide(w)) {
+			return fail("one-time window")
+		}
 		if w.RemainingPercent != nil && finite(w.RemainingPercent, 0, 100) == nil {
 			return fail("percentage")
 		}
-		for _, at := range []*time.Time{w.ResetsAt, w.ObservedAt, w.ValidUntil, w.DisplayUntil, w.NextChangeAt} {
+		for _, at := range []*time.Time{w.ResetsAt, w.ExpiresAt, w.ObservedAt, w.ValidUntil, w.DisplayUntil, w.NextChangeAt} {
 			if at != nil && !validTime(at) {
 				return fail("window time")
 			}

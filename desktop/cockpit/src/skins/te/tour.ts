@@ -50,7 +50,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
       <div class="te-tour-controls">
         <button type="button" data-tour="next">${step === highlights.length ? 'Enter' : '→'} ${forward}</button>
         ${step > 1 ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}
-        <span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${words.skip}</button>
+        ${step < highlights.length ? `<span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${words.skip}</button>` : ''}
       </div>`;
     for (const node of [shade, border]) {
       [node.style.left, node.style.top, node.style.width, node.style.height] = spot.map(value => `${value}px`);
@@ -96,7 +96,10 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
         .filter(node => (guide.contains(node) || allows(node)) && node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       const next = event.shiftKey ? (index <= 0 ? buttons.length - 1 : index - 1) : (index + 1) % buttons.length;
-      event.preventDefault(); buttons[next].focus();
+      event.preventDefault();
+      root.dataset.kbdNav = '';
+      // The strip reaches past the screen at step 4: scrolling it into view would slide it under the card.
+      buttons[next]?.focus({ preventScroll: true });
       return true;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) { event.preventDefault(); return true; }

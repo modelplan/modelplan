@@ -9,22 +9,31 @@
 //   field yet, so they are not listed.
 // - ALR-51 (WP-11, V1-FINAL §11, §12): a subscription that cannot be read, and a retained (stale) reading, are grey:
 //   list-only, never lit, never a column wash; a grey row opens Settings › Subscriptions.
-// Every red, amber and unreadable line is the one shared sentence (study/rocket-r1/alert-sentence.js, ALR-50).
+// Every red, amber and unreadable line is the one shared sentence (shared/runtime/alert-sentence.js, ALR-50).
 import type {WireCockpitData} from '../generated/wire.js';
 import {cockpitMembers,unseenMembers} from './members.js';
 import {reserveSoon} from './reserve-expiry.js';
 import {newsLive,newsMark} from './news-clock.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
+import {exactMoment} from './reset-lifecycle.js';
+import {dayOffset} from './calendar-time.js';
 import {currentWindow,runOutMinutes,windowIsFull} from './prototype-data-adapter.js';
-import {adviceAction,alertSentence,isUnreadable,openSettingsAction,resetsAvailable,unreadableCauseKey,type Both} from '../study/rocket-r1/alert-sentence.js';
-import {quotaColour} from '../study/rocket-r1/quota-colour.js';
-import {tables} from '../study/rocket-r1/i18n.js';
-import {relativeMoment,dhm} from '../study/rocket-r1/mfd-pages/fmt.js';
-import '../study/rocket-r1/strings/common.js';
-import '../study/rocket-r1/strings/mfd.js';
-import '../study/rocket-r1/strings/host.js';
+import {adviceAction,alertSentence,isUnreadable,openSettingsAction,resetsAvailable,unreadableCauseKey,type Both} from '../shared/runtime/alert-sentence.js';
+import {quotaColour} from '../shared/runtime/quota-colour.js';
+import {tables} from '../shared/runtime/i18n.js';
+import {relativeMoment,dhm,hm,wd,md} from '../shared/runtime/mfd-pages/fmt.js';
+import '../shared/runtime/strings/common.js';
+import '../shared/runtime/strings/mfd.js';
+import '../shared/runtime/strings/host.js';
 
 export type CautionLevel='red'|'amber';
+/** #2702: an announced exact moment as a clock time (the relative form drops the minutes past one day): 20:42 today, its
+ *  weekday 1 to 6 local calendar days ahead (as on the time strip, so a week away never reads as today), else its date. */
+function clockMoment(at:number,ui:{now:number;lang:'en'|'zh-CN'}):string {
+ const days=dayOffset(ui.now,at);
+ if(days===0)return hm(at);
+ return `${days>=1&&days<=6?wd(at,ui):md(at,ui)} ${hm(at)}`;
+}
 /** ALR-51: red and amber light the lamp; blue (announced, not yet in effect) and grey (unreadable) are list-only. */
 export type AlertLevel=CautionLevel|'blue'|'grey';
 /** D474 §4.1 (C41): only a quota condition lights the lamp, washes a column, colours a page arrow or a subscription's
@@ -77,8 +86,11 @@ const nameOf=(row:{name:{en:string;zh:string}},lang:'en'|'zh-CN')=>lang==='en'?r
 const LADDER=['Low','Med','High','XHigh','Max'] as const;
 const ladderLevel=(v:unknown)=>{if(typeof v!=='string')return -1;const aliases:Readonly<Record<string,number>>={low:0,med:1,medium:1,high:2,xhigh:3,max:4};return aliases[v.toLowerCase()]??-1;};
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
+/** The limits Go uses to raise an unread record (cli/internal/appserver/unread.go): critical to 25 %, warning to 50 % or a trusted run-out. */
+const unreadBacked=(severity:string,remaining:number,forecast:boolean)=>severity==='critical'?remaining<=25:severity==='warning'?remaining<=50||forecast:true;
 
-export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yellowBelow?:number,engineUnread=false):CautionItem[] {
+/** `trustedRunOut` (Q2): Go's trusted run-out of a window, in ms, or null. TE passes it; the frozen Rocket keeps its own join. */
+export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yellowBelow?:number,engineUnread=false,trustedRunOut?:(member:string,window:string)=>number|null):CautionItem[] {
  const lamp:{item:CautionItem;remaining:number;resetAt:number}[]=[],list:CautionItem[]=[],grey:CautionItem[]=[];
  const unread = new Map((engineUnread ? data.projection.unread?.records ?? [] : []).map(record =>
   [JSON.stringify([record.source,record.subscriptionRef,record.windowId]),record]));
@@ -121,13 +133,14 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    if(!currentWindow(account,w,now)||w.remainingPercent===null)continue;
    if(w.remainingPercent<=0&&windowIsFull(data,row.id,account,w,now))continue;// D507: full at 100%, no used-up alert
    const resetAt=w.resetsAt?Date.parse(w.resetsAt):NaN,resetMinutes=Number.isFinite(resetAt)&&resetAt>now?(resetAt-now)/60000:null;
-   const out=runOutMinutes(data,row.id,account,w,now,true);
+   const runOut=trustedRunOut?.(key,w.id)??null,out=trustedRunOut?(runOut===null?null:(runOut-now)/60000):runOutMinutes(data,row.id,account,w,now,true);
    const quota={window:w.label,remaining:w.remainingPercent,runOutMinutes:out,resetMinutes};
    const at=Date.parse(account.observedAt??'');
    const s=alertSentence({kind:'quota',subscription:subscription(row),...quota});
    const record=unread.get(JSON.stringify([row.id,key,w.id]));
    const unreadID=record?{unreadID:record.id}:{};
-   const severity=record?.severity ?? quotaColour(w.remainingPercent,{forecast:out!==null,red:redBelow,yellow:yellowBelow});
+   // P2-28: Go's record only counts while the reading shown still backs its severity; a run-out the display no longer trusts drops it.
+   const severity=record&&unreadBacked(record.severity,w.remainingPercent,out!==null)?record.severity:quotaColour(w.remainingPercent,{forecast:out!==null,red:redBelow,yellow:yellowBelow});
    if(severity==='normal'||severity==='none')continue;
    if(severity==='warning'){
     lamp.push({remaining:w.remainingPercent,resetAt:Number.isFinite(resetAt)?resetAt:Infinity,item:{id:JSON.stringify([key,w.id,w.resetsAt,'amber']),stable:JSON.stringify([key,w.id,'amber']),level:'amber',topic:'quota',...unreadID,who:subscription(row),at,quota,member:key,...(Number.isFinite(resetAt)?{cycle:resetAt}:{}),text:s.text,short:s.short,...detail}});
@@ -154,8 +167,8 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    addUnreadable(row,key,code,account);
   }
  }
- // CKP-MFD-28 (study mfd-adapter.js resetAlert): an announced public reset is placed at its window's middle, to the
- // half hour; a date-only or missing schedule has no time to show. Never the user's own reset.
+ // CKP-MFD-28 (study mfd-adapter.js resetAlert): an announced exact moment is shown as its clock time, to the minute (#2702); an announced
+ // time range is placed at its window's middle, to the half hour; a date-only or missing schedule has no time to show. Never the user's own reset.
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   // D466 / DOCK-3.7-05: an announcement is listed for its news clock only (30 min after a look, 3 present hours, 24 h).
   if(!newsLive(e,data,now))continue;const m=members.find(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id)));if(!m)continue;// a plan-scoped announcement belongs to that plan's subscription only (CKP-MFD-56)
@@ -165,8 +178,8 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
   if(e.status==='confirmed'){list.push({id,stable,level:'blue',topic:'news',dot:'solid',at:Date.parse(e.confirmedAt??e.publishedAt),news:newsMark(e),member:m.key,text:both(bank?'mfd.alBankedConf':'mfd.alResetConf',lang=>({s:s(lang)}))});continue;}
   const from=e.schedule?Date.parse(e.schedule.from):NaN,through=e.schedule?Date.parse(e.schedule.through):NaN;
   const mid=e.schedule&&e.schedule.precision!=='date'&&Number.isFinite(from)?Number.isFinite(through)?(from+through)/2:from:null;
-  const at=mid===null?null:Math.round(mid/(30*60000))*30*60000;
-  list.push({id,stable,level:'blue',topic:'news',dot:'hollow',at:Date.parse(e.publishedAt),news:newsMark(e),member:m.key,text:at===null?both(bank?'mfd.alBankedSoon':'mfd.alResetSoon',lang=>({s:s(lang)})):both(bank?'mfd.alBankedAnn':'mfd.alResetAnn',lang=>({s:s(lang),at:relativeMoment(at,{now,lang})}))});
+  const exact=exactMoment(e.schedule),at=exact??(mid===null?null:Math.round(mid/(30*60000))*30*60000);
+  list.push({id,stable,level:'blue',topic:'news',dot:'hollow',at:Date.parse(e.publishedAt),news:newsMark(e),member:m.key,text:at===null?both(bank?'mfd.alBankedSoon':'mfd.alResetSoon',lang=>({s:s(lang)})):both(bank?'mfd.alBankedAnn':'mfd.alResetAnn',lang=>({s:s(lang),at:exact===null?relativeMoment(at,{now,lang}):clockMoment(exact,{now,lang})}))});
  }
  // D474 §3.3 / §5.1 (C7, C41): banked resets that expire within 48 hours (the shared reserveSoon rule), one amber line
  // per subscription. Counted in the list, never lit: no lamp, wash, arrow or ring; no bullet (amber words say it).

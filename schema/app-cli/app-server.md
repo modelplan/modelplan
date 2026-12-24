@@ -72,6 +72,17 @@ Notification:
 - **Sequence.** `sequence` orders `rows/changed` within one session only. `rows/subscribe` returns the current projection with its `sequence`. The app then drops any notification in the same session whose sequence is lower or equal.
 - **Generation floor.** The app keeps a committed consent-generation floor across sessions, and a new session never lowers it. The app drops any projection, query result or consent fact older than the floor.
 
+## Hidden subscriptions
+
+- `initialize.doNotRead` carries the list before the first automatic read; `reads/exclude` replaces it. A `refresh/request` sent after a list is handled after it. An engine that never received a list reads everything.
+- A member id is the `subscriptionRef`, or `<row id>#<route>` for the only unverified account of a route.
+- The scheduler starts no scheduled read and no refresh without `member` for a listed subscription. Such a scope is answered with `disabledReason: "withheld"`. A `member` refresh is the user's explicit choice and still runs. Local logs are still read.
+- A list that arrives before the request to the provider is sent stops the read. A request that was already sent is not withdrawn.
+- When a subscription leaves the list, the engine reads it at once, as a user's refresh: the provider's floor, back-off and `Retry-After` still apply. No new consent is needed.
+- **One login per tool.** While the known account is hidden, the tool is not read, so the engine does not notice that another account signed in. **The new account appears after the hidden subscription is shown again.** A tool with separate profiles skips only the hidden ones.
+- **No account in the rows.** The list is matched against the accounts in the rows. When a tool's rows name none (first read, a sign-in change seen locally, consent granted again, or a failed reading that aged out), one read finds out whose login it is. For a listed account it stops before the usage request and keeps only the `subscriptionRef`, so the row names the account without any value; the next read is withheld. [ADR 0002](../../docs/adr/0002-engine-owned-rows.md) lists what each tool needs for this.
+- Rows are never filtered by the list.
+
 ## Flow control
 
 - **Frames.**
@@ -123,9 +134,11 @@ Notification:
 | `credentials/request` | server → app | Ask the app to read a credential | first candidate |
 | `credentials/result` | app → server | Outcome, and the token on success | first candidate |
 | `refresh/request` | app → server | Ask for refreshes within the shared budget | first candidate |
-| `system/signal` | app → server | One fact the app saw: `wake`, `network_lost` or `network_returned`, with its age `agoMs`. The engine alone decides what it means for reads. What happened before the engine started travels in `initialize.signals`. Capability `systemSignalsV1` | beta.6 (D791) |
+| `system/signal` | app → server | One fact the app saw: `wake`, `network_lost` or `network_returned`, with its age `agoMs`. The engine alone decides what it means for reads. What happened before the engine started travels in `initialize.signals`. Capability `systemSignalsV1`. `unlock` (capability `credentialRecoveryV1`, #2157) is sent only here, after the handshake: an engine that does not know the kind refuses an `initialize` that names it. An unlock lets a credential read that failed as `temporarily_unavailable` run again early, once; it changes no provider budget | beta.6 (D791) |
+| `reads/exclude` | app → server | The do-not-read list: `members`, the ids of the subscriptions hidden in the app. It replaces the earlier list and lasts for the session. See "Hidden subscriptions". Capability `readExclusionsV1` | #2672 |
 | `plugin/install` | app → server | Same contract as `plugin install --json` | first candidate |
-| `readerkey/set`, `readerkey/test`, `readerkey/remove`, `readerkey/status` | app → server | Manual key for GLM or OpenCode Go (D90). One `ReaderKeyParams` (`provider`, `region`, `key`), one `ReaderKeyResult` (`present`, `region`, one outcome word). The key travels only in set and test params, is stored in a 0600 file in the app support directory, is sent only to the official host of its region, and is never echoed. Capability `reader_key` | first candidate |
+| `readerkey/set`, `readerkey/test`, `readerkey/remove`, `readerkey/status` | app → server | Manual key for GLM or OpenCode Go (D90). One `ReaderKeyParams` (`provider`, `region`, `key`), one `ReaderKeyResult` (`present`, `region`, one outcome word). The key travels only in set and test params, is stored in a 0600 file in the app support directory, is sent only to the official host of its region, and is never echoed. `inKeychain` says that the app holds the key instead of the file (P2-54). `test` without a key tests the saved one: only while the key's own scope is allowed (otherwise `not_allowed`, and the key is neither read nor sent), and a key the app holds is asked for with `credentials/request` (`keychain_unavailable` when it cannot be read). Capability `reader_key` | first candidate |
+| `readerkey/handoff`, `readerkey/moved`, `readerkey/kept` | app → server | For an app that keeps pasted keys in its own Keychain items (P2-54). `handoff` answers once per session with the file's key (`ReaderKeyHandoff`, an empty key when there is none), as a private reply under the key's own scope that a consent change before delivery turns into `consent_changed`; `moved` drops that exact key from the file after the app wrote the item, read it back and compared it; `kept` records a newly pasted key that is already in its item. `moved` and `kept` take no key and answer with `ReaderKeyResult`. From then on the engine asks with `credentials/request` for the key's own scope (`zai.account_usage.api_key`, `opencodego.account_usage.api_key`), never interactive. Capability `readerKeyVaultV1`, which the client must declare | P2-54 |
 | `history/import_start` | app → server | `{days 1..371, firstRun}`; starts the local usage-history import in the background and answers at once with its `HistoryImportStatus` (usually running; a fast run may already be done). `busy` while one runs. Capability `history_import_v1` | v1 (HIST-IMP-01) |
 | `history/import_status` | app → server | `{}` → `HistoryImportStatus` (phase, files done/total, coverage, imported rows, first-run marker, and `revision`, which changes exactly when a run settles or imported history is removed, so a client refreshes imported-history views once per operation; older engines omit it). Read-only: reads `imported.json` only, never a log | v1 |
 | `history/import_cancel` | app → server | `{}`; stops a running import before it writes anything, answers when it has stopped | v1 |
@@ -203,6 +216,11 @@ type InitializeParams struct { // the only app request that carries sessionId
 	ProtocolVersion string   `json:"protocolVersion"` // "1.0"
 	AppVersion      string   `json:"appVersion"`
 	Capabilities    []string `json:"capabilities"`
+	DoNotRead       *ReadExclusions `json:"doNotRead,omitempty"` // the subscriptions hidden in the app
+}
+
+type ReadExclusions struct { // also the params of reads/exclude
+	Members []string `json:"members"` // at most 1000
 }
 
 type InitializeResult struct {
@@ -261,7 +279,7 @@ type CredentialRequest struct { // server -> app
 
 type CredentialResult struct { // app -> server; the only message that may carry a token
 	OperationID string     `json:"operationId"`
-	Outcome     string     `json:"outcome"` // "ok" | "canceled" | "denied" | "not_found" | "interaction_required" | "timeout" | "error"
+	Outcome     string     `json:"outcome"` // "ok" | "canceled" | "denied" | "not_found" | "interaction_required" | "timeout" | "error" | "login_expired" | "temporarily_unavailable" (only when both sides negotiated credentialRecoveryV1)
 	AccessToken *string    `json:"accessToken,omitempty"` // only when Outcome == "ok"
 	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
 }
@@ -287,7 +305,7 @@ type MemberRefreshResult struct {
 type RefreshScheduled struct { // result; deferral is a normal result, not an error
 	Scope          string    `json:"scope"`
 	At             time.Time `json:"at"`
-	DisabledReason *string   `json:"disabledReason,omitempty"` // "cooldown" | "read_only" | "offline" | "policy_pending"
+	DisabledReason *string   `json:"disabledReason,omitempty"` // "cooldown" | "read_only" | "offline" | "policy_pending" | "withheld"
 }
 
 type HistoryQueryParams struct {
@@ -473,3 +491,16 @@ With this capability, each row and account with a granted live scope has a
 lower bound, including a stable past timestamp when the reader is already due;
 `null` means the deadline or member binding is unknown. The timestamp is not
 permission to bypass the server's admission, in-flight or budget checks.
+
+### Publication cache status
+
+Clients that negotiate `cockpitPublicationStateV1` receive optional
+`publicationState` in rows and cockpit projections and cockpit details.
+`current` and `stale` describe a verified cached revision (stale means no
+successful pointer check within 48 hours). `absent` means there is no cached
+revision, and `rejected` means the cache could not be read or verified. A rejected
+cache supplies no publication models, prices or official reset events. Independent
+fallback observations retain their own provenance. The cockpit's publication,
+models, prices, reset events and calendar are derived from the same captured
+revision. The on-disk state, manifest and content-addressed object formats are
+unchanged. Older clients receive the existing projection without this field.

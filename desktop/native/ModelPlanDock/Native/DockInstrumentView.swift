@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 import QuartzCore
 
 public enum DockInstrumentAction: Equatable, Sendable {case subscription(String),notice(String),overflow}
@@ -28,6 +29,7 @@ enum DockGripInk {
     public var requestedNozzleDiameter: CGFloat?
     public private(set) var appliedGeometryScale: CGFloat = 1
     private var teFace: TEWidgetFace?
+    private let tePlate = TECompactPlate()
     private var communityRowHeight: CGFloat = 44
     @_spi(DockResourceChecks) public var presentedNozzleDiameters: [CGFloat] { skin?.stations.map(\.diameter) ?? [] }
     /// The host resolves the destination screen even while this view is detached/collapsed.
@@ -478,7 +480,7 @@ enum DockGripInk {
     public func applyTEWidget(_ rows: [DockInstrumentReading], layout: TEWidgetLayout, dark: Bool,
                               locale: String, marks: [String: NSImage], topMark: NSImage?, peakIDs: Set<String>,
                               failedIDs: Set<String>, consentIDs: Set<String>, waitingIDs: Set<String> = [], now: Date,
-                              deckOpen: Bool, showsPercentages: Bool = true, reduceMotion: Bool = false,
+                              deckOpen: Bool, unread: Bool = false, showsPercentages: Bool = true, reduceMotion: Bool = false, steadyLamp: Bool = false,
                               tapeTime: Date? = nil, hoveredID: String? = nil,
                               font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil,
                               notices: [String: DockNotice] = [:],
@@ -489,8 +491,8 @@ enum DockGripInk {
                                 retainedFailureReadAt: retainedFailureReadAt,
                                 consentIDs: consentIDs, waitingIDs: waitingIDs,
                                 overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now,
-                                showsPercentages: showsPercentages, reduceMotion: reduceMotion, tapeTime: tapeTime,
-                                font: font, hoveredID: hoveredID, deckOpen: deckOpen)
+                                showsPercentages: showsPercentages, reduceMotion: reduceMotion, steadyLamp: steadyLamp, tapeTime: tapeTime,
+                                font: font, hoveredID: hoveredID, deckOpen: deckOpen, unread: unread)
         try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale, showsPercentages: showsPercentages, face: face)
         registerGripRects([layout.dragStrip], art: [layout.grip])
         self.notices = notices.filter { readings[$0.key] != nil }
@@ -503,6 +505,13 @@ enum DockGripInk {
     public func setTEWidgetDeckOpen(_ value: Bool) {
         guard var face = teFace, face.deckOpen != value else { return }
         face.deckOpen = value
+        teFace = face
+        needsDisplay = true
+    }
+
+    public func setTEWidgetUnread(_ value: Bool) {
+        guard var face = teFace, face.unread != value else { return }
+        face.unread = value
         teFace = face
         needsDisplay = true
     }
@@ -634,6 +643,14 @@ enum DockGripInk {
         refreshNodes(); needsDisplay = true
         return true
     }
+    /// #2777: a reading whose number ended is replaced even during a readout hold or refresh sweep, which would keep or
+    /// paint the old number. A face that cannot take it in place is retired.
+    public func replaceExpiredReading(_ reading: DockInstrumentReading) {
+        guard !failed, readings[reading.subscriptionID] != nil else { return }
+        readoutHolds = [:]; refreshSweepRing = nil; cancelRefreshSweep()
+        if (try? replaceReading(reading)) != true { retireOfficialPresentation() }
+    }
+    @_spi(DockResourceChecks) public func readoutForChecks(_ id: String) -> String? { readings[id]?.readout }
     /// A failed refresh keeps only the last supplied material. Old data and all instrument actions retire.
     /// `keepingRefreshHolds`: a content replacement (clear, then reinstall with the landed value) keeps the G3-98
     /// ring-click holds, so the reinstalled render fades the new number in instead of popping it. A privacy
@@ -871,10 +888,20 @@ enum DockGripInk {
         return reading.remainingPercent == nil && reading.pluginRing == nil
     }
     public override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();invalidatePresentation()}
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if teFace != nil { needsDisplay = true }
+    }
     public override func draw(_ dirtyRect:NSRect){
         if !failed, let teFace {
             NSColor.clear.setFill(); dirtyRect.fill(using: .copy)
-            teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970)
+            let hull = teFace.layout.body
+            let topKey = teFace.layout.topKey.offsetBy(dx: -hull.minX, dy: -hull.minY)
+            let cells = teFace.layout.tiles.map { $0.offsetBy(dx: -hull.minX, dy: -hull.minY) }
+            let plate = tePlate.image(size: hull.size, radius: 9, dark: teFace.dark,
+                                      scale: window?.backingScaleFactor ?? 1, keys: [topKey], cells: cells)
+            teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970,
+                        aluminium: plate)
             return
         }
         if let image {

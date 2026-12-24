@@ -64,6 +64,8 @@ type DBCursor struct {
 	DeferredLinks     map[string]deferredLink `json:"deferredLinks,omitempty"`
 	DeferredLinkEpoch *GrantEpoch             `json:"deferredLinkEpoch,omitempty"`
 	DeferredLinkScan  *deferredLinkScan       `json:"deferredLinkScan,omitempty"`
+	// OpenCodeLinksIndexed identifies a cursor whose scan tracked linked omissions from the start.
+	OpenCodeLinksIndexed bool `json:"openCodeLinksIndexed,omitempty"`
 }
 
 type deferredLink struct {
@@ -112,6 +114,9 @@ type dbRow struct {
 	// counts it while the Claude history is admitted: this source then leaves it out, or takes it out when it was
 	// counted before its link was written.
 	linked bool
+	// badTokens: an OpenCode row records a tokens value its decoder cannot read. unscanned: a token
+	// count column of that row cannot be scanned as a number, so the ledger leaves the row out.
+	badTokens, unscanned bool
 }
 
 // openRO opens an existing database for reading only.
@@ -510,6 +515,9 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 		c.File = file
 	}
 	c.Pending, c.Sig, c.Day, c.Checked, c.More = pending, sig, day(now), now.UTC().Truncate(time.Second), more
+	if source == "opencode" {
+		c.OpenCodeLinksIndexed = true
+	}
 	l.Stores[key] = c
 	return true
 }
@@ -589,11 +597,13 @@ func (l *PerfLedger) liveDB(source string, r dbRow, now time.Time) {
 	}
 	cfg := config{model: clip(r.model)}
 	q := dbRequest(r, cfg, last)
-	var qs []request
+	var qs, open []request
 	if r.end > 0 {
 		qs = []request{q}
+	} else {
+		open = []request{{cfg: cfg, end: at}}
 	}
-	l.setLive(fileKey(source+":"+r.session), source, liveProbe{cfg: cfg, start: at, last: last, running: r.end <= 0, requests: qs, cwd: r.cwd, np: r.np}, "", now)
+	l.setLive(fileKey(source+":"+r.session), source, liveProbe{cfg: cfg, start: at, last: last, running: r.end <= 0, requests: qs, asked: open, cwd: r.cwd, np: r.np}, "", now)
 }
 func nullCount(n sql.NullInt64) *int64 {
 	if !n.Valid || n.Int64 < 0 {

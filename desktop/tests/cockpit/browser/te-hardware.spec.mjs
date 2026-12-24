@@ -7,6 +7,7 @@ import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
 const layout = JSON.parse(readFileSync(new URL('../../../shared/te/layout/deck.layout.json', import.meta.url)));
@@ -101,7 +102,9 @@ async function open(page, { native, name = 'normal', load = {}, data: given, thr
     holdEnd: () => input({ kind: 'knobHold', partId: 'knob', phase: 'ended' }),
     exit: () => input({ kind: 'knobPreviewExit', partId: 'knob' }),
   };
-  return { receive, send, input, keyEvent, do: native ? shellSide : web, nextGen: () => ++gen };
+  // The web body asks for the close only after its closing motion, the shell's page at once: wait for it before reading what was asked.
+  const closeAsked = () => expect.poll(() => page.evaluate(() => window.sent.filter(message => message.action === 'close').length)).toBe(1);
+  return { receive, send, input, keyEvent, do: { ...(native ? shellSide : web), closeAsked }, nextGen: () => ++gen };
 }
 
 const lastFrame = page => page.evaluate(() => window.frames.at(-1)?.frame);
@@ -160,8 +163,9 @@ const SCRIPTS = {
   'turn the key page': ['multi-page', async (t, at) => { for (const label of ['page 2', 'page 1']) { await t.press('key-next'); await t.release(); await at(label); } }],
   'page change during a press': ['normal', async (t, at) => {
     await t.press('key-sub-2'); await t.key('2', ['meta']); await at('usage page while held'); await t.release(); await at('released on the new page');
-    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('release stays behind reminders');
-    await t.key('Escape'); await at('reminders dismissed');
+    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('release dismisses reminders');
+    // Nothing is left to leave, so this Esc closes the Deck (#2624).
+    await t.key('Escape'); await t.closeAsked(); await at('close asked');
   }],
   'drag two detents, hold to compare, release': ['normal', async (t, at) => {
     await t.drag(1); await at('one detent'); await t.holdStart(); await at('held'); await t.holdEnd(); await at('back to the preview'); await t.exit(); await at('current');
@@ -184,6 +188,15 @@ const SCRIPTS = {
     for (const id of ['key-sub-1', 'key-alert', 'key-all']) { await t.press(id); await t.release(); await at(id); }
   }]])),
 };
+
+test('#2608 line 3: the steady activity lamp choice reaches the native lamps', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { receive } = await open(page, { native: true });
+  const breathing = async () => (await lastFrame(page)).lamps.filter(lamp => lamp.breathing).length;
+  await expect.poll(breathing).toBeGreaterThan(0);
+  expect(await receive('appearance', { ...appearance, theme: 'day', teSteadyLamp: true })).toBe(true);
+  await expect.poll(breathing).toBe(0);
+});
 
 for (const [title, [name, script]] of Object.entries(SCRIPTS)) {
   test('same states on the web body and the native shell: ' + title, async ({ page }) => {
@@ -537,6 +550,31 @@ test('without a recommendation the native frame still accepts published tiers fo
   expect(await lastFrame(page)).toHaveProperty('previewTier', 'H');
 });
 
+test('the native frame carries a published fallback separately from current and recommended tiers', async ({ page }) => {
+  const { data } = fixture('normal');
+  for (const model of [...data.details.publication.models, ...data.details.publishedModels ?? []]) {
+    model.recommended = '';
+    model.efforts = [
+      { effort: 'high', label: 'High', ability: 40, cost: 2, time: 30, star: false },
+      { effort: 'xhigh', label: 'Extra high', ability: 46, cost: 3, time: 45, star: false },
+      { effort: 'max', label: 'Max', ability: 46, cost: 4, time: 90, star: false },
+    ];
+  }
+  const deck = await open(page, { native: true, data: withoutCurrentEfforts(data) });
+  async function expectFallback() {
+    const frame = await lastFrame(page);
+    expect(frame.fallbackTier).toBe('XH');
+    expect(frame).not.toHaveProperty('currentTier');
+    expect(frame).not.toHaveProperty('recommendedTier');
+    return frame;
+  }
+  expect(await expectFallback()).not.toHaveProperty('previewTier');
+  await deck.do.tier(4);
+  expect(await expectFallback()).toHaveProperty('previewTier', 'MAX');
+  await deck.do.tier(3);
+  expect(await expectFallback()).not.toHaveProperty('previewTier');
+});
+
 /** Publish distinct synthetic models so an empty or small original ranking cannot collapse the requested count. */
 const withModelCount = (data, count) => {
   const { publication } = data.details;
@@ -663,6 +701,17 @@ test('a tier the model does not publish is named and refused', async ({ page }) 
   expect(frame.disabled.map(part => part.partId).filter(id => id.startsWith('knob-'))).toEqual(['knob-tier-xh', 'knob-tier-max']);
   expect(await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' })).toBe(true);
   expect(await lastFrame(page)).toEqual(frame);
+});
+
+test('a press or hover on a printed tier the model lacks says so on the lower screen', async ({ page }) => {
+  const { data } = fixture('normal');
+  const model = data.details.publication.models[0];
+  model.efforts = model.efforts.filter(level => !['xhigh', 'max'].includes(level.effort));
+  const { input } = await open(page, { native: true, data: withEffortComparisons(data) });
+  const hint = page.locator('.te-lower .te-lock-hint');
+  await expect(hint).toHaveCount(0);
+  expect(await input({ kind: 'lockedKeyHint', partId: 'knob-tier-max' })).toBe(true);
+  await expect(hint).toHaveText('This model has no such tier');
 });
 
 test('the native page draws its two glasses exactly as the web body does, and nothing else', async ({ page }) => {
@@ -856,6 +905,74 @@ test('without a port the page is the web body', async ({ page }) => {
   expect(await page.evaluate(() => [window.hardware === undefined, document.querySelector('[data-role=te-deck]').dataset.hardware, window.frames.length])).toEqual([true, undefined, 0]);
 });
 
+test('TS-08 native range replay receives the same faint line through a scale handoff', async ({ page }) => {
+  await open(page, { native: true, load: { shell: { ...shell, range: 'today' } } });
+  const tape = page.locator('[data-role=quota-tape]');
+  const band = await page.locator('.te-tape-overlay').boundingBox();
+  await page.mouse.move(band.x + band.width * .75, band.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(band.x + band.width + 1, band.y + 12);
+  await expect(page.locator('.te-tape-more')).toBeVisible();
+  const frame = () => page.evaluate(() => window.frames.at(-1).frame);
+  expect(await frame()).toMatchObject({ sliderPosition: 0, sliderPreview: 1000 });
+  // B1: the push widens the scale and the native slider goes with it; back to now restores the user's range.
+  await page.mouse.move(band.x + band.width + 25, band.y + 12);
+  expect(await frame()).toMatchObject({ sliderPosition: 1, sliderPreview: 1000 });
+  await page.mouse.up();
+  expect(await frame()).toMatchObject({ sliderPosition: 1, sliderPreview: 1000 });
+  await tape.press('Escape');
+  expect(await frame()).toMatchObject({ sliderPosition: 0 });
+  expect((await frame()).sliderPreview).toBeUndefined();
+});
+
+test('P2-47 TS-10 only live horizontal contact can push past the edge', async ({ page }) => {
+  const { input } = await open(page, { native: true, load: { shell: { ...shell, range: 'today' } } });
+  const band = await page.locator('.te-tape-overlay').boundingBox();
+  const scroll = (phase, dx = 0) => input({ kind: 'tapeScroll', phase,
+    x: Math.round(band.x + band.width / 2), y: Math.round(band.y + 12), delta: dx * 1000 });
+  const range = page.locator('[data-role=quota-tape]');
+  await scroll('began');
+  await scroll('changed', 400);
+  await expect(page.locator('.te-tape-more')).toBeVisible();
+  await scroll('ended');
+  await scroll('momentum', 32);
+  await expect(range).toHaveAttribute('data-range', 'today');
+  await scroll('began');
+  await expect(page.locator('.te-tape-more')).toBeVisible();
+  await scroll('changed', 20);
+  await expect(range).toHaveAttribute('data-range', '7d');
+  await scroll('ended');
+});
+
+test('a late trackpad end releases the tape and starts its 60 s return', async ({ page }) => {
+  const { input } = await open(page, { native: true });
+  const band = await page.locator('.te-tape-overlay').boundingBox();
+  const scroll = (phase, dx = 0) => input({ kind: 'tapeScroll', phase,
+    x: Math.round(band.x + band.width / 2), y: Math.round(band.y + 12), delta: dx * 1000 });
+  const screen = page.locator('[data-role=te-screen]');
+  const returns = () => screen.evaluate(element => element.getAnimations()
+    .filter(animation => animation.effect?.getTiming().duration === 60_000).length);
+  const back = page.getByRole('button', { name: 'Back to now' });
+  await scroll('began');
+  await scroll('changed', 150);
+  await expect(back).toBeVisible();
+  // What the shell's link queues behind a full delivery queue: other inputs first, then the one end.
+  await input({ kind: 'lockedKeyHint', partId: 'key-next' });
+  expect(await returns()).toBe(0);
+  expect(await scroll('ended')).toBe(true);
+  await expect.poll(returns).toBe(1);
+  // A second end changes nothing, and the next gesture still moves the tape.
+  await scroll('ended');
+  expect(await returns()).toBe(1);
+  await scroll('began');
+  expect(await returns()).toBe(0);
+  await scroll('ended');
+  await expect.poll(returns).toBe(1);
+  await screen.evaluate(element => element.getAnimations()
+    .find(animation => animation.effect?.getTiming().duration === 60_000).finish());
+  await expect(back).toHaveCount(0);
+});
+
 for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) {
   test(`P2-53 tape drag transfers arrow focus from the knob (${finish}, ${locale})`, async ({ page }) => {
     test.slow();
@@ -882,12 +999,12 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
       const tapeTime = () => page.evaluate(() => Number(window.sent.filter(message => message.action === 'deckTape').at(-1)?.key));
       const dragged = await tapeTime();
       expect(dragged).toBeGreaterThan(NOW.getTime());
-      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('Shift+ArrowRight');
       await expect.poll(tapeTime).toBe(dragged + 3 * 3600_000);
       await expect(tape).toBeFocused();
       if (native) await input(keyEvent('ArrowLeft', ['shift']));
       else await page.keyboard.press('Shift+ArrowLeft');
-      await expect.poll(tapeTime).toBe(dragged - 9 * 3600_000);
+      await expect.poll(tapeTime).toBe(dragged);
       expect(await view(page)).toBe('H');
     }
   });
@@ -896,8 +1013,13 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
     test.slow();
     const theme = finish === 'silver' ? 'day' : 'night';
     const load = { appearance: { ...appearance, theme, locale } };
+    const { data } = fixture('normal');
+    // Keep the tested offsets clear of reset markers so the settle timer cannot snap a notch.
+    for (const row of data.projection.rows) {
+      for (const window of row.accounts[0].windows) window.resetsAt = '2026-11-06T12:00:00Z';
+    }
     for (const native of [false, true]) {
-      await open(page, { native, load });
+      const { input } = await open(page, { native, load, data });
       const tape = page.locator('[data-role=quota-tape]');
       const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
       const position = x + width / 2;
@@ -906,8 +1028,11 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
       const step = String(NOW.getTime() + 3 * 3600_000);
       const twoSteps = String(NOW.getTime() + 6 * 3600_000);
       const expected = [];
-      for (const [dx, dy, key] of [[0, -100, step], [100, 10, twoSteps], [-100, -10, step], [10, 100, 'now']]) {
-        await page.mouse.wheel(dx, dy);
+      for (const [dx, dy, key] of [[0, 100, step], [100, 10, twoSteps], [-100, -10, step], [10, -100, 'now']]) {
+        if (native) {
+          await input({ kind: 'tapeScroll', phase: 'wheel', x: Math.round(position),
+            y: Math.round(y + height / 2), delta: (Math.abs(dx) > Math.abs(dy) ? dx : dy) * 1000 });
+        } else await page.mouse.wheel(dx, dy);
         expected.push(key);
         await expect.poll(keys).toEqual(expected);
       }
@@ -924,9 +1049,10 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
       await tape.press('ArrowRight');
       const plate = page.locator('.te-tape-preview');
       const conclusion = page.locator('.te-quota-conclusion');
-      await expect(plate.getByRole('button', { name: locale === 'en' ? 'Back to now' : '回到现在' })).toBeVisible();
+      const back = page.getByRole('button', { name: locale === 'en' ? 'Back to now' : '回到现在' });
+      await expect(back).toBeVisible();
       await expect(conclusion).toBeVisible();
-      const [heading, preview] = await Promise.all([conclusion.boundingBox(), plate.boundingBox()]);
+      const [heading, preview] = await Promise.all([conclusion.boundingBox(), back.boundingBox()]);
       expect(heading.x + heading.width).toBeLessThan(preview.x);
       await tape.press('Escape');
       await expect(plate).toHaveCount(0);
@@ -994,9 +1120,15 @@ test('D759: TE thirty-day strip labels Mondays', async ({ page }) => {
   expect((await ticks.allTextContents()).slice(1)).toEqual(['11/09', '11/16', '11/23', '11/30']);
 });
 
-test('D759: TE Today strip labels clock times and the weekday at midnight', async ({ page }) => {
-  await open(page, { native: true, load: { shell: { ...shell, range: 'today' } } });
-  await expect(page.locator('[data-role=quota-tape] [data-role=tape-day]')).toHaveText(['12:00', '18:00', 'Thu', '06:00']);
+test.describe('Today strip in UTC', () => {
+  test.use({ timezoneId: 'UTC' });
+
+  test('D759: TE Today strip labels clock times and the weekday at midnight', async ({ page }) => {
+    await open(page, { native: true, load: { shell: { ...shell, range: 'today' } } });
+    const ruler = page.locator('[data-role=quota-tape]');
+    await expect(ruler.locator('[data-tick-start]')).toHaveText('Today');
+    await expect(ruler.locator('[data-role=tape-day]:not([data-tick-start])')).toHaveText(['12:00', '18:00', 'Thu', '06:00']);
+  });
 });
 
 test('D839: TE knob rim follows clockwise arcs on both sides', async ({ page }) => {
@@ -1038,4 +1170,44 @@ test('Q-21 native locked-key hint reaches the Deck conclusion', async ({ page })
   expect(await input({ kind: 'lockedKeyHint', partId: 'key-next' })).toBe(true);
   await expect(page.locator('.te-lower [role=status]')).toHaveText(next.reason);
   expect((await lastFrame(page)).lamps).toEqual(before.lamps);
+});
+
+
+test('a page turn from the LCD returns focus to the page key', async ({ page }) => {
+  const { input, keyEvent } = await open(page, { native: true });
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
+  await input(keyEvent('2', ['meta']));
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-page-usage' });
+});
+
+
+test('retrying a dropped page turn returns LCD focus to the page key', async ({ page }) => {
+  const { input, keyEvent } = await open(page, { native: true });
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
+  const turn = keyEvent('2', ['meta']);
+  expect(await input(turn, { viewRevision: 2 })).toBe(false);
+  expect(await input(turn)).toBe(true);
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-page-usage' });
+});
+
+test('the design captures read the same lamps from the page as the native frame carries (#2487)', async ({ page }) => {
+  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
+  const script = harness.match(/edgePageLamps = """\n([\s\S]*?)\n"""/)[1];
+  const { receive, input, nextGen } = await open(page, { native: true, data: teEdgeFixture('alerts-unread') });
+  const settled = async expected => {
+    const lamps = Object.fromEntries((await lastFrame(page)).lamps.map(lamp => [lamp.partId, lamp.state]));
+    expect(lamps).toMatchObject(expected);
+    expect(await page.evaluate(source => new Function(source)(), script)).toEqual(lamps);
+  };
+  const press = partId => input({ kind: 'commit', partId, pointerGen: nextGen() });
+  await settled({ 'key-alert-lamp': 'white', 'key-page-quota-lamp': 'orange' });
+  expect(await receive('display', { data: teEdgeFixture('alerts-acknowledged') })).toBe(true);
+  await settled({ 'key-alert-lamp': 'off', 'key-page-quota-lamp': 'orange' });
+  expect(await receive('display', { data: teEdgeFixture('where-eight') })).toBe(true);
+  await press('key-page-where');
+  await settled({ 'key-page-quota-lamp': 'off', 'key-page-where-lamp': 'orange' });
+  expect(await receive('display', { data: teEdgeFixture('usage-unpublished') })).toBe(true);
+  await press('key-sub-1');
+  await press('key-page-usage');
+  await settled({ 'key-all-lamp': 'off', 'key-sub-1-lamp': 'orange', 'key-page-usage-lamp': 'orange' });
 });

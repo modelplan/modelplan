@@ -269,6 +269,14 @@ Clients can declare `cockpitModelsV1`, together with `cockpitDetailsV1`, to rece
 order, for the Model Map and the frontier. `details.publication` keeps its
 three-model lineup. Without the capability the field is omitted.
 
+Clients can declare `cockpitVisibleScopeV1`, together with `cockpitModelsV1`, to send
+`hiddenSubscriptions` in `cockpit/query`: the references (at most 128, distinct) of the
+subscriptions they do not show. The `all` scope of `details.effortComparisons` then leaves those
+out of its ranking and its current efforts, and `effortComparisons.hiddenSubscriptions` names the
+ones that were applied; a reference that is not a verified subscription is ignored. A client uses
+`all` only when that set is exactly the one it hides. Without the capability the parameter is
+rejected.
+
 Clients can declare `cockpitSessionsV1`, together with `cockpitDetailsV1`, to receive
 `details.recentSessions`: the sessions this device recorded with a last sighting within the past
 seven days, newest first, at most 200, from admitted sources only. Each has its reference, source,
@@ -354,10 +362,37 @@ Captures: `rows-window-deadlines.json` / `rows-window-deadlines-legacy.json`.
 
 `quotaDisplayV1` (Q2) adds `quotaDisplay` to each account and to a row with no
 account. The first timeline entry holds at the snapshot, and later entries take
-effect at their `from` timestamp. The timeline carries the quota state, reading
+effect at their `from` timestamp. The timeline carries the quota state (in priority order `consent`, `failed`,
+`stale`, `used_up`, `runs_out`, `normal`; `none` means no reading yet), reading
 usability, availability and order, the two overview cells, and the shown
 windows. The optional `availabilityNotice` carries localized copy and a priority
 for the Deck conclusion. An expired reading can supply a notice alongside
 available subscriptions. Clients without the capability receive neither field.
 The generator captures the timeline in `rows-quota-display.json` and the
 snapshot rebuilt at its last window's deadline in `rows-quota-display-rebuilt.json`.
+
+`widgetRefillV1` (D875) adds optional `widgetRefill` on the account in
+the rows stream. `windowId` matches the displayed window's ID. `at` is the
+observation time of a confirmed fresh increase across that window's reset.
+A repeated observation keeps the same cue. A widget can play the cue once,
+when that window was already displayed for the same account in this session.
+
+`windowExpiryV1` adds optional `expiresAt` on a window: the instant a one-time
+grant, such as Kiro's bonus credits, lapses with whatever is left of it. It is
+not a reset. Beside it `resetsAt` is null, `resetMode` is `unknown`, `poolKey`
+is `other`, and `displayUntil` is never later, with `displayEnds: "retention"`.
+A client words it as an expiry and draws no reset. Without the capability the
+field is removed, and the window reads as one with no known reset.
+
+`surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
+content of the two native forms, the Glance and the widget: rows in the shared
+order, numbers, marks, the conclusion, what VoiceOver says, all in both
+languages. It reads the current view and starts no reader; the parameters are
+display preferences only. A client draws the rows and decides nothing. It asks
+again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
+reply may have no scope: before the first consent the rows say what is waiting.
+The time strip is in `days` and in each row's
+`lane`: instants, not positions, so the strip moves without a new query. While
+there is no engine to ask, the client draws `WireOfflineSurfaces`.
+Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
+-update-surfaces`.

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,7 +47,16 @@ func candidateClient(t *testing.T, bin, home string, args, extraEnv []string) (*
 	stderr := &bytes.Buffer{}
 	cmd := exec.Command(bin, append([]string{"app-server"}, args...)...)
 	cmd.Env = append([]string{"HOME=" + home, "PATH=" + filepath.Join(home, "bin"), "TMPDIR=" + home, "LANG=C", "MODELPLAN_BASE=http://127.0.0.1:1", "MODELPLAN_CACHE=" + filepath.Join(home, "cache")}, noRealCodex(home)...)
-	cmd.Env = append(cmd.Env, extraEnv...)
+	for _, entry := range extraEnv {
+		key, value, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "MODELPLAN_U3B_RUNTIME_") {
+			if err := os.WriteFile(filepath.Join(home, key), []byte(value), 0600); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		cmd.Env = append(cmd.Env, entry)
+	}
 	cmd.Stderr = stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -124,7 +134,14 @@ func TestRealBinaryPluginInstallMatchesStandaloneContract(t *testing.T) {
 					}
 				}
 				trace := filepath.Join(home, "plugin-calls.jsonl")
-				c, stderr := candidateClient(t, bin, home, nil, []string{"MODELPLAN_CONTRACT_PLUGIN_MODE=" + test.mode, "MODELPLAN_CONTRACT_PLUGIN_CALLS=" + trace})
+				if err := os.WriteFile(filepath.Join(home, "plugin-mode"), []byte(test.mode), 0600); err != nil {
+					t.Fatal(err)
+				}
+				var canaries []string
+				for _, key := range []string{"DEEPSEEK_API_KEY", "KIMI_CODE_API_KEY", "MINIMAX_CODING_API_KEY", "OPENCODE_API_KEY", "Z_AI_API_KEY"} {
+					canaries = append(canaries, key+"=synthetic-"+key)
+				}
+				c, stderr := candidateClient(t, bin, home, nil, canaries)
 				c.validate = func(message map[string]json.RawMessage) error {
 					raw, _ := json.Marshal(message)
 					return validator.Validate("app-server", raw)

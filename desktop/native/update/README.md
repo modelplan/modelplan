@@ -36,14 +36,44 @@ of the feeds it writes; the GitHub releases keep every build.
 
 ## Releasing
 
-1. Write `notes/<version>.en.md` and `notes/<version>.zh.md` (what changed, for someone deciding whether to install).
-2. Run "macOS release signing" (`macos-release.yml`) from main with the version and channel (`updater` on). The
+1. Prepare `notes/<version>.en.md` and `notes/<version>.zh.md` (what changed, for someone deciding whether to install),
+   the CLI version and native engine pin, review inventory and acceptance checklist continuously as changes land.
+2. Reserve or join the exact candidate train using the [main train reservation](../../../docs/mac-ci.md#main-train-d587-wp2). Wait for full green proof at that SHA. Pause ordinary landing briefly to establish the full candidate SHA on `main` and dispatch
+   "macOS release signing" (`macos-release.yml`) from main with `expected_sha` set to that SHA, the version and
+   channel (`updater` on). The hosted `candidate` job fails on any SHA mismatch before the Mac build is eligible.
+   Once the dispatch exists and its recorded head SHA equals `expected_sha`, the candidate is immutable. Resume
+   ordinary landing immediately, while the build, review or acceptance checks are running. If the
+   dispatch selected another SHA, establish and dispatch the candidate again before treating it as valid. The
    build job has no secrets. The sign job (environment `macos-release`, owner approval) signs with Developer ID,
    notarizes and staples. The feed job (environment `macos-update`, owner approval again) signs the stapled zip
    with `SPARKLE_ED25519_PRIVATE_KEY`, adds it to the feed and leaves a draft GitHub release with the zip,
    the feed file(s) (`appcast-beta.xml`, and `appcast.xml` for stable), `SHA256SUMS` and the build receipt.
 3. Publish the reviewed draft by hand, as below.
 4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
+
+### Release freeze
+
+To freeze `main`, activate the ruleset on `refs/heads/main` that has "Restrict updates" and no bypass, so that nothing
+merges. Disable the ruleset again after the freeze.
+
+### Candidate evidence
+
+Keep a single candidate record keyed by the full `expected_sha` and the release run ID. Before accepting a candidate,
+verify all of the following against that SHA:
+
+- The exact commit has a passing, current train proof (`train-ok`, see [Main train](../../../docs/mac-ci.md#main-train-d587-wp2)).
+  Record the train run and attempt. A later green commit or a proof for an earlier commit cannot qualify this candidate.
+- Record the version and hashes from `desktop/native/consent-cli-pin.json` at the candidate commit. The build checks out
+  that commit and checks the packaged helper against its pin. A later change to the engine pin belongs to another candidate.
+- The release run's head SHA and `build-receipt.json` `sourceCommit` equal `expected_sha`, and its `workflowRun` identifies
+  the recorded run. Keep the archive SHA-256 and the existing artifact comparison and publication checks below.
+- Record the conformance decision, review inventory, acceptance checklist and applicable scenario results for this SHA
+  and the exact release archive digest. Apply the existing [proof levels](../../../docs/adr/0006-proof-levels-and-review-tiers.md)
+  and hold acceptance for missing or failing required evidence.
+
+A subsequent critical fix needed in this release explicitly invalidates the old candidate in the record. Do not accept or
+publish that candidate. Establish a new SHA and repeat the short freeze and dispatch, then obtain evidence for the new
+candidate. Ordinary later landings can proceed without invalidating the recorded candidate.
 
 An `owner_test` run (`updater` on) produces the signed and notarized owner test package (cockpit open) with
 Sparkle, the feed URL and key for the gear lamp (D665). The `build` job uploads only its parts (closed app and page);
@@ -77,7 +107,7 @@ Settings > About, where "Check for updates" shows Sparkle's window. A scheduled 
 
 The release run stops at a draft GitHub release with `ModelPlan-<version>-<build>-arm64.zip`, the feed file(s)
 (`appcast-beta.xml`; for stable also `appcast.xml`), `SHA256SUMS` and `build-receipt.json`. The same files are the
-run's `modelplan-macos-update-signed` artifact (kept 30 days). CI uploads nothing to the update host. The owner does
+run's `modelplan-macos-update-signed` artifact (kept 90 days). CI uploads nothing to the update host. The owner does
 it by hand, in this order:
 
 1. Review the run you approved (its summary lists the files and digests). The approval is that run: anyone with write
@@ -104,6 +134,42 @@ it by hand, in this order:
 7. After up to 5 minutes, `curl -fsS https://updates.modelplan.ai/macos/<feed file> | shasum -a 256` must print each
    feed's digest from the run.
 8. Publish the GitHub draft release (the archive of every build and the "install previous" mirror).
+
+9. Run `python3 desktop/native/tools/distribution/update_publish.py publication`: every step of this build must be `done`.
+
+### Publication record and check (#2755)
+
+Each signed build (a successful release run with a `modelplan-macos-update-signed` artifact) has one record, headed by its
+version, build number and run. Nobody ticks it off: `update_publish.py publication` works it out each time from the run's
+own artifact, the live update host and GitHub, so it shows what is true now.
+
+| Step | Done when | Owner | Deadline after signing |
+| --- | --- | --- | --- |
+| Signing | the release run succeeded and left its signed artifact | `macos-release.yml` | at once |
+| Upload to the update host | the archive is live and each feed file offers this build | release owner | 24 hours |
+| Live archive digest | the live archive has the signed artifact's digest | release owner | 24 hours |
+| Live feed digest | each live feed file has the signed artifact's digest | release owner | 24 hours |
+| GitHub publication | the GitHub release is public, no longer a draft | release owner | 48 hours |
+
+The release owner is the person who approves the release environments. The deadlines are in `PUBLICATION_STEPS` in
+`update_publish.py`.
+
+`macos-publication-check.yml` runs the command daily (and on demand) and puts the records in its run summary. A step not
+done by its deadline is `overdue`, and the run fails with the build, step, owner and reason. Before the deadline it is
+`open` and the run stays green. A host, release or artifact that cannot be read is never counted as done.
+
+- A feed step is `superseded` when the live feed is exactly the one a newer signed build made. If the older build's
+  archive was never uploaded either, it was passed over: its other steps are `superseded` too and are not reported. If its
+  archive is live, a forgotten draft is still reported.
+- A beta and a stable release from one commit have the same build number. Either one's `appcast-beta.xml` then counts for
+  the other: the stable release keeps the live beta feed, or takes it from a beta that never went up, which is passed
+  over the same way.
+- After a `withdraw` (below) the live feed matches no signed build, so the check fails until the fixed, higher build is live.
+- When the artifact expires (90 days; 30 for runs before this check existed) or is deleted, the digests are gone, and
+  the record is replaced by a note that the build can no longer be checked. The successful `feed` job still says that
+  the run made a signed build, even when the artifact is no longer listed.
+- The check has a read-only token (`contents: read`, `actions: read`). It uploads and publishes nothing; steps 1 to 8 stay
+  manual and authorized by the owner.
 
 ## Rolling back
 

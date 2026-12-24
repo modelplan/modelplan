@@ -28,8 +28,26 @@ struct CredentialWorker {
     let task: Task<Void, Never>
     var retired = false
 }
+/// A login on its way to the engine. The queued frame may be written only after `confirmed`: the engine answered a
+/// consent probe while this frame was the next one to write.
+struct CredentialHandover {
+    let operation: EngineCredentialOperation
+    let result: WireCredentialResult
+    var confirmed = false
+}
 
 extension ProcessEngineClient {
+    /// P2-54: the pasted keys ModelPlan keeps in its own Keychain items, one fixed scope each.
+    static let ownKeyScopes = ["zai": "zai.account_usage.api_key", "opencodego": "opencodego.account_usage.api_key"]
+    /// Whether the request names one of those keys under its own scope. The app's vault asks the same question.
+    public static func isOwnKey(_ request: WireCredentialRequest) -> Bool { ownKeyScopes[request.provider] == request.scope }
+
+    /// Whether the accepted consent lets the app answer the request. ModelPlan's own item needs the consent of its
+    /// own scope alone: that scope carries no Keychain choice. Any other tool's login needs its Keychain choice too.
+    static func permits(_ request: WireCredentialRequest, by fact: WireConsentScope) -> Bool {
+        fact.scope == request.scope && fact.state.rawValue == "allowed" && (isOwnKey(request) || fact.keychain?.rawValue == "allow")
+    }
+
     func registerIntent(_ grant: WireConsentGrantParams, action: EngineUserAction) throws {
         let scopes = (grant.keychain ?? [:]).filter { $0.value.rawValue == "allow" }.map(\.key)
         guard scopes.isEmpty || (scopes.count == 1 && scopes[0] == "claude.account_usage.saved_login" && grant.allow.contains(scopes[0])) else { throw EngineClientError.invalidConfiguration }
@@ -110,7 +128,9 @@ extension ProcessEngineClient {
             return
         }
         seenCredentialOperations.insert(request.operationId)
-        guard request.provider == "claude", request.scope == "claude.account_usage.saved_login" else {
+        // An own key is never read interactively: no grant of it carries a Keychain choice.
+        guard request.provider == "claude" && request.scope == "claude.account_usage.saved_login"
+                || Self.isOwnKey(request) && !request.interactive else {
             sendCredentialOutcome(request.operationId, outcome: "error"); return
         }
         guard credentialRequests[request.provider] == nil else {
@@ -151,13 +171,14 @@ extension ProcessEngineClient {
             guard waiting.session == sessionID, waiting.stamp == floor, runtime.now() < waiting.expires else {
                 credentialRequests.removeValue(forKey: provider); waiting.timer?.cancel(); continue
             }
-            guard let credentialAgent else {
+            let ownKey = Self.isOwnKey(waiting.request)
+            guard let agent = ownKey ? readerKeyAgent : credentialAgent else {
                 waiting.timer?.cancel(); credentialRequests.removeValue(forKey: provider)
                 sendCredentialOutcome(waiting.request.operationId, outcome: "interaction_required"); continue
             }
             guard let facts, facts.storeEpoch == floor.storeEpoch, facts.consentGeneration == floor.generation else { continue }
             guard let fact = facts.data.scopes.first(where: { $0.scope == waiting.request.scope }),
-                  fact.state.rawValue == "allowed", fact.keychain?.rawValue == "allow" else {
+                  Self.permits(waiting.request, by: fact) else {
                 waiting.timer?.cancel(); credentialRequests.removeValue(forKey: provider)
                 sendCredentialOutcome(waiting.request.operationId, outcome: "denied"); continue
             }
@@ -179,10 +200,15 @@ extension ProcessEngineClient {
                 intent.consumed = true; intents[waiting.request.scope] = intent
                 action = intent.action
             }
-            let operation = EngineCredentialOperation(request: waiting.request, delivery: context,
-                deadline: ContinuousClock.now.advanced(by: .seconds(max(0, waiting.expires - runtime.now()))), userAction: action)
+            let request = waiting.request
+            let deadline = ContinuousClock.now.advanced(by: .seconds(max(0, waiting.expires - runtime.now())))
+            let operation = EngineCredentialOperation(request: request, delivery: context, deadline: deadline, userAction: action,
+                confirmConsent: { [weak self] in
+                    guard let self else { return false }
+                    return await self.credentialConsentFailure(request, delivery: context, deadline: deadline) == nil
+                })
             let task = Task { [weak self] in
-                let result = await credentialAgent.handle(operation)
+                let result = await agent.handle(operation)
                 await self?.credentialCompleted(provider, operation: operation, result: result)
             }
             credentialWorkers[provider] = CredentialWorker(operation: waiting.request.operationId,
@@ -192,39 +218,136 @@ extension ProcessEngineClient {
     func credentialIsCurrent(_ operation: String) -> Bool {
         credentialRequests.values.contains { $0.request.operationId == operation && $0.session == sessionID && $0.stamp == floor && runtime.now() < $0.expires }
     }
-    func credentialCompleted(_ provider: String, operation: EngineCredentialOperation, result: WireCredentialResult) {
+    private func credentialConsentFailure(_ credential: WireCredentialRequest, delivery: EngineDeliveryContext,
+                                          deadline: ContinuousClock.Instant) async -> WireCredentialOutcome? {
+        guard credentialIsCurrent(credential.operationId), !gateClosed, context == delivery else { return .denied }
+        let remaining = ContinuousClock.now.duration(to: deadline)
+        let checked = (try? await request("consent/get", WireEmpty(), timeout: remaining, purpose: .credentialProbe)) != nil
+        guard credentialIsCurrent(credential.operationId), !gateClosed, context == delivery else { return .denied }
+        guard checked else { return .error }
+        guard facts?.storeEpoch == delivery.floor.storeEpoch, facts?.consentGeneration == delivery.floor.generation,
+              facts?.data.scopes.contains(where: {
+                  Self.permits(credential, by: $0) && $0.tool == credential.provider && !$0.cleanupPending && $0.disabledReason == nil
+              }) == true else { return .denied }
+        return nil
+    }
+    func credentialCompleted(_ provider: String, operation: EngineCredentialOperation, result readResult: WireCredentialResult) async {
         guard let worker = credentialWorkers[provider], worker.operation == operation.request.operationId else { return }
-        credentialWorkers.removeValue(forKey: provider)
-        guard !worker.retired, credentialIsCurrent(worker.operation), !gateClosed else { return }
-        // Actor-atomic transition before enqueueing: facts/clear acknowledgements
-        // may retry admission before nextWrite/writeCompleted runs. The worker
-        // has ended, but this operation already owns its sole result.
-        credentialRequests[provider]?.resultQueued = true
+        defer { credentialWorkers.removeValue(forKey: provider) }
+        guard !worker.retired, credentialIsCurrent(worker.operation), !gateClosed else {
+            denyRetiredCredential(worker, deadline: operation.deadline)
+            return
+        }
+        var result = credentialResultAtCurrentTime(readResult, provider: provider)
+        if result.outcome == .temporarilyUnavailable, !capabilities.contains(Self.credentialRecovery),
+           let plain = try? WireCredentialResult(operationId: result.operationId, outcome: .error) {
+            result = plain // An older engine refuses the typed outcome; it gets the one it always had.
+        }
         guard result.operationId == worker.operation,
-              ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error"].contains(result.outcome.rawValue),
+              ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error", "login_expired", "temporarily_unavailable"].contains(result.outcome.rawValue),
+              result.outcome != .loginExpired || provider == "claude",
               (result.outcome.rawValue == "ok" ? validCredentialToken(result) : result.accessToken == nil && result.expiresAt == nil) else {
             sendCredentialOutcome(worker.operation, outcome: "error")
             if let waiting = credentialRequests.removeValue(forKey: provider) { waiting.timer?.cancel() }
             return
         }
+        var reply = result
+        if result.outcome.rawValue == "ok" {
+            // A durable revoke can precede its Swift notification. Ask the engine for fresh
+            // consent after the OS read and before encoding any credential on the pipe.
+            let failure = await credentialConsentFailure(operation.request, delivery: operation.delivery, deadline: operation.deadline)
+            guard credentialIsCurrent(worker.operation), !gateClosed, context == operation.delivery else {
+                denyRetiredCredential(worker, deadline: operation.deadline)
+                return
+            }
+            if let failure {
+                reply = try! WireCredentialResult(operationId: worker.operation, outcome: failure)
+            } else {
+                reply = credentialResultAtCurrentTime(result, provider: provider)
+            }
+        }
+        // Claim the sole result before dropping the worker. A later facts or clear
+        // acknowledgement may try to admit the same operation again.
+        credentialRequests[provider]?.resultQueued = true
         do {
-            let key = try enqueue("credentials/result", params: wireJSON(result), purpose: .credentialResult, timeout: runtime.requestTimeout)
+            let key = try enqueue("credentials/result", params: wireJSON(reply), purpose: .credentialResult, timeout: runtime.requestTimeout)
             pending[key]?.credentialOperation = worker.operation
             // Revalidate before the writer begins this frame, not just at callback.
             if let index = controlWrites.firstIndex(where: { $0.key == key }) {
-                controlWrites[index] = ClientWrite(data: controlWrites[index].data, key: key, credentialOperation: worker.operation)
+                controlWrites[index] = ClientWrite(data: controlWrites[index].data, key: key, credentialOperation: worker.operation,
+                    handover: reply.outcome == .ok ? CredentialHandover(operation: operation, result: reply) : nil)
             }
         } catch { sendCredentialOutcome(worker.operation, outcome: "error") }
         intents.removeValue(forKey: operation.request.scope)
         // Keep matching metadata until writer admission, but never retain result.
     }
+    private func denyRetiredCredential(_ worker: CredentialWorker, deadline: ContinuousClock.Instant) {
+        denyRetiredCredential(worker.operation, session: worker.session, stamp: worker.stamp, deadline: deadline)
+    }
+    private func denyRetiredCredential(_ operation: String, session: String, stamp: EngineConsentFloor, deadline: ContinuousClock.Instant) {
+        guard handshaken, sessionID == session, ContinuousClock.now < deadline,
+              floor != stamp || epochUncertain else { return }
+        sendCredentialOutcome(operation, outcome: "denied")
+    }
+    /// The writer reached a login that no probe has confirmed for this turn. The turn goes back to the queue, so the
+    /// probe (and a revoke that is already queued) is written first; the login stays out of the queue meanwhile.
+    func confirmHandover(_ message: ClientWrite, child id: UUID) {
+        guard let key = message.key, let handover = message.handover else { return }
+        pending[key]?.sent = false
+        Task { [weak self] in await self?.finishHandover(message, key: key, handover: handover, child: id) }
+    }
+    private func finishHandover(_ message: ClientWrite, key: String, handover: CredentialHandover, child id: UUID) async {
+        let operation = handover.operation
+        let failure = await credentialConsentFailure(operation.request, delivery: operation.delivery, deadline: operation.deadline)
+        // A finished request (timeout, disconnect, stop) has already dropped this login.
+        guard child?.id == id, pending[key] != nil else { return }
+        guard credentialIsCurrent(operation.request.operationId), !gateClosed, context == operation.delivery else {
+            handoverWithdrawn(message, child: id)
+            return
+        }
+        let outcome = failure ?? credentialResultAtCurrentTime(handover.result, provider: operation.request.provider).outcome
+        guard outcome == .ok else {
+            dropHandover(message)
+            sendCredentialOutcome(operation.request.operationId, outcome: outcome.rawValue)
+            return
+        }
+        // The answer admits an immediate write only. Behind a frame that is still being written, the login asks again
+        // at its next turn; the operation's own expiry bounds that.
+        var next = message
+        next.handover?.confirmed = !writerRunning
+        controlWrites.insert(next, at: 0)
+        pumpWriter()
+    }
+    /// The permission, session or operation behind a login ended before its first byte was written.
+    func handoverWithdrawn(_ message: ClientWrite, child id: UUID) {
+        guard child?.id == id, let operation = message.handover?.operation else { return }
+        dropHandover(message)
+        denyRetiredCredential(operation.request.operationId, session: operation.delivery.sessionID,
+                              stamp: operation.delivery.floor, deadline: operation.deadline)
+    }
+    private func dropHandover(_ message: ClientWrite) {
+        if let key = message.key { finishRequest(key, error: .interrupted(.cancelled)) }
+        for (provider, waiting) in credentialRequests where waiting.request.operationId == message.credentialOperation {
+            waiting.timer?.cancel(); credentialRequests.removeValue(forKey: provider)
+        }
+    }
+    private func credentialResultAtCurrentTime(_ result: WireCredentialResult, provider: String) -> WireCredentialResult {
+        // The login can expire during the native callback or the consent probe. Send only the reason.
+        guard provider == "claude", result.outcome == .ok, let token = result.accessToken, !token.isEmpty,
+              token.utf8.count <= 64 << 10, let expiry = credentialExpiry(result), expiry <= Date(),
+              let expired = try? WireCredentialResult(operationId: result.operationId, outcome: .loginExpired) else { return result }
+        return expired
+    }
     func validCredentialToken(_ result: WireCredentialResult) -> Bool {
         guard let token = result.accessToken, !token.isEmpty, token.utf8.count <= 64 << 10 else { return false }
-        guard let expires = result.expiresAt else { return true }
+        guard result.expiresAt != nil else { return true }
+        return credentialExpiry(result).map { $0 > Date() } ?? false
+    }
+    private func credentialExpiry(_ result: WireCredentialResult) -> Date? {
+        guard let expires = result.expiresAt else { return nil }
         let plain = ISO8601DateFormatter(); plain.formatOptions = [.withInternetDateTime]
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = plain.date(from: expires.rawValue) ?? fractional.date(from: expires.rawValue) else { return false }
-        return date > Date()
+        return plain.date(from: expires.rawValue) ?? fractional.date(from: expires.rawValue)
     }
     func sendCredentialOutcome(_ operation: String, outcome: String) {
         guard child != nil else { return }

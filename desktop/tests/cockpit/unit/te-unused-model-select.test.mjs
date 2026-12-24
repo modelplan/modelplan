@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MIT
+// Selecting a model nobody used (a hollow ring) behaves like a used model whose current effort is unknown: the plate
+// is ★<tier>, the numbers are the engine's own (±0% / ×1.0 / ×1.0 at the baseline), and the knob rests on and turns
+// from that tier. Without the engine's ladder for an unused model the knob had no baseline and nothing to turn.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fallbackLadder } from '../te-comparison-fixture.mjs';
+
+globalThis.document = { createElement: () => ({ getContext: () => null }) };
+const { modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const { compare } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/comparison.js');
+const { dialAngle, paintDial, paintDot } = await import('../../../cockpit/.tmp/compiled/src/skins/te/controls.js');
+const { stepDial } = await import('../../../cockpit/.tmp/compiled/src/skins/te/input.js');
+
+const now = Date.parse('2026-12-13T12:00:00Z');
+const level = (effort, ability, cost, time, star = false) => ({ effort, label: effort, ability, cost, time, star });
+const starred = { id: 'starred', name: 'Starred', developerId: 'openai', recommended: 'medium',
+  efforts: [level('low', 30, 1, 20), level('medium', 40, 2, 30, true), level('high', 46, 3, 45)] };
+const plain = { id: 'plain', name: 'Plain', developerId: 'openai', recommended: '',
+  efforts: [level('high', 40, 2, 30), level('xhigh', 46, 3, 45), level('max', 46, 4, 90)] };
+const used = { ...starred, id: 'used', name: 'Used' };
+
+const data = (ladders) => ({
+  projection: { rows: [] },
+  subscriptions: [{ subscriptionRef: 'sub1' }],
+  details: {
+    publication: { publicationId: 'p', models: [used, starred, plain] }, publishedModels: [], subscriptions: [{ subscriptionRef: 'sub1', reportedModels: ['used', 'starred', 'plain'] }],
+    effortComparisons: { publicationId: 'p', ladders: [], fallbackLadders: ladders,
+      today: [{ scope: 'all', models: [{ model: 'used', tokens: 10 }], otherModels: 0 }, { scope: 'sub1', models: [{ model: 'used', tokens: 10 }], otherModels: 0 }],
+      recent7d: [], recent30d: [], truncated: false },
+  },
+});
+const rows = [{ id: 'sub1', row: { id: 'codex' }, account: { subscriptionRef: 'sub1', plan: { id: 'plus' } } }];
+const keyOf = (value, id) => modelKeys(value, rows, 'today', now, true, true, true).find(key => key.model.id === id);
+const published = [used, starred, plain].map(fallbackLadder);
+
+const screen = { preview: null, holdingDial: false, text: key => key, appearance: { locale: 'en' }, models: [] };
+const cells = html => [...html.matchAll(/data-role="comparison-value">([^<]*)</g)].map(match => match[1]);
+
+test('an unused ★ model carries the engine ladder: base is its ★ tier, current stays unknown', () => {
+  const key = keyOf(data(published), 'starred');
+  assert.equal(key.unused, true);
+  assert.equal(key.current, null);
+  assert.equal(key.base, 'medium');
+  assert.deepEqual(key.ladder.efforts, ['low', 'medium', 'high']);
+  assert.equal(dialAngle(key.base), dialAngle('medium'));
+  assert.notEqual(dialAngle(key.base), dialAngle('high'));
+});
+
+test('selecting it reads ★M, ±0% ×1.0 ×1.0, and never "Now"', () => {
+  const html = compare(screen, keyOf(data(published), 'starred'));
+  assert.match(html, /<span class="te-badge">[^<]*<i class="star">★<\/i>/);
+  assert.doesNotMatch(html, /Now|current/);
+  assert.deepEqual(cells(html), ['±0%', '×1.0', '×1.0']);
+});
+
+test('previewing a higher tier shows the engine step, not a client computation', () => {
+  const key = keyOf(data(published), 'starred');
+  const html = compare({ ...screen, preview: 'high' }, key);
+  const target = key.ladder.targets.find(entry => entry.effort === 'high');
+  assert.deepEqual(cells(html), [`+${target.abilityPercent}%`, `×${target.costRatio.toFixed(1)}`, `×${target.speedRatio.toFixed(1)}`]);
+});
+
+test('an unused model with no ★ rests at XH, previews MAX and returns without claiming a current effort', () => {
+  const key = keyOf(data(published), 'plain');
+  assert.equal(key.current, null);
+  assert.deepEqual(key.ladder.baseline, { effort: 'xhigh', basis: 'fallback' });
+  const attributes = new Map();
+  const output = { dataset: {}, getAttribute: name => attributes.get(name),
+    setAttribute: (name, value) => attributes.set(name, value), querySelector: () => null };
+  const button = { setAttribute() {} };
+  const lamps = ['H', 'XH', 'MAX'].map(level => ({ dataset: { level }, classes: new Map() }));
+  for (const lamp of lamps) lamp.classList = { toggle: (name, on) => lamp.classes.set(name, on) };
+  const style = new Map();
+  const face = { style: { setProperty: (name, value) => style.set(name, value) }, querySelectorAll: () => lamps };
+  const deck = { ...screen, modelID: 'plain', models: [key], hardware: true,
+    get: id => id === 'te-dot' ? output : button, buttons: () => [],
+    root: { querySelector: () => face, querySelectorAll: () => [] }, refresh() {} };
+  const paint = () => paintDot(deck, key, paintDial(deck, key));
+  const settled = () => {
+    const html = compare(deck, key);
+    assert.equal(deck.preview, null);
+    assert.equal(style.get('--te-detent'), '60deg');
+    assert.doesNotMatch(html, /★|Now/);
+    assert.deepEqual(cells(html), ['±0%', '×1.0', '×1.0']);
+    assert.ok(lamps.every(lamp => !lamp.classes.get('observed') && !lamp.classes.get('preview')));
+  };
+
+  paint();
+  settled();
+  stepDial(deck, 1);
+  paint();
+  assert.equal(deck.preview, 'max');
+  assert.equal(style.get('--te-detent'), '120deg');
+  assert.ok(lamps[2].classes.get('preview'));
+  assert.ok(lamps.every(lamp => !lamp.classes.get('observed')));
+  assert.match(attributes.get('aria-label'), /Preview.*MAX/);
+  assert.doesNotMatch(attributes.get('aria-label'), /Now|Current|★/i);
+  stepDial(deck, -1);
+  paint();
+  settled();
+});
+
+test('without a published ladder the model is still listed (the knob then has nothing to turn)', () => {
+  const key = keyOf(data([]), 'starred');
+  assert.equal(key.ladder, undefined);
+  assert.equal(key.base, null);
+});

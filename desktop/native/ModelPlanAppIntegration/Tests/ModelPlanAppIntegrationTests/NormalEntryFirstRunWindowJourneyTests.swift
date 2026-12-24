@@ -62,8 +62,8 @@ import ModelPlanWire
                       "zh": "过往用量：请求数、令牌数、模型、时间、档位和速度"],
             "toolHistory": ["codex": ["en": "If you allow history for this tool, its past usage stays on this Mac.",
                                       "zh": "如果允许读取这家的用量历史，过往用量只留在这台 Mac"]],
-            "afterDone": ["en": "After Done, ModelPlan can import up to 30 days of allowed past usage in the background.",
-                          "zh": "点完成后，可在后台导入最多 30 天获准读取的过往用量"],
+            "afterDone": ["en": "After Done, ModelPlan can import up to 30 days of allowed past usage in the background. While project names are shown, it also keeps each project's folder name per day on this Mac (the name only, never the full path).",
+                          "zh": "点完成后，可在后台导入最多 30 天获准读取的过往用量；显示项目名称时，也按天记下各项目的文件夹名（不含完整路径），只留在本机"],
         ] as [String: Any]
         let facts = try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: consentObject))
         let delivery = try XCTUnwrap(first.composition.store.snapshot.delivery)
@@ -135,22 +135,22 @@ import ModelPlanWire
         XCTAssertTrue(dock.interactionEnvironment().active, "The normal entry must expose the official interaction projection")
         XCTAssertNotNil(dock.dockView.registeredHullPath)
         let cockpitButton = try XCTUnwrap(dock.dockView.superview?.subviews.compactMap { $0 as? NSButton }.first)
-        XCTAssertEqual(cockpitButton.accessibilityLabel(), "Open full panel")
+        XCTAssertEqual(cockpitButton.accessibilityLabel(), "Open Deck")
         let englishMenu = try XCTUnwrap(first.liveStatusMenu)
         XCTAssertTrue(englishMenu.delegate is DockStatusMenu, "The normal status menu must use the shared component")
         let englishDockMenu = dock.menu()
         XCTAssertTrue(englishDockMenu.delegate is DockSliverMenu, "The Dock menu must use the shared component")
         // MENU-50 (WP-09): range selector, the range's total line (only with cockpit figures), then the fixed items.
-        XCTAssertEqual(englishMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["Time range", "Open Full Panel", "Bring Full Panel Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
+        XCTAssertEqual(englishMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["Time range", "Open Deck", "Bring Deck Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
         XCTAssertNotNil(englishMenu.items.first?.view, "The range selector row is the first item")
-        XCTAssertEqual(Array(englishDockMenu.items.filter { !$0.isSeparatorItem }.suffix(5)).map(\.title), ["Open Full Panel", "Auto-Collapse", "Settings…", "Reset Position", "Quit ModelPlan"])
-        let statusCockpit = try XCTUnwrap(englishMenu.items.first { $0.title == "Open Full Panel" })
+        XCTAssertEqual(Array(englishDockMenu.items.filter { !$0.isSeparatorItem }.suffix(5)).map(\.title), ["Open Deck", "Auto-Collapse", "Settings…", "Reset Position", "Quit ModelPlan"])
+        let statusCockpit = try XCTUnwrap(englishMenu.items.first { $0.title == "Open Deck" })
         _ = (try XCTUnwrap(statusCockpit.target as? NSObject)).perform(try XCTUnwrap(statusCockpit.action), with: statusCockpit)
-        let dockCockpit = try XCTUnwrap(englishDockMenu.items.first { $0.title == "Open Full Panel" })
+        let dockCockpit = try XCTUnwrap(englishDockMenu.items.first { $0.title == "Open Deck" })
         _ = (try XCTUnwrap(dockCockpit.target as? NSObject)).perform(try XCTUnwrap(dockCockpit.action), with: dockCockpit)
         XCTAssertEqual(appearanceConsumer.shows, 2, "Both shared menu components must dispatch the retained cockpit route")
         XCTAssertTrue(englishMenu.items.contains { $0.title == "Settings…" })
-        XCTAssertTrue(englishMenu.items.contains { $0.title == "Open Full Panel" })
+        XCTAssertTrue(englishMenu.items.contains { $0.title == "Open Deck" })
         XCTAssertFalse(englishMenu.items.contains { $0.title.contains(" / ") })
         let editor = first.settingsHost.application.editor
         XCTAssertEqual(editor.snapshot?.preferences.language, .english, "A fresh install follows the macOS preferred language")

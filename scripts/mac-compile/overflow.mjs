@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-// D486/D736: hand a waiting owner compile to hosted macOS after five minutes.
+// D486/D736, #2430: hand a waiting owner compile to hosted macOS after two minutes of runnable queue age.
 import { compileResult } from "./result.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { COMPILE_CONTEXT, isTrusted } from "../merge-gates/rules.mjs";
 import { compileRunHead, compileRunIdentityProblem, compileRunPr } from "../pr-review/sol.mjs";
 
-export const OVERFLOW_MS = 5 * 60 * 1000;
+export const OVERFLOW_MS = 2 * 60 * 1000;
 export const POLL_MS = 30 * 1000;
 // The plan job takes about a minute before `compile` exists; past this the watcher gives up (the run is not stuck on
 // the owner pool, or the watcher itself is late).

@@ -4,24 +4,31 @@ package advise_test
 import (
 	"encoding/json"
 	"fmt"
+	"testing"
+	"time"
+
 	"github.com/modelplan/modelplan/cli/internal/advise"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
-	"testing"
-	"time"
 )
 
+type paceReading struct {
+	at   time.Time
+	used float64
+}
+
 func paceAccount(t *testing.T, at time.Time, used, before float64) quota.Account {
+	reset := at.Add(time.Duration(float64(7*24*time.Hour) * .6)) // 40% elapsed
+	return paceAccountWithReadings(t, at, reset, []paceReading{{at.Add(-24 * time.Hour), before}, {at, used}})
+}
+
+func paceAccountWithReadings(t *testing.T, at, reset time.Time, readings []paceReading) quota.Account {
 	t.Helper()
 	cache := t.TempDir()
-	reset := at.Add(time.Duration(float64(7*24*time.Hour) * .6)).Unix() // 40% elapsed
 	var latest quota.StatuslineInput
-	for _, reading := range []struct {
-		at   time.Time
-		used float64
-	}{{at.Add(-24 * time.Hour), before}, {at, used}} {
+	for _, reading := range readings {
 		var in quota.StatuslineInput
-		raw := fmt.Sprintf(`{"model":{"id":"synthetic-model"},"effort":{"level":"medium"},"rate_limits":{"seven_day":{"used_percentage":%g,"resets_at":%d}}}`, reading.used, reset)
+		raw := fmt.Sprintf(`{"model":{"id":"synthetic-model"},"effort":{"level":"medium"},"rate_limits":{"seven_day":{"used_percentage":%g,"resets_at":%d}}}`, reading.used, reset.Unix())
 		if err := json.Unmarshal([]byte(raw), &in); err != nil {
 			t.Fatal(err)
 		}
@@ -30,10 +37,90 @@ func paceAccount(t *testing.T, at time.Time, used, before float64) quota.Account
 		}
 		latest = in
 	}
-	a := latest.Account(at)
+	a := latest.Account(readings[len(readings)-1].at)
 	quota.AttachRecent(cache, &a)
 	quota.Evaluate(&a, at)
 	return a
+}
+
+func TestWeeklyRecentPaceNotices(t *testing.T) {
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	at := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
+	reset := at.Add(100 * time.Hour)
+	fast := []paceReading{{at.Add(-3 * time.Hour), 5}, {at.Add(-time.Hour), 9}, {at.Add(-20 * time.Minute), 12}, {at, 14}}
+	for _, tc := range []struct {
+		name                 string
+		readings             []paceReading
+		age                  time.Duration
+		lead                 time.Duration
+		outsidePool, noticed bool
+		want, early          bool
+	}{
+		{name: "fast and early", readings: fast, want: true, early: true},
+		{name: "three hours fast but the recent rate lasts", lead: 20 * time.Hour,
+			readings: []paceReading{{at.Add(-3 * time.Hour), 0}, {at.Add(-30 * time.Minute), 12}, fast[3]}},
+		{name: "fast but less than one day early", readings: fast, lead: 30 * time.Hour},
+		{name: "exactly one day early", readings: fast, lead: 2300 * time.Minute},
+		{name: "early but three hours are quiet", readings: []paceReading{{at.Add(-3 * time.Hour), 12}, fast[2], fast[3]}, early: true},
+		{name: "fast hour followed by quiet", readings: []paceReading{fast[0], {at.Add(-time.Hour), 14}, {at.Add(-20 * time.Minute), 14}, fast[3]}},
+		{name: "no three-hour coverage", readings: fast[2:], early: true},
+		{name: "no recent rate", readings: []paceReading{fast[0], fast[3]}},
+		{name: "stale", readings: fast, age: 61 * time.Minute},
+		{name: "outside the pool", readings: fast, outsidePool: true, early: true},
+		{name: "already noticed this cycle", readings: fast, noticed: true, early: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reset := reset
+			if tc.lead != 0 {
+				reset = at.Add(tc.lead)
+			}
+			a := paceAccountWithReadings(t, at.Add(tc.age), reset, tc.readings)
+			w := a.Windows[0]
+			if tc.outsidePool {
+				a.Pool = "synthetic-other-pool"
+				a.Windows = append(a.Windows, quota.Window{Kind: "five_hour", Limit: a.Pool})
+			}
+			now := at.Add(tc.age)
+			state := advise.Load(t.TempDir())
+			events := func(a quota.Account) []advise.Event {
+				return paceOnly(advise.Derive(advise.Input{Report: quota.Report{Accounts: []quota.Account{a}}, State: state, Now: now}))
+			}
+			if tc.noticed {
+				earlier := a
+				earlier.Windows = append([]quota.Window(nil), a.Windows...)
+				used := 90.0
+				earlier.Windows[0].UsedPercent = &used
+				quota.Evaluate(&earlier, now)
+				got := events(earlier)
+				if len(got) != 1 || len(state.QuotaNotices("thread", &earlier, now)) != 1 {
+					t.Fatalf("previous pace notice missing: %+v", got)
+				}
+				state.NoteShown(got[0], now)
+			}
+			var shown quota.Window
+			data, err := json.Marshal(w)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, &shown); err != nil {
+				t.Fatal(err)
+			}
+			early := shown.RunsOutInMinutes != nil && *shown.ResetsInMinutes-*shown.RunsOutInMinutes > 24*60
+			if early != tc.early {
+				t.Fatalf("quota JSON early = %t, want %t: %s", early, tc.early, data)
+			}
+			user, model := events(a), state.QuotaNotices("thread", &a, now)
+			if (len(user) == 1) != tc.want || (len(model) == 1) != tc.want {
+				t.Fatalf("user = %+v, model = %+v, want notice = %t", user, model, tc.want)
+			}
+			if tc.want && (shown.RecentPercentPerHour == nil || *shown.RecentPercentPerHour != 6 ||
+				user[0].RunsOutInMinutes == nil || *user[0].RunsOutInMinutes != *shown.RunsOutInMinutes ||
+				model[0].RunsOutIn == nil || *model[0].RunsOutIn != *shown.RunsOutInMinutes) {
+				t.Fatalf("notice forecast differs from quota JSON: user = %+v, model = %+v, quota = %s", user, model, data)
+			}
+		})
+	}
 }
 
 func paceOnly(es []advise.Event) []advise.Event {

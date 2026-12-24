@@ -15,6 +15,8 @@ let package = Package(name: "ModelPlanNative", platforms: [.macOS(.v14)], produc
     .library(name: "ModelPlanField", targets: ["ModelPlanField"]),
     .executable(name: "ModelPlanWindowProbe", targets: ["ModelPlanWindowProbe"]),
     .executable(name: "ModelPlanCommunity", targets: ["ModelPlanCommunity"]),
+], dependencies: [
+    .package(path: "ModelPlanTEShell"),
 ], targets: [
     .target(name: "ModelPlanCore"),
     .testTarget(name: "ModelPlanAppCLIContractTests", dependencies: ["ModelPlanCore"], path: "AppCLIContractTests"),
@@ -26,7 +28,8 @@ let package = Package(name: "ModelPlanNative", platforms: [.macOS(.v14)], produc
     .target(name: "ModelPlanPrimitives", dependencies: ["ModelPlanCore"]),
     .executableTarget(name: "ModelPlanPrimitiveProbe", dependencies: ["ModelPlanCore", "ModelPlanPrimitives"], path: "PrimitiveProbe"),
     .executableTarget(name: "ModelPlanPrimitiveChecks", dependencies: ["ModelPlanCore", "ModelPlanPrimitives"], path: "PrimitiveChecks"),
-    .target(name: "ModelPlanDock", dependencies: ["ModelPlanCore", "ModelPlanPrimitives"], path: "ModelPlanDock",
+    .target(name: "ModelPlanDock", dependencies: ["ModelPlanCore", "ModelPlanPrimitives",
+            .product(name: "ModelPlanTEShell", package: "ModelPlanTEShell")], path: "ModelPlanDock",
             exclude: ["WindowInputProof", "LogicChecks", "InstrumentProof", "README.md", "check-logic.sh"]),
     .executableTarget(name: "ModelPlanDockInstrumentChecks", dependencies: ["ModelPlanDock"], path: "ModelPlanDock/InstrumentProof"),
     .executableTarget(name: "ModelPlanDockLogicChecks", dependencies: ["ModelPlanDock"], path: "ModelPlanDock/LogicChecks"),

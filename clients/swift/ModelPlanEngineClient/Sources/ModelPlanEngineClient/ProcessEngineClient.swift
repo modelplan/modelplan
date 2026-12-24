@@ -6,6 +6,8 @@ struct ClientRuntime: Sendable {
     var consumerTimeout: Duration = .seconds(30)
     var requestTimeout: Duration = .seconds(30)
     var writeTimeout: Double = 10
+    /// Request deadlines are independent of the supervisor and retry sleeps.
+    var requestDeadlineSleep: @Sendable (String, Duration) async throws -> Void = { _, delay in try await Task.sleep(for: delay) }
     var now: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }
     var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// Ends a child and reports whether it was reaped. Tests inject a failing first cleanup (recovery step 5).
@@ -32,6 +34,10 @@ struct ClientWrite {
     let data: Data
     let key: String?
     let credentialOperation: String?
+    /// Set only for a frame that carries a login.
+    var handover: CredentialHandover? = nil
+    /// Set only for a refresh of one named subscription (#2672).
+    var member: String? = nil
 }
 struct ClientDelivery {
     let id = UUID()
@@ -49,12 +55,14 @@ struct ClientDelivery {
 
 /// App-side protocol client. UI state and Security.framework remain with its consumers.
 public actor ProcessEngineClient: EngineClient {
-    nonisolated let deliveryAuthority = DeliveryAuthority()
+    nonisolated let deliveryAuthority: DeliveryAuthority
     /// Tells this client's lines apart in the app log (the cockpit and the rows each run their own engine child).
     nonisolated let logTag = String(UUID().uuidString.prefix(8)).lowercased()
     let configuration: EngineClientConfiguration
     let consumer: any EngineClientEventConsumer
     let credentialAgent: (any CredentialAgent)?
+    /// P2-54: answers for ModelPlan's own pasted keys only (`ownKeyScopes`), never for another app's login.
+    let readerKeyAgent: (any CredentialAgent)?
     let runtime: ClientRuntime
     var child: EngineProcess?
     var unreapedProcess: EngineProcess?
@@ -65,6 +73,7 @@ public actor ProcessEngineClient: EngineClient {
     var sequence: UInt64?
     var deliveredSequence: UInt64?
     var deliveredRowRevision: UInt64?
+    var deliveredConsentRevision: UInt64?
     var capabilities: Set<String> = []
     var serverVersion: String?
     var handshaken = false
@@ -114,19 +123,38 @@ public actor ProcessEngineClient: EngineClient {
     /// SystemSignals.swift: what the app reported, and what the running engine was told of it.
     var wokeAt: ContinuousClock.Instant?, networkChangedAt: ContinuousClock.Instant?, networkLost = false
     var announcedWake: ContinuousClock.Instant?, announcedLoss = false
+    /// ReadExclusions.swift: the app's do-not-read list, and the one the running engine was told.
+    var exclusions: (members: [String], revision: UInt64)?, announcedExclusions: [String] = []
+    var unlockedAt: ContinuousClock.Instant?, announcedUnlock: ContinuousClock.Instant?
 
     public init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
                 credentialAgent: (any CredentialAgent)? = nil,
+                readerKeyAgent: (any CredentialAgent)? = nil,
                 consumer: any EngineClientEventConsumer) {
+        self.deliveryAuthority = DeliveryAuthority()
         self.configuration = configuration; self.floor = initialFloor
-        self.credentialAgent = credentialAgent; self.consumer = consumer
+        self.credentialAgent = credentialAgent; self.readerKeyAgent = readerKeyAgent; self.consumer = consumer
         self.runtime = ClientRuntime()
     }
-    init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
-         credentialAgent: (any CredentialAgent)? = nil, consumer: any EngineClientEventConsumer,
-         runtime: ClientRuntime) {
+    /// Construct the agents with this client's own synchronous delivery fence, without retaining the client.
+    public init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
+                makeCredentialAgent: (@escaping @Sendable (EngineDeliveryContext) -> Bool) -> (any CredentialAgent)?,
+                makeReaderKeyAgent: (@escaping @Sendable (EngineDeliveryContext) -> Bool) -> (any CredentialAgent)? = { _ in nil },
+                consumer: any EngineClientEventConsumer) {
+        let authority = DeliveryAuthority()
+        self.deliveryAuthority = authority
         self.configuration = configuration; self.floor = initialFloor
-        self.credentialAgent = credentialAgent; self.consumer = consumer; self.runtime = runtime
+        self.credentialAgent = makeCredentialAgent { authority.isCurrent($0) }
+        self.readerKeyAgent = makeReaderKeyAgent { authority.isCurrent($0) }
+        self.consumer = consumer; self.runtime = ClientRuntime()
+    }
+    init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
+         credentialAgent: (any CredentialAgent)? = nil, readerKeyAgent: (any CredentialAgent)? = nil,
+         consumer: any EngineClientEventConsumer,
+         runtime: ClientRuntime) {
+        self.deliveryAuthority = DeliveryAuthority()
+        self.configuration = configuration; self.floor = initialFloor
+        self.credentialAgent = credentialAgent; self.readerKeyAgent = readerKeyAgent; self.consumer = consumer; self.runtime = runtime
     }
     deinit {
         restartTask?.cancel(); rowsBootstrapRetry?.cancel(); epochProbeRetry?.cancel(); deliveryTask?.cancel(); deliveryTimer?.cancel()
@@ -200,7 +228,7 @@ public actor ProcessEngineClient: EngineClient {
             var reaped = true
             if let process {
                 if !wasWriting, let data = try? encodedRequest("shutdown", id: .string("shutdown-" + UUID().uuidString), params: .object([:])) {
-                    try? await process.send(data, timeout: 2)
+                    _ = try? await process.send(data, timeout: 2)
                 }
                 reaped = await process.finish()
             }
@@ -220,9 +248,11 @@ public actor ProcessEngineClient: EngineClient {
     /// `rows.Account.Today`, which feeds the today tokens and t/s) when the client lists its capability, so a
     /// feature the app renders must be listed here. scripts/tests/capability-handshake.test.mjs checks this list
     /// against the server's advertised capabilities.
-    static func declaredCapabilities(withCredentials: Bool) -> [String] {
-        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1", "windowDeadlinesV1", "unreadRecordsV1", "quotaDisplayV1"] + (withCredentials ? ["credentials"] : [])
+    static func declaredCapabilities(withCredentials: Bool, withReaderKeys: Bool = false) -> [String] {
+        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "cockpitPublicationStateV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1", "windowDeadlinesV1", "unreadRecordsV1", "quotaDisplayV1", "surfacesV1", "widgetRefillV1", "windowExpiryV1"] + (withCredentials ? ["credentials", "credentialRecoveryV1"] : []) + (withReaderKeys ? ["readerKeyVaultV1"] : [])
     }
+    /// Issue #2157: the engine takes `temporarily_unavailable` and the `unlock` signal only when it advertises this.
+    static let credentialRecovery = "credentialRecoveryV1"
 
     func launch() {
         guard child == nil && unreapedProcess == nil && !stopped && !consumerBlocked && !stopping else { return }
@@ -231,7 +261,7 @@ public actor ProcessEngineClient: EngineClient {
             try validateConfiguration()
             sessionID = "s-" + UUID().uuidString.lowercased()
             let token = UUID()
-            handshaken = false; sequence = nil; deliveredSequence = nil; deliveredRowRevision = nil; gateClosed = true
+            handshaken = false; sequence = nil; deliveredSequence = nil; deliveredRowRevision = nil; deliveredConsentRevision = nil; gateClosed = true
             retiredEpochs.removeAll(); capabilities.removeAll(); serverVersion = nil; facts = nil
             seenCredentialOperations.removeAll()
             emit(.connection(.starting))
@@ -242,7 +272,7 @@ public actor ProcessEngineClient: EngineClient {
             LaunchTimingLog.shared.mark("engine-spawn")
             let params = try WireInitializeParams(sessionId: sessionID, protocolVersion: WireProtocol.version,
                 appVersion: configuration.applicationVersion,
-                capabilities: Self.declaredCapabilities(withCredentials: credentialAgent != nil), signals: launchSignals())
+                capabilities: Self.declaredCapabilities(withCredentials: credentialAgent != nil, withReaderKeys: readerKeyAgent != nil), signals: launchSignals(), doNotRead: launchExclusions())
             _ = try enqueue("initialize", params: wireJSON(params), purpose: .initialize, timeout: runtime.requestTimeout)
         } catch {
             failStarts(error as? EngineClientError ?? .invalidConfiguration)
@@ -253,11 +283,10 @@ public actor ProcessEngineClient: EngineClient {
         }
     }
     func validateConfiguration() throws {
-        let allowed = WireChildEnvironment.allowedKeys
         guard configuration.executableURL.isFileURL,
               FileManager.default.isExecutableFile(atPath: configuration.executableURL.path),
               !configuration.applicationVersion.isEmpty,
-              configuration.allowedEnvironment.keys.allSatisfy(allowed.contains),
+              configuration.allowedEnvironment.allSatisfy({ WireChildEnvironment.allows(key: $0.key, value: $0.value) }),
               let home = configuration.allowedEnvironment["HOME"], !home.isEmpty,
               let temporary = configuration.allowedEnvironment["TMPDIR"], !temporary.isEmpty else { throw EngineClientError.invalidConfiguration }
     }
@@ -382,12 +411,12 @@ public actor ProcessEngineClient: EngineClient {
         guard child != nil else { throw EngineClientError.notReady }
         let control = isControl(method)
         let normal = pending.values.filter { !isControl($0.method) || $0.method == "consent/get" }.count
-        let queries = pending.values.filter { ["history/query", "cockpit/query"].contains($0.method) }.count
+        let queries = pending.values.filter { ["history/query", "cockpit/query", "surfaces/query"].contains($0.method) }.count
         let privileged = control && method != "consent/get" || purpose == .epochProbe || purpose == .credentialProbe
         guard privileged ? pending.count < 256 : normal < 16,
-              !["history/query", "cockpit/query"].contains(method) || queries < 2 else { throw EngineClientError.localBusy }
-        if ["rows/subscribe", "history/query", "cockpit/query", "publication/get", "plugin/install"].contains(method) {
-            let reserved = pending.values.filter { ["rows/subscribe", "history/query", "cockpit/query", "publication/get", "plugin/install"].contains($0.method) }.count * WireProtocol.maxFrameBytes
+              !["history/query", "cockpit/query", "surfaces/query"].contains(method) || queries < 2 else { throw EngineClientError.localBusy }
+        if ["rows/subscribe", "history/query", "cockpit/query", "surfaces/query", "publication/get", "plugin/install"].contains(method) {
+            let reserved = pending.values.filter { ["rows/subscribe", "history/query", "cockpit/query", "surfaces/query", "publication/get", "plugin/install"].contains($0.method) }.count * WireProtocol.maxFrameBytes
             guard reserved + deliveries.reduce(0, { $0 + $1.bytes }) + WireProtocol.maxFrameBytes <= 32 << 20 else { throw EngineClientError.localBusy }
         }
         let id = try reservedID ?? nextID(); let key = requestKey(id)
@@ -397,12 +426,13 @@ public actor ProcessEngineClient: EngineClient {
         var entry = ClientPending(id: id, method: method, purpose: purpose, grant: grant, continuation: continuation)
         entry.pluginTool = pluginTool
         if method == "refresh/request", case .object(let fields) = params { entry.memberRefresh = fields["member"] != nil }
-        let token = child!.id
+        let token = child!.id, sleep = runtime.requestDeadlineSleep
         entry.timeout = Task { [weak self] in
-            do { try await Task.sleep(for: timeout); await self?.timedOut(key, child: token) } catch {}
+            do { try await sleep(method, timeout); try Task.checkCancellation(); await self?.timedOut(key, child: token) } catch {}
         }
         pending[key] = entry
-        let message = ClientWrite(data: data, key: key, credentialOperation: nil)
+        var message = ClientWrite(data: data, key: key, credentialOperation: nil)
+        if method == "refresh/request" { message.member = Self.memberID(of: params) }
         if control { controlWrites.append(message) } else { writes.append(message) }
         pumpWriter()
         return key
@@ -410,9 +440,23 @@ public actor ProcessEngineClient: EngineClient {
     func pumpWriter() {
         guard !writerRunning, let process = child else { return }
         writerRunning = true
+        let authority = deliveryAuthority
         Task { [weak self] in
             while let message = await self?.nextWrite(process.id) {
-                do { try await process.send(message.data); await self?.writeCompleted(message, child: process.id) }
+                // A login waits for its own turn, then for the engine's answer, and only then is written (#2891).
+                if let handover = message.handover, !handover.confirmed {
+                    await self?.confirmHandover(message, child: process.id); continue
+                }
+                let delivery = message.handover?.operation.delivery
+                do {
+                    let member = message.member
+                    let wrote = try await process.send(message.data, admit: {
+                        (delivery.map(authority.isCurrent) ?? true) && !(member.map(authority.isHidden) ?? false)
+                    })
+                    if wrote { await self?.writeCompleted(message, child: process.id) }
+                    else if message.member != nil { await self?.hiddenWithdrawn(message, child: process.id) }
+                    else { await self?.handoverWithdrawn(message, child: process.id) }
+                }
                 catch { await self?.ended(process.id, protocolFault: false); return }
             }
         }
@@ -474,6 +518,16 @@ public actor ProcessEngineClient: EngineClient {
     func finishRequest(_ key: String, error: EngineClientError? = nil) {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timeout?.cancel()
+        if let error, entry.method == "rows/subscribe" || entry.method == "consent/get",
+           entry.purpose == .bootstrap || entry.purpose == .request {
+            switch error {
+            case .rpc(let code, _) where code == WireErrorCode.busy || code == WireErrorCode.consentChanged:
+                if let id = child?.id { retryBusyRowsBootstrap(id, error: error) }
+            case .deadlineExceeded, .staleValue, .localBusy, .interrupted:
+                if let id = child?.id { retryBusyRowsBootstrap(id, error: error) }
+            default: break
+            }
+        }
         if let grant = entry.grant { retireIntent(requestID: grant.requestId, unlessCommitted: error == nil) }
         guard let continuation = entry.continuation else { return }
         if let error {
@@ -493,9 +547,9 @@ public actor ProcessEngineClient: EngineClient {
         }
     }
 
-    func request<T: Encodable & Sendable>(_ method: String, _ params: T, timeout: Duration?, grant: WireConsentGrantParams? = nil, userAction: EngineUserAction? = nil, pluginTool: WirePluginTool? = nil, prepared: (@Sendable (WireRequestID) async -> Void)? = nil) async throws -> EngineRequestCompletion {
+    func request<T: Encodable & Sendable>(_ method: String, _ params: T, timeout: Duration?, grant: WireConsentGrantParams? = nil, userAction: EngineUserAction? = nil, pluginTool: WirePluginTool? = nil, prepared: (@Sendable (WireRequestID) async -> Void)? = nil, purpose: ClientPending.Purpose = .request) async throws -> EngineRequestCompletion {
         guard handshaken, child != nil, epochProbe == nil, !epochUncertain else { throw EngineClientError.notReady }
-        if let capability = ["rows/subscribe": "rows", "consent/get": "consent", "consent/grant": "consent", "history/query": "history", "cockpit/query": "cockpit", "unread/acknowledge": "unreadRecordsV1", "publication/get": "publication", "plugin/install": "plugin_install", "readerkey/set": "reader_key", "readerkey/test": "reader_key", "readerkey/remove": "reader_key", "readerkey/status": "reader_key", "history/import_start": "history_import_v1", "history/import_status": "history_import_v1", "history/import_cancel": "history_import_v1", "history/import_remove": "history_import_v1", "refresh/request": "refresh", "diagnostics/get": "diagnostics"][method], !capabilities.contains(capability) { throw EngineClientError.unsupportedCapability }
+        if let capability = ["rows/subscribe": "rows", "consent/get": "consent", "consent/grant": "consent", "history/query": "history", "cockpit/query": "cockpit", "surfaces/query": "surfacesV1", "unread/acknowledge": "unreadRecordsV1", "publication/get": "publication", "plugin/install": "plugin_install", "readerkey/set": "reader_key", "readerkey/test": "reader_key", "readerkey/remove": "reader_key", "readerkey/status": "reader_key", "readerkey/handoff": "readerKeyVaultV1", "readerkey/moved": "readerKeyVaultV1", "readerkey/kept": "readerKeyVaultV1", "history/import_start": "history_import_v1", "history/import_status": "history_import_v1", "history/import_cancel": "history_import_v1", "history/import_remove": "history_import_v1", "refresh/request": "refresh", "diagnostics/get": "diagnostics"][method], !capabilities.contains(capability) { throw EngineClientError.unsupportedCapability }
         if Task.isCancelled { throw EngineClientError.interrupted(.notSent) }
         let maximum: Duration = method == "plugin/install" ? .seconds(120) : runtime.requestTimeout
         let bound = min(timeout ?? maximum, maximum)
@@ -541,7 +595,7 @@ public actor ProcessEngineClient: EngineClient {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 do {
-                    let key = try enqueue(method, params: parameters, purpose: .request, grant: grant, pluginTool: pluginTool, timeout: bound, reservedID: reservedID, continuation: continuation)
+                    let key = try enqueue(method, params: parameters, purpose: purpose, grant: grant, pluginTool: pluginTool, timeout: bound, reservedID: reservedID, continuation: continuation)
                     cancellation.install { [weak self] in Task { await self?.cancelRequest(key) } }
                 } catch {
                     if let grant { retireIntent(requestID: grant.requestId, unlessCommitted: false) }
@@ -579,6 +633,7 @@ public actor ProcessEngineClient: EngineClient {
         return try await request("unread/acknowledge", value, timeout: timeout)
     }
     public func cockpit(timeout: Duration? = nil) async throws -> EngineRequestCompletion { try await request("cockpit/query", WireEmpty(), timeout: timeout) }
+    public func surfaces(_ value: WireSurfacesQueryParams, timeout: Duration? = nil) async throws -> EngineRequestCompletion { try await request("surfaces/query", value, timeout: timeout) }
     public func pluginInstall(_ value: WirePluginInstallParams, timeout: Duration? = nil) async throws -> EngineRequestCompletion {
         try await request("plugin/install", value, timeout: timeout, pluginTool: value.tool)
     }

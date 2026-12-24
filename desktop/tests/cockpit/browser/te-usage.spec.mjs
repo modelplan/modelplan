@@ -352,6 +352,8 @@ test('MP1705-2: Usage keeps the chart and model shares after the quota reader fa
 
 test('AUD-02: Today counts the dated buckets only on the day the engine counted', async ({ page }) => {
   const data = usageSample();
+  // At 15:30 the 13:00 bucket is past: the day's total holds it too, so the hours add up to what the chart is under.
+  data.history.cost.daily.push(bucket('2026-11-04', 'codex', 100_000_000));
   const receive = await openUsage(page, data, new Date('2026-11-04T15:30:00Z'));
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const chart = page.locator('[data-role=te-usage-chart]');
@@ -381,9 +383,10 @@ test.describe('Local time outside UTC', () => {
       for (const account of row.accounts)
         Object.assign(account, { freshUntil: null, windows: [], activity: [] });
     }
+    // The hours up to 22:55 and 23:00 both add up to the 4th's total: a partial sum is not drawn.
     data.history.cost.hourly = [
-      bucket('2026-11-05T06:00:00Z', 'codex', 1000),
-      bucket('2026-11-05T07:00:00Z', 'codex', 2000),
+      bucket('2026-11-05T06:00:00Z', 'codex', 3000),
+      bucket('2026-11-05T07:00:00Z', 'codex', 0),
       bucket('2026-11-05T08:00:00Z', 'codex', 7000),
     ];
     data.history.cost.daily = [
@@ -626,4 +629,124 @@ test('ghglm-1709-8: Usage names recorded models from the supplemental published 
   await expect(rows).toContainText('Charlie', { timeout: 2000 });
   await expect(rows).toContainText('Alpha');
   await expect(rows).not.toContainText('Old Alpha');
+});
+
+test('Usage rows and model keys use family and version while retaining the full model name', async ({ page }) => {
+  const data = usageSample();
+  data.details.publication.models[0].name = 'GPT-6.1 Terra';
+  data.details.publication.models[1].name = 'GPT-6.3 Astra';
+  data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({
+    sessionRef: '00000000000000a' + index, subscriptionRef: data.subscriptions[0].subscriptionRef,
+    source: 'codex', model, effort: 'high', projectLabel: null,
+    lastObservedAt: '2026-11-04T12:20:00Z', totalTokens: index ? 200_000 : 600_000,
+  }));
+  await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const rows = page.locator('[data-role=te-usage-rows]');
+  for (const [full, short] of [['GPT-6.1 Terra', 'Terra 6.1'], ['GPT-6.3 Astra', 'Astra 6.3']]) {
+    const label = rows.getByTitle(full, { exact: true });
+    await expect(label).toHaveText(short);
+    await expect(label).toHaveAttribute('aria-label', full);
+    const rowHeader = rows.getByRole('rowheader').filter({ has: page.getByTitle(full, { exact: true }) });
+    await expect(rowHeader).toHaveAccessibleName(new RegExp(full.replace('.', '\\.')));
+    const key = page.locator('[data-role=te-model-key]').and(page.getByTitle(full, { exact: true }));
+    await expect(key).toContainText(short);
+    await expect(key).toHaveAttribute('aria-label', new RegExp(full));
+  }
+});
+
+test('Usage ellipsizes a long model name within the signed grid and exposes its full name', async ({ page }) => {
+  const fullName = 'GLM-5.3-Flash';
+  const data = usageSample();
+  data.details.publication.models[0].name = fullName;
+  await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+
+  const rows = page.locator('[data-role=te-usage-rows]');
+  const rowHeader = rows.getByRole('rowheader', { name: fullName });
+  const label = rowHeader.getByTitle(fullName, { exact: true });
+  await expect(rowHeader).toHaveAccessibleName(fullName);
+  await expect(label).toHaveText(fullName);
+  await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+  const widths = await label.evaluate(node => ({
+    column: node.closest('.te-usage-row').firstElementChild.offsetWidth,
+    available: node.clientWidth,
+    text: node.scrollWidth,
+  }));
+  expect(widths.column).toBe(88);
+  expect(widths.available).toBe(84);
+  expect(widths.text).toBeGreaterThan(widths.available);
+});
+
+test('Long Usage heading stays clear of the daily column in English and Chinese', async ({ page }) => {
+  const data = usageSample();
+  data.projection.rows[0].name = { en: 'ZCode / GLM', zh: 'ZCode / GLM' };
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('button', { name: '1 · ZCode / GLM' }).click();
+  await page.getByRole('button', { name: '30 days', exact: true }).click();
+  for (const [locale, heading] of [['en', 'Usage · ZCode / GLM'], ['zh-CN', '用量 · ZCode / GLM']]) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    const title = page.locator('.te-screen > .te-top .te-screen-title > b');
+    await expect(title).toHaveAttribute('title', heading);
+    const column = page.locator('.te-screen > .te-top .te-usage-labels small').first();
+    await expect(column).toBeVisible();
+    const bounds = await title.boundingBox();
+    const daily = await column.boundingBox();
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(daily.x);
+    expect(await title.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  }
+});
+
+test('D691: the dot matrix keeps a full name that fits, and a long model key wraps', async ({ page }) => {
+  const data = usageSample();
+  data.details.publication.models[0].name = 'GPT-6 Sol';
+  data.details.publication.models[1].name = 'Claude Sonnet 5.5';
+  data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({
+    sessionRef: '00000000000000a' + index, subscriptionRef: data.subscriptions[0].subscriptionRef,
+    source: 'codex', model, effort: 'high', projectLabel: null,
+    lastObservedAt: '2026-11-04T12:20:00Z', totalTokens: index ? 200_000 : 600_000,
+  }));
+  await openUsage(page, data);
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const caption = page.locator('[data-role=te-dot] text.name').first();
+  const key = name => page.locator('[data-role=te-model-key]').and(page.getByTitle(name, { exact: true }));
+  await key('GPT-6 Sol').click();
+  await expect(caption).toHaveText('GPT-6 Sol');
+  await expect(key('GPT-6 Sol').locator('.te-model-window > span').first()).toHaveText('Sol 6');
+  await expect(key('Claude Sonnet 5.5').locator('.te-model-window > span').first()).toHaveText('Sonnet');
+  await expect(key('Claude Sonnet 5.5').locator('.te-model-bottom > span')).toHaveText('5.5');
+  await key('Claude Sonnet 5.5').click();
+  await expect(caption).toHaveText('Sonnet 5.5');
+});
+
+test('CKP-04 / CKP-07: a measured zero is a reading, and retained unassigned totals say their day', async ({ page }) => {
+  const data = usageSample();
+  const zero = { state: 'measured', tokens: 0, unit: 'total' };
+  for (const subscription of data.history.subscriptions) subscription.usage = { today: zero, recent7d: zero, recent30d: zero };
+  Object.assign(data.history.cost, { daily: [], hourly: [], models: { today: [], recent7d: [], recent30d: [] } });
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const rows = page.locator('[data-role=te-usage-rows]');
+  const chart = page.locator('[data-role=te-usage-chart]');
+  for (const name of ['Codex', 'Claude Code'])
+    await expect(rows.getByRole('row').filter({ hasText: name }).locator('[data-role=reading-number]')).toHaveText('0');
+  await expect(chart.locator('h2')).toContainText('0 tokens');
+  await expect(chart.locator('[data-role=te-usage-bar]')).toHaveCount(24);
+
+  const tokens = { total: 8000, input: 6000, output: 2000, cacheRead: 0, cacheWrite: 0, complete: true };
+  const other = { count: 0, share: 0, costUsd: null, costState: 'unpriced', tokens: { ...tokens, total: 0, input: 0, output: 0 } };
+  const window = { bindings: [{ source: 'codex', subscriptionRef: null, state: 'unbound', reason: 'two_accounts', sessions: 1,
+    tokens, costUsd: null, pricedTokens: 0 }], tokens, costUsd: null, costState: 'unpriced', sessionCount: 1, projectCount: 0,
+    projects: [], sessions: [], otherProjects: other, otherSessions: other, backgroundReview: null };
+  for (const subscription of data.history.subscriptions) delete subscription.usage;
+  data.history.usage = { measure: 'total-tokens', today: window, recent7d: window, recent30d: window };
+  expect(await receive('display', { data })).toBe(true);
+  await page.clock.setFixedTime(new Date('2026-11-05T12:30:00Z'));
+  expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T12:30:00Z')), reason: 'deadline' })).toBe(true);
+  await page.getByRole('button', { name: '7 days', exact: true }).click();
+  await expect(rows.getByRole('row').filter({ hasText: 'codex' }).locator('[data-role=reading-number]')).toHaveText('8K');
+  await expect(chart.getByText('As of Nov 4, 2026', { exact: true })).toBeVisible();
 });

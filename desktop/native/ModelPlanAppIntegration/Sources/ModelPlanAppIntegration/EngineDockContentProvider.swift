@@ -286,7 +286,7 @@ public enum EngineDeadlineFacts {
     func bindDockMenuTracking(_ host: StaticDockPreviewHost) { liveMenus.watch(host) }
     func scrubInvalidatedMenus() { if source.dockContent.status == .cleared { liveMenus.scrubAll() } }
     public let source: EngineDockMenuProvider
-    /// D661a: what each subscription's dial showed last. Per provider, so two providers never share a hold.
+    /// Legacy snapshots omit the Go verdict and keep the local dial's hold.
     private let windowMemories = DockWindowSelectionMemories()
     public init(source: EngineDockMenuProvider) { self.source = source }
     public func makeContentAndDeadline(_ context: DockContentContext) -> EngineContentAndDeadline {
@@ -330,9 +330,14 @@ public enum EngineDeadlineFacts {
         for member in members {
             let row=member.row
             var input = makeInput(member, now: context.now)
-            // D661 / D661a: the hold memory rides on the input, but nothing opts in here (ruling 1646b). Only the widget
-            // dial does, through `forWidgetDial()`; menu, console and the rest keep the least-remaining pick.
-            input.selectionMemory = windowMemories.memory(for: member.id)
+            if let timeline = member.account.quotaDisplay {
+                for verdict in timeline {
+                    if let from = EngineResetTimestampContract.date(verdict.from), from > context.now { break }
+                    input.engineBindingWindowID = verdict.limitingWindowId
+                }
+            } else {
+                input.selectionMemory = windowMemories.memory(for: member.id)
+            }
             input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
@@ -360,9 +365,11 @@ public enum EngineDeadlineFacts {
             let account=member.account
             let hasWindowSources = account.windows.contains { $0.source != nil }
             var resets:[String:Date]=[:]
+            var expiries:[String:Date]=[:]
             var descriptions:[String:String]=[:]
             for window in account.windows {
                 if let reset=date(window.resetsAt) { resets[window.id]=reset }
+                else if window.role == .other, let expiry=date(window.expiresAt) { expiries[window.id]=expiry }
                 switch window.role {
                 case .daily: descriptions[window.id]=english ? "Daily":"每日"
                 case .monthly: descriptions[window.id]=english ? "Monthly":"每月"
@@ -555,6 +562,7 @@ public enum EngineDeadlineFacts {
                 windowObservations: observations, cardReadingState: cardState,
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
+            presentation.expiryTimes=expiries
             let memberPeaks=EngineDockPeaks.forMember(rowID:member.rowID,wire:wirePeaks)
             presentation.peaks=memberPeaks.windows
             // b8-owner-65: every announced official reset of this member with a scheduled time, news or not (one post can
@@ -716,9 +724,11 @@ public enum EngineDeadlineFacts {
               observed.timeIntervalSinceReferenceDate.isFinite, observed <= now else { return nil }
         // macrevb-1051-1: only a producer-stated reset ends a kept reading. A guessed end (reading time plus duration) can
         // outlive the real reset by hours when the reading was taken near the window's end, so no reset means no kept value.
-        guard let reset = date(window.resetsAt) else { return nil }
+        // A one-time grant has no reset; its producer-stated expiry ends it in the same way.
+        let reset = date(window.resetsAt)
+        guard let end = reset ?? (window.role == .other ? date(window.expiresAt) : nil) else { return nil }
         // Q1: the engine's display deadline (reset, or 24 h after this window's own reading) ends a kept value too.
-        let until = date(window.displayUntil).map { min($0, reset) } ?? reset
+        let until = date(window.displayUntil).map { min($0, end) } ?? end
         guard until.timeIntervalSinceReferenceDate.isFinite, until > now else { return nil }
         return .init(memberID: member.id, windowID: window.id, remainingPercent: percent, resetsAt: reset, observedAt: observed, until: until)
     }
