@@ -147,7 +147,7 @@ const STATES = {
     check('the five-hour heading', async d => {
       await d.open(two());
       await d.reads(COLUMNS, words('current-all', d.locale)[1].split(' / ')[0]);
-    }, en(CHANGE)),
+    }),
     check('name, plan, both windows with bar and usage', async d => {
       await d.open(two());
       expect(await d.texts(NAMES)).toEqual(['Codex', 'Claude Code']);

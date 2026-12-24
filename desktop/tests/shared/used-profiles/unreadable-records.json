@@ -201,12 +201,6 @@
    "table": "issue:#2991",
    "want": {
     "availability": "not_counted"
-   },
-   "pending": {
-    "availability": {
-     "today": "",
-     "waitsFor": "#2991: records the usage totals leave out are named"
-    }
    }
   }
  ]

@@ -78,6 +78,16 @@ type selectionReference struct {
 type registryJourneyCase struct {
 	Fixture          string
 	RemainingPercent *float64
+	Remaining        map[string]float64
+	Steps            []struct {
+		Answer           string
+		State            string
+		RemainingPercent *float64
+		Remaining        map[string]float64
+		LastFailure      string
+		NewSignIn        bool
+		WithheldOnStart  bool
+	}
 }
 
 type registryRoute struct {
