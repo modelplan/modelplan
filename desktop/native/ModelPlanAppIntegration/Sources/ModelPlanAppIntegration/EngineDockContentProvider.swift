@@ -958,7 +958,7 @@ public enum EngineDeadlineFacts {
             var currentReading = false, keptReading = false
             // D539: the admitted forecast can turn the ring yellow above the fixed threshold.
             let runOuts = runOutTimes(member, forecasts: source.dockContent.forecasts, now: now)
-            for window in account.windows {
+            for (engineOrder, window) in account.windows.enumerated() {
                 let current = accountCurrent && window.current && (date(window.validUntil).map { now < $0 } ?? true)
                 let period:DockQuotaPeriod
                 switch window.role {
@@ -978,6 +978,7 @@ public enum EngineDeadlineFacts {
                     (period == .week && ["main", "weekly"].contains(window.limitKey)) ||
                     (period == .month && ["main", "monthly"].contains(window.limitKey))
                 projected.isGeneral = window.modelScope == nil && window.poolKey == "main" && generalLimit
+                projected.cardOrder = engineOrder
                 if current { projected.runOutAt = runOuts[window.id] }
                 if current { currentReading = currentReading || window.remainingPercent != nil }
                 else if let kept = retainedWindow(member, window, now: now) {
@@ -991,7 +992,7 @@ public enum EngineDeadlineFacts {
         func rank(_ period:DockQuotaPeriod) -> Int {
             switch period { case .fiveHour:return 0;case .week:return 1;case .month:return 2;case .day:return 3;case .other:return 4 }
         }
-        // Canonicalize each role's tightest first for rings and the shared pin consumer.
+        // Canonicalize each role's tightest first for rings and the shared pin consumer; the card lists by `cardOrder`.
         input.windows.sort { left,right in
             if rank(left.period) != rank(right.period) { return rank(left.period) < rank(right.period) }
             let a=left.remainingPercent ?? .infinity,b=right.remainingPercent ?? .infinity

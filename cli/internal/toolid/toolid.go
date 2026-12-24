@@ -16,6 +16,10 @@ const (
 	Grok    = "grok"
 	Kimi    = "kimi"
 	Qwen    = "qwen"
+
+	Gemini     = "gemini"
+	OpenCodeGo = "opencodego"
+	Zai        = "zai"
 )
 
 // Source keys stored by the history ledgers when they differ from the provider ID.
@@ -32,8 +36,8 @@ var aliases = map[string]struct {
 	Codex:            {Codex, true},
 	ClaudeCodeSource: {Claude, true},
 	OpenCodeSource:   {"opencodego", true},
-	ZCodeSource:      {"zai", true},
-	"glm":            {"zai", false},
+	ZCodeSource:      {Zai, true},
+	"glm":            {Zai, false},
 }
 
 // Canonical resolves an engine source or tool ID. Unknown names pass through

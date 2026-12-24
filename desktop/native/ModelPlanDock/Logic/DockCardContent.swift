@@ -88,7 +88,8 @@ public enum DockCardProjection {
             try result.validate();return result
         }
         var rows = leadingRows
-        for window in input.windows where window.showsCardRow{
+        let listed=input.windows.enumerated().sorted{($0.element.cardOrder ?? $0.offset,$0.offset)<($1.element.cardOrder ?? $1.offset,$1.offset)}.map(\.element)
+        for window in listed where window.showsCardRow{
             var scoped=input,cardWindow=window;cardWindow.isGeneral=true
             scoped.windows=[cardWindow];scoped.selectedWindowID=window.id
             let reading=try DockInstrumentProjection.evaluate(scoped,now:now,redBelow:redBelow,yellowBelow:yellowBelow)

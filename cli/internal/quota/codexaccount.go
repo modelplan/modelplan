@@ -11,6 +11,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"os"
 	"path/filepath"
@@ -131,6 +132,8 @@ type accountSnap struct {
 	// ModelsAt: when ReportedModels was read; ModelsTriedAt: the last attempt (codexModelsEvery).
 	ModelsAt      *time.Time `json:"modelsAt,omitempty"`
 	ModelsTriedAt *time.Time `json:"modelsTriedAt,omitempty"`
+	// Withheld: the account is hidden in the app; this snapshot only names it (hidden_account.go).
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 const (
@@ -822,6 +825,31 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		if s.UsageRead && s.Usage != nil {
 			s.UsageRoute, s.UsageLoginGeneration, s.UsageSubscriptionRef, s.UsageAdmission = s.Route, s.LoginGeneration, s.SubscriptionRef, s.Admission
 		}
+		if s.Withheld {
+			// Nothing of an earlier reading stays with a hidden account. Only the time of a login
+			// change does: it keeps older session logs from standing in for this login.
+			if previous != nil {
+				s.LoginChangedAt = previous.LoginChangedAt
+				if previous.loginChanged(loginGeneration) {
+					at := now.UTC()
+					s.LoginChangedAt = &at
+				}
+			}
+			if err := finishReaderAttempt(ctx, cache, toolid.Codex, "", now.Add(AccountEvery)); err != nil {
+				return err
+			}
+			lease.hold()
+			return consent.PublishContext(context.Background(), state.Fence(), func() error {
+				if CodexLoginGeneration(loginHome) != loginGeneration || s.loginCurrent != nil && !s.loginCurrent() {
+					return errCodexAccountChanged
+				}
+				if err := save(cache, s); err != nil {
+					return err
+				}
+				published = true
+				return nil
+			})
+		}
 		old := codexGood(previous)
 		attemptWindows := len(s.Windows)
 		empty := s.Status == "ok" && attemptWindows == 0
@@ -1066,6 +1094,10 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		}
 		return errors.Join(safeErr, commit(failed))
 	}
+	if resp.withheld {
+		return commit(&accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "ok", Route: route, Withheld: true,
+			loginCurrent: resp.loginCurrent, SubscriptionRef: lookupSubscription(cache, "codex-account", resp.identity)})
+	}
 	s := snapFrom(resp, now)
 	s.Route = route
 	s.loginCurrent = resp.loginCurrent
@@ -1165,6 +1197,7 @@ type rlResponse struct {
 	RateLimits           *rlSnapshot            `json:"rateLimits"`
 	RateLimitsByLimitID  map[string]*rlSnapshot `json:"rateLimitsByLimitId"`
 	identity             string                 // from account/read; never cached
+	withheld             bool                   // the account is hidden: no usage was asked for
 	models               []string               // model/list: model ids only; empty when unanswered
 	RateLimitResetCredit *rlResetCredits        `json:"rateLimitResetCredits"`
 }
@@ -1307,6 +1340,25 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 	if modelsOnly {
 		return &rlResponse{models: askCodexModels(send, wait)}, nil
 	}
+	hidden := hiddenAccountsOf(ctx)
+	identity := ""
+	if hidden != nil {
+		// With hidden accounts the account is asked for first, and a hidden one ends the read here.
+		raw, err := codexAccountRead(send, wait)
+		if err == nil {
+			identity = codexIdentity(raw)
+		}
+		// An error, or an answer that names no account: either may be the hidden one.
+		if identity == "" && hidden.knows("codex-account") {
+			if err == nil {
+				err = codeError("rpc_error", "rpc_error")
+			}
+			return nil, err
+		}
+		if hidden.codex(identity) {
+			return &rlResponse{identity: identity, withheld: true}, nil
+		}
+	}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": map[string]any{}}); err != nil {
 		return nil, codeError("closed", "closed")
 	}
@@ -1339,13 +1391,20 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 	}
 	// Which account the meters belong to: account/read, without refreshing the login. A failure
 	// leaves the reading without a subscription.
-	if send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "account/read", "params": map[string]any{"refreshToken": false}}) == nil {
-		if raw, err := wait(3); err == nil {
-			r.identity = codexIdentity(raw)
-		}
+	if hidden != nil {
+		r.identity = identity
+	} else if raw, err := codexAccountRead(send, wait); err == nil {
+		r.identity = codexIdentity(raw)
 	}
 	r.models = askCodexModels(send, wait)
 	return &r, nil
+}
+
+func codexAccountRead(send func(any) error, wait func(int) (json.RawMessage, error)) (json.RawMessage, error) {
+	if err := send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "account/read", "params": map[string]any{"refreshToken": false}}); err != nil {
+		return nil, codeError("closed", "closed")
+	}
+	return wait(3)
 }
 
 const (
@@ -1605,6 +1664,14 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 				}
 			}
 		}
+	}
+	if s != nil && s.Withheld {
+		account := Account{Source: toolid.Codex, ObservedAt: s.ObservedAt, Via: "codex-account"}
+		if s.SubscriptionRef != "" && !IdentityOff() {
+			account.Subscription = &Binding{Ref: s.SubscriptionRef, Status: "verified", Basis: "codex-account", ObservedAt: s.ObservedAt}
+		}
+		r.expiredAccounts = append(r.expiredAccounts, account)
+		return
 	}
 	if s != nil && s.Status == toolcli.RuntimeMissing && now.Sub(s.ObservedAt) <= accountKeep && !s.ObservedAt.After(now) {
 		r.Sources = append(r.Sources, SourceStatus{Source: "codex-account", Status: toolcli.RuntimeMissing, Reason: toolcli.RuntimeNextStep, ErrorCode: "runtime_missing"})

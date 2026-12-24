@@ -283,7 +283,7 @@ import ModelPlanResources
             }
         }
         owner.retryReadings = { [weak application] in application?.refreshRows() }
-        owner.feedback = { [weak application] in application?.openFeedback() }
+        owner.feedback = { [weak application, weak owner] in application?.openFeedback(from: owner?.currentPage?.window) }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
@@ -319,8 +319,9 @@ import ModelPlanResources
             let closer = CockpitPluginCloser(model: bridge.model, language: { [weak application] in
                 application?.composition.latestSettings?.snapshot.preferences.language ?? .fallback
             })
-            if let presenter = verificationClosePresenter { closer.presenter = presenter }
+            if let presenter = verificationClosePresenter { closer.presenter = { prompt, _ in presenter(prompt) } }
             bridge.closer = closer
+            bridge.pageWindow = { [weak owner] in owner?.currentPage?.window }
             application.cockpitPlugins = bridge
             // D371 B4e: a subscription card's footer row ("在完整面板查看 <name> ›") opens the cockpit on that subscription:
             // select its scope, then show the cockpit (an already open one only switches).
@@ -1057,9 +1058,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
                 alert.addButton(withTitle: english ? "OK" : "好")
                 if let feedback = owner.feedback {
                     alert.addButton(withTitle: FeedbackCopy.menuItem.value(english ? .english : .chinese))
-                    if alert.runModal() == .alertSecondButtonReturn { feedback() }
+                    if AppDialog.run(alert) == .alertSecondButtonReturn { feedback() }
                 } else {
-                    alert.runModal()
+                    AppDialog.run(alert)
                 }
                 return
             }
@@ -1074,7 +1075,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
                 case .cancel:alert.addButton(withTitle:english ? "Cancel" : "取消")
                 }
             }
-            switch alert.runModal() {
+            switch AppDialog.run(alert) {
             case .alertFirstButtonReturn:owner.settings?()
             case .alertSecondButtonReturn:
                 if fallback == nil { fallback=EngineRowsConsole(composition:composition) };fallback?.show()

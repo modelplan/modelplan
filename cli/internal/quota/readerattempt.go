@@ -116,7 +116,7 @@ func legacyNativeNextRaw(cache, provider string, e codexbarEntry) (time.Time, er
 	if e.NativeNextAttemptAt != nil {
 		return *e.NativeNextAttemptAt, nil
 	}
-	if e.ObservedAt.IsZero() {
+	if e.ObservedAt.IsZero() || e.Withheld { // naming a hidden account was no read
 		return time.Time{}, nil
 	}
 	wait := NativeEvery

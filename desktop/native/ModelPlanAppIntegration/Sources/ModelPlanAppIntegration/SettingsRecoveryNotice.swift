@@ -39,7 +39,7 @@ import ModelPlanSettings
             alert.addButton(withTitle: message.ok)
             if message.reveal != nil { alert.addButton(withTitle: message.revealTitle) }
             NSApplication.shared.activate()
-            if alert.runModal() == .alertSecondButtonReturn, let url = message.reveal {
+            if AppDialog.run(alert) == .alertSecondButtonReturn, let url = message.reveal {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
         }
