@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-<!-- 由 widget.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
+<!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
 # 小组件、悬停卡和自动隐藏条状态表（61 个状态）
 
@@ -717,3 +717,104 @@
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
 - 代码与设计不同处：engine label for the widget is "额度条 / Widget"; native key label not matched to v5.
+
+## 动效（movements）
+
+### card-open
+
+- 从：No card; the pointer rests on a cell (300 ms dwell)
+- 到：Card open beside that cell
+- 什么在动：The card fades in and slides out from the widget's side
+- 毫秒：160
+- 减弱动态效果：Fade only: no slide, no edge reveal
+- 减弱时毫秒：150
+- 出处：#3048; #2607 motion table; approved motion values (#3020, 2026-12-24)
+- 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CardMovementStateTableTests.swift :: testCardOpens
+- 由谁修复（预期失败）：#3048
+
+### card-change-cell
+
+- 从：Card open at one cell
+- 到：The same card at the cell the pointer moved to
+- 什么在动：The card never disappears; its words change on the first frame; its top edge and height move to the new cell with the easing of opening; the orange line moves at once
+- 毫秒：140
+- 减弱动态效果：The card changes place and words without movement
+- 减弱时毫秒：0
+- 出处：#3048; approved motion values (#3020, 2026-12-24)
+- 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CardMovementStateTableTests.swift :: testCardChangesCell
+- 由谁修复（预期失败）：#3048
+
+### card-change-again
+
+- 从：Card moving from one cell to another
+- 到：The card at a third cell
+- 什么在动：Goes on from where the card is now, without a jump
+- 毫秒：140
+- 减弱动态效果：The card changes place and words without movement
+- 减弱时毫秒：0
+- 出处：#3048; approved motion values (#3020, 2026-12-24)
+- 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CardMovementStateTableTests.swift :: testCardChangesCellAgain
+- 由谁修复（预期失败）：#3048
+- 待定问题：On main no movement exists, so the test only sees that the opening plays again. #3048 has to add the check that the second movement starts from the presented frame.
+
+### card-towards
+
+- 从：Card open; the pointer is on its way to the card across another cell
+- 到：The same card stays
+- 什么在动：Nothing moves; the switch waits (safe triangle, at most 220 ms)
+- 减弱动态效果：The same
+- 出处：#3048
+- 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/MovementStateTableTests.swift :: testCardTowardsKeepsTheCard
+
+### card-close
+
+- 从：Card open; the pointer leaves the widget and the card (250 ms grace)
+- 到：No card
+- 什么在动：The card fades out and moves back towards the widget
+- 毫秒：110
+- 减弱动态效果：150 ms fade
+- 减弱时毫秒：150
+- 出处：#3048; #2607 motion table; approved motion values (#3020, 2026-12-24)
+- 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CardMovementStateTableTests.swift :: testCardCloses
+- 由谁修复（预期失败）：#3048 (duration); follow-up of #3020 (Reduce Motion)
+- 待定问题：#2607 writes "fade 150, change at once"; #3048 says the card changes place and words without movement and does not speak of closing. Proposal: closing fades for 150 ms. 建议：减弱动态效果时，关闭用 150 毫秒淡出。
+
+### widget-strip-reveal
+
+- 从：Auto-hide strip
+- 到：Widget shown
+- 什么在动：The widget fades in and slides 14 pt out from its edge
+- 毫秒：160
+- 减弱动态效果：Fade only, no slide
+- 减弱时毫秒：160
+- 出处：widget specification (DockWidgetSpec, #2848)
+- 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/MovementStateTableTests.swift :: testStripReveals
+
+### widget-strip-collapse
+
+- 从：Widget shown
+- 到：Auto-hide strip
+- 什么在动：The widget fades out and slides 14 pt towards its edge
+- 毫秒：120
+- 减弱动态效果：Fade only, no slide
+- 减弱时毫秒：120
+- 出处：widget specification (DockWidgetSpec, #2848)
+- 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/MovementStateTableTests.swift :: testStripCollapses
+
+### row
+
+- 毫秒：160
+- 出处：approved motion values (#3020, 2026-12-24)
+- 待定问题：No source says what moves. Proposal: a row or a widget cell that appears, leaves or changes place. 建议：行或小组件格子出现、离开或换位。
+
+### expand
+
+- 毫秒：240
+- 出处：approved motion values (#3020, 2026-12-24)
+- 待定问题：No source says what moves. Proposal: the Glance growing into the Deck (240 in the #2607 motion table). 建议：速览放大成完整面板。
+
+### shrink
+
+- 毫秒：220
+- 出处：approved motion values (#3020, 2026-12-24)
+- 待定问题：No source says what moves, and #2607 removed the Deck turning back into a Glance. Proposal: the Glance or widget getting smaller when it has fewer rows or cells. 建议：行或格子变少时，速览或小组件收小。

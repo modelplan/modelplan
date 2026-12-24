@@ -91,6 +91,7 @@
         "M5CreditsDisplayFormatTests",
         "MenuHostDispatchJourneyTests",
         "MenuRangeSummaryTests",
+        "MovementStateTableTests",
         "NativeAccountDockProjectionTests",
         "NormalEntrySettingsJourneyTests",
         "ObservedPlacementAdapterTests",

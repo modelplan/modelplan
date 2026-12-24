@@ -920,7 +920,7 @@ state('announced-reset',
   check('words', async (page, locale) => {
     await open(page, locale, announced());
     await says(conclusion(page), fact('announced-reset', locale));
-  }),
+  }, { en: FOLLOW_UP }),
   check('diamond on the lane, no calm sentence', async (page, locale) => {
     await open(page, locale, announced());
     await expect(lanes(page).first().locator('.te-tape-glance-announced')).toHaveCount(1);
@@ -935,7 +935,7 @@ state('announced-reset',
     await ellipsized(eventName(page).locator('b'), 140);
     await says(conclusion(page), '20:42');
     await uncut(page, '[data-role=glance-conclusion] [data-estimate]');
-  }));
+  }, { 'zh-CN': FOLLOW_UP }));
 
 const confirmed = () => scene([plan('Codex'), two()], { events: [resetEvent('codex', 'confirmed', FRI_2042)] });
 state('confirmed-reset',

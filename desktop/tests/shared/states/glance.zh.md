@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-<!-- 由 glance.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
+<!-- 由 glance.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
 # Glance 状态表（48 个状态）
 
@@ -577,3 +577,47 @@
 - 放不下时：Nothing drawn.
 - 出处：decision (D943)
 - 代码与设计不同处：Design and code show a "等你同意" row.
+
+## 动效（movements）
+
+### glance-open
+
+- 从：Glance closed
+- 到：Glance open
+- 什么在动：The Glance grows and fades in from the side it opens from
+- 毫秒：200
+- 减弱动态效果：Fade only, no growth
+- 减弱时毫秒：150
+- 出处：#2607 motion table; approved motion values (#3020, 2026-12-24)
+- 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/MovementStateTableTests.swift :: testGlanceOpens
+- 由谁修复（预期失败）：#2636
+
+### glance-close
+
+- 从：Glance open
+- 到：Glance closed
+- 什么在动：The Glance shrinks and fades out to the point it opened from
+- 毫秒：140
+- 减弱动态效果：Fade only, no shrinking
+- 减弱时毫秒：150
+- 出处：#2607 motion table; approved motion values (#3020, 2026-12-24)
+- 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/MovementStateTableTests.swift :: testGlanceCloses
+- 由谁修复（预期失败）：#2636
+
+### row
+
+- 毫秒：160
+- 出处：approved motion values (#3020, 2026-12-24)
+- 待定问题：No source says what moves. Proposal: a row or a widget cell that appears, leaves or changes place. 建议：行或小组件格子出现、离开或换位。
+
+### expand
+
+- 毫秒：240
+- 出处：approved motion values (#3020, 2026-12-24)
+- 待定问题：No source says what moves. Proposal: the Glance growing into the Deck (240 in the #2607 motion table). 建议：速览放大成完整面板。
+
+### shrink
+
+- 毫秒：220
+- 出处：approved motion values (#3020, 2026-12-24)
+- 待定问题：No source says what moves, and #2607 removed the Deck turning back into a Glance. Proposal: the Glance or widget getting smaller when it has fewer rows or cells. 建议：行或格子变少时，速览或小组件收小。
