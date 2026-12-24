@@ -12,7 +12,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
-import { historyNotCounted, historySettingsOffer, historyWaiting, missingUsageWords, noUsageSource, providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
+import { historyNotCounted, historyUnread, historySettingsOffer, historyWaiting, missingUsageWords, noUsageSource, providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 type UsageCount = { tokens: number; priced: number; usd: number };
@@ -358,6 +358,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   // #2991: records that the total leaves out are named under it, and without a total they are no "No recorded usage".
   const uncounted = historyNotCounted(selected ? undefined : data, rows.filter(row => !totals.has(row.id)), locale);
   const foot = hasTotals ? [elsewhere ? waiting.markup : '', uncounted.markup].filter(Boolean).join(' · ') : '';
+  const nothing = !selected && historyUnread(data, rows) ? words.noFigures : undefined;
   // Time buckets describe whole sources. Require the chart to cover the displayed
   // bindings in the same unit, and require exclusive attribution for an account.
   const chartBindings = usage?.bindings;
@@ -390,7 +391,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     const peak = overlapsPeak(slot);
     return `<div class="te-usage-slot" data-peak="${peak}">
       <div data-role="te-usage-bar" data-current="${slot.current}" data-future="${slot.future}"
-        data-height="${height}" title="${html(slot.name + ' · ' + (bar.tokens || (measuredRange && !slot.future) ? amount(bar) + ' ' + (cost ? words.tokens : words.output) : waiting.notice || uncounted.notice || words.empty))}"></div>
+        data-height="${height}" title="${html(slot.name + ' · ' + (bar.tokens || (measuredRange && !slot.future) ? amount(bar) + ' ' + (cost ? words.tokens : words.output) : waiting.notice || uncounted.notice || nothing || words.empty))}"></div>
       <span>${html(slot.label)}</span></div>`;
   }).join('');
   const price = usagePrice(total);
@@ -415,7 +416,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>
       ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${selected && chartBindings ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : historySettingsOffer(notice, locale) || `<p class="te-muted">${!notice && waiting.markup || html(notice ??
         // Models listed above are recorded use; only their time breakdown is missing.
-        (single.length ? words.noAccountBreakdown : uncounted.notice ? words.historyNotCounted : range === 'today' && !currentDay ? words.noToday : words.empty))}</p>`}
+        (single.length ? words.noAccountBreakdown : uncounted.notice ? words.historyNotCounted : nothing ?? (range === 'today' && !currentDay ? words.noToday : words.empty)))}</p>`}
       ${foot ? `<p class="te-muted te-usage-waiting" data-role="te-usage-waiting">${foot}</p>` : ''}</section>`,
   };
 }

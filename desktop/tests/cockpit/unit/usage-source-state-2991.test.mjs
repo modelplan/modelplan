@@ -127,6 +127,34 @@ for (const [locale, one, two, count, single] of [['en', 'Not counted: Grok Build
   });
 }
 
+// R1: All claims "nothing recorded" only when its tools were read. The hover of an empty bar says the same as the block.
+// After a measured zero the hours still ahead are empty bars without a figure.
+const titles = markup => [...markup.matchAll(/data-height="[^"]*" title="([^"]*)"/g)].map(match => match[1]);
+const blocks = (locale, states) => [[now, '30d'], [now, 'today'], [now + 86_400_000, 'today']]
+  .map(([instant, range]) => all([grok], [grok], locale, undefined, states, instant, range).lower);
+for (const [locale, sentence] of [['en', 'No figures to total yet'], ['zh-CN', '暂无可合计的数字']]) {
+  const words = teUsageWords[locale];
+  for (const state of ['partial', 'stale', 'denied', 'not_supported_yet', 'off', 'privacy_blocked']) {
+    test(`R1: All with a "${state}" tool and no figure does not say that nothing was recorded (${locale})`, () => {
+      for (const lower of blocks(locale, { grok: state })) {
+        assert.ok(lower.includes(`>${sentence}</p>`));
+        assert.ok(!lower.includes(words.empty) && !lower.includes(words.noToday));
+      }
+      const bars = titles(all([codex, grok], [codex], locale, 0, { grok: state }, now, 'today').lower);
+      assert.ok(bars.some(title => title.endsWith(' · ' + sentence)));
+      assert.ok(!bars.some(title => title.includes(words.empty)));
+    });
+  }
+  test(`R1: an empty, undetected or unnamed tool keeps today's sentence (${locale})`, () => {
+    for (const states of [{ grok: 'empty' }, { grok: 'not_detected' }, {}]) {
+      const [month, today, midnight] = blocks(locale, states);
+      assert.ok(month.includes(`>${words.empty}</p>`) && today.includes(`>${words.empty}</p>`));
+      assert.ok(midnight.includes(`>${words.noToday}</p>`));
+      assert.ok(titles(all([codex, grok], [codex], locale, 0, states, now, 'today').lower).some(title => title.endsWith(' · ' + words.empty)));
+    }
+  });
+}
+
 test('review 6: the release note limits its claim to tools outside the usage totals', t => {
   const note = new URL('../../../../changelog.d/usage-source-state-2991.md', import.meta.url);
   // A release collates the fragments and removes them.

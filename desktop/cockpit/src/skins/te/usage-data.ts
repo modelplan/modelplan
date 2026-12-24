@@ -88,6 +88,11 @@ export function historyWaiting(data: WireCockpitData | undefined, rows: readonly
   return { tools, ...toolsNotice('te-history-waiting', names, teUsageWords[locale].historyNotAllowedFor, teUsageWords[locale].historyNotAllowedCount, locale) };
 }
 
+/** #2991: one of these tools' local usage was not fully read, so an empty total is no proof that nothing was recorded. */
+export function historyUnread(data: WireCockpitData | undefined, rows: readonly QuotaRow[]) {
+  return rows.some(row => ['partial', 'stale', 'denied', 'not_supported_yet', 'off', 'privacy_blocked'].includes(historyState(data, row) ?? ''));
+}
+
 /** #2991: the tools of these rows whose records exist but are left out of the totals. */
 export function historyNotCounted(data: WireCockpitData | undefined, rows: readonly QuotaRow[], locale: keyof typeof teUsageWords) {
   const names = new Map(rows.filter(row => !row.consent && historyState(data, row) === 'not_counted')
