@@ -124,6 +124,13 @@ func (s *RefreshScheduler) admit(job *refreshJob) bool {
 		job.automatic = false
 	}
 	now := s.now()
+	if job.member == nil && job.exclusions != s.excludedRevision {
+		// The do-not-read list changed after the job was checked against it: check again.
+		job.at = now
+		s.pending[job.key], s.scheduled[job.key] = now.Add(5*time.Minute), *job
+		s.signal()
+		return false
+	}
 	until := s.automaticHold(job.scope, now)
 	if !job.automatic || !until.After(now) {
 		return true
@@ -136,12 +143,13 @@ func (s *RefreshScheduler) admit(job *refreshJob) bool {
 // UserRead is the one entry for a provider read that a user action makes outside the queue, such
 // as the read right after a Keychain grant. It never waits for a hold, ends the withholding of
 // updates and settles the failure count. The reader's own lock and budget still apply.
+// It names no subscription, so the read carries the do-not-read list (read_exclusions.go).
 func (s *RefreshScheduler) UserRead(ctx context.Context, paths quota.Paths, scope string, stamp Stamp, read func(context.Context, time.Time) error) error {
 	s.mu.Lock()
 	s.userActed(refreshSource(scope), stamp)
 	settle := s.beginRead(paths.Cache, scope, stamp, true)
 	s.mu.Unlock()
-	return s.settled(ctx, paths, scope, read, settle)
+	return s.settled(s.withHiddenAccounts(ctx, paths), paths, scope, read, settle)
 }
 func (s *RefreshScheduler) settled(ctx context.Context, paths quota.Paths, scope string, read func(context.Context, time.Time) error, settle func(refreshOutcome, bool)) error {
 	started := s.now()

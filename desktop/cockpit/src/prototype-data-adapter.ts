@@ -116,8 +116,12 @@ export function isAPIAccount(account:WireAccount):boolean { return account.kind=
 
 // G3-109: a money balance in its reported ISO 4217 currency ("$12.34"); a money balance without a valid code is a
 // plain two-decimal number. Null for anything that is not a finite money balance.
-export function moneyText(credits:WireAccount['credits'],locale:'en'|'zh-CN'):string|null {
- const value=credits?.balance;if(!credits||credits.unit!=='money'||typeof value!=='number'||!Number.isFinite(value))return null;
- if(credits.currency&&/^[A-Z]{3}$/.test(credits.currency)){try{return new Intl.NumberFormat(locale,{style:'currency',currency:credits.currency,minimumFractionDigits:2,maximumFractionDigits:2}).format(value);}catch{/* an unknown code falls through */}}
- return new Intl.NumberFormat(locale,{minimumFractionDigits:2,maximumFractionDigits:2}).format(value);
+/** `short` is for a narrow column: without the cents, or compact. Both round toward zero, never up. */
+export function moneyText(credits:WireAccount['credits'],locale:'en'|'zh-CN',short?:'whole'|'compact'):string|null {
+ const balance=credits?.balance;if(!credits||credits.unit!=='money'||typeof balance!=='number'||!Number.isFinite(balance))return null;
+ const value=short==='whole'?Math.trunc(balance):balance;
+ const shape:Intl.NumberFormatOptions&{roundingMode?:'trunc'}=short==='compact'?{notation:'compact',minimumFractionDigits:0,maximumFractionDigits:1,roundingMode:'trunc'}:
+  {minimumFractionDigits:short?0:2,maximumFractionDigits:short?0:2};
+ if(credits.currency&&/^[A-Z]{3}$/.test(credits.currency)){try{return new Intl.NumberFormat(locale,{style:'currency',currency:credits.currency,...shape}).format(value);}catch{/* an unknown code falls through */}}
+ return new Intl.NumberFormat(locale,shape).format(value);
 }

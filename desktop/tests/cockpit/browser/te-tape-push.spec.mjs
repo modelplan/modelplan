@@ -567,7 +567,7 @@ test('TS-16 overage shows a thin band and the reset says back within quota', asy
   await expect(lane.locator('.te-tape-metered')).toHaveCount(1);
   await expect(lane.locator('.te-tape-available')).toHaveCount(1);
     // #2501: the whole sentence is wider than the line, so the short form stands and the hover keeps the rest.
-  await expect(page.locator('.te-quota-conclusion')).toHaveText('Gemini CLI back within quota 13:00');
+  await expect(page.locator('.te-quota-conclusion')).toHaveText('Gemini CLI back within quota 13:00 (PAYG now)');
   await expect(page.locator('.te-quota-conclusion')).toHaveAttribute('title', 'Gemini CLI back within quota 13:00 (pay-as-you-go now)');
 });
 
@@ -881,20 +881,22 @@ test('#2501: after a push widens the ruler, the Usage heading and its figures st
   expect(await cells.first().textContent()).toBe(figure);
 });
 
-// #2501 design review, item 3.
-for (const name of ['Gemini CLI', 'Claude Code']) {
-  test(`#2501: the English overage conclusion keeps "${name}" whole and clear of the arrow keys`, async ({ page }) => {
-    await open(page, { locale: 'en' }, data => {
-      for (const [index, row] of data.projection.rows.entries()) {
-        if (index === 3) row.name = { en: name, zh: name };
-        for (const window of row.accounts[0].windows) window.resetsAt = index === 3 ? '2026-11-04T13:00:00Z' : '2026-11-06T13:00:00Z';
-      }
+// #2501 design review: the conclusion states the time and that use is paid now, in both languages, with the longest names.
+for (const [locale, line_] of [['en', name => name + ' back within quota 13:00 (PAYG now)'], ['zh-CN', name => name + ' 13:00 回到额度内（现在按量）']]) {
+  for (const name of ['Gemini CLI', 'Claude Code', 'GitHub Copilot']) {
+    test(`#2501: the ${locale} overage conclusion keeps "${name}" whole and clear of the arrow keys`, async ({ page }) => {
+      await open(page, { locale }, data => {
+        for (const [index, row] of data.projection.rows.entries()) {
+          if (index === 3) row.name = { en: name, zh: name };
+          for (const window of row.accounts[0].windows) window.resetsAt = index === 3 ? '2026-11-04T13:00:00Z' : '2026-11-06T13:00:00Z';
+        }
+      });
+      const heading = page.locator('.te-quota-conclusion'), member = heading.locator('.te-tape-event-name');
+      await expect(heading).toHaveText(line_(name));
+      expect(await member.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+      expect(await heading.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+      const [line, keys] = await Promise.all([heading.boundingBox(), page.locator('.te-tape-event-controls').boundingBox()]);
+      expect(line.x + line.width).toBeLessThanOrEqual(keys.x);
     });
-    const heading = page.locator('.te-quota-conclusion'), member = heading.locator('.te-tape-event-name');
-    await expect(heading).toHaveText(name + ' back within quota 13:00');
-    expect(await member.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
-    expect(await heading.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
-    const [line, keys] = await Promise.all([heading.boundingBox(), page.locator('.te-tape-event-controls').boundingBox()]);
-    expect(line.x + line.width).toBeLessThanOrEqual(keys.x);
-  });
+  }
 }

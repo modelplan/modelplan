@@ -18,8 +18,16 @@ private actor CountingEngine: EngineClient {
     private let fails: Bool
     init(store: EngineStore, rows: WireRowsSnapshot, fails: Bool) { self.store = store; self.rows = rows; self.fails = fails }
     func counts() -> (starts: Int, stops: Int) { (starts, stops) }
+    /// The order in which the app's do-not-read lists, starts and general refreshes arrive (#2672).
+    private(set) var log: [String] = []
+    private var excludedRevision: UInt64 = 0
+    func exclude(_ members: [String], revision: UInt64) async {
+        guard revision > excludedRevision else { return }
+        excludedRevision = revision
+        log.append("exclude " + members.joined(separator: ","))
+    }
     func start() async throws -> EngineDeliveryContext {
-        starts += 1
+        starts += 1; log.append("start")
         if fails { throw EngineClientError.protocolViolation }
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         try await publishLifecycleConsent(store, for: context)
@@ -32,7 +40,10 @@ private actor CountingEngine: EngineClient {
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("review-rows")) }
     func consent(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
-    func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion {
+        log.append(request.member == nil && request.scopes == nil ? "refresh" : "refresh of one")
+        return .init(requestID: .string("review-refresh"))
+    }
     func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func publication(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
@@ -50,10 +61,11 @@ private actor CountingEngine: EngineClient {
 /// disabled Settings while the OS gate was open).
 @MainActor final class Review1124LaunchGateTests: XCTestCase {
     private var engine: CountingEngine?
-    private func makeEntry(_ name: String, fails: Bool = false, settingsSurface: SettingsWindowSurface? = nil) async throws -> EngineDockMenuApplication {
+    private func makeEntry(_ name: String, fails: Bool = false, settingsSurface: SettingsWindowSurface? = nil, hidden: Set<String> = []) async throws -> EngineDockMenuApplication {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name + "-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await completedOnboarding(expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"]))
+        if !hidden.isEmpty { try await settings.update { $0.subscriptions.hiddenIDs = hidden } }
         let rows = try HostPairedProjectionTests.rows(weekly: 75)
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         let surface = settingsSurface ?? ReviewNoWindowSurface()
@@ -76,6 +88,66 @@ private actor CountingEngine: EngineClient {
     }
     private func counts() async throws -> (starts: Int, stops: Int) { try await XCTUnwrap(engine).counts() }
     private func settle() async throws { for _ in 0..<5 { await Task.yield() }; try await Task.sleep(for: .milliseconds(50)) }
+
+    private func hide(_ ids: Set<String>, in app: EngineDockMenuApplication) async throws {
+        try await app.foundationStore.update { $0.subscriptions.hiddenIDs = ids }
+        await app.settingsCoordinatorForChecks.reload()
+    }
+    private func log(until done: ([String]) -> Bool) async throws -> [String] {
+        let engine = try XCTUnwrap(engine)
+        for _ in 0..<300 {
+            let log = await engine.log
+            if done(log) { return log }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return await engine.log
+    }
+
+    /// #2672: the menu's Refresh, a Settings row's Retry and the Dock card's button send a refresh that names nobody.
+    /// Pressed right after a hide, each still arrives behind the list that holds the hidden subscription back.
+    func testEveryGeneralRefreshArrivesBehindTheCurrentDoNotReadList() async throws {
+        let app = try await makeEntry("hidden-general-refresh")
+        await app.prepare(); await app.composition.start()
+        let retry = try XCTUnwrap(app.scopeConsentEntry.view.rowActions.retry)
+        let card = try XCTUnwrap(app.composition.dock.cardActionRequested)
+        let paths: [(String, @MainActor () -> Void)] = [
+            ("menu", { app.refreshRows() }), ("retry", { retry("codex") }), ("card", { card("unlisted") }),
+        ]
+        for (index, path) in paths.enumerated() {
+            try await hide([path.0], in: app)
+            path.1()
+            let seen = try await log { $0.filter { $0 == "refresh" }.count == index + 1 }
+            XCTAssertEqual(Array(seen.suffix(2)), ["exclude " + path.0, "refresh"], path.0)
+        }
+    }
+
+    func testHidingAndShowingReachTheRunningEngine() async throws {
+        let app = try await makeEntry("hidden-change")
+        await app.prepare(); await app.composition.start()
+        try await hide(["one"], in: app)
+        let hidden = try await log { $0.last == "exclude one" }
+        XCTAssertEqual(hidden.last, "exclude one")
+        try await hide([], in: app)
+        let shown = try await log { $0.last == "exclude " }
+        XCTAssertEqual(shown.last, "exclude ")
+    }
+
+    /// The engine starts while Settings still loads. It must know the saved choice before its first automatic read.
+    func testARestartedAppNamesTheHiddenSubscriptionBeforeTheEngineStarts() async throws {
+        let app = try await makeEntry("hidden-restart", hidden: ["one"])
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false }, preparing: true)
+        await app.startEngineAlongsidePreparation()
+        let seen = try await log { $0.contains("start") }
+        XCTAssertEqual(seen, ["exclude one", "start"])
+    }
+
+    func testAWithheldReadIsNamedInTheRefreshHistory() throws {
+        let result = EngineDockMenuApplication.refreshResult([
+            try .init(scope: "codex.runtime_usage", at: .init("2026-12-02T00:00:00Z"), disabledReason: .withheld)])
+        XCTAssertEqual(result.english, "Skipped (hidden): 1")
+        XCTAssertEqual(result.chinese, "已隐藏，跳过 1 项")
+    }
 
     func testACompletedProfileLaunchStartsNoEngineWhileTheOSGateIsClosed() async throws {
         let app = try await makeEntry("review-1124-closed-launch")

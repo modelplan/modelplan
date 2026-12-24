@@ -289,6 +289,14 @@ func codexOAuthRead(ctx context.Context, home string, now time.Time) (*rlRespons
 	if !IdentityOff() {
 		r.identity = in.email
 	}
+	if hiddenAccountsOf(ctx).codex(r.identity) {
+		r.withheld = true
+		return r, nil
+	}
+	// A sign-in without an email may be a hidden account: the runtime is asked to name it.
+	if in.email == "" && hiddenAccountsOf(ctx).knows("codex-account") {
+		return nil, codexHandOff{"unnamed_account"}
+	}
 	client := accountReadClient(consent.ScopeCodexAccountUsageSavedLogin, nativeClient)
 	body, err := codexOAuthGet(ctx, client, codexUsageURL, in, false)
 	if err != nil {

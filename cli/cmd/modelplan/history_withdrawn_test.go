@@ -37,8 +37,11 @@ func TestHistoryJSONHidesForgottenClaudeCyclesWhileCleanupPending(t *testing.T) 
 	if code := run([]string{"statusline", "--record-only", "--offline"}, input, io.Discard, io.Discard); code != 0 {
 		t.Fatal(code)
 	}
+	// The pace ledger starts at the status line's clock, cut to a whole second, and skips older
+	// readings: Codex's is taken after that run.
+	at := time.Now().UTC()
 	if err := history.Observe(st.Dir, quota.Report{Accounts: []quota.Account{{Source: "codex", Windows: []quota.Window{
-		{Kind: "weekly", UsedPercent: &used, ObservedAt: now, ResetsAt: &reset, Origin: "local_history"}}}}}, now); err != nil {
+		{Kind: "weekly", UsedPercent: &used, ObservedAt: at, ResetsAt: &reset, Origin: "local_history"}}}}}, at); err != nil {
 		t.Fatal(err)
 	}
 	sources := func() []string {
@@ -63,6 +66,9 @@ func TestHistoryJSONHidesForgottenClaudeCyclesWhileCleanupPending(t *testing.T) 
 	}
 	if got := sources(); !slices.Equal(got, []string{"claude-code", "codex"}) {
 		t.Fatalf("recorded cycles = %v", got)
+	}
+	if pace, ok := history.LoadPace(st.Dir); !ok || len(pace.Cycles) != 2 || pace.Cycles[0].Source != "claude-code" || pace.Cycles[1].Source != "codex" {
+		t.Fatalf("recorded pace = %+v %v", pace.Cycles, ok)
 	}
 	state, err := consent.EnsureStore(consent.Path())
 	if err != nil {

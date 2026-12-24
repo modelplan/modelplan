@@ -416,6 +416,9 @@ test('spec section 5: without a time every event kind reads as the preview text 
     'runs out (at current pace)', 'weekly resets', 'resets', 'announced reset (unconfirmed)', 'extra reset (confirmed)']);
   assert.deepEqual(texts('zh-CN'), ['恢复', '回到额度内（现在按量）', '周额用完（按当前速度）', '用完（按当前速度）',
     '周额重置', '重置', '官宣重置（待确认）', '额外重置（已确认）']);
+  // #2501: the short overage line states the same two facts as the full one.
+  assert.equal(teGlanceConclusion.en.overageShort('13:00'), 'back within quota 13:00 (PAYG now)');
+  assert.equal(teGlanceConclusion['zh-CN'].overageShort('13:00'), '13:00 回到额度内（现在按量）');
   // The live line keeps its time.
   assert.equal(teGlanceConclusion.en.reset('weekly', '13:00'), 'weekly resets 13:00');
   assert.equal(teGlanceConclusion['zh-CN'].reset('周', '13:00'), '周额 13:00 重置');

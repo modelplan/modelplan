@@ -52,6 +52,8 @@ export interface TE extends TapeState {
   lastReminderGlow?: number;
   wokeAt?: number;
   tapeLearned?: boolean;
+  /** The page of monthly quotas the lever went to 30 days for, and the range to go back to (none once the user chose one). */
+  monthRange?: { scope: string; home?: CockpitRange };
   lastDialKey?: number;
   tapePointer?: { x: number; y: number };
   readingIndicator?: boolean;

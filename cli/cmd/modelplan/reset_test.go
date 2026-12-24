@@ -114,7 +114,17 @@ func TestResetReturnsTheProfileToFirstRun(t *testing.T) {
 					t.Errorf("left %s in the settings folder", e.Name())
 				}
 			}
-			for _, gone := range []string{cache, filepath.Join(home, ".cache/modelplan-claude-code"), filepath.Join(home, ".cache/modelplan-codex")} {
+			// The data folder keeps only lock files too, with nothing in them but the reset's two marks.
+			_ = filepath.WalkDir(cache, func(path string, d os.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return err
+				}
+				if info, err := d.Info(); err != nil || info.Size() > 2 || filepath.Dir(path) != filepath.Join(cache, "observed") || !strings.HasSuffix(path, "lock") {
+					t.Errorf("left %s in the data folder: %v", path, err)
+				}
+				return nil
+			})
+			for _, gone := range []string{filepath.Join(home, ".cache/modelplan-claude-code"), filepath.Join(home, ".cache/modelplan-codex")} {
 				if present(gone) {
 					t.Errorf("left %s", gone)
 				}

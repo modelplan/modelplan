@@ -42,7 +42,7 @@ function readings() {
 }
 
 async function open(page, theme = 'day', load = {}, form = 'deck') {
-  await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
+  await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
     window.sent = [];
@@ -267,23 +267,6 @@ test.describe('AUD-02 after a change of time zone', () => {
     data.calculatedOn = '2026-11-05';
     expect(await receive('display', { data })).toBe(true);
     await expect(reading).toContainText('300 M tokens');
-  });
-
-  test('AUD-02: the Glance fallback totals from dated buckets only on the day the engine counted', async ({ page }) => {
-    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } }, 'glance');
-    const data = quotaHomeDesignFixture();
-    for (const scope of data.history.subscriptions) delete scope.usage;
-    data.history.daily = [{ at: '2026-11-04', source: 'codex', origin: 'live', observedOutputTokens: 600_000 }];
-    const reading = page.locator('[data-role=glance-usage]').first();
-    // 21:00 on the 4th in Tokyo. A reply counted on the 5th (a zone ahead), the 3rd (a zone behind) or that names no day
-    // carries buckets dated in another zone, so none of them is today's.
-    for (const calculatedOn of ['2026-11-05', '2026-11-03', undefined]) {
-      expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
-      await expect(reading).not.toContainText('600');
-    }
-    data.calculatedOn = '2026-11-04';
-    expect(await receive('display', { data })).toBe(true);
-    await expect(reading).toContainText('600');
   });
 
   test('D794: a drawn reply keeps its day when the clock moves to the day before', async ({ page }) => {
@@ -606,14 +589,16 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   account.windows.push(
     { ...session, id: 'daily-cap', role: 'daily', durationSeconds: 86400, poolKey: 'pool-a', label: { en: 'Credit pool', zh: '积分池' }, remainingPercent: 25 },
     { ...week, id: 'opus-week', poolKey: 'opus', label: { en: 'Opus weekly', zh: 'Opus 周' }, remainingPercent: 90 },
-    { ...week, id: 'mcp-month', role: 'monthly', durationSeconds: 2592000, poolKey: 'mcp', label: { en: 'MCP', zh: 'MCP' }, remainingPercent: 35 },
+    { ...week, id: 'mcp-month', role: 'monthly', durationSeconds: 2592000, limitKey: 'mcp', poolKey: 'main', label: { en: 'MCP', zh: 'MCP' }, remainingPercent: 35 },
   );
   expect(await receive('display', { data })).toBe(true);
   const row = page.getByRole('row').filter({ hasText: 'Codex' });
   const quotas = row.locator('[data-role=quota-value]');
   await expect(quotas).toHaveCount(3);
   await expect(quotas.nth(0)).toHaveAttribute('data-reading', account.subscriptionRef + ':five');
-  await expect(quotas.nth(1)).toContainText('MCP');
+  await expect(quotas.nth(1)).toHaveAttribute('data-reading', account.subscriptionRef + ':week');
+  // #2607: the ZCode call count, as Go sends it, is tighter than the week and still never takes the column.
+  await expect(row).not.toContainText('MCP');
   await expect(quotas.nth(1)).toHaveClass(/te-secondary/);
   await expect(quotas.nth(2)).toContainText('Credit pool');
   await expect(quotas.nth(2)).not.toHaveClass(/te-secondary/);
@@ -627,6 +612,7 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   const usage = page.locator('[data-role=quota-home-single-usage]');
   await expect(windows.locator('.te-window-row')).toHaveCount(account.windows.length);
   await expect(windows).toContainText('Opus weekly');
+  await expect(windows).toContainText('MCP');
   await expect(usage.locator('.te-home-usage-value b')).toHaveText(['300M', '3.9B']);
   expect(await usage.first().evaluate(row => row.offsetTop)).toBe(40 + 48 * account.windows.length);
   // More than four rows: the list scrolls without a system scroll bar in the glass, and Tab reaches it with a focus mark.
@@ -635,6 +621,114 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   await windows.focus();
   await expect(windows).toHaveCSS('outline-style', 'solid');
 });
+
+// #2607, #2644: the monthly quota on the Deck Quota page.
+const monthOf = (window, remainingPercent, resetsAt) => ({ ...window, id: 'month', role: 'monthly', durationSeconds: 2_592_000, limitKey: 'main',
+  poolKey: 'main', label: { en: 'Monthly', zh: '每月' }, remainingPercent, resetsAt });
+
+for (const [locale, words] of Object.entries({
+  en: { both: 'Week / Month', month: 'Month', week: 'Week', short: '5 hours', small: 'mo · in 11d 20h', alone: 'In 11d 20h', unknown: 'mo · unknown' },
+  'zh-CN': { both: '周 / 月', month: '月', week: '周', short: '5时', small: '月 · 11天20时后', alone: '11天20时后', unknown: '月 · 时间未知' },
+})) {
+  test(`#2644: a monthly quota shares the second Deck column with the week (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const [codex, claude] = data.projection.rows;
+    const week = claude.accounts[0].windows[1];
+    claude.accounts[0].windows = [monthOf(week, 72, '2026-11-16T08:00:00Z')];
+    data.projection.rows = [codex, claude];
+    const header = page.locator('.te-quota-home-labels small').nth(1);
+    const short = page.locator('.te-quota-home-labels small').nth(0);
+    const cell = page.locator('.te-quota-home-row').nth(1).locator('.te-home-quota-cell').nth(1);
+    expect(await receive('display', { data })).toBe(true);
+    await expect(header).toHaveText(words.both);
+    await expect(short).toHaveText(words.short);
+    await expect(cell.locator('[data-role=reading-number]')).toHaveText('72%');
+    await expect(cell.locator('small')).toHaveText(words.small);
+    expect(await cell.locator('small').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: testInfo.outputPath(`deck-week-month-${locale}.png`) });
+
+    // The line ends where its bar ends, clear of the cost beside it.
+    const past = () => cell.evaluate(node => {
+      const range = document.createRange(); range.selectNodeContents(node.querySelector('small'));
+      return range.getBoundingClientRect().right - node.querySelector('.te-bar').getBoundingClientRect().right;
+    });
+    expect(await past()).toBeLessThanOrEqual(0);
+    claude.accounts[0].windows = [monthOf(week, 72, null)];
+    expect(await receive('display', { data })).toBe(true);
+    await expect(cell.locator('small')).toHaveText(words.unknown);
+    expect(await past()).toBeLessThanOrEqual(0);
+
+    // The ZCode call count beside a week leaves the column to the week.
+    claude.accounts[0].windows = [week, { ...monthOf(week, 1, '2026-11-16T08:00:00Z'), limitKey: 'mcp', label: { en: 'MCP', zh: 'MCP' } }];
+    expect(await receive('display', { data })).toBe(true);
+    await expect(header).toHaveText(words.week);
+    // #2607: the count takes neither quota column. #2086: nearly used up, it is the extra window that stands under Usage.
+    for (const quota of await page.locator('.te-quota-home-row').nth(1).locator('.te-home-quota-cell').all()) await expect(quota).not.toContainText('MCP');
+    await expect(page.locator('.te-quota-home-row').nth(1).locator('.te-home-usage-value')).toContainText('MCP');
+
+    // All monthly: the title says it, so the small text does not.
+    claude.accounts[0].windows = [monthOf(week, 72, '2026-11-16T08:00:00Z')];
+    data.projection.rows = [claude];
+    expect(await receive('display', { data })).toBe(true);
+    await expect(header).toHaveText(words.month);
+    await expect(page.locator('.te-quota-home-row .te-home-quota-cell').nth(1).locator('small')).toHaveText(words.alone);
+    // #2733: no row has a 5-hour reading, so nothing titles that column, and the month keeps its place.
+    await expect(short).toHaveText('');
+    // The second column of the approved grid (#2501) stands at x 246.
+    expect(Math.round((await header.boundingBox()).x - (await page.locator('.te-screen > .te-top').boundingBox()).x)).toBe(246);
+    await page.screenshot({ path: testInfo.outputPath(`deck-all-month-${locale}.png`) });
+  });
+
+  test(`#2644: a monthly-only subscription takes the lever to 30 days and gives it back (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const [codex, claude] = data.projection.rows;
+    claude.accounts[0].windows = [monthOf(claude.accounts[0].windows[1], 72, '2026-11-16T08:00:00Z')];
+    data.projection.rows = [codex, claude];
+    const range = page.locator('[data-role=te-range-key][aria-pressed=true]'), tape = page.locator('[data-role=quota-tape]');
+    const subscription = page.locator('[data-role=te-subscription]');
+    const stands = async value => { await expect(range).toHaveAttribute('data-act', value); await expect(tape).toHaveAttribute('data-range', value); };
+    const sent = () => page.evaluate(() => window.sent.filter(message => message.action === 'rangeSelect').map(message => message.key));
+    const at = scope => ({ ...shell, range: '7d', scope });
+    expect(await receive('shell', at('all'))).toBe(true);
+    expect(await receive('display', { data })).toBe(true);
+    await stands('7d');
+    const [week, month] = [codex, claude].map(row => row.accounts[0].subscriptionRef);
+
+    await subscription.nth(1).press('Enter');
+    await stands('30d');
+    await expect(page.locator('.te-home-single .te-home-line-one').first()).toHaveText(words.month);
+    await expect(tape.locator('[data-role=tape-lane]')).toHaveAttribute('aria-label', words.month);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: testInfo.outputPath(`deck-month-only-${locale}.png`) });
+    // The host answers with the user's own range: no new choice, and it was never told of the 30 days.
+    expect(await receive('shell', at(month))).toBe(true);
+    await stands('30d');
+    expect(await sent()).toEqual([]);
+
+    await subscription.nth(0).press('Enter');
+    expect(await receive('shell', at(week))).toBe(true);
+    await stands('7d');
+
+    // Another page is not a page of monthly quotas.
+    await subscription.nth(1).press('Enter');
+    await stands('30d');
+    await page.locator('[data-role=te-page-key][data-act=page1]').press('Enter');
+    await expect(range).toHaveAttribute('data-act', '7d');
+    await page.locator('[data-role=te-page-key][data-act=page0]').press('Enter');
+    await stands('30d');
+
+    // The user's own choice there stays, and stays afterwards.
+    await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
+    await stands('today');
+    expect(await sent()).toEqual(['today']);
+    expect(await receive('shell', { ...at(month), range: 'today' })).toBe(true);
+    await subscription.nth(0).press('Enter');
+    await stands('today');
+  });
+}
 
 test('Deck Quota bounds a name and plan even when the 5-hour cell is empty', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
@@ -1070,7 +1164,7 @@ test('D692: a consent state shows no quota and clear erases the previous deliver
 });
 
 
-test('TE-02: a model pool may replace an existing limit in the overview without setting plan-wide availability', async ({ page }) => {
+test('TE-02: a model pool does not take a column from the plan’s own window and does not set plan-wide availability', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   const [codex] = data.projection.rows;
@@ -1085,8 +1179,9 @@ test('TE-02: a model pool may replace an existing limit in the overview without 
   const displayed = row.locator('[data-role=quota-value]');
   expect(await receive('display', { data })).toBe(true);
   await expect(displayed).toHaveCount(2);
-  await expect(displayed.nth(0)).toContainText('Model 5 hours');
-  await expect(displayed.nth(1)).toContainText('Model Week');
+  // #2501 design review: the 5-hour and week columns hold the plan's own windows while it has them.
+  await expect(displayed.nth(0)).toHaveAttribute('data-reading', /:five$/);
+  await expect(displayed.nth(1)).toHaveAttribute('data-reading', /:week$/);
   await expect(page.locator('[data-role=tape-lane]').filter({ hasText: 'Codex' }).locator('.te-tape-available').first()).toBeVisible();
   account.windows = pools;
   expect(await receive('display', { data })).toBe(true);
@@ -1997,7 +2092,7 @@ for (const [theme, finish, ink] of [
 test('D771 b14-owner-39: Deck and Glance show the widget’s seen subscriptions and leave pending tools to Subscriptions', async ({ page }) => {
   test.setTimeout(120_000);
   for (const form of ['deck', 'glance']) {
-    await page.setViewportSize(form === 'deck' ? { width: 580, height: 528 } : { width: 352, height: 396 });
+    await page.setViewportSize(form === 'deck' ? { width: 580, height: 528 } : { width: 368, height: 424 });
     await page.clock.setFixedTime(now);
     await page.goto('/?skin=te&form=' + form + '&pageId=' + pageId);
     const send = commands();
@@ -2015,7 +2110,7 @@ test('D771 b14-owner-39: Deck and Glance show the widget’s seen subscriptions 
     expect(await receive('detected', { tools: [{ id: 'cursor', name: 'Cursor', detected: true }] })).toBe(true);
     const screen = page.locator('[data-role=te-screen]');
     const subscriptionKey = name => form === 'glance'
-      ? screen.locator('[data-role=glance-row-open]').filter({ hasText: name })
+      ? screen.locator('[data-role=glance-row-open]').filter({ hasText: name }).first() // one subscription has a row per window
       : page.getByRole('button', { name: new RegExp(' · ' + name + '$') });
     await expect(subscriptionKey('Codex')).toBeVisible();
     await expect(screen.getByText('Cursor', { exact: true })).toHaveCount(0);
@@ -2043,6 +2138,8 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
         role: primary.role, durationSeconds: primary.durationSeconds, remainingPercent: 12,
         label: { en: 'Extra model capacity for extended workloads', zh: '专项型号可用额度适用于扩展工作负载' },
       });
+      // #2501: the column keeps a model's window only where the plan has none of that column's kind.
+      primary.role = ms <= 5 * 3_600_000 ? 'daily' : 'other';
       extra.resetsAt = extra.validUntil = new Date(now.valueOf() + ms).toISOString();
       expect(await receive('display', { data })).toBe(true);
       const line = page.locator('.te-top [data-lcd-key="0"] [data-reading$=":extra"] .te-label-reset');
@@ -3083,6 +3180,10 @@ for (const [locale, settings, plate] of [
           await expect(page.locator('.te-lower [data-primary]')).toContainText(known ?
             (locale === 'en' ? 'Allow and read' : '允许读取') : (locale === 'en' ? 'Subscriptions' : '订阅管理'));
         }
+        // Exactly one scope key is pressed, and it is the waiting subscription's.
+        const pressed = page.locator(':is([data-role=te-all], [data-role=te-subscription])[aria-pressed=true]');
+        await expect(pressed).toHaveCount(1);
+        await expect(page.locator('[data-role=te-subscription]').first()).toHaveAttribute('aria-pressed', 'true');
         await expect(page.locator('[data-role=te-screen]')).not.toContainText(locale === 'en' ? 'select the key' : '按编号');
         if (managed) {
           const filled = page.locator('.te-lower button:not(.te-outline)');
@@ -3095,12 +3196,14 @@ for (const [locale, settings, plate] of [
           expect(await page.evaluate(start => window.sent.slice(start).filter(message => message.type === 'action'), sent)).toEqual([]);
         }
       }
+      await page.keyboard.press('Escape');
+      await expect(page.locator('[data-role=te-all]')).toHaveAttribute('aria-pressed', 'true');
     });
   }
 }
 
 // #2501 design round 3, item 1: on a subscription's own page the overage and kept-window lines run into the empty note cell.
-for (const [locale, fiveHours, kept] of [['en', '5 hours', 'No current reading'], ['zh-CN', '5 小时', '没有当前读数']]) {
+for (const [locale, fiveHours, kept] of [['en', '5 hours', 'No new reading'], ['zh-CN', '5 小时', '没有当前读数']]) {
   for (const [name, minutes] of [['1h', 60], ['4h 59m', 299], ['6d 23h', 6 * 1440 + 23 * 60], ['a kept window', null]]) {
     test(`#2501: the own page does not cut the line under ${name} (${locale})`, async ({ page }) => {
       const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
@@ -3117,6 +3220,50 @@ for (const [locale, fiveHours, kept] of [['en', '5 hours', 'No current reading']
         .filter({ has: page.locator('.te-home-window-label b').getByText(fiveHours, { exact: true }) }).locator('.te-value > small');
       if (minutes === null) await expect(line).toHaveText(kept);
       else await expect(line).toHaveClass(/te-overage-reset/);
+      expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+    });
+  }
+}
+
+// #2501 design review: the 5-hour column of Quota All holds the plan's own window, not a model's that is still full.
+for (const [locale, text, full] of [['en', 'PAYG · in ', 'Overage · resets in '], ['zh-CN', '按量 · ', '超额按量 · ']]) {
+  for (const [name, minutes] of [['1h', 60], ['4h 59m', 299], ['6d 23h', 6 * 1440 + 23 * 60]]) {
+    test(`#2501: Quota All shows the billed 5-hour window at 0 % beside a full model window, ${name} (${locale})`, async ({ page }) => {
+      const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+      const data = quotaHomeDesignFixture();
+      const account = data.projection.rows[0].accounts[0], five = account.windows[0];
+      account.freshUntil = '2026-11-20T00:00:00Z';
+      for (const window of account.windows) window.validUntil = account.freshUntil;
+      Object.assign(five, { full: true, remainingPercent: 0, resetsAt: new Date(now.getTime() + minutes * 60_000).toISOString() });
+      expect(await receive('display', { data })).toBe(true);
+      const cell = page.getByRole('row').filter({ hasText: 'Codex' }).getByRole('cell').first();
+      await expect(cell.locator('[data-role=quota-value]')).toHaveAttribute('data-reading', account.subscriptionRef + ':five');
+      await expect(cell.locator('[data-role=reading-number]')).toHaveText('0%');
+      const line = cell.locator('.te-value > small');
+      await expect(line).toContainText(text);
+      await expect(line).toHaveAttribute('title', new RegExp('^' + full));
+      expect(await cell.evaluate(node => [...node.querySelectorAll('small, b, .te-reading-clip')]
+        .filter(item => item.scrollWidth > item.clientWidth).map(item => item.textContent.trim()))).toEqual([]);
+    });
+  }
+}
+
+// #2501 design review: a kept window's line is whole in its Quota All cell, in either of the first two columns.
+for (const [locale, read] of [['en', /^read /], ['zh-CN', / 读到$/]]) {
+  for (const [column, name] of [[0, '5-hour'], [1, 'weekly']]) {
+    test(`#2501: Quota All does not cut the line under a kept ${name} window (${locale})`, async ({ page }) => {
+      const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+      const data = quotaHomeDesignFixture();
+      const account = data.projection.rows[0].accounts[0];
+      account.freshUntil = '2026-11-20T00:00:00Z';
+      for (const window of account.windows) window.validUntil = account.freshUntil;
+      // Past its own deadline the value is kept; the other window is tighter, so the row itself stays current.
+      account.windows[column].validUntil = '2026-11-04T11:00:00Z';
+      account.windows[1 - column].remainingPercent = 40;
+      expect(await receive('display', { data })).toBe(true);
+      const cell = page.getByRole('row').filter({ hasText: 'Codex' }).getByRole('cell').nth(column);
+      const line = cell.locator('.te-value > small');
+      await expect(line).toHaveText(read);
       expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
     });
   }

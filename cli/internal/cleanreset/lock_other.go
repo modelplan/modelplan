@@ -3,8 +3,11 @@
 // SPDX-License-Identifier: MIT
 package cleanreset
 
-import "errors"
+import (
+	"errors"
+	"os"
+)
 
-func lockFile(string) (func(), error) {
-	return nil, errors.New("a reset is unsupported on this platform")
+func lockFile(string) (*os.File, func(), error) {
+	return nil, nil, errors.New("a reset is unsupported on this platform")
 }

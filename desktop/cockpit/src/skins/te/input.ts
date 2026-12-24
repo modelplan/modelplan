@@ -31,7 +31,7 @@ function crossesKnobCentre(from: KnobPoint, to: KnobPoint) {
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
 
 function glanceRows(c: TE) {
-  return [...c.top.querySelectorAll<HTMLButtonElement>('button[data-role="glance-row-open"], button[data-act^="consent-review:"]')];
+  return [...c.top.querySelectorAll<HTMLButtonElement>('button[data-role="glance-row-open"], button[data-role="glance-rest"], button[data-act^="consent-review:"]')];
 }
 
 export function select(c: TE, index: number) {
