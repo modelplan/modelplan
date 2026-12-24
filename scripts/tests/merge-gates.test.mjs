@@ -1096,7 +1096,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
   const state = {};
   let listed = [];
   const gateNode = (sha) => ({ oid: sha, status: statuses.has(sha) ? { context: { state: statuses.get(sha).state.toUpperCase() } } : null });
-  const pullNode = (p) => p && ({ number: p.number, state: p.merged_at ? "MERGED" : p.state.toUpperCase(), isDraft: Boolean(p.draft), headRefOid: p.head.sha,
+  const pullNode = (p) => p && ({ number: p.number, state: p.merged_at ? "MERGED" : p.state.toUpperCase(), isDraft: Boolean(p.draft), body: p.body, headRefOid: p.head.sha,
     updatedAt: "2026-11-04T10:00:05Z", isInMergeQueue: false, autoMergeRequest: p.auto_merge ? { enabledAt: "now" } : null,
     labels: { nodes: p.labels ?? [] }, commits: { nodes: [{ commit: gateNode(p.head.sha) }] } });
   const pullsReply = ({ query, variables }) => {
@@ -1270,6 +1270,92 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test("held visual PR: batch and explicit evaluation publish checks for a new head, but the held PR cannot pass merge-group admission", async () => {
+  await gateReplay(async ({ replay, headRun, repoChecksRun, first, group, pulls, posts, requests }) => {
+    const candidate = pulls[0];
+    candidate.body = "Visual-change: grip";
+    candidate.labels = [{ name: "hold" }];
+    const batch = await replay(repoChecksRun);
+    assert.equal(batch.code, 0, batch.out);
+    assert.equal(posts.get(first), R.SUCCESS, batch.out);
+    const targeted = await replay(headRun, "workflow_dispatch", { pr: "7" });
+    assert.equal(targeted.code, 0, targeted.out);
+    assert.equal(posts.get(first), R.SUCCESS, targeted.out);
+
+    const queued = await replay(headRun, "workflow_dispatch", { group_sha: group });
+    assert.notEqual(posts.get(group), R.SUCCESS, queued.out);
+    assert.ok(requests.includes("/pulls/7"), queued.out);
+
+    candidate.body = "Visual-change: none";
+    const nonVisual = await replay(headRun, "workflow_dispatch", { pr: "7" });
+    assert.equal(posts.get(first), R.PENDING, nonVisual.out);
+    candidate.body = "Visual-change: grip";
+    candidate.draft = true;
+    const draft = await replay(headRun, "workflow_dispatch", { pr: "7" });
+    assert.equal(posts.get(first), R.PENDING, draft.out);
+    candidate.draft = false;
+    candidate.labels = [{ name: "hold" }, { name: "overlap" }];
+    const overlap = await replay(headRun, "workflow_dispatch", { pr: "7" });
+    assert.equal(posts.get(first), R.PENDING, overlap.out);
+  });
+});
+
+test("held visual PR: the hold withdraws its groups and auto-merge while the head keeps its check, and a release evaluates it again", async () => {
+  await gateReplay(async ({ replay, headRun, posts, statuses, pulls, intercept, setReleases, first, group, descendant, unrelated }) => {
+    const probe = { ...headRun, path: ".github/workflows/merge-gates-probe.yml" };
+    const go = () => replay(probe, "workflow_run", undefined, undefined, { GITHUB_RUN_ID: "99" });
+    for (const sha of [first, group, descendant, unrelated]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS });
+    let calls = 0;
+    intercept((path) => {
+      // Counts the auto-merge mutation and the review-thread reads of the evaluation alike.
+      if (path === "/graphql") {
+        calls++;
+        return { data: { disablePullRequestAutoMerge: { pullRequest: { number: 7 } },
+          repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } } };
+      }
+      if (path.endsWith("/status")) return { statuses: [statuses.get(path.split("/")[2])].filter(Boolean) };
+    });
+    const written = [], set = statuses.set.bind(statuses);
+    statuses.set = (sha, value) => { if (sha === first) written.push(value.state); return set(sha, value); };
+    Object.assign(pulls[0], { body: "Visual-change: grip", labels: [{ name: "hold" }], node_id: "PR_7", auto_merge: { enabled_by: {} } });
+    const held = await go();
+    assert.equal(held.code, 0, held.out);
+    assert.deepEqual([posts.get(group), posts.get(descendant), posts.has(unrelated)], [R.PENDING, R.PENDING, false], held.out);
+    assert.ok(!written.includes(R.PENDING), held.out);
+    assert.equal(statuses.get(first).state, R.SUCCESS);
+
+    // Both runs find the same status and write nothing to the head, so only the mutation differs.
+    const counted = async (auto_merge) => {
+      calls = 0;
+      pulls[0].auto_merge = auto_merge;
+      const again = await go();
+      assert.equal(again.code, 0, again.out);
+      assert.equal(posts.has(first), false, again.out);
+      return calls;
+    };
+    assert.equal(await counted({ enabled_by: {} }), await counted(null) + 1, "the hold disarms auto-merge");
+
+    pulls[0].labels = [];
+    setReleases(() => releasedBy("REL_1"));
+    written.length = 0;
+    const released = await go();
+    assert.equal(released.code, 0, released.out);
+    assert.deepEqual(written, [R.PENDING, R.SUCCESS], released.out);
+    assert.match(statuses.get(first).target_url, /#release-REL_1$/);
+  });
+});
+
+test("held visual PR: a drain leaves its published success alone, and only its own lifecycle event withdraws", () => {
+  const at = Date.parse("2026-12-23T07:00:00Z"), newest = at - 6 * 60_000;
+  const judged = (over, subject = {}) => W.judge({ at, named: [], complete: true, gates: new Map([[H, "SUCCESS"]]),
+    open: [{ number: 7, state: "OPEN", isDraft: false, body: "Visual-change: grip", headRefOid: H, updatedAt: new Date(newest).toISOString(),
+      isInMergeQueue: false, autoMergeRequest: null, labels: { nodes: [{ name: "hold" }] }, ...over }] }, { head: H, newest, ...subject });
+  assert.equal(judged({}), null);
+  assert.equal(judged({}, { lifecycle: true }), "withdraw");
+  for (const over of [{ body: "Visual-change: none" }, { body: null }, { isDraft: true }, { state: "CLOSED" }, { labels: { nodes: [{ name: "hold" }, { name: "overlap" }] } }])
+    assert.equal(judged(over), "withdraw", JSON.stringify(over));
+});
 
 async function replayProducerScope(firstPaths, expected, { reason, allRun = false, shared = false } = {}) {
   const fuzz = ".github/workflows/transport-fuzz.yml";

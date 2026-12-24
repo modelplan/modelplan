@@ -4,6 +4,7 @@
 // not have reached its own subject, so it counts as well. Which of them were served stands in a notice annotation of the drain that
 // served them (#2823): event runs cannot write the Actions cache. Without that notice they are all evaluated again.
 import { CONTEXT, PR_GUI_TITLE } from "./rules.mjs";
+import { parseVisualChange } from "./visual.mjs";
 
 export const WAITING_MS = 2 * 3_600_000;
 // Only the first subject may start later than this in one drain. The rest stays recorded, and the run fails so that its own subject does too.
@@ -128,7 +129,7 @@ export async function readPulls(gh, repo, subjects) {
     pullRequests(states: OPEN, first: 100, after: $cursor) { totalCount pageInfo { hasNextPage endCursor } nodes { ...pull } }
     ${subjectFields} } }
     fragment gate on Commit { oid status { context(name: "${CONTEXT}") { state } } }
-    fragment pull on PullRequest { number state isDraft headRefOid updatedAt isInMergeQueue autoMergeRequest { enabledAt }
+    fragment pull on PullRequest { number state isDraft body headRefOid updatedAt isInMergeQueue autoMergeRequest { enabledAt }
       labels(first: 100) { nodes { name } } commits(last: 1) { nodes { commit { ...gate } } } }`, { owner, name, cursor })).repository;
   const repository = await read(null, [...heads.map((sha, i) => `h${i}: object(oid: "${sha}") { ...gate }`),
     ...numbers.map((n, i) => `p${i}: pullRequest(number: ${n}) { ...pull }`)].join("\n"));
@@ -157,6 +158,9 @@ export function judge(pulls, { pr, head, group, lifecycle, newest, retried }) {
   // A withdrawal that failed before may still owe its groups.
   if (["NONE", "PENDING", "FAILURE", "ERROR"].includes(gate)) return seen && !retried && pulls.complete && own.every((pull) => (pull.state !== "OPEN" || pull.isDraft === true)
     && pull.isInMergeQueue === false && pull.autoMergeRequest === null) ? "idle" : null;
-  const ready = own.some((pull) => pull.state === "OPEN" && !pull.isDraft && !pull.labels?.nodes.some((label) => ["hold", "overlap"].includes(label.name)));
-  return !ready || lifecycle && !seen ? "withdraw" : null;
+  const eligible = (pull, labels) => pull.state === "OPEN" && !pull.isDraft && !pull.labels?.nodes.some((label) => labels.includes(label.name));
+  const ready = own.some((pull) => eligible(pull, ["hold", "overlap"]));
+  // A held visual head may keep its success (evaluate.mjs checksReady). Its own lifecycle event still withdraws its groups.
+  const heldVisual = own.some((pull) => eligible(pull, ["overlap"]) && parseVisualChange(pull.body).areas.length > 0);
+  return !ready && (lifecycle || !heldVisual) || lifecycle && !seen ? "withdraw" : null;
 }

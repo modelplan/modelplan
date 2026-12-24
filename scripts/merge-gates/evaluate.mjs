@@ -25,7 +25,7 @@ import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, queueRunSources, smokeRun, memberVisualRuns, SHARED_SCOPE_OUTPUTS, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
 import { DRAIN_MS, NOTHING_TO_DO, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
 import { groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
-import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
+import { VISUAL_JOB, VISUAL_WORKFLOW, parseVisualChange, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
@@ -138,7 +138,8 @@ async function post(sha, { previousGate, release, snapshots, ...result }) {
       if (!snapshots?.length) return true;
       for (const { pr, release: before, reviewEvidence } of snapshots) {
         const current = await batchGh.get(`/pulls/${pr.number}`);
-        if (!ready(current) || !sameEvidencePr(pr, current) ||
+        // Only the PR's own head may carry a success while it is held; a group never may.
+        if (!(sha === pr.head.sha ? checksReady : ready)(current) || !sameEvidencePr(pr, current) ||
             before === null || await readRelease(pr.number, { retry: false }) !== before) return true;
         if (!reviewEvidence || JSON.stringify(await currentReviewEvidence(pr.number, pr.head.sha)) !== JSON.stringify(reviewEvidence)) return true;
       }
@@ -473,6 +474,11 @@ const readCodexHere = (number, comments, head, requireReadable = false) => readC
 const ready = (pr) => pr.state === "open" && !pr.draft && !pr.labels?.some((label) => ["hold", "overlap"].includes(label.name));
 const sameEvidencePr = (a, b) => samePr(a, b) && a.body === b.body && a.title === b.title &&
   a.base.sha === b.base.sha && JSON.stringify(a.labels) === JSON.stringify(b.labels);
+// Visual PRs need status evidence while held for acceptance. This predicate is for
+// PR status evaluation only. A declaration supplies no hold or landing authority, and
+// an overlap still withdraws the head.
+const checksReady = (pr) => ready({ ...pr, labels: pr.labels?.filter((label) => label.name !== "hold") })
+  && (ready(pr) || parseVisualChange(pr.body).areas.length > 0);
 const gateStatus = (statuses) => statuses?.find((s) => s.context === CONTEXT) ?? null;
 
 async function filesAtPrHead(pr) {
@@ -523,10 +529,10 @@ async function currentReviewEvidence(number, head) {
   return { ...fresh, codex };
 }
 
-async function prResult(number, { strictGui = false, expectedHead, pulls } = {}) {
+async function prResult(number, { strictGui = false, expectedHead, pulls, eligible = ready } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
   const head = pr.head.sha;
-  if (!ready(pr) || (expectedHead && expectedHead !== head)) return { pr, result: null };
+  if (!eligible(pr) || (expectedHead && expectedHead !== head)) return { pr, result: null };
   // Read the publication baseline before any verdict evidence, so a subsequent
   // publisher cannot be mistaken for part of this evaluation's original snapshot.
   const combined = await gh.get(`/commits/${head}/status`);
@@ -585,18 +591,18 @@ const attemptsMoved = (target) => (moved) => log({ ...target, jobAttemptsMoved: 
 async function evaluateOnce(number, expectedHead) {
   let evaluated;
   const result = await greenOnCurrentAttempts(gh.confirmJobAttempts, async () => {
-    evaluated = await prResult(number, { expectedHead });
+    evaluated = await prResult(number, { expectedHead, eligible: checksReady });
     return evaluated.result;
   }, attemptsMoved({ pr: number }));
   if (!result) return log({ pr: number, skipped: "PR is not ready at the listed head" }), null;
   const now = await gh.get(`/pulls/${number}`);
-  if (!ready(now) || now.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" }), null;
+  if (!checksReady(now) || now.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" }), null;
   let verdict = result;
   if (result.state === SUCCESS) {
     const fresh = await currentReviewEvidence(number, result.head);
     const admission = await readAdmission(now);
     const current = await gh.get(`/pulls/${number}`);
-    if (!ready(current) || current.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" }), null;
+    if (!checksReady(current) || current.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" }), null;
     const combined = await gh.get(`/commits/${result.head}/status`);
     if (!Array.isArray(combined?.statuses)) throw new Error("PR status evidence unreadable");
     const previousGate = gateStatus(combined.statuses);
@@ -622,7 +628,7 @@ async function evaluatePrAndPost(number, expectedHead, reserveAfterInvalidation 
   const current = await gh.get(`/pulls/${number}`);
   if (!ready(current)) {
     await voidApproval(current);
-    return { head: current.head.sha, state: PENDING, unchanged: false };
+    if (!checksReady(current)) return { head: current.head.sha, state: PENDING, unchanged: false };
   }
   let verdict;
   for (let i = 1; ; i++) {
@@ -934,10 +940,10 @@ async function refreshGreenGroups(head) {
   if (green.length) await evaluateStack(green);
 }
 
-async function voidHeadAndGroups(pr, why, previousGate) {
+async function voidHeadAndGroups(pr, why, previousGate, { keepHead = false } = {}) {
   // Use the current head and every live queue commit that merged it.
   let failure;
-  try { await post(pr.head.sha, { state: PENDING, why, previousGate }); }
+  try { if (!keepHead) await post(pr.head.sha, { state: PENDING, why, previousGate }); }
   catch (e) { failure = e; }
   for (const sha of await groupsForPrHead(pr.head.sha)) {
     refreshed.delete(sha);
@@ -978,10 +984,12 @@ async function voidReleasedApprovals(pr, release) {
 }
 
 async function voidApproval(pr) {
-  invalidateEvidence?.();
+  // A held visual head keeps its own check, which is evaluated next. Its groups and auto-merge are withdrawn all the same.
+  const keepHead = checksReady(pr);
+  if (!keepHead) invalidateEvidence?.();
   if (pr.merged_at) refreshMain(); // Groups built on its merge are not about it any more.
   try {
-    await voidHeadAndGroups(pr, `#${pr.number} is draft, held, overlapping or closed`);
+    await voidHeadAndGroups(pr, `#${pr.number} is draft, held, overlapping or closed`, undefined, { keepHead });
   } finally {
     if (!dryRun) {
       const current = await batchGh.get(`/pulls/${pr.number}`);
@@ -1228,7 +1236,7 @@ async function evaluateGroupWake(groupSha, { created = false, pr = null, complet
 // head and every live group with it lose their success before anything is evaluated.
 async function voidUnapprovedDesign(number) {
   const pr = await gh.get(`/pulls/${number}`);
-  if (!ready(pr)) return;
+  if (!checksReady(pr)) return;
   const files = await filesAtPrHead(pr).catch((e) => { if (e instanceof RateLimitError) throw e; return null; });
   if (!designTouch(files, conf, files?.length === pr.changed_files).touching) return;
   if (designVerdict(feed(await gh.all(`/issues/${number}/comments`), []), pr.head.sha) === "pass") return;
@@ -1432,7 +1440,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead, lifecycle, op
     const { number, head: { sha } } = pr;
     const entry = savedEntries[sha];
     const at = entry?.number === number ? entry.at : entry?.number == null ? entry?.at ?? entry : undefined;
-    if (!ready(pr)) {
+    if (!checksReady(pr)) {
       // A release can restore the original PR metadata. Discard reusable evidence when an event sees the hold.
       if (saved?.policy === policy && entry?.number === number && entry.reads && withinEventWindow(name, at)) {
         current[sha] = { number, at };
@@ -1450,13 +1458,13 @@ async function evaluatePrHeads(record, { pr: number, head: prHead, lifecycle, op
   }
   const save = () => { writeFileSync(`${file}.tmp`, JSON.stringify({ policy, entries: current })); renameSync(`${file}.tmp`, file); };
   if (invalidated) save();
-  for (const pr of [...candidates.filter((p) => !ready(p)), ...orderPrBatch(candidates.filter(ready), last)]) {
+  for (const pr of [...candidates.filter((p) => !checksReady(p)), ...orderPrBatch(candidates.filter(checksReady), last)]) {
     const head = pr.head.sha;
     const prior = current[head];
     const key = `${pr.number}@${head}`;
     if (seen.has(key)) continue;
     try {
-      if (ready(pr) && policy && prior?.release != null && withinEventWindow(name, prior?.at) && await readRelease(pr.number) === prior.release && await canSkipPr(batchGh, githubOptions, pr, prior?.reads)) {
+      if (checksReady(pr) && policy && prior?.release != null && withinEventWindow(name, prior?.at) && await readRelease(pr.number) === prior.release && await canSkipPr(batchGh, githubOptions, pr, prior?.reads)) {
         log({ pr: pr.number, head, skipped: "validated unchanged PR evidence inside event window" });
         if (lifecycle) await refreshGroupsForPrHead(head);
         seen.add(key);
@@ -1473,7 +1481,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead, lifecycle, op
         gh = client({ ...githubOptions, observe: evidence.observe });
         invalidateEvidence = evidence.invalidate;
       }
-      const result = await evaluatePrAndPost(pr.number, head, Boolean(lifecycle));
+      const result = await evaluatePrAndPost(pr.number, head, Boolean(lifecycle) || !ready(pr));
       if (result && result.state !== SUCCESS) await refreshGreenGroups(head);
       if (lifecycle && ready(pr)) await refreshGroupsForPrHead(head);
       seen.add(key);
