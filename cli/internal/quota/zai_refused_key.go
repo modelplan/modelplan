@@ -153,6 +153,30 @@ func recordZaiKeyAnswer(cache string, a zaiKeyAttempt, code string, now time.Tim
 	return writeAtomic(zaiRefusedKeysPath(cache), append(b, '\n'))
 }
 
+// savedKeyRefusedCode names the credential in the failure itself, so every surface gives one reason and one step
+// (replace or remove the key) without asking which source the row read. Caches and the black box keep http_401.
+const savedKeyRefusedCode = "saved_key_refused"
+
+// savedKeyFailure is the failure code a row shows when the pasted key was the source of the failed read.
+func savedKeyFailure(code string) string {
+	if zaiKeyRefusal(code) {
+		return savedKeyRefusedCode
+	}
+	return code
+}
+
+// applySavedKeyRefusal: the GLM row failed on the pasted key itself, the one saved now, and no other source took over.
+// A key found on this Mac and ZCode's sign-in keep their own codes.
+func applySavedKeyRefusal(r *Report, p Paths) {
+	for i := range r.Sources {
+		s := &r.Sources[i]
+		if s.Source == "native:zai" && zaiKeyRefusal(s.ErrorCode) && (zaiAdapter{}).SelectedRoute(p) == routeZaiManualKey && loadZaiRefusedKeys(p.Cache).pasted() {
+			s.ErrorCode = savedKeyFailure(s.ErrorCode)
+			s.Reason = s.ErrorCode
+		}
+	}
+}
+
 // zcodeLoginReady: ZCode's sign-in can be read without asking anything more: its own scope and its Keychain
 // choice are both allowed and its files are there. Only then does it take over from a refused key.
 func zcodeLoginReady(home string, state consent.State, mode string) bool {

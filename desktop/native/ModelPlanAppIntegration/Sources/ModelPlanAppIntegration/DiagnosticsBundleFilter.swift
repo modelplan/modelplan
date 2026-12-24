@@ -179,7 +179,7 @@ public enum DiagnosticsBundleFilter {
         "cache_unavailable", "scope_not_decided", "file_missing", "file_unreadable", "no_key", "not_signed_in",
         "login_expired", "unsupported_login", "region_refused", "keychain_unset", "keychain_denied",
         "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable", "keychain_temporarily_unavailable", "no_plan", "no_limits",
-        "http_401", "http_403", "http_429", "http_5xx", "timeout", "network", "parse_error", "schema_changed", "other",
+        "http_401", "saved_key_refused", "http_403", "http_429", "http_5xx", "timeout", "network", "parse_error", "schema_changed", "other",
     ]
 
     static let doctorShape: Shape = .object([

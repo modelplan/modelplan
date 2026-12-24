@@ -4,16 +4,19 @@ package quota
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 // #2986, repair part 1. The provider answers each credential by itself: the test says which one it refuses.
@@ -214,7 +217,7 @@ func TestRefusedPastedKeyStaysWithoutAnAllowedLogin(t *testing.T) {
 					t.Fatalf("route %s", got)
 				}
 			}
-			if s, a := r.source(); s.Status != "unavailable" || a != nil || !strings.Contains("http_401 saved_key_refused", s.ErrorCode) {
+			if s, a := r.source(); s.Status != "unavailable" || a != nil || s.ErrorCode != savedKeyRefusedCode {
 				t.Fatalf("source %+v, account %+v", s, a)
 			}
 			if r.loginRead != 0 {
@@ -490,5 +493,79 @@ func TestWeChatBoundLoginIsRecognised(t *testing.T) {
 			}
 			r.wantPercent("WeChat-bound login", 40)
 		})
+	}
+}
+
+// #2986, repair part 2: http_401 on the pasted key gives the reason and step of the shared fixture that the cockpit and
+// the native surfaces read (desktop/tests/shared/reader-causes.json). A key found on this Mac keeps its own code.
+func TestRefusedSavedKeyHasOneReasonAndStep(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "desktop", "tests", "shared", "reader-causes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Cases []struct {
+			Tool     string `json:"tool"`
+			Provider struct {
+				ErrorCode  string `json:"errorCode"`
+				Credential string `json:"credential"`
+			} `json:"provider"`
+			RowCode  string `json:"rowCode"`
+			Settings struct {
+				Reason rows.Text `json:"reason"`
+			} `json:"settings"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, c := range f.Cases {
+		status := map[string]int{"http_401": 401, "http_403": 403}[c.Provider.ErrorCode]
+		if c.Provider.Credential != "pasted_key" || status == 0 {
+			continue
+		}
+		checked++
+		t.Run(c.Provider.ErrorCode, func(t *testing.T) {
+			r := newRefusedKeyRig(t)
+			r.paste()
+			r.grantKey()
+			failure := func(step string) *rows.Row {
+				t.Helper()
+				row := replayRow(t, ReadPermitted(r.paths(), r.now.Add(time.Second)), c.Tool, r.now.Add(time.Second))
+				if row == nil {
+					t.Fatalf("%s: no row", step)
+				}
+				return row
+			}
+			// With an earlier reading: the numbers stay, and the failure beside them names the key.
+			r.read()
+			r.status[fakeZaiKey] = status
+			r.read()
+			row := failure("kept reading")
+			if len(row.Accounts) != 1 || row.Accounts[0].LastFailure == nil || string(row.Accounts[0].LastFailure.Code) != c.RowCode {
+				t.Fatalf("kept reading: %+v", row)
+			}
+			// Without one: the row's own reason and step.
+			r.paste()
+			r.read()
+			row = failure("no reading")
+			if string(row.Reason.Code) != c.RowCode || row.Reason.Text != c.Settings.Reason || row.State != rows.StateNeedsAction ||
+				row.NextStep == nil || row.NextStep.Action != rows.ActionOpenSettingsConsent {
+				t.Fatalf("no reading: %+v", row)
+			}
+		})
+	}
+	if checked != 2 {
+		t.Fatalf("%d pasted-key cases in the shared fixture", checked)
+	}
+
+	r := newRefusedKeyRig(t)
+	t.Setenv("Z_AI_API_KEY", refusedEnvKey)
+	r.grantKey()
+	r.status[refusedEnvKey] = 401
+	r.read()
+	if s, _ := r.source(); s.ErrorCode != "http_401" {
+		t.Fatalf("a detected key is not the saved key: %+v", s)
 	}
 }

@@ -19,6 +19,8 @@ import ModelPlanWire
     private var found: Set<ReaderKeyProvider> = []
     /// Providers whose key only the signed app reads, as this build (without a stable signature) last saw it.
     private var signedAppKeys: Set<ReaderKeyProvider> = []
+    /// Saved keys the engine last reported as refused by their provider (#2986).
+    private var refused: Set<ReaderKeyProvider> = []
     /// Filled only while `takeFileKey` waits for its own answer.
     private var handoffs: [String: (WireReaderKeyHandoff, EngineDeliveryContext)]?
     /// Filled only while `earlierKeyAccess` waits for its own answer.
@@ -47,12 +49,13 @@ import ModelPlanWire
             let id = key(completion.requestID)
             defer { replies.removeValue(forKey: id) }
             guard let (reply, delivery) = replies[id], client.isCurrent(delivery) else { return nil }
+            if reply.present && reply.refused == true { refused.insert(provider) } else { refused.remove(provider) }
             return reply
         } catch { return nil }
     }
     private func reply(_ result: WireReaderKeyResult?, fallback: ReaderKeyOutcome = .failed) -> ReaderKeyReply {
         guard let result else { return .init(outcome: fallback, status: .init(present: false, region: nil)) }
-        return .init(outcome: outcome(result.outcome), status: .init(present: result.present, region: region(result.region), otherKeyFound: result.otherKeyFound, inKeychain: result.inKeychain))
+        return .init(outcome: outcome(result.outcome), status: .init(present: result.present, region: region(result.region), otherKeyFound: result.otherKeyFound, inKeychain: result.inKeychain, refused: result.present && result.refused == true))
     }
 
     /// The engine's record compared with the app's own item. An item without a record is what a save leaves that
@@ -80,6 +83,7 @@ import ModelPlanWire
     }
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { found.contains(provider) }
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { signedAppKeys.contains(provider) }
+    func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { refused.contains(provider) }
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply {
         guard let vault, vault.keepsKeys else {
             let result = await call(.set, provider, key: key, region: region)
