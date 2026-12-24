@@ -326,9 +326,8 @@ function conclusion(c: TE, scope: readonly QuotaRow[], { ordered: events, allBlo
       return at === undefined ? [] : [{ row, at }];
     }).sort((a, b) => a.at - b.at)[0];
     if (!restore) return { text: html(words.unavailable) };
-    const name = memberName(c, restore.row);
-    const forms = words.earliest(name, tapeEventTime(locale, restore.at, now, false, false, teTapeWeekdayWidth[locale]).text);
-    return { text: `<span class="te-name" data-forms="${html(JSON.stringify(forms))}" data-name="${html(name)}" title="${html(forms[0]!)}">${html(forms[0]!)}</span>` };
+    const forms = words.earliest(memberName(c, restore.row), tapeEventTime(locale, restore.at, now, false, false, teTapeWeekdayWidth[locale]).text);
+    return { text: `<span class="te-name" data-forms="${html(JSON.stringify(forms))}" title="${html(forms[0]!)}">${html(forms[0]!)}</span>` };
   }
   // #2067: a run-out before its reset, then what comes back, then a published reset. A quota that is not used up and
   // simply resets is no news. The range limits what the strip draws and what comes after a run-out, never the run-out.
@@ -402,11 +401,6 @@ export function fitGlance(c: TE) {
     for (const form of JSON.parse(time.dataset.forms!) as string[]) {
       time.textContent = form;
       if (clip.scrollWidth <= clip.clientWidth) break;
-    }
-    // All blocked and no form fits: only the name gives way, so the return time stays whole.
-    const name = time.dataset.name, text = time.textContent!, at = name ? text.indexOf(name) : -1;
-    if (at >= 0 && clip.scrollWidth > clip.clientWidth) {
-      time.innerHTML = `<span>${html(text.slice(0, at))}</span><b>${html(name)}</b><span>${html(text.slice(at + name!.length))}</span>`;
     }
   }
   // A name, plan or time that does not fit takes the room of the row's arrow first; the whole row stays a button.
