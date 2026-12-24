@@ -254,11 +254,13 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const pageNote = !selected && bank !== c.page ? events.page(bank + 1) : '';
   // Spec section 5: in the preview the time is on the plate, so the event text carries none.
   const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week, event!.dateOnly).text;
+  // #3050: with one subscription selected no name leads the line, so an English event starts it with a capital.
+  const lead = (text: string) => selected && !c.tapeOffset && locale === 'en' ? text.charAt(0).toUpperCase() + text.slice(1) : text;
   const eventText = event && (() => {
     const time = when(event.kind === 'forecast');
     const window = event.window ? teWindowWord(locale, event.window.wire) : '';
     const detail = event.kind === 'forecast' || event.kind === 'reset' ? events[event.kind](window, time) : events[event.kind](time);
-    return detail + pageNote;
+    return lead(detail + pageNote);
   })();
   const basisAt = event?.kind === 'forecast' ? eventText?.search(/ ?[（(]/) ?? -1 : -1;
   const eventCopy = basisAt < 0 ? eventText : eventText?.slice(0, basisAt);
@@ -272,7 +274,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     ` data-unpaged="${html(events.announcedShort(''))}" data-brief="${html(events.announcedBrief)}"` : '');
   const eventHTML = event && eventText ? `<i class="te-tape-event-mark" data-mark="${tapeEventMark(event.kind)}" aria-hidden="true"></i>${
     selected ? '' : `<button type="button" class="te-tape-event-name" data-act="tape-member" data-member="${html(event.row.id)}" title="${html(eventName)}">${html(eventName)}</button> `
-  }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''}${announced} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
+  }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(lead(compact))}" title="${html(eventCopy)}"` : ''}${announced} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
     basisAt < 0 ? '' : `<small>${html(eventText.slice(basisAt))}</small>`}` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
   // #2702: previewing a date-only announcement itself, the plate says its day without a clock.

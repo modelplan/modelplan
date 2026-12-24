@@ -293,7 +293,7 @@ func (b *builder) cell(m member, w *rows.Window) *wire.SurfaceCell {
 			left = wordf("%s后", "%s", left)
 		}
 		out.Detail = wordf("超额 · %s", "Overage · %s", left)
-	case b.dense && out.Unit == (rows.Text{}):
+	case b.dense && out.Unit == (rows.Text{}) && !w.OneTime: // a spent grant never returns
 		out.Detail = unknownReturn
 		if ahead {
 			out.Detail = wordf("%s后恢复", "back in %s", brief)
