@@ -418,7 +418,7 @@ const catalogueJSON = `{
       "en": "Gemini CLI",
       "zh": "Gemini CLI",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "gemini",
       "defaultMakers": [
         "google"
       ],
@@ -511,7 +511,7 @@ const catalogueJSON = `{
       "en": "Grok Build",
       "zh": "Grok Build",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "grok",
       "defaultMakers": [
         "xai"
       ],
@@ -804,7 +804,7 @@ const catalogueJSON = `{
       "en": "Qwen",
       "zh": "Qwen",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "qwen",
       "defaultMakers": [
         "alibaba"
       ],
@@ -997,7 +997,7 @@ const catalogueJSON = `{
       "en": "Kiro",
       "zh": "Kiro",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "kiro",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1078,7 +1078,7 @@ const catalogueJSON = `{
       "en": "Amp",
       "zh": "Amp",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "amp",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1159,7 +1159,7 @@ const catalogueJSON = `{
       "en": "Droid",
       "zh": "Droid",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "droid",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1242,7 +1242,7 @@ const catalogueJSON = `{
       "en": "Antigravity",
       "zh": "Antigravity",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "antigravity",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1324,7 +1324,7 @@ const catalogueJSON = `{
       "en": "MiniMax",
       "zh": "MiniMax",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "minimax",
       "defaultMakers": [
         "minimax"
       ],
@@ -1404,7 +1404,7 @@ const catalogueJSON = `{
       "en": "DeepSeek API",
       "zh": "DeepSeek API",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "deepseek",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],

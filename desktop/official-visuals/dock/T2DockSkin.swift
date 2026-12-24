@@ -3,6 +3,7 @@
 import CoreGraphics
 import Foundation
 import ModelPlanDock
+import ModelPlanWire
 
 /// Translates the accepted geometry and checked resource names into the generic
 /// renderer's data-only skin. All coordinates remain in study space.
@@ -18,11 +19,9 @@ public enum T2DockSkin {
         let sourceSize = d <= 44 ? 44 : 52
         let layers = names.map { "\($0)-\(sourceSize)px@3x.webp" }
         let available = Dictionary(uniqueKeysWithValues: rows.map { ($0.subscriptionID, $0) })
-        var logos = ["openai":"logo-openai", "claude":"logo-claude", "cursor":"logo-cursor", "copilot":"logo-copilot", "kimi":"logo-kimi", "deepseek":"logo-deepseek", "opencode":"logo-opencode-outline",
-                     "gemini":"logo-gemini", "grok":"logo-grok", "x":"logo-x", "qwen":"logo-qwen", "minimax":"logo-minimax", "xiaomi":"logo-xiaomi",
-                     "kiro":"logo-kiro", "amp":"logo-amp", "antigravity":"logo-antigravity", "droid":"logo-droid",
-                     "zhipu":"logo-zhipu", "glm":"logo-zhipu", "zai":"logo-zhipu"]
-        if zaiMarkEnabled { for key in ["zhipu", "glm", "zai"] { logos[key] = "logo-zai-white" } }
+        // Every provider's mark from the one table (#2987); the two maker marks no provider row declares stay here.
+        var logos = ProviderMarks.resources(zaiMarkEnabled: zaiMarkEnabled)
+        logos["x"] = "logo-x"; logos["xiaomi"] = "logo-xiaomi"
         let outerWidth = d * 0.058, innerWidth = d * 0.031
         // workbench-engine.js draws the 52-point nozzle before CSS zoom.
         let outerRadius = d/2 - unit - outerWidth/2
