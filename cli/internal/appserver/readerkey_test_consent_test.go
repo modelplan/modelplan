@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -113,5 +114,114 @@ func TestStoredKeychainKeyIsNotAskedForWithoutConsent(t *testing.T) {
 	test(14)
 	if got := outcome(14); got != wire.ReaderKeyNotAllowed || asked != 2 || len(sent) != 1 {
 		t.Fatalf("refused = %s, asked %d more, %d requests", got, asked-2, len(sent)-1)
+	}
+}
+
+// #2979: "Use this key" grants the scope and tests the saved key, and the same grant starts an automatic read. While
+// that read holds the provider's one credential operation, the test waits for its turn. A scope withdrawn during the
+// wait asks the app for nothing.
+func TestStoredKeychainKeyIsTestedAfterTheReadItsGrantStarted(t *testing.T) {
+	for name, withdrawn := range map[string]bool{"allowed": false, "withdrawn while waiting": true} {
+		t.Run(name, func(t *testing.T) {
+			allowKeyScope(t, consent.ScopeZaiAccountUsageAPIKey)
+			dir, sent := t.TempDir(), []string{}
+			if err := quota.KeepManualKeyInKeychain(dir, "zai", "global"); err != nil {
+				t.Fatal(err)
+			}
+			broker := &CredentialBroker{}
+			asking := make(chan struct{})
+			config := ReaderKeyConfig{Dir: dir, Client: quotaHost(&sent), AskApp: func(ctx context.Context, provider string) (string, string) {
+				close(asking)
+				return broker.ManualKey(ctx, provider)
+			}}
+			backend := newMemoryBackend()
+			scopes := func(state wire.ConsentState) []wire.ConsentScope {
+				return []wire.ConsentScope{{Scope: consent.ScopeZaiAccountUsageAPIKey, Tool: "zai", State: state}}
+			}
+			backend.view.Consent.Scopes = scopes(wire.ConsentAllowed)
+			c := startClient(t, Config{Backend: backend, Handlers: ReaderKeyHandlers(config)})
+			broker.Request = c.server.ReadCredential
+			c.initializeWith(t, []string{"reader_key", CapabilityReaderKeyVault})
+
+			automatic := make(chan string, 1)
+			go func() {
+				_, status := broker.ManualKey(context.Background(), "zai")
+				automatic <- status
+			}()
+			first := credentialRequestOf(t, c).Data.OperationID
+			c.send(t, 10, "readerkey/test", json.RawMessage(testStoredBody))
+			<-asking
+			time.Sleep(5 * credentialTurnPoll) // the test found the operation open
+			// A read nobody waits for behind a click is still refused at once.
+			if _, status := broker.ManualKey(context.Background(), "zai"); status != "unavailable" {
+				t.Fatalf("a second automatic read = %s", status)
+			}
+			if withdrawn {
+				decideKeyScope(t, consent.ScopeZaiAccountUsageAPIKey, false)
+				backend.mu.Lock()
+				backend.view.Consent.Scopes = scopes(wire.ConsentDenied)
+				backend.mu.Unlock()
+			}
+			key := readerKeyFake
+			c.send(t, 11, "credentials/result", wire.CredentialResult{OperationID: first, Outcome: wire.OutcomeOK, AccessToken: &key})
+
+			// The app takes a new request only after the answer to its result, so that answer comes first.
+			answered, requested := false, false
+			for {
+				m := c.next(t, func(m map[string]json.RawMessage) bool {
+					return string(m["id"]) == "10" || string(m["id"]) == "11" || string(m["method"]) == `"credentials/request"`
+				})
+				if string(m["id"]) == "11" {
+					answered = true
+					continue
+				}
+				if string(m["id"]) == "10" {
+					var r wire.Envelope[wire.ReaderKeyResult]
+					if err := json.Unmarshal(m["result"], &r); err != nil {
+						t.Fatal(err)
+					}
+					want, requests := wire.ReaderKeyOK, 1
+					if withdrawn {
+						want, requests = wire.ReaderKeyNotAllowed, 0
+					}
+					if r.Data.Outcome != want || requested == withdrawn || len(sent) != requests {
+						t.Fatalf("outcome = %s, asked again %v, %d requests", r.Data.Outcome, requested, len(sent))
+					}
+					break
+				}
+				var request wire.Envelope[wire.CredentialRequest]
+				if err := json.Unmarshal(m["params"], &request); err != nil {
+					t.Fatal(err)
+				}
+				if withdrawn || !answered || request.Data.Interactive || request.Data.OperationID == first {
+					t.Fatalf("a second request: withdrawn %v, after the answer %v", withdrawn, answered)
+				}
+				requested = true
+				c.send(t, 12, "credentials/result", wire.CredentialResult{OperationID: request.Data.OperationID, Outcome: wire.OutcomeOK, AccessToken: &key})
+			}
+			if status := <-automatic; !withdrawn && status != "ok" {
+				t.Fatalf("the automatic read = %s", status)
+			}
+		})
+	}
+}
+
+// A test that waits for its turn ends with its own request, and leaves no operation behind.
+func TestCredentialTurnEndsWithItsRequest(t *testing.T) {
+	c := ownKeyServer(t, []string{CapabilityReaderKeyVault}, wire.ConsentAllowed)
+	need := CredentialNeed{Provider: "zai", Scope: consent.ScopeZaiAccountUsageAPIKey}
+	open, end := context.WithCancel(context.Background())
+	defer end()
+	go func() { _, _ = c.server.ReadCredential(open, need) }()
+	_ = credentialRequestOf(t, c)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*credentialTurnPoll)
+	defer cancel()
+	if _, err := c.server.ReadCredential(inCredentialTurn(ctx), need); err != context.DeadlineExceeded {
+		t.Fatalf("err = %v", err)
+	}
+	c.server.mu.Lock()
+	defer c.server.mu.Unlock()
+	if len(c.server.credentials) != 1 {
+		t.Fatalf("%d operations", len(c.server.credentials))
 	}
 }
