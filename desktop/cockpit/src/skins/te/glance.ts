@@ -7,7 +7,7 @@ import type { WireResetEvent } from '../../../generated/wire.js';
 import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
 import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
-import { bar, observe, percent, readAt, rowBrand } from './page.js';
+import { bar, keptAfterFailure, nothingReadable, observe, percent, readAt, rowBrand } from './page.js';
 import { quotaPace, value } from './pages/quota.js';
 import { columnRead, hasRetainedQuota, longColumn, monthlyOnly, monthlyQuota, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota, stopsFirst } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
@@ -25,9 +25,11 @@ const MAX_ROWS = 8;
 /** #2607: no page turning. Up to eight subscriptions have a row; with more the first seven, and one line names the others. */
 export const glanceVisible = (rows: readonly QuotaRow[]) => rows.slice(0, rows.length > MAX_ROWS ? MAX_ROWS - 1 : MAX_ROWS);
 
-/** With one subscription the Glance shows its windows, the first rows of its own Deck page. */
+/** With one subscription the Glance shows its windows, the first rows of its own Deck page. #2592: not after a failed
+ * read. The window rows have no place to say so; the subscription's one row does. */
 export const glanceSingle = (rows: readonly QuotaRow[]) =>
-  rows.length === 1 && !rows[0]!.consent && !rows[0]!.failed && rows[0]!.windows.some(window => window.remaining !== null) ? rows[0] : undefined;
+  rows.length === 1 && !rows[0]!.consent && !rows[0]!.failed && !keptAfterFailure(rows[0]!) &&
+    rows[0]!.windows.some(window => window.remaining !== null) ? rows[0] : undefined;
 
 /** Two subscriptions of one tool are told apart by their plan. */
 function twinPlan(c: TE, row: QuotaRow) {
@@ -312,6 +314,8 @@ const newsRank = (event: QuotaEvent) => event.kind === 'forecast' ? 0 : event.ki
 function conclusion(c: TE, scope: readonly QuotaRow[], { ordered: events, allBlocked, runOuts }: ReturnType<typeof quotaEvents>, now: number,
   left: readonly QuotaWindow[]): Conclusion & { named?: boolean } {
   const locale = c.appearance.locale, words = teGlanceConclusion[locale], own = teGlanceWords[locale];
+  // #2592: a kept reading after a failed read is no calm state either.
+  if (nothingReadable(scope)) return { text: html(teQuotaWords[locale].unreadNow) };
   // F1: the reference's words, which fit the line.
   if (scope.length && scope.every(row => row.failed)) return { text: html(hasRetainedQuota(scope) ? own.nothingNow : c.text('cannotRead')) };
   if (allBlocked) {
