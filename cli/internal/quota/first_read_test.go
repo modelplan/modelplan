@@ -235,3 +235,36 @@ func TestNeverReadSavedSignInPausesUntilANewSignIn(t *testing.T) {
 		t.Fatalf("the new sign-in was not read: hits=%d", hits)
 	}
 }
+
+// The pause is the tool's, not one source's: the source that takes over from a refused GLM key (#2986) is read once.
+func TestPausedToolReadsTheSourceThatTakesOverFromARefusedKey(t *testing.T) {
+	r := newRefusedKeyRig(t)
+	r.login(refusedKeyScanLogin)
+	r.paste()
+	grantZCodeKeychain(t, "allow")
+	r.status[fakeZaiKey] = 401
+	r.status[zcodeAccountCanary] = 503
+	for range FirstReadLimit - 1 {
+		noteFirstRead(r.cache, "zai", "network")
+	}
+	if got := r.read(); got != fakeZaiKey || !FirstReadPaused(r.paths(), "zai") {
+		t.Fatalf("the refused key's read sent %q, paused=%v", got, FirstReadPaused(r.paths(), "zai"))
+	}
+	scope := SelectedZaiAccountScope(r.paths())
+	if plan, err := PlanScopeRefresh(r.paths(), scope, r.now); err != nil || plan.Paused {
+		t.Fatalf("the new source is planned as paused: %+v, %v", plan, err)
+	}
+	if !NativeDue(r.paths(), r.now.Add(time.Hour)) {
+		t.Fatal("the new source is not due")
+	}
+	if got := r.read(); got != zcodeAccountCanary {
+		t.Fatalf("the source that took over was not read: sent %q", got)
+	}
+	// It failed too: one try, and the pause holds.
+	if got := r.read(); got != "" {
+		t.Fatalf("a paused tool sent %q", got)
+	}
+	if plan, err := PlanScopeRefresh(r.paths(), SelectedZaiAccountScope(r.paths()), r.now); err != nil || !plan.Paused {
+		t.Fatalf("not paused after the one try: %+v, %v", plan, err)
+	}
+}

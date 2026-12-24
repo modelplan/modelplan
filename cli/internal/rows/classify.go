@@ -57,7 +57,8 @@ func classify(f classification) Outcome {
 		if f.Current == 0 && f.Keychain != "" {
 			return Describe(f.Keychain)
 		} // 5
-		if f.NeverRead && f.Current == 0 && f.Retained == 0 { // 5a: paused, whatever the last try said
+		refusedKey := f.Latest == AttemptResultFailed && f.Failure == CodeSavedKeyRefused // the user can replace it
+		if f.NeverRead && !refusedKey && f.Current == 0 && f.Retained == 0 {              // 5a: paused, whatever else the last try said
 			return Describe(CodeNeverRead)
 		}
 		if f.Current == 0 && f.Retained == 0 && f.Latest == AttemptResultFailed { // 6

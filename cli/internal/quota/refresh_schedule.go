@@ -42,7 +42,7 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	plan, err := planScopeRefresh(p, scope, now)
 	definition, known := consent.Definition(scope)
 	if known && plan.Admitted && definition.Class != consent.Local && firstReadPaused(p.Cache, definition.Tool) {
-		plan.Paused = !signedInAgain(p, definition.Tool)
+		plan.Paused = !signedInAgain(p, definition.Tool) && !zaiTakeoverDue(p, definition.Tool)
 	}
 	return plan, err
 }
@@ -239,6 +239,9 @@ func zaiRefreshDeadlines(p Paths, previous codexbarEntry) (auto, manual time.Tim
 		if at, moved := zcodeGenerationRetryAt(p); moved {
 			local = at
 		}
+	}
+	if at, ok := zaiPassedKeyRetryAt(p, budget); ok {
+		local = at
 	}
 	return budget.deadline(local, last, code, false), budget.deadline(local, last, code, true), nil
 }

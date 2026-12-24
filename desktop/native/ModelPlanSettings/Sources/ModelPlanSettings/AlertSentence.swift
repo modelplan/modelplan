@@ -92,6 +92,7 @@ public enum AlertSentence {
         case "unsupported_client": return "causeRetired"
         case "option_rejected": return "causeIncompatible"
         case "key_missing": return "causeKey"
+        case "saved_key_refused": return "causeKeyRefused"
         case "keychain_unset", "keychain_denied", "keychain_canceled", "keychain_not_found", "keychain_unavailable",
              "keychain_confirmation_needed": return "causeKeychain"
         case "consent_required", "consent_denied", "consent_outdated", "consent_changed", "no_consent",
@@ -112,6 +113,7 @@ public enum AlertSentence {
         "causeMigrate": .init("use Antigravity", "请改用 Antigravity"),
         "causeIncompatible": .init("incompatible version", "版本不兼容"),
         "causeKey": .init("key missing", "缺少密钥"),
+        "causeKeyRefused": .init("the saved key no longer works", "保存的密钥已失效"),
         "causeKeychain": .init("Keychain access needed", "需要钥匙串权限"),
         "causePermission": .init("needs permission", "需要授权"),
         "causeInstall": .init("not installed", "未安装"),

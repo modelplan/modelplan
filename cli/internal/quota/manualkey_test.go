@@ -363,7 +363,7 @@ func TestOtherKeyFoundFollowsTheSavedKey(t *testing.T) {
 func TestZaiLapsedPlanAndRefusedKeyDifferInTheReport(t *testing.T) {
 	for _, c := range []struct{ body, reason string }{
 		{`{"code":500,"success":false,"msg":"当前用户不存在coding plan"}`, "no_plan"},
-		{`{"code":1000,"success":false}`, "http_401"},
+		{`{"code":1000,"success":false}`, "saved_key_refused"}, // #2986: the entered key itself
 	} {
 		isolateHome(t)
 		ks := &keyServer{body: c.body}

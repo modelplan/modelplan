@@ -164,7 +164,7 @@ Then the rules apply in order:
 | 3 | tool missing from the machine, or retired | needs_action | tool_not_found, catalogue_retired |
 | 4 | no reader exists for the tool | unsupported | no_reader |
 | 5 | the credential read is **actually blocked** by the credential store (Keychain unset/denied/canceled/not found/unavailable/confirmation needed, and no readable credentials file), and C is empty | needs_keychain / needs_action | keychain_unset, keychain_denied, keychain_canceled, keychain_not_found, keychain_unavailable, keychain_confirmation_needed; not_signed_in when the Keychain has no login item (G3-38) |
-| 5a | C and R both empty, and the tool was never read and its automatic reading is paused after five failed reads in a row | off | never_read |
+| 5a | C and R both empty, and the tool was never read and its automatic reading is paused after five failed reads in a row, unless the last failure is saved_key_refused (row 6: the user can replace that key; a source that takes over from it is still read once) | off | never_read |
 | 6 | C and R both empty, and the latest attempt failed | failed / needs_action | reader error codes (D87 cause codes: not_found, runtime_missing, timeout, rpc_error, closed, key_missing for no_key, region_refused, codex_custom_provider, team_unsupported, no_plan, unsupported_client, option_rejected); login_expired, runtime_missing, not_found, region_refused, no_plan, codex_custom_provider, team_unsupported, unsupported_client, option_rejected and http_401 give needs_action |
 | 7 | C and R both empty, and the latest attempt succeeded with no windows | empty | no_usage_windows |
 | 8 | C and R both empty, and there was no attempt yet, or the reader is busy or cooling down | pending | not_read_yet, reader_busy, no_manual_reading |
@@ -200,6 +200,7 @@ The closed set of codes, with the state and next-step action each one gives:
 | runtime_missing | needs_action | install_runtime |
 | update_required | needs_action | update_cli |
 | key_missing, tool_not_found, not_found, catalogue_retired, http_401, unsupported_login | needs_action | open_settings_consent |
+| saved_key_refused | needs_action (the provider refused the GLM key the user saved in Settings and no other allowed source can be read; "The saved key no longer works", replace or remove it; a detected key keeps http_401, #2986) | open_settings_consent |
 | region_refused | needs_action (the configured address is a third-party relay; nothing to retry) | none |
 | no_plan | needs_action (z.ai's quota service answered that this key has no Coding Plan: a state, not a server error; nothing to retry) | none |
 | codex_custom_provider | needs_action (Codex uses Amazon Bedrock or another custom model provider, read-only from its `config.toml`; there are no ChatGPT plan limits, D232) | none |

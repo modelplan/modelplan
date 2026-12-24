@@ -403,7 +403,7 @@
       "en": "Gemini CLI",
       "zh": "Gemini CLI",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "gemini",
       "defaultMakers": [
         "google"
       ],
@@ -496,7 +496,7 @@
       "en": "Grok Build",
       "zh": "Grok Build",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "grok",
       "defaultMakers": [
         "xai"
       ],
@@ -789,7 +789,7 @@
       "en": "Qwen",
       "zh": "Qwen",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "qwen",
       "defaultMakers": [
         "alibaba"
       ],
@@ -982,7 +982,7 @@
       "en": "Kiro",
       "zh": "Kiro",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "kiro",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1063,7 +1063,7 @@
       "en": "Amp",
       "zh": "Amp",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "amp",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1144,7 +1144,7 @@
       "en": "Droid",
       "zh": "Droid",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "droid",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1227,7 +1227,7 @@
       "en": "Antigravity",
       "zh": "Antigravity",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "antigravity",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1309,7 +1309,7 @@
       "en": "MiniMax",
       "zh": "MiniMax",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "minimax",
       "defaultMakers": [
         "minimax"
       ],
@@ -1389,7 +1389,7 @@
       "en": "DeepSeek API",
       "zh": "DeepSeek API",
       "brandKey": "",
-      "logoKey": "",
+      "logoKey": "deepseek",
       "defaultMakers": [],
       "aliases": [],
       "historySources": [],
@@ -1747,14 +1747,14 @@
     {
       "id": "zcode.provider_file_key",
       "owner": "zai",
-      "adapter": "",
+      "adapter": "zai",
       "scope": "zai.account_usage.api_key",
       "configSource": "zcode"
     },
     {
       "id": "zcode.signin",
       "owner": "zai",
-      "adapter": "",
+      "adapter": "zai",
       "scope": "zai.account_usage.saved_login",
       "configSource": "zcode-login"
     },
@@ -1803,21 +1803,21 @@
     {
       "id": "zai.env_key",
       "owner": "zai",
-      "adapter": "",
+      "adapter": "zai",
       "scope": "zai.account_usage.api_key",
       "configSource": "env"
     },
     {
       "id": "zai.claude_code_settings_key",
       "owner": "zai",
-      "adapter": "",
+      "adapter": "zai",
       "scope": "zai.account_usage.api_key",
       "configSource": "claude-code"
     },
     {
       "id": "zai.manual_key",
       "owner": "zai",
-      "adapter": "",
+      "adapter": "zai",
       "scope": "zai.account_usage.api_key",
       "configSource": "manual"
     },

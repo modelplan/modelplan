@@ -8,7 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admission, busyReason, guardedBuild, lastSuccesses, manifestsChanged, renewalDue, SEED_SLOTS, SEED_STEP } from "../mac-compile/seed-renew.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
-import { HOSTED_NEVER_RUN, forHosted, SPI_FLAG, withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
+import { HOSTED_NEVER_RUN, forHosted, SPI_FLAG, SPI_PACKAGES,withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
 
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 
@@ -155,6 +155,18 @@ test("a Settings-only change builds the wired verification host with the SPI fla
   assert.deepEqual(v.map((r) => r.flags), [SPI_FLAG]);
   assert.ok(rows.some((r) => r.dir === `${N}/ModelPlanAppIntegration` && r.flags === SPI_FLAG));
   assert.ok(!rows.some((r) => r.dir === N), "root does not depend on Settings");
+});
+
+test("#3027: CockpitWeb's test targets are also built with the SPI flag, as the merge group compiles them", () => {
+  assert.ok(SPI_PACKAGES.includes(`${N}/ModelPlanCockpitWeb`));
+  const web = `${N}/ModelPlanCockpitWeb`;
+  const f = { [`${web}/Package.swift`]: "", [`${web}/Tests/T.swift`]: "final class CockpitTests: XCTestCase {}" };
+  const changed = [`${web}/Tests/T.swift`];
+  const rows = withTestTargets(plan(changed, Object.keys(f), (p) => f[p]), Object.keys(f), changed, (p) => f[p]);
+  assert.deepEqual(rows.map((r) => [r.scratch, r.mode, r.filter, r.flags ?? ""]), [
+    ["desktop_native_ModelPlanCockpitWeb", "filter", "CockpitTests", ""],
+    ["desktop_native_ModelPlanCockpitWeb_spi", "build-tests", "", SPI_FLAG], // build only, no test run
+  ]);
 });
 
 test("a change outside desktop/native reaches its dependents inside it; an unrelated package builds only itself", () => {

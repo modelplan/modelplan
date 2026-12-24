@@ -8,7 +8,7 @@ private let credentialScope = "claude.account_usage.saved_login"
 private let tokenCanary = "U4B-SYNTHETIC-TOKEN-CANARY"
 
 actor SyntheticAgent: CredentialAgent {
-    enum Mode { case success, wrongOperation, blocked, consentBetweenQueries, expired, oversized }
+    enum Mode { case success, wrongOperation, blocked, refusedWhenReleased, consentBetweenQueries, expired, oversized }
     let mode: Mode
     var calls: [EngineCredentialOperation] = []
     var wait: CheckedContinuation<Void, Never>?
@@ -17,9 +17,12 @@ actor SyntheticAgent: CredentialAgent {
     init(_ mode: Mode) { self.mode = mode }
     func handle(_ operation: EngineCredentialOperation) async -> WireCredentialResult {
         calls.append(operation)
-        if mode == .blocked || mode == .consentBetweenQueries {
+        if mode == .blocked || mode == .refusedWhenReleased || mode == .consentBetweenQueries {
             await withCheckedContinuation { wait = $0 }
             sawCancellation = Task.isCancelled
+        }
+        if mode == .refusedWhenReleased {
+            return try! WireCredentialResult(operationId: operation.request.operationId, outcome: .denied)
         }
         if mode == .consentBetweenQueries {
             guard await operation.confirmConsent() else {
@@ -575,6 +578,31 @@ extension RealBinaryTests {
         let decisions = await recorded(probe)
         for scope in scopes { XCTAssertEqual(decisions[scope], "allowed allow", scope) }
         try await assertNoCanary(home, probe: probe)
+    }
+
+    /// Issue #3006: the second prompt is asked for only after the first has its answer, a refusal too, and its own
+    /// time starts then.
+    func testRealSecondKeychainPromptWaitsForTheFirstAnswer() async throws {
+        for mode in [SyntheticAgent.Mode.blocked, .refusedWhenReleased] {
+            let home = try zcodeHome(), probe = EventProbe(), agent = SyntheticAgent(mode), action = EngineUserAction(id: UUID())
+            let client = try savedLoginClient(home, agent: agent, probe: probe)
+            addTeardownBlock { await agent.release() }
+            let initial = try await client.start()
+            let scopes = [credentialScope, Self.zcodeScope]
+            _ = try await client.grant(grantParams(initial.floor, allow: scopes, keychain: [credentialScope: .allow, Self.zcodeScope: .allow]), userAction: action)
+            try await eventually { await self.explicitReads(agent).count == 1 }
+            try await Task.sleep(for: .milliseconds(500))
+            let open = await explicitReads(agent)
+            XCTAssertEqual(open.count, 1, "the second prompt was asked for while the first was open")
+            await agent.release()
+            try await eventually { await self.explicitReads(agent).count == 2 }
+            let reads = await explicitReads(agent)
+            XCTAssertEqual(Set(reads.map { $0.request.provider }), ["claude", "zai"])
+            XCTAssertTrue(reads.allSatisfy { $0.userAction?.id == action.id })
+            XCTAssertGreaterThan(reads[1].deadline, reads[0].deadline.advanced(by: .milliseconds(400)), "the wait was taken from the second prompt's time")
+            await agent.release()
+            try await assertNoCanary(home, probe: probe)
+        }
     }
 
     func testRealInteractiveZCodeRequestReachesTheAgent() async throws {

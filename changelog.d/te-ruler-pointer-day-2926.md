@@ -1,0 +1,1 @@
+On the TE cockpit time strip, the time label at the pointer no longer overlaps the ruler's hours and day names and sits on the same line as them, and it names the day or date of a time that is not today. A subscription whose read failed keeps its published peak hours on the grey lane of its last value.
