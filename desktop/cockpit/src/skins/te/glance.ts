@@ -493,10 +493,11 @@ export function fitGlance(c: TE) {
     return over;
   };
   detail?.removeAttribute('data-tight');
-  const around = line.querySelector<HTMLElement>('[data-forms-around]');
-  if (around) for (const [head, tail] of JSON.parse(around.dataset.formsAround!) as [string, string][]) {
-    [around.firstElementChild!.textContent, around.lastElementChild!.textContent] = [head, tail];
-    if (!cut()) break;
+  for (const around of line.querySelectorAll<HTMLElement>('[data-forms-around]')) {
+    for (const [head, tail] of JSON.parse(around.dataset.formsAround!) as [string, string][]) {
+      [around.firstElementChild!.textContent, around.lastElementChild!.textContent] = [head, tail];
+      if (!cut()) break;
+    }
   }
   if (basis) basis.hidden = false;
   // Where the status bracket has its own element, only the words before it are exchanged.
