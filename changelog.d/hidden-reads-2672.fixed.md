@@ -1,0 +1,1 @@
+The macOS app no longer reads the account of a subscription you have hidden, neither on its schedule nor when you use Refresh, Retry or a card's "Read again". Showing it again reads it at once. If you sign in to another account in a tool whose only subscription is hidden, the new account appears after you show that subscription again.

@@ -58,6 +58,8 @@ type CredentialNeed struct {
 
 	// The engine records the refresh trigger on the operation before opening it.
 	manualRefresh bool
+	// member: the user asked for this one subscription, so the do-not-read list does not apply.
+	member bool
 }
 
 // Backend is U3's seam to the shared U2 consent/read-state implementation. Get
@@ -214,6 +216,16 @@ const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
 
 const CapabilityWidgetRefillV1 = "widgetRefillV1"
 
+// CapabilityWindowExpiryV1 opts in to rows.Window.ExpiresAt, the end of a one-time grant that never resets.
+const CapabilityWindowExpiryV1 = "windowExpiryV1"
+
+type windowExpiryContextKey struct{}
+
+func WindowExpiryEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(windowExpiryContextKey{}).(bool)
+	return enabled
+}
+
 type quotaDisplayContextKey struct{}
 
 func QuotaDisplayEnabled(ctx context.Context) bool {
@@ -287,6 +299,17 @@ type cockpitPeakCalendarContextKey struct{}
 
 func CockpitPeakCalendarEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(cockpitPeakCalendarContextKey{}).(bool)
+	return enabled
+}
+
+// CapabilityCockpitVisibleScopeV1 opts in to CockpitQueryParams.HiddenSubscriptions: the comparison's "all" scope
+// leaves out the subscriptions the App hides.
+const CapabilityCockpitVisibleScopeV1 = "cockpitVisibleScopeV1"
+
+type cockpitVisibleScopeContextKey struct{}
+
+func CockpitVisibleScopeEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitVisibleScopeContextKey{}).(bool)
 	return enabled
 }
 

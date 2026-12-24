@@ -6,10 +6,10 @@ import ModelPlanWire
 /// account reference, raw request ID, a payload, or free-form error text.
 public struct DeliveryTraceEvent: Sendable {
     public enum Stage: String, Equatable, Sendable {
-        case intent, engineReady, consentAccepted, rowsAccepted, projectionInstalled, queryStarted, queryAccepted, pageRendered
+        case intent, engineReady, consentAccepted, rowsAccepted, projectionInstalled, projectionAbandoned, queryStarted, queryAccepted, pageRendered
     }
     public enum Surface: String, Hashable, Sendable { case widget, menu, settings, deck, glance }
-    public enum Outcome: String, Sendable { case running, withdrawn, terminating, accepted, installed, rendered }
+    public enum Outcome: String, Sendable { case running, withdrawn, terminating, accepted, installed, rendered, rejected, failed, dropped }
 
     public let stage: Stage
     public let sessionOrdinal: UInt64?
@@ -46,27 +46,43 @@ public struct DeliveryTraceEvent: Sendable {
         fileprivate let rowCount: Int?
     }
 
+    /// Why a submitted display will not be rendered: the page refused it, the call to the page failed, or the
+    /// delivery queue refused or discarded it before the page took it.
+    public enum Abandonment: Sendable { case rejected, failed, dropped }
+
     /// Attached only to a display the surface actually submits to its bridge.
-    /// A verified acknowledgement completes it at most once.
+    /// The delivery queue marks it installed when it admits the display. It then ends at most once: rendered by a
+    /// verified acknowledgement, or abandoned. A display that was never admitted is abandoned without an installation.
     @MainActor public final class DisplayReceipt {
         private weak var trace: DeliveryTrace?
         private let mark: QueryMark
         private let surface: DeliveryTraceEvent.Surface
         private var isInstalled = false
-        private var isRendered = false
+        private var isEnded = false
 
         fileprivate init(trace: DeliveryTrace, mark: QueryMark, surface: DeliveryTraceEvent.Surface) {
             self.trace = trace; self.mark = mark; self.surface = surface
         }
         public func installed() {
-            guard !isInstalled else { return }
+            guard !isInstalled, !isEnded else { return }
             isInstalled = true
             trace?.record(.projectionInstalled, mark: mark, surface: surface, outcome: .installed)
         }
         public func rendered() {
-            guard isInstalled, !isRendered else { return }
-            isRendered = true
+            guard isInstalled, !isEnded else { return }
+            isEnded = true
             trace?.record(.pageRendered, mark: mark, surface: surface, outcome: .rendered)
+        }
+        public func abandoned(_ reason: Abandonment) {
+            guard !isEnded else { return }
+            isEnded = true
+            let outcome: DeliveryTraceEvent.Outcome
+            switch reason {
+            case .rejected: outcome = .rejected
+            case .failed: outcome = .failed
+            case .dropped: outcome = .dropped
+            }
+            trace?.record(.projectionAbandoned, mark: mark, surface: surface, outcome: outcome)
         }
     }
 

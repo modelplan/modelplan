@@ -94,7 +94,7 @@ func connectDetected(stdin io.Reader, stdout, stderr io.Writer, st *store.Store,
 	rows := []consentChoice{}
 	legacy, _ := quota.LoadConnections(quotaPaths(st).ConnectionsFile)
 	for _, tool := range detection(st).Tools {
-		if tool.Detected {
+		if tool.Detected && !tool.HistoryOnly() {
 			if tool.CodexBar.AccessClass == "not-read" && (strings.HasPrefix(tool.ReaderID, "codexbar:") || strings.HasPrefix(tool.Status, "codexbar-")) {
 				continue
 			}
@@ -399,7 +399,7 @@ func detectedHint(st *store.Store, stderr io.Writer, c common) {
 	}
 	ids := []string{}
 	for _, t := range detection(st).Tools {
-		if _, decided := s.Tools[t.ProviderID]; t.Detected && t.Preferred != "off" && !decided && !s.Hinted[t.ProviderID] {
+		if _, decided := s.Tools[t.ProviderID]; t.Detected && !t.HistoryOnly() && t.Preferred != "off" && !decided && !s.Hinted[t.ProviderID] {
 			ids = append(ids, t.ProviderID)
 		}
 	}

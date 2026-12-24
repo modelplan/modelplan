@@ -4,7 +4,7 @@ import Foundation
 /// Every number the native control state machines use (D843: one parameter table for all timings, curves and thresholds).
 ///
 /// REPLACE WITH THE GENERATED TABLE: this file stands in for the shared parameter table of P2-11 (D833), which has not
-/// landed. The values are copied from the frozen D26 prototype (`window.TOK26` r9 in d26-final-v2.html, D845) and the
+/// landed. The values are copied from the frozen D26 prototype (`window.TOK26` r9, D845) and the
 /// adopted knob addendum (D839, b14-owner-99). When P2-11 lands, the generated table replaces this file; the state
 /// machines read only `TEControlParameters`, so nothing else changes. Values marked † are first native tuning values
 /// (addendum §1: tuned on a real Mac, not measured yet).

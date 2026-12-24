@@ -2,7 +2,7 @@
 import { displayEffort, observedModelName } from '../../../shared/runtime/model-display.js';
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
-import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
+import { cockpitMembers, hidesExactly, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import { memberModelList } from '../../plan-models.js';
 import { providerCatalogue } from '../../../generated/providers.js';
@@ -126,6 +126,11 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   return { id, row, workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline), account: consent || !account ? undefined : withoutExpiredCredits(account, now), walletUntil: time(account?.credits?.displayUntil), display, consent, failed, stale, observed, windows };
 }
 
+/** When a one-time grant (Kiro bonus credits) lapses; Infinity for every other window. The engine gives a grant the role
+ * `other` and no reset, so a session, weekly or monthly window whose reset is unknown stays "Time unknown". */
+export const lapsesAt = (window: QuotaWindow): number =>
+  window.wire.role === 'other' && window.wire.expiresAt && !window.wire.resetsAt ? time(window.wire.expiresAt) : Infinity;
+
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire);
 
 /** When the subscription is back within quota: the last reset among its exhausted plan windows, and only when each of them
@@ -193,9 +198,10 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const publicationMatches = comparisons?.publicationId === data.details?.publication?.publicationId;
-  // All's Go ranking and current evidence include hidden members. Rank from visible observations instead
+  // Go ranks All without the hidden subscriptions it names. Until it names exactly the ones hidden here (an older engine,
+  // a reply from before the change, a hidden member without a reference), rank from visible observations instead
   // and use the public recommendation, which is independent of the hidden evidence.
-  const visibleAll = all && hasHiddenMembers(data);
+  const visibleAll = all && !hidesExactly(data, comparisons?.hiddenSubscriptions ?? []);
   const fallbackKey = (model: ModelKey['model'], fromUsage = false): ModelKey => {
     const recommended = model.efforts.find(level => level.effort === model.recommended)?.effort ?? null;
     const fallback = unusedEffort({ model, current: null, base: null });

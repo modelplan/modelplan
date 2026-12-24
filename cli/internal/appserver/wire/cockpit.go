@@ -12,6 +12,9 @@ import (
 // Omission uses the documented default. Explicit null is not a threshold.
 type CockpitQueryParams struct {
 	RedBelow int `json:"redBelow,omitempty" schema:"minimum=10,maximum=40" null:"forbidden"`
+	// HiddenSubscriptions (cockpitVisibleScopeV1) are the subscriptions the App does not show: the comparison's "all"
+	// scope leaves them out, and the reply echoes the ones applied.
+	HiddenSubscriptions []string `json:"hiddenSubscriptions,omitempty" schema:"maxItems=128,uniqueItems=true" null:"forbidden"`
 }
 
 // CockpitData contains display DTOs only. Consent context belongs in Envelope.
@@ -88,10 +91,14 @@ type CockpitEffortComparisons struct {
 	// Truncated: subscription scopes were left out to keep the field within its budget ("all" never is), or a scope's
 	// live models were cut to the per-scope cap. A missing scope has no comparison; the client shows none for it.
 	Truncated bool `json:"truncated"`
+	// HiddenSubscriptions: the requested hidden subscriptions that are verified, so "all" leaves them out. Absent: "all"
+	// holds every verified subscription. A client uses "all" only when this is exactly the set it hides.
+	HiddenSubscriptions []string `json:"hiddenSubscriptions,omitempty" schema:"maxItems=128,uniqueItems=true" null:"forbidden"`
 }
 
 // CockpitComparisonScope is one range's model list for "all" or one verified subscription. "all" holds the verified
-// subscriptions and the sessions bound to none; a session bound to an unverified subscription is in no scope.
+// subscriptions (except HiddenSubscriptions) and the sessions bound to none; a session bound to an unverified
+// subscription is in no scope.
 type CockpitComparisonScope struct {
 	Scope       string                   `json:"scope" schema:"pattern=^(all|[a-f0-9]{16})$,maxLength=16"`
 	Models      []CockpitComparisonModel `json:"models" schema:"maxItems=32"`

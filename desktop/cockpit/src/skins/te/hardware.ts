@@ -4,7 +4,7 @@ import { COCKPIT_RANGES } from '../../range.js';
 import { keepTape } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { effortMark } from './dot.js';
-import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, showLockedKeyHint } from './input.js';
+import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, modelsWaiting, showLockedKeyHint } from './input.js';
 import type { TE } from './state.js';
 import { leverPosition } from './tape-push.js';
 
@@ -81,7 +81,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       if (button.disabled && (id.startsWith('key-sub-') || id.startsWith('key-model-'))) continue;
       const partId = id + '-lamp';
       if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
-      else if (button.dataset.running === 'true') list.push({ partId, state: 'white', breathing: c.root.dataset.reduceMotion !== 'true' });
+      else if (button.dataset.running === 'true') list.push({ partId, state: 'white', breathing: c.root.dataset.reduceMotion !== 'true' && c.root.dataset.steadyLamp !== 'true' });
       else list.push({ partId, state: Number(button.dataset.unread) > 0 ? 'white' : 'off' });
     }
     return list;
@@ -89,7 +89,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
 
   function disabled(): HardwareDisabledPart[] {
     const words = teHardwareWords[c.appearance.locale];
-    const waiting = !c.models.length && c.rows.some(row => row.consent);
+    const waiting = modelsWaiting(c);
     const list: HardwareDisabledPart[] = [];
     for (const [partId, button] of parts) {
       if (!button.disabled) continue;

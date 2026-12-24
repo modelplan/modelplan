@@ -117,6 +117,27 @@ func diagnosticConsent(s consent.State, id, class string) string {
 	}
 	return "none"
 }
+
+// scopeConsent is the recorded decision for one scope (used for Claude's rows), the one `consent --json` and the
+// app-server's scope facts show. The tool record summarises every scope of the tool, so it can stand
+// for a sibling's grant; here it only keeps a refusal. A reader that is on by default (D27) has no
+// decision: admitted=yes says so, consent stays "none" (#2883).
+func scopeConsent(s consent.State, scope string) string {
+	d, _ := consent.Definition(scope)
+	if diagnosticConsent(s, d.Tool, d.Class) == "denied" {
+		return "denied"
+	}
+	r, ok := s.Scopes[scope]
+	switch {
+	case !ok:
+		return "none"
+	case !r.Allowed || r.DeniedSources[d.Class]:
+		return "denied"
+	case r.ConsentTextVersion != consent.TextVersion:
+		return "none"
+	}
+	return "granted"
+}
 func diagnosticAge(at, now time.Time) string {
 	if at.IsZero() || at.After(now) {
 		return "unknown"
@@ -308,6 +329,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		if _, decided := policy.Tools[id]; !decided && (admitted || (x.Origin == "connections.json" && x.Backend == BackendNative)) {
 			row.Consent = "granted"
 		}
+		if login, _ := consent.Definition(consent.ScopeClaudeAccountUsageSavedLogin); id == login.Tool {
+			row.Consent = scopeConsent(policy, login.ID)
+		}
 		switch {
 		case policyPending:
 			row.State = "unavailable:policy_pending"
@@ -460,7 +484,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	}
 	rows = append(rows, importDiagnostics(p, policy, now)...)
 	a := p.ClaudeSessionAccess
-	row := ReaderDiagnostic{Provider: "claude:session", Detected: yesNo(presence["claude"]), Consent: diagnosticConsent(policy, "claude", consent.Local), Admitted: "no", State: "unavailable:not_admitted", Last: "unknown", Beta: true}
+	row := ReaderDiagnostic{Provider: "claude:session", Detected: yesNo(presence["claude"]), Consent: scopeConsent(policy, consent.ScopeClaudeLocalHistory), Admitted: "no", State: "unavailable:not_admitted", Last: "unknown", Beta: true}
 	if a != nil && historyDiagnosticAdmission("claude", p.ClaudeSessionRoot, *a) {
 		row.Admitted = "yes"
 		r := localusage.ReadProjectionCache(p.Cache, "claude", *a, now)
@@ -570,6 +594,9 @@ func importDiagnostics(p Paths, policy consent.State, now time.Time) []ReaderDia
 		row := ReaderDiagnostic{Provider: src.id + ":history", Detected: yesNo(detected), Consent: diagnosticConsent(policy, src.id, consent.Local), Admitted: yesNo(admitted), State: "unavailable:not_admitted", Last: "unknown", Beta: true}
 		if row.Consent == "none" && admitted {
 			row.Consent = "granted"
+		}
+		if src.scope == consent.ScopeClaudeLocalHistory {
+			row.Consent = scopeConsent(policy, src.scope)
 		}
 		if row.Consent == "denied" {
 			row.State = "unavailable:denied"

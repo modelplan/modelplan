@@ -17,22 +17,35 @@ counts each token once. Legacy output fields include reasoning for compatibility
 Cache writes are also subtracted from inclusive Codex prompt input.
 
 Deduplication covers cumulative notices, response/notice pairs, remote compaction
-response identities, copied logs, fork prefixes/rewritten bursts, Claude streaming
+response identities, copied logs, fork replays, Claude streaming
 updates and sidechain copies. An occurrence ordinal preserves distinct identical
 Codex records in one file. Live snapshots replace a changed file's prior live contribution. Imports replace
 only their requested per-file intervals, preserving earlier valid intervals and
 independently owned live records. Records seen by both paths are counted once.
-Fork replay is matched on ordinary usage in the fork's startup only, against the
-parent's prefix or the end of its pre-fork usage. Compaction responses neither match nor end the
-replay and are identified by response ID. Equal counters later in the fork are its own usage.
+Fork replay follows ccusage@9ac3e355 (`rust/adapters/codex/src/{replay,parser}.rs`,
+`parser/replay_filter.rs`). The fork's leading ordinary usage is matched, whatever its times, against
+the parent's prefix or the end of the parent's usage, both cut at the parent's first record later than
+the fork. Usage that matches nothing is the fork's own, also when it follows the fork at once.
+Compaction responses neither match nor end the replay; one the parent has by the fork time is dropped
+by its response ID, also when the parent paired it with an ordinary count.
 A typed usage record or settings event that names the fork's own thread ends its replay, whatever
-the time or counters. The startup limit applies only to rollouts without such thread markers.
+the time or counters. So does a typed usage record without a thread in a spawned subagent.
 Records between a marker naming another thread and the fork's own are copies even when no parent
 usage matches. Only a rollout's first header gives its identity; a copied parent header does
-not. Equal responses that two threads each recorded as their own are both counted.
-A cached log whose ownership was never read keeps the narrower earlier rule (the parent's prefix or
-the leading burst), so its counted usage does not shrink. The live observer or an import that
-parses it again supplies the ownership. If its source file is gone, the earlier rule stays.
+not. A header that is not the first line names no parent. Equal responses that two threads each recorded as their own are both counted.
+A fork whose header has a `history_base` object, and a rotated rollout
+(`rollout-<time>-<thread>_<rollout>.jsonl`), copy no usage and are not filtered.
+
+Two costs are accepted. In a fork without thread markers, an own response whose counters equal the
+parent's first (or last) usage is taken for its copy. Copies whose parent log is not stored (never read,
+cleared, or outside the retention or import range) count on the fork, because ModelPlan matches against
+stored records while ccusage reads the parent's file.
+
+A cached log whose ownership was never read keeps the narrower earlier rule (the parent's prefix, of the
+stored parent log with the first key). The live observer or an import that parses it again supplies the
+ownership. If its source file is gone, the earlier rule stays. The live observer also reads a log once more
+that was stored under older header and marker rules; a log only the import read keeps them until it is
+imported again.
 A log that was both observed live and imported stores both reads. Once its ownership is read, replay
 is matched on one copy of each response in time order, for the fork and for its parent, so neither
 the second copy nor a day imported later is counted again.
@@ -53,6 +66,10 @@ holds that request at the same instant, and otherwise what lies within the older
 the fork's own first timed turn. If a copy fits none of the older session's sums, that one session's
 timing usage is dropped and the accounted responses stand. A turn that never finished in another log
 at the same time and with the same model cannot be told from a copy and is treated as one.
+
+A Claude Code record with no `type` counts as a response when it carries usage, a message id and a
+model, as ccusage counts it. A record that states another type does not: ccusage 20.1.4 counts those
+too, and ModelPlan does not. The timing reader still needs `type`, so such a record gives no speed.
 
 Claude copies and cache writes (ccusage d1450843, 0720eaef, c0aab394). A stated
 `cache_creation_input_tokens` is the cache-write count; the `cache_creation` split, or the summed

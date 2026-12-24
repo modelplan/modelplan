@@ -10,6 +10,7 @@ import ModelPlanCommunityHost
     private final class DockCatalogue: CommunityDockSettingsRouting {
         var onPlacementObserved: ((DockEdgePlacement?, Bool) -> Void)?
         var commitDisplayPlacement: ((String, SettingsDockEdge, Double) -> Void)?
+        var commitFloatingPlacement: ((String, SettingsDockEdge, Double, SettingsDockFloating) -> Void)?
         var displayChoicesChanged: (([SettingsDisplayChoice]) -> Void)?
         var catalogueChanged: (([SettingsSubscription]) -> Void)?
         func publish(_ rows: [SettingsSubscription]) { catalogueChanged?(rows) }
