@@ -100,6 +100,8 @@ registered ids. An empty line fails too.
 | `2487-te-deck-waiting` | the TE Deck Usage, Where and Models pages while Codex waits for consent. Only for a PR that contains #2416, which makes the keys of the app's Deck open the disclosure | same |
 | `2400-te-quota-glance` | tools that give local token counts only: TE Quota for all and for one subscription, and the quota on Glance from the same data; silver and black, en and zh-CN, 1x. Only for a PR that contains #2400, which adds these counts to the wire | same |
 | `2400-te-local-counts` | the same data on TE Usage and Where (a history notice beside the one about local counts), then Models with Qwen counts and no subscription. Only for a PR that contains #2400 | same |
+| `2981-te-glance-material` | the app's Glance with data, its plate drawn by the Deck material: silver and black, en and zh-CN. `*-2x.png` is the app's body plate asked for at 2x with the page's keys and words drawn over it at 2x; `*-display.png` is the window as the 1x display composes it. The scenario fails with the renderer's error where the material cannot be drawn; it never shows the fallback plate | none |
+| `2365-te-glance-fallback-plate` | the Glance body plate without the Deck material and the two function-key places enlarged 8 times, silver and black, 1x. The key places are read from the app's drawing code | none |
 | `2776-te-widget-lamp` | the TE widget's top lamp off, unread and with the Deck open: silver and black, 1x and 3x. Only for a PR that contains #2776, which adds the unread state | none |
 | `2794-te-widget-float` | the TE widget on the right edge, and released away from every edge: silver and black, the whole display at 1x and the widget at 2x, with the words of the Settings position line in `position-line.txt`. Only for a PR that contains #2794; without it the widget returns to an edge and the scenario fails | none |
 | `2404-te-settings-pages` | the PR's own `TEGeneralSectionTests/testCaptureGeneralWhenRequested`: General in zh-CN and English with its control states, and Appearance, Quota Bar, Models and Data & Privacy in zh-CN; silver and black. Only for a PR that contains #2404 | none |
@@ -157,7 +159,11 @@ compositing, font and Retina judgments still need V1 (#2460).
 
 ## Adding a scenario
 
-Add an entry to the registry in its own PR: `filter` (`Class/testName`), `harnessFiles` (`.swift` files under the
+The workflow reads the registry, the harness and the verifier from `main`, so a change cannot capture with a scenario
+that only its own branch has: the run ends in `Unknown design-capture scenario`. Land the harness first. Add the
+scenario in a PR of its own, merge it, and declare the id in the change's PR after that.
+
+Add an entry to the registry in that PR: `filter` (`Class/testName`), `harnessFiles` (`.swift` files under the
 integration tests or `desktop/native/tools/ci/`, copied from `main` into the subject's test target), `swiftFlags`
 (`-DNAME`), `npmBuild`, `outputs` (files that must be non-empty) and `verifier` (`null` or a `.py` under
 `desktop/native/tools/ci/`). `node --test scripts/tests/design-captures-plan.test.mjs` checks the shape.

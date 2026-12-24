@@ -93,13 +93,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci-pool/select.mjs
 
-  # Hosted: the native XCTests, Settings, Dock, AppKit, window/input and primitive checks. The app-integration GUI step of
-  # native-hosted-gui is disabled and exits 0 without running a test; policy.json lists those classes as deferred.
+  # Hosted: the native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class
+  # except the ownerGui ones. The leg's last GUI step proves that all of them ran and passed; train-ok counts the hosted leg as
+  # passed only with that step (#3053), and policy.json lists what stays owed before a public release.
   native:
     name: train-native
     needs: [plan, gui-pool]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: ${{ (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && 'native' || 'native-hosted-gui' }}
       os: ${{ (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) && 'macos-latest' || 'macos-15' }}
@@ -117,7 +118,7 @@ jobs:
     name: train-native-headless
     needs: [plan, nongui-pool]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: native-headless
       os: macos-latest
@@ -127,18 +128,19 @@ jobs:
     name: train-perf
     needs: [plan, gui-pool]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (vars.MAC_POOL_INVENTORY != 'on' || (needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt)) }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: perf
       os: macos-latest
 
-  # The same WP-17 measurement as desktop.yml perf. A hosted VM is only indicative, so the budgets are report-only here and
-  # stay deferred owner evidence. It needs perf so that a failed-jobs rerun of an owner perf leg evaluates it again.
+  # The same WP-17 measurement as desktop.yml perf. A hosted VM is only indicative, so this job is a report: neither its budgets
+  # nor its result passes or fails the train (#3053), and the budgets stay owed owner evidence. It needs perf so that a failed-jobs rerun of an owner perf leg evaluates it again.
   perf-hosted:
     name: train-perf-hosted
     needs: [plan, gui-pool, perf]
     if: ${{ !cancelled() && needs.plan.result == 'success' && vars.MAC_POOL_INVENTORY == 'on' && !(needs.gui-pool.result == 'success' && needs.gui-pool.outputs.pool == 'owner' && needs.gui-pool.outputs.attempt == github.run_attempt) }}
     runs-on: macos-15
+    continue-on-error: true
     timeout-minutes: 45
     env:
       MODELPLAN_PERF_OUT: ${{ github.workspace }}/.tmp/wp17-perf
@@ -474,7 +476,7 @@ jobs:
       fail-fast: false
       matrix:
         leg: ${{ fromJSON(needs.select-fallback.outputs.legs) }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: ${{ matrix.leg == 'u11-native' && 'u11-native' || 'train-fallback' }}
       os: macos-latest

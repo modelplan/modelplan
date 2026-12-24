@@ -58,7 +58,7 @@ import ModelPlanSettings
             let fixture: [String: Any] = ["schemaVersion": 1, "plans": ids.map { ["planId": $0] }, "windows": windows]
             try JSONSerialization.data(withJSONObject: fixture).write(to: config.appendingPathComponent("local.json"), options: .atomic)
         }
-        try writeReadings([51, 50, 25])
+        try writeReadings([51, 50, 0])
 
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         let defaults = await store.snapshot()
@@ -105,7 +105,7 @@ import ModelPlanSettings
                 return (String(row.id.dropFirst("declared:".count)), value)
             })
         }
-        try await wait("Require all three real-server quota readings") { readings() == [ids[0]: 51, ids[1]: 50, ids[2]: 25] }
+        try await wait("Require all three real-server quota readings") { readings() == [ids[0]: 51, ids[1]: 50, ids[2]: 0] }
         XCTAssertEqual(dock.edgePresentation?.state, .sliver)
         func currentStrip() throws -> DockSliverView {
             let placement = try XCTUnwrap(dock.edgePresentation?.placement)
@@ -126,55 +126,40 @@ import ModelPlanSettings
             strip.cacheDisplay(in: strip.bounds, to: bitmap)
             return bitmap
         }
-        func sample(_ bitmap: NSBitmapImageRep, at segment: DockSliverResolvedColorSegment) throws -> NSColor {
-            let along = (segment.from + segment.through) / 2
-            let x = min(bitmap.pixelsWide - 1, Int(Double(bitmap.pixelsWide) * along))
-            let color = try XCTUnwrap(bitmap.colorAt(x: x, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        /// The pixel at the middle of a mark's place in the slot.
+        func sample(_ bitmap: NSBitmapImageRep, at mark: DockTEStrip.Mark) throws -> NSColor {
+            let place = try XCTUnwrap(strip.teStrip).rect(of: mark, in: strip.bounds)
+            let factor = Double(bitmap.pixelsWide) / Double(strip.bounds.width)
+            let x = min(bitmap.pixelsWide - 1, Int(Double(place.midX) * factor))
+            let color = try XCTUnwrap(bitmap.colorAt(x: x, y: Int(Double(place.midY) * factor))?.usingColorSpace(.sRGB))
             XCTAssertGreaterThan(color.alphaComponent, 0)
             return color
         }
-        func assertRole(_ percent: Double, _ role: DockQuotaStatus?, line: UInt = #line) throws {
-            let binding = try XCTUnwrap(strip.quotaSegmentColorRolesForChecks.first { $0.remainingPercent == percent }, line: line)
-            XCTAssertEqual(binding.quotaRole, role, line: line)
-            XCTAssertEqual(binding.opacity, role == nil ? 0 : 0.4, line: line) // G3-51: the prototype segment opacity
-        }
-        XCTAssertEqual(strip.quotaSegmentColorRolesForChecks.count, 3)
-        try assertRole(51, nil)
-        try assertRole(50, .warning)
-        try assertRole(25, .critical)
-        let original = strip.quotaSegmentColorRolesForChecks
-        let normal = try XCTUnwrap(original.first { $0.remainingPercent == 51 })
-        let warning = try XCTUnwrap(original.first { $0.remainingPercent == 50 })
-        let critical = try XCTUnwrap(original.first { $0.remainingPercent == 25 })
-        XCTAssertEqual(warning.through - warning.from, critical.through - critical.from, accuracy: 0.001)
-        let overlap = min(warning.through, critical.through) - max(warning.from, critical.from)
-        // Adjacent registered pitches can share a subpixel edge. Reject an
-        // overlap larger than a quarter of a 2x backing pixel.
-        XCTAssertLessThanOrEqual(overlap * Double(strip.bounds.width), 0.125)
-        let withAlerts = try capture()
+        // 51 % has nothing to say, 50 % at this pace runs out early and 0 % is used up (#2859).
+        let original = try XCTUnwrap(strip.teStrip).marks
+        XCTAssertEqual(original.map(\.kind), [.runsOut, .usedUp])
+        XCTAssertTrue(strip.quotaSegmentColorRolesForChecks.isEmpty, "no quota colour reaches the strip")
+        let early = try XCTUnwrap(original.first), used = try XCTUnwrap(original.last)
+        let withMarks = try capture()
         XCTAssertTrue(strip.accessibilityPerformPress())
         XCTAssertEqual(dock.edgePresentation?.state, .expanded)
         try await wait("The normal leave policy returns to the strip") { dock.edgePresentation?.state == .sliver }
         XCTAssertTrue(try currentStrip() === strip)
-        XCTAssertEqual(try capture().tiffRepresentation, withAlerts.tiffRepresentation)
+        XCTAssertEqual(try capture().tiffRepresentation, withMarks.tiffRepresentation)
 
-        try writeReadings([51, 52, 25])
+        try writeReadings([51, 52, 0])
         _ = try await app.composition.client.subscribeRows(timeout: .seconds(4))
         try await wait("Require the improved reading from the real server") { readings()[ids[1]] == 52 }
         XCTAssertEqual(app.composition.store.snapshot.delivery, delivery)
         XCTAssertTrue(try currentStrip() === strip)
-        try assertRole(52, nil)
-        try assertRole(25, .critical)
+        XCTAssertEqual(strip.teStrip?.marks, [used], "the improvement clears only the early mark")
         let improved = try capture()
+        XCTAssertNotEqual(try sample(withMarks, at: early), try sample(improved, at: early), "the early mark was painted")
+        XCTAssertEqual(try sample(withMarks, at: used), try sample(improved, at: used), "the used-up mark survives")
         _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.sliverAlert(false))
         XCTAssertTrue(try currentStrip() === strip)
-        XCTAssertTrue(strip.quotaSegmentColorRolesForChecks.isEmpty)
-        let neutral = try capture()
-        XCTAssertEqual(try sample(withAlerts, at: normal), try sample(neutral, at: normal), "OK pitch must stay neutral")
-        XCTAssertNotEqual(try sample(withAlerts, at: warning), try sample(neutral, at: warning), "Warning pitch is painted")
-        XCTAssertNotEqual(try sample(withAlerts, at: critical), try sample(neutral, at: critical), "Critical pitch is painted")
-        XCTAssertEqual(try sample(improved, at: warning), try sample(neutral, at: warning), "Improvement clears only the warning paint")
-        XCTAssertEqual(try sample(improved, at: critical), try sample(withAlerts, at: critical), "The critical pitch survives unrelated improvement")
+        XCTAssertEqual(strip.teStrip?.marks, [])
+        XCTAssertNotEqual(try sample(try capture(), at: used), try sample(improved, at: used), "the setting removes the painted mark")
     }
 }
 #endif

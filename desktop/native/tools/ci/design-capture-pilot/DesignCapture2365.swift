@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // The Glance body plate as TEGlancePlate draws it on a Mac without the Deck material (#2365), silver and black. No rows,
 // no page and no window: the plate shows no user data. Staged by the Design-captures registry into the integration
-// target. It compiles against main; the switch that only #2780 has, which sends the body to the plate without the
-// material, is behind a flag of this scenario.
+// target. The key places are read from the app's own drawing code, so a moved key moves the samples with it.
 import AppKit
 import ImageIO
 import XCTest
+@testable import ModelPlanTEShell
 @testable import ModelPlanAppIntegration
 
 @MainActor final class DesignCapture2365: XCTestCase {
@@ -15,21 +15,25 @@ import XCTest
         let out = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"]),
                       isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let keys = try functionKeys()
         for (name, finish) in [("silver", TEGlanceFinish.silver), ("black", .black)] {
             let picture = try drawPlate(finish)
             #if MODELPLAN_GLANCE_FALLBACK_KEYS
-            // The pictures are named for a plate that casts the key shadows. Row 36 is the first one under the keys.
+            // The pictures are named for a plate that casts the key shadows. A key's maxY is the first row under it.
             let pixels = NSBitmapImageRep(cgImage: picture)
-            func red(_ x: Int) throws -> CGFloat {
-                try XCTUnwrap(pixels.colorAt(x: x, y: 36)?.usingColorSpace(.sRGB)).redComponent
+            func red(_ x: Int, _ y: Int) throws -> CGFloat {
+                try XCTUnwrap(pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
             }
-            for x in [218, 302] {
-                let shade = 1 - (try red(x) / red(100))
-                XCTAssertGreaterThan(shade, 0.08, "\(name): no shadow under the key at x \(x)")
+            // Away from the keys on the same row: halfway from the plate's left side to the first key.
+            let bare = Int(try XCTUnwrap(keys.map(\.minX).min()) / 2)
+            for key in keys {
+                let x = Int(key.midX), y = Int(key.maxY)
+                let shade = 1 - (try red(x, y) / red(bare, y))
+                XCTAssertGreaterThan(shade, 0.08, "\(name): no shadow under the key at x \(x), row \(y)")
             }
             #endif
             try write(picture, to: out.appendingPathComponent("glance-fallback-plate-\(name)-1x.png"))
-            try write(try keyPlaces(picture), to: out.appendingPathComponent("glance-fallback-plate-\(name)-keys-8x.png"))
+            try write(try keyPlaces(picture, keys), to: out.appendingPathComponent("glance-fallback-plate-\(name)-keys-8x.png"))
         }
     }
 
@@ -51,9 +55,23 @@ import XCTest
         return try XCTUnwrap(context.makeImage())
     }
 
-    /// The keys are x 180...256 and 264...340, y 12...36 from the top; 8 points around them hold the whole shadow.
-    private func keyPlaces(_ picture: CGImage) throws -> CGImage {
-        let part = try XCTUnwrap(picture.cropping(to: CGRect(x: 172, y: 4, width: 176, height: 40)))
+    /// The function keys in top-left panel points, as `TEGlanceBodyView` hands them to the Deck material. The plate
+    /// stores its request before it renders, so this reads them with or without a material to draw.
+    private func functionKeys() throws -> [CGRect] {
+        let body = TEGlanceBodyView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size))
+        body.cacheDisplay(in: body.bounds, to: try XCTUnwrap(body.bitmapImageRepForCachingDisplay(in: body.bounds)))
+        let plate = try XCTUnwrap(Mirror(reflecting: body).descendant("plate") as? TECompactPlate,
+                                  "TEGlanceBodyView no longer holds its TECompactPlate as `plate`")
+        let request = try XCTUnwrap(Mirror(reflecting: plate).descendant("previous") as? TECompactPlate.Request,
+                                    "TECompactPlate no longer keeps its request as `previous`")
+        XCTAssertEqual(request.keys.count, 2, "Glance has two function keys")
+        return request.keys
+    }
+
+    /// 8 points around the keys hold the whole shadow.
+    private func keyPlaces(_ picture: CGImage, _ keys: [CGRect]) throws -> CGImage {
+        let around = keys.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -8, dy: -8)
+        let part = try XCTUnwrap(picture.cropping(to: around))
         let size = CGSize(width: part.width * 8, height: part.height * 8)
         let context = try bitmap(size)
         context.interpolationQuality = .none

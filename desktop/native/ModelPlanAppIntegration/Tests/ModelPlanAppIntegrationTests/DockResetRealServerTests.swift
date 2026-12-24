@@ -185,15 +185,17 @@ import ModelPlanSettings
         XCTAssertEqual(row.state, .fresh, "A current cached runtime reading must be admitted to the Dock. Producer reason: " + String(describing: row.reason.code))
         guard row.state == .fresh else { return }
         let initial = try strip()
-        let announcement = try XCTUnwrap(initial.noticeMarks.first?.notice)
+        let announcement = try XCTUnwrap(face())
         XCTAssertEqual(announcement.key.kind, .resetAnnounced)
         XCTAssertEqual(announcement.tone, DockNotice.resetAnnouncedTone)
         XCTAssertEqual(announcement.shape, .hollow)
-        XCTAssertEqual(face(), announcement)
         XCTAssertEqual(app.noticeIndicator.notice, announcement)
-        let quota = initial.quotaSegmentColorRolesForChecks
-        XCTAssertEqual(quota.first?.remainingPercent, 30)
-        XCTAssertEqual(quota.first?.quotaRole, .warning, "The fixture must have quota paint before acknowledging the notice")
+        // #2859: the collapsed TE strip takes no notice dot and no quota colour, only its own monochrome marks.
+        XCTAssertTrue(initial.noticeMarks.isEmpty)
+        XCTAssertTrue(initial.quotaSegmentColorRolesForChecks.isEmpty)
+        let marks = try XCTUnwrap(initial.teStrip).marks
+        XCTAssertEqual(dock.dockView.presentedReadingsForChecks[member]?.remainingPercent, 30)
+        XCTAssertEqual(dock.dockView.presentedReadingsForChecks[member]?.status, .warning, "The fixture must be alarming before the notice is acknowledged")
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(delivered, [], "D166: an announced reset (a forecast) never notifies")
 
@@ -215,7 +217,7 @@ import ModelPlanSettings
         XCTAssertNil(app.noticeIndicator.notice)
         try await wait("Return to the strip") { dock.edgePresentation?.state == .sliver }
         XCTAssertTrue(try strip().noticeMarks.isEmpty)
-        XCTAssertEqual(try strip().quotaSegmentColorRolesForChecks, quota)
+        XCTAssertEqual(try strip().teStrip?.marks, marks)
 
         try publish([announced, confirmed])
         try await subscribe()
@@ -224,16 +226,17 @@ import ModelPlanSettings
         XCTAssertEqual(confirmation.key.kind, .resetConfirmed)
         XCTAssertEqual(confirmation.tone, DockNotice.resetConfirmedTone)
         XCTAssertEqual(confirmation.shape, .solid)
-        XCTAssertEqual(try strip().noticeMarks.first?.notice, confirmation)
+        XCTAssertTrue(try strip().noticeMarks.isEmpty)
         XCTAssertEqual(app.noticeIndicator.notice, confirmation)
-        XCTAssertEqual(try strip().quotaSegmentColorRolesForChecks, quota)
+        XCTAssertEqual(try strip().teStrip?.marks, marks)
         try await wait("The confirmation is delivered exactly once") { delivered == [eventID] }
 
         // A real restart: the five-hour window began after the confirmation (macrev2-862-3).
         try writeReading(used: 30, observed: at(-5), reset: at(18_000 - 10))
         try await subscribe()
         XCTAssertEqual(dock.dockView.presentedReadingsForChecks[member]?.remainingPercent, 70)
-        XCTAssertNil(try strip().quotaSegmentColorRolesForChecks.first?.quotaRole, "The improved reading clears quota paint")
+        XCTAssertEqual(dock.dockView.presentedReadingsForChecks[member]?.status, .normal, "The improved reading is not alarming")
+        XCTAssertEqual(try strip().teStrip?.marks, [])
         XCTAssertNil(face())
         XCTAssertNil(app.noticeIndicator.notice)
         XCTAssertTrue(try strip().noticeMarks.isEmpty)
@@ -253,7 +256,7 @@ import ModelPlanSettings
         app.showConsole()
         XCTAssertTrue(cockpit.shown)
         XCTAssertNil(app.noticeIndicator.notice)
-        XCTAssertEqual(try strip().noticeMarks.first?.notice, expiringNotice)
+        XCTAssertTrue(try strip().noticeMarks.isEmpty)
         wall = now.addingTimeInterval(61)
         dock.refreshDockContent()
         XCTAssertNil(face())

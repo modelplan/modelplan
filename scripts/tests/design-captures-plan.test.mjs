@@ -114,6 +114,27 @@ test("the count-only scenarios cover TE Quota and Glance together, Usage, Where 
   });
 });
 
+test("the Glance material scenario captures both finishes and languages at 2x, and never the fallback plate", () => {
+  const p = plan("Design-captures: 2981-te-glance-material", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true);
+  const [s] = p.scenarios;
+  const harness = s.harnessFiles.map((file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+  assert.match(harness, new RegExp(`func ${s.filter.split("/")[1]}\\(\\).*edgeCaptures\\("glance-material"\\)`));
+  assert.deepEqual(s.outputs, ["manifest.json", ...["silver", "black"].flatMap((finish) =>
+    ["en-US", "zh-CN"].flatMap((locale) => ["2x", "display"].map((kind) => `glance-material-${finish}-${locale}-${kind}.png`)))]);
+  // The body falls back without a word, so the harness has to fail when the material was not drawn.
+  assert.match(harness, /descendant\("raster"\) as\? NSImage == nil/);
+  assert.doesNotMatch(harness, /usesMaterial\s*=\s*false/);
+});
+
+test("the fallback plate scenario takes its sample points from the app's key frames", () => {
+  const [s] = plan("Design-captures: 2365-te-glance-fallback-plate", registry).scenarios;
+  const harness = fs.readFileSync(new URL(`../../${s.harnessFiles[0]}`, import.meta.url), "utf8");
+  assert.match(harness, /descendant\("previous"\) as\? TECompactPlate\.Request/);
+  assert.match(harness, /for key in keys \{\s*let x = Int\(key\.midX\), y = Int\(key\.maxY\)/);
+});
+
 test("the widget scenarios name tests of their trusted harness, and every picture those tests write", () => {
   const p = plan("Design-captures: 2592-te-widget-timeout, 2776-te-widget-lamp, 2794-te-widget-float", registry);
   assert.equal(p.error, undefined);
@@ -151,7 +172,7 @@ test("the strip and face scenarios name tests of their trusted harness, and ever
   const [strip, face] = p.scenarios;
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
-  same(strip.outputs, of("strip", ["rest", "hover", "open"], ["silver", "black"], ["display", "2x"]));
+  same(strip.outputs, of("strip", ["rest", "focus", "hover", "open"], ["silver", "black"], ["display", "2x"]));
   same(face.outputs, of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]));
 });
 
