@@ -70,10 +70,18 @@ test('#2592 after a timeout the digits turn old and the quota status says it can
 
 test('#2592 an old reading with no failed read still says how old it is',()=>{
  const seen=scene(account=>{delete account.lastFailure;});
- for(const [surface,html] of Object.entries(surfaces(seen,'en'))){
+ // A lone subscription with no failed read shows its windows in the Glance, which has no status. Its row, with the age,
+ // is drawn beside another subscription.
+ const [kept]=seen.data.projection.rows;
+ const data={...seen.data,projection:{rows:[kept,{...structuredClone(kept),id:'codex',name:{en:'Codex',zh:'Codex'}}]}};
+ const drawn={...surfaces(seen,'en'),glance:surfaces({...seen,data,rows:quotaRows(data,now)},'en').glance};
+ for(const [surface,html] of Object.entries(drawn)){
   assert.ok(html.includes(teCountdown('en',1)+' ago'),surface);
   assert.ok(!html.includes("Can't read"),surface);
  }
+ const alone=surfaces(seen,'en').glance;
+ assert.match(alone,/data-window="s"/,'alone it shows its windows');
+ assert.ok(!alone.includes("Can't read")&&!alone.includes('failed '));
 });
 
 const said={
@@ -176,10 +184,12 @@ test('#2592 a wallet kept through a timeout gives the time of the last good read
 
 test('#2592 an old reading with no failed read keeps the conclusion line and the strip',()=>{
  const seen=scene(account=>{delete account.lastFailure;});
- for(const options of [{selected:seen.rows[0]},{},{glance:true}]){
+ // The Glance says it has no current reading; the Deck keeps its own line.
+ for(const [options,line] of [[{selected:seen.rows[0]},said.en.calm],[{},said.en.calm],[{glance:true},'No current reading']]){
   const html=lower(seen,'en',options);
-  assert.ok(html.includes(said.en.calm),html);
-  assert.ok(!html.includes(said.en.greyed));
+  assert.ok(html.includes(line),html);
+  assert.ok(html.includes('data-role="quota-tape"'));
+  assert.ok(!html.includes(said.en.greyed)&&!html.includes(said.en.unread));
  }
 });
 
