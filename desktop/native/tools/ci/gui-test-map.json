@@ -247,6 +247,7 @@
       ],
       "classes": {
         "app-integration": [
+          "ALR52DesktopNoticeTests",
           "AppUpdateEntryTests",
           "CockpitPlacementMenuTests",
           "CockpitSavedOrderTests",

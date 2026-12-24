@@ -493,7 +493,7 @@ public struct EngineMenuRefreshResult {
     }
 
     public func setForecastNotificationDelivery(_ delivery: @escaping @MainActor (String) async throws -> Void) {
-        desktopNotifier?.forecastOverride = delivery
+        desktopNotifier?.deliveryOverride = delivery
         desktopNotifier?.apply(store.snapshot)
     }
     /// A synthetic delivery adapter can be supplied by a non-windowed host.

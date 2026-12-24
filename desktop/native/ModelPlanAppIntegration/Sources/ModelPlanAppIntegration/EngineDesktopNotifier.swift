@@ -20,7 +20,8 @@ import ModelPlanWire
     private var policyTask: Task<Void, Never>?
     private var deliveryTask: Task<Void, Never>?
     private var expiryTask: Task<Void, Never>?
-    var forecastOverride: (@MainActor (String) async throws -> Void)?
+    /// Stands in for macOS delivery in checks, for every kind.
+    var deliveryOverride: (@MainActor (String) async throws -> Void)?
 
     init(client: any EngineClient, live: Bool, now: @escaping @MainActor () -> Date,
          open: @escaping @MainActor (WireDesktopNoticeForm, String) -> Void) {
@@ -55,7 +56,7 @@ import ModelPlanWire
     private func reconsider() {
         expiryTask?.cancel()
         expiryTask = nil
-        guard center != nil || forecastOverride != nil, let settings,
+        guard center != nil || deliveryOverride != nil, let settings,
               let snapshot, let delivery = snapshot.delivery, client.isCurrent(delivery) else {
             reconcile([])
             return
@@ -67,8 +68,8 @@ import ModelPlanWire
         })
         let preferences = settings.notifications
         guard let policy = try? WireDesktopNoticeSettings(enabled: preferences.optedIn && hiddenRefs.count <= 256,
-            forecast: preferences.kinds.contains(.forecast), expiring: preferences.kinds.contains(.expiring),
-            stale: preferences.kinds.contains(.stale), hiddenSubscriptions: Array(hiddenRefs.sorted().prefix(256))) else { reconcile([]); return }
+            forecast: Self.sends(.forecast, preferences), expiring: Self.sends(.expiring, preferences),
+            stale: Self.sends(.stale, preferences), hiddenSubscriptions: Array(hiddenRefs.sorted().prefix(256))) else { reconcile([]); return }
         if policyTask == nil, sentSession != delivery.sessionID || !policyMatches(policy) {
             send(policy, for: delivery)
         }
@@ -76,7 +77,7 @@ import ModelPlanWire
         let visible = Set(rows.flatMap { $0.accounts.compactMap(\.subscriptionRef) }).subtracting(hiddenRefs)
         let notices = (snapshot.rows?.projection.desktopNotices ?? []).filter { notice in
             guard policy.enabled, visible.contains(notice.subscriptionRef),
-                  let kind = NotificationKind(rawValue: notice.kind.rawValue), preferences.kinds.contains(kind) else { return false }
+                  let kind = NotificationKind(rawValue: notice.kind.rawValue), Self.sends(kind, preferences) else { return false }
             return notice.expiresAt.map { Self.date($0).map { now() < $0 } ?? false } ?? true
         }
         reconcile(Set(notices.map(\.id)))
@@ -91,6 +92,12 @@ import ModelPlanWire
         deliveryTask = Task { @MainActor [weak self] in
             await self?.deliver(notices, expected: delivery, sequence: snapshot.rows?.sequence, preferences: settings)
         }
+    }
+
+    /// ALR-52: a kind v1 does not send is never asked for or delivered, whatever the saved preference
+    /// holds or the engine offers.
+    private static func sends(_ kind: NotificationKind, _ preferences: NotificationPreferences) -> Bool {
+        NotificationKind.delivered.contains(kind) && preferences.kinds.contains(kind)
     }
 
     private func policyMatches(_ policy: WireDesktopNoticeSettings) -> Bool {
@@ -136,11 +143,11 @@ import ModelPlanWire
             }
         }
         let authorization = await center?.notificationSettings().authorizationStatus
-        guard forecastOverride != nil || authorization == .authorized || authorization == .provisional else { return }
+        guard deliveryOverride != nil || authorization == .authorized || authorization == .provisional else { return }
         for notice in notices where !submitted.contains(notice.id) {
             guard eligible(notice, expected: expected) else { continue }
-            if let forecastOverride, notice.kind == .forecast {
-                do { try await forecastOverride(notice.id); submitted.insert(notice.id) } catch {}
+            if let deliveryOverride {
+                do { try await deliveryOverride(notice.id); submitted.insert(notice.id) } catch {}
             } else if let center, let content = Self.content(notice, language: settings?.language ?? preferences.language) {
                 do {
                     try await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
@@ -158,7 +165,7 @@ import ModelPlanWire
     private func eligible(_ notice: WireDesktopNotice, expected: EngineDeliveryContext) -> Bool {
         guard !Task.isCancelled, let snapshot, snapshot.delivery == expected, client.isCurrent(expected),
               let settings, settings.notifications.optedIn,
-              let kind = NotificationKind(rawValue: notice.kind.rawValue), settings.notifications.kinds.contains(kind),
+              let kind = NotificationKind(rawValue: notice.kind.rawValue), Self.sends(kind, settings.notifications),
               let projection = snapshot.rows?.projection,
               !settings.subscriptions.hiddenIDs.contains(notice.subscriptionRef),
               projection.rows.contains(where: { row in

@@ -23,7 +23,7 @@ final class PreferencesTests: XCTestCase {
         XCTAssertFalse(p.showOverFullscreen); XCTAssertFalse(p.followActiveDisplay)
         XCTAssertEqual(p.menuDisplay, .automatic, "D377: the automatic display is the default"); XCTAssertEqual(p.opening, .hold); XCTAssertEqual(p.beatMilliseconds, 250)
         XCTAssertTrue(p.showProjectNames); XCTAssertFalse(p.notifications.optedIn)
-        XCTAssertEqual(p.notifications.kinds, Set(NotificationKind.allCases).subtracting([.stale]))
+        XCTAssertEqual(p.notifications.kinds, Set(NotificationKind.allCases))
         for bad in ["{\"theme\":\"custom\"}", "{\"theme\":null}", "{\"redBelow\":17}", "{\"revealMilliseconds\":0}", "{\"showDock\":\"false\"}"] {
             XCTAssertThrowsError(try JSONDecoder().decode(SettingsPreferences.self, from: Data(bad.utf8)), bad)
         }

@@ -208,19 +208,6 @@ public struct SettingsPageContext: Sendable {
         if available { unavailableControls.removeValue(forKey: .forecast) }
         else if v1NormalEntry { unavailableControls[.forecast] = SettingsText("Unavailable until forecasts are available.", "预测可用前不可用。") }
     }
-    public mutating func observeDesktopNoticeProducer(_ available: Bool) {
-        capabilities.desktopNoticeProducerAvailable = available
-        let reason = SettingsText("Unavailable until the engine supports desktop notices.", "引擎支持桌面通知前不可用。")
-        for key in [SettingKey.forecast, .expiring, .stale] {
-            if available { unavailableControls.removeValue(forKey: key) }
-            else if v1NormalEntry { unavailableControls[key] = reason }
-        }
-    }
-
-    public func canDeliverNotification(_ kind: NotificationKind) -> Bool {
-        NotificationKind.delivered.contains(kind) || capabilities.desktopNoticeProducerAvailable
-    }
-
     public var dockPlacementObservation: SettingsDockPlacementObservation?
     /// #2997: the diagnostics file saved in this run; the export rows say where it is and offer Show in Finder.
     public var diagnosticsExportFile: URL?
@@ -381,7 +368,9 @@ public enum SettingsCatalogue {
                     if c.v1NormalEntry && [.theme, .opening, .countdown].contains(key) { return nil }
                     if c.v1NormalEntry && key == .loginSystemSettings && !c.systemSettingsFallbacks.contains(.loginItems) { return nil }
                     if c.v1NormalEntry && key == .notificationSystemSettings && !c.systemSettingsFallbacks.contains(.notifications) { return nil }
-                    if c.v1NormalEntry, let kind = NotificationKind(rawValue: key.rawValue), !c.canDeliverNotification(kind) { return nil }
+                    // ALR-52 (WP-11; supersedes SET-9-18/SET-9-29): v1 offers only the kinds it sends,
+                    // "Quota reset" and "Official reset"; the forecast shows on the ALERT lamp instead.
+                    if c.v1NormalEntry, let kind = NotificationKind(rawValue: key.rawValue), !NotificationKind.delivered.contains(kind) { return nil }
                     if c.v1NormalEntry && [.automaticUpdates, .updateChannel].contains(key) && (!c.capabilities.updateServiceAvailable || c.unavailableControls[key] != nil) { return nil }
                     // No dead control: the export row appears once the app can write the file.
                     if c.v1NormalEntry && key == .exportDiagnosticsAbout && !c.capabilities.diagnosticsExportAvailable { return nil }

@@ -35,7 +35,6 @@ struct StatusNoticePresentation {
     private let edition: ProductionEdition
     private var lastAboutConnectionReady = false
     private var forecastCheckedSession: String?
-    private var desktopNoticeCheckedSession: String?
     private var status: NSStatusItem?
     private var statusClickMonitor: Any?
     private var statusPressPending = false
@@ -535,7 +534,6 @@ struct StatusNoticePresentation {
             self.providerReadHistory.observe(delivered.menuRows + delivered.dockRows)
             self.updateMemberRefreshCapability()
             self.updateForecastProducerCapability()
-            self.updateDesktopNoticeCapability()
             self.updateReaderKeyCapability()
             self.updateSettingsContext(); self.renderMenu(); self.console?.render()
             self.revealPendingWidgetIfReadable()
@@ -602,7 +600,7 @@ struct StatusNoticePresentation {
         }
     }
     /// SET-9-29: capabilities are fixed per engine session, so each session asks once. The
-    /// forecast producer (F1) reports `forecastProducerV1`.
+    /// forecast producer (F1) reports `forecastProducerV1`; until then the kind stays hidden.
     private func updateForecastProducerCapability() {
         guard let delivery = composition.store.snapshot.delivery, composition.client.isCurrent(delivery),
               forecastCheckedSession != delivery.sessionID else { return }
@@ -616,30 +614,6 @@ struct StatusNoticePresentation {
             context.observeForecastProducer(supported)
             self.settings.update(context: context)
         }
-    }
-    /// Capability negotiation is fixed for the engine session.
-    private func updateDesktopNoticeCapability() {
-        guard let delivery = composition.store.snapshot.delivery, composition.client.isCurrent(delivery) else {
-            desktopNoticeCheckedSession = nil
-            setDesktopNoticeCapability(false)
-            return
-        }
-        guard desktopNoticeCheckedSession != delivery.sessionID else { return }
-        desktopNoticeCheckedSession = delivery.sessionID
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let supported = await self.composition.client.supportsCapability("desktopNoticesV1")
-            guard !self.terminating, let current = self.composition.store.snapshot.delivery,
-                  current.sessionID == delivery.sessionID, self.composition.client.isCurrent(current) else { return }
-            self.setDesktopNoticeCapability(supported)
-        }
-    }
-
-    private func setDesktopNoticeCapability(_ available: Bool) {
-        var context = settings.editor.context
-        guard available != context.capabilities.desktopNoticeProducerAvailable else { return }
-        context.observeDesktopNoticeProducer(available)
-        settings.update(context: context)
     }
     private var engineServerVersion: String?
     /// The accepted server version is asked once per change; a different answer refreshes About.

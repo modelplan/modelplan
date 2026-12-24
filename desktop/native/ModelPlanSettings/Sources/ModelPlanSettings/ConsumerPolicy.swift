@@ -194,7 +194,6 @@ public struct SettingsCapabilities: Sendable {
     /// True only while the engine reports its forecast producer (F1). Injected from the
     /// engine's negotiated capability, never persisted or inferred from the saved kinds.
     public var forecastProducerAvailable = false
-    public var desktopNoticeProducerAvailable = false
     public var firstRunPreviewAvailable = false
     public var helpMapAvailable = false
     public var helpMapUsesDock = false
