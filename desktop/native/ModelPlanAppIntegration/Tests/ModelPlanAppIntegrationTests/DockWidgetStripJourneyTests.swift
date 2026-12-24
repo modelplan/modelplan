@@ -195,20 +195,21 @@ private final class KeyStripWindow: NSWindow {
                                         backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
             window.contentView = view
-            /// The view's own drawing at four pixels a point, as sRGB bytes.
+            /// The view's own drawing at four pixels a point: the sRGB context's own bytes, not `colorAt`, which on
+            /// hosted macOS takes them for gamma 1.8 RGB.
             func pixel(_ x: CGFloat) throws -> [Int] {
-                let context = try XCTUnwrap(CGContext(data: nil, width: 24, height: 480, bitsPerComponent: 8, bytesPerRow: 0,
+                let context = try XCTUnwrap(CGContext(data: nil, width: 24, height: 480, bitsPerComponent: 8, bytesPerRow: 96,
                     space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
                 context.translateBy(x: 0, y: 480)
                 context.scaleBy(x: 4, y: -4)
                 NSGraphicsContext.saveGraphicsState()
                 defer { NSGraphicsContext.restoreGraphicsState() }
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
                 view.draw(view.bounds)
-                let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
-                let c = try XCTUnwrap(bitmap.colorAt(x: Int(x * 4), y: 240)?.usingColorSpace(.sRGB))
-                return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+                let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+                let start = 240 * context.bytesPerRow + Int(x * 4) * 4
+                return (0..<3).map { Int(bytes[start + $0]) }
             }
             let resting = try pixel(0.5)
             XCTAssertTrue(window.makeFirstResponder(view))

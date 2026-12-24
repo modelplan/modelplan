@@ -20,20 +20,22 @@ import XCTest
         return view
     }
 
-    /// The view's own drawing at four pixels a point, as sRGB bytes with alpha.
+    /// The view's own drawing at four pixels a point: the sRGB context's own RGBA bytes. They are not read through
+    /// `NSBitmapImageRep.colorAt`, which on hosted macOS took them for gamma 1.8 RGB and so lightened every value.
     private func pixel(_ view: NSView, _ x: CGFloat, _ y: CGFloat) throws -> [Int] {
         let width = Int(view.bounds.width * 4), height = Int(view.bounds.height * 4)
-        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: 4, y: -4)
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
         view.draw(view.bounds)
-        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
-        let colour = try XCTUnwrap(bitmap.colorAt(x: Int(x * 4), y: Int(y * 4))?.usingColorSpace(.sRGB))
-        return [colour.redComponent, colour.greenComponent, colour.blueComponent, colour.alphaComponent].map { Int(($0 * 255).rounded()) }
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let start = Int(y * 4) * context.bytesPerRow + Int(x * 4) * 4
+        return (0..<4).map { Int(bytes[start + $0]) }
     }
 
     private func assertColour(_ actual: [Int], _ expected: [Int], _ message: String, file: StaticString = #filePath, line: UInt = #line) {
