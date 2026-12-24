@@ -29,7 +29,7 @@ const placement = { "owner-gui": OWNER_GUI, "owner-nongui": OWNER_NONGUI, "poole
 
 let nextId = 1000;
 function run(head, over = {}) {
-  return { id: nextId++, path: ".github/workflows/train.yml", head_sha: head, head_branch: "main", event: "push", status: "completed", conclusion: "success", run_attempt: 1, html_url: "https://x/run", ...over };
+  return { id: nextId++, path: ".github/workflows/train.yml", head_sha: head, head_branch: "main", event: "push", status: "completed", conclusion: "success", run_attempt: 1, created_at: "2026-01-01T00:00:00Z", html_url: "https://x/run", ...over };
 }
 function jobs(r, over = {}) {
   const out = [{ name: "plan", status: "completed", conclusion: "success", run_attempt: r.run_attempt, head_sha: r.head_sha, ...HOSTED, labels: ["ubuntu-latest"] }];
@@ -721,6 +721,27 @@ test("#2552: a rerun of the failed walkthrough job is judged with the jobs that 
   }
 });
 
+test("#2818: a walkthrough rerun after its jobs were read withholds the build", async () => {
+  const ra = run(A), first = { ...walkOf(A), run_attempt: 1 };
+  const check = async (later) => {
+    const runsById = { 77: first };
+    const gh = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), ...walksOf(first) }, green: A, runsById });
+    const all = gh.all;
+    gh.all = async (path, ...rest) => {
+      const out = await all(path, ...rest);
+      if (path.startsWith("/actions/runs/77/jobs")) runsById[77] = { ...first, ...later };
+      return out;
+    };
+    return buildCheck({ gh, git: lineGit([A, G0]), sha: A, walkthroughRun: "77" });
+  };
+  assert.equal((await check({})).ok, true, "control: nothing moved");
+  for (const later of [{ run_attempt: 2, status: "queued", conclusion: null }, { run_attempt: 2 }]) {
+    const b = await check(later);
+    assert.equal(b.ok, false, JSON.stringify(later));
+    assert.match(b.problems.join(" "), /walkthrough run 77 changed after it was read/);
+  }
+});
+
 test("the walkthrough run is titled after its subject, which build-check binds to the commit", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
   assert.match(text, /\nrun-name: "Test build walkthrough \$\{\{ inputs\.ref \|\| github\.sha \}\}"\n/);
@@ -1282,6 +1303,38 @@ test("#2282: a successful run without train proof (MAIN_TRAIN off, every job ski
     };
     assert.equal((await reserveCandidate({ gh, sha: A })).run, reserved ? candidate.id : null);
     assert.deepEqual(writes, reserved ? [`/actions/runs/${candidate.id}/rerun`] : []);
+  }
+});
+
+test("#2283: a missing pinned Xcode on app-smoke is not a product test failure; a failed smoke check still is", async () => {
+  const { dailyRates } = await import("../train/outcomes.mjs");
+  const { doc } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8"));
+  // The names come from the workflow, so renaming the step there cannot silently bring the misclassification back.
+  const steps = doc.jobs["app-smoke"].steps;
+  const pin = steps.find((s) => s.run?.includes("is not installed on this runner"))?.name;
+  const checks = steps.filter((s) => s.run?.includes("desktop/native/tools/app-smoke")).map((s) => s.name);
+  assert.ok(pin, "app-smoke still fails explicitly when the pinned Xcode is missing");
+  assert.equal(checks.length, 2);
+  const judge = (step) => {
+    const r = run(A, { conclusion: "failure", created_at: "2026-12-18T12:00:00Z" });
+    const records = jobs(r, { "desktop:app-smoke": { conclusion: "failure", steps: [
+      { number: 1, name: "Set up job", conclusion: "success" }, { number: 2, name: step, conclusion: "failure" }] } });
+    const verdict = trainVerdict({ run: r, jobs: records, sha: A });
+    assert.deepEqual(verdict.failed.map((f) => [f.key, f.cls]), [["desktop:app-smoke", "product"]]);
+    return { record: classifyOutcome({ run: r, verdict, jobs: records, notes: new Map() }), red: evidence(verdict, records) };
+  };
+
+  const setup = judge(pin);
+  assert.equal(setup.record.outcome, "incomplete evidence");
+  assert.deepEqual(setup.record.failures, [{ key: "desktop:app-smoke", stage: pin, tests: [], outcome: "incomplete evidence" }]);
+  assert.equal(dailyRates([setup.record])[0].counts["test failure"], 0);
+  assert.deepEqual(setup.red.map((f) => [f.cls, f.step]), [["infrastructure", pin]]);
+
+  for (const step of checks) {
+    const product = judge(step);
+    assert.equal(product.record.outcome, "test failure", step);
+    assert.equal(dailyRates([product.record])[0].counts["test failure"], 1, step);
+    assert.deepEqual(product.red.map((f) => [f.cls, f.step]), [["product", step]]);
   }
 });
 

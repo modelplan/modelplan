@@ -114,8 +114,9 @@ type dbRow struct {
 	// counts it while the Claude history is admitted: this source then leaves it out, or takes it out when it was
 	// counted before its link was written.
 	linked bool
-	// badTokens: an OpenCode row records a tokens value its decoder cannot read.
-	badTokens bool
+	// badTokens: an OpenCode row records a tokens value its decoder cannot read. unscanned: a token
+	// count column of that row cannot be scanned as a number, so the ledger leaves the row out.
+	badTokens, unscanned bool
 }
 
 // openRO opens an existing database for reading only.

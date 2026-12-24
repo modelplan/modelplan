@@ -230,6 +230,9 @@ func (b *builder) facts(m member) member {
 			m.second = w
 		}
 	}
+	if m.window == nil {
+		m.window, m.windowState = m.grant()
+	}
 	if m.window != nil {
 		m.left = m.window.RemainingPercent
 	}
@@ -248,6 +251,22 @@ func (b *builder) facts(m member) member {
 		m.peak = m.peak || !p.StartsAt.After(b.in.Now) && (p.EndsAt == nil || p.EndsAt.After(b.in.Now))
 	}
 	return m
+}
+
+// grant is the one-time grant that stands in while no plan-wide window has a value: the one that lapses first among
+// those with quota left. Beside a plan reading it stays out, because it never limits the plan.
+func (m member) grant() (best *rows.Window, state rows.QuotaState) {
+	for i := range m.account.Windows {
+		w := &m.account.Windows[i]
+		shown := slices.IndexFunc(m.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID })
+		if !w.OneTime || shown < 0 || w.RemainingPercent == nil || *w.RemainingPercent <= 0 {
+			continue
+		}
+		if best == nil || w.ExpiresAt != nil && (best.ExpiresAt == nil || w.ExpiresAt.Before(*best.ExpiresAt)) {
+			best, state = w, m.Windows[shown].State
+		}
+	}
+	return best, state
 }
 
 // running is the widget's lamp rule: this account's own verified activity, only while its reading is fresh.

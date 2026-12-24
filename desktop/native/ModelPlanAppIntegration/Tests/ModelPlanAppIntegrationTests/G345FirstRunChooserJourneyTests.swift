@@ -358,6 +358,7 @@ private actor G345Engine: EngineClient {
         let grantsBefore = await engine.recorded(); XCTAssertTrue(grantsBefore.isEmpty)
         // WP-16: the detected section renders under its heading, from the synthetic detected tools.
         XCTAssertEqual(try label("subscriptions.detected.heading"), "Detected, not added yet")
+        XCTAssertEqual(try label("subscriptions.detected.note"), "By default, ModelPlan reads the local usage logs of a tool it finds, even before you add it, unless you turned that off. After a permission reset, it reads no usage until you allow it again.")
         // Detected, not added: Cursor can be added; signed-out Claude Code and ZCode (account login) cannot yet.
         XCTAssertTrue(try button("subscriptions.add.cursor").isEnabled)
         XCTAssertFalse(try button("subscriptions.add.claude").isEnabled)

@@ -304,7 +304,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		for ref := range byRef {
 			verified[ref] = true
 		}
-		result.EffortComparisons = cockpitComparisons(perf, published, sources, verified, cockpitSubscriptionOrder(view.Projection)...)
+		result.EffortComparisons = cockpitComparisons(perf, published, sources, verified, admission.HiddenSubscriptions, cockpitSubscriptionOrder(view.Projection)...)
 	}
 	if appserver.CockpitSessionsEnabled(ctx) {
 		sessions := cockpitWindowSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)

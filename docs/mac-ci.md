@@ -112,13 +112,15 @@ admitted pool. The merge-queue native-headless leg stays hosted.
 ### Live runner inventory (#2430)
 
 The three selectors (GUI, non-GUI, compile) place work on an owner pool only when GitHub's own runner list shows it
-online. `runner-inventory.yml` reads the runner groups once per selection and returns counts per pool.
+online. `runner-inventory.yml` reads the runner groups once per selection and returns counts per pool, plus the
+numeric IDs of the runners that hold the compile seed slots.
 
 | Inventory | Decision |
 | --- | --- |
 | GUI or compile: a runner online with every required label, idle, and a slot free under the configured capacity | Owner pool |
 | Non-GUI: the same, and a confirmed shortage of hosted Macs | Owner pool; without the shortage, hosted |
 | Online but busy, or reserved by queued jobs | Occupied: hosted, also when hosted GUI capacity is full or the GUI partition differs from main |
+| Online, but a job waited longer than the fallback limit | Hosted. Occupied, unless a runner is idle and no job runs: then the pool takes no work and the run warns |
 | Offline, missing, wrong labels, unreadable, incomplete, or over 90 seconds old at the decision | Hosted, also when hosted capacity is full |
 
 A hosted shortage is confirmed when all five hosted Mac slots are running a job, or when GitHub reported in the last hour
@@ -241,16 +243,22 @@ lacks or shares with the GUI Mac's session.
 
 ## Main train (D587 WP2)
 
-The protected-main `train-cadence.yml` dispatches `train.yml` at 17 minutes past every third UTC hour if
-main has moved since the last train request. The train runs every leg on one commit at a time.
-The dispatch is also available manually. Only main's protected ref joins the serialized train group.
+The protected-main `train-cadence.yml` dispatches `train.yml` if main has moved since the last train request. A
+successful `ci` run of a push to main starts it, and so does 17 minutes past every third UTC hour, because GitHub
+schedule delivery is unreliable (#2481, #2804). It can also be started manually. Every start reads main's current head.
+The train runs every leg on one commit at a time. Only main's protected ref joins the serialized train group.
 
-The hourly read-only watchdog at :47 reports a failure if main changed and no train has started for four hours.
-GitHub schedule delivery is unreliable (#2481), so the GitHub three-hour schedule is the primary trigger and
-the AO automation is the independent missed-tick check. Configure the AO check to run hourly in a reviewed
+One admission rule (`recentTrain` in `scripts/train/cadence.mjs`) holds for every trigger and for a candidate
+reservation: no new train within three hours of the last one. A waiting request counts from when it was made, and a
+rerun from its own start. A run cancelled before any job, a run with a skipped plan and a dispatch that main had left do
+not count. If the recent trains cannot be read, no train starts. A held merge or tick dispatches nothing: the next one
+reads main again. A held reservation fails and has to be made again.
+
+The cadence run fails if main changed and no train has started for four hours. The AO automation is the missed-tick
+check that does not depend on GitHub starting a run. Configure the AO check to run hourly in a reviewed
 protected-main checkout of modelplan/modelplan, with Node.js 24 and a read-only Actions/contents token injected
 as `GITHUB_TOKEN`. Run `GITHUB_REPOSITORY=modelplan/modelplan node scripts/train/cadence.mjs check` from the
-repository root. Cancelled attempts with zero jobs cannot satisfy either watchdog. A nonzero exit is a finding. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
+repository root. Cancelled attempts with zero jobs cannot clear that finding. A nonzero exit is a finding. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
 Rollback is to restore the main push trigger in `train.yml` and disable the cadence dispatch.
 
 The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac (with
@@ -317,9 +325,16 @@ When everything that ran passes, a separate `train-deferred` check is `success` 
 failure, and a hosted pass does not replace a test that failed on owner hardware in an earlier attempt of the run, unless
 the owner Mac passed the same leg in a later attempt.
 
+An owner Mac can also take a job and refuse it at admission, before the commit is checked out (#2751). GitHub records that
+as a failed `Set up runner` step with a skipped checkout. With the switch on, a refusal counts as "pool unavailable": the
+`requeue` job of `train-ok.yml` retries that leg once, on a hosted Mac, and a hosted pass leaves the owner evidence deferred.
+Until then the leg is an infrastructure failure. A leg that failed after the checkout is a real failure: this retry never
+starts it, and no hosted pass replaces it.
+
 The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/owner-evidence.mjs`, every ten minutes) follows the
 open obligation. Evidence outstanding for two hours, or at once for a release candidate reserved in the last day, opens
-one `TRAIN-OWNER-DEFERRED` issue (label `train-owner-deferred`) for Mac maintenance. Later commits update that issue, and
+one `TRAIN-OWNER-DEFERRED` issue (label `train-owner-deferred`) for Mac maintenance. It says whether a GUI Mac is offline,
+online (busy, or refusing the job: no outage) or not known. Later commits update that issue, and
 a full train with passing GUI legs on owner hardware closes it. The three-hour cadence measures a new commit on its own.
 When main does not move, the job repeats the deferred train at the newest commit: only with an idle GUI Mac and no train
 waiting or running, two hours apart, and at most twice per commit. It never repeats a failed train, whose red path stays in
@@ -355,7 +370,8 @@ commit, written with the modelplan-gates App token (environment merge-gates), an
 publisher-only: creation, update, deletion and non_fast_forward rules, bypass for that App alone (read back each time).
 `node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>` allows a test build only for a commit with
 its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553)
-whose `walkthrough (synthetic)` and `notch-geometry` jobs ran and passed (#2552).
+whose `walkthrough (synthetic)` and `notch-geometry` jobs ran and passed (#2552). Right before it allows the build it reads
+the train runs and the walkthrough run again, and refuses when the walkthrough's attempt changed or it is no longer green (#2818).
 
 For a macOS release, record the exact candidate SHA and its own current passing train run and attempt. The
 [release runbook](../desktop/native/update/README.md#releasing) freezes landing only for selecting that SHA and dispatching
@@ -872,9 +888,16 @@ To track each runner separately:
    other. One label per runner, and both runners need one.
 2. Set the repository variable `MAC_CI_SEED_SLOTS` to `on`.
 
-The `seed` job then has one leg per slot. The nightly planner judges each slot by its own last renewal in
-any attempt of a run, so a pending or failed leg leaves only that slot due. A leg for a current slot runs no
-step. A queued seed leg takes no compile capacity. A running one keeps its runner busy in the live inventory, so an
+The `seed` job then has one leg per due slot; a current slot queues no job. The nightly planner judges each slot by its
+own last renewal in any attempt of a run, so a pending or failed leg leaves only that slot due. A renewal counts only
+for the runner that made it: the planner reads the numeric ID of the runner that holds the slot label now from the
+[live runner inventory](#live-runner-inventory-2430), so a replacement Mac is due on the next nightly run. A slot that no
+registered runner holds is not queued. Without the inventory (switch off or read failed) the run warns and the slot
+label alone decides; the next nightly run with an inventory catches a replaced Mac. Remove the old runner's registration
+before the new Mac takes its name: a registration replaced in place can keep its ID. In that case, dispatch a seed, which
+renews every slot.
+
+A queued seed leg takes no compile capacity. A running one keeps its runner busy in the live inventory, so an
 automatically routed PR compile goes hosted unless another compile Mac is idle. A leg still stops for owner PR work. An offline runner's leg waits without holding
 the other slot. Unset the variable to return to the single job. With one eligible runner, leave it unset:
 the other slot's leg would wait for a runner that does not exist.
@@ -941,5 +964,6 @@ Wait for `node scripts/train/train.mjs verify --sha <full SHA>` to succeed befor
 starting a build or release. A test build also requires
 `node scripts/train/train.mjs build-check --sha <full SHA> --walkthrough-run <id>`.
 The Mac release candidate job independently verifies the exact full train and green.
+Every `train.mjs verify` step passes `INVENTORY_SWITCH`, so it accepts exactly the trains that the publisher accepts (#2751).
 A red train receives immediate investigation through the existing red procedure.
 The serialized queue retains waiting candidates and acquisition retries.

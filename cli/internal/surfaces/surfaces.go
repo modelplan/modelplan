@@ -154,6 +154,9 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	default:
 		row.Value, row.Unit = b.number(m)
 		row.Bar, row.Detail = b.bar(m), b.after(m.window.ResetsAt)
+		if m.window.OneTime {
+			row.Detail = b.expires(m.window.ExpiresAt)
+		}
 		if m.displayUsedUp() {
 			row.Detail = b.back(m.returnsAt)
 		}
@@ -379,6 +382,8 @@ func (b *builder) spoken(m member) rows.Text {
 				out = plus(out, wordf("，%s额度预计 %s后用完", ", %s quota runs out in %s", forecast, b.span(m.runsOutAt)))
 			case m.risk():
 				out = plus(out, wordf("，预计 %s后用完", ", runs out in %s", b.span(m.runsOutAt)))
+			case m.window.OneTime:
+				out = plus(out, wordf("，%s", ", %s", b.expires(m.window.ExpiresAt)))
 			case until != nil && until.After(b.in.Now):
 				out = plus(out, wordf("，%s后重置", ", resets in %s", b.span(until)))
 			default:

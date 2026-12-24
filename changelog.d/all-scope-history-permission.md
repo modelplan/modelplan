@@ -1,0 +1,1 @@
+In the Full Panel's All view, Where, Usage and Models no longer read as zero while a tool still waits for permission to read its local history; they name the waiting tool instead. On Usage and Models, "Allow local history in Settings" now has a key that opens Settings, and the permission offer's button no longer touches its sentence.

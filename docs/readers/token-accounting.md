@@ -54,6 +54,10 @@ the fork's own first timed turn. If a copy fits none of the older session's sums
 timing usage is dropped and the accounted responses stand. A turn that never finished in another log
 at the same time and with the same model cannot be told from a copy and is treated as one.
 
+A Claude Code record with no `type` counts as a response when it carries usage, a message id and a
+model, as ccusage counts it. A record that states another type does not: ccusage 20.1.4 counts those
+too, and ModelPlan does not. The timing reader still needs `type`, so such a record gives no speed.
+
 Claude copies and cache writes (ccusage d1450843, 0720eaef, c0aab394). A stated
 `cache_creation_input_tokens` is the cache-write count; the `cache_creation` split, or the summed
 splits of the message iterations, is the count only without it, and a sum too large to count refuses

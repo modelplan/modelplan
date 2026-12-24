@@ -235,6 +235,9 @@ jobs:
       - name: "source-policy: plugin version tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/plugin-versions.test.mjs
+      - name: "source-policy: CLI pin command tests"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        run: node --test scripts/tests/pin-cli.test.mjs
       - name: "source-policy: mac-scope tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/mac-scope.test.mjs

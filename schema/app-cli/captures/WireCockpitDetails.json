@@ -402,6 +402,9 @@
         ]
       }
     ],
-    "truncated": false
+    "truncated": false,
+    "hiddenSubscriptions": [
+      "0123456789abcdef"
+    ]
   }
 }

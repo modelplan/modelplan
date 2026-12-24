@@ -176,6 +176,11 @@ export function teResetText(locale: keyof typeof teCopy, duration: string, deple
     (depleted ? 'Resets in ' : 'In ') + duration;
 }
 
+/** A one-time grant's end. It lapses then; nothing resets or comes back. */
+export function teExpiryText(locale: keyof typeof teCopy, duration: string) {
+  return locale === 'zh-CN' ? duration + '后到期' : 'Expires in ' + duration;
+}
+
 /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; null without a duration. */
 export function teShortWindow(locale: keyof typeof teCopy, seconds: number | null): string | null {
   if (!seconds) return null;
@@ -240,6 +245,11 @@ export const teTapeLegend = {
     peak: 'Official peak, counts faster',
     peakTentative: 'Peak (tentative), counts faster',
     peakMissing: 'Peak rules unavailable',
+    peakHatch: (hours: string) => 'Hatching = peak, ' + hours,
+    peakHatchTentative: { none: '', all: ' (tentative)', some: ' (some tentative)' },
+    peakHoursDiffer: 'hours differ',
+    peakFrom: (start: string) => 'from ' + start,
+    peakList: ', ',
   },
   'zh-CN': {
     available: '额度内可用',
@@ -248,6 +258,11 @@ export const teTapeLegend = {
     forecast: '按当前速度会用完（估算）',
     peak: '官方高峰，扣得快',
     peakTentative: '高峰（暂定），扣得快',
-    peakMissing: '还没有高峰规则',
+    peakMissing: '读不到高峰规则',
+    peakHatch: (hours: string) => '斜线 = 高峰 ' + hours,
+    peakHatchTentative: { none: '', all: '（暂定）', some: '（部分暂定）' },
+    peakHoursDiffer: '各段时间不同',
+    peakFrom: (start: string) => start + ' 起',
+    peakList: '、',
   },
 } as const;
