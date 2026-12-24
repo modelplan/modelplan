@@ -65,9 +65,11 @@ import XCTest
         while emitted.last?["settled"] as? Bool != true && ProcessInfo.processInfo.systemUptime<firstDeadline {
             deliverQueuedEvents();sampler.sample();try await Task.sleep(for:.milliseconds(50))
         }
-        XCTAssertEqual(emitted.last?["settled"] as? Bool,true,"Initial own status item was never placed: last \(String(describing:emitted.last)), window \(String(describing:button.window?.frame)), "
-            +"visible \(button.window?.isVisible ?? false), screen \(String(describing:button.window?.screen?.frame)), item visible \(item.isVisible), "
-            +"thickness \(NSStatusBar.system.thickness), screens \(NSScreen.screens.map(\.frame)), menu bar \(NSScreen.main.map { $0.frame.maxY-$0.visibleFrame.maxY } ?? -1)")
+        let placement:[String]=[
+            "last \(String(describing:emitted.last))","window \(String(describing:button.window?.frame))",
+            "visible \(button.window?.isVisible ?? false)","screen \(String(describing:button.window?.screen?.frame))",
+            "item visible \(item.isVisible)","screens \(NSScreen.screens.map { $0.frame })","visible frames \(NSScreen.screens.map { $0.visibleFrame })"]
+        XCTAssertEqual(emitted.last?["settled"] as? Bool,true,"Initial own status item was never placed: \(placement.joined(separator:", "))")
         let count=emitted.count
         let generation=try XCTUnwrap(emitted.last?["frameGeneration"] as? UInt64)
         button.title="U6 settled frame regression";sampler.bind(button)
