@@ -38,12 +38,14 @@ of the feeds it writes; the GitHub releases keep every build.
 
 1. Prepare `notes/<version>.en.md` and `notes/<version>.zh.md` (what changed, for someone deciding whether to install),
    the CLI version and native engine pin, review inventory and acceptance checklist continuously as changes land.
-2. Reserve or join the exact candidate train using the [main train reservation](../../../docs/mac-ci.md#main-train-d587-wp2). Wait for full green proof at that SHA. Pause ordinary landing briefly to establish the full candidate SHA on `main` and dispatch
-   "macOS release signing" (`macos-release.yml`) from main with `expected_sha` set to that SHA, the version and
-   channel (`updater` on). The hosted `candidate` job fails on any SHA mismatch before the Mac build is eligible.
-   Once the dispatch exists and its recorded head SHA equals `expected_sha`, the candidate is immutable. Resume
-   ordinary landing immediately, while the build, review or acceptance checks are running. If the
-   dispatch selected another SHA, establish and dispatch the candidate again before treating it as valid. The
+2. Reserve or join the exact candidate train using the [main train reservation](../../../docs/mac-ci.md#main-train-d587-wp2). Wait for full green proof at that SHA. Dispatch
+   "macOS release signing" (`macos-release.yml`) from main with `expected_sha` set to that full SHA, the version and
+   channel (`updater` on). Main may have moved on: the workflow file runs from the head, and the hosted `candidate` job
+   accepts the commit before the Mac build is eligible (#3059). It refuses a short SHA, a commit that is not on main's
+   first-parent history (a merged pull request's own commits are not), a commit whose `developer_id.py` predates
+   `--source-commit`, a commit without its own full train proof and, unless `owner_test` is on, a build number that is
+   not higher than the one the channel's live feed offers. Every later job checks out exactly the accepted commit, so
+   the notes in step 1 must be in it. Landing need not pause. The
    build job has no secrets. The sign job (environment `macos-release`, owner approval) signs with Developer ID,
    notarizes and staples. The feed job (environment `macos-update`, owner approval again) signs the stapled zip
    with `SPARKLE_ED25519_PRIVATE_KEY`, adds it to the feed and leaves a draft GitHub release with the zip,
@@ -65,14 +67,14 @@ verify all of the following against that SHA:
   Record the train run and attempt. A later green commit or a proof for an earlier commit cannot qualify this candidate.
 - Record the version and hashes from `desktop/native/consent-cli-pin.json` at the candidate commit. The build checks out
   that commit and checks the packaged helper against its pin. A later change to the engine pin belongs to another candidate.
-- The release run's head SHA and `build-receipt.json` `sourceCommit` equal `expected_sha`, and its `workflowRun` identifies
-  the recorded run. Keep the archive SHA-256 and the existing artifact comparison and publication checks below.
+- `build-receipt.json` `sourceCommit` equals `expected_sha`, and its `workflowRun` identifies the recorded run. The run's
+  own head SHA is the main commit the workflow file came from and may be newer. Keep the archive SHA-256 and the existing artifact comparison and publication checks below.
 - Record the conformance decision, review inventory, acceptance checklist and applicable scenario results for this SHA
   and the exact release archive digest. Apply the existing [proof levels](../../../docs/adr/0006-proof-levels-and-review-tiers.md)
   and hold acceptance for missing or failing required evidence.
 
 A subsequent critical fix needed in this release explicitly invalidates the old candidate in the record. Do not accept or
-publish that candidate. Establish a new SHA and repeat the short freeze and dispatch, then obtain evidence for the new
+publish that candidate. Establish a new SHA and repeat the dispatch, then obtain evidence for the new
 candidate. Ordinary later landings can proceed without invalidating the recorded candidate.
 
 An `owner_test` run (`updater` on) produces the signed and notarized owner test package (cockpit open) with

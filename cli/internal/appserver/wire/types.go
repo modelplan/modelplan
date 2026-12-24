@@ -120,6 +120,7 @@ type RowsSnapshot struct {
 // RowsProjection excludes consent context, which belongs only in Envelope.
 // The standalone desktop projection retains its independent legacy contract.
 type RowsProjection struct {
+	DesktopNotices   *[]DesktopNotice      `json:"desktopNotices,omitempty" schema:"maxItems=128" null:"forbidden"`
 	PublicationState PublicationCacheState `json:"publicationState,omitempty" null:"forbidden"`
 	ResetEvents      *[]rows.ResetEvent    `json:"resetEvents,omitempty" null:"forbidden"`
 	Unread           *UnreadState          `json:"unread,omitempty" null:"forbidden"`
@@ -446,8 +447,11 @@ type ReaderKeyResult struct {
 	// InKeychain (P2-54): the app holds the key in its Keychain item; the engine's file does not.
 	InKeychain bool `json:"inKeychain"`
 	// OtherKeyFound (owner 2026-11-14): the entered key is in use and a different key was also detected.
-	OtherKeyFound bool             `json:"otherKeyFound"`
-	Outcome       ReaderKeyOutcome `json:"outcome"`
+	OtherKeyFound bool `json:"otherKeyFound"`
+	// Refused (#2986): the provider refused the key saved now. It stays saved until it is replaced or removed, also
+	// while another source supplies the reading. Absent: not refused, or an engine that does not say.
+	Refused bool             `json:"refused,omitempty" null:"forbidden"`
+	Outcome ReaderKeyOutcome `json:"outcome"`
 }
 
 // HistoryImportStartParams starts the local usage-history import (metadata only, from the

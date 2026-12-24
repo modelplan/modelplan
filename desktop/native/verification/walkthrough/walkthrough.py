@@ -22,6 +22,7 @@ import tempfile
 import time
 import zlib
 
+import acceptance_seed
 import dogfood_seed
 from silhouette_gaps import check_window, plate_luma
 
@@ -1033,7 +1034,8 @@ def declared_quota(seed, now):
     """local.json: one five-hour window per plan, or (dogfood seed) a plan's own 'windows' list and 'resetCards'."""
     plans = seed["declared"]
     observed = stamp(now - datetime.timedelta(seconds=15))
-    quota = {"schemaVersion": 1, "plans": [{"planId": p["planId"]} for p in plans],
+    quota = {"schemaVersion": 1, "plans": [{key: plan[key] for key in ("planId", "name") if key in plan}
+                                           for plan in plans],
              "windows": [w for p in plans for w in dogfood_seed.declared_windows(p, now, observed)]}
     cards = dogfood_seed.declared_reset_cards(plans, now)
     if cards:
@@ -1043,13 +1045,15 @@ def declared_quota(seed, now):
 
 def codex_reading(seed, now, consent):
     codex = seed["codex"]
-    observed = stamp(now - datetime.timedelta(seconds=20))
+    observed = stamp(now - datetime.timedelta(seconds=codex.get("observedSecondsAgo", 20)))
     return {"schemaVersion": 1, "status": "ok", "observedAt": observed, "plan": codex["plan"],
             "subscriptionRef": codex["subscriptionRef"],
             "admission": {"storeEpoch": consent["storeEpoch"], "generation": consent["generation"], "scope": "codex.runtime_usage"},
             "windows": [{"kind": w["kind"], "windowMinutes": w["windowMinutes"], "usedPercent": 100 - w["remainingPercent"],
-                         "observedAt": observed, "resetsAt": stamp(now + datetime.timedelta(minutes=w["resetMinutes"])),
-                         "resetMode": w.get("resetMode", "rolling"), "limit": "main"} for w in codex["windows"]],
+                         "observedAt": observed, "resetsAt": (None if w["resetMinutes"] is None else
+                             stamp(now + datetime.timedelta(minutes=w["resetMinutes"]))),
+                         "resetMode": w.get("resetMode", "rolling"), "limit": w.get("limit", "main"),
+                         **{field: w[field] for field in ("modelIds", "overageAllowed") if field in w}} for w in codex["windows"]],
             **dogfood_seed.codex_extras(codex, now, observed)}
 
 
@@ -1063,13 +1067,19 @@ def seed_capture_preferences(home, finish, language):
     style = {"silver": ("teSilver", "day"), "black": ("teBlack", "night")}[finish]
     prefs = home / "Library/Application Support/ModelPlan/settings.json"
     prefs.parent.mkdir(parents=True, exist_ok=True)
-    with prefs.open("x", encoding="utf-8") as stream:
-        json.dump({"schemaVersion": 1, "sparse": True, "core": {"favouriteModelIDs": []}, "settings": {
-            "skin": style[0], "theme": style[1], "language": "zh-CN" if language == "zh-Hans" else "en",
-            "followsSystemLanguage": False,
-            # The official Deck and its auxiliary panels read the nested TE appearance setting.
-            "te": {"appearance": style[1], "contrast": False, "keySounds": False, "haptics": True, "selfTest": True},
-        }}, stream)
+    if prefs.exists():
+        document = json.loads(prefs.read_text(encoding="utf-8"))
+    else:
+        document = {"schemaVersion": 1, "sparse": True, "core": {"favouriteModelIDs": []}, "settings": {}}
+    settings = document["settings"]
+    settings.update(skin=style[0], theme=style[1], language="zh-CN" if language == "zh-Hans" else "en",
+                    followsSystemLanguage=False)
+    # The official Deck and its auxiliary panels read the nested TE appearance setting.
+    te = {"contrast": False, "keySounds": False, "haptics": True, "selfTest": True}
+    te.update(settings.get("te", {}))
+    te["appearance"] = style[1]
+    settings["te"] = te
+    prefs.write_text(json.dumps(document), encoding="utf-8")
 
 
 def consent_call(host, cli, env, arguments, body=None):
@@ -1082,24 +1092,30 @@ def consent_call(host, cli, env, arguments, body=None):
 def seed_profile(host, cli, home, seed, now):
     """Write invented readings through the same files the bundled CLI reads."""
     (home / "tmp").mkdir(parents=True, exist_ok=True)
-    (home / ".codex").mkdir(exist_ok=True)
+    if "codex" in seed:
+        (home / ".codex").mkdir(exist_ok=True)
     env = child_environment(home)
+    if seed.get("readersOff"):
+        env.update(MODELPLAN_READERS="off", MODELPLAN_CODEX_ACCOUNT="off")
     # The tool files first: the grant only accepts a scope whose tool the detector finds (unknown_tool otherwise).
     dogfood_seed.write_files(home, seed.get("files", []), now)
     consent_call(host, cli, env, ["init"])
     before = consent_call(host, cli, env, [])
-    consent_call(host, cli, env, ["grant"], {
-        "requestId": "00000000-0000-4000-8000-000000000001", "expectStoreEpoch": before["storeEpoch"],
-        "expectGeneration": before["generation"], "consentTextVersion": before["consentTextVersion"],
-        "allow": ["codex.runtime_usage"] + list(seed.get("consent", {}).get("allow", [])), "deny": []})
+    allow = (["codex.runtime_usage"] if "codex" in seed else []) + list(seed.get("consent", {}).get("allow", []))
+    if allow:
+        consent_call(host, cli, env, ["grant"], {
+            "requestId": "00000000-0000-4000-8000-000000000001", "expectStoreEpoch": before["storeEpoch"],
+            "expectGeneration": before["generation"], "consentTextVersion": before["consentTextVersion"],
+            "allow": allow, "deny": []})
     after = consent_call(host, cli, env, [])
     config = home / ".config/modelplan"
     config.mkdir(parents=True, exist_ok=True)
     (config / "local.json").write_text(json.dumps(declared_quota(seed, now)), encoding="utf-8")
     observed = home / "Library/Caches/modelplan/observed"
     observed.mkdir(parents=True, exist_ok=True)
-    (observed / "codex-account.json").write_text(json.dumps(codex_reading(seed, now, after)), encoding="utf-8")
-    # Dogfood seed (seed-dogfood.json): Codex sessions and a 30-day history (imported after the sync).
+    if "codex" in seed:
+        (observed / "codex-account.json").write_text(json.dumps(codex_reading(seed, now, after)), encoding="utf-8")
+    # Write the profile's Codex sessions and any history before importing them after sync.
     dogfood_seed.write_sessions(home, seed, now)
     return env
 
@@ -1225,8 +1241,10 @@ def readable_tiles(host, walkthrough, seconds=45):
 
 def restart_checks(host, walkthrough, exe, env, log, before):
     """Relaunch on the same profile: nothing the first launch settled may come back or be lost."""
-    process, first_window, first_reading = launch_app(host, walkthrough, exe, env, log)
-    checks = [outcome("restart-launch", first_reading is not None,
+    readings_expected = walkthrough.seed.get("walk", {}).get("readingsExpected", True)
+    process, first_window, first_reading = launch_app(host, walkthrough, exe, env, log, wait_reading=readings_expected)
+    launched = first_reading is not None if readings_expected else process.poll() is None
+    checks = [outcome("restart-launch", launched,
                       {"firstWindowSeconds": first_window, "firstReadingSeconds": first_reading})]
     walkthrough.op_park({})  # Off the status item: its tooltip is a window too.
     host.sleep(2)
@@ -1247,14 +1265,20 @@ def restart_checks(host, walkthrough, exe, env, log, before):
         abs(after[2] - before[2]) <= 2,
         abs((after[1] + after[3] / 2) - (before[1] + before[3] / 2)) <= 2,
     ))
-    checks.append(outcome("restart-widget-place", same, {"before": before, "after": after}))
+    if readings_expected or before is not None or after is not None:
+        checks.append(outcome("restart-widget-place", same, {"before": before, "after": after}))
     if before is not None and after is not None and abs(after[3] - before[3]) > 2:
         # Same family as G3-36: a station that was there before the quit shows up late (or not yet).
         checks.append({"check": "restart-station-late", "status": "info",
                        "detail": {"heightBefore": before[3], "heightAfter": after[3]}})
-    readings, missing = readable_tiles(host, walkthrough)
-    detail = {"readings": readings, **({"missing": missing} if missing else {})}
-    checks.append(outcome("restart-readings", bool(readings) and not missing, detail))
+    if readings_expected:
+        readings, missing = readable_tiles(host, walkthrough)
+        reading_state_matches = bool(readings) and not missing
+    else:
+        readings, missing = sorted(n.get("value", "") for n in resolve_all(tree, "ax^:dock.subscription.")), []
+        reading_state_matches = walkthrough.is_absent("ax^:dock.subscription.", tree)
+    detail = {"readings": readings, "expected": readings_expected, **({"missing": missing} if missing else {})}
+    checks.append(outcome("restart-readings", reading_state_matches, detail))
     walkthrough.host.capture(walkthrough.out / "restart.png")
     code, forced = quit_app(host, walkthrough, process)
     checks.append(outcome("restart-quit", code == 0 and not forced, {"exit": code, "forced": forced}))
@@ -1417,6 +1441,8 @@ def run(args, host):
     if problems:
         raise SystemExit("; ".join(problems))
     seed = json.loads(Path(args.seed).read_text(encoding="utf-8"))
+    if getattr(args, "acceptance_case", None):
+        seed = acceptance_seed.load_scenario(seed, args.acceptance_case)
     walk_config = seed.get("walk", {})
     steps = dogfood_seed.select_steps(json.loads(Path(args.steps).read_text(encoding="utf-8"))["steps"], seed, args.language)
     facts = set_display(host)
@@ -1437,7 +1463,7 @@ def run(args, host):
         seed_capture_preferences(home, args.finish, args.language)
     synced = host.run([str(cli), "sync"], env, timeout=130)
     checks = [fresh, outcome("publication-sync", synced.returncode == 0, {"exit": synced.returncode})]
-    if seed.get("history"):
+    if seed.get("history") or seed.get("importSessions"):
         # A successful exit can still mean zero turns. Record what the actual bundled reader imported.
         imported = host.run([str(cli), "history", "--import", "--first-run", "--json", "--offline"], env, timeout=180)
         try:
@@ -1519,12 +1545,17 @@ def walk_app_logged(host, walkthrough, exe, cli, env, out):
         process, first_window, _ = launch_app(host, walkthrough, exe, env, log, wait_reading=False)
         checks.append(outcome("launch", first_window is not None and process.poll() is None,
                               {"firstWindowSeconds": first_window}))
+        readings_expected = walkthrough.seed.get("walk", {}).get("readingsExpected", True)
         reading = {}
-        def time_first_reading():
-            reading["seconds"] = await_reading(host, walkthrough, host.now(), process)
-        walkthrough.after_step["first-run-done"] = time_first_reading
+        if readings_expected:
+            def time_first_reading():
+                reading["seconds"] = await_reading(host, walkthrough, host.now(), process)
+            walkthrough.after_step["first-run-done"] = time_first_reading
         walkthrough.walk_steps()
-        checks.append(outcome("reader-first-reading", reading.get("seconds") is not None, {"seconds": reading.get("seconds")}))
+        if readings_expected:
+            checks.append(outcome("reader-first-reading", reading.get("seconds") is not None, {"seconds": reading.get("seconds")}))
+        else:
+            checks.append(outcome("no-subscription-reading", walkthrough.is_absent("ax^:dock.subscription."), {}))
         if walkthrough.seed.get("walk", {}).get("readable"):
             readings, missing = readable_tiles(host, walkthrough)
             checks.append(outcome("readable-tiles", not missing, {"readings": readings, "missing": missing}))
@@ -1557,6 +1588,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ("app", "out", "home", "helper", "steps", "seed"):
         parser.add_argument("--" + flag, required=True)
+    parser.add_argument("--acceptance-case", help="case from seed-acceptance.json")
     parser.add_argument("--source-sha")
     parser.add_argument("--artifact")
     parser.add_argument("--language", default="en", choices=("en", "zh-Hans"))

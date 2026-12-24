@@ -3,6 +3,7 @@ import Foundation
 import ModelPlanCore
 import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanWire
 
 /// Presentation locators never assert a subscription ref or verified account join.
 public enum DockCardReadingState: Equatable, Sendable { case ok, loading, stale, errorLastGood, error }
@@ -41,6 +42,8 @@ public struct DockContentRow: Sendable {
     /// b8-owner-65: this subscription's announced official resets with a scheduled time (`EngineResetEvent.scheduledResetFact`).
     /// They are timed facts like a window reset, so they stay in "接下来" whether or not the news clock still shows a dot.
     public var officialResets: [DockNextFact] = []
+    /// The failure is one the user has to act on (`DockCellMustAct`).
+    public var needsUser = false
     public init(input: DockInstrumentInput, reason: String, nextStep: String, originalObservedAt: Date? = nil,
                 plan:String="",sourceName:String="",resetTimes:[String:Date]=[:],windowDescriptions:[String:String]=[:],additionalRows:[DockCardRow]=[],resetCountExpiry: Date? = nil,links:[DockCardLink]=[],windowObservations:[String:DockWindowObservation]?=nil,cardReadingState:DockCardReadingState?=nil,runOutTimes:[String:Date]=[:],fullWindowIDs:Set<String>=[]) {
         self.input = input; self.reason = reason; self.nextStep = nextStep; self.runOutTimes = runOutTimes; self.fullWindowIDs = fullWindowIDs
@@ -362,7 +365,7 @@ enum CommunityUnboundDockRows {
             guard emitted.insert(id).inserted else { continue }
             let (reason, next) = guidance(provider, current: current)
             var input = DockInstrumentInput(id: id, name: title(provider, language), windows: values)
-            input.vendorResourceKey = provider == "codex" ? "openai" : provider == "claude" ? "claude" : nil
+            input.vendorResourceKey = ProviderMarks.vendorKey(provider)
             input.dataState = current ? .fresh : .unavailable
             if !current { input.alias = title(provider, language) + " · " + reason }
             result.append(.init(input: input, reason: reason, nextStep: next, originalObservedAt: account.observedAt?.date))
@@ -385,7 +388,7 @@ enum CommunityUnboundDockRows {
         }
         return result
     }
-    private static func canonical(_ value: String) -> String {
+    static func canonical(_ value: String) -> String {
         var id = value.lowercased()
         for prefix in ["native:", "codexbar:"] where id.hasPrefix(prefix) { id = String(id.dropFirst(prefix.count)) }
         return id == "claude-code" ? "claude" : id == "openai" ? "codex" : id

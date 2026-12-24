@@ -39,6 +39,8 @@ func (kiroAdapter) Detect(context.Context) adapterTarget { return adapterTarget{
 
 func (kiroAdapter) Vendor() string { return "kiro" }
 
+func (kiroAdapter) programKind() string { return installedKind(kiroBin(), "kiro-cli") }
+
 func (kiroAdapter) Routes() []contract.Route {
 	return []contract.Route{{Owner: "kiro", ID: "kiro.runtime", Permission: consent.ScopeKiroRuntimeUsage, Priority: 1, BudgetGroup: "kiro.runtime"}}
 }

@@ -14,6 +14,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CardMovementStateTableTests",
           "CardWindowOrderTests",
           "CommunityDockSnapshotTests",
           "D377StatusAutoDisplayTests",
@@ -39,6 +40,7 @@
           "P1ExactPlacementTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
+          "ProviderMarkSurfacesTests",
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
           "TEApprovedBehaviourTests",
@@ -61,7 +63,7 @@
     {
       "area": "dock-card",
       "paths": [
-        "desktop/native/ModelPlanDock/Native/{DockCardView,DockSliverView}.swift",
+        "desktop/native/ModelPlanDock/Native/{DockCardView,DockSliverView,DockTEStrip}.swift",
         "desktop/native/ModelPlanDock/Logic/{DockCardContent,DockAttention,DockCardInteraction,DockWidgetCard}.swift"
       ],
       "classes": {
@@ -83,6 +85,7 @@
           "DockCardCockpitEntryTests",
           "DockContentProviderTests",
           "DockExtraWindowLabelTests",
+          "DockWidgetStripJourneyTests",
           "HostVerifiedWindowAdapterTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
@@ -103,6 +106,7 @@
       "classes": {
         "app-integration": [
           "CardLeaveLogicTests",
+          "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
           "CommunityPlacementSaveTests",
           "D65ZeroQuotaTests",
@@ -113,6 +117,7 @@
           "DockPulseDragLogicTests",
           "DockPulseDragPersistenceTests",
           "DockPulsePlacementNormalEntryTests",
+          "DockWidgetStripJourneyTests",
           "EngineLifecycleNormalEntryTests",
           "G1CardThemeAndGlowTests",
           "G3161ResourceRingRefreshTests",
@@ -138,6 +143,7 @@
       "classes": {
         "app-integration": [
           "CommunityCockpitEntryTests",
+          "DockWidgetStripJourneyTests",
           "FindQuotaWidgetWindowTests",
           "HostVerifiedWindowAdapterTests",
           "ProductionApplicationFactoryTests",
@@ -235,7 +241,8 @@
         "app-integration": [
           "CommunityCockpitEntryTests",
           "EngineRowsEntryTests",
-          "WP17LaunchOpenTests"
+          "WP17LaunchOpenTests",
+          "WidgetPrimaryModelTests"
         ]
       }
     },
@@ -246,7 +253,9 @@
       ],
       "classes": {
         "app-integration": [
+          "ALR52DesktopNoticeTests",
           "AppUpdateEntryTests",
+          "CardMovementStateTableTests",
           "CockpitPlacementMenuTests",
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
@@ -342,6 +351,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
           "CommunityDockSnapshotTests",
           "D65ZeroQuotaTests",
@@ -349,6 +359,7 @@
           "DockCardCockpitEntryTests",
           "DockCarryKeepsWidgetTests",
           "DockContentProviderTests",
+          "DockWidgetStripJourneyTests",
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
           "IgnitionEntryTests",
@@ -356,6 +367,7 @@
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
           "ProductionEditionTests",
+          "ProviderMarkSurfacesTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
@@ -413,12 +425,14 @@
       ],
       "classes": {
         "app-integration": [
+          "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
           "CommunityDockSnapshotTests",
           "D65ZeroQuotaTests",
           "DockBehaviourTests",
           "DockCarryKeepsWidgetTests",
           "DockContentProviderTests",
+          "DockWidgetStripJourneyTests",
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
           "HeldDockDropTests",
@@ -426,6 +440,7 @@
           "NormalEntryActivityTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
+          "ProviderMarkSurfacesTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
@@ -447,6 +462,7 @@
           "CommunityPlacementSaveTests",
           "DockBehaviourTests",
           "DockContentProviderTests",
+          "DockWidgetStripJourneyTests",
           "H33DockPresenterTests",
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",
@@ -464,6 +480,7 @@
       "classes": {
         "app-integration": [
           "AppUpdateEntryTests",
+          "CardMovementStateTableTests",
           "D238LaterInstalledToolTests",
           "D65ZeroQuotaTests",
           "DockCarryKeepsWidgetTests",

@@ -179,7 +179,7 @@ public enum DiagnosticsBundleFilter {
         "cache_unavailable", "scope_not_decided", "file_missing", "file_unreadable", "no_key", "not_signed_in",
         "login_expired", "unsupported_login", "region_refused", "keychain_unset", "keychain_denied",
         "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable", "keychain_temporarily_unavailable", "no_plan", "no_limits",
-        "http_401", "http_403", "http_429", "http_5xx", "timeout", "network", "parse_error", "schema_changed", "other",
+        "http_401", "saved_key_refused", "http_403", "http_429", "http_5xx", "timeout", "network", "parse_error", "schema_changed", "other",
     ]
 
     /// #2986: the words `doctor readers --json` has for the GLM sign-in branch (`zcodeLogin`) and for one route's
@@ -212,6 +212,7 @@ public enum DiagnosticsBundleFilter {
             "provider": .value(.token), "detected": .value(.token), "consent": .value(.token), "admitted": .value(.token),
             "state": .value(.token), "windows": .value(.token), "last": .value(.token), "beta": .value(.token), "cause": .value(.token),
             "nextRetry": .value(.pattern(#"^[0-9]+s$"#)),
+            "runtimeKind": .value(.oneOf(["standalone", "script", "bundle"])),
             "zcodeLogin": .value(.oneOf(zcodeSignInBranches)),
             "routes": .array(readerRouteShape),
             "refresh": .object([

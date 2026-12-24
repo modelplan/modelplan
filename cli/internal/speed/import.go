@@ -114,6 +114,13 @@ type importItem struct {
 	ranges []span
 }
 
+// codexTurnKey is one turn of a Codex thread, the same in every copy of its log. Kept in memory only.
+type codexTurnKey struct {
+	thread string
+	at     int64
+	out    int64
+}
+
 // ImportLedger is imported.json's content.
 type ImportLedger struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -754,6 +761,9 @@ func (j *importJob) earliest() time.Time {
 func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 	tmp := &PerfLedger{}
 	seen := map[string]bool{} // Claude request ids counted so far in this run
+	// Codex turns the logs read so far gave the turn rows and the folder names: a copy of a thread
+	// (sessions and archived_sessions) repeats them. Within one log nothing is dropped.
+	countedTurns, countedNames := map[codexTurnKey]bool{}, map[codexTurnKey]bool{}
 	// admitted: still running and still under the grant the run started with. Checked before each
 	// log is opened and while one is parsed, so a revoke stops the reads, not only the write.
 	admitted := func() error {
@@ -783,18 +793,23 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			prog.done++ // gone for good: nothing left to retry
 			continue
 		}
-		if j.source == toolid.Codex {
-			r.Path = existingRolloutEncoding(r.Path)
-		}
 		if _, err := os.Lstat(r.Path); errors.Is(err, os.ErrNotExist) {
-			prog.done++ // gone for good: nothing left to retry
-			continue
+			// Codex may have compressed (or restored) it since the listing: it is read under its new name.
+			other := ""
+			if j.source == toolid.Codex {
+				other = otherRolloutEncoding(r.Path)
+			}
+			if _, err := os.Lstat(other); other == "" || errors.Is(err, os.ErrNotExist) {
+				prog.done++ // gone for good: nothing left to retry
+				continue
+			}
 		}
 		// A retry log that is also in this run's list is read once with both range sets: reading it
-		// twice would let the first pass mark every request id seen and drop the owed turns.
+		// twice would let the first pass mark every request id seen and drop the owed turns, and the
+		// second replace the first one's usage. The two listings may hold it under either encoding.
 		at := -1
 		for k := range work {
-			if work[k].path == r.Path {
+			if work[k].path == r.Path || j.source == toolid.Codex && work[k].path == otherRolloutEncoding(r.Path) {
 				at = k
 				break
 			}
@@ -884,17 +899,29 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 				seen[id] = true
 			}
 		}
+		var newTurns, newNames []codexTurnKey
 		for _, t := range turns {
 			if t.at.IsZero() || t.at.Before(j.cleared) {
 				continue
 			}
-			if inRange(it.ranges, t.at) {
+			owned := inRange(it.ranges, t.at)
+			key := codexTurnKey{t.np.Thread, t.at.UnixNano(), t.out}
+			known := j.source == toolid.Codex && key.thread != "" // without a thread id nothing proves a copy
+			if owned && !(known && countedTurns[key]) {
 				tmp.addTurn(j.source, j.parser, t, false)
-				j.addProject(t)
 				j.turns++
-			} else if j.projectRescan.has(t.at) {
-				j.addProject(t)
+				newTurns = append(newTurns, key)
 			}
+			if (owned || j.projectRescan.has(t.at)) && !(known && countedNames[key]) {
+				j.addProject(t)
+				newNames = append(newNames, key)
+			}
+		}
+		for _, k := range newTurns {
+			countedTurns[k] = true
+		}
+		for _, k := range newNames {
+			countedNames[k] = true
 		}
 	}
 	for _, r := range tmp.Rows {
@@ -1109,8 +1136,12 @@ func readWhole(admitted func() error, path string, p parser) ([]turn, error) {
 		return nil, err
 	}
 	defer fh.Close()
-	if fi, err := fh.Stat(); err != nil || !fi.Mode().IsRegular() {
+	fi, err := fh.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
+	}
+	if isZstRollout(fh.Name()) && fi.Size() == 0 {
+		return nil, io.ErrUnexpectedEOF // even an empty log has a zstd frame: the write was cut off
 	}
 	var src io.Reader = fh
 	if isZstRollout(fh.Name()) {
