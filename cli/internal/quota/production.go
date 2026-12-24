@@ -161,7 +161,8 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 		p.ReaderAccess.Grants[id] = g
 	}
 	configured := glmSourceConfigured(p)
-	if g, ok := defaultZCodeGrant(home, state, mode, configured); ok {
+	beside := zaiRefusedPastedBesideDefault(p, state)
+	if g, ok := defaultZCodeGrantBeside(home, state, mode, configured, beside); ok {
 		p.ReaderAccess.Grants["zai"] = g
 	} else if g, granted := p.ReaderAccess.Grants["zai"]; zcodeDefaultApplies(home, state, mode, configured) {
 		// A bare legacy GLM allow (no key, profile or source, and no key in the environment) is
@@ -179,6 +180,7 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 		}
 	}
 	applyZCodeLogin(&p, home, state, mode, configured)
+	passOverRefusedPastedKey(&p, state, mode)
 	return p
 }
 
@@ -214,10 +216,17 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 	// earlier ZCode must not hide the sign-in (G3-158).
 	keyAllowed := state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode)
 	staleProviderFile := false
+	// #2986: a key the provider refused does not hide a sign-in that is allowed and can be read now. Without such
+	// a sign-in the key stays the route and its refusal the reason.
+	refused := zaiRefusedKeys{}
+	if zcodeLoginReady(home, state, mode) {
+		refused = loadZaiRefusedKeys(p.Cache)
+	}
+	pasted := func() bool { return projectZaiManualKeyPresent(p.Cache) && !refused.pasted() }
 	if _, err := os.Lstat(ZCodeProviderConfig(home)); keyAllowed && !os.IsNotExist(err) {
 		g, granted := p.ReaderAccess.Grants["zai"]
 		if granted && g.ConfigSource != nil {
-			if g.ConfigSource.Tool != "zcode" || !zcodeProviderCachedKeyless(p.Cache, ZCodeProviderConfig(home)) {
+			if g.ConfigSource.Tool != "zcode" || !zcodeProviderCachedKeyless(p.Cache, ZCodeProviderConfig(home)) && !refused.providerFile(ZCodeProviderConfig(home)) {
 				p.ZCodeLoginRoute = "provider_key_route"
 				return
 			}
@@ -228,12 +237,11 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 		p.ZCodeLoginRoute = "configured_key_route"
 		return
 	}
-	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) &&
-		(!zaiStaleDefaultKeyEnv(r) || projectZaiManualKeyPresent(p.Cache)))) {
+	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || zaiRecordHoldsRoute(r, refused, pasted)) {
 		p.ZCodeLoginRoute = "glm_decision"
 		return
 	}
-	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || projectZaiManualKeyPresent(p.Cache)) {
+	if env := os.Getenv(nativeReaders["zai"].KeyEnv); keyAllowed && (env != "" && !refused.environment(env) || pasted()) {
 		p.ZCodeLoginRoute = "env_or_pasted_key"
 		return
 	}
@@ -387,7 +395,14 @@ func zcodeDefaultApplies(home string, state consent.State, mode string, configur
 // the reader lock, by the existing Z.ai configured-key reader. An explicit GLM decision
 // (allow with another source, or deny) always takes precedence.
 func defaultZCodeGrant(home string, state consent.State, mode string, configured bool) (ReaderGrant, bool) {
-	if !zcodeDefaultApplies(home, state, mode, configured) {
+	return defaultZCodeGrantBeside(home, state, mode, configured, false)
+}
+
+// defaultZCodeGrantBeside: pastedRefused says the only recorded GLM choice is a pasted key the provider refused
+// (zaiRefusedPastedBesideDefault). The key scope is still checked here and again at the read.
+func defaultZCodeGrantBeside(home string, state consent.State, mode string, configured, pastedRefused bool) (ReaderGrant, bool) {
+	if !zcodeDefaultApplies(home, state, mode, configured) &&
+		!(pastedRefused && !configured && home != "" && mode == consent.Automatic && state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode)) {
 		return ReaderGrant{}, false
 	}
 	file := ZCodeProviderConfig(home)
@@ -522,6 +537,10 @@ func forgetProductionReaderState(cache, tool, scope string) error {
 	if tool == "zai" {
 		// b8-owner-6: the kept "provider file selects no key" verdict goes with the GLM readings.
 		if err := os.Remove(zcodeKeylessPath(cache)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		// #2986: which key was refused is derived from the same reads.
+		if err := os.Remove(zaiRefusedKeysPath(cache)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		// macrev2-1794: the deferral note goes with the readings it explains.

@@ -3822,6 +3822,7 @@
             "tool_not_found",
             "catalogue_retired",
             "http_401",
+            "saved_key_refused",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -5466,6 +5467,9 @@
           ],
           "type": "string"
         },
+        "refused": {
+          "type": "boolean"
+        },
         "region": {
           "enum": [
             "none",
@@ -5592,6 +5596,7 @@
             "tool_not_found",
             "catalogue_retired",
             "http_401",
+            "saved_key_refused",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -7185,6 +7190,7 @@
             "tool_not_found",
             "catalogue_retired",
             "http_401",
+            "saved_key_refused",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",

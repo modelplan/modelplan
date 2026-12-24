@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import Foundation
+import AppKit
 import ModelPlanCockpitWeb
 import ModelPlanSettings
 
@@ -92,7 +92,9 @@ import ModelPlanSettings
         // D376: the key's right-click Remove asks first (the widget's confirmation), then turns the plugin off through the
         // model; the page keeps the plugin until the committed state comes back to it.
         coordinator?.onPluginClose = { [weak self] id in
-            Task { @MainActor [weak self] in _ = await self?.closer?.requestClose(id, anyPlugin: true) }
+            Task { @MainActor [weak self] in
+                _ = await self?.closer?.requestClose(id, anyPlugin: true, from: self?.pageWindow?())
+            }
         }
         model.onChange = { [weak self] preferences in self?.publish(preferences) }
         publish(model.preferences)
@@ -114,6 +116,8 @@ import ModelPlanSettings
     }
     /// D376: asks and turns a plugin off for the page's Remove; set by the factory (the widget ring uses the same closer).
     public var closer: CockpitPluginCloser?
+    /// The cockpit page's window, where the page's Remove is asked; set by the factory.
+    var pageWindow: (@MainActor () -> NSWindow?)?
     /// Shows the cockpit (the app's own open path); set by the factory.
     public var showCockpit: (() -> Void)?
     /// #1096 card action: open this plugin's big screen in the cockpit, showing the cockpit first if needed.

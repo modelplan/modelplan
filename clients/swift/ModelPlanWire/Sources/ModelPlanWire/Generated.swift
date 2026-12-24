@@ -544,6 +544,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `toolNotFound`
     case `catalogueRetired`
     case `http401`
+    case `savedKeyRefused`
     case `unsupportedLogin`
     case `notSignedIn`
     case `privacyBlocked`
@@ -608,6 +609,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "tool_not_found": self = .`toolNotFound`
         case "catalogue_retired": self = .`catalogueRetired`
         case "http_401": self = .`http401`
+        case "saved_key_refused": self = .`savedKeyRefused`
         case "unsupported_login": self = .`unsupportedLogin`
         case "not_signed_in": self = .`notSignedIn`
         case "privacy_blocked": self = .`privacyBlocked`
@@ -674,6 +676,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`toolNotFound`: return "tool_not_found"
         case .`catalogueRetired`: return "catalogue_retired"
         case .`http401`: return "http_401"
+        case .`savedKeyRefused`: return "saved_key_refused"
         case .`unsupportedLogin`: return "unsupported_login"
         case .`notSignedIn`: return "not_signed_in"
         case .`privacyBlocked`: return "privacy_blocked"
@@ -7540,6 +7543,7 @@ public struct WireReaderKeyResult: Codable, Sendable {
     public let `present`: Bool
     public let `inKeychain`: Bool
     public let `otherKeyFound`: Bool
+    public let `refused`: Bool?
     public let `outcome`: WireReaderKeyOutcome
     private enum CodingKeys: String, CodingKey {
         case `schemaVersion`
@@ -7548,15 +7552,17 @@ public struct WireReaderKeyResult: Codable, Sendable {
         case `present`
         case `inKeychain`
         case `otherKeyFound`
+        case `refused`
         case `outcome`
     }
-    public init(`schemaVersion`: Int, `provider`: WireReaderKeyProvider, `region`: WireReaderKeyRegion, `present`: Bool, `inKeychain`: Bool, `otherKeyFound`: Bool, `outcome`: WireReaderKeyOutcome) throws {
+    public init(`schemaVersion`: Int, `provider`: WireReaderKeyProvider, `region`: WireReaderKeyRegion, `present`: Bool, `inKeychain`: Bool, `otherKeyFound`: Bool, `refused`: Bool? = nil, `outcome`: WireReaderKeyOutcome) throws {
         self.`schemaVersion` = `schemaVersion`
         self.`provider` = `provider`
         self.`region` = `region`
         self.`present` = `present`
         self.`inKeychain` = `inKeychain`
         self.`otherKeyFound` = `otherKeyFound`
+        self.`refused` = `refused`
         self.`outcome` = `outcome`
         try validate()
     }
@@ -7568,6 +7574,8 @@ public struct WireReaderKeyResult: Codable, Sendable {
         self.`present` = try c.decode(Bool.self, forKey: .`present`)
         self.`inKeychain` = try c.decode(Bool.self, forKey: .`inKeychain`)
         self.`otherKeyFound` = try c.decode(Bool.self, forKey: .`otherKeyFound`)
+        if c.contains(.`refused`), try c.decodeNil(forKey: .`refused`) { throw WireDecodeError.invalidIdentity }
+        self.`refused` = try? c.decodeIfPresent(Bool.self, forKey: .`refused`)
         self.`outcome` = try c.decode(WireReaderKeyOutcome.self, forKey: .`outcome`)
         try validate()
     }
@@ -7580,6 +7588,7 @@ public struct WireReaderKeyResult: Codable, Sendable {
         try c.encode(`present`, forKey: .`present`)
         try c.encode(`inKeychain`, forKey: .`inKeychain`)
         try c.encode(`otherKeyFound`, forKey: .`otherKeyFound`)
+        try c.encodeIfPresent(`refused`, forKey: .`refused`)
         try c.encode(`outcome`, forKey: .`outcome`)
     }
     private func validate() throws {
