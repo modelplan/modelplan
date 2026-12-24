@@ -23,6 +23,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"math"
 	"net/http"
@@ -133,6 +134,10 @@ func geminiRefresh(ctx context.Context, base *http.Client, refresh string, now t
 			retry = now.Add(time.Duration(seconds) * time.Second)
 		}
 	}
+	// The token endpoint can carry the consumer shutdown too (CodexBar f432b5218 refreshAccessToken).
+	if geminiRefusedAsShutDown(resp) {
+		return geminiToken{}, "unavailable", retry, "unsupported_client"
+	}
 	switch {
 	case resp.StatusCode == 200:
 	case resp.StatusCode == 400 || resp.StatusCode == 401:
@@ -171,6 +176,9 @@ var geminiProjects = struct {
 type geminiProject struct {
 	ID, Plan string
 	At       time.Time
+	// ShutdownListed: discovery listed this client as unsupported for an account with no
+	// paid tier name and no hosted domain. In memory only, for a later quota refusal.
+	ShutdownListed bool
 }
 
 func geminiRemember(key string, value geminiProject, now time.Time) {
@@ -370,6 +378,12 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 			out.RetryAfter = retry
 			return out
 		}
+		// Google answers the consumer shutdown with HTTP 200: no current tier, and this client
+		// listed under ineligibleTiers (CodexBar f432b5218 makeCodeAssistStatus).
+		shutdownListed := assist.shutdownListed(idToken)
+		if shutdownListed && assist.CurrentTier.ID == "" {
+			return fail("unavailable", geminiConsumerTierNotice, "unsupported_client")
+		}
 		id := assist.project()
 		if id == "" {
 			id = configured
@@ -380,7 +394,7 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 		if !geminiProjectID.MatchString(id) || scopeKey == "" || plan == "" || (configured != "" && id != configured) {
 			return fail("unavailable", "Gemini project or tier is not supported yet; open Gemini CLI", "schema_changed")
 		}
-		project = geminiProject{ID: id, Plan: plan, At: r.Now.UTC()}
+		project = geminiProject{ID: id, Plan: plan, At: r.Now.UTC(), ShutdownListed: shutdownListed}
 		meta = readerMetadata{CredentialKey: credentialKey, ScopeKey: scopeKey, VerifiedAt: r.Now.UTC(), Plan: plan}
 		creditValues := assist.CurrentTier.Credits
 		if assist.PaidTier.Credits != nil {
@@ -388,9 +402,22 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 		}
 		wallet = geminiCredits(creditValues, r.Now)
 	}
+	subject := geminiSubject(idToken, r.Now)
+	identity := ""
+	if subject != "" {
+		identity = subject + "\x00" + project.ID
+	}
+	if out, hidden := hiddenAccountsOf(ctx).managed(r, toolid.Gemini, "native:gemini", "gemini-cli-account-project", "gemini-cli-local-account-project", identity, meta); hidden {
+		return out
+	}
 	var quota geminiQuota
 	state, retry, code := geminiJSON(ctx, c, "retrieveUserQuota", bearer, map[string]string{"project": project.ID}, &quota, r.Now)
 	if state != "" {
+		// The quota 403 carries no migration wording, so discovery's listing decides it. Standard
+		// is a licensed tier outside the shutdown (CodexBar f432b5218 fetchViaAPI).
+		if code == "http_403" && project.ShutdownListed && project.Plan != geminiTier("standard-tier") {
+			state, code = "unavailable", "unsupported_client"
+		}
 		out := fail(state, geminiNextStep(state, code))
 		out.Invalidate = changed
 		out.Entry.ErrorCode = code
@@ -411,10 +438,10 @@ func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerO
 	for _, b := range quota.Buckets {
 		bucketModels = append(bucketModels, b.Model)
 	}
-	if subject := geminiSubject(idToken, r.Now); subject != "" {
+	if subject != "" {
 		meta.AccountKey = readerHash(r.Paths.Cache, "gemini:account", subject)
 		if !IdentityOff() {
-			if ref := assignSubscription(r.Paths.Cache, "gemini-cli-account-project", subject+"\x00"+project.ID, r.Now); ref != "" {
+			if ref := assignSubscription(r.Paths.Cache, "gemini-cli-account-project", identity, r.Now); ref != "" {
 				a.Subscription = &Binding{Ref: ref, Status: "verified", Basis: "gemini-cli-local-account-project", ObservedAt: r.Now.UTC()}
 			}
 		}
@@ -435,8 +462,35 @@ type geminiAssist struct {
 		Credits []geminiAvailableCredit `json:"availableCredits"`
 	} `json:"currentTier"`
 	PaidTier struct {
+		Name    json.RawMessage         `json:"name"`
 		Credits []geminiAvailableCredit `json:"availableCredits"`
 	} `json:"paidTier"`
+	IneligibleTiers json.RawMessage `json:"ineligibleTiers"`
+}
+
+// shutdownListed follows CodexBar f432b5218 hasUnsupportedClientIneligibleTier: a named paid
+// tier or a hosted account stays eligible although Google lists an ineligible consumer tier.
+// Another shape of these optional fields is simply not a listing.
+func (a geminiAssist) shutdownListed(idToken string) bool {
+	var paid string
+	if json.Unmarshal(a.PaidTier.Name, &paid) == nil && strings.TrimSpace(paid) != "" {
+		return false
+	}
+	if geminiHosted(idToken) {
+		return false
+	}
+	var tiers []map[string]any
+	if json.Unmarshal(a.IneligibleTiers, &tiers) != nil {
+		return false
+	}
+	for _, tier := range tiers {
+		for _, field := range []string{"reasonCode", "reasonMessage"} {
+			if reason, ok := tier[field].(string); ok && geminiConsumerTierSignal([]byte(reason)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (a geminiAssist) project() string {
@@ -551,13 +605,29 @@ func parseGeminiQuota(q geminiQuota, now time.Time) ([]Window, bool) {
 	return ws, true
 }
 
-func geminiSubject(token string, now time.Time) string {
+func geminiClaims(token string) []byte {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 || len(token) > 32<<10 {
-		return ""
+		return nil
 	}
 	b, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// geminiHosted reports the Workspace hd claim of the saved login; its value is not kept.
+func geminiHosted(token string) bool {
+	var claims struct {
+		Domain string `json:"hd"`
+	}
+	return json.Unmarshal(geminiClaims(token), &claims) == nil && claims.Domain != ""
+}
+
+func geminiSubject(token string, now time.Time) string {
+	b := geminiClaims(token)
+	if b == nil {
 		return ""
 	}
 	var claims struct {
@@ -585,6 +655,15 @@ func geminiConsumerTierSignal(b []byte) bool {
 		return true
 	}
 	return strings.Contains(s, "migrate") && strings.Contains(s, "antigravity") && strings.Contains(s, "gemini")
+}
+
+// geminiRefusedAsShutDown scans a refused request's body for the shutdown signal; nothing is kept.
+func geminiRefusedAsShutDown(resp *http.Response) bool {
+	if resp.StatusCode != 400 && resp.StatusCode != 401 && resp.StatusCode != 403 {
+		return false
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	return err == nil && geminiConsumerTierSignal(b)
 }
 
 func geminiNextStep(state, code string) string {
@@ -629,10 +708,8 @@ func geminiJSON(ctx context.Context, c *http.Client, method, token string, body,
 			retry = at
 		}
 	}
-	if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 {
-		if eb, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10)); err == nil && geminiConsumerTierSignal(eb) {
-			return "unavailable", retry, "unsupported_client"
-		}
+	if geminiRefusedAsShutDown(resp) {
+		return "unavailable", retry, "unsupported_client"
 	}
 	switch resp.StatusCode {
 	case 200:
@@ -651,9 +728,6 @@ func geminiJSON(ctx context.Context, c *http.Client, method, token string, body,
 	}
 	if len(b) > nativeMaxBody {
 		return "unsupported_schema", retry, "schema_changed"
-	}
-	if method == "loadCodeAssist" && geminiConsumerTierSignal(b) {
-		return "unavailable", retry, "unsupported_client"
 	}
 	if err := json.Unmarshal(b, out); err != nil {
 		return "unsupported_schema", retry, jsonErrorCode(err)

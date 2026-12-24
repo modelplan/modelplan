@@ -2,7 +2,7 @@
 import { displayEffort, observedModelName } from '../../../shared/runtime/model-display.js';
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
-import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
+import { cockpitMembers, hidesExactly, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import { memberModelList } from '../../plan-models.js';
 import { providerCatalogue } from '../../../generated/providers.js';
@@ -126,6 +126,11 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   return { id, row, workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline), account: consent || !account ? undefined : withoutExpiredCredits(account, now), walletUntil: time(account?.credits?.displayUntil), display, consent, failed, stale, observed, windows };
 }
 
+/** When a one-time grant (Kiro bonus credits) lapses; Infinity for every other window. The engine gives a grant the role
+ * `other` and no reset, so a session, weekly or monthly window whose reset is unknown stays "Time unknown". */
+export const lapsesAt = (window: QuotaWindow): number =>
+  window.wire.role === 'other' && window.wire.expiresAt && !window.wire.resetsAt ? time(window.wire.expiresAt) : Infinity;
+
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire);
 
 /** When the subscription is back within quota: the last reset among its exhausted plan windows, and only when each of them
@@ -193,9 +198,10 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const publicationMatches = comparisons?.publicationId === data.details?.publication?.publicationId;
-  // All's Go ranking and current evidence include hidden members. Rank from visible observations instead
+  // Go ranks All without the hidden subscriptions it names. Until it names exactly the ones hidden here (an older engine,
+  // a reply from before the change, a hidden member without a reference), rank from visible observations instead
   // and use the public recommendation, which is independent of the hidden evidence.
-  const visibleAll = all && hasHiddenMembers(data);
+  const visibleAll = all && !hidesExactly(data, comparisons?.hiddenSubscriptions ?? []);
   const fallbackKey = (model: ModelKey['model'], fromUsage = false): ModelKey => {
     const recommended = model.efforts.find(level => level.effort === model.recommended)?.effort ?? null;
     const fallback = unusedEffort({ model, current: null, base: null });
@@ -265,20 +271,22 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const ranked = scopes.find(entry => entry.scope === scope);
     if (ranked) {
       // The engine breaks ties by its default subscription order; the saved order is known only here. Each
-      // subscription's own scope says which models it used.
+      // subscription's own scope says which models it used. As in the engine, a live session without recorded usage
+      // never moves a measured model; only the live-only models take their place from it.
       const named = (entry: typeof ranked.models[number]) => JSON.stringify([entry.model, entry.modelDisplay]);
-      const places = new Map<string, number>();
+      const measuredPlaces = new Map<string, number>();
+      const livePlaces = new Map<string, number>();
       // A capped list (otherModels) or a dropped scope (truncated) hides who else used a model. The engine ranked with
       // all of it, so its order stands then.
       const complete = !comparisons.truncated && scopes.every(own => !positions.has(own.scope) || !own.otherModels);
       for (const own of complete ? scopes : []) {
         const position = positions.get(own.scope);
         if (position === undefined) continue;
-        for (const entry of [...own.models, ...own.liveModels ?? []])
-          places.set(named(entry), Math.min(places.get(named(entry)) ?? Infinity, position));
+        for (const [places, entries] of [[measuredPlaces, own.models], [livePlaces, own.liveModels ?? []]] as const)
+          for (const entry of entries) places.set(named(entry), Math.min(places.get(named(entry)) ?? Infinity, position));
       }
       const star = (key: ModelKey) => Number(key.current !== null && key.current === key.model.recommended);
-      const ordered = (entries: typeof ranked.models) => entries.flatMap(entry => {
+      const ordered = (entries: typeof ranked.models, places: Map<string, number>) => entries.flatMap(entry => {
         const model = byID.get(entry.model) ?? (entry.model === 'unknown' ? unlistedModel(entry.modelDisplay) : undefined);
         if (!model) return [];
         const current = entry.current?.effort;
@@ -289,7 +297,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
         return [{ key, tokens: entry.tokens, position: places.get(named(entry)) ?? Infinity }];
       }).sort((a, b) => b.tokens - a.tokens || star(b.key) - star(a.key) || a.position - b.position).map(entry => entry.key);
       // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
-      const rankedKeys = [...ordered(ranked.models), ...ordered(ranked.liveModels ?? [])];
+      const rankedKeys = [...ordered(ranked.models, measuredPlaces), ...ordered(ranked.liveModels ?? [], livePlaces)];
       const usageComplete = !ranked.otherModels && !comparisons.truncated;
       return withCatalogueModels(ranked.models.length ? rankedKeys : withUsageModels(rankedKeys), usageComplete);
     }

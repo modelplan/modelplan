@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -474,6 +475,7 @@ var errClearedDuringImport = errors.New("history cleared during the import")
 // Import reads the older logs of the sources the caller holds consent for and merges their turns
 // into imported.json. Cancelling ctx before the read finishes leaves the ledger untouched.
 func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, error) {
+	resets := ledgerResets(cache)
 	days := o.Days
 	if days <= 0 {
 		days = ImportDefaultDays
@@ -694,7 +696,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		finished = finished || !j.withdrawn
 	}
 	if !committed && o.Auto && finished {
-		return res, markAutoRan(cache, now)
+		return res, markAutoRan(cache, now, resets)
 	}
 	return res, nil
 }
@@ -942,7 +944,8 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 		return err
 	}
 	defer db.Close()
-	if !hasColumns(db, "model_usage", "model_id", "started_at", "completed_at", "output_tokens") {
+	if !hasColumns(db, "model_usage", "model_id", "started_at", "output_tokens") ||
+		(!hasColumns(db, "model_usage", "completed_at") && !hasColumns(db, "model_usage", "status")) {
 		j.unreadable = true
 		return nil // another layout: the live reader reads it as it can; the span stays owed
 	}
@@ -1272,8 +1275,8 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	return writeImported(cache, led)
 }
 
-func markAutoRan(cache string, now time.Time) error {
-	unlock, ok := lockWait(cache, "perf.lock")
+func markAutoRan(cache string, now time.Time, resets int64) error {
+	unlock, ok := lockWaitSince(cache, "perf.lock", resets)
 	if !ok {
 		return errors.New("readings busy; retry the import")
 	}
@@ -1519,8 +1522,18 @@ func ImportStatus(cache string) ImportState {
 // lockWait: the live observers hold perf.lock only for a moment, so an import waits a few seconds for
 // it instead of failing.
 func lockWait(cache, name string) (func(), bool) {
+	return lockWaitSince(cache, name, ledgerResets(cache))
+}
+
+// lockWaitSince refuses a writer that has seen fewer resets than the ledgers: `modelplan reset` ran
+// after it started, and what it is about to write belongs to the erased profile.
+func lockWaitSince(cache, name string, resets int64) (func(), bool) {
 	for i := 0; i < 50; i++ {
 		if unlock, ok := lock(cache, name); ok {
+			if ledgerResets(cache) != resets {
+				unlock()
+				return nil, false
+			}
 			return unlock, true
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -1547,6 +1560,7 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 	}
 	cutoff := now.AddDate(0, 0, -30)
 	sessions, models := map[string]bool{}, map[string]bool{}
+	state := ""
 	add := func(session, model string, at time.Time) {
 		if at.Before(cutoff) || at.After(now) {
 			return
@@ -1607,7 +1621,10 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 		read := readZCode(zcodeSessionID)
 		lastRowQuery := "SELECT COALESCE(MAX(rowid), 0) FROM model_usage"
 		if source == toolid.OpenCodeSource {
-			path, read = OpenCodeDB(home), readOpenCode
+			path = OpenCodeDB(home)
+			read = func(db *sql.DB, after int64, _ []int64) ([]dbRow, error) {
+				return queryOpenCodeAll(db, true, "m.rowid > ?", after)
+			}
 			lastRowQuery = "SELECT COALESCE(MAX(rowid), 0) FROM session_message WHERE type IN ('assistant', 'compaction')"
 		}
 		if err := admitted(); err != nil {
@@ -1628,6 +1645,7 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 			return 0, nil, "SKIP"
 		}
 		var last, after int64
+		unreadable := false
 		if err := db.QueryRowContext(ctx, lastRowQuery).Scan(&last); err != nil {
 			return 0, nil, "FAIL"
 		}
@@ -1642,9 +1660,17 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 			for _, r := range rows {
 				after = max(after, r.rowid)
 				if r.rowid <= last && r.end > 0 {
-					add(r.session, r.model, time.UnixMilli(r.start))
+					at := time.UnixMilli(r.start)
+					if r.badTokens && !at.Before(cutoff) && !at.After(now) {
+						unreadable = true // #2894: the later records are still read
+						continue
+					}
+					add(r.session, r.model, at)
 				}
 			}
+		}
+		if unreadable {
+			state = "FAIL"
 		}
 	}
 	if err := admitted(); err != nil {
@@ -1654,5 +1680,5 @@ func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Ti
 	for id := range models {
 		ids = append(ids, id)
 	}
-	return len(sessions), ids, ""
+	return len(sessions), ids, state
 }

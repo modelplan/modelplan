@@ -138,7 +138,7 @@ export const teTapeWords = {
   en: {
     today: 'Today',
     sevenDays: '7 days',
-    thirtyDays: '30 days',
+    thirtyDays: '30d',
     tapeAvailable: 'Available (estimated)',
     tapeUnavailable: 'Unavailable (estimated)',
     tapeNoReading: 'No current reading',
@@ -174,6 +174,11 @@ export const teTapeWords = {
 export function teResetText(locale: keyof typeof teCopy, duration: string, depleted: boolean) {
   return locale === 'zh-CN' ? duration + (depleted ? '后恢复' : '后') :
     (depleted ? 'Resets in ' : 'In ') + duration;
+}
+
+/** A one-time grant's end. It lapses then; nothing resets or comes back. */
+export function teExpiryText(locale: keyof typeof teCopy, duration: string) {
+  return locale === 'zh-CN' ? duration + '后到期' : 'Expires in ' + duration;
 }
 
 /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; null without a duration. */
@@ -217,12 +222,14 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time:
 export const teHomeQuotaWords = {
   en: {
     noUsageSource: 'Not reported', unusedRange: 'None on this Mac', unusedRangeTitle: 'No use on this Mac in this range',
+    unassignedHistory: 'Unassigned history',
     mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
     seeUsage: 'See {page}',
     reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },
   'zh-CN': {
     noUsageSource: '这家不给用量', unusedRange: '本机未用', unusedRangeTitle: '本机在此范围内未用',
+    unassignedHistory: '历史未归属',
     mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
     reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
   },
@@ -238,6 +245,11 @@ export const teTapeLegend = {
     peak: 'Official peak, counts faster',
     peakTentative: 'Peak (tentative), counts faster',
     peakMissing: 'Peak rules unavailable',
+    peakHatch: (hours: string) => 'Hatching = peak, ' + hours,
+    peakHatchTentative: { none: '', all: ' (tentative)', some: ' (some tentative)' },
+    peakHoursDiffer: 'hours differ',
+    peakFrom: (start: string) => 'from ' + start,
+    peakList: ', ',
   },
   'zh-CN': {
     available: '额度内可用',
@@ -246,6 +258,11 @@ export const teTapeLegend = {
     forecast: '按当前速度会用完（估算）',
     peak: '官方高峰，扣得快',
     peakTentative: '高峰（暂定），扣得快',
-    peakMissing: '暂无高峰规则',
+    peakMissing: '读不到高峰规则',
+    peakHatch: (hours: string) => '斜线 = 高峰 ' + hours,
+    peakHatchTentative: { none: '', all: '（暂定）', some: '（部分暂定）' },
+    peakHoursDiffer: '各段时间不同',
+    peakFrom: (start: string) => start + ' 起',
+    peakList: '、',
   },
 } as const;

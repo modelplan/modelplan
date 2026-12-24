@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 5ebd958a8d751bf01b24083a50df8240a79ad4e5a5ac31108ab8e5ea55c7e28e
+// Schema SHA-256: 1dca265d89ea9065383ace58fe7273bc2288f96b31344928d9fe6efe5c3d8208
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -184,6 +184,7 @@ export type WireCockpitEffortComparison = {
 
 export type WireCockpitEffortComparisons = {
   readonly "fallbackLadders"?: ReadonlyArray<WireCockpitEffortLadder>;
+  readonly "hiddenSubscriptions"?: ReadonlyArray<string>;
   readonly "ladders": ReadonlyArray<WireCockpitEffortLadder>;
   readonly "publicationId": string;
   readonly "recent30d": ReadonlyArray<WireCockpitComparisonScope>;
@@ -324,6 +325,7 @@ export type WireCockpitPublicationModel = {
 };
 
 export type WireCockpitQueryParams = {
+  readonly "hiddenSubscriptions"?: ReadonlyArray<string>;
   readonly "redBelow"?: 10 | 15 | 20 | 25 | 30 | 40;
 };
 
@@ -611,7 +613,7 @@ export type WireExpiryState = {
 
 export type WireFailure = {
   readonly "at": string;
-  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
+  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_temporarily_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
 };
 
 export type WireHint = {
@@ -695,7 +697,7 @@ export type WireQuotaWindowDisplay = {
 };
 
 export type WireReason = {
-  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
+  readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_temporarily_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
   readonly "text": WireText;
 };
 
@@ -790,6 +792,7 @@ export type WireUnreadState = {
 
 export type WireWidgetRefill = {
   readonly "at": string;
+  readonly "fromEmpty"?: boolean;
   readonly "windowId": string;
 };
 
@@ -798,6 +801,7 @@ export type WireWindow = {
   readonly "displayEnds"?: "reset" | "retention";
   readonly "displayUntil"?: string;
   readonly "durationSeconds": number | null;
+  readonly "expiresAt"?: string;
   readonly "full"?: boolean;
   readonly "id": string;
   readonly "label": WireText;
@@ -1809,6 +1813,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxItems": 256,
         "type": "array"
       },
+      "hiddenSubscriptions": {
+        "items": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "maxItems": 128,
+        "type": "array",
+        "uniqueItems": true
+      },
       "ladders": {
         "items": {
           "$ref": "#/$defs/CockpitEffortLadder"
@@ -2521,6 +2535,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitQueryParams": {
     "additionalProperties": false,
     "properties": {
+      "hiddenSubscriptions": {
+        "items": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "maxItems": 128,
+        "type": "array",
+        "uniqueItems": true
+      },
       "redBelow": {
         "enum": [
           10,
@@ -4048,6 +4072,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "keychain_canceled",
           "keychain_not_found",
           "keychain_unavailable",
+          "keychain_temporarily_unavailable",
           "keychain_confirmation_needed",
           "login_expired",
           "runtime_missing",
@@ -4486,6 +4511,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "keychain_canceled",
           "keychain_not_found",
           "keychain_unavailable",
+          "keychain_temporarily_unavailable",
           "keychain_confirmation_needed",
           "login_expired",
           "runtime_missing",
@@ -5043,6 +5069,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "format": "date-time",
         "type": "string"
       },
+      "fromEmpty": {
+        "type": "boolean"
+      },
       "windowId": {
         "maxLength": 160,
         "type": "string"
@@ -5080,6 +5109,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "expiresAt": {
+        "format": "date-time",
+        "type": "string"
       },
       "full": {
         "type": "boolean"

@@ -58,6 +58,8 @@ type CredentialNeed struct {
 
 	// The engine records the refresh trigger on the operation before opening it.
 	manualRefresh bool
+	// member: the user asked for this one subscription, so the do-not-read list does not apply.
+	member bool
 }
 
 // Backend is U3's seam to the shared U2 consent/read-state implementation. Get
@@ -214,6 +216,16 @@ const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
 
 const CapabilityWidgetRefillV1 = "widgetRefillV1"
 
+// CapabilityWindowExpiryV1 opts in to rows.Window.ExpiresAt, the end of a one-time grant that never resets.
+const CapabilityWindowExpiryV1 = "windowExpiryV1"
+
+type windowExpiryContextKey struct{}
+
+func WindowExpiryEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(windowExpiryContextKey{}).(bool)
+	return enabled
+}
+
 type quotaDisplayContextKey struct{}
 
 func QuotaDisplayEnabled(ctx context.Context) bool {
@@ -290,6 +302,17 @@ func CockpitPeakCalendarEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityCockpitVisibleScopeV1 opts in to CockpitQueryParams.HiddenSubscriptions: the comparison's "all" scope
+// leaves out the subscriptions the App hides.
+const CapabilityCockpitVisibleScopeV1 = "cockpitVisibleScopeV1"
+
+type cockpitVisibleScopeContextKey struct{}
+
+func CockpitVisibleScopeEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitVisibleScopeContextKey{}).(bool)
+	return enabled
+}
+
 func CockpitPeaksEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(cockpitPeaksContextKey{}).(bool)
 	return enabled
@@ -326,6 +349,11 @@ func WindowSourcesEnabled(ctx context.Context) bool {
 
 // MemberRefreshEnabled reports the negotiated member refresh contract.
 const CapabilityMemberRefresh = "memberRefreshV1"
+
+// CapabilityCredentialRecoveryV1 covers a temporary failure of the credential store (issue #2157):
+// a client that declares it may answer credentials/request with temporarily_unavailable, and an
+// engine that advertises it accepts that outcome and the unlock system signal.
+const CapabilityCredentialRecoveryV1 = "credentialRecoveryV1"
 
 type memberRefreshContextKey struct{}
 

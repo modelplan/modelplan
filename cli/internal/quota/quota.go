@@ -10,6 +10,7 @@
 package quota
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
@@ -18,6 +19,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,7 +50,7 @@ func (w *Window) evalRequests(now time.Time) {
 	if w.Requests != nil {
 		w.observedRequests = w.Requests
 	}
-	if w.ResetsAt != nil && !now.Before(*w.ResetsAt) {
+	if w.ResetsAt != nil && !now.Before(*w.ResetsAt) || w.expired(now) {
 		w.Requests = nil
 	} else if w.Requests == nil {
 		w.Requests = w.observedRequests
@@ -82,10 +84,13 @@ type Window struct {
 	// DurationUnreported keeps WindowMinutes as a sort key when cycle length is unknown.
 	DurationUnreported bool       `json:"durationUnreported,omitempty"`
 	ResetsAt           *time.Time `json:"resetsAt"`
-	ResetMode          string     `json:"resetMode,omitempty"` // fixed | rolling | unknown; harness windows are fixed
-	ObservedAt         time.Time  `json:"observedAt"`
-	UsedUSD            *float64   `json:"usedUsd,omitempty"`
-	LimitUSD           *float64   `json:"limitUsd,omitempty"`
+	ResetMode          string     `json:"resetMode,omitempty"` // fixed | rolling | none | unknown; harness windows are fixed
+	// ExpiresAt is when a one-time grant (ResetMode "none") lapses with whatever is left of it. It is never
+	// a reset: ResetsAt stays nil, and no pace, run-out or refill is derived from it.
+	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
+	ObservedAt time.Time  `json:"observedAt"`
+	UsedUSD    *float64   `json:"usedUsd,omitempty"`
+	LimitUSD   *float64   `json:"limitUsd,omitempty"`
 
 	Requests *RequestUsage `json:"requests,omitempty"`
 	// OverageAllowed: the provider states whether use may continue past this limit (Copilot overage). Nil when
@@ -95,8 +100,9 @@ type Window struct {
 
 	RemainingPercent *float64 `json:"remainingPercent"`
 	ResetsInMinutes  *int     `json:"resetsInMinutes"`
-	ElapsedPercent   *float64 `json:"elapsedPercent"`   // share of the window already elapsed
-	ProjectedPercent *float64 `json:"projectedPercent"` // share used at reset at the cycle-average pace
+	ExpiresInMinutes *int     `json:"expiresInMinutes,omitempty"` // a one-time grant's time left, never a reset
+	ElapsedPercent   *float64 `json:"elapsedPercent"`             // share of the window already elapsed
+	ProjectedPercent *float64 `json:"projectedPercent"`           // share used at reset at the cycle-average pace
 	AgeMinutes       *int     `json:"ageMinutes"`
 	// Stale: this window's reading is older than ObservationFreshness; do not report it as current.
 	Stale bool `json:"stale,omitempty"`
@@ -106,7 +112,7 @@ type Window struct {
 	// RunsOutInMinutes: when the window is used up at that rate, only when that comes before its reset
 	// (or at any time when the reset is unknown).
 	RunsOutInMinutes *int   `json:"runsOutInMinutes"`
-	UnknownReason    string `json:"unknownReason,omitempty"` // reset_passed: awaiting a reading of the new cycle
+	UnknownReason    string `json:"unknownReason,omitempty"` // reset_passed: awaiting a reading of the new cycle; expired: a one-time grant lapsed
 	Pace             string `json:"pace"`                    // exhausted | full | tight | on_track | surplus | reset_passed | unknown
 
 	observedUsedPercent *float64 // retained only in memory for clock-independent snapshot revisions
@@ -121,6 +127,14 @@ type Window struct {
 	// the inferred cycle never depends on the order rollouts are merged in.
 	cycleAfter time.Time
 }
+
+// resetModeNone marks a one-time grant, such as Kiro's bonus credits: it is spent once and never refills.
+const resetModeNone = "none"
+
+// OneTime: the window is a grant that never refills. It adds to the plan and never limits it.
+func (w Window) OneTime() bool { return w.ResetMode == resetModeNone }
+
+func (w Window) expired(now time.Time) bool { return w.ExpiresAt != nil && !w.ExpiresAt.After(now) }
 
 // inCycle: at is not before the window's inferred cycle (no reset time): after the last reading
 // before a drop when one was seen, else not before the cycle start.
@@ -341,13 +355,16 @@ type SharedPoolBinding struct {
 }
 
 // InPool: the window meters the account's pool. An account without a window of its pool keeps
-// every window.
+// every window but its one-time grants, which are extra to the allowance.
 func (a *Account) InPool(w *Window) bool {
+	if w.OneTime() {
+		return false
+	}
 	if w.Limit == a.Pool {
 		return true
 	}
 	for i := range a.Windows {
-		if a.Windows[i].Limit == a.Pool {
+		if a.Windows[i].Limit == a.Pool && !a.Windows[i].OneTime() {
 			return false
 		}
 	}
@@ -422,7 +439,13 @@ type Paths struct {
 	// ZCodeLoginSkipped: the fixed error code an established ZCode subscription reports when the
 	// sign-in route was skipped for this projection (file_missing, file_unreadable, other); "" otherwise.
 	ZCodeLoginSkipped string
-	eraseGuard        consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
+	// ManualKeychain (P2-54) asks the app for a pasted key it keeps in the Keychain, for one background
+	// read: the key with "ok", or a credential outcome word. nil outside the app's engine.
+	ManualKeychain func(ctx context.Context, provider string) (key, status string)
+	// UnlockedAt: when the user last unlocked this Mac, as the app reported it to this process; zero
+	// otherwise. It lets one Keychain read that failed temporarily before it go again early.
+	UnlockedAt time.Time
+	eraseGuard consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
 // Read gathers every available source and evaluates it at now.
@@ -450,7 +473,8 @@ func Read(p Paths, now time.Time) Report {
 // during which a reading is fresh. A window can expire earlier at its own reset.
 const QuotaWindowKeep = 24 * time.Hour
 
-// viaKeepsQuota: the producers whose cached windows live under QuotaWindowKeep.
+// viaKeepsQuota: the producers whose cached windows live under QuotaWindowKeep. Claude Code's
+// status-line windows (Window.fromSession) live under it too.
 func viaKeepsQuota(via string) bool {
 	switch via {
 	case "native", "codex-account", "codexbar":
@@ -479,7 +503,7 @@ func quotaWindowObservedAt(w Window, fallback time.Time) time.Time {
 func withinQuotaWindow(w Window, fallback, now time.Time) bool {
 	at := quotaWindowObservedAt(w, fallback)
 	return (at.IsZero() || now.Before(at.Add(QuotaWindowKeep))) &&
-		(w.ResetsAt == nil || w.ResetsAt.After(now))
+		(w.ResetsAt == nil || w.ResetsAt.After(now)) && !w.expired(now)
 }
 
 func visibleQuotaWindows(windows []Window, observedAt, now time.Time) []Window {
@@ -498,7 +522,7 @@ func expiredQuotaWindows(windows []Window, observedAt, now time.Time, pool strin
 		if w.ModelIDs != nil {
 			continue
 		}
-		if key := windowPool(pool, w.Limit); key != "" && key != "main" {
+		if key := windowPool(pool, w); key != "" && key != "main" {
 			continue
 		}
 		at := quotaWindowObservedAt(w, observedAt)
@@ -531,6 +555,16 @@ type displayReading struct {
 	lastGoodAt time.Time
 	stale      bool
 	reason     string
+
+	// Of a reading that Claude Code sessions repeat to each other (sessionEvidence): its endpoint,
+	// what backs each window kind, whether an open session shows other numbers, and whether the
+	// report just decided on could not be ordered against it. Its windows also hold those past
+	// retention, which later reports are compared with; a reader shows visibleQuotaWindows of them.
+	endpoint            string
+	backing             map[string]ccEvidence
+	disputed, unordered bool
+	// carried: a window shared before stays instead of the render's.
+	carried bool
 }
 
 type displayAttempt struct {
@@ -538,6 +572,31 @@ type displayAttempt struct {
 	code       string
 	windows    []Window // A balance-only answer supplies no windows.
 	observedAt time.Time
+	endpoint   string
+	// sessions is the evidence behind a Claude Code status-line render. Nil for a provider's
+	// answer, which is current as of observedAt.
+	sessions *sessionEvidence
+}
+
+// windowSaid is what one status-line render says about one window.
+type windowSaid uint8
+
+const (
+	saidNothing    windowSaid = iota // no news of the window
+	saidResponse                     // the session's numbers changed: a new response, current
+	saidRepeat                       // what the session reported before: no news of its age
+	saidFirstSight                   // the session is not known: its numbers cannot be ordered by time
+	saidOmitted                      // a new response left the window out: it is not running
+)
+
+type sessionEvidence struct {
+	said map[string]windowSaid // by window kind
+	// report is what the rendering session holds, since when and under which subscription; others
+	// is what the other sessions last reported.
+	report ccSessionReading
+	others []ccSessionReading
+	// subscription pays for the endpoint; "" when not known.
+	subscription string
 }
 
 type displayBoundary struct {
@@ -546,14 +605,18 @@ type displayBoundary struct {
 	signedOut      bool
 }
 
-// decideDisplay reconciles windows for a single admitted subscription. Window
-// values and clocks travel together so a failed read cannot renew the old data.
+// decideDisplay reconciles windows for a single admitted subscription on one endpoint. Window
+// values and clocks travel together so a failed read cannot renew the old data. It is the one
+// place that decides which reading of a window stays, for providers and for Claude Code sessions.
 func decideDisplay(previous displayReading, attempt displayAttempt, now time.Time, boundary displayBoundary) displayReading {
 	if boundary.consentRevoked || boundary.signedOut {
 		return displayReading{}
 	}
-	if boundary.accountChanged {
+	if boundary.accountChanged || previous.endpoint != attempt.endpoint {
 		previous = displayReading{}
+	}
+	if attempt.sessions != nil {
+		return decideSessionReport(previous, attempt, now)
 	}
 	current := displayReading{lastGoodAt: previous.lastGoodAt, reason: attempt.code}
 	for _, window := range previous.windows {
@@ -588,6 +651,122 @@ func decideDisplay(previous displayReading, attempt displayAttempt, now time.Tim
 		current.lastGoodAt = time.Time{}
 	}
 	return current
+}
+
+// decideSessionReport is decideDisplay for a status-line render. The time of a render says nothing
+// about the age of its numbers, so each window is decided by what the render is evidence of.
+func decideSessionReport(previous displayReading, attempt displayAttempt, now time.Time) displayReading {
+	evidence := attempt.sessions
+	report, seen := evidence.report, attempt.observedAt
+	// Another account's numbers, or ones reported before any account was known, are not this one's.
+	current := evidence.subscription == "" || report.Ref == evidence.subscription
+	result := displayReading{endpoint: attempt.endpoint, windows: []Window{}, backing: map[string]ccEvidence{}}
+	for _, kind := range ccKinds {
+		cur, w := windowOf(previous.windows, kind), windowOf(attempt.windows, kind)
+		said, ev := evidence.said[kind], previous.backing[kind]
+		fresh := said == saidResponse || said == saidOmitted
+		take, agree := false, false
+		switch {
+		case w == nil:
+			// A session without this window (no response yet) says nothing about
+			// it; a new response that omits it says the window is not running.
+			if said == saidOmitted {
+				if cur != nil {
+					ev = ccEvidence{Dropped: true, DroppedReset: cur.ResetsAt}
+				}
+				if ev.Dropped {
+					ev.Since = seen
+				}
+			}
+			if ev.Dropped {
+				result.backing[kind] = ev
+			}
+			// A window only past retention stays: without it a repeat of its numbers would pass for new.
+			if cur == nil || ev.Dropped || expired(cur.ResetsAt, now) {
+				continue
+			}
+		case cur == nil:
+			// current is false for numbers of another or an unknown account, repeated under this one.
+			take = current
+			if ev.Dropped && !fresh {
+				later := w.ResetsAt != nil && (ev.DroppedReset == nil || w.ResetsAt.After(*ev.DroppedReset)) && !sameCycle(w.ResetsAt, ev.DroppedReset)
+				take = take && (said == saidRepeat && report.Since.After(ev.Since) || said == saidFirstSight && later && !expired(w.ResetsAt, now))
+			}
+			if !take {
+				if ev.Dropped {
+					result.backing[kind] = ev
+				}
+				continue
+			}
+			ev = ccEvidence{Since: ev.Since}
+		case reportedUsage(*w).same(reportedUsage(*cur)):
+			take, agree = fresh, !fresh // a repeat is no response: the reading keeps its age
+		case said == saidResponse:
+			take = !expired(w.ResetsAt, now) || expired(cur.ResetsAt, now)
+		case said == saidRepeat:
+			take = current && !report.Unproven && report.Since.After(ev.Since)
+		default:
+			take = canOnlyBeNewer(*w, *cur, ev, now)
+			result.unordered = result.unordered || !take
+		}
+		out, older := Window{}, Window{}
+		if cur != nil {
+			older = *cur
+		}
+		if take {
+			out = *w
+			if said == saidRepeat {
+				out.ObservedAt = report.Since // its numbers are as old as when they were first reported
+			}
+			u := reportedUsage(out)
+			if cur != nil && rise(reportedUsage(*cur), u) > PaceMargin {
+				// Repeats since the last response said nothing about use, so a large step to this one
+				// is a rise over the whole time between the two, not a burst since the last repeat.
+				older.recent = slices.DeleteFunc(slices.Clone(older.recent), func(x Sample) bool { return x.At.After(cur.ObservedAt) })
+			}
+			if cur == nil || !u.same(reportedUsage(*cur)) {
+				fell := cur != nil && u.below(reportedUsage(*cur))
+				if fell && rise(u, reportedUsage(*cur)) >= recentMinRise {
+					ev.Lowered, ev.LoweredReset = true, out.ResetsAt
+					older = Window{} // the readings before an early reset are another cycle's
+				} else if ev.Lowered && !sameOrUnknownCycle(ev.LoweredReset, out.ResetsAt) {
+					ev.Lowered, ev.LoweredReset = false, nil
+				}
+				if ev.FirstSeen && cur != nil && rise(reportedUsage(*cur), u) >= recentMinRise {
+					older = withoutValue(older, *cur)
+				}
+				ev.Since, ev.FirstSeen = report.Since, said == saidFirstSight && report.Key != ""
+			}
+		} else {
+			out, result.carried = *cur, true
+			if w != nil && said == saidFirstSight && !agree {
+				// First seen repeating an old value, as after an update from a version that
+				// recorded it: what it left in the history goes too.
+				older.recent = withoutValue(older, *w).recent
+			}
+		}
+		if fresh {
+			ev.Since, ev.FirstSeen = seen, false // a new response vouches for the numbers it leaves unchanged too
+		}
+		out.recent = nil
+		kept := out
+		kept.ObservedAt = seen // repeats stay in the history, for the day rate, after the reading's own time
+		out.recent = withHistory(kept, older).recent
+		if n := len(out.recent); agree && seen.Sub(out.ObservedAt) >= sampleEvery && (n == 0 || seen.Sub(out.recent[n-1].At) >= sampleEvery) && out.UsedPercent != nil {
+			out.recent = append(out.recent, Sample{At: seen, Used: *out.UsedPercent, ResetsAt: out.ResetsAt})
+		}
+		out.recent = trueSamples(out)
+		result.backing[kind] = ev
+		result.windows = append(result.windows, out)
+	}
+	// Only a window still shown can be disputed.
+	report.Unproven = report.Unproven || result.unordered
+	shown := visibleQuotaWindows(result.windows, seen, now)
+	differs := func(r ccSessionReading) bool {
+		return r.Endpoint == report.Endpoint && disputes(r, shown, evidence.subscription, now)
+	}
+	result.disputed = differs(report) || slices.ContainsFunc(evidence.others, differs)
+	return result
 }
 
 func displayWindowCurrent(window Window, observedAt, now time.Time) bool {
@@ -636,8 +815,11 @@ func Boundaries(a *Account) []time.Time {
 	}
 	for i := range a.Windows {
 		w := &a.Windows[i]
-		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() && viaKeepsQuota(a.Via) {
+		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() && (viaKeepsQuota(a.Via) || w.fromSession) {
 			out = append(out, w.ObservedAt.Add(QuotaWindowKeep))
+		}
+		if w.ExpiresAt != nil {
+			out = append(out, *w.ExpiresAt)
 		}
 		if w.UsedPercent == nil {
 			if hasQuotaFact(*w) && w.ResetsAt != nil {
@@ -676,20 +858,26 @@ func round1(v float64) *float64 { x := math.Round(v*10) / 10; return &x }
 // ObservedUsage returns the original reading, including after evaluation hides an expired
 // cycle. It is for identifying observation changes, never for displaying current allowance.
 func (w *Window) ObservedUsage() (*float64, *float64) {
-	if w.UnknownReason == "reset_passed" {
+	if w.withdrawn() {
 		return w.observedUsedPercent, w.observedUsedUSD
 	}
 	return w.UsedPercent, w.UsedUSD
+}
+
+// withdrawn: evaluation hid the reading because its cycle or its grant ended.
+func (w *Window) withdrawn() bool {
+	return w.UnknownReason == "reset_passed" || w.UnknownReason == "expired"
 }
 
 // unsure: a session reading that is stale, disputed or another account's never gives a surplus hint.
 func (w *Window) unsure() bool { return w.fromSession && (w.Stale || w.disputed) }
 
 func evalWindow(w *Window, now time.Time) {
-	if w.UnknownReason == "reset_passed" {
+	if w.withdrawn() {
 		w.UsedPercent, w.UsedUSD = w.observedUsedPercent, w.observedUsedUSD
 	}
 	w.UnknownReason = ""
+	w.ExpiresInMinutes = nil
 	w.RemainingPercent, w.ResetsInMinutes, w.ElapsedPercent, w.ProjectedPercent, w.AgeMinutes = nil, nil, nil, nil, nil
 	w.RecentPercentPerHour, w.RunsOutInMinutes, w.recentRateExact = nil, nil, 0
 	if !w.ObservedAt.IsZero() {
@@ -709,6 +897,12 @@ func evalWindow(w *Window, now time.Time) {
 		w.Pace, w.UnknownReason = "reset_passed", "reset_passed"
 		return
 	}
+	if w.expired(now) {
+		w.observedUsedPercent, w.observedUsedUSD = w.UsedPercent, w.UsedUSD
+		w.UsedPercent, w.UsedUSD = nil, nil
+		w.UnknownReason = "expired"
+		return
+	}
 	if w.UsedPercent == nil {
 		return
 	}
@@ -719,12 +913,19 @@ func evalWindow(w *Window, now time.Time) {
 		m := int(math.Ceil(in.Minutes()))
 		w.ResetsInMinutes = &m
 	}
+	if w.ExpiresAt != nil {
+		m := int(math.Ceil(w.ExpiresAt.Sub(now).Minutes()))
+		w.ExpiresInMinutes = &m
+	}
 	if used >= 100 {
 		w.Pace = "exhausted"
 		if w.OverageAllowed != nil && *w.OverageAllowed {
 			w.Pace = "full" // Pulse b22fcc3: a limit that may run over is full at 100%, not spent
 		}
 		return
+	}
+	if w.OneTime() {
+		return // No cycle to pace against: a grant is only used up or not.
 	}
 	if w.ResetsAt == nil || w.WindowMinutes == 0 || w.DurationUnreported || w.ResetMode == "rolling" {
 		if w.ResetsAt == nil {

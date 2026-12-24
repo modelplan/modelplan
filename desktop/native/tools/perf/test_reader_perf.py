@@ -119,6 +119,23 @@ class ReaderPerfTests(unittest.TestCase):
                             with patch("sys.argv", argv + ["--report-only"]), redirect_stdout(io.StringIO()):
                                 self.assertEqual(reader_perf.main(), 1)
 
+    def test_collect_mode_prints_reasons_and_judges_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, baseline = Path(directory) / "after.json", Path(directory) / "before.json"
+            source.write_text(json.dumps({"idleRssMiB": 9999, "notMeasured": {
+                "requestsPerHour.claude": "no stand-in", "requestsPerHour.zai": "no stand-in", "idleRssMiB": "unused"}}))
+            baseline.write_text(json.dumps({"notMeasured": {"idleRssMiB": "app exited"}}))
+            argv = ["reader_perf.py", "--dir", directory, "--packaged", str(source), "--baseline-packaged", str(baseline)]
+            with patch("sys.argv", argv + ["--packaged-collect"]), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(reader_perf.main(), 0)
+            text = output.getvalue()
+            self.assertIn("| missing |", text)
+            self.assertIn("- Measured: claude automatic requests per hour, zai automatic requests per hour: no stand-in", text)
+            self.assertIn("RSS (MiB, 30 min): app exited", text)
+            self.assertNotIn("unused", text)
+            with patch("sys.argv", argv), redirect_stdout(io.StringIO()):
+                self.assertEqual(reader_perf.main(), 1)
+
     def test_missing_supplied_baseline_is_reported(self):
         values = {key: limit for key, (_, limit) in reader_perf.PACKAGE_LIMITS.items()}
         checks, _ = reader_perf.compare_package(values, {})

@@ -25,6 +25,24 @@ export function resetSeconds(headers, nowMs = Date.now()) {
   return null;
 }
 
+// #2425: GitHub keeps more than one hourly budget for a token, each with its own reset, and GET /rate_limit names only one of
+// them. Measured 2026-12-23: it still said 2,876 left while Actions, status and queue-ref reads were refused with 0 left. So the
+// client notes what the headers of its own answers say, and the lowest budget whose hour still runs is the one that counts.
+export function noteBudget(budgets, headers) {
+  const [remaining, reset, limit] = ["remaining", "reset", "limit"].map((name) => {
+    const value = headers?.get?.(`x-ratelimit-${name}`);
+    return value == null || value === "" ? NaN : Number(value);
+  });
+  if (headers?.get?.("x-ratelimit-resource") !== "core" || !Number.isFinite(remaining) || !Number.isFinite(reset)) return;
+  // Answers can arrive out of order; within one hour the lower number is the later one.
+  const known = budgets.get(reset);
+  if (!known || remaining < known.remaining) budgets.set(reset, { remaining, reset, limit });
+}
+export function lowestBudget(reported, budgets, nowMs = Date.now()) {
+  if (!Number.isFinite(reported?.remaining)) return reported;
+  return [...budgets.values()].filter(({ reset }) => reset * 1000 > nowMs).reduce((low, b) => (b.remaining < low.remaining ? b : low), reported);
+}
+
 // Only a short wait is worth holding the job for (the job has a 5 minute timeout); a longer one fails clearly.
 export const MAX_WAIT_SECONDS = 45;
 export const shouldWait = (seconds) => seconds != null && seconds <= MAX_WAIT_SECONDS;
@@ -145,7 +163,8 @@ export function serveBudget(limits = SERVE_LIMITS, clock = Date.now) {
     publish(state = "success") {
       const late = refused || left() <= 50;
       if (late && state === "success") refuse("not published");
-      if (!late) publishing = true;
+      if (late) refused = true; // What rests on a late result is not complete, although a moment may be left.
+      else publishing = true;
       return late;
     },
     // Cancels the outstanding reads and waits until they, and the code that awaited them, have ended.
@@ -159,6 +178,8 @@ export function serveBudget(limits = SERVE_LIMITS, clock = Date.now) {
     },
     get used() { return used; },
     get refused() { return refused; },
+    // Nothing was cut short: git gives up without a refusal when the time is over.
+    get complete() { return !refused && left() > 0; },
   };
 }
 

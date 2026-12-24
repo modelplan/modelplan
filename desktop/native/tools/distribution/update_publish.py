@@ -17,9 +17,17 @@ their own Mac:
                 order: archive first, then the feeds. It writes nothing to the update host. D770: a stable release
                 (appcast.xml) is refused unless the archive's own Info.plist keeps the cockpit entry closed; only the
                 beta channel package opens it.
+
+After the upload, on any machine and daily in .github/workflows/macos-publication-check.yml:
+
+  publication   one record per signed build: signing, upload, live archive digest, live feed digest and GitHub
+                publication, each with an owner and a deadline (#2755). Exits non-zero for a step that is open past its
+                deadline. It only reads (GitHub runs, artifacts and published releases, the public update host).
 """
 import argparse
+from datetime import datetime, timedelta, timezone
 import hashlib
+from http.client import HTTPException
 import importlib.util
 import json
 from pathlib import Path
@@ -39,6 +47,17 @@ FEED_URL = 'https://updates.modelplan.ai/macos/appcast.xml'
 DOWNLOAD_BASE = 'https://updates.modelplan.ai/macos'
 CONTENT_TYPES = {'zip': 'application/zip', 'xml': 'application/xml'}
 REPOSITORY = 'modelplan/modelplan'
+# #2755: the steps of one signed build: (key, label, owner, hours after signing by which it must be done).
+RELEASE_OWNER = 'release owner'  # the person who approves the release environments and publishes by hand
+PUBLICATION_STEPS = (
+    ('signing', 'Signing', 'macos-release.yml', 0),
+    ('upload', 'Upload to the update host', RELEASE_OWNER, 24),
+    ('archive', 'Live archive digest', RELEASE_OWNER, 24),
+    ('feed', 'Live feed digest', RELEASE_OWNER, 24),
+    ('github', 'GitHub publication', RELEASE_OWNER, 48),
+)
+# Runs older than this are not listed: the signed artifact is kept 90 days and a run can be re-run for 30.
+PUBLICATION_WINDOW_DAYS = 120
 RELEASE_WORKFLOW = '.github/workflows/macos-release.yml'
 UPDATE_ARTIFACT = 'modelplan-macos-update-signed'
 ARCHIVE_NAME = re.compile(r'ModelPlan-[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[0-9]+)?-[0-9]+-arm64\.zip')
@@ -243,6 +262,172 @@ def fetch_public(url):
         raise PublishError(f'{url} could not be read ({type(error).__name__})') from None
 
 
+def live_archive_digest(url):
+    """SHA-256 of the archive as users get it (README step 5), None for a 404; any other failure refuses."""
+    digest = hashlib.sha256()
+    try:
+        with urlopen(Request(url, headers={'User-Agent': 'modelplan-update-check'}), timeout=60) as response:
+            for block in iter(lambda: response.read(1 << 20), b''):
+                digest.update(block)
+    except HTTPError as error:
+        if error.code == 404:
+            return None
+        raise PublishError(f'{url} answered HTTP {error.code}') from None
+    except (OSError, HTTPException) as error:  # HTTPException: the connection ended before the whole archive arrived.
+        raise PublishError(f'{url} could not be read ({type(error).__name__})') from None
+    return digest.hexdigest()
+
+
+def _time(value):
+    return datetime.fromisoformat(value.replace('Z', '+00:00'))
+
+
+def _feed_job_succeeded(run_id, *, gh=_gh):
+    """Whether any attempt of the run finished the release workflow's feed job, which alone uploads the signed artifact."""
+    jobs = json.loads(gh(['api', f'repos/{REPOSITORY}/actions/runs/{run_id}/jobs?filter=all&per_page=100']))['jobs']
+    return any(job['name'] == 'feed' and job['conclusion'] == 'success' for job in jobs)
+
+
+def signed_builds(now, *, gh=_gh):
+    """(builds, notes): every signed update build of the window, newest first, with its digests from the run's own
+    artifact. Runs without that artifact and without a successful feed job (owner test, updater off) are no update builds.
+    A build whose artifact cannot be read carries an error instead of digests; an expired or deleted artifact, listed or
+    not, leaves only a note."""
+    since = (now - timedelta(days=PUBLICATION_WINDOW_DAYS)).strftime('%Y-%m-%d')
+    runs, page = [], 1
+    try:
+        while True:
+            rows = json.loads(gh(['api', f'repos/{REPOSITORY}/actions/workflows/{Path(RELEASE_WORKFLOW).name}/runs?branch=main'
+                                         f'&event=workflow_dispatch&status=success&created=%3E%3D{since}&per_page=100&page={page}']))['workflow_runs']
+            runs += rows
+            if len(rows) < 100:
+                break
+            page += 1
+        found = []
+        for run in runs:
+            artifacts = json.loads(gh(['api', f'repos/{REPOSITORY}/actions/runs/{run["id"]}/artifacts?name={UPDATE_ARTIFACT}&per_page=100']))['artifacts']
+            if artifacts or _feed_job_succeeded(run['id'], gh=gh):
+                found.append((run['id'], artifacts))
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as error:
+        raise PublishError(f'the release runs could not be read ({type(error).__name__})') from None
+    builds, notes = [], []
+    for run_id, artifacts in found:
+        kept = [each for each in artifacts if not each['expired']]
+        if not kept:
+            notes.append(f'run {run_id}: the signed artifact expired or was deleted, so its publication can no longer be checked')
+            continue
+        build = {'run': run_id, 'signed': max(_time(each['created_at']) for each in kept)}
+        try:
+            build['digests'] = approved_from_run(run_id, gh=gh)
+            archives = [name for name in build['digests'] if ARCHIVE_NAME.fullmatch(name)]
+            if len(archives) != 1 or len(build['digests']) < 2:
+                raise PublishError(f'run {run_id} does not hold one archive and its feeds')
+            build['archive'] = archives[0]
+            build['version'], build['build'] = re.fullmatch(r'ModelPlan-(.+)-([0-9]+)-arm64\.zip', archives[0]).groups()
+        except PublishError as error:
+            build['error'] = str(error)
+        builds.append(build)
+    return sorted(builds, key=lambda each: each['signed'], reverse=True), notes
+
+
+def github_published(tag, *, gh=_gh):
+    """Whether the tag's release is public. This endpoint answers 404 for a draft, so a read-only token is enough."""
+    try:
+        return json.loads(gh(['api', f'repos/{REPOSITORY}/releases/tags/{tag}'])).get('draft') is False
+    except subprocess.CalledProcessError as error:
+        if 'HTTP 404' in (error.stderr or ''):
+            return False
+        raise PublishError(f'release {tag} could not be read') from None
+    except (subprocess.SubprocessError, OSError, ValueError) as error:
+        raise PublishError(f'release {tag} could not be read ({type(error).__name__})') from None
+
+
+def publication_record(build, successors, now, *, fetch_live, archive_digest, published):
+    """The one record of a signed build: {step key: (state, detail)}, states done, superseded, open or overdue.
+
+    A feed file is superseded only when the live bytes are exactly those another signed build in successors made for it:
+    a newer build, or one of the other channel with the same build number. A build superseded in all its feeds whose
+    archive was never uploaded was passed over: its open steps are superseded too, and shown, not reported."""
+    feeds = _feed_module()
+    done, passed, waiting = 'done', 'superseded', 'open'
+
+    def read(call, *args):
+        try:
+            return call(*args), None
+        except PublishError as error:
+            return None, str(error)
+
+    states, details, offered = [], [], []
+    for name in sorted(set(build['digests']) - {build['archive']}):
+        url = FEED_URL if name == 'appcast.xml' else feeds.beta_feed_url(FEED_URL)
+        live, problem = read(fetch_live, url)
+        digest = None if live is None else hashlib.sha256(live).hexdigest()
+        if digest is not None and digest == build['digests'][name]:
+            states.append(done); offered.append(True)
+        elif digest is not None and any(digest == each['digests'].get(name) for each in successors):
+            states.append(passed); offered.append(True)
+        else:
+            states.append(waiting)
+            try:
+                live_builds = [] if live is None else [each.findtext(f'{{{feeds.NS}}}version')
+                                                       for each in feeds.items(feeds.parse_feed(live, url))]
+            except (ValueError, feeds.ET.ParseError):
+                live_builds = []
+            offered.append(build['build'] in live_builds)
+            details.append(problem or (f'{name} is not on the update host' if live is None else
+                                       f'live {name} digest differs from the signed artifact (it offers build {", ".join(live_builds) or "none"})'))
+    feed = waiting if waiting in states else passed if set(states) == {passed} else done
+    live, problem = read(archive_digest, f'{DOWNLOAD_BASE}/{build["archive"]}')
+    absent = live is None and problem is None
+    skipped = feed == passed and absent
+    public, unread = read(published, f'macos-v{build["version"]}-b{build["build"]}')
+    result = {
+        'signing': (done, f'run {build["run"]}'),
+        'upload': (passed if skipped else done if live is not None and all(offered) else waiting, ''),
+        'archive': (passed if skipped else done if live == build['digests'][build['archive']] else waiting,
+                    problem or ('the archive is not on the update host' if absent else
+                                '' if live == build['digests'][build['archive']] else 'live archive digest differs from the signed artifact')),
+        'feed': (feed, '; '.join(details)),
+        'github': (done if public else passed if skipped else waiting,
+                   unread or ('' if public else 'not public: the GitHub release is still a draft or missing')),
+    }
+    for key, _, _, hours in PUBLICATION_STEPS:
+        if result[key][0] == waiting and now > build['signed'] + timedelta(hours=hours):
+            result[key] = ('overdue', result[key][1])
+    return result
+
+
+def publication(now, *, gh=_gh, fetch_live=fetch_public, archive_digest=live_archive_digest):
+    """(Markdown records, problems) for every signed build. Reads only."""
+    builds, notes = signed_builds(now, gh=gh)
+    lines, problems = ['## Signed macOS builds: publication records', ''], []
+    if not builds:
+        lines += ['No signed build to check.', '']
+    readable = [each for each in builds if 'error' not in each]
+    for build in builds:
+        if 'error' in build:
+            problems.append(f'run {build["run"]}: {build["error"]}')
+            lines += [f'### Run {build["run"]}', '', build['error'], '']
+            continue
+        name = f'{build["version"]} (build {build["build"]})'
+        # #2817: one commit gives a beta and a stable release the same build number, and check_upload lets the stable one
+        # keep the live beta feed, or take it from a beta that never went up. Only stable artifacts hold appcast.xml.
+        successors = [each for each in readable if int(each['build']) > int(build['build'])
+                      or (int(each['build']) == int(build['build'])
+                          and ('appcast.xml' in each['digests']) != ('appcast.xml' in build['digests']))]
+        record = publication_record(build, successors, now, fetch_live=fetch_live, archive_digest=archive_digest,
+                                    published=lambda tag: github_published(tag, gh=gh))
+        lines += [f'### {name}, run {build["run"]}', '', '| Step | State | Owner | Deadline (UTC) | Detail |', '| --- | --- | --- | --- | --- |']
+        for key, label, owner, hours in PUBLICATION_STEPS:
+            state, detail = record[key]
+            due = (build['signed'] + timedelta(hours=hours)).strftime('%Y-%m-%d %H:%M')
+            lines.append(f'| {label} | {state} | {owner} | {due} | {detail} |')
+            if state == 'overdue':
+                problems.append(f'{name}: {label} is overdue since {due} UTC (owner: {owner}){": " + detail if detail else ""}')
+        lines.append('')
+    return '\n'.join(lines + [f'- {note}' for note in notes]).rstrip() + '\n', problems
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='stage', required=True)
@@ -259,7 +444,16 @@ def main(argv=None):
     c.add_argument('--run-id', required=True, help='the owner-approved macos-release run that made this draft')
     c.add_argument('--first-publication', action='append', default=[], metavar='NAME',
                    help='a feed file that has never been published (appcast.xml or appcast-beta.xml)')
+    sub.add_parser('publication', help='read-only: the publication record of every signed build; fails when a step is overdue')
     args = parser.parse_args(argv)
+    if args.stage == 'publication':
+        report, problems = publication(datetime.now(timezone.utc))
+        print(report)
+        for problem in problems:
+            print(f'::error::{problem}', file=sys.stderr)
+        if problems:
+            raise PublishError(f'{len(problems)} publication step(s) need attention')
+        return
     if args.stage == 'check-upload':
         approved = approved_from_run(args.run_id)
         plan = check_upload(args.draft, approved, fetch_public, first_publication=set(args.first_publication))

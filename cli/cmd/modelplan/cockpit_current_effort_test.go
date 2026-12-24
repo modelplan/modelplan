@@ -231,7 +231,7 @@ func (r *knobRig) read() knobResult {
 		r.t.Fatal("perf.json unreadable")
 	}
 	v := (speed.PerfView{Ledger: ledger, OK: true, Recording: true, Now: r.now}).Admitted(consent.Capture())
-	b, err := json.Marshal(cockpitComparisons(v, r.published, k2Sources, k2Verified))
+	b, err := json.Marshal(cockpitComparisons(v, r.published, k2Sources, k2Verified, nil))
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -469,10 +469,215 @@ func TestKnobActivityDoesNotRedateAnOlderRequest(t *testing.T) {
 	live := k2Live("1000000000000002", k2X, "alpha-alias", "low", old)
 	live.Activity = &speed.TurnActivity{Phase: "waiting", RecordAt: now.Add(-time.Second), ExpiresAt: now.Add(time.Minute)}
 	view.Ledger.Live = []speed.LiveRecord{live}
-	got := cockpitComparisons(view, k2Digest(), k2Sources, k2Verified)
+	got := cockpitComparisons(view, k2Digest(), k2Sources, k2Verified, nil)
 	for _, scope := range []string{"all", k2X} {
 		k2Current(t, k2Scope(t, got.Today, scope), "alpha", "max", "history")
 	}
+}
+
+// rollout writes a Codex thread from whole rollout lines, last changed at changed.
+func (r *knobRig) rollout(changed time.Time, lines ...string) string {
+	r.t.Helper()
+	path := r.codex("alpha-alias", "low", changed) // for its name and place only
+	r.write(path, lines...)
+	if err := os.Chtimes(path, changed, changed); err != nil {
+		r.t.Fatal(err)
+	}
+	return path
+}
+
+func rolloutLine(at time.Time, kind, payload string) string {
+	return fmt.Sprintf(`{"timestamp":%q,"type":%q,"payload":%s}`, at.Format(time.RFC3339Nano), kind, payload)
+}
+
+// openTurn is a turn that started at started and has recorded one request, which ended at asked.
+func openTurn(effort string, started, asked time.Time) []string {
+	return []string{
+		rolloutLine(started, "event_msg", `{"type":"task_started"}`),
+		rolloutLine(started, "turn_context", fmt.Sprintf(`{"model":"alpha-alias","effort":%q}`, effort)),
+		rolloutLine(asked, "event_msg", `{"type":"token_count","info":{"last_token_usage":{"input_tokens":50,"output_tokens":20,"total_tokens":70}}}`),
+	}
+}
+
+func turnEnds(at time.Time) string {
+	return rolloutLine(at, "event_msg", `{"type":"task_complete"}`)
+}
+
+// #2288: High asks first, Low asks second, and High's turn finishes last. Low is the newest request.
+func TestKnobLateCompletionDoesNotRedateAnOlderRequest(t *testing.T) {
+	for _, recorded := range []bool{false, true} { // whether the turns are in the recorded history too
+		r := newKnobRig(t, time.Hour)
+		at := func(s int) time.Time { return r.now.Add(time.Duration(s-120) * time.Second) }
+		r.rollout(at(90), append(openTurn("high", at(0), at(10)), turnEnds(at(90)))...)
+		r.rollout(at(31), append(openTurn("low", at(20), at(30)), turnEnds(at(31)))...)
+		if recorded {
+			r.observeCodex()
+		}
+		r.observeLive()
+		got := r.read()
+		got.known(t, "alpha", "low", "live")
+		if m := got.model(t, "all", "alpha"); !m.Current.ObservedAt.Equal(at(30)) {
+			t.Fatalf("observedAt is the request's time, want %s, got %s", at(30), m.Current.ObservedAt)
+		}
+	}
+}
+
+// A compaction that ends late, and a turn cut off by a restart, date no request either.
+func TestKnobCompactionAndRestartDoNotRedateARequest(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		high func(at func(int) time.Time) []string
+	}{
+		{"compaction", func(at func(int) time.Time) []string {
+			return append(openTurn("high", at(0), at(10)), turnEnds(at(11)),
+				rolloutLine(at(12), "event_msg", `{"type":"task_started"}`),
+				rolloutLine(at(80), "compacted", `{"message":""}`),
+				turnEnds(at(90)))
+		}},
+		{"restart", func(at func(int) time.Time) []string {
+			return append(openTurn("high", at(0), at(10)), // never finished
+				rolloutLine(at(60), "event_msg", `{"type":"task_started"}`),
+				rolloutLine(at(60), "turn_context", `{"model":"alpha-alias","effort":"high"}`),
+				rolloutLine(at(61), "event_msg", `{"type":"turn_aborted"}`),
+				rolloutLine(at(90), "session_meta", `{"id":"x","source":"cli"}`))
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newKnobRig(t, 0)
+			at := func(s int) time.Time { return r.now.Add(time.Duration(s-120) * time.Second) }
+			r.rollout(at(90), c.high(at)...)
+			r.rollout(at(31), append(openTurn("low", at(20), at(30)), turnEnds(at(31)))...)
+			r.observeLive()
+			r.read().known(t, "alpha", "low", "live")
+		})
+	}
+}
+
+// A request asked before midnight stays current when its turn finishes after it and nothing is recorded yet.
+func TestKnobCompletionAfterMidnightKeepsTheEffort(t *testing.T) {
+	now := time.Date(2026, 12, 14, 0, 10, 0, 0, time.Local)
+	asked := now.Add(-15 * time.Minute)
+	live := k2Live("1000000000000001", k2X, "alpha-alias", "low", now.Add(-time.Minute))
+	live.LastRequest = &speed.SessionRequest{Model: "alpha-alias", Effort: "low", At: asked, Exact: true}
+	view := k2View(now)
+	view.Ledger.Live = []speed.LiveRecord{live}
+	got := cockpitComparisons(view, k2Digest(), k2Sources, k2Verified, nil)
+	for _, m := range k2Scope(t, got.Today, "all").LiveModels {
+		if m.Model == "alpha" && m.Current != nil && m.Current.Effort == "low" && m.Current.ObservedAt.Equal(asked) {
+			return
+		}
+	}
+	t.Fatalf("low is not current: %+v", got.Today)
+}
+
+// A live record written before request times were kept dates its request only between the session's start and its last
+// activity. It is evidence, but it cannot be ordered against another effort inside that span.
+func TestKnobLiveRecordFromBeforeRequestTimes(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	at := func(s int) time.Time { return now.Add(time.Duration(s-120) * time.Second) }
+	record := func(ref, effort string, start, last time.Time, asked *time.Time) speed.LiveRecord {
+		r := k2Live(ref, k2X, "alpha-alias", effort, last)
+		r.StartedAt = start
+		if asked != nil {
+			r.LastRequest = &speed.SessionRequest{Model: "alpha-alias", Effort: effort, At: *asked, Exact: true}
+		}
+		return r
+	}
+	asked, none := at(30), time.Time{}
+	for _, c := range []struct {
+		name, want string
+		live       []speed.LiveRecord
+	}{
+		{"alone", "high", []speed.LiveRecord{record("1", "high", at(0), at(90), nil)}},
+		{"span covers the newer request", "", []speed.LiveRecord{record("1", "high", at(0), at(90), nil), record("2", "low", at(20), at(31), &asked)}},
+		{"span is after the other request", "high", []speed.LiveRecord{record("1", "high", at(40), at(90), nil), record("2", "low", at(20), at(31), &asked)}},
+		{"span is before the other request", "low", []speed.LiveRecord{record("1", "high", at(0), at(29), nil), record("2", "low", at(20), at(31), &asked)}},
+		{"both old, spans overlap", "", []speed.LiveRecord{record("1", "high", at(0), at(90), nil), record("2", "low", at(20), at(31), nil)}},
+		{"a new record without a request says nothing", "low", []speed.LiveRecord{record("1", "high", at(0), at(90), &none), record("2", "low", at(20), at(31), &asked)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			view := k2View(now)
+			view.Ledger.Live = c.live
+			got := cockpitComparisons(view, k2Digest(), k2Sources, k2Verified, nil)
+			effort := ""
+			for _, m := range k2Scope(t, got.Today, "all").LiveModels {
+				if m.Model == "alpha" && m.Current != nil {
+					effort = m.Current.Effort
+				}
+			}
+			if effort != c.want {
+				t.Fatalf("got %q, want %q", effort, c.want)
+			}
+		})
+	}
+}
+
+// Every imprecise time is a span, and spans of different efforts that overlap order nothing (#2288).
+func TestNewestEffortComparesSpans(t *testing.T) {
+	noon := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	at := func(s int) time.Time { return noon.Add(time.Duration(s) * time.Second) }
+	exact := func(effort string, s int) comparisonEvidence { return comparisonEvidence{effort: effort, at: at(s)} }
+	minute := func(effort string, m int) comparisonEvidence {
+		return comparisonEvidence{effort: effort, at: at(60 * m), minuteOnly: true}
+	}
+	span := func(effort string, from, to int) comparisonEvidence {
+		return comparisonEvidence{effort: effort, since: at(from), at: at(to)}
+	}
+	type list = []comparisonEvidence
+	for _, c := range []struct {
+		name, want    string
+		live, history list
+	}{
+		{"span overlaps a rounded minute", "", list{span("high", 45, 70)}, list{minute("low", 0)}},
+		{"span starts as the rounded minute is over", "high", list{span("high", 60, 70)}, list{minute("low", 0)}},
+		{"rounded minute is after the span", "low", list{span("high", 45, 59)}, list{minute("low", 1)}},
+		{"rounded minute overlaps the end of a span", "", list{span("high", 45, 60)}, list{minute("low", 1)}},
+		{"spans touch", "", list{span("high", 45, 70), span("low", 10, 45)}, nil},
+		{"span inside another", "", list{span("high", 10, 90), span("low", 40, 50)}, nil},
+		{"a later exact request of the same effort settles an overlap", "high", list{span("high", 10, 90), exact("low", 50)}, list{exact("high", 60)}},
+		{"a later rounded minute of the same effort settles an overlap", "high", list{span("high", 10, 90), exact("low", 50)}, list{minute("high", 1)}},
+		{"an earlier request of the same effort settles nothing", "", list{span("high", 10, 90), exact("low", 50)}, list{exact("high", 40)}},
+		{"an unknown effort inside the span", "", list{span("high", 10, 90), exact("", 50)}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := ""
+			if e := newestEffort(c.live, c.history); e != nil {
+				got = e.effort
+			}
+			if got != c.want {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// A span that began before the newest recorded day may date a request of the day before, so that day's request can be
+// newer than it.
+func TestKnobSpanAcrossMidnightDoesNotAnswerForTheNewDay(t *testing.T) {
+	midnight := time.Date(2026, 12, 14, 0, 0, 0, 0, time.Local)
+	for _, c := range []struct {
+		since time.Time
+		known bool
+	}{{midnight.Add(-time.Hour), false}, {midnight.Add(time.Minute), true}} {
+		e := effortEvidence{live: map[string]map[string][]comparisonEvidence{"all": {"alpha": {{effort: "high", since: c.since, at: midnight.Add(time.Hour)}}}}}
+		if got := e.current("all", "alpha", midnight.Add(30*time.Minute)); (got != nil) != c.known {
+			t.Fatalf("since %s: %+v", c.since, got)
+		}
+	}
+}
+
+// The stored records of the review of #2663: a High live span over 12:00:45 to 12:01:10 and a Low request rounded down
+// to 12:00.
+func TestKnobOldLiveRecordAgainstARoundedRequest(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 5, 0, 0, time.Local)
+	noon := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	s := k2Session("2", "codex", k2X, "alpha-alias", "low", noon, 100)
+	s.LastRequests = []speed.SessionRequest{{Model: "alpha-alias", Effort: "low", At: noon}}
+	view := k2View(now, s)
+	live := k2Live("1", k2X, "alpha-alias", "high", noon.Add(70*time.Second))
+	live.StartedAt = noon.Add(45 * time.Second)
+	view.Ledger.Live = []speed.LiveRecord{live}
+	k2Current(t, k2Scope(t, cockpitComparisons(view, k2Digest(), k2Sources, k2Verified, nil).Today, "all"), "alpha", "", "")
 }
 
 func TestKnobLegacyMinuteRemainsReadableUntilItCannotOrderConflictingEfforts(t *testing.T) {

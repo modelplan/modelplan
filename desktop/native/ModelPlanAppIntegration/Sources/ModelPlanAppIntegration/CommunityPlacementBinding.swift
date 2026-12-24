@@ -9,9 +9,12 @@ import ModelPlanSettings
 /// Existing Dock return ports; all writes still go through the shared Settings editor.
 @MainActor public protocol CommunityDockSettingsRouting: CommunityPlacementProducing {
     var commitDisplayPlacement: ((String, SettingsDockEdge, Double) -> Void)? { get set }
+    var commitFloatingPlacement: ((String, SettingsDockEdge, Double, SettingsDockFloating) -> Void)? { get set }
+    var offersFreeFloat: Bool { get }
     var displayChoicesChanged: (([SettingsDisplayChoice]) -> Void)? { get set }
     var catalogueChanged: (([SettingsSubscription]) -> Void)? { get set }
 }
+public extension CommunityDockSettingsRouting { var offersFreeFloat: Bool { false } }
 extension StaticDockPreviewHost: CommunityDockSettingsRouting {}
 
 @MainActor public enum CommunityPlacementBinding {
@@ -19,6 +22,9 @@ extension StaticDockPreviewHost: CommunityDockSettingsRouting {}
         if let dock = producer as? any CommunityDockSettingsRouting {
             let saver = CommunityPlacementSaver(application: application)
             dock.commitDisplayPlacement = { id, edge, fraction in saver.save(displayID: id, edge: edge, alongFraction: fraction) }
+            dock.commitFloatingPlacement = { id, edge, fraction, floating in
+                saver.save(displayID: id, edge: edge, alongFraction: fraction, floating: floating)
+            }
             dock.displayChoicesChanged = { [weak application] displays in
                 guard let application else { return }
                 var context = application.editor.context; context.displays = displays
@@ -27,6 +33,10 @@ extension StaticDockPreviewHost: CommunityDockSettingsRouting {}
             dock.catalogueChanged = { [weak application] rows in
                 guard let application else { return }
                 var context = application.editor.context; context.subscriptions = rows
+                application.update(context: context)
+            }
+            if dock.offersFreeFloat {
+                var context = application.editor.context; context.capabilities.dockFloatingAvailable = true
                 application.update(context: context)
             }
         }
@@ -46,7 +56,7 @@ extension StaticDockPreviewHost: CommunityDockSettingsRouting {}
 /// widget shown on the new edge but never saved. A failed save is retried against the reloaded revision, and a
 /// newer drop supersedes an older one that has not been saved yet.
 @MainActor final class CommunityPlacementSaver {
-    struct Placement: Equatable { let displayID: String, edge: SettingsDockEdge, alongFraction: Double }
+    struct Placement: Equatable { let displayID: String, edge: SettingsDockEdge, alongFraction: Double, floating: SettingsDockFloating? }
     static let attemptLimit = 4
     static let busyWait: Duration = .seconds(3)
     private weak var application: SettingsApplicationCoordinator?
@@ -54,8 +64,8 @@ extension StaticDockPreviewHost: CommunityDockSettingsRouting {}
     private var draining = false
     init(application: SettingsApplicationCoordinator) { self.application = application }
 
-    func save(displayID: String, edge: SettingsDockEdge, alongFraction: Double) {
-        latest = .init(displayID: displayID, edge: edge, alongFraction: alongFraction)
+    func save(displayID: String, edge: SettingsDockEdge, alongFraction: Double, floating: SettingsDockFloating? = nil) {
+        latest = .init(displayID: displayID, edge: edge, alongFraction: alongFraction, floating: floating)
         guard !draining else { return }
         draining = true
         Task { @MainActor [weak self] in await self?.drain() }
@@ -79,7 +89,8 @@ extension StaticDockPreviewHost: CommunityDockSettingsRouting {}
             }
             do {
                 _ = try await application.editor.commit(.dockPlacement(displayID: placement.displayID, edge: placement.edge,
-                                                                       alongFraction: placement.alongFraction))
+                                                                       alongFraction: placement.alongFraction,
+                                                                       floating: placement.floating))
                 return
             } catch SettingsEditorError.editInProgress {
                 guard ContinuousClock.now < busyUntil else { return }

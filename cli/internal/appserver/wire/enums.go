@@ -38,6 +38,9 @@ const (
 	OutcomeTimeout             CredentialOutcome = "timeout"
 	OutcomeError               CredentialOutcome = "error"
 	OutcomeLoginExpired        CredentialOutcome = "login_expired"
+	// OutcomeTemporarilyUnavailable: macOS named a passing state of the credential store itself, not a
+	// refusal, a missing item or an unknown failure. Sent only after credentialRecoveryV1 is negotiated.
+	OutcomeTemporarilyUnavailable CredentialOutcome = "temporarily_unavailable"
 )
 
 type HealthState string
@@ -126,6 +129,8 @@ const (
 	RefreshReadOnly      RefreshDisabledReason = "read_only"
 	RefreshOffline       RefreshDisabledReason = "offline"
 	RefreshPolicyPending RefreshDisabledReason = "policy_pending"
+	// RefreshWithheld: every account of the scope is on the app's do-not-read list.
+	RefreshWithheld RefreshDisabledReason = "withheld"
 )
 
 type PluginTool string
@@ -187,6 +192,7 @@ const (
 	DecisionInFlight    RefreshDecisionReason = "in_flight"
 	DecisionUnavailable RefreshDecisionReason = "unavailable"
 	DecisionCompleted   RefreshDecisionReason = "completed"
+	DecisionWithheld    RefreshDecisionReason = "withheld"
 )
 
 type SystemSignalKind string
@@ -195,6 +201,9 @@ const (
 	SignalWake            SystemSignalKind = "wake"
 	SignalNetworkLost     SystemSignalKind = "network_lost"
 	SignalNetworkReturned SystemSignalKind = "network_returned"
+	// SignalUnlock travels only in system/signal, and only to an engine that advertises
+	// credentialRecoveryV1: an older one rejects a handshake that carries a kind it does not know.
+	SignalUnlock SystemSignalKind = "unlock"
 )
 
 type MemberRefreshOutcome string
@@ -270,6 +279,8 @@ const (
 	ReaderKeyFailed      ReaderKeyOutcome = "failed"
 	ReaderKeyNotAccepted ReaderKeyOutcome = "not_accepted"
 	ReaderKeyFileUnsafe  ReaderKeyOutcome = "file_unsafe"
+	ReaderKeyNotAllowed  ReaderKeyOutcome = "not_allowed"
+	ReaderKeyKeychain    ReaderKeyOutcome = "keychain_unavailable"
 )
 
 // HistoryImportPhase is the importer's state as the app shows it.

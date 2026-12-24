@@ -16,6 +16,10 @@ const (
 	Grok    = "grok"
 	Kimi    = "kimi"
 	Qwen    = "qwen"
+
+	Gemini     = "gemini"
+	OpenCodeGo = "opencodego"
+	Zai        = "zai"
 )
 
 // Source keys stored by the history ledgers when they differ from the provider ID.

@@ -167,7 +167,7 @@ func entryFromReading(provider string, reading contract.Reading) codexbarEntry {
 		if at.IsZero() {
 			at = reading.ObservedAt
 		}
-		window := Window{Kind: w.Kind, Limit: w.Limit, Disabled: w.Disabled, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, ScopeKnown: w.ScopeKnown, UsedPercent: w.UsedPercent, WindowMinutes: w.WindowMinutes, DurationUnreported: w.DurationUnreported, ResetsAt: w.ResetsAt, ResetMode: w.ResetMode, ObservedAt: at, UsedUSD: w.UsedUSD, LimitUSD: w.LimitUSD, OverageAllowed: w.OverageAllowed}
+		window := Window{Kind: w.Kind, Limit: w.Limit, Disabled: w.Disabled, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, ScopeKnown: w.ScopeKnown, UsedPercent: w.UsedPercent, WindowMinutes: w.WindowMinutes, DurationUnreported: w.DurationUnreported, ResetsAt: w.ResetsAt, ResetMode: w.ResetMode, ExpiresAt: w.ExpiresAt, ObservedAt: at, UsedUSD: w.UsedUSD, LimitUSD: w.LimitUSD, OverageAllowed: w.OverageAllowed}
 		if w.Requests != nil {
 			requests := RequestUsage(*w.Requests)
 			window.Requests = &requests

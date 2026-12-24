@@ -7,6 +7,7 @@ import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
 const layout = JSON.parse(readFileSync(new URL('../../../shared/te/layout/deck.layout.json', import.meta.url)));
@@ -101,7 +102,9 @@ async function open(page, { native, name = 'normal', load = {}, data: given, thr
     holdEnd: () => input({ kind: 'knobHold', partId: 'knob', phase: 'ended' }),
     exit: () => input({ kind: 'knobPreviewExit', partId: 'knob' }),
   };
-  return { receive, send, input, keyEvent, do: native ? shellSide : web, nextGen: () => ++gen };
+  // The web body asks for the close only after its closing motion, the shell's page at once: wait for it before reading what was asked.
+  const closeAsked = () => expect.poll(() => page.evaluate(() => window.sent.filter(message => message.action === 'close').length)).toBe(1);
+  return { receive, send, input, keyEvent, do: { ...(native ? shellSide : web), closeAsked }, nextGen: () => ++gen };
 }
 
 const lastFrame = page => page.evaluate(() => window.frames.at(-1)?.frame);
@@ -160,8 +163,9 @@ const SCRIPTS = {
   'turn the key page': ['multi-page', async (t, at) => { for (const label of ['page 2', 'page 1']) { await t.press('key-next'); await t.release(); await at(label); } }],
   'page change during a press': ['normal', async (t, at) => {
     await t.press('key-sub-2'); await t.key('2', ['meta']); await at('usage page while held'); await t.release(); await at('released on the new page');
-    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('release stays behind reminders');
-    await t.key('Escape'); await at('reminders dismissed');
+    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('release dismisses reminders');
+    // Nothing is left to leave, so this Esc closes the Deck (#2624).
+    await t.key('Escape'); await t.closeAsked(); await at('close asked');
   }],
   'drag two detents, hold to compare, release': ['normal', async (t, at) => {
     await t.drag(1); await at('one detent'); await t.holdStart(); await at('held'); await t.holdEnd(); await at('back to the preview'); await t.exit(); await at('current');
@@ -184,6 +188,15 @@ const SCRIPTS = {
     for (const id of ['key-sub-1', 'key-alert', 'key-all']) { await t.press(id); await t.release(); await at(id); }
   }]])),
 };
+
+test('#2608 line 3: the steady activity lamp choice reaches the native lamps', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { receive } = await open(page, { native: true });
+  const breathing = async () => (await lastFrame(page)).lamps.filter(lamp => lamp.breathing).length;
+  await expect.poll(breathing).toBeGreaterThan(0);
+  expect(await receive('appearance', { ...appearance, theme: 'day', teSteadyLamp: true })).toBe(true);
+  await expect.poll(breathing).toBe(0);
+});
 
 for (const [title, [name, script]] of Object.entries(SCRIPTS)) {
   test('same states on the web body and the native shell: ' + title, async ({ page }) => {
@@ -690,6 +703,17 @@ test('a tier the model does not publish is named and refused', async ({ page }) 
   expect(await lastFrame(page)).toEqual(frame);
 });
 
+test('a press or hover on a printed tier the model lacks says so on the lower screen', async ({ page }) => {
+  const { data } = fixture('normal');
+  const model = data.details.publication.models[0];
+  model.efforts = model.efforts.filter(level => !['xhigh', 'max'].includes(level.effort));
+  const { input } = await open(page, { native: true, data: withEffortComparisons(data) });
+  const hint = page.locator('.te-lower .te-lock-hint');
+  await expect(hint).toHaveCount(0);
+  expect(await input({ kind: 'lockedKeyHint', partId: 'knob-tier-max' })).toBe(true);
+  await expect(hint).toHaveText('This model has no such tier');
+});
+
 test('the native page draws its two glasses exactly as the web body does, and nothing else', async ({ page }) => {
   const glass = [{ x: 108, y: 56, width: 448, height: 352 }, { x: 360, y: 424, width: 68, height: 80 }];
   test.setTimeout(120_000);
@@ -1164,4 +1188,26 @@ test('retrying a dropped page turn returns LCD focus to the page key', async ({ 
   expect(await input(turn, { viewRevision: 2 })).toBe(false);
   expect(await input(turn)).toBe(true);
   expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-page-usage' });
+});
+
+test('the design captures read the same lamps from the page as the native frame carries (#2487)', async ({ page }) => {
+  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
+  const script = harness.match(/edgePageLamps = """\n([\s\S]*?)\n"""/)[1];
+  const { receive, input, nextGen } = await open(page, { native: true, data: teEdgeFixture('alerts-unread') });
+  const settled = async expected => {
+    const lamps = Object.fromEntries((await lastFrame(page)).lamps.map(lamp => [lamp.partId, lamp.state]));
+    expect(lamps).toMatchObject(expected);
+    expect(await page.evaluate(source => new Function(source)(), script)).toEqual(lamps);
+  };
+  const press = partId => input({ kind: 'commit', partId, pointerGen: nextGen() });
+  await settled({ 'key-alert-lamp': 'white', 'key-page-quota-lamp': 'orange' });
+  expect(await receive('display', { data: teEdgeFixture('alerts-acknowledged') })).toBe(true);
+  await settled({ 'key-alert-lamp': 'off', 'key-page-quota-lamp': 'orange' });
+  expect(await receive('display', { data: teEdgeFixture('where-eight') })).toBe(true);
+  await press('key-page-where');
+  await settled({ 'key-page-quota-lamp': 'off', 'key-page-where-lamp': 'orange' });
+  expect(await receive('display', { data: teEdgeFixture('usage-unpublished') })).toBe(true);
+  await press('key-sub-1');
+  await press('key-page-usage');
+  await settled({ 'key-all-lamp': 'off', 'key-sub-1-lamp': 'orange', 'key-page-usage-lamp': 'orange' });
 });

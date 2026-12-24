@@ -1,0 +1,1 @@
+Repairing saved OpenCode and ZCode token totals (`modelplan history --repair-usage`) now leaves a record unchanged and counts it as unverified when its saved cache, input or total tokens belong to a different version of the request than the one in the tool's database. Before, matching output and input were enough, so one saved record could mix two versions.

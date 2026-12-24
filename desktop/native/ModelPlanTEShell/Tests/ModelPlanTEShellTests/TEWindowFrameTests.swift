@@ -6,6 +6,23 @@ import XCTest
 
 final class TEWindowFrameTests: XCTestCase {
   @MainActor
+  func testWindowTextSelectsFontsByRunAndWeight() throws {
+    let original = TEWindowFrame.latinFont
+    defer { TEWindowFrame.latinFont = original }
+    TEWindowFrame.latinFont = { .monospacedSystemFont(ofSize: $0, weight: $1) }
+    func face(_ text: String, _ index: Int, _ weight: Double) throws -> NSFont {
+      let label = TEWindowDrawing.text(text, size: 11, weight: weight, color: .black)
+      return try XCTUnwrap(label.attribute(.font, at: index, effectiveRange: nil) as? NSFont)
+    }
+    XCTAssertEqual(try face("清除…", 0, 500).fontName, "PingFangSC-Medium")
+    XCTAssertEqual(try face("通用", 0, 600).fontName, "PingFangSC-Semibold")
+    XCTAssertEqual(try face("清除…", 2, 500), TEWindowFrame.latinFont(11, .medium))
+    XCTAssertEqual(try face("会话 35 天", 3, 500), TEWindowFrame.latinFont(11, .medium))
+    XCTAssertEqual(try face("⌃ ⌥ M", 4, 700), TEWindowFrame.latinFont(11, .bold))
+    XCTAssertEqual(try face("⌃ ⌥ M", 2, 700), NSFont.systemFont(ofSize: 11, weight: .medium))
+  }
+
+  @MainActor
   func testD831WindowRetainsSystemChromeAndOrdersItsNineNavigationKeys() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal device required") }
     let surface = try Self.surface("settings")

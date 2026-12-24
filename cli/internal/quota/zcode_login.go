@@ -38,6 +38,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // zcodeLoginTool names the ZaiConfigSource of the sign-in route; SettingsPath is ZCode's data
@@ -287,6 +288,8 @@ func zcodeKeychainFailure(status string) string {
 		return "keychain_confirmation_needed"
 	case "consent-required", "consent_required", "unset":
 		return "keychain_unset"
+	case "temporarily_unavailable":
+		return "keychain_temporarily_unavailable"
 	}
 	return "keychain_unavailable"
 }
@@ -596,6 +599,10 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 		}
 	}
 	login.store, login.material = nil, ""
+	h := hiddenAccountsOf(ctx)
+	if ref, hidden := h.account(zcodeLoginBasis, account); hidden || (account == "" || IdentityOff()) && h.unverified(toolid.Zai) {
+		return codexbarEntry{Status: "ok", Withheld: true, SubscriptionRef: ref, Region: login.region, ObservedAt: now.UTC(), zcodeGeneration: generation, zcodeAccount: account}
+	}
 	e = fetchZCodeLoginAs(ctx, c, source, login, now)
 	if e.Status == "ok" {
 		e.Region = login.region

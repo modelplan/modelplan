@@ -1,0 +1,1 @@
+While the Mac app's Quota Bar is on screen but cannot show readings yet, its menu and empty card now say why (starting the reading service, waiting for readings, or a permission check that failed), and the diagnostics log records each of these states.

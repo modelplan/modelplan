@@ -27,6 +27,32 @@ struct AppLifecycleState: Equatable {
     let terminating: Bool
 }
 
+extension AppLifecycleState {
+    /// Why the presentation is what it is, in fixed words for the log and the paused widget (#2587).
+    enum Reason: String, Equatable {
+        case ready, preparing, paused, terminating
+        case engineStarting = "engine-starting", awaitingRows = "awaiting-rows", awaitingConsent = "awaiting-consent"
+        case engineUnavailable = "engine-unavailable", consentUnavailable = "consent-unavailable"
+        case rowsUnavailable = "rows-unavailable"
+    }
+    var reason: Reason {
+        if terminating { return .terminating }
+        if !osGateOpen { return .paused }
+        switch presentation {
+        case .withdrawn: return .preparing
+        case .ready: return .ready
+        case .unavailable(.engine): return .engineUnavailable
+        case .unavailable(.consent): return .consentUnavailable
+        case .unavailable(.rows): return .rowsUnavailable
+        case .recovering:
+            guard let delivery, connection == .ready(delivery) else { return .engineStarting }
+            if acceptedRows?.delivery != delivery { return .awaitingRows }
+            // Both are in: only a pending engine restart holds the presentation back.
+            return consentReadiness == .accepted(delivery) ? .engineStarting : .awaitingConsent
+        }
+    }
+}
+
 /// Owns app execution intent and derives readiness from the store's admitted facts.
 @MainActor @Observable final class AppLifecycleCoordinator: EngineStoreSink {
     private let store: EngineStore
@@ -49,6 +75,7 @@ struct AppLifecycleState: Equatable {
     private var reconciliation: Task<Void, Never>?
     // Cancels only the start caller. The loop still joins the client's process retirement.
     private var startWait: Task<Void, Never>?
+    private var loggedPresentation = ""
 
     private(set) var state = AppLifecycleState(
         pauseReasons: [], intentRevision: 0, connection: .idle, delivery: nil,
@@ -57,6 +84,8 @@ struct AppLifecycleState: Equatable {
     )
     var onStateChange: ((AppLifecycleState, AppLifecycleState) -> Void)?
     var onClockChange: (() -> Void)?
+    /// Awaited before every engine start: what the engine must know ahead of its first automatic read.
+    var beforeStart: (@MainActor () async -> Void)?
 
     init(store: EngineStore, client: any EngineClient) {
         self.store = store
@@ -76,6 +105,11 @@ struct AppLifecycleState: Equatable {
         self.events = events
         _ = events.subscribe { [weak self] signal in
             if signal == .wake || signal == .screensWake { self?.wokeAt = .now }
+            if signal == .unlock, let client = self?.client {
+                // The client keeps it for the engine that this unlock starts.
+                let now = ContinuousClock.now
+                Task { await client.system(.unlock, at: now) }
+            }
             onSignal(signal)
         }
         events.start()
@@ -137,6 +171,11 @@ struct AppLifecycleState: Equatable {
                     let revision = self.intentRevision
                     await self.client.system(.wake, at: wokeAt)
                     guard revision == self.intentRevision, self.wokeAt == wokeAt else { continue }
+                }
+                if let beforeStart = self.beforeStart {
+                    let revision = self.intentRevision
+                    await beforeStart()
+                    guard revision == self.intentRevision else { continue }
                 }
                 self.engineRequested = true
                 self.startFailed = false
@@ -241,7 +280,33 @@ struct AppLifecycleState: Equatable {
         guard state != next else { return }
         let previous = state
         state = next
+        // Before the callback, which can apply again and would otherwise write the newer state first.
+        logPresentation(next)
         onStateChange?(previous, next)
+    }
+
+    /// #2587: one line per presentation state and reason. Fixed words only: no ids, names or reading values.
+    private func logPresentation(_ state: AppLifecycleState) {
+        guard observing else { return }
+        let presentation = switch state.presentation {
+        case .withdrawn: "withdrawn"
+        case .recovering: "recovering"
+        case .ready: "ready"
+        case .unavailable: "unavailable"
+        }
+        let consent = switch state.consentReadiness {
+        case .awaiting: "awaiting"
+        case .accepted: "accepted"
+        case .unavailable: "unavailable"
+        }
+        let rows = state.acceptedRows.map { $0.delivery == state.delivery ? "current" : "earlier" } ?? "none"
+        var line = "presentation=\(presentation) reason=\(state.reason.rawValue) consent=\(consent) rows=\(rows)"
+        var pauses = pauseReasons.map { String(describing: $0) }
+        if displayRecovery != nil { pauses.append("displayRecovery") }
+        if !pauses.isEmpty { line += " pause=" + pauses.sorted().joined(separator: ",") }
+        guard line != loggedPresentation else { return }
+        loggedPresentation = line
+        DiagnosticsLog.shared.info("lifecycle", line)
     }
 
     private func set(_ reason: LifecycleCoordinator.PauseReason, blocked: Bool) {

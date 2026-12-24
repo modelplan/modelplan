@@ -121,6 +121,11 @@ jobs:
             language: en
             finish: black
             prefix: walkthrough-dogfood-en-black
+          # #2587: one reader needs Keychain access; the readable subscriptions must still be listed.
+          - leg: keychain
+            seed: seed-keychain.json
+            language: en
+            prefix: walkthrough-keychain
     steps:
       - uses: actions/checkout@v4
         with:

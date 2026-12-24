@@ -5,8 +5,10 @@ import { trainRuns, WORKFLOW_API } from "./requeue.mjs";
 import { matchesRequestedSha, POLICY } from "./train.mjs";
 
 export const MISSED_MS = 4 * 60 * 60 * 1000;
+export const WINDOW_MS = 3 * 60 * 60 * 1000;
 export const MAX_RESELECTS = 3;
-const RUNS_API = WORKFLOW_API + "/runs?branch=main";
+// Not a constant: requeue.mjs and this module import each other, so nothing of the other is read while loading.
+const runsApi = () => WORKFLOW_API + "/runs?branch=main";
 
 async function mainSha(gh) {
   const sha = (await gh.get("/git/ref/heads/main"))?.object?.sha;
@@ -14,7 +16,7 @@ async function mainSha(gh) {
   return sha;
 }
 
-// A train cancelled before it produced any job is neither a request to retain nor start evidence for either watchdog.
+// A train cancelled before it produced any job is neither a request to retain nor start evidence for the missed tick.
 async function isRequest(gh, run) {
   if (await cancelledWithoutJobs(gh, run)) return false;
   if (run.status !== "completed") return true;
@@ -39,9 +41,22 @@ async function restarted(gh, older, now) {
   return false;
 }
 
+// #2804: the one admission rule, for every trigger and for a candidate reservation: no new train within three hours of the
+// last one. A waiting request counts, from when it was made, and a rerun from its own start. What is no request (isRequest,
+// or a dispatch that main had left) does not count. Whatever cannot be read throws, so that no train starts.
+export async function recentTrain(gh, now) {
+  const { items } = await gh.pages(runsApi(), "workflow_runs", 100);
+  for (const run of trainRuns(items).filter(matchesRequestedSha)) {
+    const times = [run.created_at, run.run_started_at].map((time) => Date.parse(time)).filter(Number.isFinite);
+    if (!times.length) throw new Error("cannot establish when train " + run.id + " was requested");
+    if (now - Math.max(...times) < WINDOW_MS && await isRequest(gh, run)) return run;
+  }
+  return null;
+}
+
 // What the trains on main say about one head.
 async function select({ gh, sha, now }) {
-  const runs = trainRuns(await gh.all(RUNS_API, "workflow_runs", 100)).filter(matchesRequestedSha);
+  const runs = trainRuns(await gh.all(runsApi(), "workflow_runs", 100)).filter(matchesRequestedSha);
   // Newest first. Stop once the newest request and the newest started train are known, so that a failed read
   // of an old run cannot skip a tick.
   let latest, started;
@@ -74,14 +89,15 @@ async function select({ gh, sha, now }) {
     missed = now - Math.max(first, Date.parse(started?.run_started_at) || 0) >= MISSED_MS;
     if (missed && started) missed = !(await restarted(gh, runs.slice(runs.indexOf(started) + 1), now));
   }
-  return { changed, missed, listed: new Set(runs.map((run) => run.id)) };
+  return { changed, missed, listed: new Map(runs.map((run) => [run.id, run.run_attempt])) };
 }
 
-// A candidate reservation may request this head after the selection listed the runs.
+// A candidate reservation may request this head after the selection listed the runs: by a new run, or by a rerun
+// of a listed one, which keeps its id and raises its attempt.
 async function requestedSince(gh, sha, listed) {
-  const runs = trainRuns(await gh.all(RUNS_API + "&head_sha=" + sha, "workflow_runs", 100));
+  const runs = trainRuns(await gh.all(runsApi() + "&head_sha=" + sha, "workflow_runs", 100));
   for (const run of runs) {
-    if (run.head_sha === sha && matchesRequestedSha(run) && !listed.has(run.id) && await isRequest(gh, run)) return true;
+    if (run.head_sha === sha && matchesRequestedSha(run) && listed.get(run.id) !== run.run_attempt && await isRequest(gh, run)) return true;
   }
   return false;
 }
@@ -93,6 +109,8 @@ export async function cadence({ gh, dispatch = false, now = Date.now() }) {
     const { changed, missed, listed } = await select({ gh, sha, now });
     if (!dispatch) return { sha, changed, missed, dispatched: false };
     const taken = changed && await requestedSince(gh, sha, listed);
+    // The admission rule reads the trains again, right before the dispatch.
+    const held = changed && !taken ? await recentTrain(gh, now) : null;
     // The last read before the dispatch: a head that main has left is selected again.
     const head = await mainSha(gh);
     if (head !== sha) {
@@ -103,6 +121,7 @@ export async function cadence({ gh, dispatch = false, now = Date.now() }) {
       continue;
     }
     if (!changed || taken) return { sha, changed: false, missed, dispatched: false };
+    if (held) return { sha, changed, missed, dispatched: false, held: held.id };
     // main can still move before GitHub creates the run; the train's plan then refuses any other commit.
     await gh.post(WORKFLOW_API + "/dispatches", { ref: "main", inputs: { expected_sha: sha } }, { retry: false });
     return { sha, changed, missed, dispatched: true };

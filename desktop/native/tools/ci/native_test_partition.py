@@ -60,7 +60,14 @@ TYPE_BODY_RE = re.compile(
 FUNC_RE = re.compile(r"\bfunc\s+(\w+)\s*(?:<[^{}]*?>\s*)?\(")
 FUNC_BODY_RE = re.compile(r"[\w\s.?<>,:()\[\]&=\-]*\{")
 CALL_RE = re.compile(r"(?<![\w.])(?:(\w+)\s*\.\s*)?(\w+)\s*\(")
+MEMBER_CALL_RE = re.compile(r"\.\s*(\w+)\s*\(")  # also the calls CALL_RE cannot see: self.a.b(), A().b(), a?.b()
 SKIP_APIS = {"XCTSkip", "XCTSkipIf", "XCTSkipUnless"}
+# Matched against the text before `func`: the declaration is invisible outside its own file.
+FILE_PRIVATE_RE = re.compile(
+    r"\b(?:private|fileprivate)\s+(?:(?:static|class|final|override|mutating|nonmutating|nonisolated|@\w+)\s+)*$")
+# The instance methods XCTest itself calls before each test. Only a throwing override can skip.
+SETUP_METHODS = {"setUp", "setUpWithError"}
+INSTANCE_OVERRIDE_RE = re.compile(r"\boverride\s+(?:(?:public|open|internal|final|nonisolated|@\w+)\s+)*$")
 
 
 def hosted_disabled(manifest: dict) -> bool:
@@ -284,6 +291,8 @@ class SwiftFunction:
     test_id: str | None
     calls: list[tuple[str | None, str]]
     skips: set[str]
+    file_private: bool
+    test_setup: bool
 
 
 def _swift_functions(file: Path, root: Path, code: str, classes: dict[str, Path]) -> dict[tuple[Path, int], SwiftFunction]:
@@ -315,15 +324,23 @@ def _swift_functions(file: Path, root: Path, code: str, classes: dict[str, Path]
             function_id = (file, content)
             test_id = f"{test_class}/{name}" if declaration.end(1) in tests else None
             function_calls, skips = scan(content, close, function_id)
-            functions[function_id] = SwiftFunction(scope, name, test_id, function_calls, skips)
+            file_private = bool(FILE_PRIVATE_RE.search(top[:declaration.start()]))
+            test_setup = bool(test_class and name in SETUP_METHODS and not args.strip()
+                              and re.search(r"\bthrows\b", header.group())
+                              and INSTANCE_OVERRIDE_RE.search(top[:declaration.start()]))
+            functions[function_id] = SwiftFunction(scope, name, test_id, function_calls, skips, file_private, test_setup)
             first, last = declaration.start(), close - start + 1
             code_without_declarations[first:last] = " " * (last - first)
-        calls, skips = [], set()
-        for match in CALL_RE.finditer("".join(code_without_declarations)):
+        calls, skips, seen = [], set(), set()
+        text = "".join(code_without_declarations)
+        for match in CALL_RE.finditer(text):
+            seen.add(match.start(2))
             if match[2] in SKIP_APIS:
                 skips.add(_location(relative, code, start + match.start()))
             else:
                 calls.append((match[1], match[2]))
+        # "?" stands for a receiver that is an expression, not a name.
+        calls += [("?", match[1]) for match in MEMBER_CALL_RE.finditer(text) if match.start(1) not in seen]
         return calls, skips
 
     scan(0, len(code), None)
@@ -392,8 +409,20 @@ def skip_problems(root: Path, pkg: dict, classes: dict[str, Path]) -> list[str]:
     for file, code in sources.items():
         functions.update(_swift_functions(file, root, code, classes))
     index = defaultdict(list)
+    members = defaultdict(list)
+    setups = defaultdict(list)
     for function_id, function in functions.items():
         index[function.scope, function.name].append(function_id)
+        if isinstance(function.scope, str):
+            members[function.name].append(function_id)
+        if function.test_setup:
+            setups[function.scope].append(function_id)
+
+    def type_of(function_id):
+        scope = functions[function_id].scope
+        while isinstance(scope, tuple):
+            scope = functions[scope].scope
+        return scope
 
     def callees(function_id, qualifier, name):
         # Prefer lexical members over free functions, as Swift does for unqualified calls.
@@ -418,20 +447,29 @@ def skip_problems(root: Path, pkg: dict, classes: dict[str, Path]) -> list[str]:
     for function_id, function in functions.items():
         if function.test_id is None:
             continue
-        pending = [(function_id, False)]
+        # XCTest runs the class's setup before the test, so a skip there skips this test (#2278).
+        pending = [(entry_point, False, False) for entry_point in (function_id, *setups.get(function.scope, []))]
         visited = set()
-        certain, ambiguous = set(), set()
+        certain, ambiguous, guessed = set(), set(), set()
         while pending:
-            current, uncertain = pending.pop()
-            if (current, uncertain) in visited:
+            current, uncertain, guess = pending.pop()
+            if (current, uncertain, guess) in visited:
                 continue
-            visited.add((current, uncertain))
+            visited.add((current, uncertain, guess))
             target = functions[current]
-            (ambiguous if uncertain else certain).update(target.skips)
+            (guessed if guess else ambiguous if uncertain else certain).update(target.skips)
             for qualifier, name in target.calls:
+                # A test class inherits XCTestCase directly: its `super` is never another class's member.
+                if qualifier == "super" and type_of(current) in classes:
+                    qualifier = "XCTestCase"
                 candidates = callees(current, qualifier, name)
                 # A matching name suffices to flag ambiguity, but not to choose a Swift overload.
-                pending.extend((candidate, uncertain or len(candidates) != 1) for candidate in candidates)
+                pending.extend((candidate, uncertain or len(candidates) != 1, guess) for candidate in candidates)
+                if qualifier and not qualifier[0].isupper() and not candidates:
+                    # The receiver may be an instance of any type with this member (#2277).
+                    pending.extend((candidate, True, True) for candidate in members.get(name, [])
+                                   if candidate[0] == current[0] or not functions[candidate].file_private)
+        # A guessed receiver reports the test but never places a skip, so it cannot silence the check below.
         placed.update(certain | ambiguous)
         test_id = function.test_id
         full_id = f"{pkg['testModule']}.{test_id}"
@@ -444,8 +482,9 @@ def skip_problems(root: Path, pkg: dict, classes: dict[str, Path]) -> list[str]:
         test_file = function_id[0].relative_to(root)
         if certain:
             errors.append(f"{test_file}: {full_id} can skip on the {leg} leg ({', '.join(sorted(certain))}); add {entry}")
-        elif ambiguous:
-            errors.append(f"{test_file}: cannot resolve the skip helper for {full_id} ({', '.join(sorted(ambiguous))}); "
+        elif ambiguous or guessed:
+            locations = ", ".join(sorted(ambiguous | guessed))
+            errors.append(f"{test_file}: cannot resolve the skip helper for {full_id} ({locations}); "
                           f"resolve the call to identify the skipping test; if it is this test, add {entry}")
     unplaced = {_location(file.relative_to(root), code, match.start())
                 for file, code in sources.items() for match in CALL_RE.finditer(code) if match[2] in SKIP_APIS} - placed
