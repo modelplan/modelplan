@@ -375,7 +375,8 @@ struct DeckTierTarget {
         if lock != nil && (previous?.inputLock != frame.inputLock || previous?.tour?.lockReason != frame.tour?.lockReason) {
             cancel(.controlDisabled)
         }
-        let reduce = deck.controls.presentation?.reduceMotion == true || deck.controls.presentation?.teMotionOff == true
+        // `reduceMotion` is already the effective value; `teMotionOff` means the user chose motion (#2608).
+        let reduce = deck.controls.presentation?.reduceMotion == true
         knob.reduceMotion = reduce
         lever.reduceMotion = reduce
         let offered = TEEffortLevel.allCases.filter { !disabled.contains("knob-tier-" + $0.code.lowercased()) }

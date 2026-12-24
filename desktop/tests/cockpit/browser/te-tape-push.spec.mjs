@@ -729,7 +729,7 @@ test('TS-20 the tour opens on numbered keys and teaches the push on step four', 
   for (let i = 0; i < 3; i++) await tour.locator('[data-tour=next]').click();
   await expect(tour.getByRole('img')).toHaveAccessibleName('第 4 步，共 5 步');
   await expect(tour.getByRole('heading')).toHaveText(/时间带/);
-  await expect(tour).toContainText('到头再推一把，看得更远');
+  await expect(tour).toContainText('到右端再往右推一下，看得更远');
   await tour.locator('[data-tour=next]').click();
   await expect(tour.getByRole('img')).toHaveAccessibleName('第 5 步，共 5 步');
   await expect(tour.getByRole('heading')).toHaveText(/速览/);

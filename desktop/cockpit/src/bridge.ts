@@ -14,7 +14,7 @@ import {validDetection,type DetectedTool} from './first-run-detection.js';
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 export interface Context { readonly sessionId:string; readonly storeEpoch:string; readonly generation:string; readonly viewRevision:string }
 export interface BridgeSource { readonly origin:string; readonly isMainFrame:boolean }
-export interface Appearance { readonly theme:'day'|'night'; readonly locale:'en'|'zh-CN'; readonly reduceMotion:boolean; readonly reduceTransparency:boolean; readonly showProjectNames:boolean; readonly teContrast?:boolean; readonly teKeySounds?:boolean; readonly teSelfTest?:boolean; readonly teMotionOff?:boolean; readonly teTour?:boolean; readonly teCanUpdate?:boolean; readonly teUpdateReminder?:string; readonly teUpdateRead?:boolean }
+export interface Appearance { readonly theme:'day'|'night'; readonly locale:'en'|'zh-CN'; readonly reduceMotion:boolean; readonly reduceTransparency:boolean; readonly showProjectNames:boolean; readonly teContrast?:boolean; readonly teKeySounds?:boolean; readonly teSelfTest?:boolean; readonly teMotionOff?:boolean; readonly teTour?:boolean; readonly teCanUpdate?:boolean; readonly teSteadyLamp?:boolean; readonly teUpdateReminder?:string; readonly teUpdateRead?:boolean }
 export type LiveAppearance = Appearance;
 /** D604: deep graphite (default) or the original side-frame grey. */
 export type Skin = 'graphite'|'grey';
@@ -136,7 +136,7 @@ export function dataFingerprint(data:unknown):string {
   for(let i=0;i<text.length;i++){hash^=text.charCodeAt(i);hash=Math.imul(hash,0x01000193)>>>0;}
   return text.length.toString(36)+':'+hash.toString(36);
 }
-const teAppearanceKeys=['teContrast','teKeySounds','teSelfTest','teMotionOff','teTour','teCanUpdate'] as const;
+const teAppearanceKeys=['teContrast','teKeySounds','teSelfTest','teMotionOff','teTour','teCanUpdate','teSteadyLamp'] as const;
 const tePresentationKeys=[...teAppearanceKeys,'teUpdateReminder','teUpdateRead'] as const;
 function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:unknown)=>void):HostMessage|null {
   if(typeof raw!=='string'||raw.length>MAX_MESSAGE_BYTES||new TextEncoder().encode(raw).length>MAX_MESSAGE_BYTES) return no('msg.size');

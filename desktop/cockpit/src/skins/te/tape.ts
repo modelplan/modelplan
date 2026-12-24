@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, teTapeWords, teTapeLegend } from '../../strings/te/quota.js';
-import { teRangeNames } from '../../strings/te/common.js';
+import { teCopy, teRangeNames } from '../../strings/te/common.js';
 import { escapeHTML, nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { dayOffset } from '../../calendar-time.js';
@@ -8,7 +8,7 @@ import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
-import { planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { lapsesAt, planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -135,7 +135,8 @@ function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefine
       bits += band(availableFrom, from, 'available') + band(from, observedEnd, 'empty-rail') + band(observedEnd, to, 'forecast');
       availableFrom = to;
     }
-    bits += band(availableFrom, end, 'available');
+    // A one-time grant is usable until it lapses; no recovery follows.
+    bits += band(availableFrom, Math.min(end, ...windows.map(lapsesAt)), 'available');
     const reset = recovery(markerWindow, now);
     // An earlier announced reset replaces the measured weekly one; the estimated cycles after it stay.
     const back = markerWindow.wire.role === 'weekly' ? Math.min(reset, earlyReset) : reset;
@@ -226,7 +227,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     // The Glance blanks or greys a lane by the limit of its own row: an old, failed or waiting one, not a reading merely past its freshness.
     const compactCurrent = !compactMark || (!row.stale && !row.failed && !row.consent);
     const metered = compactCurrent && !row.failed && !row.consent && row.account?.kind === 'api' && row.display.payAsYouGo;
-    const changes = month ? [] : [now, end, ...windows.flatMap(window => [window.reset, window.runOut ?? NaN])
+    const changes = month ? [] : [now, end, ...windows.flatMap(window => [window.reset, window.runOut ?? NaN, lapsesAt(window)])
       .filter(at => at > now && at < end)].sort((a, b) => a - b);
     const bands = changes.slice(0, -1).map((start, at) => {
       const stop = changes[at + 1];
@@ -234,7 +235,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       const available = metered || usable && !windows.some(window => window.remaining !== null && unavailable(window, start, now));
       const apiBalance = row.account?.kind === 'api' ? row.account.credits?.balance : undefined;
       if (row.failed || row.consent || (!usable && !metered && typeof apiBalance !== 'number')) return '';
-      if (row.stale) return '';
+      if (row.stale || windows.some(window => start >= lapsesAt(window))) return '';
       if (!compactCurrent) return '';
       const overage = windows.some(window => window.full && window.remaining === 0 && !(start >= window.reset));
       const hardStop = windows.some(window => window.remaining === 0 && unavailable(window, start, now));
@@ -255,10 +256,16 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       from = outage.to;
     }
     if (from < end) usablePeaks.push({ from, to: end });
-    const retained = !row.failed && !row.consent && (row.stale || (!windows.length && laneWindows.some(window => window.stale)));
+    // #2837: a failed read keeps the lane of the value its row still shows. With no such value the lane says so.
+    // Thirty days of a subscription with only shorter windows has one lane for all of them, so all of them count there.
+    const shown = month && selected && !selectedWindows?.length ? row.windows : laneWindows;
+    const lastValue = shown.some(window => window.remaining !== null) ||
+      (row.account?.kind === 'api' && typeof row.account.credits?.balance === 'number');
+    const unread = row.failed && !row.consent && !lastValue;
+    const retained = !row.consent && (row.failed ? lastValue : row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
     // A peak is published, not read: the lane keeps it while it draws availability and on the grey band of an old reading.
-    const hatched = range !== '30d' && row.account && (retained || compactCurrent && row.display.readingUsable && row.windows.some(window => window.remaining !== null));
+    const hatched = range !== '30d' && row.account && (retained && !row.failed || compactCurrent && row.display.readingUsable && row.windows.some(window => window.remaining !== null));
     const peaks = !hatched ? '' :
       rules.flatMap(peak => {
         const start = Date.parse(peak.startsAt), finish = peak.endsAt ? Date.parse(peak.endsAt) : end;
@@ -306,8 +313,13 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     const laneName = compactMark && !selected ? compactMark(row) : escapeHTML(label);
+    const cannotRead = escapeHTML(teCopy[locale].cannotRead);
+    // The Deck's published marks stay on a failed lane, as they did before it was retained.
+    const track = unread ? `<span class="te-tape-unread" data-tip="${escapeHTML(label + ' · ')}${cannotRead}${escapeHTML(unknown)}">${cannotRead}</span>` :
+      retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (compactMark || row.failed ? marks : '') :
+      monthBands + bands + peaks + gapBand + resets + marks;
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${compactMark ? `<span title="${escapeHTML(label)}">${laneName}</span>` : nameHTML(label)}
-      <div class="te-tape-track">${retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (compactMark ? marks : '') : monthBands + bands + peaks + gapBand + resets + marks}</div></div>`;
+      <div class="te-tape-track">${track}</div></div>`;
   }).join('');
   if (!html) return '';
   // One line, on the Deck's strip only. The hatching is explained where one subscription is shown.

@@ -12,7 +12,7 @@ import { ACTIONS_BOT, outsidePr, prRoute } from "./sol.mjs";
 import { CLAUDE_CODES, CLAUDE_EFFORT } from "./providers.mjs";
 
 // The failures of the jobs around the model call. The model call's own are CLAUDE_CODES.
-export const CLAUDE_JOB_CODES = Object.freeze(["PREPARE_FAILED", "OVERSIZE", "RESULT_MISSING", "RESULT_INVALID", "POST_FAILED"]);
+export const CLAUDE_JOB_CODES = Object.freeze(["PREPARE_FAILED", "RUNS_UNREADABLE", "OVERSIZE", "RESULT_MISSING", "RESULT_INVALID", "POST_FAILED"]);
 export const claudeFailure = (code) => (CLAUDE_CODES.includes(code) || CLAUDE_JOB_CODES.includes(code) ? code : "RESULT_INVALID");
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -57,10 +57,11 @@ export function decideClaude({ pr, files, items, run, repo, localScope, triggerS
 export const CLAUDE_ATTEMPTS = 3;
 export const CLAUDE_START_MS = 5 * 60000;   // the ci completion itself starts the first attempt
 export const claudeRunTitle = (n, head) => `claude review #${n} @ ${head}`;   // = run-name in pr-review-sol.yml
-// The reviewer runs that can be attempts at a head: all since its first ci run, whichever event started them. Null when they
-// could not all be read: then nothing is started.
+// The reviewer runs that can be attempts at a head: all since its newest ci run, whichever event started them; a new ci run at
+// the head starts the count again, as it starts a review. Not since the first one: a head can stay a draft for a day, and
+// GitHub lists at most 1,000 runs (#2935). Null when they could not all be read: then nothing is started.
 export async function claudeRuns(gh, ciRuns) {
-  const since = new Date(ciRuns.map((r) => r.created_at).sort()[0]).toISOString();
+  const since = new Date(ciRuns.map((r) => r.created_at).sort().at(-1)).toISOString();
   const lists = await Promise.all(["workflow_dispatch", "workflow_run"].map((event) => gh.pages(`/actions/workflows/pr-review-sol.yml/runs?event=${event}&created=${encodeURIComponent(`>=${since}`)}`, "workflow_runs", 1000)));
   return lists.every((l) => l.complete) ? lists.flatMap((l) => l.items) : null;
 }

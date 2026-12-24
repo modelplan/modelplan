@@ -943,7 +943,8 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 		return err
 	}
 	defer db.Close()
-	if !hasColumns(db, "model_usage", "model_id", "started_at", "completed_at", "output_tokens") {
+	if !hasColumns(db, "model_usage", "model_id", "started_at", "output_tokens") ||
+		(!hasColumns(db, "model_usage", "completed_at") && !hasColumns(db, "model_usage", "status")) {
 		j.unreadable = true
 		return nil // another layout: the live reader reads it as it can; the span stays owed
 	}

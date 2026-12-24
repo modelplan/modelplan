@@ -13,6 +13,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   private let animator: TEShellAnimator
   private var frameState = TEShellAnimator.Frame.rest
   private var ticker: Timer?
+  private var tickerInterval = 0.0
   private(set) var redraw = TEShellRedraw()
   private var retry: Timer?
   /// Tests stand in for the window and the drawable.
@@ -128,20 +129,34 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     drawIfOwed()
   }
 
-  @objc private func windowVisibilityChanged(_ note: Notification) { drawIfOwed() }
+  /// Occlusion starts or stops the breathing timer and draws what a hidden window missed.
+  @objc private func windowVisibilityChanged(_ note: Notification) {
+    sampleFrame()
+    drawIfOwed()
+  }
+
+  /// Tests of the breathing lamp state whether the view is seen (nil asks the window) and read the redraw timer.
+  var seenForTests: Bool?
+  var isTickingForTests: Bool { ticker != nil }
 
   private func sampleFrame() {
     if let next = animator.nextFrame() {
       frameState = next
       requestDraw()
     }
-    guard animator.isAnimating, window != nil else {
+    let transitioning = animator.isAnimating
+    let breathing = animator.isBreathing && (seenForTests ?? (window?.occlusionState.contains(.visible) == true))
+    guard transitioning || breathing, window != nil else {
       ticker?.invalidate()
       ticker = nil
       return
     }
-    guard ticker == nil else { return }
-    let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+    // Breathing alone redraws at the widget lamp's 30 fps.
+    let interval = transitioning ? 1.0 / 60 : 1.0 / 30
+    guard ticker == nil || tickerInterval != interval else { return }
+    ticker?.invalidate()
+    tickerInterval = interval
+    let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.sampleFrame() }
     }
     ticker = timer
