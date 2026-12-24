@@ -245,6 +245,8 @@ func runWidgetLogicChecks() throws {
         try expect(!DockWidgetStripKeyboard.isTabStop(surface: .expanded, place: left) && !DockWidgetStripKeyboard.isTabStop(surface: .suppressed(.fullscreen), place: left) && !DockWidgetStripKeyboard.isTabStop(surface: .sliver, place: fl), "not when shown, hidden or floating")
         try expect(DockWidgetStripKeyboard.activate(.enter, surface: .sliver, place: left) == DockWidgetStripKeyboard.Activation(intent: .reveal, focusTopKey: true), "Enter")
         try expect(DockWidgetStripKeyboard.activate(.space, surface: .sliver, place: left)?.focusTopKey == true && DockWidgetStripKeyboard.activate(.other, surface: .sliver, place: left) == nil, "Space, other keys nothing")
+        try expect(DockWidgetStripKeyboard.isTabStop(surface: .sliver, floating: false) && !DockWidgetStripKeyboard.isTabStop(surface: .sliver, floating: true), "the same rule without a saved place")
+        try expect(DockWidgetStripKeyboard.activate(.space, surface: .sliver, floating: false)?.focusTopKey == true && DockWidgetStripKeyboard.activate(.space, surface: .expanded, floating: false) == nil, "Space, only on the strip")
         var s = DockVisibilityState(policy: .widget), i = DockPresence(); i.pointer = .outside
         let c = try s.step(i, at: 0, intent: DockWidgetStripKeyboard.activate(.enter, surface: .sliver, place: left)!.intent)
         try expect(c.didReveal, "keyboard reveal needs no dwell")
@@ -263,6 +265,17 @@ func runWidgetLogicChecks() throws {
         i.pointer = .wake
         try expect(try late.step(i, at: 1.63).state == .sliver, "after 120 ms the 150 ms dwell applies again")
         try expect(try late.step(i, at: 1.79).state == .expanded, "dwell done")
+        var seen = DockVisibilityState(policy: .widget); i.pointer = .inside
+        _ = try seen.step(i, at: 0, intent: .reveal); i.pointer = .outside
+        _ = try seen.step(i, at: 1)
+        func close(_ value: TimeInterval?, _ want: TimeInterval) -> Bool { value.map { abs($0 - want) < 1e-9 } ?? false }
+        try expect(close(try seen.step(i, at: 1.5).nextDeadline, 1.53), "sampled every 30 ms while a return can reverse it")
+        try expect(close(try seen.step(i, at: 1.6).nextDeadline, 1.62), "the last sample is the end of the window")
+        try expect(try seen.step(i, at: 1.62).nextDeadline == nil, "then no deadline of its own")
+        var plain = DockVisibilityState(); i.pointer = .inside
+        _ = try plain.step(i, at: 0, intent: .reveal); i.pointer = .outside
+        _ = try plain.step(i, at: 1)
+        try expect(try plain.step(i, at: 1.5).nextDeadline == nil, "a policy without the window keeps its old deadlines")
         var m = DockWidgetStripMotion(shown: true)
         try m.setShown(false, at: 0)
         try m.setShown(true, at: 0.06)

@@ -47,8 +47,13 @@ private actor G316Engine: EngineClient {
         }
         return found
     }
+    /// Auto Layout centres alignment rectangles, not frames, and a pop-up button's frame carries a shadow margin that is
+    /// uneven on macOS 15 and even on macOS 26 (#3053). Measure what the layout aligns.
     private func centreOffset(label: NSView, control: NSView, in parent: NSView) -> CGFloat {
-        control.convert(control.bounds, to: parent).midY - label.convert(label.bounds, to: parent).midY
+        func centre(_ view: NSView) -> CGFloat {
+            parent.convert(view.alignmentRect(forFrame: view.frame), from: view.superview).midY
+        }
+        return centre(control) - centre(label)
     }
 
     func testFrameOracleDetectsAChildMovedInsideAnUnchangedContainer() {
