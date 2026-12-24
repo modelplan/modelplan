@@ -213,7 +213,7 @@ export function refresh(c: TE, deliveredAt: number) {
 
 export function fitQuotaConclusion(c: TE) {
   if (c.glance) { fitGlance(c); return; }
-  fitEntry(c.lower);
+  if (c.screenPage === 3) fitEntry(c.lower);
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
   const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');
