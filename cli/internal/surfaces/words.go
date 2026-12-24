@@ -117,6 +117,9 @@ func (b *builder) compact(to *time.Time) (value, unit rows.Text) {
 
 // windowWords name a window: short for the column (周 / 7d), long inside a sentence (周 / weekly).
 func windowWords(w rows.Window) (short, long rows.Text) {
+	if monthlyQuota(w) {
+		return text("月", "mo"), text("月", "monthly")
+	}
 	if w.DurationSeconds == nil || *w.DurationSeconds <= 0 {
 		return w.Label, w.Label
 	}
@@ -129,6 +132,36 @@ func windowWords(w rows.Window) (short, long rows.Text) {
 		return text("周", "7d"), text("周", "weekly")
 	}
 	return text(fmt.Sprintf("%d天", days), fmt.Sprintf("%dd", days)), text(fmt.Sprintf("%d天", days), fmt.Sprintf("%d-day", days))
+}
+
+// words are windowWords inside this subscription: two monthly quotas (Kiro) keep the names that tell them apart.
+func (m member) words(w rows.Window) (short, long rows.Text) {
+	short, long = windowWords(w)
+	months := 0
+	for _, other := range m.account.Windows {
+		if monthlyQuota(other) && rows.PlanWide(other) {
+			months++
+		}
+	}
+	if monthlyQuota(w) && months > 1 {
+		long = w.Label
+	}
+	return short, long
+}
+
+// joined writes the parts that say something with gap between them.
+func joined(gap string, parts ...rows.Text) rows.Text {
+	out := rows.Text{}
+	for _, part := range parts {
+		if part == (rows.Text{}) {
+			continue
+		}
+		if out != (rows.Text{}) {
+			out = plus(out, same(gap))
+		}
+		out = plus(out, part)
+	}
+	return out
 }
 
 // widgetWords name a window on a widget tile: the Glance's names, but a week is "wk" and a month "mo" in English.
@@ -233,9 +266,17 @@ func money(c rows.Credits, short bool) string {
 }
 
 func joinNames(members []member, zh, en string) rows.Text {
-	var inZH, inEN []string
+	names := []rows.Text{}
 	for _, m := range members {
-		inZH, inEN = append(inZH, m.name.ZH), append(inEN, m.name.EN)
+		names = append(names, m.name)
+	}
+	return joinTexts(names, zh, en)
+}
+
+func joinTexts(parts []rows.Text, zh, en string) rows.Text {
+	var inZH, inEN []string
+	for _, part := range parts {
+		inZH, inEN = append(inZH, part.ZH), append(inEN, part.EN)
 	}
 	return text(strings.Join(inZH, zh), strings.Join(inEN, en))
 }
