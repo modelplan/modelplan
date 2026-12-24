@@ -382,8 +382,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-top,.te-snapshot-top)[data-usage=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); font:700 11px/1.2 var(--te-font) }
 /* The absolutely positioned labels start after the first row column. Leave a gap before the daily label. */
 .te-deck :is(.te-top,.te-snapshot-top)[data-usage=true] :is(.te-screen-title,.te-snapshot-screen-title) > b { max-width:92px }
-.te-deck :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { display:grid; grid-template-columns:88px minmax(0,1fr) 84px 80px; gap:8px }
-.te-deck:lang(en) :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { grid-template-columns:88px minmax(0,1fr) 108px 80px }
+.te-deck :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { display:grid; grid-template-columns:100px minmax(0,1fr) 84px 80px; gap:8px }
+.te-deck:lang(en) :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { grid-template-columns:100px minmax(0,1fr) 108px 80px }
 .te-deck :is(.te-usage-labels,.te-snapshot-usage-labels) { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
 .te-deck :is(.te-usage-labels,.te-snapshot-usage-labels) small { color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
 .te-deck .te-usage-header-meta { display:flex; gap:8px; align-items:baseline; white-space:nowrap }

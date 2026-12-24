@@ -2075,7 +2075,7 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
         await expect(header.getByTitle(full, { exact: true })).toHaveCSS('text-overflow', 'ellipsis');
         await expect(header.locator('.te-unlisted')).toHaveText(marker);
         expect(await header.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
-        expect(await header.evaluate(node => node.offsetWidth)).toBe(88);
+        expect(await header.evaluate(node => node.offsetWidth)).toBe(100);
         await expect(header.locator('..').locator('.star')).toHaveCount(0);
       }
       expect(await rows.getByTitle('GLM-5.3-Flash', { exact: true }).evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
