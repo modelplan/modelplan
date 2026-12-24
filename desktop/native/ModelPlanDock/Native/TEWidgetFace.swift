@@ -39,10 +39,12 @@ import AppKit
             NSColor(white: dark ? 0.16 : 0.84, alpha: 1).setFill()
             NSBezierPath(roundedRect: layout.body, xRadius: 9, yRadius: 9).fill()
         }
-        // Give the antialiased rocket at least 3:1 on the silver cap at 1×.
-        (dark ? NSColor(srgbRed: 74 / 255, green: 76 / 255, blue: 80 / 255, alpha: 1)
-              : NSColor(srgbRed: 96 / 255, green: 97 / 255, blue: 99 / 255, alpha: 1)).setFill()
-        NSBezierPath(roundedRect: layout.topKey, xRadius: 4, yRadius: 4).fill()
+        if aluminium == nil {
+            // Metal draws the cap with the body; without it a flat one keeps the rocket at 3:1 or more.
+            (dark ? NSColor(srgbRed: 74 / 255, green: 76 / 255, blue: 80 / 255, alpha: 1)
+                  : NSColor(srgbRed: 96 / 255, green: 97 / 255, blue: 99 / 255, alpha: 1)).setFill()
+            NSBezierPath(roundedRect: layout.topKey, xRadius: 4, yRadius: 4).fill()
+        }
         if let tapeTime {
             let parts = Calendar.current.dateComponents([.hour, .minute], from: tapeTime)
             let time = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)

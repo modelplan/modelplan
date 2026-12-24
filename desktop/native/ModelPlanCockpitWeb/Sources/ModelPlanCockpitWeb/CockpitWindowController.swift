@@ -2060,7 +2060,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
 
   private func updateDeckShadow() {
     guard let panel = window as? CockpitPanel, let hull = deck?.shadowHull else { return }
-    panel.updateDeckShadow(hull: hull.frame, radius: hull.radius, detached: shellSession.detached)
+    panel.updateDeckShadow(hull: hull.frame, radius: hull.radius, dark: appearance.theme == .night)
   }
 
   private static func animateOpacity(of window: NSWindow, to alpha: CGFloat) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanShellInterface
 import ModelPlanTEShell
 import QuartzCore
 
@@ -40,19 +41,22 @@ import QuartzCore
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // Match the page's header and the two-point margin around its screen.
+        // Match the page's header and the two-point margin around its screen. The page writes the words on these caps.
         let keys: [CGRect] = [
             CGRect(x: 180, y: 12, width: 76, height: 24),
             CGRect(x: 264, y: 12, width: 76, height: 24),
         ]
         let glass = CGRect(x: 10, y: 42, width: bounds.width - 20, height: bounds.height - 52)
-        // The signed Glance body is taller than the square frozen material reference.
-        if let image = plate.image(size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
-                                   scale: window?.backingScaleFactor ?? 1, keys: keys, glass: glass,
-                                   reflectionHeight: 352) {
+        if let image = plate.image(.glance, size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
+                                   scale: window?.backingScaleFactor ?? 1, keys: keys, glass: glass) {
             image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         } else if let context = NSGraphicsContext.current?.cgContext {
             TEGlancePlate.draw(in: context, size: bounds.size, finish: finish)
+            NSColor(white: finish == .black ? 0.27 : 0.35, alpha: 1).setFill()
+            for key in keys {
+                let cap = CGRect(x: key.minX, y: bounds.height - key.maxY, width: key.width, height: key.height)
+                NSBezierPath(roundedRect: cap, xRadius: 4, yRadius: 4).fill()
+            }
         }
     }
 }
@@ -125,6 +129,7 @@ extension TEGlanceContent {
     private(set) var origin: TEEntryOrigin = .mark
     private(set) var placement: TEGlanceGeometry.Placement?
     private(set) var panel: TEGlancePanel?
+    private(set) var shadow: TEOuterShadowPanel?
     let body = TEGlanceBodyView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size))
     /// Where the cockpit page's Glance form goes (above the plate, same bounds).
     let contentHost = NSView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size))
@@ -153,6 +158,7 @@ extension TEGlanceContent {
         if from == 0 { setPresentation(progress: 0) }
         mountContent()
         panel.makeKeyAndOrderFront(nil)
+        placeShadow()
         if let page = content?.view, page.superview === contentHost { panel.makeFirstResponder(page) }
         startWatching()
         guard let content, from == 0 else {
@@ -197,6 +203,7 @@ extension TEGlanceContent {
     func refreshFinish() {
         guard phase != .hidden else { return }
         body.finish = environment.finish()
+        placeShadow()
         content?.finishDidChange()
     }
 
@@ -215,6 +222,7 @@ extension TEGlanceContent {
         generation += 1
         phase = .hidden
         drag = nil
+        shadow?.detach()
         panel?.orderOut(nil)
         setPresentation(progress: 0)
         if wasShown { content?.didHide() }
@@ -235,17 +243,35 @@ extension TEGlanceContent {
         value = CATransform3DScale(value, scale, scale, 1)
         return CATransform3DTranslate(value, -dx, -dy, 0)
     }
+    private func placeShadow() {
+        guard let panel else { return }
+        shadow?.place(under: panel, radius: TEGlanceGeometry.cornerRadius, cast: .window(dark: body.finish == .black))
+    }
+    /// The body and its shadow move as one: each layer with the body's transform read about its own anchor.
+    private func movingLayers() -> [(layer: CALayer, about: (CATransform3D) -> CATransform3D)] {
+        guard let layer = panel?.contentView?.layer else { return [] }
+        guard let under = shadow?.contentView?.layer else { return [(layer, { $0 })] }
+        let margin = TEOuterShadowPanel.Cast.window(dark: false).margin
+        let size = layer.bounds.size, outer = CGSize(width: size.width + 2 * margin, height: size.height + 2 * margin)
+        let dx = margin + layer.anchorPoint.x * size.width - under.anchorPoint.x * outer.width
+        let dy = margin + layer.anchorPoint.y * size.height - under.anchorPoint.y * outer.height
+        return [(layer, { $0 }), (under, { value in
+            CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-dx, -dy, 0), value),
+                                CATransform3DMakeTranslation(dx, dy, 0))
+        })]
+    }
     private func setPresentation(progress: CGFloat) {
-        guard let layer = panel?.contentView?.layer else { return }
         let frame = TEGlanceMotion.frame(progress: progress, reduceMotion: environment.reduceMotion())
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        layer.removeAllAnimations()
-        layer.opacity = Float(frame.opacity)
-        layer.sublayerTransform = transform(scale: frame.scale)
+        for (layer, about) in movingLayers() {
+            layer.removeAllAnimations()
+            layer.opacity = Float(frame.opacity)
+            layer.sublayerTransform = about(transform(scale: frame.scale))
+        }
         CATransaction.commit()
     }
     private func animate(opening: Bool, from: CGFloat) {
-        guard let layer = panel?.contentView?.layer else { return }
+        guard panel?.contentView?.layer != nil else { return }
         generation += 1
         let ticket = generation
         phase = opening ? .opening : .closing
@@ -257,15 +283,16 @@ extension TEGlanceContent {
         let timing = reduce ? CAMediaTimingFunction(name: .linear)
             : CAMediaTimingFunction(controlPoints: Float(curve.0), Float(curve.1), Float(curve.2), Float(curve.3))
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        layer.removeAllAnimations()
-        layer.opacity = Float(end.opacity)
-        layer.sublayerTransform = transform(scale: end.scale)
-        if seconds > 0 {
+        for (layer, about) in movingLayers() {
+            layer.removeAllAnimations()
+            layer.opacity = Float(end.opacity)
+            layer.sublayerTransform = about(transform(scale: end.scale))
+            guard seconds > 0 else { continue }
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = Float(start.opacity); fade.toValue = Float(end.opacity)
             let grow = CABasicAnimation(keyPath: "sublayerTransform")
-            grow.fromValue = NSValue(caTransform3D: transform(scale: start.scale))
-            grow.toValue = NSValue(caTransform3D: transform(scale: end.scale))
+            grow.fromValue = NSValue(caTransform3D: about(transform(scale: start.scale)))
+            grow.toValue = NSValue(caTransform3D: about(transform(scale: end.scale)))
             for animation in [fade, grow] {
                 animation.duration = seconds; animation.timingFunction = timing
                 layer.add(animation, forKey: "te.glance.\(animation.keyPath ?? "")")
@@ -282,6 +309,7 @@ extension TEGlanceContent {
         case .opening: phase = .open
         case .closing:
             phase = .hidden
+            shadow?.detach()
             panel?.orderOut(nil)
             content?.didHide()
             onClosed?()
@@ -319,9 +347,11 @@ extension TEGlanceContent {
             current.dy = max(0, current.start.y - point.y)
             current.lifted = current.lifted || current.dy > Self.tearOffDistance
             drag = current
-            guard current.lifted, let layer = panel.contentView?.layer else { return false }
+            guard current.lifted, panel.contentView?.layer != nil else { return false }
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            layer.sublayerTransform = transform(scale: 1, lift: max(0, current.dy - Self.tearOffDistance))
+            for (layer, about) in movingLayers() {
+                layer.sublayerTransform = about(transform(scale: 1, lift: max(0, current.dy - Self.tearOffDistance)))
+            }
             CATransaction.commit()
             return true
         case .leftMouseUp:
@@ -330,15 +360,17 @@ extension TEGlanceContent {
             current.dy = max(0, current.start.y - point.y)
             guard current.lifted || current.dy > Self.tearOffDistance else { return false }
             if current.dy >= Self.tearOffRelease { environment.route(.glanceTearOff) }
-            if phase == .open, let layer = panel.contentView?.layer {
-                let back = CABasicAnimation(keyPath: "sublayerTransform")
-                back.fromValue = NSValue(caTransform3D: (layer.presentation() ?? layer).sublayerTransform)
-                back.toValue = NSValue(caTransform3D: transform(scale: 1))
-                back.duration = environment.reduceMotion() ? 0 : Self.springBackSeconds * slowFactor
-                back.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+            if phase == .open {
                 CATransaction.begin(); CATransaction.setDisableActions(true)
-                layer.sublayerTransform = transform(scale: 1)
-                layer.add(back, forKey: "te.glance.spring")
+                for (layer, about) in movingLayers() {
+                    let back = CABasicAnimation(keyPath: "sublayerTransform")
+                    back.fromValue = NSValue(caTransform3D: (layer.presentation() ?? layer).sublayerTransform)
+                    back.toValue = NSValue(caTransform3D: about(transform(scale: 1)))
+                    back.duration = environment.reduceMotion() ? 0 : Self.springBackSeconds * slowFactor
+                    back.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+                    layer.sublayerTransform = about(transform(scale: 1))
+                    layer.add(back, forKey: "te.glance.spring")
+                }
                 CATransaction.commit()
             }
             return true
@@ -401,6 +433,7 @@ extension TEGlanceContent {
         panel.onKey = { [weak self] event in self?.key(event) ?? false }
         panel.onDrag = { [weak self] event in self?.dragEvent(event) ?? false }
         self.panel = panel
+        shadow = TEOuterShadowPanel()
         return panel
     }
 }

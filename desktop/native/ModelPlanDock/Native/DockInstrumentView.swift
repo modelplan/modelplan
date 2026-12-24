@@ -30,6 +30,8 @@ enum DockGripInk {
     public private(set) var appliedGeometryScale: CGFloat = 1
     private var teFace: TEWidgetFace?
     private let tePlate = TECompactPlate()
+    /// The screen edge the TE body touches; nil while it floats.
+    @_spi(DockResourceChecks) public private(set) var teDockedEdge: DockEdge?
     private var communityRowHeight: CGFloat = 44
     @_spi(DockResourceChecks) public var presentedNozzleDiameters: [CGFloat] { skin?.stations.map(\.diameter) ?? [] }
     /// The host resolves the destination screen even while this view is detached/collapsed.
@@ -402,9 +404,25 @@ enum DockGripInk {
         overlay.add(pulse, forKey: "dock-notice-first-appearance"); CATransaction.commit()
         return true
     }
+    /// The docked side in this view's top-left coordinates.
+    private var teDockedSide: CGRectEdge? {
+        switch teDockedEdge {
+        case .left: return .minXEdge
+        case .right: return .maxXEdge
+        case .top: return .minYEdge
+        case .bottom: return .maxYEdge
+        case nil: return nil
+        }
+    }
     public var registeredHullPath: CGPath? {
         guard !failed else { return nil }
-        if let teFace { return CGPath(roundedRect: teFace.layout.body, cornerWidth: 9, cornerHeight: 9, transform: nil) }
+        if let teFace {
+            let body = teFace.layout.body
+            let rounded = CGPath(roundedRect: body, cornerWidth: 9, cornerHeight: 9, transform: nil)
+            guard let edge = teDockedSide else { return rounded }
+            // The body goes on past the screen edge: that side has no corners.
+            return rounded.union(CGPath(rect: body.divided(atDistance: 9, from: edge).slice, transform: nil))
+        }
         guard let skin, skin.bodyPolygon.count >= 3 else { return nil }
         let path = CGMutablePath()
         path.addLines(between: skin.bodyPolygon.map { CGPoint(x: $0.x - layoutOrigin.x, y: $0.y - layoutOrigin.y) })
@@ -507,6 +525,12 @@ enum DockGripInk {
         face.deckOpen = value
         teFace = face
         needsDisplay = true
+    }
+
+    public func setTEWidgetDockedEdge(_ edge: DockEdge?) {
+        guard teDockedEdge != edge else { return }
+        teDockedEdge = edge
+        if teFace != nil { needsDisplay = true }
     }
 
     public func setTEWidgetUnread(_ value: Bool) {
@@ -898,7 +922,7 @@ enum DockGripInk {
             let hull = teFace.layout.body
             let topKey = teFace.layout.topKey.offsetBy(dx: -hull.minX, dy: -hull.minY)
             let cells = teFace.layout.tiles.map { $0.offsetBy(dx: -hull.minX, dy: -hull.minY) }
-            let plate = tePlate.image(size: hull.size, radius: 9, dark: teFace.dark,
+            let plate = tePlate.image(.widget(dockedTo: teDockedSide), size: hull.size, radius: 9, dark: teFace.dark,
                                       scale: window?.backingScaleFactor ?? 1, keys: [topKey], cells: cells)
             teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970,
                         aluminium: plate)

@@ -41,7 +41,7 @@ function finishValues(captured, theme, kind) {
 export function buildMetalScenes(shared, prototypeSHA256) {
   const captured = JSON.parse(readFileSync(source, 'utf8'));
   assert.equal(captured.prototypeSHA256, prototypeSHA256, 'Metal geometry and TE parameters come from different snapshots');
-  const { WALL89, SEAL89, PRINT89, CAST89, SLOT89, DEPTH89 } = shared.shaderConstants;
+  const { WALL89, SEAL89, PRINT89, CAST89, SLOT89 } = shared.shaderConstants;
   const [edge0, edge1] = shared.light89Smoothstep;
   const sharedValues = {
     'light.edge0': edge0,
@@ -51,11 +51,10 @@ export function buildMetalScenes(shared, prototypeSHA256) {
     'lcd.print': PRINT89,
     'pocket.cast': CAST89,
     'pocket.slot': SLOT89,
-    'pocket.depth': DEPTH89,
   };
   assert.ok(Object.values(sharedValues).every(Number.isFinite), 'missing TE scene parameter');
   const outer = section16Radius(shared.lcdRadii, shared.shaderConstants);
-  const { source: hullSource, pageSHA256, finishesSHA256, deckSHA256, referenceSHA256 } = captured.hull;
+  const { source: hullSource, pageSHA256, finishesSHA256, deckSHA256, referenceSHA256, surfaces } = captured.hull;
   const outputs = {};
   for (const theme of ['silver', 'black']) {
     const uniforms = finishValues(captured, theme, 'uniforms');
@@ -66,6 +65,9 @@ export function buildMetalScenes(shared, prototypeSHA256) {
     uniforms.uWP = wells;
 
     const material = finishValues(captured, theme, 'params');
+    for (const values of [surfaces.glance[theme], surfaces.widget[theme]]) for (const name of Object.keys(values)) {
+      assert.notEqual(values[name], material[name], name + ' repeats the Deck value');
+    }
     for (const name of Object.keys(sharedValues)) assert.equal(material[name], null, name + ' belongs to the shared parameter table');
     const scene = {
       'SPDX-License-Identifier': license,
@@ -73,15 +75,15 @@ export function buildMetalScenes(shared, prototypeSHA256) {
       theme,
       source: captured.source,
       prototypeSHA256,
-      hull: { source: hullSource, pageSHA256, finishesSHA256, deckSHA256, referenceSHA256: referenceSHA256[theme] },
+      hull: { source: hullSource, pageSHA256, finishesSHA256, deckSHA256, referenceSHA256 },
       browser: captured.browser,
       size: captured.size,
       pixels: captured.pixels,
       dpr: captured.dpr,
       uniforms: Object.fromEntries(Object.keys(uniforms).sort().map(key => [key, uniforms[key]])),
-      // The small surfaces share the hull code but keep their own finish (TECompactPlate).
-      compact: captured.hull.compact.finishes[theme],
       params: { ...material, ...sharedValues },
+      // What Glance and the edge widget change in those params (TECompactPlate).
+      surfaces: { glance: surfaces.glance[theme], widget: surfaces.widget[theme] },
     };
     outputs[theme + 'Scene'] = JSON.stringify(scene, null, 1) + '\n';
   }
