@@ -58,15 +58,29 @@ export function decide({ pr, paths, registry, event }) {
 // A pull request labelled priority:P0 takes a free Mac directly instead of waiting in its lane.
 export const takesNoLane = (pr) => (pr.labels ?? []).some((l) => l.name === "priority:P0");
 
-// An automatic start reuses what an earlier run did at this head; a start by hand and a re-run build again.
-export const reusesEarlier = (event, attempt) => event === "pull_request" && attempt === "1";
+// The earlier build this start takes over, or null to build. A start by hand builds, and so does a re-run of a run that
+// built. A re-run of a run that never built (refused, or before its Mac job) takes over a green build like a first start.
+export async function reused(gh, repo, number, sha, runId, captures, event, attempt) {
+  if (event !== "pull_request") return null;
+  const rerun = attempt !== "1";
+  if (rerun && macBuildJob(await gh.all(`/actions/runs/${runId}/jobs?filter=all`, "jobs"))) return null;
+  return doneBy(gh, repo, number, sha, runId, captures, rerun);
+}
+
+// Why this run may not build the pull request at all, or null. A base change fires no event here, so the text names the way.
+export function refusal(pr, { repo, number, sha }) {
+  if (pr.state !== "open" || pr.head.repo?.full_name !== repo) return `PR #${number} is not an open pull request from a branch of ${repo}`;
+  if (pr.base.ref !== "main") return `PR #${number}: base is not main: retarget it to main, then re-run this run`;
+  if (pr.head.sha !== sha) return `superseded, nothing built: PR #${number} is at ${pr.head.sha}, this run is for ${sha}`;
+  return null;
+}
 
 // The earlier run of this workflow that already did this job for this pull request at this head, or null.
 // ready_for_review and the label follow a push or a hand start of the same head; one Mac job per head. Newest first, and
 // a run that did nothing is passed over. When the newest build has not succeeded (failed, stopped or still running) this
-// throws: nothing is built again and the run stays red. Captures that were tried count, made or not (they are a report);
+// throws: nothing is built again and the run stays red. A re-run asked for by hand (rerun) builds instead. Captures that were tried count, made or not (they are a report);
 // only captures that no build of the head was asked for start another, and never past an older build that did not succeed.
-export async function doneBy(gh, repo, number, sha, runId, captures) {
+export async function doneBy(gh, repo, number, sha, runId, captures, rerun = false) {
   const file = MAC_PR_WORKFLOW.split("/").pop();
   const { workflow_runs: runs = [] } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&per_page=100`);
   let newest = true;
@@ -75,8 +89,8 @@ export async function doneBy(gh, repo, number, sha, runId, captures) {
     const job = macBuildJob(await gh.all(`/actions/runs/${run.id}/jobs?filter=all`, "jobs"));
     if (!job) continue;
     if (job.conclusion !== "success") {
-      if (!newest) return null;
-      throw new Error(`run ${run.id} already builds or built this head and has not succeeded; nothing is built again: re-run it, or push`);
+      if (!newest || rerun) return null;
+      throw new Error(`run ${run.id} already builds or built this head and has not succeeded; nothing is built again: re-run this run once run ${run.id} has succeeded, or push`);
     }
     newest = false;
     if (!captures || job.steps?.some((s) => [CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP].includes(s.name) && s.conclusion === "success")) return run.id;
@@ -97,9 +111,8 @@ async function main() {
     throw new Error(`start this on the pull request's branch: the dispatched ref is at ${RUN_SHA}, not at ${SHA}`);
   const gh = client({ repo, token, api });
   const pr = await gh.get(`/pulls/${PR}`);
-  if (pr.state !== "open" || pr.base.ref !== "main" || pr.head.repo?.full_name !== repo)
-    throw new Error(`PR #${PR} is not an open pull request into main from a branch of ${repo}`);
-  if (pr.head.sha !== SHA) throw new Error(`superseded, nothing built: PR #${PR} is at ${pr.head.sha}, this run is for ${SHA}`);
+  const refused = refusal(pr, { repo, number: PR, sha: SHA });
+  if (refused) throw new Error(refused);
 
   const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 << 20 });
   const list = (...args) => git(...args).split("\0").filter(Boolean);
@@ -107,8 +120,8 @@ async function main() {
   const paths = list("diff", "--no-renames", "--name-only", "-z", base, SHA);
   const registry = JSON.parse(readFileSync(REGISTRY, "utf8"));
   let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
-  if (mac && reusesEarlier(EVENT, RUN_ATTEMPT)) {
-    const done = await doneBy(gh, repo, Number(PR), SHA, RUN_ID, captures);
+  if (mac) {
+    const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, captures, EVENT, RUN_ATTEMPT);
     if (done) { mac = false; captures = false; why = `run ${done} already did this job for this head`; }
   }
   let tsv = "";

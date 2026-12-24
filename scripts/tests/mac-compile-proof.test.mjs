@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP, doneBy, reusesEarlier } from "../mac-compile/pr.mjs";
+import { CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP, decide, doneBy, refusal, reused } from "../mac-compile/pr.mjs";
 import * as R from "../merge-gates/rules.mjs";
 
 const conf = R.parseDesignConf(readFileSync(new URL("../merge-gates/design-paths.conf", import.meta.url), "utf8"));
@@ -128,9 +128,41 @@ test("point 7: one head, one Mac job, whichever of its two events came first", a
     }
     assert.equal(await second(otherId, build(), true), null, "no build of this head was asked for captures");
   }
-  assert.equal(reusesEarlier("pull_request", "1"), true);
-  assert.equal(reusesEarlier("pull_request", "2"), false, "a re-run builds again");
-  assert.equal(reusesEarlier("workflow_dispatch", "1"), false, "a start by hand builds again");
+  const gh = { get: async () => ({ workflow_runs: [macRun(5)] }), all: async () => [build()] };
+  const start = (event, attempt) => reused(gh, REPO, 7, H, "99", false, event, attempt);
+  assert.equal(await start("pull_request", "1"), 5);
+  assert.equal(await start("pull_request", "2"), null, "a re-run of a run that built builds again");
+  assert.equal(await start("workflow_dispatch", "1"), null, "a start by hand builds again");
   const workflow = readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8");
   assert.ok(workflow.includes(`- name: ${CAPTURES_TRIED_STEP}\n`), "the planner knows the step by this name");
+});
+
+test("B1: a head refused for its base is planned by a re-run after the retarget", async () => {
+  const at = { repo: REPO, number: 7, sha: H };
+  const pull = (ref) => ({ state: "open", draft: false, labels: [], body: "", base: { ref }, head: { sha: H, repo: { full_name: REPO } } });
+  const sentence = "base is not main: retarget it to main, then re-run this run";
+  assert.equal(refusal(pull("feature/below"), at), `PR #7: ${sentence}`);
+  assert.equal(refusal(pull("main"), at), null);
+  for (const file of ["../merge-gates/native-stacks.mjs", "../../docs/mac-ci.md"]) assert.ok(readFileSync(new URL(file, import.meta.url), "utf8").includes(sentence), file);
+  const gh = { get: async () => ({ workflow_runs: [macRun(10, { conclusion: "failure" })] }), all: async () => [{ name: "plan", conclusion: "failure" }] };
+  assert.equal(await reused(gh, REPO, 7, H, "10", false, "pull_request", "2"), null, "nothing to take over");
+  assert.equal(decide({ pr: pull("main"), paths: ["desktop/native/Package.swift"], registry: { surfaces: [] }, event: "pull_request" }).mac, true);
+});
+
+// The reviewer's sequence: A fails, B refuses, A is re-run and green, B is re-run and green; the gate reads B.
+test("B2: the action a refused run names turns the gate green", async () => {
+  const jobs = { 10: [build("failure")], 11: [{ name: "plan", conclusion: "failure" }] };
+  const gh = { get: async () => ({ workflow_runs: [macRun(10), macRun(11)] }), all: async (path) => jobs[/runs\/(\d+)\//.exec(path)[1]] };
+  const start = (id, attempt) => reused(gh, REPO, 7, H, String(id), false, "pull_request", attempt);
+  await assert.rejects(start(11, "1"), /re-run this run once run 10 has succeeded, or push/);
+  assert.equal(await start(11, "2"), null, "while the head is still red, a re-run of B builds");
+  assert.equal(await start(10, "2"), null, "A built, so its re-run builds again");
+  jobs[10] = [build()];
+  const gate = async (b) => {
+    const runs = [macRun(10), macRun(11, { conclusion: b })];
+    return evaluate({ runs: [ci, ...runs], macBuild: await R.newestMacBuild([...runs].reverse(), async (r) => jobs[r.id]) });
+  };
+  assert.equal((await gate("failure")).state, R.FAILURE);
+  assert.equal(await start(11, "2"), 10, "B takes over the green build, no third Mac job");
+  assert.equal((await gate("success")).state, R.SUCCESS);
 });

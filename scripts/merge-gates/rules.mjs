@@ -192,7 +192,7 @@ export const MAC_UNAFFECTED = Object.freeze([
   /(^|\/)(AGENTS|CLAUDE|README)(\.[\w-]+)?\.md$/,
   /^(docs|data|reader|changelog\.d|claude-code|skills|\.claude-plugin|\.agents)\//,
   /^codex\/(?!cli-pin\.json$)/,
-  // The web cockpit, its tests and their shared tables: their Linux checks judge them until the merge group (#3032 review
+  // The web cockpit, its tests and their shared tables: their Linux checks judge them until the main train after the merge (#3032 review
   // point 2 and its ruling). MAC_READS names the files in these folders that the Mac job does read.
   /^desktop\/cockpit\//,
   /^desktop\/tests\/(cockpit|shared)\//,

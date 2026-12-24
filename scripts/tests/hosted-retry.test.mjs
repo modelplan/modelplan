@@ -651,3 +651,15 @@ test("#2613 item 2: a raced dispatch does not hide the valid acquisition retry",
     assert.equal(reads, 2);
   }
 });
+
+test("#3032 F3: a mac pr run that got no hosted Mac is retried although its reporting jobs failed with it", async () => {
+  const { job } = fixtures.smoke;
+  const { gh } = worker(desktopRun());
+  const reporter = (name, id) => ({ ...fixtures.ran.job, id, name, workflow_name: "mac pr", status: "completed", conclusion: "failure" });
+  const missed = { ...job, name: "mac / build", workflow_name: "mac pr" };
+  const reporters = [reporter("mac / verdict", 1), reporter("mac pr result", 2), reporter("design captures (report only)", 3)];
+  assert.equal(await readCapacityOnly(gh, [missed, ...reporters]), true);
+  assert.equal(await readCapacityOnly(gh, [missed, ...reporters, reporter("plan", 4)]), false, "a failed plan is a failure of its own");
+  assert.equal(await readCapacityOnly(gh, reporters), false, "nothing was missed");
+  assert.equal(await readCapacityOnly(gh, [missed, { ...reporters[0], workflow_name: "desktop" }]), false, "only for mac pr");
+});

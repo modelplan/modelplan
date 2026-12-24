@@ -32,7 +32,7 @@ permissions:
 jobs:
   build:
     # The image of the captures and of the hosted compile before #3032, with its default Xcode: on macOS 26 the capture
-    # windows never became visible. The merge group's native-headless judges the newest Xcode.
+    # windows never became visible. This is Swift 6.1; only the main train, after the merge, judges the newest Xcode.
     runs-on: macos-15
     # Compile and tests have 90 minutes. Captures, when asked for, have their own 35 on top (the step limits below).
     timeout-minutes: ${{ inputs.captures == 'true' && 125 || 90 }}

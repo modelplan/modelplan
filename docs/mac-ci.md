@@ -872,7 +872,7 @@ the harness files and the verifier it runs are `main`'s.
    `scripts/merge-gates/rules.mjs`). It is not needed only when every changed file is provably unaffected
    (`MAC_UNAFFECTED`) and the body declares no capture. The web cockpit (`desktop/cockpit/`), its tests and their shared
    tables (`desktop/tests/cockpit/`, `desktop/tests/shared/`) and the TE drawings that no Swift file reads are among
-   them: their Linux checks judge them until the merge group. A file of those folders that a Swift source, a Swift test
+   them: their Linux checks judge them until the main train, after the merge. A file of those folders that a Swift source, a Swift test
    or the job's planner reads counts all the same; `MAC_READS` lists them, and a test finds the reads and fails on one
    the list misses. Shared schemas, generators, build settings, other test fixtures and any unknown path count, and so
    does a list of 3000 or more files, which GitHub cuts off. A change of the approved target alone
@@ -882,9 +882,12 @@ the harness files and the verifier it runs are `main`'s.
    configurations, and always `desktop/native` and `ModelPlanAppIntegration`, which share one scratch. A run that did
    nothing is passed over, and nothing older than a build that did not succeed is reused. When the newest build of the
    head failed, was stopped or still runs, such a later event builds nothing and its run is red: one head, one Mac job.
-   Captures that were tried are not made again by an event. A re-run or a hand start builds again.
-2. **`mac / build`** (`macos-15` with the image's default Xcode, named in the run summary; the merge group judges the newest
-   Xcode) checks again that the head is
+   Captures that were tried are not made again by an event. To turn such a red run green, re-run that run once the run
+   it names has succeeded, or push: a re-run of a run that never built takes over a green build of the head (and builds
+   when there is none). A re-run of a run that built, and a hand start, build again. A pull request whose base is not
+   `main` is refused; base is not main: retarget it to main, then re-run this run (a base change starts nothing).
+2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
+   the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
    It builds once, runs the headless leg and the `desktop/native` checks and the tests of the touched packages, and then
    makes the [design captures](design-captures.md) when the pull request needs them. Compile, contract checks and tests

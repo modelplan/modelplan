@@ -49,10 +49,14 @@ export async function capacityNotes(gh, jobs, eligible = unstarted) {
 
 export const isCapacityMiss = (job, notes, eligible = unstarted) => !job?.invalid && eligible(job) && notes.has(job.id);
 
+// "mac pr" jobs that only report the Mac job's result: when it never got a Mac, they fail with it.
+const MAC_PR_REPORTERS = new Set(["mac / verdict", "mac pr result", "design captures (report only)"]);
+const reportsOnly = (job) => job.workflow_name === "mac pr" && job.status === "completed" && MAC_PR_REPORTERS.has(job.name);
+
 // The failed-jobs endpoint retries the entire failed set. Only use the capacity budget
 // when every job it would retry is a confirmed acquisition miss.
 export async function readCapacityOnly(gh, jobs) {
-  const failed = retryJobs(jobs);
+  const failed = retryJobs(jobs).filter((job) => !reportsOnly(job));
   if (!failed.length || !failed.every(unstarted)) return false;
   const notes = await capacityNotes(gh, failed);
   return failed.every((job) => isCapacityMiss(job, notes));
