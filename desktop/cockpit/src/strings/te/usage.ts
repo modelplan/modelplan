@@ -19,7 +19,7 @@ export const teUsageWords = {
     hourly: "每小时", daily: "每天", noRecord: "没有记录",
     historyConsent: "请在设置中允许读取本地历史", historyMissing: "没有找到本地历史", historyFormat: "暂不支持本地历史格式", historyUnavailable: "本地历史不可用", historyPending: "正在等待本地历史", historyPartial: "本地历史不完整", historyEmpty: "近 30 天本机没有记录", historyNotCounted: "本地历史有记录，但还没有计入这里的合计", historyNotOffered: "ModelPlan 无法读取这个工具的本机用量",
     notAllowed: "还没允许", notCounted: "未计入", notCountedFor: "未计入：{tools}", notCountedOne: "未计入：1 个工具", notCountedCount: "未计入：{n} 个工具", notProvided: "不提供", incomplete: "不完整", off: "已关闭", cannotRead: "读不到", pending: "还没读取", historyNotAllowedFor: "历史待授权：{tools}", historyNotAllowedCount: "历史待授权：{n} 个工具", listSeparator: "、",
-    tokens: "token", output: "输出 token", outputShort: "输出", empty: "没有用量记录", noFigures: "暂无可合计的数字", noToday: "还没有今天的记录", noTodayHome: ["还没有今天的记录"], noModels: "没有型号明细", noAccountBreakdown: "没有按账号划分的时间明细", noTimeBreakdown: "没有时间明细",
+    tokens: "token", output: "输出 token", outputShort: "输出", empty: "没有用量记录", noFigures: "还没有可合计的数字", noToday: "还没有今天的记录", noTodayHome: ["还没有今天的记录"], noModels: "没有型号明细", noAccountBreakdown: "没有按账号划分的时间明细", noTimeBreakdown: "没有时间明细",
     waiting: "等你同意", estimateLabel: "估算", peak: "斜线 = 高峰", priceStale: "价格可能已过期",
   },
 } as const;

@@ -132,7 +132,7 @@ for (const [locale, one, two, count, single] of [['en', 'Not counted: Grok Build
 const titles = markup => [...markup.matchAll(/data-height="[^"]*" title="([^"]*)"/g)].map(match => match[1]);
 const blocks = (locale, states) => [[now, '30d'], [now, 'today'], [now + 86_400_000, 'today']]
   .map(([instant, range]) => all([grok], [grok], locale, undefined, states, instant, range).lower);
-for (const [locale, sentence] of [['en', 'No figures to total yet'], ['zh-CN', '暂无可合计的数字']]) {
+for (const [locale, sentence] of [['en', 'No figures to total yet'], ['zh-CN', '还没有可合计的数字']]) {
   const words = teUsageWords[locale];
   for (const state of ['partial', 'stale', 'denied', 'not_supported_yet', 'off', 'privacy_blocked']) {
     test(`R1: All with a "${state}" tool and no figure does not say that nothing was recorded (${locale})`, () => {
