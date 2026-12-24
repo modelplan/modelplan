@@ -37,7 +37,7 @@ type zcodeJourneyReply struct {
 
 // zcodeJourneyReplies: what the vendor says at each step. The names are the registry's `answer`.
 var zcodeJourneyReplies = map[string]zcodeJourneyReply{
-	"":              {account: "journey-a", status: http.StatusOK, session: 37, weekly: 12},
+	"":              {account: "journey-a", status: http.StatusOK, session: 47, weekly: 12},
 	"unreachable":   {account: "journey-a", status: http.StatusServiceUnavailable},
 	"sign-in-ended": {account: "journey-a", status: http.StatusUnauthorized},
 	"recovered":     {account: "journey-a", status: http.StatusOK, session: 29, weekly: 13},
