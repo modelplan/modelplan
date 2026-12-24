@@ -37,6 +37,19 @@ final class DeclaredCapabilityTests: XCTestCase {
         XCTAssertFalse(try own("claude", "claude.account_usage.saved_login"))
     }
 
+    /// Issue #2984: another tool's saved login is asked for by its own provider and scope together, and only for the two listed.
+    func testASavedLoginIsNamedByItsProviderAndScopeTogether() throws {
+        func saved(_ provider: String, _ scope: String) throws -> Bool {
+            ProcessEngineClient.isSavedLogin(try .init(operationId: "op", provider: provider, scope: scope, interactive: true))
+        }
+        XCTAssertTrue(try saved("claude", "claude.account_usage.saved_login"))
+        XCTAssertTrue(try saved("zai", "zai.account_usage.saved_login"))
+        XCTAssertFalse(try saved("claude", "zai.account_usage.saved_login"))
+        XCTAssertFalse(try saved("zai", "claude.account_usage.saved_login"))
+        XCTAssertFalse(try saved("zai", "zai.account_usage.api_key"))
+        XCTAssertFalse(try saved("codex", "codex.account_usage.saved_login"))
+    }
+
     /// The consent of an own key's scope is enough; another tool's login still needs its own Keychain choice.
     func testOnlyAnOwnKeyIsPermittedWithoutAKeychainChoice() throws {
         func permits(_ provider: String, _ path: String, state: WireConsentState = .allowed, keychain: WireKeychainChoice? = nil, asked: String? = nil) throws -> Bool {
