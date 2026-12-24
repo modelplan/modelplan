@@ -68,7 +68,7 @@ import ModelPlanWire
 
     static func state(_ sub: SettingsSubscription, hidden: Bool, language: SettingsLanguage) -> String {
         let t = TESettingsText(english: language == .english)
-        if hidden { return t("隐藏 · 不读", "Hidden · not read") }
+        if hidden { return t("隐藏 · 不读", "Hidden · reading paused") }
         switch sub.source {
         case .fresh: return sub.payAsYouGo ? t("正常 · 按量付费", "OK · pay as you go") : t("正常", "OK")
         case .stale: return t("读数偏旧", "Reading is old")

@@ -642,7 +642,7 @@ struct StatusNoticePresentation {
             let name = SettingsText(member.name(english: true), member.name(english: false))
             if hidden.contains(member.id) {
                 return .init(name: name, source: nil, lastRead: nil, nextRefresh: nil,
-                             state: .init("Hidden", "已隐藏"))
+                             state: .init("Hidden · reading paused", "已隐藏"))
             }
             guard let row = admitted[member.id] else { return nil }
             let state: SettingsText
@@ -659,7 +659,7 @@ struct StatusNoticePresentation {
         let presentIDs = Set(composition.accountMembers.members.map(\.id))
         let hiddenReaders: [SettingsReaderDiagnostic] = settings.editor.context.subscriptions
             .filter { hidden.contains($0.id) && !presentIDs.contains($0.id) }
-            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden", "已隐藏")) }
+            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden · reading paused", "已隐藏")) }
         let allReaders = readers + hiddenReaders
         // G3-67: About's copied diagnostics come from the running engine: the server version of the accepted hello, the
         // tools whose consent is allowed, and the coarse classes of the accepted row reasons.

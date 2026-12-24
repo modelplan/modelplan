@@ -175,9 +175,10 @@ export function subscriptionPanel(post: (message: string) => void) {
             signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : words[primary]) : ''}</div></div>${disclosure}`;
       }).join('') : detected.length ? '' : empty(words.empty, words.emptyHint)) +
       (detected.length ? heading(words.detected, '') + detected.map(tool =>
+        // The row names the route in short words; the Add step shows the full reading location.
         `<div class="te-sub-manage-row" data-hidden="${tool.dismissed === true}" data-sub-row="${html(tool.id)}"><span></span><span></span>
         <span class="te-sub-summary"><span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name">${nameHTML(tool.name, 'b')}
-          ${nameHTML(tool.localLocation || tool.location, 'small')}</span></span>
+          ${nameHTML(tool.routes[0] ? routeName(tool.routes[0]) : words.noRoute, 'small')}</span></span>
         <span class="te-sub-status" data-state="${tool.status}">${html(tool.dismissed ? words.hiddenNotRead : words[tool.status])}</span>
         <div class="te-sub-row-action">${tool.dismissed ? button(words.show, 'restore', tool.id, 'te-sub-outline', words.showRow.replace('{name}', () => tool.name)) : button(words.add, 'pick', tool.id, 'te-sub-outline', words.connect.replace('{name}', () => tool.name))}</div></div>`).join('') : '');
     const screen = `<div class="te-sub-manage-screen" data-role="te-sub-manager">${adding ? choice || add : list}</div>`;

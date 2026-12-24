@@ -42,7 +42,7 @@ test('D25: TE subscription management discloses one route at a time and waits fo
   expect(await page.evaluate(() => window.sent)).toHaveLength(0);
   await clickControl(page, page.getByRole('button', { name: 'Agree and connect' }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'allow' });
-  await clickControl(page, page.getByRole('button', { name: 'Remove', exact: true }));
+  await clickControl(page, page.getByRole('button', { name: 'Remove…', exact: true }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'codex', value: 'remove' });
   await expect(page.getByRole('button', { name: 'Confirm removal' })).toHaveCount(0);
 
@@ -460,7 +460,7 @@ test('P2-43: a hidden subscription stays in the list at its place, dimmed, unche
   await expect(page.locator('details')).toHaveCount(0);
   const check = page.getByRole('checkbox', { name: /Claude Code/ });
   await expect(check).toHaveAttribute('aria-checked', 'false');
-  await expect(page.locator('[data-sub-row=claude] .te-sub-status')).toContainText('Hidden · not read');
+  await expect(page.locator('[data-sub-row=claude] .te-sub-status')).toContainText('Hidden · reading paused');
   expect(await page.locator('[data-sub-row=claude] .te-sub-name b').evaluate(el => getComputedStyle(el).opacity)).toBe('0.4');
   expect(await page.locator('[data-sub-row=claude] .te-sub-mark').evaluate(el => getComputedStyle(el).opacity)).toBe('0.4');
   expect(await page.locator('[data-sub-row=codex] .te-sub-name b').evaluate(el => getComputedStyle(el).opacity)).toBe('1');
@@ -591,6 +591,35 @@ for (const [locale, label] of [['en', 'Replace or remove key…'], ['zh-CN', '�
     await expect(key).toHaveText(label);
     expect(await key.evaluate(node => [node.scrollWidth <= node.clientWidth, node.scrollHeight <= node.clientHeight]))
       .toEqual([true, true]);
+  });
+}
+
+// Ruling on the design check at fa876a0d: the key that opens the removal sheet says more is to come.
+for (const [locale, label] of [['en', 'Remove…'], ['zh-CN', '移除…']]) {
+  test(`the row key that opens the removal sheet carries an ellipsis (${locale})`, async ({ page }) => {
+    await openReview(page, locale, [reviewTool('codex', { actions: ['remove'] })]);
+    await page.locator('button[data-sub-action=expand]').press('Enter');
+    await expect(page.locator('.te-sub-disclosure-actions button[data-sub-action=remove]')).toHaveText(label);
+  });
+}
+
+for (const [locale, route, paused] of [['en', 'Local sign-in', 'Hidden · reading paused'], ['zh-CN', '本机登录', '隐藏 · 不读']]) {
+  test(`found and hidden rows are read whole (${locale})`, async ({ page }) => {
+    const found = (id, extra) => reviewTool(id, { attached: false, status: 'waiting', actions: ['allow'], ...extra });
+    await openReview(page, locale, [
+      found('codex', { localLocation: 'Codex local app server (account/rateLimits/read)' }),
+      found('antigravity', { localLocation: 'Antigravity language server at 127.0.0.1 or the local Antigravity CLI' }),
+      found('kimi', { dismissed: true, actions: ['restore'] })]);
+    const lines = page.locator('.te-sub-manage-row .te-sub-name small');
+    await expect(lines).toHaveCount(3);
+    for (const line of await lines.all()) await expect(line).toContainText(route);
+    const status = page.locator('[data-sub-row=kimi] .te-sub-status');
+    await expect(status).toHaveText(paused);
+    for (const box of [...await lines.all(), status]) {
+      expect(await box.evaluate(node => [node, ...node.querySelectorAll('*')]
+        .every(part => part.scrollWidth <= part.clientWidth || getComputedStyle(part).display === 'inline'))).toBe(true);
+    }
+    expect((await status.boundingBox()).height).toBeLessThan(20);
   });
 }
 

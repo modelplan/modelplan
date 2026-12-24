@@ -578,6 +578,12 @@ private actor CardDismissalClient: EngineClient {
         let saved = try XCTUnwrap(editor.snapshot)
         let catalogue = app.composition.presentedContent.snapshot.inputs.map(\.id)
         XCTAssertFalse(try saved.preferences.presentedSubscriptionIDs(catalogue).contains(memberID))
+        // The classic Settings window reads the hidden row in the approved English words.
+        func paused() -> Bool {
+            (editor.context.readerDiagnostics).contains { $0.state?.english == "Hidden · reading paused" }
+        }
+        for _ in 0..<100 where !paused() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(paused(), "\(editor.context.readerDiagnostics)")
         app.refreshFromCockpit("all")
         app.refreshFromCockpit(memberID)
         try await Task.sleep(for: .milliseconds(300))

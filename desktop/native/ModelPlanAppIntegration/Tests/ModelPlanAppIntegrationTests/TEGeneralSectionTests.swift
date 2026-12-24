@@ -442,6 +442,7 @@ import ModelPlanWire
     func testDiagnosticsReadsHiddenAsNotReadAndFailureAsItsCause() {
         let hidden = SettingsSubscription(id: "kimi", name: .init("Kimi", "Kimi"), vendor: "kimi", source: .fresh, tool: "kimi")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: true, language: .chinese), "隐藏 · 不读")
+        XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: true, language: .english), "Hidden · reading paused")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .chinese), "正常")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .english), "OK")
         let original = TEWindowFrame.latinFont
@@ -482,6 +483,8 @@ import ModelPlanWire
         for language in [SettingsLanguage.english, .chinese] {
             for tool in tools {
                 fits(TEDiagnosticsSection.readerName(tool).value(language), design.nameWidth)
+                let paused = SettingsSubscription(id: tool, name: .init(tool, tool), source: .fresh, tool: tool)
+                fits(TEDiagnosticsSection.state(paused, hidden: true, language: language), status)
                 for code in codes {
                     let reader = SettingsSubscription(id: tool, name: .init(tool, tool), source: .unavailable,
                                                       causeCode: code, tool: tool)
