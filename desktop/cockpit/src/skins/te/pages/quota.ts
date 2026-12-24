@@ -297,7 +297,10 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const note = c.note ? tapeNoteText(locale, c.note, c.local) : '';
   const title = [heading, note || noticeLine].filter(Boolean).join(' · ');
   const stampHTML = previewAt ? `<span class="te-tape-preview"><span data-role="tape-preview-word">${preview}</span> <span class="te-tape-plate">${html(stamp)}</span></span>` : '';
-  const factHTML = previewAt ? stampHTML + (eventHTML ? ' · ' + eventHTML : '') : eventHTML || html(heading);
+  // #2708: names that do not fit the line give way to their number (fitQuotaConclusion); the title keeps them.
+  const headingHTML = named && heading === noticeHeading ?
+    `<span data-compact="${html(events.expiredCount(old.length))}" title="${html(heading)}">${html(heading)}</span>` : html(heading);
+  const factHTML = previewAt ? stampHTML + (eventHTML ? ' · ' + eventHTML : '') : eventHTML || headingHTML;
   const more = note ? `<span class="te-tape-note">${html(note)}</span>` : !previewAt && !event && noticeDetail ? `<span>${html(noticeDetail)}</span>` : '';
   const lineHTML = factHTML + (more ? `<small class="te-conclusion-more"> · ${more}</small>` : '');
   const shape = note || previewAt ? '' : event?.kind === 'forecast' ? ' te-run-out-conclusion' : more ? ' te-notice-conclusion' : '';

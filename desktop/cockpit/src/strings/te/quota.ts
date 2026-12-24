@@ -201,6 +201,8 @@ export const teGlanceConclusion = {
     confirmedShort: (time: string) => `reset ${time} (confirmed)`,
     page: (page: number) => ` (page ${page})`,
     expired: (names: string, count: number) => `${names} ${count > 1 ? 'readings are' : 'reading is'} out of date`,
+    // Deck, when the names do not fit the line.
+    expiredCount: (count: number) => `${count} ${count > 1 ? 'readings are' : 'reading is'} out of date`,
   },
   'zh-CN': {
     unavailable: '现在都用不了 · 恢复时间未知',
@@ -218,6 +220,7 @@ export const teGlanceConclusion = {
     confirmedShort: (time: string) => `${time} 重置（已确认）`,
     page: (page: number) => `（第 ${page} 页）`,
     expired: (names: string) => `${names} 读数过期`,
+    expiredCount: (count: number) => `${count} 个读数过期`,
   },
 } as const;
 

@@ -156,3 +156,66 @@ test('D791 D887 TE Deck explains rebuilt quota expiry alone and beside a current
     });
   }
 });
+
+// Design review of #2785 (R1): a sentence naming the old subscriptions that does not fit the Deck line gives way to their
+// number; it is never clipped, and the hover title still names every one.
+for (const [theme, locale] of ['night', 'day'].flatMap(theme => ['en', 'zh-CN'].map(locale => [theme, locale]))) {
+  const finish = theme === 'day' ? 'silver' : 'black';
+  test(`#2708: the Deck counts out-of-date subscriptions it cannot name in the line (${finish}, ${locale})`, async ({ page }) => {
+    const zh = locale === 'zh-CN';
+    const rebuilt = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display-rebuilt.json', import.meta.url)));
+    const [expired] = rebuilt.result.data.projection.rows;
+    const at = Date.parse(captured.quotaDisplay.at(-1).from);
+    await page.clock.setFixedTime(at);
+    await page.addInitScript(() => {
+      window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } };
+    });
+    await page.goto('/?skin=te&pageId=' + pageId + '&form=deck');
+    const send = rawCommands();
+    const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+    expect(await receive('load', { appearance: { ...appearance, theme, locale }, shell })).toBe(true);
+    expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+    expect(await receive('seen', { ids: [] })).toBe(true);
+
+    const data = sampleWithDetails();
+    data.subscriptions = [];
+    const current = data.projection.rows[1];
+    const observedAt = new Date(at).toISOString();
+    const until = new Date(at + 60_000).toISOString();
+    Object.assign(current, { id: 'cursor', name: { en: 'Cursor', zh: 'Cursor' }, state: 'fresh', expiresAt: null });
+    const [account] = current.accounts;
+    Object.assign(account, { observedAt, freshUntil: until, valueState: 'current' });
+    for (const window of account.windows) {
+      Object.assign(window, { role: 'weekly', durationSeconds: 604_800, observedAt, current: true, validUntil: until, resetsAt: until, displayUntil: until });
+    }
+    account.quotaDisplay = quotaTimeline(current, account, [], at);
+    // Twins are two accounts of one tool; their plans tell them apart.
+    const claude = structuredClone(expired);
+    Object.assign(claude, { id: 'claude', name: { en: 'Claude Code', zh: 'Claude Code' } });
+    claude.accounts = ['Max', 'Pro'].map((plan, index) => ({ ...structuredClone(expired.accounts[0]),
+      subscriptionRef: 'c' + String(index).padStart(15, '0'), accountLocator: null, plan: { id: plan.toLowerCase(), name: { en: plan, zh: plan } } }));
+    const codex = structuredClone(expired);
+    Object.assign(codex, { id: 'codex', name: { en: 'Codex', zh: 'Codex' } });
+    codex.accounts[0].subscriptionRef = null;
+    const long = 'Synthetic subscription with a long name';
+    const other = { ...structuredClone(codex), id: 'other', name: { en: long, zh: long } };
+
+    const headline = page.locator('.te-quota-conclusion');
+    for (const [rows, names] of [[[claude], ['Claude Code Max', 'Claude Code Pro']],
+      [[claude, codex], ['Claude Code Max', 'Claude Code Pro', 'Codex']],
+      [[claude, codex, other], ['Claude Code Max', 'Claude Code Pro', 'Codex', long]]]) {
+      data.projection.rows = [...rows, current];
+      expect(await receive('display', { data })).toBe(true);
+      const named = zh ? `${names.join('、')} 读数过期` : `${names.join(', ')} readings are out of date`;
+      const counted = zh ? `${names.length} 个读数过期` : `${names.length} readings are out of date`;
+      for (const name of names) await expect(headline).toHaveAttribute('title', new RegExp(name));
+      // In Chinese two or three of these names still fit and stay named.
+      const shown = zh && !names.includes(long) ? named : counted;
+      await expect.poll(() => headline.evaluate(heading => {
+        const words = heading.cloneNode(true);
+        words.querySelector('.te-conclusion-more')?.remove();
+        return { text: words.textContent, clipped: heading.scrollWidth > heading.clientWidth };
+      }), { timeout: 2000 }).toEqual({ text: shown, clipped: false });
+    }
+  });
+}
