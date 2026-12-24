@@ -39,6 +39,11 @@
    "wordingKey": "reader_error.keychain_confirmation_needed"
   },
   {
+   "code": "keychain_not_found",
+   "class": "needs-consent",
+   "wordingKey": "reader_error.keychain_not_found"
+  },
+  {
    "code": "no_key",
    "class": "not-configured",
    "wordingKey": "reader_error.no_key"
@@ -152,6 +157,11 @@
    "code": "keychain_unavailable",
    "class": "unavailable",
    "wordingKey": "reader_error.keychain_unavailable"
+  },
+  {
+   "code": "keychain_temporarily_unavailable",
+   "class": "unavailable",
+   "wordingKey": "reader_error.keychain_temporarily_unavailable"
   },
   {
    "code": "other",
