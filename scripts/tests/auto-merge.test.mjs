@@ -10,6 +10,8 @@ import { EVIDENCE_TTL, evidenceFile, formatEvidence, parseEvidence, readinessMar
 import { REMOVAL_FIELDS } from "../auto-merge/queue-removals.mjs";
 import os from "node:os";
 import path from "node:path";
+// #2565: the replay of real cases runs in the same step of repo-checks.yml.
+import "./auto-merge-replay.test.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { autoMergeProblems, parseWorkflowYaml, workflowProblems, AUTO_MERGE_PATH } from "../workflow-policy.mjs";
 
