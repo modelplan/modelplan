@@ -2017,6 +2017,16 @@ test("test-build-walkthrough resolves its subject once to a full sha before any 
   assert.doesNotMatch(text.split("\n  walkthrough:\n")[1], /steps\.find\.outputs/, "the jobs read the resolved outputs, not their own");
 });
 
+// #3091: the daily run walks one leg at a time, so it holds two hosted Macs at most (geometry runs beside it). A
+// dispatch is release evidence somebody waits for and is not limited.
+test("test-build-walkthrough: only the scheduled run is throttled (#3091)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+  const parsed = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8"));
+  assert.ok(parsed.doc, parsed.error ?? "no parsed document");
+  const limit = parsed.doc.jobs.walkthrough.strategy["max-parallel"];
+  assert.equal(limit, "${{ github.event_name == 'schedule' && 1 || 256 }}", "256 is the most legs a matrix can have");
+  assert.equal(parsed.doc.jobs["notch-geometry"].needs, "resolve", "geometry runs beside the legs");
+});
+
 test("D587 WP2: only a push-to-main/dispatch workflow may use the coalescing main-train group", () => {
   const jobs = "jobs:\n  a:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@8a22050adc0cbcc85e4159e54cbd50647245b6c0\n";
   const wf = (on, conc) => `name: t\n${on}\npermissions:\n  contents: read\n${conc}\n${jobs}`;
