@@ -22,9 +22,9 @@ import ModelPlanWire
         var isAwayFromMark: Bool { isDetached || grown }
         private(set) var attachRequests: [Bool] = []
         func setAttached(_ attached: Bool) { attachRequests.append(attached) }
-        /// P2-50: what each open was told about Glance's place (nil: not from Glance).
-        private(set) var glanceFrames: [CGRect?] = []
-        func growFromGlance(_ frame: CGRect?) { glanceFrames.append(frame) }
+        /// P2-50: what each open or move was told about Glance (nil: not from Glance).
+        private(set) var glances: [CockpitDeckPlacement.Entry?] = []
+        func growFromGlance(_ glance: CockpitDeckPlacement.Entry?) { glances.append(glance) }
         var deckFrame: CGRect?
         private(set) var goesHome = 0
         func goHome() { goesHome += 1 }
@@ -134,8 +134,8 @@ import ModelPlanWire
         content.route?(.glanceToDeck)
         XCTAssertEqual(glance.phase, .hidden, "Glance hands off to the Deck")
         XCTAssertEqual(console.shows, 1, "the Deck opens")
-        // P2-50 rule 3: the Deck is told Glance's own place, so it grows there and does not read a remembered one.
-        XCTAssertEqual(console.glanceFrames.last ?? nil, glanceFrame, "the open from Glance carries Glance's frame")
+        // P2-50 rule 3: the Deck is told Glance's own place, so a never dragged one grows there.
+        XCTAssertEqual(console.glances.last ?? nil, .glanceExpand(glanceFrame), "the open from Glance carries Glance's frame")
         XCTAssertEqual(content.hides, 3)
         // #2624: the mark closes the open Deck and does not turn it into the Glance; the next press looks again.
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
@@ -150,11 +150,24 @@ import ModelPlanWire
         XCTAssertTrue(app.teDeckAsksToClose())
         XCTAssertFalse(console.isShowing)
         XCTAssertFalse(app.teDeckAsksToClose(), "nothing is left to close")
+        // #2624: pulled down 100 pt and let go, the Deck is told where Glance was let go (it followed after the first 24).
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseDown, on: button)))
+        XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
+        content.ready?()
+        await waitFor(.open, glance)
+        let rest = try XCTUnwrap(glance.placement?.frame)
+        for (type, y) in [(NSEvent.EventType.leftMouseDown, 380), (.leftMouseDragged, 280), (.leftMouseUp, 280)] as [(NSEvent.EventType, CGFloat)] {
+            _ = glance.dragEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: 176, y: y), modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        XCTAssertTrue(console.isShowing)
+        XCTAssertEqual(console.glances.last ?? nil, .glanceReleased(rest.offsetBy(dx: 0, dy: -76)))
+        XCTAssertNil(glance.releasedFrame, "only while the tear-off is routed")
     }
 
     /// From #2386 (its design finding B1), for a Deck with no remembered place: a menu opens it on the display the menu was
     /// used on, the shortcut on the widget's. #2624: a press on another display brings the open Deck there. The remembered
-    /// place per display is #2634.
+    /// place per display: `CockpitTEDeckPlaceTests`.
     func testP250TheMenuOpensOnTheDisplayItWasUsedOnAndAPressBringsTheDeckOver() async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-menu-display-" + UUID().uuidString)
@@ -301,13 +314,25 @@ import ModelPlanWire
                 console.deckFrame = nil
             }
         }
-        console.isDetached = false
-        XCTAssertTrue(press(on: a))
-        console.deckFrame = deckOnA
+        for (moves, detached) in [(1, false), (2, true)] {
+            console.isDetached = detached
+            XCTAssertTrue(press(on: a))
+            console.deckFrame = deckOnA
+            XCTAssertTrue(press(on: b))
+            XCTAssertTrue(console.isShowing)
+            XCTAssertEqual(console.goesHome, moves, "open on A: it moves, detached \(detached)")
+            XCTAssertEqual(openedOn.last ?? nil, b.frame, "to B, detached \(detached)")
+            console.requestClose()
+            console.deckFrame = nil
+        }
+        // #2624: dragged onto A, the Deck's put back and snap are A's, although the widget is on B; A unplugged, they are B's.
+        console.isDetached = true
         XCTAssertTrue(press(on: b))
-        XCTAssertTrue(console.isShowing)
-        XCTAssertEqual(console.goesHome, 1, "open on A: it moves")
-        XCTAssertEqual(openedOn.last ?? nil, b.frame, "to B")
+        app.deckTookDisplay(a.frame)
+        console.onShowingChanged?()
+        XCTAssertEqual(app.cockpitStatusScreen, a.frame, "a detached Deck keeps the display it stands on")
+        app.statusDisplays = { [b] }
+        XCTAssertEqual(app.cockpitStatusScreen, b.frame, "the removed display is no target")
     }
 
     /// Six subscriptions, read now: more than four, so each has a row of its own and there is no second page.

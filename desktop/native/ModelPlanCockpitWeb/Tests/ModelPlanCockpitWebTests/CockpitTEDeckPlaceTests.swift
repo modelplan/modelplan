@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import Foundation
+import XCTest
+
+@testable import ModelPlanCockpitWeb
+
+/// #2634, the place rules and the two-display rows of the table in #2624, on the real controller with the TE Deck: one place
+/// per display, changed only by the user's drag; let go near the place under the mark it counts as never dragged; a press on
+/// another display brings the open Deck to its place there; an unplugged display. The pure rules: `CockpitDeckPlacementTests`.
+@MainActor final class CockpitTEDeckPlaceTests: XCTestCase {
+  /// A: the built-in display with the mark. B: a larger display to its right.
+  private let a = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 949), identity: "A")
+  private let b = CockpitScreen(frame: CGRect(x: 1512, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: 1512, y: 0, width: 2560, height: 1415), identity: "B")
+  private let mark = CGRect(x: 700, y: 949, width: 28, height: 24)
+  private let placeOnA = CGPoint(x: 100, y: 100), placeOnB = CGPoint(x: 2000, y: 300)
+
+  /// What the app tells the controller: the connected displays and the display of the press (`cockpitStatusScreen`).
+  @MainActor private final class Desk {
+    var displays: [CockpitScreen]
+    var target: CGRect
+    init(_ displays: [CockpitScreen], target: CockpitScreen) { self.displays = displays; self.target = target.frame }
+  }
+  private func deck(_ desk: Desk, _ session: CockpitShellSession) throws -> CockpitWindowController {
+    _ = NSApplication.shared
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-deck-place-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let html = Data("<!doctype html><title>synthetic</title>".utf8)
+    try html.write(to: root.appendingPathComponent("index.html"))
+    let manifest = try JSONSerialization.data(withJSONObject: [
+      "schemaVersion": 1, "edition": "official", "interfaceOnly": true, "files": ["index.html": VerifiedCockpitBundle.digest(html)],
+    ])
+    try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
+    let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+    let mark = self.mark
+    let page = CockpitWindowController(bundle: bundle, context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
+      appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: .teBlack), shellSession: session,
+      anchor: { mark }, statusScreen: { desk.target }, openPoint: { nil })
+    page.screens = { desk.displays }
+    page.onDisplayTaken = { desk.target = $0 }
+    return page
+  }
+  private func remember(_ origin: CGPoint, on screen: CockpitScreen, in session: CockpitShellSession) {
+    session.remember(origin, arrangement: CockpitDeckPlacement.key(for: screen), on: screen.frame)
+  }
+  private func place(on screen: CockpitScreen, in session: CockpitShellSession) -> CGPoint? {
+    session.origin(for: CockpitDeckPlacement.key(for: screen), on: screen.frame)
+  }
+  /// The place of a Deck that was never dragged on `screen`.
+  private func underMark(_ screen: CockpitScreen) throws -> CGRect {
+    let anchor = screen.frame.intersects(mark) ? mark : CockpitShellLayout.menuBarEdgeAnchor(screen: screen)
+    return try XCTUnwrap(CockpitShellLayout.fit(usable: screen.visibleFrame, anchor: anchor, shutterClosed: false,
+                                                basis: CockpitSizeBasis(screens: [a, b]), usesTE: true)).frame
+  }
+  /// Drags the title strip until the Deck's top-left corner is at that of `frame`, and lets go.
+  private func drag(_ page: CockpitWindowController, to frame: CGRect) throws {
+    let start = try XCTUnwrap(page.window).frame
+    let grab = CGPoint(x: start.minX + 60, y: start.maxY - 30)
+    let drop = CGPoint(x: grab.x + frame.minX - start.minX, y: grab.y + frame.maxY - start.maxY)
+    page.titleDrag(.began, point: grab)
+    page.titleDrag(.moved, point: drop)
+    page.titleDrag(.ended, point: drop)
+  }
+
+  /// "Place: one per display, changed only by dragging": Center, Move to display, the detach key and a close move or end the
+  /// open Deck and write nothing.
+  func testOnlyTheUsersDragChangesAPlace() throws {
+    let desk = Desk([a, b], target: a), session = CockpitShellSession()
+    let page = try deck(desk, session)
+    defer { page.discard() }
+    page.open()
+    XCTAssertTrue(page.isAttached, "never dragged")
+    XCTAssertEqual(try XCTUnwrap(page.placement()).frame, try underMark(a))
+    page.setAttached(false)
+    XCTAssertFalse(session.hasRecords, "the detach key writes nothing")
+    let home = try underMark(a)
+    try drag(page, to: CGRect(origin: placeOnA, size: home.size))
+    XCTAssertEqual(place(on: a, in: session), placeOnA, "the drag does")
+    page.centerCockpit()
+    XCTAssertNotEqual(try XCTUnwrap(page.placement()).frame.origin, placeOnA, "centred")
+    page.centerCockpit(onDisplay: b.frame)
+    XCTAssertTrue(b.frame.contains(try XCTUnwrap(page.placement()).frame), "a relayout keeps it where the command put it")
+    XCTAssertNil(place(on: b, in: session))
+    page.closeAnimated()
+    XCTAssertEqual(place(on: a, in: session), placeOnA)
+    XCTAssertNil(place(on: b, in: session), "a close remembers nothing")
+    for (screen, expected) in [(a, placeOnA), (b, try underMark(b).origin)] {
+      desk.target = screen.frame
+      let next = try deck(desk, session)
+      next.open()
+      XCTAssertEqual(try XCTUnwrap(next.placement()).frame.origin, expected, "the next open on \(screen.frame)")
+      next.discard()
+    }
+  }
+
+  /// "Dropped within 32 pt of that place it snaps and counts as never dragged", on the display it is let go on, wherever the
+  /// drag began and whichever display the app aimed at; the other display keeps its place. It does not close and does not
+  /// become the Glance.
+  func testADropNearThePlaceUnderTheMarkResetsThatDisplayOnly() throws {
+    for (from, to) in [(a, a), (a, b), (b, a), (b, b)] {
+      for (offset, snaps) in [(CGVector(dx: 20, dy: -20), true), (CGVector(dx: 0, dy: -36), false)] {
+        let state = "from \(from.identity ?? "") to \(to.identity ?? ""), \(offset)"
+        let desk = Desk([a, b], target: from), session = CockpitShellSession()
+        remember(placeOnA, on: a, in: session); remember(placeOnB, on: b, in: session)
+        let page = try deck(desk, session)
+        defer { page.discard() }
+        page.open()
+        XCTAssertFalse(page.isAttached, "fixture: at its place, \(state)")
+        let home = try underMark(to), dropped = home.offsetBy(dx: offset.dx, dy: offset.dy)
+        try drag(page, to: dropped)
+        XCTAssertEqual(page.isAttached, snaps, state)
+        XCTAssertEqual(place(on: to, in: session), snaps ? nil : dropped.origin, state)
+        XCTAssertEqual(try XCTUnwrap(page.placement()).frame, snaps ? home : dropped, state)
+        let other = to == a ? b : a
+        XCTAssertEqual(place(on: other, in: session), other == a ? placeOnA : placeOnB, "the other display, \(state)")
+        XCTAssertFalse(page.isClosing, state)
+        XCTAssertEqual(desk.target, to.frame, state)
+      }
+    }
+  }
+
+  /// "press a cell, row or key on this display | Deck open on another display | the Deck moves to its place on this display".
+  func testAPressOnAnotherDisplayBringsTheOpenDeckToItsPlaceThere() throws {
+    for dragged in [false, true] {
+      let desk = Desk([a, b], target: a), session = CockpitShellSession()
+      remember(placeOnA, on: a, in: session)
+      if dragged { remember(placeOnB, on: b, in: session) }
+      let page = try deck(desk, session)
+      defer { page.discard() }
+      page.open()
+      desk.target = b.frame
+      page.goHome()
+      XCTAssertEqual(page.isAttached, !dragged)
+      let home = try underMark(b).origin
+      XCTAssertEqual(try XCTUnwrap(page.placement()).frame.origin, dragged ? placeOnB : home, "its place on B, dragged \(dragged)")
+      desk.target = a.frame
+      page.goHome()
+      XCTAssertEqual(try XCTUnwrap(page.placement()).frame.origin, placeOnA, "and back to its place on A")
+      XCTAssertEqual(place(on: a, in: session), placeOnA)
+      XCTAssertEqual(place(on: b, in: session), dragged ? placeOnB : nil, "a move writes nothing")
+      XCTAssertNil(session.openingDisplay)
+    }
+  }
+
+  /// "pull the Glance down | becomes the Deck where you let go, and remembers it": from a closed Deck, and with the Deck open on
+  /// the other display.
+  func testAPulledGlanceIsRememberedWhereItWasLetGo() throws {
+    let released = CGRect(x: 2600, y: 800, width: 368, height: 424)
+    for open in [false, true] {
+      let desk = Desk([a, b], target: a), session = CockpitShellSession()
+      let page = try deck(desk, session)
+      defer { page.discard() }
+      if open { page.open() }
+      desk.target = b.frame
+      session.nextGlance = .glanceReleased(released)
+      if open { page.goHome() } else { page.open() }
+      XCTAssertNil(session.nextGlance)
+      let frame = try XCTUnwrap(page.placement()).frame
+      XCTAssertEqual(frame, CockpitDeckPlacement.grownFrame(from: released, size: frame.size, displays: [a, b]), "open \(open)")
+      XCTAssertEqual(place(on: b, in: session), frame.origin, "open \(open)")
+      XCTAssertNil(place(on: a, in: session))
+      XCTAssertFalse(page.isAttached)
+    }
+  }
+
+  /// A removed display: the open Deck takes its own place on the display that is left, also when that one moves to the origin
+  /// of the arrangement, and nothing is written; the display that comes back has its place again.
+  func testAnUnpluggedDisplayGivesTheDeckBackToTheOtherDisplaysPlace() throws {
+    let moved = CockpitScreen(frame: CGRect(x: 0, y: 0, width: 2560, height: 1440), visibleFrame: CGRect(x: 0, y: 0, width: 2560, height: 1415), identity: "B")
+    let desk = Desk([a, b], target: a), session = CockpitShellSession()
+    remember(placeOnA, on: a, in: session); remember(placeOnB, on: b, in: session)
+    let page = try deck(desk, session)
+    defer { page.discard() }
+    page.open()
+    XCTAssertFalse(page.leaveRemovedDisplay(), "both displays are there")
+    desk.displays = [moved]; desk.target = moved.frame
+    XCTAssertTrue(page.leaveRemovedDisplay())
+    XCTAssertEqual(try XCTUnwrap(page.placement()).frame.origin, CGPoint(x: placeOnB.x - 1512, y: placeOnB.y), "its place on B, where B is now")
+    XCTAssertFalse(page.leaveRemovedDisplay(), "once")
+    desk.displays = [a, b]; desk.target = a.frame
+    page.goHome()
+    XCTAssertEqual(try XCTUnwrap(page.placement()).frame.origin, placeOnA, "A is back")
+    XCTAssertEqual(place(on: b, in: session), placeOnB)
+    // Only the lost display had a place: under the mark on the one that is left.
+    let lone = Desk([a, b], target: b), only = CockpitShellSession()
+    remember(placeOnB, on: b, in: only)
+    let second = try deck(lone, only)
+    defer { second.discard() }
+    second.open()
+    lone.displays = [a]; lone.target = a.frame
+    XCTAssertTrue(second.leaveRemovedDisplay())
+    XCTAssertTrue(second.isAttached)
+    XCTAssertNil(place(on: a, in: only))
+    XCTAssertEqual(place(on: b, in: only), placeOnB)
+  }
+
+  /// A place that is mostly off screen is shown pulled into view, and stays what the user made it.
+  func testAPlaceOffScreenIsPulledIntoViewWithoutBeingRewritten() throws {
+    let desk = Desk([a, b], target: a), session = CockpitShellSession()
+    remember(CGPoint(x: -9000, y: 9000), on: a, in: session)
+    let page = try deck(desk, session)
+    defer { page.discard() }
+    page.open()
+    let frame = try XCTUnwrap(page.placement()).frame
+    XCTAssertGreaterThanOrEqual(CockpitScreenSelection.visibleFraction(frame, in: [a.visibleFrame]), 0.5)
+    XCTAssertEqual(place(on: a, in: session), CGPoint(x: -9000, y: 9000))
+  }
+}

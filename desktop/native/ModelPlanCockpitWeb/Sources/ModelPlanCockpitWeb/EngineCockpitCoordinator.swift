@@ -38,7 +38,7 @@ import ModelPlanWire
   var closeCanBeUndone: Bool { get }
   /// #2624: another window lies over a part of this one.
   var isOverlapped: Bool { get }
-  /// #2624: the open window goes to its attached place on the app's target display, without a flight.
+  /// #2624: the open window goes to its place on the app's target display, without a flight.
   func goHome()
   /// b9-owner-81: the cockpit is the key window of the active app, i.e. in front of the user. False for a covered one.
   var isInFront: Bool { get }
