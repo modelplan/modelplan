@@ -35,6 +35,7 @@ const CLIENT_ONLY = new Map([
   ["reader_key", "plain capability name gating the readerkey/* methods on the client side"],
   ["memberRefreshV1", "client opt-in the server reads from clientCapabilities, not an advertised feature"],
   ["readerKeyVaultV1", "client opt-in (P2-54): declared only by an app with a Keychain vault for the pasted keys; gates readerkey/handoff, moved and kept"],
+  ["desktopNoticesV1", "client opt-in echoed by a writable engine for desktopNotices/configure and the consent-fenced active notice set"],
   ["unreadRecordsV1", "client opt-in (P2-29): the server echoes it only to a client that declares it and then adds projection.unread, which feeds the menu-bar dot (P2-38)"],
 ]);
 
