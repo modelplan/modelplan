@@ -1612,7 +1612,28 @@ function jobDraftGuarded(lines) {
     || lines.some((l) => DISPATCH_ONLY_IF.test(l));                                  // dispatch-only job
 }
 
-export function draftGuardProblems(text) {
+// #3044: the one macOS job that the label `pictures` starts for a draft head: design-captures. Its whole condition is pinned
+// line for line, so the label, the same-repository head and the other-label exclusion cannot be dropped or widened unnoticed.
+export const DESIGN_CAPTURES_PATH = ".github/workflows/design-captures.yml";
+export const DESIGN_CAPTURES_IF = [
+  "    if: >-",
+  "      github.event_name != 'pull_request' ||",
+  "      (github.event.pull_request.number != 2466 &&",
+  "      (github.event.action != 'labeled' || github.event.label.name == 'pictures') &&",
+  "      (!github.event.pull_request.draft ||",
+  "      (github.event.pull_request.head.repo.full_name == github.repository &&",
+  "      contains(github.event.pull_request.labels.*.name, 'pictures'))))",
+].join("\n");
+
+// The job's own `if:` with its continuation lines.
+function jobIfBlock(lines) {
+  const start = lines.findIndex((l) => /^    if:/.test(l));
+  if (start === -1) return "";
+  const end = lines.findIndex((l, i) => i > start && !/^      /.test(l));
+  return lines.slice(start, end === -1 ? lines.length : end).join("\n");
+}
+
+export function draftGuardProblems(text, path = "") {
   const problems = [];
   const on = topLevelBlock(text, "on");
   if (!on || !/\bpull_request\b/.test(on) || !runsMacos(text)) return problems;
@@ -1621,7 +1642,9 @@ export function draftGuardProblems(text) {
   }
   for (const job of jobBlocks(text)) {
     if (!jobRunsMacos(job.lines)) continue;
-    if (!jobDraftGuarded(job.lines)) {
+    if (path === DESIGN_CAPTURES_PATH && job.name === "design-captures") {
+      if (jobIfBlock(job.lines) !== DESIGN_CAPTURES_IF) problems.push("macOS job design-captures must carry exactly the reviewed condition (DESIGN_CAPTURES_IF): a draft only with the label pictures and a head of this repository");
+    } else if (!jobDraftGuarded(job.lines)) {
       problems.push(`macOS job ${job.name} runs on draft PRs; add "if: github.event_name != 'pull_request' || !github.event.pull_request.draft" (or collapse the matrix to ubuntu on drafts)`);
     }
   }
