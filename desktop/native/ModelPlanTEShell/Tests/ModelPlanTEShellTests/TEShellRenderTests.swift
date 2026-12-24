@@ -112,6 +112,41 @@ final class TEShellRenderTests: XCTestCase {
     }
   }
 
+  /// The blasted grain is part of the approved material: a cheaper way to draw it keeps its strength. Standard deviation of
+  /// the luminance of bare plate patches with the light slope taken out, in steps of 255.
+  func testBlastGrainKeepsItsStrength() throws {
+    let r = try renderer()
+    // Device pixels: x, y, side, then the approved value of silver and of black.
+    let patches: [Double: [(box: [Int], approved: [Double])]] = [
+      2: [([136, 676, 24], [3.18, 1.96]), ([1240, 1150, 24], [2.34, 1.39])],
+      1: [([108, 404, 24], [3.03, 1.71]), ([620, 572, 14], [2.39, 1.43])],
+    ]
+    for (finish, theme) in ["silver", "black"].enumerated() {
+      let scene = try TEShellScene.bundled(theme)
+      for (dpr, areas) in patches {
+        let img = try r.render(scene, dpr: dpr)
+        for area in areas {
+          let (left, top, side) = (area.box[0], area.box[1], area.box[2])
+          var values: [(x: Double, y: Double, v: Double)] = []
+          for row in 0..<side {
+            for column in 0..<side {
+              let p = img.pixel(left + column, top + row)
+              values.append((Double(column) - Double(side - 1) / 2, Double(row) - Double(side - 1) / 2,
+                             0.2126 * Double(p.r) + 0.7152 * Double(p.g) + 0.0722 * Double(p.b)))
+            }
+          }
+          let mean = values.reduce(0) { $0 + $1.v } / Double(values.count)
+          let squares = values.reduce(0) { $0 + $1.x * $1.x }
+          let slopeX = values.reduce(0) { $0 + $1.x * $1.v } / squares
+          let slopeY = values.reduce(0) { $0 + $1.y * $1.v } / squares
+          let rest = values.map { $0.v - mean - slopeX * $0.x - slopeY * $0.y }
+          let deviation = (rest.reduce(0) { $0 + $1 * $1 } / Double(rest.count)).squareRoot()
+          XCTAssertEqual(deviation, area.approved[finish], accuracy: 0.03 * area.approved[finish], "\(theme) \(dpr)x \(area.box)")
+        }
+      }
+    }
+  }
+
   func testOverrideChangesOnlyItsParameter() throws {
     let s = try TEShellScene.bundled("silver")
     let base = try TEShellParams.pack(s.params)
