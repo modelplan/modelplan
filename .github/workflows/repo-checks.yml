@@ -267,6 +267,8 @@ jobs:
       # pinned commits (a mismatch fails) and compared with upstream (a change is a warning; the weekly run turns it into work).
       - name: "source-policy: route selector pins (D507 amendment)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # Reads the public pinned files; about 66 reads, 60 an hour without it.
         run: |
           set -eu
           node --test scripts/tests/route-selectors.test.mjs scripts/tests/freshness.test.mjs
