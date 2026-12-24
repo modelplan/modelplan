@@ -66,7 +66,7 @@ test('an exhausted week still stops a subscription whose MCP count is left or us
     assert.equal(displayedWindow(row).wire.id, 'weekly');
     assert.equal(row.display.available, false);
     assert.equal(row.display.state, 'used_up');
-    assert.match(line([row], 'en'), /^Nothing available now · earliest: zai back /);
+    assert.match(line([row], 'en'), /^None available · zai back /);
   }
 });
 

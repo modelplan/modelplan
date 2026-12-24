@@ -412,7 +412,7 @@ test('D757: the Glance conclusion waits for all currently exhausted windows', as
   expect(await receive('display', { data })).toBe(true);
   const clock = await page.evaluate(at => new Date(at).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false }), last);
   const conclusion = page.locator('[data-role=glance-conclusion]');
-  await expect(conclusion).toHaveText('Nothing available now · earliest: Codex back ' + clock);
+  await expect(conclusion).toHaveText('None available · Codex back ' + clock);
   account.windows[1].resetsAt = null;
   expect(await receive('display', { data })).toBe(true);
   await expect(conclusion).toHaveText('Nothing available now · return time unknown');
@@ -437,7 +437,7 @@ test('Glance recovery follows overlapping hard-limit forecasts and preserves gap
     const clock = await page.evaluate(value => new Date(value).toLocaleTimeString('en', {
       hour: '2-digit', minute: '2-digit', hour12: false,
     }), at);
-    await expect(conclusion).toHaveText('Nothing available now · earliest: Codex back ' + clock);
+    await expect(conclusion).toHaveText('None available · Codex back ' + clock);
   };
   await expectRecovery(last);
   forecast.runsOutAt = first;
@@ -1199,7 +1199,8 @@ for (const locale of ['en', 'zh-CN']) {
         ['Antigravity', 'long', zh ? '3天' : '3d', zh ? '三天' : 'Three days'],
         ...(all.length > 5 ? [['Gemini', 'short', zh ? '日' : 'day', zh ? '每日' : 'Daily'], ['Grok', 'short', zh ? '日' : 'day', zh ? '每日' : 'Daily']] : [])]) {
         const own = cell(page, member, column);
-        await expect(own.locator('[data-role=glance-back]')).toHaveText(new RegExp(`^${word}($| )`));
+        // In Chinese "3天 · 3天后" has no room, so the wait stands alone.
+        await expect(own.locator('[data-role=glance-back]')).toHaveText(zh && word === '3天' ? '3天后' : new RegExp(`^${word}($| )`));
         await expect(own).toHaveAttribute('title', full);
         await expect(row(page, member)).toHaveAccessibleName(new RegExp(full));
         expect(await uncut(own.locator('.te-reading-clip'))).toBe(true);
@@ -1238,5 +1239,54 @@ for (const locale of ['en', 'zh-CN']) {
     expect(await receive('display', { data: one(67) })).toBe(true);
     await expect(page.locator('.te-glance-row').filter({ hasText: '67%' })).toHaveCount(1);
     await expect(page.locator(`[data-role=glance-row-open][data-window="${window}"]`)).toBeFocused();
+  });
+}
+
+// #2733: three text faults in the pictures of 1ce9f2e4.
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN';
+  const show = async (page, receive, members) => {
+    expect(await receive('display', { data: scene(members) })).toBe(true);
+    await settle(page);
+  };
+
+  test(`#2733: with everything used up the line keeps its time (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const words = page.locator('[data-role=glance-conclusion] .te-name');
+    await show(page, receive, [['codex', 'Codex', 'Pro', ['w', 0, 1]]]);
+    const time = await page.evaluate(([at, locale]) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false }),
+      [new Date(now.getTime() + HOUR).toISOString(), locale]);
+    await expect(words).toHaveText(zh ? `现在都用不了 · 最早 Codex ${time} 恢复` : `None available · Codex back ${time}`);
+    expect(await uncut(words)).toBe(true);
+    if (zh) return;
+    // A long name and a date leave no room for the opening words; the time stays, and the whole sentence is the tooltip.
+    await show(page, receive, [['copilot', 'GitHub Copilot', 'Pro', ['m', 0, 732]]]);
+    await expect(words).toHaveText(/^GitHub Copilot back Dec [4-6] \d\d:\d\d$/);
+    expect(await uncut(words)).toBe(true);
+    await expect(words).toHaveAttribute('title', /^None available · GitHub Copilot back Dec /);
+  });
+
+  test(`#2733: the run-out beside a single subscription's window is whole, without its basis (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const pace = page.locator('.te-glance-pace').first();
+    for (const [window, words] of [[['h', 40, 4, 2], zh ? /^约 \d\d:\d\d 用完$/ : /^Runs out ~\d\d:\d\d$/],
+      [['m', 40, 480, 240], zh ? /^约 11月1[3-5]日 \d\d:\d\d 用完$/ : /^Out ~Nov 1[3-5] \d\d:\d\d$/]]) {
+      await show(page, receive, [['kimi', 'Kimi', 'Pro', window]]);
+      await expect(pace).toHaveText(words);
+      expect(await pace.evaluate(node => node.scrollHeight <= node.clientHeight && node.scrollWidth <= node.clientWidth)).toBe(true);
+    }
+  });
+
+  test(`#2733: a three-day window does not read its length twice (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const cell = page.locator('.te-glance-dense[data-reading$=":t"]');
+    for (const [left, words] of [[80, zh ? '3天后' : '3d · in 3d'], [100, zh ? '3天后' : 'in 3d']]) {
+      await show(page, receive, [codex, max, pro, zcode, ['antigravity', 'Antigravity', 'Pro', ['t', left, 62]]]);
+      await expect(cell.locator('[data-role=glance-back]')).toHaveText(words);
+      expect(await uncut(cell.locator('.te-reading-clip'))).toBe(true);
+    }
   });
 }

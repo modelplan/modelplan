@@ -97,8 +97,10 @@ function denseCell(c: TE, row: QuotaRow, cell: ReturnType<typeof denseCells>['ce
   const [whole, brief] = known ?? ['', ''];
   // A quota now billed says so with its return time, main number or not.
   const billed = window.full && window.remaining === 0;
-  // The word for a window the title does not name stays, white number or not.
-  const forms = !(main || billed) || kept || !known ? (named ? [] : [prefix]) :
+  // The word for a window the title does not name stays, white number or not. Where that word is itself a length of
+  // time ("3d"), the bare wait never follows it ("3d 3d"): without room for both, the wait stands alone.
+  const forms = !(main || billed) || kept || !known ? (named ? [] : [prefix]) : !named && /^\d/.test(prefix) ?
+    [[lead, whole].filter(Boolean).join(' · '), ...billed ? [[words.payg, whole].join(' · '), [words.payg, brief].join(' '), words.payg] : [whole]] :
     [[lead, whole].filter(Boolean).join(' · '), [lead, brief].filter(Boolean).join(' '), lead, ...(named || lead === prefix ? [] : [prefix])];
   const back = depleted ? '' : forms[0] ? `<small data-role="glance-back" data-forms="${html(JSON.stringify(forms))}">${html(forms[0])}</small>` : '';
   const used = Number.isFinite(window.reset) && until > 0 ? teGlanceUsed(c, prefix, until) : [prefix, known?.[0] ?? c.text('used')].filter(Boolean).join(' · ');
@@ -181,7 +183,7 @@ export function glanceSingleHTML(c: TE, row: QuotaRow, now: number) {
       <span class="te-glance-owner">${html(c.local(row.row.name))}</span><strong>${nameHTML(windowName(c, window), 'span', 'te-reading-name')}${chevron}</strong>
       <small class="te-glance-plan">${html(teWindowPeriod(c.appearance.locale, window.wire.durationSeconds))}</small>
       <span class="te-glance-cell" data-column="short">${value(c, window, row, now, false, window === main, '', true)}</span>
-      <small class="te-glance-pace">${html(quotaPace(c, window, row, now))}</small></button></div></div>`).join('');
+      <small class="te-glance-pace">${html(quotaPace(c, window, row, now, false))}</small></button></div></div>`).join('');
 }
 
 /** #2607: the last line names the subscriptions it stands for, used up first, then running out, and opens the Deck. */
@@ -319,7 +321,9 @@ function conclusion(c: TE, scope: readonly QuotaRow[], { ordered: events, allBlo
       const at = windows.every(window => window.full || window.remaining !== 0 || window.reset > now) ? nextUnblockedReset(windows, now) : undefined;
       return at === undefined ? [] : [{ row, at }];
     }).sort((a, b) => a.at - b.at)[0];
-    return { text: restore ? nameHTML(words.earliest(memberName(c, restore.row), tapeEventTime(locale, restore.at, now, false, false, teTapeWeekdayWidth[locale]).text)) : html(words.unavailable) };
+    if (!restore) return { text: html(words.unavailable) };
+    const forms = words.earliest(memberName(c, restore.row), tapeEventTime(locale, restore.at, now, false, false, teTapeWeekdayWidth[locale]).text);
+    return { text: `<span class="te-name" data-forms="${html(JSON.stringify(forms))}" title="${html(forms[0]!)}">${html(forms[0]!)}</span>` };
   }
   // #2067: a run-out before its reset, then what comes back, then a published reset. A quota that is not used up and
   // simply resets is no news. The range limits what the strip draws and what comes after a run-out, never the run-out.
@@ -387,7 +391,7 @@ export function glanceConclusion(c: TE, selected: QuotaRow | undefined, visible:
 
 /** What does not fit is shortened, never cut: first the basis goes, then the window's name; a row's time loses "后", then the time itself. */
 export function fitGlance(c: TE) {
-  for (const time of c.top.querySelectorAll<HTMLElement>('[data-forms]')) {
+  for (const time of [c.top, c.lower].flatMap(part => [...part.querySelectorAll<HTMLElement>('[data-forms]')])) {
     // A dense row's text shares its box with the number; a line under a bar is its own box.
     const clip = time.closest<HTMLElement>('.te-reading-clip') ?? time;
     for (const form of JSON.parse(time.dataset.forms!) as string[]) {

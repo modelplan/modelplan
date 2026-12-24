@@ -101,8 +101,8 @@ export function teWindowWord(locale: keyof typeof teCopy, window: { role: string
 }
 
 /** Q15: a trusted early run-out, written on the window's own line. The time is the same number as the conclusion line. */
-export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: { text: string; dated: boolean }): string {
-  return locale === 'zh-CN' ? `约 ${time} 用完（按当前速度）` : `${dated ? 'Out' : 'Runs out'} ~${time} (at current pace)`;
+export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: { text: string; dated: boolean }, basis = true): string {
+  return locale === 'zh-CN' ? `约 ${time} 用完${basis ? '（按当前速度）' : ''}` : `${dated ? 'Out' : 'Runs out'} ~${time}${basis ? ' (at current pace)' : ''}`;
 }
 
 export const teQuotaWords = {
@@ -160,7 +160,8 @@ export const teEventMonthDay = {
 export const teGlanceConclusion = {
   en: {
     unavailable: 'Nothing available now · return time unknown',
-    earliest: (name: string, time: string) => `Nothing available now · earliest: ${name} back ${time}`,
+    // The whole form, then the one a long name or date leaves room for: the time is never cut.
+    earliest: (name: string, time: string) => [`None available · ${name} back ${time}`, `${name} back ${time}`],
     // A sentence writes the days out; the bare "30d" is the label of a key (D516 #6).
     none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range === '30d' ? '30 days' : range}`,
     // An empty time is the preview's form: the plate before the text already says when (spec section 5).
@@ -174,7 +175,7 @@ export const teGlanceConclusion = {
   },
   'zh-CN': {
     unavailable: '现在都用不了 · 恢复时间未知',
-    earliest: (name: string, time: string) => `现在都用不了 · 最早 ${name} ${time} 恢复`,
+    earliest: (name: string, time: string) => [`现在都用不了 · 最早 ${name} ${time} 恢复`],
     none: (range: string) => `${range}内没有已知变化`,
     restore: (time: string) => [time, '恢复'].filter(Boolean).join(' '),
     overage: (time: string) => [time, '回到额度内（现在按量）'].filter(Boolean).join(' '),

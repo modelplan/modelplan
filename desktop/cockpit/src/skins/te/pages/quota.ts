@@ -92,7 +92,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
 /** Q15: used share minus elapsed share. More than 5 points above is "above even pace", more than 5 below is "below"; within 5 nothing. */
 const PACE_MARGIN = 5;
 
-export function quotaPace(c: TE, window: QuotaWindow, row: QuotaRow, now: number) {
+export function quotaPace(c: TE, window: QuotaWindow, row: QuotaRow, now: number, basis = true) {
   if (row.stale || window.stale || window.full) return '';
   const remaining = projectedRemaining(window, now + readingOffset(c, now), now);
   const until = window.reset - now - readingOffset(c, now);
@@ -103,7 +103,7 @@ export function quotaPace(c: TE, window: QuotaWindow, row: QuotaRow, now: number
   // A trusted early run-out replaces the comparison with the one number the conclusion line also states.
   if (window.runOut && !c.tapeOffset) {
     const locale = c.appearance.locale;
-    return teRunsOutAt(locale, tapeEventTime(locale, window.runOut, now, true));
+    return teRunsOutAt(locale, tapeEventTime(locale, window.runOut, now, true), basis);
   }
   const difference = (100 - remaining) - 100 * (duration - until) / duration;
   return difference > PACE_MARGIN ? words.fasterPace : difference < -PACE_MARGIN ? words.slowerPace : '';
