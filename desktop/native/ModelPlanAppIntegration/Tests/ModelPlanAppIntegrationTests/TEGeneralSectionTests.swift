@@ -374,6 +374,34 @@ import ModelPlanTEWindowLayout
         XCTAssertEqual(Row.make(state: .available, version: "1.0.5", automatic: true, serviceAvailable: false), .unavailable)
     }
 
+    func testAboutNotCheckedShowsTheKnownCheckDate() async throws {
+        let editor = try await editor()
+        try await editor.store.update { $0.automaticUpdates = true }
+        await editor.reload()
+        let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
+        let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -6, to: today))
+        for (language, todayNote, olderStart, never) in [(SettingsLanguage.chinese, "今天 10:12 检查过", "", "尚未检查"),
+                                                         (.english, "Checked today at 10:12", "Last checked ", "Not checked")] {
+            try await speak(editor, language)
+            let day = DateFormatter()
+            day.locale = Locale(identifier: language == .english ? "en_US_POSIX" : "zh_CN")
+            let sameYear = Calendar.current.isDate(older, equalTo: Date(), toGranularity: .year)
+            day.dateFormat = language == .english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
+            let olderNote = olderStart + day.string(from: older) + (language == .english ? "" : " 检查过")
+            for (date, note) in [(today, todayNote), (older, olderNote), (nil, never)] as [(Date?, String)] {
+                var context = editor.context
+                context.capabilities.updateServiceAvailable = true
+                context.updateState = .notChecked
+                context.availableUpdateVersion = nil
+                context.lastUpdateCheckDate = date
+                editor.update(context: context)
+                let notes = shown(TEAboutSection(editor: editor, finish: .silver))
+                XCTAssertTrue(notes.contains(note), "\(note): \(notes)")
+                XCTAssertEqual(notes.contains(never), date == nil, "\(notes)")
+            }
+        }
+    }
+
     func testAboutPageListsVersionUpdateChannelCommandLineLinksFeedbackAndExport() async throws {
         let editor = try await editor()
         var context = editor.context
@@ -564,9 +592,9 @@ import ModelPlanTEWindowLayout
             let stamp = minute.flatMap { Calendar.current.date(bySettingHour: 10, minute: $0, second: 0, of: Date()) }
             return .init(id: id, name: .init(id, id), source: source, observedAt: stamp)
         }
-        context.subscriptions = [row("first", .fresh, 41), row("second", .fresh, 39), row("hidden", .fresh, nil),
-                                 row("denied", .denied, nil), row("off", .readerDisabled, nil),
-                                 row("failed", .unavailable, 2), row("old", .stale, 1)]
+        let complete = [row("first", .fresh, 41), row("second", .fresh, 39), row("hidden", .fresh, nil),
+                        row("denied", .denied, nil), row("off", .readerDisabled, nil)]
+        context.subscriptions = complete + [row("failed", .unavailable, 2)]
         editor.update(context: context)
         let section = TEDiagnosticsSection(editor: editor, finish: .silver)
         let page = section.page
@@ -576,8 +604,22 @@ import ModelPlanTEWindowLayout
             return page.subviews.flatMap { $0.subviews }.compactMap { $0.accessibilityLabel() }
                 .first { $0.contains("上次全部读完") }
         }
+        XCTAssertNil(summary(), "a failed reader did not read")
+        context.subscriptions = complete + [row("old", .stale, 1)]
+        editor.update(context: context)
+        XCTAssertNil(summary(), "an old reading is not a complete read")
+        context.subscriptions = complete
+        editor.update(context: context)
         XCTAssertTrue(summary()?.contains("10:39") == true)
         XCTAssertEqual(page.subviews.compactMap { $0 as? TEWindowTable }.count, 1)
+        let yesterday = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: Date()))
+        context.subscriptions = [.init(id: "first", name: .init("first", "first"), source: .fresh, observedAt: yesterday)]
+        editor.update(context: context)
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "M/d"
+        XCTAssertTrue(summary()?.contains("上次全部读完 " + day.string(from: yesterday)) == true, summary() ?? "")
+        context.subscriptions = complete
         context.subscriptions.append(row("never", .fresh, nil))
         context.refreshHistory = []
         editor.update(context: context)

@@ -565,3 +565,20 @@ for (const locale of ['en', 'zh-CN']) {
     });
   }
 }
+
+// PR #2413 second design review: the header tip is true only when a connected row can be clicked.
+for (const [locale, count, tip] of [['en', ['0 subscriptions', '1 subscription'], 'click a row for details'],
+  ['zh-CN', ['0 个订阅', '1 个订阅'], '点一行看详情']]) {
+  test(`the header offers row details only with a connected row (${locale})`, async ({ page }) => {
+    const found = ['codex', 'gemini'].map(id => reviewTool(id, { attached: false, status: 'waiting', actions: ['allow'] }));
+    await openReview(page, locale, found);
+    const heading = page.locator('.te-sub-heading').first();
+    await expect(heading.locator('h2')).toHaveText(count[0]);
+    await expect(heading.locator('small')).toHaveText('');
+    expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value),
+      reviewState(locale, [reviewTool('claude'), ...found]))).toBe(true);
+    await expect(heading.locator('h2')).toHaveText(count[1]);
+    await expect(heading.locator('small')).toHaveText(tip);
+  });
+}
+

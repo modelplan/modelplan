@@ -140,16 +140,14 @@ import ModelPlanWire
         guard let p = editor.snapshot?.preferences else { return }
         let c = editor.context
         let hiddenIDs = p.subscriptions.hiddenIDs
-        let time = DateFormatter()
-        time.dateFormat = "HH:mm"
         let t = TESettingsText(english: p.language == .english)
         let readers = c.subscriptions
-        // The source classifier admits only allowed, working current readings as fresh.
+        // "Complete" means every reader that is shown and may read has a current reading with a time.
         // observedAt and SettingsReaderDiagnostic.lastRead share the account timestamp.
-        let eligible = readers.filter { $0.source == .fresh && !hiddenIDs.contains($0.id) }
-        let dates = eligible.compactMap(\.observedAt)
-        let oldest = dates.count == eligible.count ? dates.min() : nil
-        let summary = oldest.map { t("上次全部读完 ", "Last complete read ") + time.string(from: $0) } ?? ""
+        let expected = readers.filter { !hiddenIDs.contains($0.id) && $0.source != .denied && $0.source != .readerDisabled }
+        let dates = expected.filter { $0.source == .fresh }.compactMap(\.observedAt)
+        let oldest = dates.count == expected.count ? dates.min() : nil
+        let summary = oldest.map { t("上次全部读完 ", "Last complete read ") + Self.readTime($0) } ?? ""
         let values = readers.map { sub in
             let hidden = hiddenIDs.contains(sub.id)
             let last = (hidden ? nil : sub.observedAt).map { Self.readTime($0) } ?? "—"

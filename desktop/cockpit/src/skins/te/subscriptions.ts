@@ -125,7 +125,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         <small>${tool.attached ? words.added : tool.routes.map(routeName).join(' / ') || words[tool.status]}</small></button>`).join('')}</div>`;
     const shortActions = { allow: words.shortAllow, permissions: words.shortPermissions, update: words.shortUpdate,
       retry: words.shortRetry, key: words.key };
-    const list = heading((attached.length === 1 ? words.countOne : words.countMany).replace('{n}', String(attached.length)), words.details) +
+    const list = heading((attached.length === 1 ? words.countOne : words.countMany).replace('{n}', String(attached.length)), attached.length ? words.details : '') +
       (attached.length ? attached.map(tool => {
         const primary = tool.dismissed ? undefined : actionFor(tool);
         const selected = expanded === tool.id || pending?.id === tool.id;
