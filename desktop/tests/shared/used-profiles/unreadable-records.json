@@ -1,0 +1,213 @@
+{
+ "about": "Gemini's saved reading is cut off mid-write, and Grok left session records that were never counted. Claude Code is unaffected.",
+ "files": {
+  "config/consent.json": {
+   "schemaVersion": 2,
+   "storeEpoch": "5eed0000000000000000000000000001",
+   "generation": 1,
+   "privacy": "automatic",
+   "scopes": {
+    "gemini.account_usage.saved_login": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:gemini",
+     "backend": "native"
+    },
+    "claude.account_usage.saved_login": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:claude",
+     "backend": "native"
+    },
+    "grok.local_history": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:grok",
+     "backend": "native"
+    }
+   },
+   "tools": {
+    "gemini": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:gemini",
+     "backend": "native"
+    },
+    "claude": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:claude",
+     "backend": "native"
+    },
+    "grok": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:grok",
+     "backend": "native"
+    }
+   }
+  },
+  "cache/observed/subscriptions.json": {
+   "schemaVersion": 1,
+   "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+   "refs": {}
+  },
+  "home/.gemini/oauth_creds.json": {
+   "access_token": "invented-gemini-access",
+   "expiry_date": "{{unixms:5h}}"
+  },
+  "home/.claude/.credentials.json": {
+   "claudeAiOauth": {
+    "accessToken": "invented-claude-access",
+    "expiresAt": "{{unixms:5h}}",
+    "scopes": [
+     "user:profile"
+    ],
+    "subscriptionType": "max"
+   }
+  },
+  "home/.grok/auth.json": {},
+  "cache/observed/readers/gemini.json": "{\"schemaVersion\":1,\"provider\":\"gemini\",\"entries\":[{\"prof",
+  "home/.grok/sessions/project/session/summary.json": {
+   "info": {},
+   "created_at": "{{time:-1h}}",
+   "num_messages": 1
+  },
+  "home/.grok/sessions/project/session/usage.json": {
+   "turns": [
+    {
+     "turnNumber": 1,
+     "endedAt": "{{time:-1h}}",
+     "modelUsage": {
+      "grok-invented": {
+       "inputTokens": 10,
+       "outputTokens": 2
+      }
+     }
+    }
+   ]
+  },
+  "cache/observed/readers/claude.json": {
+   "schemaVersion": 1,
+   "provider": "claude",
+   "grantKey": "{{hash|claude:grant|5eed0000000000000000000000000001:1}}",
+   "attemptedAt": "{{time:-3m}}",
+   "nextAttemptAt": "{{time:1h}}",
+   "intervalMinutes": 30,
+   "failures": 0,
+   "nextProfile": 0,
+   "entries": [
+    {
+     "admission": {
+      "storeEpoch": "5eed0000000000000000000000000001",
+      "generation": 1,
+      "scope": "claude.account_usage.saved_login"
+     },
+     "attemptedAt": "{{time:-3m}}",
+     "profileKey": "{{hash|claude:profile|{{home}}/.claude\u0000{{home}}/.claude.json}}",
+     "status": "ok",
+     "account": {
+      "source": "claude-code",
+      "plan": "max",
+      "observedAt": "{{time:-3m}}",
+      "windows": [
+       {
+        "kind": "weekly",
+        "usedPercent": 25,
+        "windowMinutes": 10080,
+        "resetsAt": "{{time:72h}}",
+        "observedAt": "{{time:-3m}}",
+        "scopeKnown": true
+       }
+      ],
+      "headroom": "normal"
+     }
+    }
+   ]
+  }
+ },
+ "expect": [
+  {
+   "surface": "settings",
+   "row": "gemini",
+   "table": "quota:failed-no-information-no-action",
+   "want": {
+    "shown": "yes",
+    "valueState": "none"
+   }
+  },
+  {
+   "surface": "deck",
+   "row": "gemini",
+   "table": "quota:failed-no-information-no-action",
+   "want": {
+    "shown": "no"
+   }
+  },
+  {
+   "surface": "deck",
+   "row": "claude",
+   "table": "quota:rows-1",
+   "want": {
+    "shown": "yes",
+    "state": "normal"
+   }
+  },
+  {
+   "surface": "glance",
+   "row": "gemini",
+   "table": "glance:failed-no-information-no-action",
+   "want": {
+    "shown": "no"
+   }
+  },
+  {
+   "surface": "widget",
+   "row": "gemini",
+   "table": "widget:tile-failed-nothing-to-show",
+   "want": {
+    "shown": "no"
+   }
+  },
+  {
+   "surface": "glance",
+   "row": "claude",
+   "table": "glance:current",
+   "want": {
+    "shown": "yes",
+    "mark": "none",
+    "value": "75"
+   }
+  },
+  {
+   "surface": "widget",
+   "row": "claude",
+   "table": "widget:tile-current-s-m",
+   "want": {
+    "shown": "yes",
+    "mark": "none",
+    "value": "75"
+   }
+  },
+  {
+   "surface": "usage",
+   "row": "grok",
+   "table": "issue:#2991",
+   "want": {
+    "availability": "not_counted"
+   },
+   "pending": {
+    "availability": {
+     "today": "",
+     "waitsFor": "#2991: records the usage totals leave out are named"
+    }
+   }
+  }
+ ]
+}
