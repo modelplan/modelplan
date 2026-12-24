@@ -24,7 +24,7 @@ import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, queueRunSources, smokeRun, memberVisualRuns, SHARED_SCOPE_OUTPUTS, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
 import { DRAIN_MS, NOTHING_TO_DO, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
-import { groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
+import { endedRed, groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
 import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
@@ -759,9 +759,21 @@ async function refreshGroupAndLater(groupSha, { completion = false } = {}) {
 // cannot be read is evaluated. A run that ended meanwhile is kept for the evaluation, whose own list may be as old, and the next
 // unfinished run is asked about: several can end at once, and the wake of each may be served here. The answer "waits" holds for the whole run: it was read after the wakes were listed.
 const waitingCommits = new Set();
+// #2925: the workflow_run payload that started this run, if that run did not end green. A list can still show it as unfinished, and
+// asking about another open run first would then put its failure off to a later wake. So its own commit never waits, and the end
+// that a read by id confirms is kept for the lists of the evaluation. A rerun that the read shows is judged like any open run.
+let redWake = null;
 async function waitsForRequired(sha, scope) {
   if (waitingCommits.has(sha)) return true;
   try {
+    if (redWake?.head_sha === sha && scope(repo, sha)(redWake)) {
+      const live = await gh.get(`/actions/runs/${redWake.id}`);
+      if (live?.id !== redWake.id || live.head_sha !== sha || typeof live.status !== "string") return false;
+      if (live.status === "completed") {
+        if (live.run_attempt >= redWake.run_attempt) finishedRuns.set(live.id, live);
+        return false;
+      }
+    }
     // The same requests as headGroupWaits and the evaluation of a PR head make, so a repeated one is free (github.mjs etags).
     const { items, complete } = await gh.pages(`/actions/runs?head_sha=${sha}${scope === groupRuns ? "&event=merge_group" : ""}`, "workflow_runs", 500);
     let runs = items, open;
@@ -1333,6 +1345,7 @@ async function fromEvent() {
     return;
   }
   const wr = name === "workflow_run" ? ev.workflow_run : null;
+  redWake = endedRed(wr) ? wr : null;
   const path = String(wr?.path ?? "").split("@")[0];
   const inQueue = wr?.event === "merge_group" && queueRunScope(repo)(wr);
   if (wr?.event === "merge_group" && !inQueue) log({ skipped: `queue branch ${wr.head_branch}` });
