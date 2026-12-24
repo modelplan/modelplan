@@ -880,7 +880,9 @@ the harness files and the verifier it runs are `main`'s.
    a pull request event it also skips a head that an earlier run for this pull request already did, and it builds the
    package plan (`scripts/mac-compile/pr.mjs`): the touched packages and their dependents, the test-only-SPI
    configurations, and always `desktop/native` and `ModelPlanAppIntegration`, which share one scratch. A run that did
-   nothing is passed over, and nothing older than a build that did not succeed is reused.
+   nothing is passed over, and nothing older than a build that did not succeed is reused. When the newest build of the
+   head failed, was stopped or still runs, such a later event builds nothing and its run is red: one head, one Mac job.
+   Captures that were tried are not made again by an event. A re-run or a hand start builds again.
 2. **`mac / build`** (`macos-latest`, the image's newest Xcode, named in the run summary) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
    It builds once, runs the headless leg and the `desktop/native` checks and the tests of the touched packages, and then

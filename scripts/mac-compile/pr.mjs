@@ -24,6 +24,8 @@ export const SHARED_SCRATCH = "headless";
 export const CAPTURE_STEP = "Capture the declared scenarios";
 // Runs only when the captures were made and kept: the capture steps themselves never fail the job.
 export const CAPTURES_DONE_STEP = "The captures are made and kept";
+// Runs after a good build whenever captures were asked for, made or not.
+export const CAPTURES_TRIED_STEP = "Say what the captures gave";
 const REGISTRY = "desktop/native/tools/ci/design-capture-registry.json";
 const ROCKET = "desktop/tests/cockpit/rocket-frozen.json";
 const TREES = [ROOT, "clients/swift", "desktop/official-visuals", "desktop/third-party"];
@@ -56,18 +58,28 @@ export function decide({ pr, paths, registry, event }) {
 // A pull request labelled priority:P0 takes a free Mac directly instead of waiting in its lane.
 export const takesNoLane = (pr) => (pr.labels ?? []).some((l) => l.name === "priority:P0");
 
+// An automatic start reuses what an earlier run did at this head; a start by hand and a re-run build again.
+export const reusesEarlier = (event, attempt) => event === "pull_request" && attempt === "1";
+
 // The earlier run of this workflow that already did this job for this pull request at this head, or null.
-// ready_for_review and the label follow a push or a hand start of the same head; one Mac job per head. Newest first:
-// a run that did nothing is passed over, and nothing older than a build that did not succeed is reused.
+// ready_for_review and the label follow a push or a hand start of the same head; one Mac job per head. Newest first, and
+// a run that did nothing is passed over. When the newest build has not succeeded (failed, stopped or still running) this
+// throws: nothing is built again and the run stays red. Captures that were tried count, made or not (they are a report);
+// only captures that no build of the head was asked for start another, and never past an older build that did not succeed.
 export async function doneBy(gh, repo, number, sha, runId, captures) {
   const file = MAC_PR_WORKFLOW.split("/").pop();
   const { workflow_runs: runs = [] } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&per_page=100`);
+  let newest = true;
   for (const run of macPrRunsOf(runs, { number, head: sha, repo })) {
     if (run.id === Number(runId)) continue;
     const job = macBuildJob(await gh.all(`/actions/runs/${run.id}/jobs?filter=all`, "jobs"));
     if (!job) continue;
-    if (job.conclusion !== "success") return null;
-    if (!captures || job.steps?.some((s) => s.name === CAPTURES_DONE_STEP && s.conclusion === "success")) return run.id;
+    if (job.conclusion !== "success") {
+      if (!newest) return null;
+      throw new Error(`run ${run.id} already builds or built this head and has not succeeded; nothing is built again: re-run it, or push`);
+    }
+    newest = false;
+    if (!captures || job.steps?.some((s) => [CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP].includes(s.name) && s.conclusion === "success")) return run.id;
   }
   return null;
 }
@@ -95,7 +107,7 @@ async function main() {
   const paths = list("diff", "--no-renames", "--name-only", "-z", base, SHA);
   const registry = JSON.parse(readFileSync(REGISTRY, "utf8"));
   let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
-  if (mac && EVENT === "pull_request" && RUN_ATTEMPT === "1") {
+  if (mac && reusesEarlier(EVENT, RUN_ATTEMPT)) {
     const done = await doneBy(gh, repo, Number(PR), SHA, RUN_ID, captures);
     if (done) { mac = false; captures = false; why = `run ${done} already did this job for this head`; }
   }

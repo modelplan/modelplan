@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { CAPTURES_DONE_STEP, doneBy } from "../mac-compile/pr.mjs";
+import { CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP, doneBy, reusesEarlier } from "../mac-compile/pr.mjs";
 import * as R from "../merge-gates/rules.mjs";
 
 const conf = R.parseDesignConf(readFileSync(new URL("../merge-gates/design-paths.conf", import.meta.url), "utf8"));
@@ -103,10 +103,34 @@ test("point 7: doneBy reuses a run only for the same pull request and head, and 
   assert.equal(await done([green]), 5);
   assert.equal(await done([[macRun(5, { display_title: `mac pr #8 @ ${H}` }), [build()]]]), null, "another pull request");
   assert.equal(await done([[macRun(5, { head_sha: OLD }), [build()]]]), null, "another head");
-  assert.equal(await done([green, [macRun(6, { conclusion: "failure" }), [build("failure")]]]), null, "never past a newer failure");
-  assert.equal(await done([green, [macRun(6, { status: "in_progress", conclusion: null }), [build(null, { status: "in_progress" })]]]), null, "a newer build still runs");
+  await assert.rejects(done([green, [macRun(6, { conclusion: "failure" }), [build("failure")]]]), /run 6 .*nothing is built again/, "never past a newer failure");
+  await assert.rejects(done([green, [macRun(6, { status: "in_progress", conclusion: null }), [build(null, { status: "in_progress" })]]]), /run 6 /, "a newer build still runs");
   assert.equal(await done([green, [macRun(6), [{ name: "plan", conclusion: "success" }]]]), 5, "a newer run that did nothing is passed over");
   const made = [macRun(4), [build("success", { steps: [{ name: CAPTURES_DONE_STEP, conclusion: "success" }] })]];
   assert.equal(await done([made, green], true), 4, "captures are reused from an older green build");
-  assert.equal(await done([made, [macRun(6, { conclusion: "failure" }), [build("failure")]]], true), null);
+  await assert.rejects(done([made, [macRun(6, { conclusion: "failure" }), [build("failure")]]], true), /run 6 /);
+  assert.equal(await done([[macRun(4), [build("failure")]], green], true), null, "an older failure under a green build is not reused");
+});
+
+// A draft created with the label "pictures" gives "opened" and "labeled": two runs of one head, in either order. The one
+// that plans second (99) sees the other, whose id is higher or lower than its own.
+test("point 7: one head, one Mac job, whichever of its two events came first", async () => {
+  const second = (otherId, job, captures) => {
+    const gh = { get: async () => ({ workflow_runs: [macRun(otherId), macRun(99)] }), all: async () => [job] };
+    return doneBy(gh, REPO, 7, H, "99", captures);
+  };
+  const tried = build("success", { steps: [{ name: CAPTURES_TRIED_STEP, conclusion: "success" }] });
+  for (const otherId of [5, 500]) {
+    for (const captures of [false, true]) {
+      await assert.rejects(second(otherId, build(null, { status: "in_progress" }), captures), /nothing is built again/, "first still runs");
+      await assert.rejects(second(otherId, build("failure"), captures), /nothing is built again/, "first failed: stays red");
+      assert.equal(await second(otherId, tried, captures), otherId, "first passed, captures made or not");
+    }
+    assert.equal(await second(otherId, build(), true), null, "no build of this head was asked for captures");
+  }
+  assert.equal(reusesEarlier("pull_request", "1"), true);
+  assert.equal(reusesEarlier("pull_request", "2"), false, "a re-run builds again");
+  assert.equal(reusesEarlier("workflow_dispatch", "1"), false, "a start by hand builds again");
+  const workflow = readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8");
+  assert.ok(workflow.includes(`- name: ${CAPTURES_TRIED_STEP}\n`), "the planner knows the step by this name");
 });

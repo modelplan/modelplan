@@ -228,6 +228,7 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/shared/run-out-wording.json",
   "desktop/tests/shared/seen-subscriptions.json",
   "desktop/tests/shared/states/movements.json",
+  "desktop/tests/shared/states/quota.json",
   "desktop/tests/shared/states/widget.json",
 ]);
 export const macAffected = (path) => MAC_READS.includes(path) || !MAC_UNAFFECTED.some((re) => re.test(path));

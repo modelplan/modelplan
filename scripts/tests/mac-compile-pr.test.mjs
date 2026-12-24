@@ -166,7 +166,7 @@ test("#3032: an earlier run at the same head counts only when its build, and the
   assert.equal(await done([run()], [build()]), 5);
   assert.equal(await done([run({ id: 9 })], [build()]), null, "not itself");
   assert.equal(await done([run({ head_repository: { full_name: "fork/x" } })], [build()]), null);
-  assert.equal(await done([run()], [build({ conclusion: "failure" })]), null);
+  await assert.rejects(done([run()], [build({ conclusion: "failure" })]), /nothing is built again/);
   assert.equal(await done([run()], [{ name: "plan", conclusion: "success" }]), null, "a run that built nothing");
   assert.equal(await done([run()], [build()], true), null, "it made no captures");
   assert.equal(await done([run()], [build({ steps: [{ name: CAPTURE_STEP, conclusion: "success" }] })], true), null, "a capture step is green even when it failed");
