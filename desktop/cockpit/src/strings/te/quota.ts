@@ -160,8 +160,9 @@ export const teEventMonthDay = {
 export const teGlanceConclusion = {
   en: {
     unavailable: 'Nothing available now · return time unknown',
-    // The whole form, then the one a long name or date leaves room for: the time is never cut.
-    earliest: (name: string, time: string) => [`None available · ${name} back ${time}`, `${name} back ${time}`],
+    // The words before and after the name: the whole sentence, then what a long name or a far date leaves room for.
+    earliest: (time: string, day?: string): [string, string][] =>
+      [['None available · ', ` back ${time}`], ['', ` back ${time}`], ...day ? [['', ` back ${day}`] as [string, string]] : []],
     // A sentence writes the days out; the bare "30d" is the label of a key (D516 #6).
     none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range === '30d' ? '30 days' : range}`,
     // An empty time is the preview's form: the plate before the text already says when (spec section 5).
@@ -175,7 +176,8 @@ export const teGlanceConclusion = {
   },
   'zh-CN': {
     unavailable: '现在都用不了 · 恢复时间未知',
-    earliest: (name: string, time: string) => [`现在都用不了 · 最早 ${name} ${time} 恢复`],
+    earliest: (time: string, day?: string): [string, string][] =>
+      [['现在都用不了 · 最早 ', ` ${time} 恢复`], ['', ` ${time} 恢复`], ...day ? [['', ` ${day} 恢复`] as [string, string]] : []],
     none: (range: string) => `${range}内没有已知变化`,
     restore: (time: string) => [time, '恢复'].filter(Boolean).join(' '),
     overage: (time: string) => [time, '回到额度内（现在按量）'].filter(Boolean).join(' '),

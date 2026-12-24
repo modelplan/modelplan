@@ -1184,10 +1184,10 @@ for (const locale of ['en', 'zh-CN']) {
       await settle(page);
       await page.screenshot({ path: testInfo.outputPath(`glance-titles-rows-${all.length}-${name}.png`) });
       await expect(page.locator('.te-glance-labels small')).toHaveText(zh ? ['5时', '周'] : ['5h', 'Week']);
-      // The plan's own window takes the cell from a tighter daily one, and needs no name.
+      // The plan's own window takes the cell from a tighter daily one, which is named as left out (#2932).
       const pro = cell(page, /Pro(?! 200)/, 'short').and(page.locator('[data-reading$=":h"]'));
       await expect(pro).toContainText('90%');
-      await expect(pro).not.toHaveAttribute('title');
+      await expect(pro).toHaveAttribute('title', zh ? '每日更紧，这里没显示' : 'Daily is tighter, not shown here');
       // The model's tighter week is left out, and the cell says so to the pointer and to a screen reader.
       const week = cell(page, 'Max', 'long'), hidden = zh ? '专项型号更紧，这里没显示' : 'Extra model is tighter, not shown here';
       await expect(week).toHaveAttribute('data-reading', /:w$/);
@@ -1288,5 +1288,149 @@ for (const locale of ['en', 'zh-CN']) {
       await expect(cell.locator('[data-role=glance-back]')).toHaveText(words);
       expect(await uncut(cell.locator('.te-reading-clip'))).toBe(true);
     }
+  });
+}
+
+// #2932: the wording gaps left by the two-column layout.
+// The words matching `words` are painted whole: nothing that clips them, and not the line itself, ends before they do.
+const shownWhole = (locator, words) => locator.evaluate((root, words) => {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walker.nextNode());) {
+    const found = node.data.match(new RegExp(words));
+    if (!found) continue;
+    const range = document.createRange();
+    range.setStart(node, found.index);
+    range.setEnd(node, found.index + found[0].length);
+    const right = range.getBoundingClientRect().right;
+    for (let part = node.parentElement; part !== root; part = part.parentElement)
+      if (getComputedStyle(part).overflowX !== 'visible' && right > part.getBoundingClientRect().right + .5) return false;
+    return right <= root.getBoundingClientRect().right + .5;
+  }
+  return false;
+}, words);
+
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN', name = zh ? 'zh' : 'en';
+  // Every quota used up; the first one back is a month, on a date more than a week away.
+  const allUsed = (count, first) => scene([['kimi', first, 'Pro', ['m', 0, 732]], ...['codex', 'claude', 'zai', 'antigravity', 'gemini', 'grok', 'cursor']
+    .slice(0, count - 1).map(id => [id, id, 'Pro', ['w', 0, 1500]])]);
+
+  test(`#2932: with everything used up the date is whole, however long the name (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const line = page.locator('[data-role=glance-conclusion]');
+    const date = zh ? '1[12]月\\d+日( \\d\\d:\\d\\d)? 恢复' : 'back Dec [4-6]( \\d\\d:\\d\\d)?';
+    const day = zh ? '12月[4-6]日' : 'Dec [4-6]';
+    // The sentence as it is written when there is room, and what is left of it for each name.
+    const whole = who => new RegExp(zh ? `^现在都用不了 · 最早 ${who} ${day} \\d\\d:\\d\\d 恢复$` : `^None available · ${who} back ${day} \\d\\d:\\d\\d$`);
+    const forms = [
+      ['Kimi', whole('Kimi')],
+      ['GitHub Copilot', new RegExp(zh ? `^GitHub Copilot ${day} \\d\\d:\\d\\d 恢复$` : `^GitHub Copilot back ${day} \\d\\d:\\d\\d$`)],
+      ['GitHub Copilot Business Enterprise', new RegExp(zh ? `^GitHub Copilot Business Enterprise ${day} 恢复$` : `^GitHub Copilot Business Enterprise back ${day}$`)],
+    ];
+    for (const count of [5, 8]) {
+      for (const [first, words] of forms) {
+        expect(await receive('display', { data: allUsed(count, first) })).toBe(true);
+        await settle(page);
+        await page.screenshot({ path: testInfo.outputPath(`glance-all-used-rows-${count}-${first.length}-${name}.png`) });
+        await expect(page.locator('.te-glance-row')).toHaveCount(count);
+        await expect(line).toHaveText(words);
+        expect(await shownWhole(line, date), `${count} ${first}`).toBe(true);
+        expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        // The whole sentence, with its clock, stays in the tooltip.
+        await expect(line.locator('.te-name').first()).toHaveAttribute('title', whole(first));
+      }
+    }
+  });
+
+  test(`#2932: from five rows a tighter daily window that the 5-hour one stands before is named (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const left = window => zh ? `${window}更紧，这里没显示` : `${window} is tighter, not shown here`;
+    const daily = left(zh ? '每日' : 'Daily'), model = left(zh ? '专项型号' : 'Extra model');
+    const row = member => page.locator('[data-role=glance-row-open]').filter({ hasText: member });
+    const short = member => row(member).locator('.te-glance-dense[data-column=short]');
+    const members = [['codex', 'Codex', 'Pro 200', ['h', 90, 4], ['d', 5, 9]], ['claude', 'Claude', 'Max', ['h', 62, 3], ['d', 0, 9]],
+      ['zai', 'ZCode', 'GLM Pro', ['h', 68, 3], ['d', 90, 9]], ['gemini', 'Gemini', 'Ultra', ['h', 80, 4], ['d', 30, 9]], antigravity];
+    for (const all of [members, [...members, kimi, grok, ['cursor', 'Cursor', 'Pro', ['w', 44, 50]]]]) {
+      const data = scene(all);
+      // Gemini has a model's 5 hours tighter still: the daily window is named beside it, not hidden behind it.
+      const own = data.projection.rows.find(entry => entry.id === 'gemini').accounts[0];
+      own.windows.push({ ...own.windows[0], id: 'extra', poolKey: 'models', remainingPercent: 10, label: { en: 'Extra model', zh: '专项型号' } });
+      expect(await receive('display', { data })).toBe(true);
+      await settle(page);
+      await expect(page.locator('.te-glance-row')).toHaveCount(all.length);
+      for (const [member, words] of [['Codex', daily], ['Claude', daily], ['Gemini', `${model} · ${daily}`]]) {
+        await expect(short(member)).toHaveAttribute('data-reading', /:h$/);
+        await expect(short(member)).toHaveAttribute('title', words);
+        await expect(row(member)).toHaveAccessibleName(new RegExp(words));
+      }
+      // A daily window with more left is no news.
+      await expect(short('ZCode')).not.toHaveAttribute('title');
+      await expect(row('ZCode')).not.toHaveAccessibleName(new RegExp(daily));
+    }
+  });
+
+  test(`#2932: with two to four rows a used-up month keeps its mark whole (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const words = zh ? '月 · 20天20时后' : 'mo · in 20d 20h';
+    for (const full of [false, true]) {
+      for (const others of [[codex], [codex, zcode], [codex, zcode, antigravity]]) {
+        const data = scene([['kimi', 'Kimi', 'Pro', ['m', 0, 500]], ...others]);
+        data.projection.rows.find(row => row.id === 'kimi').accounts[0].windows[0].full = full;
+        expect(await receive('display', { data })).toBe(true);
+        await settle(page);
+        await page.screenshot({ path: testInfo.outputPath(`glance-month-mark-${full ? 'billed' : 'used'}-${others.length + 1}-${name}.png`) });
+        const small = page.locator('.te-glance-row').filter({ hasText: 'Kimi' }).locator('.te-value > small');
+        await expect(small).toHaveText(full ? (zh ? '月 · 按量 20天' : 'mo · PAYG 20d') : words);
+        // The mark and the time are both painted whole, inside their column.
+        expect(await small.evaluate(node => [node, ...node.querySelectorAll('*')].every(part => part.scrollWidth <= part.clientWidth))).toBe(true);
+        const right = await small.evaluate(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect().right - document.querySelector('.te-top').getBoundingClientRect().x;
+        });
+        expect(right).toBeLessThanOrEqual(330);
+      }
+    }
+  });
+
+  test(`#2932: a three-day cell with a two-day wait never reads as two durations (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const back = page.locator('.te-glance-dense[data-reading$=":t"] [data-role=glance-back]');
+    for (const members of [[codex, max, pro, zcode], [codex, max, pro, zcode, kimi, gemini, grok]]) {
+      // With quota left the Chinese column has no room for both; used up, the word and the wait stand apart.
+      for (const [left, words] of [[80, zh ? '2天后' : '3d · in 2d'], [0, zh ? '3天 · 2天后' : '3d · in 2d']]) {
+        expect(await receive('display', { data: scene([...members, ['antigravity', 'Antigravity', 'Pro', ['t', left, 48]]]) })).toBe(true);
+        await settle(page);
+        await expect(back).toHaveText(words);
+        expect(await uncut(back)).toBe(true);
+      }
+    }
+  });
+
+  // From the review of #2733: the two pictures of a failed read in the lanes.
+  test(`#2932: a failed read keeps a grey lane for its old value and says so where it has none (${locale})`, async ({ page }, testInfo) => {
+    const { receive } = await open(page, 'day', locale);
+    await page.evaluate(() => document.fonts.ready);
+    const cannot = zh ? '读不到' : "Can't read";
+    const data = scene([codex, max, antigravity]);
+    const account = id => data.projection.rows.find(row => row.id === id).accounts[0];
+    failRead(account('claude'));
+    data.projection.rows.find(row => row.id === 'antigravity').state = 'failed';
+    Object.assign(account('antigravity'), { valueState: 'none', windows: [], observedAt: null, lastFailure: { code: 'network', at: '2026-11-04T11:59:00Z' } });
+    expect(await receive('display', { data })).toBe(true);
+    await settle(page);
+    await page.screenshot({ path: testInfo.outputPath(`glance-failed-lanes-${name}.png`) });
+    const lane = member => page.locator(`[data-role=tape-lane][aria-label="${member}"]`);
+    // With an old value: the grey band without words; the quota row above names the failed read.
+    await expect(lane('Claude').locator('.te-tape-retained').first()).toBeVisible();
+    await expect(lane('Claude')).not.toContainText(cannot);
+    await expect(page.locator('.te-glance-row').filter({ hasText: 'Claude' }).locator('.te-glance-plan')).toHaveText(zh ? /^读不到 · \d\d:\d\d$/ : /^failed \d\d:\d\d$/);
+    // Without one: the lane says it.
+    await expect(lane('Antigravity').locator('.te-tape-unread')).toHaveText(cannot);
+    await expect(lane('Antigravity').locator('.te-tape-retained')).toHaveCount(0);
   });
 }

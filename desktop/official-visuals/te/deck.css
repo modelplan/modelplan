@@ -1047,6 +1047,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-lower .te-glance-event-name { flex:0 1 auto; display:inline-flex; align-items:baseline; min-width:0; margin:0; padding:0 5px 0 0; border:0; background:none; color:var(--te-ink); font:inherit; letter-spacing:inherit; cursor:pointer }
 .te-deck[data-form=glance] .te-glance-event-name b { min-width:0; overflow:hidden; text-overflow:ellipsis; line-height:1.3 }
 .te-deck[data-form=glance] .te-glance-conclusion > :is(span,small) { flex:none }
+/* With everything used up only the name gives way: the words around it, and so the time, stay whole. */
+.te-deck[data-form=glance] .te-glance-conclusion > .te-glance-earliest { flex:0 1 auto; display:flex; align-items:baseline; min-width:0; white-space:pre }
+.te-deck[data-form=glance] .te-glance-earliest > span { flex:none }
+.te-deck[data-form=glance] .te-glance-earliest > .te-glance-earliest-name { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; line-height:1.3 }
 .te-deck[data-form=glance] .te-lower .te-glance-conclusion > small { margin-left:4px; font:500 11px/1 var(--te-font); letter-spacing:0; color:var(--te-muted) }
 .te-deck[data-form=glance] .te-glance-conclusion > small[hidden] { display:none }
 
