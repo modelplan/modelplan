@@ -57,7 +57,7 @@ public enum FeedbackCopy {
         alert.addButton(withTitle: send.value(language))
         alert.addButton(withTitle: export.value(language))
         alert.addButton(withTitle: dismiss.value(language))
-        switch alert.runModal() {
+        switch AppDialog.run(alert) {
         case .alertFirstButtonReturn: return .send
         case .alertSecondButtonReturn: return .exportDiagnostics
         default: return .dismiss

@@ -247,3 +247,21 @@ func TestNineSubscriptionsEndInARowOfNames(t *testing.T) {
 		t.Errorf("title %+v", s.Glance.Columns.Long)
 	}
 }
+
+// #2592 beside #2967: a month, or an MCP count, kept through a timeout is no calm state of the thirty or seven days.
+func TestAKeptMonthAfterATimeoutIsNotCalledCalm(t *testing.T) {
+	for _, s := range []sub{
+		plan("cursor", month(40, 20*day)),
+		plan("zai", mcp(40, 9*day)),
+		plan("zai", week(60, 3*day), mcp(0, 9*day)),
+	} {
+		s.failed, s.age = string(rows.CodeTimeout), 11*time.Minute
+		glance := at(project(s), now).Glance
+		if glance.Sentence != text("现在都读不到", "Nothing can be read right now") {
+			t.Errorf("%s: %+v", s.tool, glance.Sentence)
+		}
+		if long := glance.Rows[0].Long; long != nil && (long.Emphasis != wire.SurfaceEmphasisNone || glance.Rows[0].Plan.EN != "Can't read · 10:19") {
+			t.Errorf("%s: a kept cell looks current: %+v, %+v", s.tool, long, glance.Rows[0].Plan)
+		}
+	}
+}

@@ -212,6 +212,11 @@ enum SettingsWords {
         }
         refresh(); NSAccessibility.post(element: status, notification: .valueChanged)
     }
+    static let minimumContentSize = NSSize(width: 900, height: 500)
+    static let sidebarWidth: CGFloat = 236
+    static let paneInset: CGFloat = 28
+    /// The pane content at the smallest window: less the sidebar, its 1 pt divider and both insets.
+    static var minimumPaneWidth: CGFloat { minimumContentSize.width - sidebarWidth - 1 - 2 * paneInset }
     private let clipboard: SettingsDiagnosticClipboard
     let firstRunPreviewButton = NSButton()
 
@@ -222,7 +227,7 @@ enum SettingsWords {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 980, height: 720),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.contentMinSize = .init(width: 900, height: 500)
+        window.contentMinSize = Self.minimumContentSize
         window.isReleasedWhenClosed = false
         super.init(window: window)
         window.delegate = self
@@ -357,7 +362,7 @@ enum SettingsWords {
         }
         NSLayoutConstraint.activate([
             side.leadingAnchor.constraint(equalTo: root.leadingAnchor), side.topAnchor.constraint(equalTo: root.topAnchor),
-            side.bottomAnchor.constraint(equalTo: root.bottomAnchor), side.widthAnchor.constraint(equalToConstant: 236),
+            side.bottomAnchor.constraint(equalTo: root.bottomAnchor), side.widthAnchor.constraint(equalToConstant: Self.sidebarWidth),
             glass.leadingAnchor.constraint(equalTo: side.leadingAnchor), glass.trailingAnchor.constraint(equalTo: side.trailingAnchor),
             glass.topAnchor.constraint(equalTo: side.topAnchor), glass.bottomAnchor.constraint(equalTo: side.bottomAnchor),
             searchField.leadingAnchor.constraint(equalTo: side.leadingAnchor, constant: 13), searchField.trailingAnchor.constraint(equalTo: side.trailingAnchor, constant: -13),
@@ -373,7 +378,7 @@ enum SettingsWords {
             scroll.leadingAnchor.constraint(equalTo: divider.trailingAnchor), scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: root.topAnchor), scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 28), stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -28),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: Self.paneInset), stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -Self.paneInset),
             stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 30), stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -28),
         ])
         window.initialFirstResponder = searchField
@@ -718,6 +723,7 @@ enum SettingsWords {
     var orderControl: SettingsOrderControl? { rows[.order]?.order }
     var hintsResetControl: SettingsActionControl? { rows[.resetHints]?.resetHints }
     func actionControl(key: SettingKey) -> SettingsActionControl? { rows[key]?.surfaceAction }
+    func revealControl(key: SettingKey) -> SettingsActionControl? { rows[key]?.revealAction }
     /// Wait for the accepted transaction and its UI acknowledgment, not just its store receipt.
     func waitForPendingSave() async { await pendingSaveTask?.value }
 }

@@ -475,6 +475,7 @@ public struct FirstRunReading: Sendable, Equatable {
             // Decided before the token check: a privacy clear during the request resets the UI, not
             // what the engine did with it.
             let attempt = Self.attempt(after: error)
+            if attempt == .rejected { logSaveRefusal(DiagnosticsLog.errorName(error)) }
             guard activeRequestToken == token else { return attempt }
             activeRequestToken = nil
             // A transport failure after dispatch may have committed. Never replay it automatically.
@@ -522,6 +523,8 @@ public struct FirstRunReading: Sendable, Equatable {
         }
         return result
     }
+    /// Issue #2984: why a choice was not saved, for the diagnostics export: an error's case name or one fixed word.
+    private func logSaveRefusal(_ code: String) { DiagnosticsLog.shared.notice("consent", "save failed error=\(code)") }
     /// Not committed: refused before dispatch, not sent, or answered by the engine with an error.
     private static func attempt(after error: Error) -> ScopeConsentAttempt {
         if let error = error as? EngineClientError {
@@ -791,15 +794,17 @@ public struct FirstRunReading: Sendable, Equatable {
     /// Done's one consent request (owner 10-27: one first-run consent). Returns false when the request
     /// was not sent or the engine rejected it, so the page stays open with the user's choices.
     public func commitFirstRunChoices() async -> Bool {
-        guard !factsClearedSinceAccepted else { return false }
+        guard !factsClearedSinceAccepted else { logSaveRefusal("factsCleared"); return false }
         guard facts != nil else { return true }
-        guard firstRunChoiceSatisfied else { return false }
+        guard firstRunChoiceSatisfied else { logSaveRefusal("noToolChosen"); return false }
         guard let intent = firstRunChoiceIntent() else { return true }
-        guard canMutate else { return false }
+        guard canMutate else { logSaveRefusal("notReady"); return false }
         let value = ScopeConsentConfirmation(id: UUID(), intent: intent)
         firstRunGrantRequestID = intent.requestID
         phase = .confirmation(value); changed()
-        return await confirm(value.id) == .sent
+        let attempt = await confirm(value.id)
+        if attempt == .notSent { logSaveRefusal("notSent") }
+        return attempt == .sent
     }
     /// HIST-IMP-03: true once, for the committed receipt of the first-run Done grant. Ordinary
     /// Settings allow, revoke and forget receipts never start the first-run import.

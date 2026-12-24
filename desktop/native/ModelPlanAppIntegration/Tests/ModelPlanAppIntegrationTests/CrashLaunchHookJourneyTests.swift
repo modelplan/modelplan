@@ -39,7 +39,7 @@ import ModelPlanWire
         func run(boot: Date, cleanQuit: Bool, expectPrompt: Bool = false) async throws {
             let app = try makeApp()
             app.openPublicURL = { opened.append($0) }
-            app.confirmFeedback = { _ in true }
+            app.confirmFeedback = { _, _, reply in reply(true) }
             app.crashPrompt = { _ in prompts += 1; return .dismiss }
             app.crashCheckLaunch = { EngineDockMenuApplication.CrashCheckLaunch(marker: marker, bootTime: boot, delay: .milliseconds(1)) }
             app.setActivityPaused(true)
