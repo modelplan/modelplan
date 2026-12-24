@@ -1,0 +1,274 @@
+# SPDX-License-Identifier: MIT
+name: hosted GUI hang diagnosis (temporary)
+# Temporary, for issue 3024 step 1. It runs only on its own branch, reads no secret and is never merged to main.
+# It goes around both switches that turn the hosted GUI leg off (the GUI step of trusted-mac.yml and hostedGuiLeg in
+# native-test-partition.json) without editing them.
+on:
+  push:
+    branches: [claude/hosted-gui-diag-3024]
+permissions:
+  contents: read
+concurrency:
+  group: hosted-gui-diag-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  diagnose:
+    runs-on: macos-15
+    timeout-minutes: 175
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      PKG: desktop/native/ModelPlanAppIntegration
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch main for the trusted exclusions
+        timeout-minutes: 5
+        run: git fetch --no-tags --depth=1 origin +main:refs/remotes/origin/main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Select the newest Xcode of the image (as the hosted leg does)
+        run: |
+          app=$(python3 - <<'PY'
+          import plistlib, re
+          from pathlib import Path
+          found = []
+          for app in Path("/Applications").glob("Xcode*.app"):
+              with (app / "Contents/Info.plist").open("rb") as f:
+                  found.append((tuple(map(int, re.findall(r"\d+", plistlib.load(f)["CFBundleShortVersionString"]))), str(app)))
+          print(max(found)[1])
+          PY
+          )
+          echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+          echo "DIAG=$RUNNER_TEMP/diag" >> "$GITHUB_ENV"
+          echo "SCRATCH=$RUNNER_TEMP/app-integration-tests" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/diag"
+      - name: Record the machine and the session
+        run: |
+          { sw_vers; xcodebuild -version; swift --version; sysctl hw.ncpu hw.memsize; echo "launchctl managername: $(launchctl managername)"; } 2>&1 | tee "$DIAG/machine.txt"
+          cat > "$RUNNER_TEMP/session.swift" <<'SWIFT'
+          import AppKit
+          print("session:", CGSessionCopyCurrentDictionary().map { "\($0)" } ?? "none")
+          for s in NSScreen.screens { print("screen:", s.frame, "visible:", s.visibleFrame, "scale:", s.backingScaleFactor) }
+          print("pressedMouseButtons:", NSEvent.pressedMouseButtons, "mouse:", NSEvent.mouseLocation)
+          let front = NSWorkspace.shared.frontmostApplication
+          print("frontmost:", front?.localizedName ?? "none", front?.processIdentifier ?? 0)
+          for w in (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? [] {
+              print("window:", w[kCGWindowOwnerName as String] ?? "?", "pid", w[kCGWindowOwnerPID as String] ?? "?", "layer", w[kCGWindowLayer as String] ?? "?",
+                    w[kCGWindowName as String] ?? "", w[kCGWindowBounds as String] ?? "")
+          }
+          SWIFT
+          swiftc "$RUNNER_TEMP/session.swift" -o "$RUNNER_TEMP/session"
+          "$RUNNER_TEMP/session" 2>&1 | tee -a "$DIAG/machine.txt"
+          screencapture -x "$DIAG/screen-at-start.png" || true
+      - name: Build the app-integration tests once
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          swift build --package-path "$PKG" --scratch-path "$SCRATCH" --jobs 2 --build-tests > "$DIAG/build.log" 2>&1 || { tail -100 "$DIAG/build.log"; exit 1; }
+          tail -2 "$DIAG/build.log"
+          swift test list --package-path "$PKG" --scratch-path "$SCRATCH" --skip-build > "$DIAG/list.txt" 2>> "$DIAG/build.log"
+          wc -l "$DIAG/list.txt"
+      - name: Run the GUI classes alone, then the suspects, then the whole leg
+        timeout-minutes: 125
+        env:
+          NSUnbufferedIO: 'YES'
+          PYTHONUNBUFFERED: '1'
+        run: |
+          cat > "$RUNNER_TEMP/diagnose.py" <<'PY'
+          import collections, json, os, re, signal, subprocess, sys, time
+          from pathlib import Path
+          sys.path.insert(0, "desktop/native/tools/ci")
+          import native_test_partition as part
+          DIAG, TEMP, SCRATCH = Path(os.environ["DIAG"]), Path(os.environ["RUNNER_TEMP"]), os.environ["SCRATCH"]
+          START = time.time()
+          manifest = part.load_manifest()
+          part.load_rocket_report(manifest, part.trusted_frozen(Path(".")))
+          pkg = manifest["packages"]["app-integration"]
+          MODULE = pkg["testModule"]
+          listed = part.listed_ids((DIAG / "list.txt").read_text(), MODULE)
+          # The plan of the hosted leg as it was before the switch: hosted_disabled is passed here, the manifest stays as it is.
+          ARGS, HOSTED, summary = part.plan(pkg, listed, "hosted-gui", hosted_disabled=False)
+          print(json.dumps(summary))
+          classes = collections.OrderedDict()
+          for i in sorted(HOSTED):
+              if i.startswith(MODULE + "."):
+                  classes.setdefault(i.split("/")[0].split(".")[1], []).append(i)
+          bundle = next(iter(sorted(Path(SCRATCH).glob("*/debug/*.xctest"))))
+          xctest = subprocess.check_output(["xcrun", "--find", "xctest"], text=True).strip()
+          BEGAN = re.compile(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' started")
+          rows, first_hang = [], []
+
+          def stamp():
+              return time.strftime("%H:%M:%S", time.gmtime())
+
+          def quick(command, out, limit=40):
+              with open(out, "ab") as f:
+                  f.write(f"\n$ {' '.join(command)}   [{stamp()}Z]\n".encode()); f.flush()
+                  try:
+                      subprocess.run(command, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=limit)
+                  except Exception as error:
+                      f.write(f"({error})\n".encode())
+
+          def family(pid):
+              tree = collections.defaultdict(list)
+              names = {}
+              for line in subprocess.check_output(["ps", "-axo", "pid=,ppid=,comm="], text=True).splitlines():
+                  p, pp, name = line.split(None, 2)
+                  tree[int(pp)].append(int(p)); names[int(p)] = name
+              found, queue = [], [pid]
+              while queue:
+                  p = queue.pop(); found.append((p, names.get(p, "?"))); queue += tree[p]
+              return found
+
+          def main_thread(path):
+              lines = path.read_text(errors="replace").splitlines() if path.exists() else []
+              out, on = [], False
+              for line in lines:
+                  if re.match(r"\s{2,6}\d+ Thread_", line):
+                      if on: break
+                      on = "main-thread" in line
+                  if on:
+                      if not line.strip(): break
+                      out.append(line)
+              return out
+
+          def capture(label, pid, log, began, last):
+              folder = DIAG / "hangs" / label
+              folder.mkdir(parents=True, exist_ok=True)
+              state = folder / "state.txt"
+              state.write_text(f"label={label}\nstarted={began}Z\nlast output={last}Z\ncapture={stamp()}Z\n")
+              members = family(pid)
+              targets = [m for m in members if m[1].endswith("xctest")] or members[-1:]
+              with state.open("a") as f: f.write(f"processes={members}\n")
+              quick(["screencapture", "-x", str(folder / "screen.png")], state, 20)
+              for p, _ in targets:
+                  for turn in (1, 2):
+                      path = folder / f"sample-{p}-{turn}.txt"
+                      quick(["sudo", "-n", "/usr/bin/sample", str(p), "3", "-file", str(path)], state)
+                      quick(["sudo", "-n", "chmod", "a+r", str(path)], state, 5)
+              for p, name in members:
+                  if p not in [t[0] for t in targets] and not re.search(r"(bash|sh|tee|swift-test|swift)$", name):
+                      quick(["sudo", "-n", "/usr/bin/sample", str(p), "2", "-file", str(folder / f"child-{p}.txt")], state)
+              quick([str(TEMP / "session")], state, 20)
+              quick(["launchctl", "managername"], state, 10)
+              quick(["bash", "-c", "launchctl print gui/$(id -u) | head -60"], state, 15)
+              quick(["bash", "-c", "stat -f 'console user: %Su' /dev/console; who; uptime; ps -axo pid,ppid,stat,etime,pcpu,comm | sort -k5 -rn | head -40"], state, 15)
+              quick(["bash", "-c", "sudo -n chmod -R a+rX " + str(folder)], state, 5)
+              (folder / "output-tail.txt").write_text("\n".join(log.read_text(errors="replace").splitlines()[-60:]))
+              stacks = [main_thread(folder / f"sample-{p}-1.txt") for p, _ in targets]
+              return max(stacks, key=len, default=[])
+
+          def execute(label, command, limit, idle):
+              """Run one command in its own process group. Hung = over the limit, or no new output for `idle` seconds."""
+              log = DIAG / "logs" / f"{label}.log"
+              log.parent.mkdir(exist_ok=True)
+              t0, began, size, grown, last = time.time(), stamp(), 0, time.time(), stamp()
+              with open(log, "wb") as f:
+                  p = subprocess.Popen(command, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+              status, stack = None, []
+              while p.poll() is None:
+                  time.sleep(0.2)
+                  now = log.stat().st_size
+                  if now != size: size, grown, last = now, time.time(), stamp()
+                  if time.time() - t0 > limit or time.time() - grown > idle:
+                      reason = "limit" if time.time() - t0 > limit else "silent"
+                      status, seconds = "hung", time.time() - t0
+                      stack = capture(label, p.pid, log, began, last)
+                      own = [m[0] for m in family(p.pid)]  # swift test may give xctest a group of its own
+                      for sig in (signal.SIGTERM, signal.SIGKILL):
+                          for member in own:
+                              try: os.kill(member, sig)
+                              except OSError: pass
+                          time.sleep(2)
+                      p.wait()
+                      break
+              text = log.read_text(errors="replace")
+              done = {f"{m}.{c}/{t}": s for m, c, t, s in part.CASE_RE.findall(text)}
+              begun = [f"{m}.{c}/{t}" for m, c, t in BEGAN.findall(text)]
+              open_tests = [b for b in begun if b not in done]
+              if status is None:
+                  seconds, reason = time.time() - t0, ""
+                  failed = "failed" in done.values()
+                  status = "failed" if failed else "passed" if p.returncode == 0 and done else f"crashed ({p.returncode})"
+              counts = collections.Counter(done.values())
+              row = dict(label=label, status=status, seconds=round(seconds, 1), reason=reason, began=began, last=last, counts=dict(counts),
+                         open=open_tests[-1:] if status != "passed" else [], failed=[t for t, s in done.items() if s == "failed"], stack=stack)
+              rows.append(row)
+              print(f"{began}Z {label}: {status} {seconds:.1f}s {dict(counts)} {row['open'] or ''} {reason and '(' + reason + ', last output ' + last + 'Z)'}")
+              if row["failed"] or status.startswith("crashed"):
+                  errors = [l for l in text.splitlines() if ": error: " in l] or text.splitlines()[-6:]
+                  for l in errors[:8]: print("    " + l.replace(os.getcwd() + "/", "")[:420])
+              if status == "hung":
+                  print(f"    main thread of {label} at {last}Z:" if stack else "    no main thread stack was read")
+                  if not first_hang:
+                      first_hang.append(row)
+                      print("===== FIRST HANG, MAIN THREAD =====\n" + "\n".join(stack) + "\n===== END =====")
+                  else:
+                      print("\n".join(stack[-25:]))
+              write()
+              return row
+
+          def cell(row):
+              notes = [f"in `{t.split('.', 1)[1]}`" for t in row["open"]] + [f"failed `{t.split('.', 1)[1]}`" for t in row["failed"][:6]]
+              if len(row["failed"]) > 6: notes.append(f"and {len(row['failed']) - 6} more")
+              c = row["counts"]
+              return f"| {row['label']} | {row['status']} | {row['seconds']} | {c.get('passed', 0)}/{c.get('failed', 0)}/{c.get('skipped', 0)} | {row['began']} | {'; '.join(notes)} |"
+
+          def write():
+              text = "## Hosted GUI diagnosis\n\n| run | result | seconds | tests passed/failed/skipped | start (UTC) | detail |\n|---|---|---|---|---|---|\n"
+              text += "\n".join(map(cell, rows)) + "\n"
+              if first_hang:
+                  text += f"\n### Main thread of the first hang ({first_hang[0]['label']})\n\n```\n" + "\n".join(first_hang[0]["stack"]) + "\n```\n"
+              (DIAG / "table.md").write_text(text)
+              (DIAG / "table.json").write_text(json.dumps(rows, indent=1))
+
+          def direct(label, ids, limit=300, idle=75):
+              return execute(label, [xctest, "-XCTest", ",".join(ids), str(bundle)], limit, idle)
+
+          def minutes(): return (time.time() - START) / 60
+
+          print("::group::A. every GUI class alone")
+          for name, ids in classes.items():
+              if minutes() > 70: print(f"budget used, {name} and later classes not run"); break
+              row, left, turn = direct(name, ids), ids, 1
+              # After a hang or a crash, run the rest of the class without that test, so the table covers the class.
+              while row["open"] and (row["status"] == "hung" or row["status"].startswith("crashed")) and turn < 4:
+                  stuck = row["open"][0]
+                  left = [i for i in left if i != stuck]
+                  if not left: break
+                  turn += 1
+                  row = direct(f"{name}-without-{turn - 1}", left)
+          print("::endgroup::\n::group::B. suspects with their predecessors")
+          names = list(classes)
+          suspects = ["DialogSheetTests", "DockBehaviourTests", "DockClickFocusTests"]
+          for name in suspects:
+              if name in classes and "DiagnosticsBundleTests" in classes and minutes() < 80:
+                  direct(f"DiagnosticsBundleTests+{name}", classes["DiagnosticsBundleTests"] + classes[name])
+          for name in suspects:
+              if name in classes and minutes() < 90:
+                  before = names[:names.index(name)]
+                  direct(f"all-before+{name}", [i for n in before + [name] for i in classes[n]], 700, 100)
+          print("::endgroup::\n::group::C. the whole hosted leg as trusted-mac.yml ran it (swift test, piped)")
+          if minutes() < 95:
+              command = ["swift", "test", "--package-path", os.environ["PKG"], "--scratch-path", SCRATCH, "--jobs", "2", "--skip-build", *ARGS]
+              execute("whole-leg", ["bash", "-c", '"$@" 2>&1 | tee "$DIAG/whole-leg-tee.log"', "leg", *command], 1300, 150)
+          print("::endgroup::")
+          write()
+          print((DIAG / "table.md").read_text())
+          PY
+          python3 "$RUNNER_TEMP/diagnose.py"
+      - name: Class table and first hang
+        if: ${{ always() }}
+        run: |
+          [ -f "$DIAG/table.md" ] || exit 0
+          cat "$DIAG/table.md" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: hosted-gui-diag-${{ github.run_id }}
+          path: ${{ runner.temp }}/diag/
+          if-no-files-found: warn
+          retention-days: 14
