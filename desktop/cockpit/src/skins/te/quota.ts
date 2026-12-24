@@ -303,7 +303,10 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const listed = used.map(key => rosterKnown && byID.has(key.model.id) && !offered(byID.get(key.model.id)!) ?
       { ...key, chartExcluded: true } : key);
     // An omitted catalogue model may have used or live evidence that did not fit on the wire.
-    if (!usageComplete) return listed;
+    // A local count lists at most 64 models (the wire bound), so a full list may have left out one that was used.
+    const localCut = currentDay && (all || !!rows[0]) &&
+      localCountWindows(data, rows, all ? undefined : rows[0], range).some(({ window }) => window.models.length >= 64);
+    if (!usageComplete || localCut) return listed;
     const usedIDs = new Set(used.map(key => key.model.id));
     const ability = (model: ModelKey['model']) => displayEffort(model.efforts, model.recommended).effort?.ability ?? -Infinity;
     const ordered = [...byID.values()].filter(offered).sort((a, b) => ability(b) - ability(a));

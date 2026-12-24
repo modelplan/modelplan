@@ -128,6 +128,27 @@ test('a model seen only in local counts is a used model on the comparison page, 
   }
 });
 
+test('a local count with a full model list marks no model as unused', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  for (const [length, ranked] of [[63, true], [64, true], [64, false]]) {
+    const data = engineProviders()['codex-comparison'].display;
+    const rows = quotaRows(data, now);
+    const [first] = data.details.publishedModels;
+    data.details.publishedModels.push({ ...first, id: 'fixture-left-out' });
+    data.details.subscriptions[0].reportedModels = data.details.publishedModels.map(model => model.id);
+    if (!ranked) delete data.details.effortComparisons;
+    const models = Array.from({ length }, (_, i) => ({ model: 'counted-' + i, tokens: 1 }));
+    data.history = { ...data.history, coverage: 'local-history', localCounts: [{ source: 'kimi', subscriptionRef: rows[0].id,
+      availability: 'ok', today: { measure: 'reader-total', tokens: length, models } }] };
+    for (const all of [true, false]) {
+      const unused = modelKeys(data, rows, 'today', now, all, true, true).filter(key => key.unused).map(key => key.model.id);
+      assert.equal(unused.includes('fixture-left-out'), length < 64, `length=${length} ranked=${ranked} all=${all}`);
+    }
+  }
+});
+
 test('TE Quota shows the local count, labelled as observed and outside the shares', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
