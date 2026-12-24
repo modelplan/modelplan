@@ -128,11 +128,13 @@ const teGlanceUsed = (c: TE, prefix: string, until: number) =>
 function denseTagHTML(c: TE, row: QuotaRow, now: number) {
   if (row.consent) return '';
   const twin = twinPlan(c, row), plan = twin ? nameHTML(twin, 'small') : '';
-  // #2708: an expired row has the bare time or date behind its name too, and the words for a screen reader.
+  // #2708: an expired row says its words behind its name. Only beside grey numbers that leave them no room does
+  // fitGlance fall back to the bare time or date; a screen reader hears the words either way.
   const expired = expiredStatus(c, row, now);
   if (expired) {
-    const shown = Number.isFinite(row.observed) ? readAt(c, row.observed, now) : expired;
-    return `${plan}<small class="te-glance-read" title="${html([twin, expired].filter(Boolean).join(' · '))}" aria-hidden="true">${html(shown)}</small><span class="te-glance-spoken">${html(expired)}</span>`;
+    const forms = Number.isFinite(row.observed) ? [expired, readAt(c, row.observed, now)] : [expired];
+    return `${plan}<small class="te-glance-read te-glance-expired" data-expired-forms="${html(JSON.stringify(forms))}" title="${
+      html([twin, expired].filter(Boolean).join(' · '))}" aria-hidden="true">${html(expired)}</small><span class="te-glance-spoken">${html(expired)}</span>`;
   }
   const kept = row.stale ? [] : denseCells(row).cells.flatMap(({ window }) => window?.stale && window.remaining !== null ? [window] : []);
   const at = row.stale ? row.observed : Math.min(...kept.map(window => Date.parse(window.wire.observedAt ?? '') || row.observed));
@@ -461,8 +463,14 @@ export function fitGlance(c: TE) {
   for (const title of c.top.querySelectorAll<HTMLElement>('.te-glance-row strong')) {
     const arrow = title.querySelector<HTMLElement>('.te-glance-chevron');
     if (!arrow) continue;
-    arrow.hidden = false;
-    arrow.hidden = [...title.querySelectorAll<HTMLElement>('.te-reading-name, small')].some(part => part.scrollWidth > part.clientWidth);
+    const cut = () => [...title.querySelectorAll<HTMLElement>('.te-reading-name, small')].some(part => part.scrollWidth > part.clientWidth);
+    const tag = title.querySelector<HTMLElement>('[data-expired-forms]');
+    for (const form of tag ? JSON.parse(tag.dataset.expiredForms!) as string[] : ['']) {
+      if (tag) tag.textContent = form;
+      arrow.hidden = false;
+      arrow.hidden = cut();
+      if (!cut()) break;
+    }
   }
   const line = c.lower.querySelector<HTMLElement>('[data-role=glance-conclusion]');
   const basis = line?.querySelector<HTMLElement>('[data-role=glance-basis]');

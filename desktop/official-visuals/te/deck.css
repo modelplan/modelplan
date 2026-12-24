@@ -1001,6 +1001,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-glance-row.stale strong small { color:var(--te-muted) }
 .te-deck[data-form=glance] .te-glance-row strong small.te-glance-read { flex:none; color:var(--te-muted) }
 .te-deck[data-form=glance] .te-glance-row strong small + small.te-glance-read { margin-left:3px }
+/* #2708: an expired row's words take the room its missing numbers leave: to the edge, or up to the week column. */
+.te-deck[data-form=glance] .te-glance-row strong:has(> .te-glance-expired):last-child { max-width:calc(100% - 36px) }
+.te-deck[data-form=glance] .te-glance-row strong:has(> .te-glance-expired):has(+ [data-column=long]) { max-width:212px }
 .te-deck[data-form=glance] .te-glance-spoken { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
 .te-deck .te-glance-chevron { flex:none; align-self:center; width:5px; height:5px; box-sizing:border-box; margin:0 2px 0 3px; border:solid var(--te-muted); border-width:1.4px 1.4px 0 0; transform:rotate(45deg) }
 .te-deck :is(.te-glance-row-target,.te-glance-event-name):is(:hover,:focus-visible) .te-glance-chevron { border-color:var(--te-ink) }

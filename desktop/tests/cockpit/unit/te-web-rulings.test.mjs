@@ -489,8 +489,8 @@ test('#2708: an expired row says when it was last read, in place of its plan, on
           for (const glance of [false, true]) {
             const markup = quotaRowsHTML(stub(locale, rows, { glance, model: undefined }), undefined, rows, now, false);
             const dense = glance && rows.length > 4;
-            // From five rows the Glance has no second line: a short tag behind the name, and the words for a screen reader.
-            const shown = dense ? `class="te-glance-read"[^>]*>${observed ? utc(read) : never}</small><span class="te-glance-spoken">${words}<` : `>${words}</small>`;
+            // From five rows the Glance has no second line: the same words in a tag behind the name, and for a screen reader.
+            const shown = dense ? `class="te-glance-read te-glance-expired"[^>]*>${words}</small><span class="te-glance-spoken">${words}<` : `>${words}</small>`;
             assert.match(markup, new RegExp(shown), `${locale} ${glance ? 'Glance' : 'Deck'} ${rows.length}`);
             assert.doesNotMatch(markup, />Pro</);
           }

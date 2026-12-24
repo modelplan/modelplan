@@ -1585,3 +1585,71 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(lane('Antigravity').locator('.te-tape-retained')).toHaveCount(0);
   });
 }
+
+// #2708: from five rows the tag behind the name of an expired row says its words, not the bare time.
+// The engine's expiry notice is added to the fixture's verdict, which has none of its own.
+async function showExpired(page, send, data, isOld) {
+  const raw = JSON.parse(send('display', { data }));
+  for (const account of raw.data.projection.rows.flatMap(row => row.accounts).filter(isOld)) for (const entry of account.quotaDisplay) entry.availabilityNotice = {
+    priority: 3, showWithAvailable: true, heading: { en: 'Readings are out of date', zh: '读数已过期' } };
+  expect(await page.evaluate(raw => window.modelPlanCockpit.receive(raw), JSON.stringify(raw))).toBe(true);
+  await settle(page);
+}
+
+for (const locale of ['en', 'zh-CN']) {
+  const zh = locale === 'zh-CN', name = zh ? 'zh' : 'en';
+
+  test(`#2708: from five rows an expired row says when it was last read, whole and on its own line (${locale})`, async ({ page }, testInfo) => {
+    const { send } = await open(page, 'day', locale);
+    const observedAt = '2026-11-04T09:07:00Z';
+    const read = await page.evaluate(([at, locale]) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false }), [observedAt, locale]);
+    const twins = [['codex', 'Codex', 'Max', ['w', 38, 111]], ['codex', 'Codex', 'Pro', ['h', 90, 4], ['w', 18, 21]]];
+    const tag = page.locator('.te-glance-expired');
+    const rowsAt = () => boxes(page, '.te-glance-row');
+    for (const [members, plan] of [[[kimi, zcode, antigravity, max, pro], null], [[...twins, zcode, antigravity, kimi], 'Max'],
+      [[kimi, zcode, antigravity, max, pro, gemini, grok, ['cursor', 'Cursor', 'Pro', ['w', 44, 50]]], null]]) {
+      for (const [at, words] of [[observedAt, zh ? `上次 ${read}` : `Last read ${read}`], [null, zh ? '读数过期' : 'Out of date']]) {
+        // Nothing of the old reading is left to draw.
+        const data = scene(members);
+        const old = data.projection.rows[plan ? 0 : data.projection.rows.findIndex(row => row.id === 'kimi')].accounts[0];
+        Object.assign(old, { valueState: 'none', windows: [], observedAt: at });
+        data.details.forecasts = data.details.forecasts.filter(forecast => forecast.subscriptionRef !== old.subscriptionRef);
+        await showExpired(page, send, data, account => account.subscriptionRef === old.subscriptionRef);
+        await page.screenshot({ path: testInfo.outputPath(`glance-expired-rows-${members.length}-${plan ?? 'kimi'}-${at ? 'read' : 'never'}-${name}.png`) });
+        await expect(page.locator('.te-glance-row')).toHaveCount(members.length);
+        await expect(tag).toHaveText(words);
+        const title = page.locator('.te-glance-row strong').filter({ has: tag });
+        expect(await uncut(title.locator('.te-reading-name, small'))).toBe(true);
+        // One line, behind the name, inside the screen; the row is as high as its neighbours.
+        const [box] = await boxes(page, '.te-glance-expired'), line = await tag.evaluate(node => node.getClientRects().length);
+        expect(line).toBe(1);
+        expect(box.right).toBeLessThanOrEqual(330);
+        expect(new Set((await rowsAt()).slice(1).map((row, index, all) => index ? row.y - all[index - 1].y : 0).filter(Boolean)).size).toBeLessThanOrEqual(1);
+        if (plan) await expect(title.locator('small:not(.te-glance-read)')).toHaveText(plan);
+        await expect(title.locator('xpath=..')).toHaveAccessibleName(new RegExp(words));
+      }
+    }
+  });
+
+  test(`#2708: an expired row that still draws grey numbers keeps its name, its tag and its numbers apart (${locale})`, async ({ page }, testInfo) => {
+    const { send } = await open(page, 'day', locale);
+    const observedAt = '2026-11-04T09:07:00Z';
+    const read = await page.evaluate(([at, locale]) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false }), [observedAt, locale]);
+    const words = zh ? `上次 ${read}` : `Last read ${read}`;
+    // With a week only the 5-hour column is free and the words stand whole. With both columns drawn there may be no
+    // room for them; then the bare time stays, and a screen reader still hears the words.
+    for (const [first, roomy] of [[kimi, true], [['claude', 'Claude', 'Max', ['h', 62, 3], ['w', 71, 99]], false]]) {
+      const data = scene([first, zcode, antigravity, gemini, grok]);
+      const old = data.projection.rows[0].accounts[0];
+      Object.assign(old, { valueState: 'retained', observedAt });
+      await showExpired(page, send, data, account => account.subscriptionRef === old.subscriptionRef);
+      await page.screenshot({ path: testInfo.outputPath(`glance-expired-grey-${first[0]}-${name}.png`) });
+      const tag = page.locator('.te-glance-expired'), title = page.locator('.te-glance-row strong').filter({ has: tag });
+      await expect(tag).toHaveText(roomy ? words : new RegExp(`^(${words}|${read})$`));
+      expect(await uncut(title.locator('.te-reading-name, small'))).toBe(true);
+      const [box] = await boxes(page, '.te-glance-row:has(.te-glance-expired) strong');
+      for (const cell of await boxes(page, '.te-glance-row:has(.te-glance-expired) .te-glance-dense')) expect(box.right).toBeLessThanOrEqual(cell.x);
+      await expect(title.locator('xpath=..')).toHaveAccessibleName(new RegExp(words));
+    }
+  });
+}
