@@ -153,7 +153,8 @@ import ModelPlanWire
             let unallowed = try await launch([healthy, Sub(name: "Beta", windows: [.init(.week)], state: "needs_consent",
                                                            value: "none", consent: "unset")], language: language)
             XCTAssertNotNil(unallowed.view.presentedReadingsForChecks[ref(0)])
-            check("tile-no-consent", language, repair: nil, unallowed.view.presentedReadingsForChecks[ref(1)] == nil)
+            // The tool has no account and so no ref of its own: the allowed tool's cell must be the only one.
+            check("tile-no-consent", language, repair: nil, Array(unallowed.view.presentedReadingsForChecks.keys) == [ref(0)])
         }
     }
 
@@ -638,7 +639,9 @@ import ModelPlanWire
                 row["reason"] = ["code": code, "text": ["en": "Synthetic reason", "zh": "合成原因"]]
                 row["nextStep"] = refresh; row["expiresAt"] = NSNull(); row["stateAfterExpiry"] = NSNull()
             }
-            row["accounts"] = [account]
+            // A denied or unset tool carries no account (the producer's and the decoder's rule). With one, the row is
+            // invalid and the host draws no cell at all.
+            row["accounts"] = sub.consent == "allowed" ? [account] : []
             rows.append(row)
             if let runOutIn = sub.runOutIn, let first = sub.windows.first {
                 forecasts.append(["source": rowID, "subscriptionRef": ref(index), "windowId": windowID(first.period),

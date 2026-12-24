@@ -91,12 +91,21 @@ private actor CardMovementEngine: EngineClient {
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
+    /// Hosted Macs run with Reduce Motion on, so the test sets the system value it needs instead of reading the machine:
+    /// NSWorkspace answers `false` until the test ends, and the app's own setting alone decides the motion.
+    private func setSystemReduceMotionOff() throws {
+        let method = try XCTUnwrap(class_getInstanceMethod(type(of: NSWorkspace.shared),
+            #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion)))
+        let off: @convention(block) (AnyObject) -> Bool = { _ in false }
+        let original = method_setImplementation(method, imp_implementationWithBlock(off))
+        addTeardownBlock { @MainActor in _ = method_setImplementation(method, original) }
+    }
+
     /// The TE widget on the right edge with three cells and no card.
     private func widget(reduceMotion: Bool) async throws -> Shown {
-        if !reduceMotion {
-            XCTAssertFalse(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-                           "this test needs the Mac's own Reduce Motion off to see the card move")
-        }
+        try setSystemReduceMotionOff()
+        XCTAssertFalse(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                       "the test sets the system's Reduce Motion off to see the card move")
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("card-movement-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
