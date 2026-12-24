@@ -156,9 +156,14 @@ private actor JourneyCredentialAgent: CredentialAgent {
     }
 
     private func replay(_ route: Route, executable: String) async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("d726-" + route.id + "-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("d726-" + route.id + "-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        // The reader refuses a sign-in file behind a link, and macOS keeps temporary files under /var -> /private/var.
+        // Foundation's resolvingSymlinksInPath drops the /private again, so realpath.
+        let resolved = try XCTUnwrap(realpath(temporary.path, nil))
+        defer { free(resolved) }
+        let root = URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
         let environment = ["HOME": root.path, "TMPDIR": root.path, "PATH": root.path + ":/usr/bin:/bin", "LANG": "C"]
         let launcher = try script("app-cli", in: root, """
             #!/bin/sh
