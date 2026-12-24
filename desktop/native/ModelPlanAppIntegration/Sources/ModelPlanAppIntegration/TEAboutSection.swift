@@ -112,7 +112,7 @@ import ModelPlanTEShell
             version += t("（" + build + "）", " (" + build + ")")
         }
         let identity = TEWindowIdentity(version: version,
-            summary: t("一台看得见额度、转得动档位的小仪器", "A small instrument that shows your quota and turns the dial"), finish: finish)
+            summary: t("一台看得见额度、转得动档位的小仪器", "A small instrument for seeing quota and comparing tiers"), finish: finish)
         var updateNote: String
         var updateKeys: [NSView]
         switch update {

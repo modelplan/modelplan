@@ -491,8 +491,8 @@ public enum TEDesignParams {
       public static let rowPad: Double = 12
       public static let rowRule: [Double] = [26, 26, 27]
       public static let brandSize: Double = 16
-      public static let nameWidth: Double = 104
-      public static let routeWidth: Double = 60
+      public static let nameWidth: Double = 84
+      public static let routeWidth: Double = 68
       public static let timeWidth: Double = 36
       public static let historyTimeWidth: Double = 40
       public static let badgeWidth: Double = 12

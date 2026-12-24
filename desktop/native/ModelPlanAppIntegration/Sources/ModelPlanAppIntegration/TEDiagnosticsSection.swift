@@ -30,7 +30,7 @@ import ModelPlanWire
     }
 
     /// The name already has a column. Use short labels only in this table, keeping shared help copy intact.
-    private static func shortReason(_ code: String, tool: String, text t: TESettingsText) -> String? {
+    static func shortReason(_ code: String, tool: String, text t: TESettingsText) -> String? {
         switch ReaderCauseTable.canonical(code) {
         case "login_expired": return t("登录过期", "Login expired")
         case "not_signed_in": return t("未登录", "Signed out")
@@ -96,7 +96,7 @@ import ModelPlanWire
     }
 
     /// Short names for the table column, from the tool list and the provider descriptor.
-    private static func readerName(_ tool: String) -> SettingsText {
+    static func readerName(_ tool: String) -> SettingsText {
         func short(_ name: String) -> String {
             (name.components(separatedBy: " / ").first ?? name).replacingOccurrences(of: " API", with: "")
         }
@@ -189,11 +189,11 @@ import ModelPlanWire
         }
         groups.append(contentsOf: [
             .init(id: "help", title: t("授权帮助", "AUTHORISATION HELP"), rows: [
-                help("disk", t("完全磁盘访问", "Full Disk Access"), t("Antigravity 要它才能读本机记录", "Antigravity needs it to read its local records"), t("怎么打开 ↗", "How to turn it on ↗")),
+                help("disk", t("完全磁盘访问", "Full Disk Access"), t("ModelPlan 要它才能读 Antigravity 的本机记录", "ModelPlan needs it to read Antigravity's local records"), t("怎么打开 ↗", "How to turn it on ↗")),
                 help("keychain", t("钥匙串", "Keychain"),
                      t("Claude Code 的登录存在钥匙串里，macOS 会问一次，选“始终允许”",
                        "Claude Code keeps its sign-in in the Keychain; macOS asks once, choose Always Allow"), t("说明 ↗", "Details ↗")),
-                help("signin", t("登录过期", "Signed out"), t("在那个工具里重新登录，再回来按“重试”", "Sign in again in that tool, then come back and press Retry"), t("说明 ↗", "Details ↗")),
+                help("signin", t("登录过期", "Signed out"), t("在那个工具里重新登录，再到订阅管理里按“重试”", "Sign in again in that tool, then press Retry in Subscriptions"), t("说明 ↗", "Details ↗")),
             ]),
             .init(id: "foot", content: TEWindowFooter(
                 t("要发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…"), finish: finish)),

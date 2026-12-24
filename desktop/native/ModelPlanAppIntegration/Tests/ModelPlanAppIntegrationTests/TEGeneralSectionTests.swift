@@ -7,6 +7,7 @@ import ModelPlanShell
 import ModelPlanCockpitWeb
 import ModelPlanTEShell
 import ModelPlanTEWindowLayout
+import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 /// P2-40 General: the page reads and writes the saved preferences, and a real window of it can be captured.
@@ -454,9 +455,74 @@ import ModelPlanTEWindowLayout
                                               source: .unavailable, causeCode: "login_expired")
             XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .chinese), "读不到 · 登录过期")
             XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .english), "Can't read · Login expired")
-            let english = TEDiagnosticsSection.state(reader, hidden: false, language: .english)
-            // The status column spans x=421...556 between the badge and the time gutter.
-            XCTAssertLessThanOrEqual((english as NSString).size(withAttributes: [.font: font]).width, 135)
+        }
+    }
+
+    /// Every word the reader table can draw fits its own column in both languages, so no cell is cut with "…".
+    func testDiagnosticsReaderWordsFitTheirColumns() {
+        let original = TEWindowFrame.latinFont
+        defer { TEWindowFrame.latinFont = original }
+        SettingsFramePreview.configureTypography()
+        let design = TEDesignParams.WindowFrame.Details.self
+        let font = TEWindowFrame.latinFont(TEDesignParams.WindowFrame.Page.lcdSize, .medium)
+        func fits(_ text: String, _ column: Double, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertLessThanOrEqual((text as NSString).size(withAttributes: [.font: font]).width, column, text, file: file, line: line)
+        }
+        // A 400 pt row holds mark, name, method, the failure badge, the status and the time, with a gap between columns.
+        let gap = TEDesignParams.WindowFrame.Page.controlGap
+        let status = 400 - (design.brandSize + gap + design.nameWidth + gap + design.routeWidth + gap)
+            - (design.badgeWidth + design.badgeGap) - (gap + design.timeWidth)
+        let tools = SettingsConnectionTool.allCases.map(\.rawValue) + GeneratedProviders.catalogue.providers.map(\.id)
+        let codes = ["login_expired", "not_signed_in", "not_found", "runtime_missing", "timeout", "rpc_error", "closed",
+                     "http_5xx", "http_429", "schema_changed", "unknown_store_format", "unsupported_login", "unsupported_client",
+                     "option_rejected", "keychain_unset", "keychain_unavailable", "keychain_not_found", "keychain_denied",
+                     "key_missing", "region_refused", "no_plan", "usage_not_reported", "consent_required", "consent_denied"]
+        let routes: [RowsRoute] = [.apiKeyApi, .savedLoginApi, .runtimeRpc, .localLog, .localSqlite, .statusLine,
+                                   .browserSession, .manual]
+        for language in [SettingsLanguage.english, .chinese] {
+            for tool in tools {
+                fits(TEDiagnosticsSection.readerName(tool).value(language), design.nameWidth)
+                for code in codes {
+                    let reader = SettingsSubscription(id: tool, name: .init(tool, tool), source: .unavailable,
+                                                      causeCode: code, tool: tool)
+                    XCTAssertNotNil(TEDiagnosticsSection.shortReason(code, tool: tool,
+                                                                     text: TESettingsText(english: language == .english)), code)
+                    fits(TEDiagnosticsSection.state(reader, hidden: false, language: language), status)
+                }
+            }
+            for route in routes {
+                let reader = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), source: .fresh, tool: "codex",
+                                                  readRoute: route)
+                fits(TEDiagnosticsSection.how(reader, language: language), design.routeWidth)
+            }
+        }
+    }
+
+    func testDiagnosticsHelpNamesWhereRetryIsAndWhichAppNeedsTheDiskAccess() async throws {
+        let editor = try await editor()
+        for (language, disk, signin) in [
+            (SettingsLanguage.chinese, "ModelPlan 要它才能读 Antigravity 的本机记录", "在那个工具里重新登录，再到订阅管理里按“重试”"),
+            (.english, "ModelPlan needs it to read Antigravity's local records",
+             "Sign in again in that tool, then press Retry in Subscriptions")] {
+            try await speak(editor, language)
+            let notes = shown(TEDiagnosticsSection(editor: editor, finish: .silver))
+            XCTAssertTrue(notes.contains(disk), "\(notes)")
+            XCTAssertTrue(notes.contains(signin), "\(notes)")
+        }
+    }
+
+    func testAboutSummarySaysTheApprovedSentence() async throws {
+        let editor = try await editor()
+        func labels(_ view: NSView) -> [String] {
+            [view.accessibilityLabel()].compactMap { $0 } + view.subviews.flatMap { labels($0) }
+        }
+        for (language, summary) in [(SettingsLanguage.chinese, "一台看得见额度、转得动档位的小仪器"),
+                                    (.english, "A small instrument for seeing quota and comparing tiers")] {
+            try await speak(editor, language)
+            let section = TEAboutSection(editor: editor, finish: .silver)
+            section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+            section.page.layoutSubtreeIfNeeded()
+            XCTAssertTrue(labels(section.page).contains { $0.hasSuffix(summary) }, "\(labels(section.page))")
         }
     }
 
@@ -713,8 +779,7 @@ import ModelPlanTEWindowLayout
                                                          ("diagnostics", TEDiagnosticsSection(editor: editor, finish: finish)),
                                                          ("privacy", TEPrivacySection(editor: editor, finish: finish, measureCache: { 12_400_000 }))]
             let logins = try await loginPages(finish, language)
-            // The diagnostics heights are measured for the Chinese page only.
-            for (name, section) in pages + logins where !english || name != "diagnostics" {
+            for (name, section) in pages + logins {
                 let selected = "section-" + (name == "quotabar" ? "widget" : name == "diagnostics" ? "diag" : name.hasPrefix("general") ? "general" : name)
                 frame.selectSection(selected)
                 frame.setTitle(try XCTUnwrap(titles[selected]), in: window)
@@ -774,7 +839,8 @@ import ModelPlanTEWindowLayout
                     let initial = context.subscriptions
                     context.subscriptions = [
                         initial[0],
-                        .init(id: "claude", name: .init("Claude Code", "Claude Code"), vendor: "claude", source: .fresh,
+                        .init(id: "claude", name: .init("Claude Code", "Claude Code"), vendor: "claude",
+                              source: english ? .unavailable : .fresh, causeCode: english ? "keychain_denied" : nil,
                               tool: "claude", readRoute: .savedLoginApi, observedAt: time(41)),
                         initial[1],
                         .init(id: "antigravity", name: .init("Antigravity", "Antigravity"), vendor: "antigravity", source: .fresh,
@@ -797,7 +863,7 @@ import ModelPlanTEWindowLayout
                     section.page.layoutSubtreeIfNeeded()
                     frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
                     frame.layoutSubtreeIfNeeded()
-                    XCTAssertEqual(chrome.bounds.height, 476, accuracy: 0.5)
+                    if !english { XCTAssertEqual(chrome.bounds.height, 476, accuracy: 0.5) }
                     try capture("diagnostics-no-history")
                     context.refreshHistory = samples
                     editor.update(context: context)
@@ -805,7 +871,7 @@ import ModelPlanTEWindowLayout
                     section.page.layoutSubtreeIfNeeded()
                     frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
                     frame.layoutSubtreeIfNeeded()
-                    XCTAssertEqual(chrome.bounds.height, 657, accuracy: 0.5)
+                    if !english { XCTAssertEqual(chrome.bounds.height, 657, accuracy: 0.5) }
                 }
                 try capture(name)
                 if name == "general", !english {

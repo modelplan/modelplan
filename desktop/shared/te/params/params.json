@@ -2798,8 +2798,8 @@
     27
    ],
    "brandSize": 16,
-   "nameWidth": 104,
-   "routeWidth": 60,
+   "nameWidth": 84,
+   "routeWidth": 68,
    "timeWidth": 36,
    "historyTimeWidth": 40,
    "badgeWidth": 12,
