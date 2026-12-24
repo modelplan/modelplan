@@ -10,7 +10,7 @@
 // It never publishes a check, never moves green and authorizes nothing.
 //   node scripts/train/owner-evidence.mjs [--dry-run]   GITHUB_TOKEN (actions, issues: write), GITHUB_REPOSITORY,
 //   RUNNER_INVENTORY
-import { parseInventory, poolUnavailable } from "../ci-pool/select.mjs";
+import { parseInventory, poolState, poolUnavailable } from "../ci-pool/select.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { DEFERRED_CONTEXT, evaluateSha, gitTools, latestPerSha, POLICY, readGreen } from "./train.mjs";
 
@@ -54,12 +54,20 @@ export function candidateShas(runs, now) {
     && now - Date.parse(r.created_at) < CANDIDATE_MS).map((r) => CANDIDATE_RE.exec(r.display_title ?? "")?.[1]).filter(Boolean))];
 }
 
-export function render({ latest, since, candidates }, repo) {
+// What Mac maintenance has to do. A busy Mac is not an outage (#2751). Three stable texts, so a sweep edits the issue only when
+// the pool comes or goes, not whenever a Mac starts a job.
+const ROUTES = {
+  offline: "No GUI Mac is online. Bring one back online.",
+  online: "A GUI Mac is online, so this is no outage: it was busy, or it refused the job at admission. A busy Mac needs no repair; a refusal needs a look at its admission rule.",
+  unknown: "The runner inventory does not show whether a GUI Mac is online. Check that first.",
+};
+
+export function render({ latest, since, candidates, state = "unknown" }, repo) {
   const link = (sha) => `[${sha.slice(0, 12)}](https://github.com/${repo}/commit/${sha})`;
   return [
-    "The GUI Mac pool was unavailable, so the main train ran its GUI legs on GitHub-hosted Macs. The checks that need owner hardware are still open. Merging continues; `green` stays where it is and test builds stay withheld for these commits.",
+    "No GUI Mac ran the GUI legs listed below, so the main train ran them on GitHub-hosted Macs. The checks that need owner hardware are still open. Merging continues; `green` stays where it is and test builds stay withheld for these commits.",
     "",
-    "Route: Mac maintenance. Bring a GUI Mac back online. The next train on main then measures the legs. If main does not move, a sweep repeats the train at its newest commit, at most " + MAX_RECOVERIES + " times and two hours apart; after that a new commit is needed.",
+    "Route: Mac maintenance. " + ROUTES[state] + " The next train on main then measures the legs. If main does not move, a sweep repeats the train at its newest commit, at most " + MAX_RECOVERIES + " times and two hours apart; after that a new commit is needed.",
     "",
     "- outstanding since: " + new Date(since).toISOString(),
     "- newest deferred commit: " + link(latest.sha) + ", train run " + latest.run + ", legs " + latest.keys.join(", "),
@@ -113,7 +121,7 @@ export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.no
   if (all.length && (due || issue)) {
     const noted = Number(/<!-- train-owner-deferred since=(\d+) -->/.exec(issue?.body ?? "")?.[1]);
     const since = Math.min(...all.map((f) => f.at), ...(noted > 0 ? [noted] : []));
-    const body = render({ latest: all[0], since, candidates: candidates.map((c) => c.sha) }, repo);
+    const body = render({ latest: all[0], since, candidates: candidates.map((c) => c.sha), state: poolState({ label: GUI_LABEL, inventory, now: at }) }, repo);
     say({ incident: issue?.number ?? "new", since, changed: issue?.body !== body });
     if (dryRun) { /* report only */ }
     else if (issue) { if (issue.body !== body) await gh.patch("/issues/" + issue.number, { body }); }

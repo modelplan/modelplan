@@ -102,6 +102,7 @@ jobs:
       - name: Require full train proof at the release commit
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }} # as train-ok.yml: both judge a train by the same rules
         run: node scripts/train/train.mjs verify --sha "$GITHUB_SHA"
 
   build:

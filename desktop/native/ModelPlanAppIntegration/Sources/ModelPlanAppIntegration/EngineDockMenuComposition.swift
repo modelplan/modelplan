@@ -219,9 +219,11 @@ public struct EngineMenuRefreshResult {
     public private(set) var seenSubscriptions: DockSeenSubscriptionsStore?
     public var menuDidChange: (() -> Void)?
     public private(set) var latestSettings: SettingsApplication?
+    func isHidden(_ memberID: String) -> Bool { latestSettings?.snapshot.preferences.subscriptions.hiddenIDs.contains(memberID) ?? false }
     public var settingsDidChange: ((SettingsApplication) -> Void)?
     public func applySettings(_ value: SettingsApplication) {
         latestSettings = value
+        updateReadExclusions(value.snapshot.preferences.subscriptions.hiddenIDs)
         setLanguage(value.snapshot.preferences.language.rawValue)
         dock.apply(value)
         settingsDidChange?(value)
@@ -556,7 +558,22 @@ public struct EngineMenuRefreshResult {
         } ?? ""
         return .init(title: title, detail: detail.isEmpty ? fallbackStatusText : detail)
     }
+    /// #2672: what the engine must not read. The app decides it (hidden in Settings); the engine only gets the list.
+    private var readExclusions: (members: [String], revision: UInt64)?
+    var hasReadExclusions: Bool { readExclusions != nil }
+    func updateReadExclusions(_ hidden: Set<String>) {
+        let members = hidden.sorted()
+        guard members != readExclusions?.members else { return }
+        readExclusions = (members, (readExclusions?.revision ?? 0) + 1)
+        Task { await sendReadExclusions() }
+    }
+    /// The client drops a list it already has, so a caller that needs the current one in place first just awaits this.
+    func sendReadExclusions() async {
+        guard let readExclusions else { return }
+        await client.exclude(readExclusions.members, revision: readExclusions.revision)
+    }
     public func start() async {
+        await sendReadExclusions()
         do { _ = try await client.start(); _ = try await client.subscribeRows(timeout: nil) }
         catch { /* Accepted client events own errors and current data, never the Task completion. */ }
         do { _ = try await client.consent(timeout: nil) }
@@ -564,6 +581,8 @@ public struct EngineMenuRefreshResult {
     }
     public func refresh(prepared: (@MainActor @Sendable (WireRequestID) -> Void)? = nil,
                         onResult: (@MainActor (Result<EngineMenuRefreshResult, Error>) -> Void)? = nil) async {
+        // A refresh pressed right after a hide must not reach the engine ahead of it.
+        await sendReadExclusions()
         var replies:[(WireRequestID,[WireRefreshScheduled])]=[]
         let token=onResult == nil ? nil : store.observeRefreshReplies { replies.append(($0,$1)) }
         defer { if let token { store.removeRefreshReplyObserver(token) } }

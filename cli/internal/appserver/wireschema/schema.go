@@ -183,6 +183,7 @@ func Generate(root string) ([]byte, error) {
 	requestMethods["unread/acknowledge"] = "UnreadAcknowledgeParams"
 	requestMethods["surfaces/query"] = "SurfacesQueryParams"
 	requestMethods["system/signal"] = "SystemSignal"
+	requestMethods["reads/exclude"] = "ReadExclusions"
 	for _, method := range sortedKeys(requestMethods) {
 		param := requestMethods[method]
 		props := object{"jsonrpc": object{"const": wire.JSONRPC}, "method": object{"const": method}, "id": object{"$ref": "#/$defs/RequestID"}}
