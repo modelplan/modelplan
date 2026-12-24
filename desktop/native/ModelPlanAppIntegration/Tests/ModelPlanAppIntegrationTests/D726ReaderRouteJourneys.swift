@@ -33,6 +33,10 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let scope: String
         let quota: Quota
         let steps: [Step]
+        /// #3099: the reading comes from local files, so there is no provider request and no sign-in to tell apart.
+        let local: Bool
+        /// #3099: the permission was refused before, so only the grant can start the first read.
+        let refusedFirst: Bool
     }
 
     /// What a reading must show. A case with one quota window names its number; a case with several names
@@ -64,7 +68,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
         /// clear by itself: it is withheld (D202), so the app shows the old reading without a cause. The
         /// cause after a request of the user is the Go journey's to check.
         let withheldOnStart: Bool?
+        /// #3099: this answer must hand the read to the route the case otherwise bypasses.
+        let fallback: Bool?
 
+        /// No reading of this route is still valid: the row names the cause and no number is left (#3099).
+        var showsNoNumber: Bool { state == "failed-no-valid-reading-must-act" }
         var quota: Quota { Quota(percent: remainingPercent, byRole: remaining) }
     }
 
@@ -73,10 +81,13 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let remainingPercent: Double?
         let remaining: [String: Double]?
         let steps: [Step]?
+        let local: Bool?
+        let refusedFirst: Bool?
 
         func route(tool: String, scope: String) -> Route {
             Route(id: fixture, tool: tool, scope: scope,
-                  quota: Quota(percent: remainingPercent, byRole: remaining), steps: steps ?? [])
+                  quota: Quota(percent: remainingPercent, byRole: remaining), steps: steps ?? [],
+                  local: local == true, refusedFirst: refusedFirst == true)
         }
     }
 
@@ -120,6 +131,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
             XCTAssertTrue(route.scope.hasPrefix(route.tool + "."), route.id)
             XCTAssertTrue(route.quota.isValid, route.id)
             for step in route.steps {
+                if step.showsNoNumber {
+                    XCTAssertTrue(step.quota.values.isEmpty && step.lastFailure != nil,
+                                  route.id + " " + step.answer + " must name a cause and no number")
+                    continue
+                }
                 XCTAssertTrue(step.quota.isValid && step.remaining?.keys.sorted() == route.quota.byRole?.keys.sorted(),
                               route.id + " " + step.answer + " must show the windows of its case")
             }
@@ -154,7 +170,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
             (entry.journey.cases ?? []).map { $0.route(tool: entry.reader, scope: entry.scope) }
         }
         let supplementary = registry.supplementaryJourneys.map { entry in
-            Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent, remaining: nil, steps: nil).route(tool: entry.reader, scope: entry.scope)
+            Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent, remaining: nil, steps: nil,
+                    local: nil, refusedFirst: nil).route(tool: entry.reader, scope: entry.scope)
         }
         return registered + supplementary
     }
@@ -190,7 +207,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
                         : $0.scopes.contains(route.scope))
                 }
             }
-            if route.id == "claude-file" {
+            if route.id == "claude-file" || route.refusedFirst {
                 XCTAssertEqual(controller.facts?.scopes.first { $0.scope == route.scope }?.state, .denied)
             }
             _ = try application.scopeConsentEntry.makeFirstRunView(language: .english)
@@ -225,26 +242,33 @@ private actor JourneyCredentialAgent: CredentialAgent {
             try await wait(route, "rendered quota card", in: application) {
                 self.shownCard(route, in: application).map { self.shows(route.quota, in: $0) } ?? false
             }
+            XCTAssertEqual(try lineCount("journey-fallback.log", in: root), 0,
+                           route.id + " the first reading asked the route it has to bypass")
             if let agent {
                 let requests = await agent.count()
                 XCTAssertGreaterThan(requests, 0, route.id + " must use the private credential channel")
             }
 
+            var lastReading: ShownCard?
             for step in route.steps {
-                let before = try XCTUnwrap(shownCard(route, in: application), route.id + " has no card to continue from")
+                // A step that keeps no number leaves no reading; the step after it continues from the last one.
+                if let shown = shownCard(route, in: application), !shown.member.account.windows.isEmpty { lastReading = shown }
+                let before = try XCTUnwrap(lastReading, route.id + " has no card to continue from")
                 await application.composition.stop()
                 application.composition.dock.close()
                 // Before the start: the engine's own read may be the request that this step waits for.
-                let requestsBeforeStart = try fixtureRequestCount(in: root)
+                let requestsBeforeStart = try lineCount("journey-requests.log", in: root)
+                let fallbacksBeforeStart = try lineCount("journey-fallback.log", in: root)
                 try step.answer.write(to: root.appendingPathComponent("journey-next"), atomically: true, encoding: .utf8)
                 application = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
                 controller = application.scopeConsentEntry.controller
-                try await replay(step, of: route, after: before, in: application, root: root, requests: requestsBeforeStart)
+                try await replay(step, of: route, after: before, in: application, root: root,
+                                 requests: requestsBeforeStart, fallbacks: fallbacksBeforeStart)
             }
 
-            requestsBefore = try fixtureRequestCount(in: root)
+            requestsBefore = try lineCount("journey-requests.log", in: root)
             credentialRequestsBefore = await agent?.count()
-            if route.id != "claude-statusline" {
+            if route.id != "claude-statusline", !route.local {
                 XCTAssertGreaterThan(requestsBefore, 0, route.id + " must invoke the fixture reader")
             }
             let confirmation = try XCTUnwrap(controller.requestRevoke(route.scope), route.id + " revoke control")
@@ -269,7 +293,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
         }
         await application.composition.stop()
         application.composition.dock.close()
-        XCTAssertEqual(try fixtureRequestCount(in: root), requestsBefore,
+        XCTAssertEqual(try lineCount("journey-requests.log", in: root), requestsBefore,
                        route.id + " must make no reader requests after revocation")
         let credentialRequestsAfter = await agent?.count()
         XCTAssertEqual(credentialRequestsAfter, credentialRequestsBefore, route.id + " must make no credential requests after revocation")
@@ -293,7 +317,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
     /// The app opens again after the reader's own waiting time, with the permission and the readings of the step before,
     /// and the vendor gives its next answer.
     private func replay(_ step: Step, of route: Route, after before: ShownCard, in application: EngineDockMenuApplication,
-                        root: URL, requests: Int) async throws {
+                        root: URL, requests: Int, fallbacks: Int) async throws {
         let controller = application.scopeConsentEntry.controller
         let name = step.answer + " (" + step.state + ")"
         try await wait(route, name + ": permission kept", in: application, after: before) {
@@ -302,6 +326,15 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let withheld = step.withheldOnStart == true
         if !withheld {
             _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
+        }
+        if step.showsNoNumber {
+            try await wait(route, name + ": cause without a number", in: application, after: before) {
+                guard let row = self.readerRow(route, in: application) else { return false }
+                return row.state == .needsAction && row.reason.code.rawValue == step.lastFailure
+                    && !application.composition.accountMembers.members.contains { $0.rowID == route.tool && !$0.account.windows.isEmpty }
+            }
+            try assertAsked(step, of: route, in: root, requests: requests, fallbacks: fallbacks, name)
+            return
         }
         // The engine's record of the failed read. Until it stands, "no failure shown" would prove nothing.
         let record = root.appendingPathComponent("Library/Caches/modelplan/read-schedule/" + route.tool + ".json")
@@ -319,7 +352,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
             XCTAssertNil(shownCard(route, in: application)?.member.account.lastFailure, name)
         }
         let shown = try XCTUnwrap(shownCard(route, in: application), name)
-        XCTAssertGreaterThan(try fixtureRequestCount(in: root), requests, name + " must come from a new request")
+        try assertAsked(step, of: route, in: root, requests: requests, fallbacks: fallbacks, name)
+        if route.local { XCTAssertNil(shown.member.subscriptionRef, name + " a local reading must name no account") }
         XCTAssertEqual(application.composition.accountMembers.members.filter { $0.rowID == route.tool }.count, 1, name)
         let conclusion = shown.card.rows.first { $0.id == "te.conclusion" }?.value
         if step.lastFailure == nil {
@@ -342,6 +376,19 @@ private actor JourneyCredentialAgent: CredentialAgent {
         } else {
             XCTAssertEqual(shown.member.subscriptionRef, before.member.subscriptionRef, name)
         }
+    }
+
+    /// The step's answer was asked for again, and the bypassed route only when the step hands over to it.
+    private func assertAsked(_ step: Step, of route: Route, in root: URL, requests: Int, fallbacks: Int, _ name: String) throws {
+        if !route.local {
+            XCTAssertGreaterThan(try lineCount("journey-requests.log", in: root), requests, name + " must come from a new request")
+        }
+        XCTAssertEqual(try lineCount("journey-fallback.log", in: root) > fallbacks, step.fallback == true,
+                       name + " must ask the bypassed route only on a hand-off")
+    }
+
+    private func readerRow(_ route: Route, in application: EngineDockMenuApplication) -> RowsRow? {
+        application.composition.store.snapshot.rows?.projection.rows.first { $0.id == route.tool }
     }
 
     private func shownCard(_ route: Route, in application: EngineDockMenuApplication) -> ShownCard? {
@@ -371,8 +418,9 @@ private actor JourneyCredentialAgent: CredentialAgent {
         }
     }
 
-    private func fixtureRequestCount(in root: URL) throws -> Int {
-        let log = root.appendingPathComponent("journey-requests.log")
+    /// What a fixture recorded in one of its logs; none written yet is none.
+    private func lineCount(_ name: String, in root: URL) throws -> Int {
+        let log = root.appendingPathComponent(name)
         do {
             return try String(contentsOf: log, encoding: .utf8).split(separator: "\n").count
         } catch CocoaError.fileReadNoSuchFile {
@@ -394,9 +442,10 @@ private actor JourneyCredentialAgent: CredentialAgent {
 
     /// What the route showed when a wait gave up. Every reading in a journey is the fixture's invented one.
     private func lastSeen(_ route: Route, in application: EngineDockMenuApplication, after before: ShownCard?) -> String {
+        let cause = readerRow(route, in: application).map { "row \($0.state) \($0.reason.code.rawValue); " } ?? "no row; "
         let members = application.composition.accountMembers.members.filter { $0.rowID == route.tool }
-        guard !members.isEmpty else { return "no member" }
-        return members.map { member -> String in
+        guard !members.isEmpty else { return cause + "no member" }
+        return cause + members.map { member -> String in
             let account = member.account
             let age = account.observedAt.map { stamp -> String in
                 let format = ISO8601DateFormatter()
