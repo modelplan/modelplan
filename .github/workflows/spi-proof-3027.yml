@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MIT
+# Throwaway proof for #3027. Lives only on claude/spi-proof-3027 and is never merged.
+name: spi-proof-3027
+on:
+  push:
+    branches: [claude/spi-proof-3027]
+permissions:
+  contents: read
+concurrency:
+  group: spi-proof-3027-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  proof:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Check out this branch's plan and main's runner script
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: tools
+          sparse-checkout: scripts/mac-compile
+          persist-credentials: false
+      - name: Check out the proof commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: db4555154c7db0c6a2e62cb9b9c99a0f4d0e92db
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compile what the new plan adds
+        working-directory: pr
+        env:
+          SHA: db4555154c7db0c6a2e62cb9b9c99a0f4d0e92db
+          PACKAGE_MINUTES: "45"
+        run: |
+          set -eu
+          [ "$(git rev-parse HEAD)" = "$SHA" ]
+          base=$(git merge-base origin/main "$SHA")
+          echo "merge base: $base"
+          git show origin/main:scripts/mac-compile/plan.mjs > plan-main.mjs
+          node plan-main.mjs --hosted "$base" "$SHA" > "$RUNNER_TEMP/old.tsv"
+          rm plan-main.mjs
+          node "$GITHUB_WORKSPACE/tools/scripts/mac-compile/plan.mjs" --hosted "$base" "$SHA" > "$RUNNER_TEMP/new.tsv"
+          echo "== main's plan"; cat "$RUNNER_TEMP/old.tsv"
+          echo "== new plan"; cat "$RUNNER_TEMP/new.tsv"
+          [ -s "$RUNNER_TEMP/old.tsv" ]
+          grep -Fxv -f "$RUNNER_TEMP/old.tsv" "$RUNNER_TEMP/new.tsv" > "$RUNNER_TEMP/added.tsv"
+          echo "== added rows"; cat "$RUNNER_TEMP/added.tsv"
+          swift --version
+          export SEED_ROOT=
+          start=$(date +%s)
+          rc=0
+          bash "$GITHUB_WORKSPACE/tools/scripts/mac-compile/run.sh" "$RUNNER_TEMP/added.tsv" "$RUNNER_TEMP/mac-compile" "$SHA" || rc=$?
+          echo "::notice::added rows took $(( $(date +%s) - start ))s, run.sh exit $rc"
+          exit "$rc"
