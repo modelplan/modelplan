@@ -167,7 +167,8 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   assert.equal(groups.length + standalone.length, 3);
   const actionDoc = (step) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + step.uses.slice(2) + "/action.yml", import.meta.url), "utf8")).doc;
   for (const job of groups) {
-    const checks = plan[job].steps.slice(1);
+    assert.deepEqual([0, 1, -1].map((i) => plan[job].steps.at(i).name), ["Free disk at start", "Check out train actions at this commit", "Free disk at end"]);
+    const checks = plan[job].steps.slice(2, -1);
     assert.deepEqual(checks.slice(0, job === SHARED_MAC_CHECKS ? 2 : 1).map((s) => s.name),
       job === SHARED_MAC_CHECKS ? ["cockpit-spi-tests", "geometry"] : ["app-smoke"]);
     const members = Object.entries(SHARED_MAC_LEGS).filter(([, l]) => l.job === job);
@@ -201,6 +202,39 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   for (const [key, limit] of [["neutral-build", 25], ["u10-candidate", 35], ["u14-macos-skeleton", 45]]) {
     const step = plan[SHARED_MAC_EVIDENCE].steps.find((s) => s.name === key);
     assert.equal(step["timeout-minutes"], limit);
+  }
+});
+
+test("#2540: every Mac job of train.yml logs its free disk first and last, and the reading cannot fail the job", (t) => {
+  const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
+  assert.ok(doc, error);
+  const macs = Object.entries(doc.jobs).filter(([, j]) => String(j["runs-on"]).startsWith("macos-"));
+  for (const id of ["perf-hosted", SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) assert.ok(macs.some(([name]) => name === id), id);
+  const dir = fs.mkdtempSync(join(tmpdir(), "free-disk-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // df as macOS prints it with -Pk: 1 KiB blocks, the free space in column 4.
+  const fake = (name, body) => {
+    fs.mkdirSync(join(dir, name));
+    fs.writeFileSync(join(dir, name, "df"), "#!/bin/bash\n" + body, { mode: 0o755 });
+    return join(dir, name) + ":" + process.env.PATH;
+  };
+  const good = fake("good", `[ "$*" = "-Pk $GITHUB_WORKSPACE" ] || exit 9
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk3s5 335544320 293601280 41943040 88% /System/Volumes/Data"
+`);
+  const bad = fake("bad", "exit 1\n");
+  const sh = (step, PATH, summary) => spawnSync("bash", ["-e", "-c", step.run], { encoding: "utf8", env: { PATH, GITHUB_WORKSPACE: dir, GITHUB_STEP_SUMMARY: summary } });
+  for (const [id, job] of macs) for (const [at, step] of [["start", job.steps[0]], ["end", job.steps.at(-1)]]) {
+    const label = id + " " + at, summary = join(dir, id + at), line = "Free disk at " + at + ": 40.0 GiB of 320.0 GiB\n";
+    assert.equal(step.name, "Free disk at " + at, label);
+    assert.equal(step.if, at === "end" ? "${{ always() }}" : undefined, label + " also reads after a failed check");
+    assert.equal(step["continue-on-error"], true, label);
+    assert.equal(step["timeout-minutes"], 1, label);
+    const ok = sh(step, good, summary);
+    assert.deepEqual([ok.status, ok.stdout, fs.readFileSync(summary, "utf8")], [0, line, line], label);
+    assert.equal(sh(step, bad, summary).status, 0, label + " without a reading");
+    const unwritable = sh(step, good, join(dir, "missing", "summary"));
+    assert.deepEqual([unwritable.status, unwritable.stdout], [0, line], label + " without a summary file");
   }
 });
 
