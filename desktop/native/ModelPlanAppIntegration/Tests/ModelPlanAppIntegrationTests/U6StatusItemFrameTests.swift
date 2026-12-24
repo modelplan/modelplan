@@ -49,6 +49,12 @@ import XCTest
         }
         let app=NSApplication.shared,policy=NSApplication.shared.activationPolicy()
         app.setActivationPolicy(.accessory)
+        // #3053: xctest never runs the application's event loop, and the menu bar's placement of an item's window arrives
+        // as an AppKit event. Finish launching and deliver the queued events, as the running application does.
+        app.finishLaunching()
+        func deliverQueuedEvents() {
+            while let event=app.nextEvent(matching:.any,until:.distantPast,inMode:.default,dequeue:true) { app.sendEvent(event) }
+        }
         let item=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         defer { NSStatusBar.system.removeStatusItem(item);app.setActivationPolicy(policy) }
         let button=try XCTUnwrap(item.button);var emitted:[[String:Any]]=[]
@@ -57,16 +63,20 @@ import XCTest
         button.title="U6 A";sampler.bind(button)
         let firstDeadline=ProcessInfo.processInfo.systemUptime+8
         while emitted.last?["settled"] as? Bool != true && ProcessInfo.processInfo.systemUptime<firstDeadline {
-            sampler.sample();try await Task.sleep(for:.milliseconds(50))
+            deliverQueuedEvents();sampler.sample();try await Task.sleep(for:.milliseconds(50))
         }
-        XCTAssertEqual(emitted.last?["settled"] as? Bool,true,"Initial own status item was never placed")
+        let placement:[String]=[
+            "last \(String(describing:emitted.last))","window \(String(describing:button.window?.frame))",
+            "visible \(button.window?.isVisible ?? false)","screen \(String(describing:button.window?.screen?.frame))",
+            "item visible \(item.isVisible)","screens \(NSScreen.screens.map { $0.frame })","visible frames \(NSScreen.screens.map { $0.visibleFrame })"]
+        XCTAssertEqual(emitted.last?["settled"] as? Bool,true,"Initial own status item was never placed: \(placement.joined(separator:", "))")
         let count=emitted.count
         let generation=try XCTUnwrap(emitted.last?["frameGeneration"] as? UInt64)
         button.title="U6 settled frame regression";sampler.bind(button)
         let deadline=ProcessInfo.processInfo.systemUptime+8
         while (emitted.count==count || emitted.last?["settled"] as? Bool != true ||
                (emitted.last?["frameGeneration"] as? UInt64 ?? 0)<=generation) && ProcessInfo.processInfo.systemUptime<deadline {
-            sampler.sample();try await Task.sleep(for:.milliseconds(50))
+            deliverQueuedEvents();sampler.sample();try await Task.sleep(for:.milliseconds(50))
         }
         XCTAssertGreaterThan(emitted.count,count,"Title change must produce its settled placement")
         let last=try XCTUnwrap(emitted.last),since=try XCTUnwrap(last["stableSinceMono"] as? Double)

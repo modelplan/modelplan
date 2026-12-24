@@ -115,6 +115,18 @@ import AppKit
 
     func isUnreadable(_ row: DockInstrumentReading) -> Bool { state(row) == .failed }
 
+    /// The collapsed strip's mark for this cell, from the state the cell draws, so the two never disagree.
+    /// `unreadable` is the "?" badge; the caller keeps it only where the user has to act.
+    func stripMark(_ row: DockInstrumentReading) -> DockTEStrip.Kind? {
+        switch state(row) {
+        case .failed: return .unreadable
+        case .ready:
+            if row.widgetHardLimit?.isExhausted == true || DockRestoreText.isUsedUp(row) { return .usedUp }
+            return row.widgetRunOutAt != nil ? .runsOut : nil
+        case .consent, .waiting, .retainedFailure, .stale: return nil
+        }
+    }
+
     func stateDescription(_ row: DockInstrumentReading) -> String? {
         switch state(row) {
         case .ready:
