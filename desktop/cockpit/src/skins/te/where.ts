@@ -256,9 +256,10 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   if (restCount) projects.push(`<li class="te-where-rest">${nameHTML((restCount === 1 ? words.oneOtherProject : words.otherProjects).replace('{n}', String(restCount)), 'b')}${
     unlistedProjects ? '' : `<small>${html(count(rest.reduce((sum, project) => sum + project.sessions, 0)))}</small>
       <strong>${tokenHTML(rest.reduce((sum, project) => sum + project.tokens, 0))}</strong>`}</li>`);
-  // The dated line stays on one line: the count says "listed" itself instead of the longer words at the right edge.
+  // #2501: with sessions missing from the list, a count of the rows says "listed"; only a selected subscription's own tally
+  // is the total. A dated line says it too, so that it stays on one line without the longer words at the right edge.
   const showsDate = retained && !!usage;
-  const summaryCount = pagedAll && otherSessions || showsDate && listedSubtotal ?
+  const summaryCount = otherSessions && !scopedRanking || showsDate && listedSubtotal ?
     words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
   // A zero is a record too: none is claimed beside a history notice or a waiting tool, or when the day of the records is unknown.
   const uncounted = !!historyNotice && !listedRows.length && !projectReadings.length || !usage && range !== 'today' && !counted ||

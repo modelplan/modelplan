@@ -1210,3 +1210,19 @@ for (const [locale, words] of Object.entries(accountWords)) {
     await expectWholeLine(page, line);
   });
 }
+
+// #2501 design round 3, item 2: with sessions missing from the list, the conclusion counts the listed ones and says so.
+for (const [locale, listed, plain] of [['en', '4 sessions listed', '4 sessions'], ['zh-CN', '已列出 4 个会话', '4 个会话']]) {
+  test(`#2501: All says "listed" only when sessions are missing from the list (${locale})`, async ({ page }) => {
+    const data = manySessions(4);
+    data.history.usage.today.otherSessions = { ...other, count: 2, tokens: tokens(8_000) };
+    const { receive, projects } = await openWhere(page, data);
+    expect(await receive('appearance', { ...appearance, locale })).toBe(true);
+    const heading = projects.locator('h2');
+    await expect(heading).toContainText(listed);
+    expect(await heading.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await receive('display', { data: manySessions(4) })).toBe(true);
+    await expect(heading).toContainText(plain);
+    await expect(heading).not.toContainText(locale === 'en' ? '4 sessions listed' : '已列出');
+  });
+}

@@ -63,9 +63,9 @@ export function consentLocationsHTML(c: TE, tool: string) {
 
 export function focusedConsentHTML(c: TE) {
   const words = teConsentWords[c.appearance.locale];
-  // #2501: with the review open there is no key left to press; Alerts and More cover it, so the key hint stays there.
-  const line = c.alerts || c.more ? c.text('consentHint') : c.managedSubscriptions ? words.consentInSettings : words.chooseInWindow;
-  return `<div class="te-focused-consent" role="row">${line}</div>`;
+  // #2501: with the review open below there is nothing to add; Alerts and More cover it, so the key hint stays there.
+  const line = c.alerts || c.more ? c.text('consentHint') : c.managedSubscriptions ? words.consentInSettings : '';
+  return line && `<div class="te-focused-consent" role="row">${line}</div>`;
 }
 
 export function consentPanel(c: TE) {

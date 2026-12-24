@@ -1896,15 +1896,9 @@ test('D692 audit: the managed consent status fits and Enter opens Subscriptions 
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }] })).toBe(true);
   await page.getByRole('button', { name: '1 · Codex', exact: true }).press('Enter');
-  const hint = page.getByText('Waiting for consent · choose in the open window', { exact: true });
-  const fits = await hint.evaluate(node => {
-    const bounds = node.closest('.te-top').getBoundingClientRect();
-    const text = document.createRange();
-    text.selectNodeContents(node);
-    const ink = text.getBoundingClientRect();
-    return ink.top >= bounds.top && ink.bottom <= bounds.bottom && ink.right <= bounds.right;
-  });
-  expect.soft(fits).toBe(true);
+  // #2501: the review below is the whole statement; no line points to a window that is not there.
+  await expect(page.locator('[data-role=consent-title]')).toBeVisible();
+  await expect(page.locator('.te-top .te-focused-consent')).toHaveCount(0);
   const manage = page.getByRole('button', { name: 'Subscriptions', exact: true });
   await expect.soft(manage).toHaveText('Subscriptions ⏎');
   await expect.soft(manage).toHaveAttribute('data-primary', '');
@@ -3058,19 +3052,21 @@ test('a history notice that names Settings opens Settings from Usage and Models'
   }
 });
 
-// #2501 design round 2: the open review says where the choice is made, and managed subscriptions name Settings on a filled plate.
-for (const [locale, open_, settings, plate] of [
-  ['en', 'Waiting for consent · choose in the open window', 'Waiting for consent · allow in Settings', 'Allow in Settings'],
-  ['zh-CN', '等你同意 · 在打开的窗口里选', '等你同意 · 去设置里允许', '去设置里允许'],
+// #2501 design rounds 2 and 3: managed subscriptions name Settings on a line and a filled plate; otherwise the open review
+// stands alone, with or without a source it can read.
+for (const [locale, settings, plate] of [
+  ['en', 'Waiting for consent · allow in Settings', 'Allow in Settings'],
+  ['zh-CN', '等你同意 · 去设置里允许', '去设置里允许'],
 ]) {
-  for (const managed of [true, false]) {
-    test(`#2501: an open consent review never asks to select a key, ${managed ? 'managed' : 'unmanaged'} (${locale})`, async ({ page }) => {
+  for (const [managed, known] of [[true, false], [false, false], [false, true]]) {
+    test(`#2501: an open consent review says nothing untrue above it, ${managed ? 'managed' : known ? 'known source' : 'no source'} (${locale})`, async ({ page }) => {
       const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
       const data = readings();
       data.projection.rows = data.projection.rows.slice(0, 2).map(row =>
         ({ ...row, accounts: [], consent: 'unset', state: 'needs_consent' }));
       expect(await receive('display', { data })).toBe(true);
-      expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true, quotaLocations: ['saved-login'] }] })).toBe(true);
+      expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true, quotaLocations: ['saved-login'],
+        ...(known ? { quotaSources: ['runtime'] } : {}) }] })).toBe(true);
       if (managed) expect(await receive('seen', { ids: [] })).toBe(true);
       for (const pageKey of ['page1', 'page0']) {
         await page.locator(`[data-role=te-page-key][data-act=${pageKey}]`).click();
@@ -3078,8 +3074,15 @@ for (const [locale, open_, settings, plate] of [
         if (pageKey === 'page1') await page.locator('[data-act="consent-disclosure:codex"]').click();
         await expect(page.locator('[data-role=consent-title]')).toBeVisible();
         const line = page.locator('.te-top .te-focused-consent');
-        await expect(line).toHaveText(managed ? settings : open_);
-        expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+        if (managed) {
+          await expect(line).toHaveText(settings);
+          expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+        } else {
+          await expect(line).toHaveCount(0);
+          await expect(page.locator('.te-top')).not.toContainText(locale === 'en' ? 'No readings yet' : '还没有读数');
+          await expect(page.locator('.te-lower [data-primary]')).toContainText(known ?
+            (locale === 'en' ? 'Allow and read' : '允许读取') : (locale === 'en' ? 'Subscriptions' : '订阅管理'));
+        }
         await expect(page.locator('[data-role=te-screen]')).not.toContainText(locale === 'en' ? 'select the key' : '按编号');
         if (managed) {
           const filled = page.locator('.te-lower button:not(.te-outline)');
@@ -3092,6 +3095,29 @@ for (const [locale, open_, settings, plate] of [
           expect(await page.evaluate(start => window.sent.slice(start).filter(message => message.type === 'action'), sent)).toEqual([]);
         }
       }
+    });
+  }
+}
+
+// #2501 design round 3, item 1: on a subscription's own page the overage and kept-window lines run into the empty note cell.
+for (const [locale, fiveHours, kept] of [['en', '5 hours', 'No current reading'], ['zh-CN', '5 小时', '没有当前读数']]) {
+  for (const [name, minutes] of [['1h', 60], ['4h 59m', 299], ['6d 23h', 6 * 1440 + 23 * 60], ['a kept window', null]]) {
+    test(`#2501: the own page does not cut the line under ${name} (${locale})`, async ({ page }) => {
+      const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+      const data = quotaHomeDesignFixture();
+      const account = data.projection.rows[0].accounts[0], five = account.windows[0];
+      account.freshUntil = '2026-11-20T00:00:00Z';
+      for (const window of account.windows) window.validUntil = account.freshUntil;
+      // Past its own deadline the value is kept; the week is tighter, so the row itself stays current.
+      if (minutes === null) { five.validUntil = '2026-11-04T11:00:00Z'; account.windows[1].remainingPercent = 40; }
+      else Object.assign(five, { full: true, remainingPercent: 0, resetsAt: new Date(now.getTime() + minutes * 60_000).toISOString() });
+      expect(await receive('display', { data })).toBe(true);
+      await page.locator('[data-role=te-subscription]').first().click();
+      const line = page.locator('.te-home-window-row')
+        .filter({ has: page.locator('.te-home-window-label b').getByText(fiveHours, { exact: true }) }).locator('.te-value > small');
+      if (minutes === null) await expect(line).toHaveText(kept);
+      else await expect(line).toHaveClass(/te-overage-reset/);
+      expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
     });
   }
 }
