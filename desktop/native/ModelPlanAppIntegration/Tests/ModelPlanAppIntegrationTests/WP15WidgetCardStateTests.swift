@@ -342,8 +342,8 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(tile.selectedWindowID, WP15Rows.session)
             XCTAssertTrue(tile.atOverageLimit, "the pinned window still carries its own overage fact")
             let content = try card(app, member)
-            XCTAssertEqual(content.rows.first?.value, resetKnown ? "Used up, back in 2d 10h" : "Used")
-            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, resetKnown ? "this one is certain" : "unknown",
+            XCTAssertEqual(content.rows.first?.value, resetKnown ? "Weekly used up, back in 2d 10h" : "Weekly used up")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, resetKnown ? "this one is certain" : "Reset time unknown",
                            "the paid session's reset does not release the weekly limit")
             XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, "used")
             XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.session }?.value, "0%", "paid, not used up")
@@ -378,7 +378,7 @@ actor WP15Engine: EngineClient {
             let sessionCard = try card(app, member)
 
             for content in [weeklyCard, sessionCard] {
-                XCTAssertEqual(content.rows.first?.value, resetKnown ? "Out ~2 days early" : "Est. out in 20m")
+                XCTAssertEqual(content.rows.first?.value, resetKnown ? "! Weekly out ~2 days early" : "Est. out in 20m")
                 // Without a reset there is no share of time left to state.
                 XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
                                resetKnown ? "Week: 8% left, 35% of the time left" : nil)
@@ -414,7 +414,7 @@ actor WP15Engine: EngineClient {
                     XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).hasSuffix("\(Int(remaining.rounded()))% · \(conclusion)"))
 
                     let content = try card(app, member)
-                    XCTAssertEqual(content.rows.first?.value, resetKnown ? "Out ~2 days early" : conclusion)
+                    XCTAssertEqual(content.rows.first?.value, resetKnown ? "! Weekly out ~2 days early" : conclusion)
                     // The weekly window limits under either pin, so its figures stand on the second line.
                     XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
                                    resetKnown ? "Week: \(weekly)% left, \(timeLeft)% of the time left" : nil)
@@ -496,7 +496,9 @@ actor WP15Engine: EngineClient {
                            fixture.weekly == 0 ? "used" : "42%")
             if fixture.session == 0 {
                 let back = fixture.recoveryHours.map { $0 == 58 ? "2d 10h" : "2h" }
-                XCTAssertEqual(content.rows.first?.value, back.map { "Used up, back in " + $0 } ?? "Used")
+                // The headline names the window that holds the limit: the one without a reset time, else the later one.
+                let name = fixture.weekly == 0 ? "Weekly" : "5-hour"
+                XCTAssertEqual(content.rows.first?.value, back.map { "\(name) used up, back in \($0)" } ?? "\(name) used up")
                 XCTAssertNil(tile.widgetRunOutAt)
                 if let hours = fixture.recoveryHours {
                     let recovery = hours == 58 ? "in 2d 10h" : "in 2h"
@@ -504,11 +506,11 @@ actor WP15Engine: EngineClient {
                     // The card words its own row; the widget tile speaks the engine's whole hours (#2850).
                     XCTAssertTrue(help.hasSuffix("0% · Used up · back in \(Int(hours))h"))
                 } else {
-                    XCTAssertEqual(basis, "unknown")
+                    XCTAssertEqual(basis, "Reset time unknown")
                     XCTAssertTrue(help.hasSuffix("0% · Used up"))
                 }
             } else {
-                XCTAssertEqual(content.rows.first?.value, fixture.sessionResetKnown ? "Out ~1 h early" : "Est. out in 40m")
+                XCTAssertEqual(content.rows.first?.value, fixture.sessionResetKnown ? "! 5-hour out ~1 h early" : "Est. out in 40m")
                 XCTAssertEqual(tile.widgetRunOutAt, base.addingTimeInterval(40 * 60))
                 XCTAssertTrue(help.hasSuffix("9% · Est. out in 40m"))
                 XCTAssertEqual(basis, fixture.sessionResetKnown ? "5h: 9% left, 40% of the time left" : nil)
@@ -560,7 +562,7 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(content.sourceAndAge, en ? "Updated 2 min ago" : "2 分钟前更新", "the header is only the age")
             XCTAssertEqual(content.stateLabel, "")
             let five = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.session })
-            let conclusion = en ? "Out ~1 h early" : "! 5时额预计早用完约 1 小时"
+            let conclusion = en ? "! 5-hour out ~1 h early" : "! 5时额预计早用完约 1 小时"
             XCTAssertEqual(content.rows.first?.id, "te.conclusion")
             XCTAssertEqual(content.rows.first?.value, conclusion)
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
@@ -649,7 +651,7 @@ actor WP15Engine: EngineClient {
             let (app, _) = try await launch([member], language: language, snapshot: snapshot)
             let content = try card(app, member)
             XCTAssertEqual(content.rows.first?.value,
-                           language == .english ? "Out ~3 days early" : "! 周额预计早用完约 3 天")
+                           language == .english ? "! Weekly out ~3 days early" : "! 周额预计早用完约 3 天")
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
                            language == .english ? "Week: 8% left, 44% of the time left" : "周额剩 8%，时间还剩 44%")
         }
@@ -679,8 +681,8 @@ actor WP15Engine: EngineClient {
             let snapshot = try WP15Rows.snapshot([member], base: base, weeklyRemaining: 0, weeklyResetKnown: resetKnown)
             let (app, _) = try await launch([member], language: .chinese, snapshot: snapshot)
             let content = try card(app, member)
-            XCTAssertEqual(content.rows.first?.value, resetKnown ? "周额已用完，2天10时后恢复" : "用完")
-            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, resetKnown ? "这是确定的" : "时间未知")
+            XCTAssertEqual(content.rows.first?.value, resetKnown ? "周额已用完，2天10时后恢复" : "周额已用完")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, resetKnown ? "这是确定的" : "恢复时间未知")
             XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, "用完")
         }
     }
@@ -701,6 +703,61 @@ actor WP15Engine: EngineClient {
         let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
         await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
         return try XCTUnwrap(host.cardContent(for: row.input.id, at: wall))
+    }
+
+    /// #2088 design changes 5 and 8: the headline names the window in both languages, and an unknown reset says which
+    /// time is unknown. The window's own row keeps its word.
+    func testTECardNamesTheUsedUpWeeklyWindowInEnglish() async throws {
+        try await assertHeadlines(.week, .english,
+            unknown: ("Weekly used up", "Reset time unknown", "used"),
+            usedUp: (58 * 3600, "Weekly used up, back in 2d 10h"),
+            runOut: (86_400, 3 * 86_400, "! Weekly out ~2 days early"))
+    }
+
+    func testTECardNamesTheUsedUpWeeklyWindowInChinese() async throws {
+        try await assertHeadlines(.week, .chinese,
+            unknown: ("周额已用完", "恢复时间未知", "用完"),
+            usedUp: (58 * 3600, "周额已用完，2天10时后恢复"),
+            runOut: (86_400, 3 * 86_400, "! 周额预计早用完约 2 天"))
+    }
+
+    func testTECardNamesTheUsedUpFiveHourWindowInEnglish() async throws {
+        try await assertHeadlines(.fiveHour, .english,
+            unknown: ("5-hour used up", "Reset time unknown", "used"),
+            usedUp: (80 * 60, "5-hour used up, back in 1h 20m"),
+            runOut: (80 * 60, 120 * 60, "! 5-hour out ~40 min early"))
+    }
+
+    func testTECardNamesTheUsedUpFiveHourWindowInChinese() async throws {
+        try await assertHeadlines(.fiveHour, .chinese,
+            unknown: ("5时额已用完", "恢复时间未知", "用完"),
+            usedUp: (80 * 60, "5时额已用完，1时20分后恢复"),
+            runOut: (80 * 60, 120 * 60, "! 5时额预计早用完约 40 分钟"))
+    }
+
+    /// One window of one period: used up without and with a reset time, then running out before its reset. Times are
+    /// seconds from `base`.
+    private func assertHeadlines(_ period: DockQuotaPeriod, _ language: SettingsLanguage,
+                                 unknown: (headline: String, line: String, row: String),
+                                 usedUp: (back: TimeInterval, headline: String),
+                                 runOut: (out: TimeInterval, reset: TimeInterval, headline: String)) async throws {
+        func card(remaining: Double, reset: TimeInterval?, out: TimeInterval? = nil) async throws -> DockCardContent {
+            var window = DockQuotaWindowInput(id: "w", period: period, label: "w", remainingPercent: remaining,
+                resetsAt: reset.map { base.addingTimeInterval($0) }, durationSeconds: period == .week ? 604_800 : 18_000)
+            window.runOutAt = out.map { base.addingTimeInterval($0) }
+            var input = DockInstrumentInput(id: "named", name: "Named", windows: [window])
+            input.dataState = .fresh
+            return try await suppliedCard(DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro"),
+                                          language: language)
+        }
+        let noReset = try await card(remaining: 0, reset: nil)
+        XCTAssertEqual(noReset.rows.first?.value, unknown.headline)
+        XCTAssertEqual(noReset.rows.first { $0.id == "te.basis" }?.value, unknown.line)
+        XCTAssertEqual(noReset.rows.first { $0.id == "quota:w" }?.value, unknown.row, "the window's row is unchanged")
+        let known = try await card(remaining: 0, reset: usedUp.back)
+        XCTAssertEqual(known.rows.first?.value, usedUp.headline)
+        let early = try await card(remaining: 8, reset: runOut.reset, out: runOut.out)
+        XCTAssertEqual(early.rows.first?.value, runOut.headline)
     }
 
     /// An old reading comes before "used up": at 0 % it says what it was, never that this is certain.

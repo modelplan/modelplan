@@ -198,7 +198,7 @@ import ModelPlanWire
                 XCTAssertEqual(node.accessibilityValue() as? String, percent)
                 XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).contains("\(percent) · \(conclusion)"))
                 let card = try XCTUnwrap(dock.cardContent(for: id))
-                XCTAssertEqual(card.rows.first?.value, "Out ~2 days early")
+                XCTAssertEqual(card.rows.first?.value, "! Weekly out ~2 days early")
                 XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value,
                                "Week: \(percent) left, \(timeLeft)% of the time left")
                 XCTAssertEqual(card.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, percent)
@@ -215,7 +215,7 @@ import ModelPlanWire
             // Two Pro subscriptions of one provider: the plan word stands beside the mark, and size S drops the state word.
             XCTAssertEqual(view.teTileWordsForChecks(id), side == 48 ? ["Pro"] : ["Pro", "back"])
             let used = try XCTUnwrap(dock.cardContent(for: id))
-            XCTAssertEqual(used.rows.first?.value, "Used up, back in 2d 9h")
+            XCTAssertEqual(used.rows.first?.value, "Weekly used up, back in 2d 9h")
             XCTAssertEqual(used.rows.first { $0.id == "te.basis" }?.value, "this one is certain")
             XCTAssertEqual(used.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, "used")
             dock.setTETapePreview(nil)

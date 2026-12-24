@@ -3034,19 +3034,18 @@ struct DockHelpInteraction: Equatable {
             }
             let stopping = exhausted.first { $0.resetsAt == nil }
                 ?? exhausted.max { ($0.resetsAt ?? .distantPast) < ($1.resetsAt ?? .distantPast) } ?? window
-            let quota = quotaName(stopping)
+            let quota = quotaName(stopping), opening = openingName(stopping)
             if let back = TEWidgetTime.duration(until: stopping?.resetsAt, now: at, chinese: !english) {
-                conclusion = english ? "Used up, back in \(back)" : "\(quota)已用完，\(back)后恢复"
+                conclusion = english ? "\(opening) used up, back in \(back)" : "\(quota)已用完，\(back)后恢复"
                 reason = english ? "this one is certain" : "这是确定的"
             } else {
-                conclusion = english ? "Used" : "用完"
-                reason = english ? "unknown" : "时间未知"
+                conclusion = english ? "\(opening) used up" : "\(quota)已用完"
+                reason = english ? "Reset time unknown" : "恢复时间未知"
             }
         } else if let runOut, let estimate = TEWidgetTime.earlyRunOut(until: runOut, now: at, chinese: !english) {
             let early = shown.windows.first { $0.isGeneral && $0.runOutAt == runOut && $0.resetsAt == reset } ?? window
             if let reset, let gap = Self.teEarlyGap(from: runOut, to: reset, english: english) {
-                let quota = quotaName(early)
-                conclusion = english ? "! Out ~\(gap) early" : "! \(quota)预计早用完约 \(gap)"
+                conclusion = english ? "! \(openingName(early)) out ~\(gap) early" : "! \(quotaName(early))预计早用完约 \(gap)"
             } else {
                 conclusion = estimate
             }
