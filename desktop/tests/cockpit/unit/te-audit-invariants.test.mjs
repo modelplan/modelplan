@@ -28,13 +28,14 @@ test('D863: unreadable, consent-less and unknown-reset rows may not draw usable 
   assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx({ who: who({ api: ['A'] }) }))), ['api-no-reset']);
   assert.deepEqual(judge({ ...clean(), lanes }, ctx({ who: who({ failed: ['B'] }) })), []);
 });
-test('#2837: a failed lane keeps reset and announced marks only beside the retained band of its last value', () => {
+test('#2837: a failed lane keeps reset, peak and announced marks only beside the retained band of its last value', () => {
   const failed = ctx({ who: who({ failed: ['A'] }) });
-  const marks = ['te-tape-retained-reset', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed'];
-  assert.deepEqual(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-retained', ...marks] }] }, failed), []);
-  assert.equal(judge({ ...clean(), lanes: [{ label: 'A', classes: marks }] }, failed).length, marks.length);
-  const current = ['te-tape-available', 'te-tape-reset', 'te-tape-peak', 'te-tape-gap'];
-  assert.equal(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-retained', ...current] }] }, ctx({ who: who({ failed: ['A'], peak: ['A'] }) })).length, current.length);
+  const marks = ['te-tape-retained-reset', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed', 'te-tape-peak'];
+  const published = ctx({ who: who({ failed: ['A'], peak: ['A'] }) });
+  assert.deepEqual(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-retained', ...marks] }] }, published), []);
+  assert.equal(judge({ ...clean(), lanes: [{ label: 'A', classes: marks }] }, published).length, marks.length);
+  const current = ['te-tape-available', 'te-tape-reset', 'te-tape-gap'];
+  assert.equal(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-retained', ...current] }] }, failed).length, current.length);
 });
 test('D863: a selected subscription owns every lane of the page, whatever the lane is labelled', () => {
   const lanes = [{ label: 'Week', classes: ['te-tape-available'] }];

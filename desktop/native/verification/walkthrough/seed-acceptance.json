@@ -9,11 +9,11 @@
     {"source": "claude", "name": "Claude Code", "ref": "0000000000000031", "remaining": 60, "working": true},
     {"source": "cursor", "name": "Cursor", "ref": "0000000000000032", "remaining": 41},
     {"source": "gemini", "name": "Gemini CLI", "ref": "0000000000000033", "remaining": 0, "payAsYouGo": true},
-    {"source": "kimi", "name": "Synthetic Five", "ref": "0000000000000034", "remaining": 70},
-    {"source": "antigravity", "name": "Synthetic Six", "ref": "0000000000000035", "remaining": 50},
-    {"source": "zcode", "name": "Synthetic Seven", "ref": "0000000000000036", "remaining": 35},
-    {"source": "copilot", "name": "Synthetic Eight", "ref": "0000000000000037", "remaining": 24},
-    {"source": "kiro", "name": "Synthetic Nine", "ref": "0000000000000038", "remaining": 11}
+    {"source": "kimi", "name": "Test 5", "ref": "0000000000000034", "remaining": 70},
+    {"source": "antigravity", "name": "Test 6", "ref": "0000000000000035", "remaining": 50},
+    {"source": "zcode", "name": "Test 7", "ref": "0000000000000036", "remaining": 35},
+    {"source": "copilot", "name": "Test 8", "ref": "0000000000000037", "remaining": 24},
+    {"source": "kiro", "name": "Test 9", "ref": "0000000000000038", "remaining": 11}
   ],
   "windows": {
     "five": {"minutes": 300, "resetMinutes": 60},
@@ -23,6 +23,7 @@
   "cases": {
     "normal": {"accountCount": 4},
     "one": {"accountCount": 1},
+    "five": {"accountCount": 5},
     "six": {"accountCount": 6},
     "nine": {"accountCount": 9},
     "empty": {"accountCount": 0},
@@ -53,7 +54,11 @@
     {"day": 0, "hour": 10, "account": 3, "model": "model-b", "priced": 1500000},
     {"day": 0, "hour": 11, "account": 0, "model": "model-a", "priced": 2000000}
   ],
-  "whereTokens": [8000, 6000, 4000, 2000],
+  "where": {
+    "sessionTokens": [8000, 6000, 4000, 2000],
+    "firstObservedMinutesAgo": 119,
+    "lastObservedMinutesAgo": 5
+  },
   "notice": {
     "id": "synthetic-reset",
     "rowId": "codex",

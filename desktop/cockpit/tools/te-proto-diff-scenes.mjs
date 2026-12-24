@@ -1,10 +1,30 @@
 // SPDX-License-Identifier: MIT
 // Scene fixtures of the TE prototype diff tool (D766), derived from tests/cockpit/browser/te-deck.spec.mjs and te-alerts.spec.mjs.
+import { acceptanceFixture, NOW } from '../../tests/cockpit/acceptance-fixture.mjs';
 import { sampleWithDetails } from '../../tests/cockpit/fixture.mjs';
 
-export const NOW = '2026-11-04T12:00:00Z';
+export { NOW };
 
-function readings() {
+const readings = () => acceptanceFixture().data;
+
+function models() {
+  const data = readings();
+  const ref = data.subscriptions[0].subscriptionRef;
+  const [alpha, bravo] = data.details.publication.models;
+  alpha.efforts[0].time = 60; alpha.efforts[1].time = 120; bravo.efforts[0].time = 90;
+  data.details.recentSessions = [
+    { sessionRef: '00000000000000a1', subscriptionRef: ref, source: 'codex', model: alpha.id, effort: 'medium', projectLabel: null, lastObservedAt: '2026-11-04T11:55:00Z', totalTokens: 4000 },
+    { sessionRef: '00000000000000a2', subscriptionRef: ref, source: 'codex', model: bravo.id, effort: 'high', projectLabel: null, lastObservedAt: '2026-11-04T11:50:00Z', totalTokens: 3000 },
+  ];
+  data.details.publishedModels = ['Charlie', 'Delta'].map((name, index) => ({ ...bravo, id: 'extra-' + index, name }));
+  for (const [index, model] of data.details.publishedModels.entries()) {
+    data.details.recentSessions.push({ ...data.details.recentSessions[1], sessionRef: '00000000000000b' + index, model: model.id, totalTokens: 2000 - index * 1000 });
+  }
+  return data;
+}
+
+// The #2487 edge scenarios (tests/cockpit/te-edge-fixture.mjs) and their native captures keep their own readings.
+function edgeBase() {
   const data = sampleWithDetails();
   const ref = data.subscriptions[0].subscriptionRef;
   data.details.recentSessions = [{ sessionRef: '00000000000000a1', subscriptionRef: ref, source: 'codex', model: 'model-a',
@@ -32,70 +52,15 @@ function readings() {
   return data;
 }
 
-function sixPlans() {
-  const data = readings(); const seed = data.projection.rows[0];
-  for (const [index, [id, name]] of [['kimi', 'Kimi'], ['antigravity', 'Antigravity']].entries()) {
-    const subscriptionRef = '000000000000001' + index;
-    const row = structuredClone(seed);
-    Object.assign(row, { id, vendorKey: id, name: { en: name, zh: name } });
-    Object.assign(row.accounts[0], { subscriptionRef, accountLocator: null });
-    data.projection.rows.push(row);
-    data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef });
-  }
-  data.details.recentSessions.push({ ...data.details.recentSessions[0], sessionRef: '00000000000000a2',
-    subscriptionRef: data.subscriptions.at(-1).subscriptionRef, model: 'model-b', effort: 'high', totalTokens: 3000 });
-  return data;
-}
-
-function consent() {
-  const data = readings();
-  data.projection.rows = data.projection.rows.slice(0, 3).map((row, i) => ({ ...row, consent: 'unset', state: 'needs_consent', accounts: [], vendorKey: null,
-    name: { en: ['Codex', 'Claude Code', 'Cursor'][i], zh: ['Codex', 'Claude Code', 'Cursor'][i] } }));
-  data.details.recentSessions = [];
-  return data;
-}
-
-function empty() {
-  const data = readings();
-  data.projection.rows = []; data.subscriptions = []; data.details.recentSessions = [];
-  return data;
-}
-
-function alerts() {
-  const data = sampleWithDetails();
-  const [row] = data.projection.rows; const [account] = row.accounts;
-  data.projection.rows = [row];
-  row.state = 'fresh'; row.consent = 'allowed'; row.expiresAt = null;
-  account.valueState = 'current'; account.observedAt = '2026-11-04T11:55:00Z'; account.freshUntil = '2026-11-04T13:00:00Z';
-  account.windows = [{ ...account.windows[0], id: 'week', role: 'weekly', durationSeconds: 604_800,
-    label: { en: 'Week', zh: '周' }, remainingPercent: 8, full: false, current: true,
-    resetsAt: '2026-11-08T12:00:00Z', validUntil: account.freshUntil }];
-  return data;
-}
-
-function models() {
-  const data = readings();
-  const ref = data.subscriptions[0].subscriptionRef;
-  const [alpha, bravo] = data.details.publication.models;
-  alpha.efforts[0].time = 60; alpha.efforts[1].time = 120; bravo.efforts[0].time = 90;
-  data.details.recentSessions = [
-    { sessionRef: '00000000000000a1', subscriptionRef: ref, source: 'codex', model: alpha.id, effort: 'medium', projectLabel: null, lastObservedAt: '2026-11-04T11:55:00Z', totalTokens: 4000 },
-    { sessionRef: '00000000000000a2', subscriptionRef: ref, source: 'codex', model: bravo.id, effort: 'high', projectLabel: null, lastObservedAt: '2026-11-04T11:50:00Z', totalTokens: 3000 },
-  ];
-  data.details.publishedModels = ['Charlie', 'Delta'].map((name, index) => ({ ...bravo, id: 'extra-' + index, name }));
-  for (const [index, model] of data.details.publishedModels.entries()) {
-    data.details.recentSessions.push({ ...data.details.recentSessions[1], sessionRef: '00000000000000b' + index, model: model.id, totalTokens: 2000 - index * 1000 });
-  }
-  return data;
-}
-
 export const scenes = {
+  'edge-base': () => ({ data: edgeBase() }),
   models: () => ({ data: models() }),
-  default: () => ({ data: readings() }),
-  'six-plans': () => ({ data: sixPlans() }),
-  consent: () => ({ data: consent() }),
-  empty: () => ({ data: empty() }),
-  alerts: () => ({ data: alerts(), load: { redBelow: 15 } }),
+  default: () => acceptanceFixture(),
+  'six-plans': () => acceptanceFixture('six'),
+  consent: () => acceptanceFixture('consent'),
+  empty: () => acceptanceFixture('empty'),
+  alerts: () => acceptanceFixture('alerts'),
+  where: () => acceptanceFixture('where'),
 };
 
 // scene mutators
@@ -121,7 +86,4 @@ function rich(d){
    daily:[bucket('2026-10-30','codex',4000000),bucket('2026-11-01','claude',6000000),bucket('2026-11-03','codex',2000000),bucket('2026-11-04','claude',9000000),bucket('2026-11-04','cursor',3000000)]},
   usage:{measure:'total-tokens',today,recent7d:today,recent30d:today}};
  return d}
-export const mutators={rich,
- stale(d){d.projection.rows[0].accounts[0].observedAt='2026-11-04T11:35:00Z';return d},
- failed(d){const r=d.projection.rows[1];const a=r.accounts[0];Object.assign(a,{valueState:'retained',lastFailure:{code:'file_unreadable',at:'2026-11-04T11:58:00Z'}});r.state='failed';return d},
-};
+export const mutators = { rich };

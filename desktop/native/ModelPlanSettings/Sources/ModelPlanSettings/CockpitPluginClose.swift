@@ -20,7 +20,8 @@ public struct CockpitPluginClosePrompt: Equatable, Sendable {
     }
 }
 
-/// D376: the confirmation alert. App-modal (there is no document window for a sheet). macOS convention for a
+/// D376: the confirmation alert. #2997: a sheet on the cockpit when asked there; from the Quota Bar (no window) it opens
+/// on the clicked display. macOS convention for a
 /// destructive action (coordinator correction to the spec): Cancel is added first, so it is the default button
 /// (Return); Turn Off is added second and marked destructive.
 @MainActor public enum CockpitPluginCloseAlert {
@@ -36,10 +37,10 @@ public struct CockpitPluginClosePrompt: Equatable, Sendable {
         close.setAccessibilityIdentifier("plugin.close.confirm")
         return alert
     }
-    /// Runs the alert; true when the user chose Turn Off.
-    public static func run(_ prompt: CockpitPluginClosePrompt) -> Bool {
+    /// Asks on `window`; true when the user chose Turn Off.
+    public static func run(_ prompt: CockpitPluginClosePrompt, for window: NSWindow?) async -> Bool {
         NSApp.activate()
-        return make(prompt).runModal() == .alertSecondButtonReturn
+        return await AppDialog.response(to: make(prompt), for: window) == .alertSecondButtonReturn
     }
 }
 
@@ -49,8 +50,10 @@ public struct CockpitPluginClosePrompt: Equatable, Sendable {
 @MainActor public final class CockpitPluginCloser {
     public let model: CockpitPluginSettingsModel
     public var language: () -> SettingsLanguage
-    /// Shows the confirmation; true = Turn Off. Defaults to the app-modal alert.
-    public var presenter: (CockpitPluginClosePrompt) -> Bool = { CockpitPluginCloseAlert.run($0) }
+    /// Shows the confirmation on the calling window (nil: none); true = Turn Off. Defaults to the alert.
+    public var presenter: @MainActor (CockpitPluginClosePrompt, NSWindow?) async -> Bool = { prompt, window in
+        await CockpitPluginCloseAlert.run(prompt, for: window)
+    }
     public init(model: CockpitPluginSettingsModel, language: @escaping () -> SettingsLanguage) {
         self.model = model; self.language = language
     }
@@ -62,8 +65,8 @@ public struct CockpitPluginClosePrompt: Equatable, Sendable {
         return CockpitPluginClosePrompt(plugin: plugin.title, language: language())
     }
     /// Asks, then turns the plugin off. Returns whether it was turned off.
-    @discardableResult public func requestClose(_ pluginID: String, anyPlugin: Bool = false) async -> Bool {
-        guard let prompt = prompt(pluginID, anyPlugin: anyPlugin), presenter(prompt) else { return false }
+    @discardableResult public func requestClose(_ pluginID: String, anyPlugin: Bool = false, from window: NSWindow? = nil) async -> Bool {
+        guard let prompt = prompt(pluginID, anyPlugin: anyPlugin), await presenter(prompt, window) else { return false }
         return await model.perform(.setEnabled(pluginID, false))
     }
 }

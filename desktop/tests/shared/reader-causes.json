@@ -1,5 +1,5 @@
 {
-  "comment": "G8 (owner b8-owner-50, b8-owner-58, A24): one provider result gives one reason on every surface. Each case is a reader result as the engine records it (`provider`), the row code it projects to (`rowCode`, checked by the Go test cli/internal/quota/g8_reader_causes_test.go), the reason key and short cause the cockpit overview and the widget/menu footer show (alert-sentence.js and AlertSentence.swift), and the Settings row and widget card text (ReaderCauseTable.swift, ReaderRowFix.swift). `recovery` is what the suggested action changes: after it, the named tool reads (`rowCode` ok) and no surface shows a cause. Only `causeSignIn` may say the user is signed out. `settings.app` names the app an openTool button opens (SubscriptionFixLauncher.appName); an explain button opens a page. `otherModel` is the D516 label of an Antigravity quota whose model has no reviewed name (rows.otherModelLabel) and its six-character card form.",
+  "comment": "G8 (owner b8-owner-50, b8-owner-58, A24): one provider result gives one reason on every surface. Each case is a reader result as the engine records it (`provider`), the row code it projects to (`rowCode`, checked by the Go test cli/internal/quota/g8_reader_causes_test.go), the reason key and short cause the cockpit overview and the widget/menu footer show (alert-sentence.js and AlertSentence.swift), and the Settings row and widget card text (ReaderCauseTable.swift, ReaderRowFix.swift). `recovery` is what the suggested action changes: after it, the named tool reads (`rowCode` ok) and no surface shows a cause. Only `causeSignIn` may say the user is signed out. `settings.app` names the app an openTool button opens (SubscriptionFixLauncher.appName); an explain button opens a page. `otherModel` is the D516 label of an Antigravity quota whose model has no reviewed name (rows.otherModelLabel) and its six-character card form. `provider.credential` `pasted_key` says that the failed read used the key the user saved in Settings; its Settings action opens that row's key field, which offers Replace and Remove.",
   "signInReason": "causeSignIn",
   "recoveryTargets": {
     "signIn": [
@@ -17,6 +17,9 @@
     ],
     "supportedSignIn": [
       "explain"
+    ],
+    "replaceKey": [
+      "addKey"
     ]
   },
   "cases": [
@@ -248,6 +251,84 @@
       "recovery": {
         "kind": "signIn",
         "tool": "copilot",
+        "rowCode": "ok"
+      }
+    },
+    {
+      "name": "The provider refused the key saved in Settings (http_401): replace or remove it (#2986)",
+      "tool": "zai",
+      "toolName": "ZCode",
+      "provider": {
+        "status": "unavailable",
+        "errorCode": "http_401",
+        "credential": "pasted_key"
+      },
+      "rowCode": "saved_key_refused",
+      "reason": "causeKeyRefused",
+      "cause": {
+        "en": "the saved key no longer works",
+        "zh": "保存的密钥已失效"
+      },
+      "settings": {
+        "reason": {
+          "en": "The saved key no longer works",
+          "zh": "保存的密钥已失效"
+        },
+        "action": {
+          "en": "Replace key",
+          "zh": "更换密钥"
+        },
+        "target": "addKey"
+      },
+      "card": {
+        "action": {
+          "en": "Replace or remove the key in Settings",
+          "zh": "在设置中更换或移除密钥"
+        },
+        "target": "openSettings"
+      },
+      "recovery": {
+        "kind": "replaceKey",
+        "tool": "zai",
+        "rowCode": "ok"
+      }
+    },
+    {
+      "name": "The provider refused the key saved in Settings (http_403): replace or remove it (#2986)",
+      "tool": "zai",
+      "toolName": "ZCode",
+      "provider": {
+        "status": "unavailable",
+        "errorCode": "http_403",
+        "credential": "pasted_key"
+      },
+      "rowCode": "saved_key_refused",
+      "reason": "causeKeyRefused",
+      "cause": {
+        "en": "the saved key no longer works",
+        "zh": "保存的密钥已失效"
+      },
+      "settings": {
+        "reason": {
+          "en": "The saved key no longer works",
+          "zh": "保存的密钥已失效"
+        },
+        "action": {
+          "en": "Replace key",
+          "zh": "更换密钥"
+        },
+        "target": "addKey"
+      },
+      "card": {
+        "action": {
+          "en": "Replace or remove the key in Settings",
+          "zh": "在设置中更换或移除密钥"
+        },
+        "target": "openSettings"
+      },
+      "recovery": {
+        "kind": "replaceKey",
+        "tool": "zai",
         "rowCode": "ok"
       }
     }

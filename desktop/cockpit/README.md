@@ -209,7 +209,9 @@ page. The page has no timers; the host samples. Messages, all with the common he
 
 - host → page `{"type":"plugins","plugins":{"version":1,"entries":[{"id","enabled","pinned"}],"settings":{id:{key:int}}}}`:
   the saved choices (Settings, `CockpitPluginPreferences.swift`). Sending it also tells the page the host accepts the
-  two actions below; without it the page posts neither and keeps page edits to itself.
+  two actions below; without it the page posts neither and keeps page edits to itself. A page without plugin columns
+  (the TE Deck and Glance) takes the message and does nothing with it. A state of the wrong shape is refused as
+  `plugins.fields.<field>`, naming the first field that failed (`entries.pinned`, `settings.value`, …).
 - host → page `{"type":"pluginData","id":…,"data":…}`: a reading for a running plugin; refused otherwise.
 - host → page `{"type":"pluginScreen","id":…}`: open that enabled plugin's big screen (a native action such as the
   widget card's); an open one stays open. Refused before `plugins` or for a plugin that is off.

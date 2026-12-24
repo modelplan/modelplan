@@ -2,22 +2,27 @@
 // The LCD text of the TE web body against the frozen prototype (designer review 1869-1870, section 2 A-G).
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { acceptanceFixture } from '../acceptance-fixture.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 
 const now = new Date('2026-11-04T12:00:00Z');
 
-async function open(page, { name = 'normal', locale = 'en', theme = 'day', form = 'deck' } = {}) {
+async function open(page, { name = 'normal', locale = 'en', theme = 'day', form = 'deck', range, data: given } = {}) {
   const { scene, mut } = FIXTURES[name].skin;
   const made = scenes[scene]();
-  const data = mut ? mut(made.data) : made.data;
+  const data = given ?? (mut ? mut(made.data) : made.data);
   await page.setViewportSize(form === 'glance' ? { width: 368, height: 424 } : { width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.goto('/?skin=te' + (form === 'glance' ? '&form=glance' : '') + '&pageId=' + pageId);
   await page.waitForFunction(() => typeof window.modelPlanCockpit?.receive === 'function');
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance: { ...appearance, locale, theme, reduceMotion: true }, shell, ...(made.load ?? {}) })).toBe(true);
+  const initialShell = made.load?.shell ?? shell;
+  expect(await receive('load', {
+    ...made.load, appearance: { ...appearance, locale, theme, reduceMotion: true },
+    shell: range ? { ...initialShell, range } : initialShell,
+  })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   await page.evaluate(() => document.fonts.ready);
@@ -33,7 +38,8 @@ const baseline = (page, selector, index = 0) => page.locator(selector).nth(index
   probe.remove();
   return y;
 });
-const box = (page, selector, index = 0) => page.locator(selector).nth(index).evaluate(node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, cx: r.x + r.width / 2, cy: r.y + r.height / 2 }; });
+const measure = node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, cx: r.x + r.width / 2, cy: r.y + r.height / 2 }; };
+const box = (page, selector, index = 0) => page.locator(selector).nth(index).evaluate(measure);
 
 for (const theme of ['day', 'night']) {
   test('LCD A/B: the deck draws antialiased text, the title is 11/700 with its spaces, the Glance title stays 14 (' + theme + ')', async ({ page }) => {
@@ -53,7 +59,7 @@ for (const theme of ['day', 'night']) {
   });
 
   test('LCD C/D/E/F/G: used-up, baselines, marks, bar cells and the lines (' + theme + ')', async ({ page }) => {
-    await open(page, { name: 'exhausted', theme });
+    await open(page, { name: 'exhausted', theme, range: '7d' });
     const row = await box(page, '.te-quota-home-row');
     const m = {
       row,
@@ -62,7 +68,8 @@ for (const theme of ['day', 'night']) {
       planName: await baseline(page, '.te-quota-home-row > strong small', 0),
       mark: { ...(await box(page, '.te-quota-home-row img.te-vendor', 0)), w: await page.locator('.te-quota-home-row img.te-vendor').first().evaluate(node => node.offsetWidth), h: await page.locator('.te-quota-home-row img.te-vendor').first().evaluate(node => node.offsetHeight) },
       title: await box(page, '.te-screen-title'), time: await box(page, '.te-time'), days: await box(page, '.te-tape-days'),
-      track: await box(page, '.te-tape-available', 0),
+      // Distinct resets split the white bar into segments within the first lane.
+      track: await page.locator('[data-role=tape-lane]').first().locator('.te-tape-available').last().evaluate(measure),
     };
     console.log('MEASURE ' + theme + ' ' + JSON.stringify(m));
     // F: the unlit cell, the needle
@@ -104,7 +111,15 @@ for (const theme of ['day', 'night']) {
 const WANTED_INK = { /* ink target (w, h) */ openai: [13, 13], zai: [11, 10], antigravity: [13, 12], claude: [12, 12] };
 for (const theme of ['day', 'night']) {
   test('LCD E: the ink of the four marks follows the key set (' + theme + ')', async ({ page }) => {
-    await open(page, { name: 'exhausted', theme });
+    const { data } = acceptanceFixture('nine');
+    const [codex] = acceptanceFixture('exhausted').data.projection.rows;
+    const brands = ['zcode', 'antigravity', 'claude']
+      .map(id => data.projection.rows.find(row => row.id === id));
+    data.projection.rows = [codex, ...brands].map((row, index) => ({ ...row, order: index + 1 }));
+    data.subscriptions = data.projection.rows.map(row => ({
+      subscriptionRef: row.accounts[0].subscriptionRef, accounts: [{ tool: row.id, account: row.accounts[0] }],
+    }));
+    await open(page, { name: 'exhausted', theme, data });
     await page.evaluate(() => document.querySelectorAll('.te-quota-home-row, .te-quota-home-row *').forEach(node => { if (node.tagName !== 'IMG') node.style.setProperty('color', 'transparent', 'important'); }));
     const marks = await page.locator('.te-quota-home-row img.te-vendor').count();
     const found = [];

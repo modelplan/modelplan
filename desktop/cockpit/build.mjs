@@ -70,10 +70,11 @@ if (official) {
   }
   await rm(rocketPack,{recursive:true});
   // D43: the field draws vendor marks on its rockets and asks for them by these names under ./assets/brands/ (WP-22: the
-  // component's logo map names Alibaba's models alibaba.svg; the cockpit's mark for them is the Qwen mark);
+  // component's logo map names Alibaba's models alibaba.svg; the cockpit's mark for them is the Qwen mark); every provider's
+  // mark (src/provider-marks.ts) ships here, the filled tiles as their glyphs (#2987);
   // the engine keys use the same folder (G3-47 review: the key marks pointed at a folder that never shipped).
   const marks=resolve(repo,'desktop/third-party/dock-resources/Resources/Marks'),brands=resolve(output,'assets/brands');await mkdir(brands,{recursive:true});
-  for(const [name,source] of Object.entries({'openai-white.svg':'openai.svg','claude-rounded.svg':'claude.svg','claude.svg':'claude.svg','zhipu.svg':'zhipu.svg','x-white.svg':'x.svg','qwen.svg':'qwen.svg','alibaba.svg':'qwen.svg','deepseek.svg':'deepseek.svg','kimi-white.svg':'kimi.svg','minimax.svg':'minimax.svg','gemini.svg':'gemini.svg','xiaomi.svg':'xiaomi.svg','cursor.svg':'cursor.svg','copilot.svg':'copilot.svg','opencode.svg':'opencode-outline.svg','zai-white.svg':'zai-white.svg','antigravity.png':'antigravity.png','SOURCES.md':'SOURCES.md'}))await cp(resolve(marks,source),resolve(brands,name));
+  for(const [name,source] of Object.entries({'openai-white.svg':'openai.svg','claude-rounded.svg':'claude.svg','claude.svg':'claude.svg','zhipu.svg':'zhipu.svg','x-white.svg':'x.svg','qwen.svg':'qwen.svg','alibaba.svg':'qwen.svg','deepseek.svg':'deepseek.svg','kimi-white.svg':'kimi.svg','minimax.svg':'minimax.svg','gemini.svg':'gemini.svg','xiaomi.svg':'xiaomi.svg','cursor.svg':'cursor.svg','copilot.svg':'copilot.svg','opencode.svg':'opencode-outline.svg','zai-white.svg':'zai-white.svg','antigravity.png':'antigravity.png','grok.svg':'grok.svg','kiro.svg':'kiro-glyph.svg','amp.svg':'amp.svg','droid.png':'droid-glyph.png','SOURCES.md':'SOURCES.md'}))await cp(resolve(marks,source),resolve(brands,name));
   // The CSP forbids fetch, so the porthole still's placement table ships as a module carrying the
   // default public fleet's two projections (night, day; D444: 890 only) (src/skins/rocket/porthole-still.ts). Derived from the reserved pack,
   // it carries the pack's licence; the community edition gets null below.

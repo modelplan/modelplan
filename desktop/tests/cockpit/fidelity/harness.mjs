@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
-import { scenes, mutators, NOW } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { scenes, NOW } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { REFERENCE_MATERIAL } from '../../../cockpit/tools/te-proto-diff-lib.mjs';
 import { assertApproved } from './reference.mjs';
 

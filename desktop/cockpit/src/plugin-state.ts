@@ -17,21 +17,38 @@ export const emptyPluginState:PluginState=Object.freeze({version:1,entries:Objec
 const SETTING_KEY=/^[a-zA-Z][a-zA-Z0-9]{0,31}$/;
 /** Strict structural check for state that crosses the bridge. Ranges are applied later against the registry. */
 export function parsePluginState(value:unknown):PluginState|null {
-  if(!exact(value,['version','entries','settings'])||value.version!==1||!Array.isArray(value.entries)||value.entries.length>MAX_ENTRIES||!record(value.settings))return null;
+  const read=readPluginState(value);return typeof read==='string'?null:read;
+}
+/** The field that fails that check (a fixed name, never message content), for the bridge's reject reason; null when none does. */
+export function pluginStateFault(value:unknown):string|null {
+  const read=readPluginState(value);return typeof read==='string'?read:null;
+}
+function readPluginState(value:unknown):PluginState|string {
+  if(!exact(value,['version','entries','settings']))return 'keys';
+  if(value.version!==1)return 'version';
+  if(!Array.isArray(value.entries)||value.entries.length>MAX_ENTRIES)return 'entries';
+  if(!record(value.settings))return 'settings';
   const ids=new Set<string>();let pinned=0;const entries:PluginEntry[]=[];
   for(const entry of value.entries as unknown[]){
-    if(!exact(entry,['id','enabled','pinned'])||typeof entry.id!=='string'||!PLUGIN_ID.test(entry.id)||ids.has(entry.id)||typeof entry.enabled!=='boolean'||typeof entry.pinned!=='boolean')return null;
-    if(entry.pinned&&(!entry.enabled||++pinned>MAX_PINNED))return null;
+    if(!exact(entry,['id','enabled','pinned']))return 'entries.keys';
+    if(typeof entry.id!=='string'||!PLUGIN_ID.test(entry.id)||ids.has(entry.id))return 'entries.id';
+    if(typeof entry.enabled!=='boolean')return 'entries.enabled';
+    if(typeof entry.pinned!=='boolean'||entry.pinned&&(!entry.enabled||++pinned>MAX_PINNED))return 'entries.pinned';
     ids.add(entry.id);entries.push(Object.freeze({id:entry.id,enabled:entry.enabled,pinned:entry.pinned}));
   }
   const settings:Record<string,Readonly<Record<string,number>>>={};const owners=Object.keys(value.settings);
-  if(owners.length>MAX_ENTRIES)return null;
+  if(owners.length>MAX_ENTRIES)return 'settings';
   for(const id of owners){
     const values=(value.settings as Record<string,unknown>)[id];
-    if(!PLUGIN_ID.test(id)||!record(values))return null;
-    const keys=Object.keys(values);if(keys.length>8)return null;
+    if(!PLUGIN_ID.test(id))return 'settings.id';
+    if(!record(values))return 'settings.values';
+    const keys=Object.keys(values);if(keys.length>8)return 'settings.values';
     const copy:Record<string,number>={};
-    for(const key of keys){const v=values[key];if(!SETTING_KEY.test(key)||typeof v!=='number'||!Number.isSafeInteger(v)||v<0||v>86400)return null;copy[key]=v;}
+    for(const key of keys){
+      const v=values[key];if(!SETTING_KEY.test(key))return 'settings.key';
+      if(typeof v!=='number'||!Number.isSafeInteger(v)||v<0||v>86400)return 'settings.value';
+      copy[key]=v;
+    }
     settings[id]=Object.freeze(copy);
   }
   return Object.freeze({version:1,entries:Object.freeze(entries),settings:Object.freeze(settings)});

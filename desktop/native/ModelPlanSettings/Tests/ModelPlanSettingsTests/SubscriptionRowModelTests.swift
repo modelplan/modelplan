@@ -279,7 +279,7 @@ final class RowFixTableTests: XCTestCase {
     }
 
     func testEveryFixedReaderFailureHasAReasonAndFix() throws {
-        let codes = ["file_missing", "file_unreadable", "parse_error", "schema_changed", "http_401", "http_403",
+        let codes = ["file_missing", "file_unreadable", "parse_error", "schema_changed", "http_401", "saved_key_refused", "http_403",
                      "http_429", "http_5xx", "network", "timeout", "runtime_missing", "unsupported_login",
                      "not_signed_in", "not_found", "rpc_error", "closed", "no_key", "region_refused",
                      "codex_custom_provider", "team_unsupported", "no_plan", "unsupported_client", "option_rejected", "keychain_temporarily_unavailable", "other"]

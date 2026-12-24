@@ -8,6 +8,7 @@ import { test, expect } from '../../../cockpit/node_modules/@playwright/test/ind
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { deckTools, teEdgeFixture, unpublishedNames, edgeClock } from '../te-edge-fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
+import { acceptanceFixture } from '../acceptance-fixture.mjs';
 import { scenes, mutators } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
@@ -1406,14 +1407,14 @@ test('te-small-web-fixes-1215: the Models page with no subscription is the Quota
 
 // Designer's native review, section two 10-14: values from p2-23-review-zh.md.
 test('te-native-review-10-14: title 11/700, soft light, no title tint, quiet rule, black small screen, failed read dims', async ({ page }) => {
-  const made = scenes.default();
+  const made = acceptanceFixture('read-failed');
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell, ...(made.load ?? {}) })).toBe(true);
-  expect(await receive('display', { data: mutators.failed(made.data) })).toBe(true);
+  expect(await receive('display', { data: made.data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   const title = page.locator('.te-screen > .te-top > .te-screen-title');
   const style = await title.evaluate(node => { const b = getComputedStyle(node.querySelector('b')), s = getComputedStyle(node);

@@ -343,10 +343,10 @@ func zcodeBinding(cache string, admission consent.Admission, now time.Time) zcod
 	if configured {
 		return zcodeAccountBinding{}
 	}
-	g, ok := defaultZCodeGrant(home, state, mode, configured)
+	g, ok := defaultZCodeGrantBeside(home, state, mode, configured, zaiRefusedPastedBesideDefault(Paths{Cache: cache}, state))
 	// The provider-file key route is selected unless its file was classified keyless (G3-158, the
 	// same rule as applyZCodeLogin); then the sign-in is. A selected key route never falls back.
-	if ok && !(ZCodeLoginPresent(home) && zcodeProviderCachedKeyless(cache, ZCodeProviderConfig(home))) {
+	if ok && !(ZCodeLoginPresent(home) && (zcodeProviderCachedKeyless(cache, ZCodeProviderConfig(home)) || zcodeLoginReady(home, state, mode) && loadZaiRefusedKeys(cache).providerFile(ZCodeProviderConfig(home)))) {
 		if !g.StillValid() {
 			return zcodeAccountBinding{}
 		}
@@ -392,11 +392,12 @@ func zcodeSignInBinding(cache, home string, admission consent.Admission, now tim
 		return zcodeAccountBinding{}
 	}
 	keyAllowed := state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode)
-	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) &&
-		(!zaiStaleDefaultKeyEnv(r) || zaiManualKeyMayBePresent(cache)))) {
+	refused := loadZaiRefusedKeys(cache) // the same rule as applyZCodeLogin; the sign-in is ready here
+	pasted := func() bool { return zaiManualKeyMayBePresent(cache) && !refused.pasted() }
+	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || zaiRecordHoldsRoute(r, refused, pasted)) {
 		return zcodeAccountBinding{}
 	}
-	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || zaiManualKeyMayBePresent(cache)) {
+	if env := os.Getenv(nativeReaders["zai"].KeyEnv); keyAllowed && (env != "" && !refused.environment(env) || pasted()) {
 		return zcodeAccountBinding{}
 	}
 	stamp := zcodeMemoStamp(cache, ZCodeLoginDir(home))
