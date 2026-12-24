@@ -391,6 +391,12 @@ languages. It reads the current view and starts no reader; the parameters are
 display preferences only. A client draws the rows and decides nothing. It asks
 again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
 reply may have no scope: before the first consent the rows say what is waiting.
+A Glance row has two quotas, `short` (five hours) and `long` (the week or the
+month, whichever blocks first), under the titles in `columns`; `value` to `bar`
+repeat the main one. ZCode's MCP call count is in none of them. `rangeDays` is
+the width of the strip: 30 while every plan has monthly quotas only, else 7. From
+nine subscriptions on the last row, `rest`, names the others in `plan`;
+`restRows` is always empty. The new fields are optional, for an older engine.
 The time strip is in `days` and in each row's
 `lane`: instants, not positions, so the strip moves without a new query. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
