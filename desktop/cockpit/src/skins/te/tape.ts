@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, teTapeWords, teTapeLegend } from '../../strings/te/quota.js';
+import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, teTapeWords, teTapeLegend, teShortWindow } from '../../strings/te/quota.js';
 import { teCopy, teRangeNames } from '../../strings/te/common.js';
 import { escapeHTML, nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
@@ -192,8 +192,13 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       to === undefined ? (kind === 'reset' && !compactName ? ` data-tape-event="${from}"` : '') :
         ` data-tape-right="${100 - parseFloat(x(to))}%"`}></span>`;
   const announcements = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []);
-  const selectedWindows = compactName ? selected?.windows.slice(0, 3) :
-    selected?.windows.filter(window => !month || (window.wire.durationSeconds ?? Infinity) >= DAY / 1000);
+  // D943: also when the user need not act, so that Go's verdict is "old" and not "failed".
+  const readFailed = (row: QuotaRow) => row.failed || row.stale && lastReadFailed(row.account);
+  // #2988: a window with no value draws no strip beside ones that have one. After a failed read its lane says why.
+  const valued = selected && readFailed(selected) ? [] : selected?.windows.filter(window => window.remaining !== null) ?? [];
+  const drawable = valued.length ? valued : selected?.windows;
+  const selectedWindows = compactName ? drawable?.slice(0, 3) :
+    drawable?.filter(window => !month || (window.wire.durationSeconds ?? Infinity) >= DAY / 1000);
   // The Glance writes its own short name on a lane; `name` stays language-free for a held note (CKP-10).
   const lanes = (selected && selectedWindows ? selectedWindows.map(window => ({ row: selected, name: window.wire.label, short: compactName?.(selected, window), windows: [window] })) :
     rows.map(row => ({ row, name: row.row.name, short: compactName?.(row), windows: row.windows.filter(planWide) })));
@@ -202,6 +207,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   // A fourth lane takes the free line under the lanes. The line above the strip says both on pointing, whatever the number.
   const roomBelow = lanes.length < 4;
   const unknownPeaks = new Set<string>(), hatchedHours = new Set<string>();
+  const laneNames = lanes.map(lane => lane.short ?? local(lane.name));
   const hatchedStatus = new Set<boolean>();
   const clockTime = (at: string) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const sameDay = (from: string, to: string) => new Date(from).toDateString() === new Date(to).toDateString();
@@ -219,7 +225,9 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     !peak.endsAt ? teTapeLegend[locale].peakFrom(inView.length > 1 ? onItsDay(peak.startsAt) : tapeEventTime(locale, Date.parse(peak.startsAt), now).text) :
     onItsDay(peak.startsAt) + '–' + (sameDay(peak.startsAt, peak.endsAt) ? clockTime(peak.endsAt) : onItsDay(peak.endsAt));
   const html = lanes.map(({ row, name, short, windows: laneWindows }, index) => {
-    const label = short ?? local(name);
+    // #2988: one pool's two periods share its name in the rows; their strips say the period too.
+    const plain = laneNames[index]!, seconds = selected && selectedWindows ? laneWindows[0]?.wire.durationSeconds : null;
+    const label = seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain;
     const windows = laneWindows.filter(window => !window.stale);
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
     const rules = (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id);
@@ -267,13 +275,11 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const shown = month && selected && !selectedWindows?.length ? row.windows : laneWindows;
     const lastValue = shown.some(window => window.remaining !== null) ||
       (row.account?.kind === 'api' && typeof row.account.credits?.balance === 'number');
-    // D943: also when the user need not act, so that Go's verdict is "old" and not "failed".
-    const readFailed = row.failed || row.stale && lastReadFailed(row.account);
-    const unread = readFailed && !row.consent && !lastValue;
-    const retained = !row.consent && (readFailed ? lastValue : row.stale || (!windows.length && laneWindows.some(window => window.stale)));
+    const failedRead = readFailed(row), unread = failedRead && !row.consent && !lastValue;
+    const retained = !row.consent && (failedRead ? lastValue : row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
-    // A peak is published, not read: the lane keeps it while it draws availability and on the grey band of an old reading.
-    const hatched = range !== '30d' && row.account && (retained && !row.failed || compactCurrent && row.display.readingUsable && row.windows.some(window => window.remaining !== null));
+    // A peak is published, not read: the lane keeps it while it draws availability and on the grey band of an old or failed reading.
+    const hatched = range !== '30d' && row.account && (retained || compactCurrent && row.display.readingUsable && row.windows.some(window => window.remaining !== null));
     const peaks = !hatched ? '' :
       rules.flatMap(peak => {
         const start = Date.parse(peak.startsAt), finish = peak.endsAt ? Date.parse(peak.endsAt) : end;
@@ -327,7 +333,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const cannotRead = escapeHTML(teCopy[locale].cannotRead);
     // The Deck's published marks stay on a failed lane, as they did before it was retained.
     const track = unread ? `<span class="te-tape-unread" data-tip="${escapeHTML(label + ' · ')}${cannotRead}${escapeHTML(unknown)}">${cannotRead}</span>` :
-      retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (compactName || readFailed ? marks : '') :
+      retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (compactName || failedRead ? marks : '') :
       monthBands + bands + peaks + gapBand + resets + marks + backText;
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${nameHTML(label)}
       <div class="te-tape-track">${track}</div></div>`;

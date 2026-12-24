@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -344,42 +345,20 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if !limitKeys[w.LimitKey] || !poolKeys[w.PoolKey] {
 			return fail("window key allow-lists")
 		}
-		expectedLabel := windowLabel(w.Role, w.DurationSeconds, w.LimitKey, w.ModelScope, "")
-		if expectedLabel != w.Label && w.ModelScope != nil {
-			// A named unknown scope: the label must be the safe form of a name some input window carried.
-			for _, account := range in.Accounts {
-				for _, raw := range account.Windows {
-					if candidate, ok := modelScope(raw.ModelIDs); ok && reflect.DeepEqual(candidate, w.ModelScope) && windowLabel(w.Role, w.DurationSeconds, w.LimitKey, w.ModelScope, SafeScopeName(raw.ScopeName)) == w.Label {
-						expectedLabel = w.Label
-					}
-				}
-				// G8: an unreviewed per-model quota carries the compiled "Other model" label, numbered within its account.
-				if n := otherModelCount(account.Windows); n > 0 {
-					for i := 1; i <= n; i++ {
-						if otherModelLabel(i, n) == w.Label && isOtherModel(WindowInput{OtherModel: true}, w.ModelScope, w.LimitKey) {
-							expectedLabel = w.Label
-						}
-					}
-				}
-			}
-		}
-		if expectedLabel != w.Label && w.ModelScope == nil {
-			// A shared pool named by the one family its model list holds: an input window of that pool carried the name.
-			for _, account := range in.Accounts {
-				for _, raw := range account.Windows {
-					if limitKey(raw.Limit) == w.LimitKey && windowLabel(w.Role, w.DurationSeconds, w.LimitKey, nil, SafeScopeName(raw.ScopeName)) == w.Label {
-						expectedLabel = w.Label
-					}
-				}
-			}
-		}
 		switch w.Role {
 		case RoleSession, RoleDaily, RoleWeekly, RoleMonthly, RoleOther:
 		default:
 			return fail("window role")
 		}
-		if expectedLabel != w.Label {
-			return fail("window label")
+		if !compiledLabel(in, w, w.Label) {
+			// A number that keeps two names apart (#2988): the name under it is compiled, and another window shares it.
+			base, ok := unnumbered(w.Label)
+			if !ok || !compiledLabel(in, w, base) || !slices.ContainsFunc(a.Windows, func(other Window) bool {
+				plain, numbered := unnumbered(other.Label)
+				return other.ID != w.ID && (other.Label == base || numbered && plain == base)
+			}) {
+				return fail("window label")
+			}
 		}
 		duration := "unknown"
 		if w.DurationSeconds != nil {
@@ -582,4 +561,36 @@ func validateSummaryTable(out Projection) error {
 		return fail("summary next step")
 	}
 	return nil
+}
+
+// compiledLabel reports whether this window may carry this label: the compiled one for its role and limit, or a safe
+// name one of the input windows carried.
+func compiledLabel(in Input, w Window, label Text) bool {
+	if windowLabel(w.Role, w.DurationSeconds, w.LimitKey, w.ModelScope, "") == label {
+		return true
+	}
+	for _, account := range in.Accounts {
+		for _, raw := range account.Windows {
+			// A named unknown scope: the label must be the safe form of a name some input window carried.
+			if w.ModelScope != nil {
+				if candidate, ok := modelScope(raw.ModelIDs); ok && reflect.DeepEqual(candidate, w.ModelScope) && windowLabel(w.Role, w.DurationSeconds, w.LimitKey, w.ModelScope, SafeScopeName(raw.ScopeName)) == label {
+					return true
+				}
+				continue
+			}
+			// A shared pool named by the one family its model list holds: an input window of that pool carried the name.
+			if limitKey(raw.Limit) == w.LimitKey && windowLabel(w.Role, w.DurationSeconds, w.LimitKey, nil, SafeScopeName(raw.ScopeName)) == label {
+				return true
+			}
+		}
+		// G8: an unreviewed per-model quota carries the compiled "Other model" label, numbered within its account.
+		if n := otherModelCount(measured(account.Windows)); w.ModelScope != nil && n > 0 {
+			for i := 1; i <= n; i++ {
+				if otherModelLabel(i, n) == label && isOtherModel(WindowInput{OtherModel: true}, w.ModelScope, w.LimitKey) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

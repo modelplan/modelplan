@@ -898,6 +898,7 @@ public enum EngineDeadlineFacts {
     /// Kiro's two monthly pools, Credit and Agent (D507).
     static let namedLimitKeys: Set<String> = ["mcp", "claude_gpt", "gemini_argon", "kiro_credits", "kiro_agentic_requests"]
     static func rowLabel(role:RowsRole, limitKey:String, scoped:Bool, name:String, english:Bool) -> String {
+        if let numbered = numberedShort(name, english: english) { return numbered }
         if scoped, let other = otherModelShort(name) { return other }
         if (scoped || namedLimitKeys.contains(limitKey)) && name.count <= 6 { return name }
         return quotaLabel(role, english: english)
@@ -910,6 +911,16 @@ public enum EngineDeadlineFacts {
         if name == "Other model" { return "Other" }
         if name.hasPrefix("Other model "), let n = Int(name.dropFirst("Other model ".count)) { return "Other\(n)" }
         return nil
+    }
+    /// #2988: the engine numbers a name two windows would share ("Other limit 2", "Weekly 2"); the card's column keeps
+    /// the number, so their rows stay apart.
+    static func numberedShort(_ name: String, english: Bool) -> String? {
+        guard let space = name.lastIndex(of: " "), let number = Int(name[name.index(after: space)...]) else { return nil }
+        // Compared without spaces: the engine and the app's own words space "5 hours" differently.
+        let base = name[..<space].filter { $0 != " " }
+        guard ["Otherlimit", "其他额度", "5hours", "5小时", "Session", "会话", "Daily", "每日",
+               "Weekly", "每周", "Monthly", "每月"].contains(String(base)) else { return nil }
+        return (english ? "Extra " : "额外 ") + String(number)
     }
     private static func quotaLabel(_ role:RowsRole, english:Bool) -> String {
         switch role {

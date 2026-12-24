@@ -7,6 +7,7 @@ package surfaces
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,6 +48,10 @@ type member struct {
 	windowState rows.QuotaState
 	left        *float64
 	second      *rows.Window // the other plan-wide window, for widget size L
+	// short and long are the two Glance columns: a day or less, and the week or the month.
+	short, long *rows.Window
+	// countOnly: the reading holds ZCode's MCP call count and no quota of the plan, so nothing is known about the plan.
+	countOnly bool
 	// blocker is the exhausted plan-wide window that clears last. If any blocker has no future reset, there is no
 	// known return (D26 7.4). The displayed window can differ from the blocker during a hold.
 	blocker      *rows.Window
@@ -141,6 +146,7 @@ func (b *builder) members() []member {
 		return len(b.in.Params.Order)
 	}
 	slices.SortStableFunc(out, func(a, b member) int { return cmp.Or(rank(a)-rank(b), a.seat-b.seat) })
+	b.monthly = len(out) > 0 && !slices.ContainsFunc(out, func(m member) bool { return !m.monthlyOnly() })
 	return out
 }
 
@@ -183,13 +189,11 @@ func (b *builder) verdict(timeline []rows.QuotaDisplay) rows.QuotaDisplay {
 }
 
 func (b *builder) facts(m member) member {
-	for i := range m.account.Windows {
-		w := &m.account.Windows[i]
-		shown := slices.IndexFunc(m.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID })
-		if shown < 0 || w.RemainingPercent == nil || !rows.PlanWide(*w) {
-			continue
-		}
-		if d := m.Windows[shown]; d.State == rows.QuotaStateRunsOut && d.RunsOutAt != nil &&
+	plan := m.plan()
+	b.leaveOutCount(&m, plan)
+	for _, w := range plan {
+		d := m.display(w)
+		if d.State == rows.QuotaStateRunsOut && d.RunsOutAt != nil &&
 			(m.runsOutAt == nil || d.RunsOutAt.Before(*m.runsOutAt)) {
 			m.forecast, m.runsOutAt = w, d.RunsOutAt
 		}
@@ -205,13 +209,31 @@ func (b *builder) facts(m member) member {
 		switch {
 		case m.window == nil, w.ID == m.LimitingWindowID:
 			m.second, m.window = m.window, w
-			m.windowState = m.Windows[shown].State
+			m.windowState = d.State
 		case m.second == nil:
 			m.second = w
 		}
+		column := &m.long
+		if shortWindow(*w) {
+			column = &m.short
+		}
+		if *column == nil || b.stopsFirst(m, w, *column) < 0 {
+			*column = w
+		}
 	}
-	if m.window == nil {
+	switch {
+	case m.window == nil:
 		m.window, m.windowState = m.grant()
+		m.long = m.window
+	case shortWindow(*m.window):
+		m.short = m.window
+	case m.window != m.long:
+		// The week and the month share one column, and the one that blocks first is written there (#2607). The hold of the
+		// displayed window (P2-52) is for the change between columns, so the main number never differs from its own column.
+		if m.second == m.long {
+			m.second = m.window
+		}
+		m.window, m.windowState = m.long, m.display(m.long).State
 	}
 	if m.window != nil {
 		m.left = m.window.RemainingPercent
@@ -231,6 +253,113 @@ func (b *builder) facts(m member) member {
 		m.peak = m.peak || !p.StartsAt.After(b.in.Now) && (p.EndsAt == nil || p.EndsAt.After(b.in.Now))
 	}
 	return m
+}
+
+// monthlyQuota and mcpCount tell the two monthly windows apart (#2644): a quota of the subscription, and ZCode's count of
+// MCP calls, which is never the main number and never stops the subscription.
+func monthlyQuota(w rows.Window) bool { return w.Role == rows.RoleMonthly && w.LimitKey != "mcp" }
+func mcpCount(w rows.Window) bool     { return w.Role == rows.RoleMonthly && w.LimitKey == "mcp" }
+
+// planWindow: a quota of the whole plan, not one of a model or a pool and not the MCP count.
+func planWindow(w rows.Window) bool { return rows.PlanWide(w) && !mcpCount(w) }
+
+// shortWindow: the first column takes what lasts a day or less, as rows.QuotaDisplay.Cells does.
+func shortWindow(w rows.Window) bool {
+	return w.Role == rows.RoleSession || w.Role == rows.RoleDaily ||
+		w.Role == rows.RoleOther && w.DurationSeconds != nil && *w.DurationSeconds <= 86_400
+}
+
+// display is the verdict's entry for one window; nil while the window is not shown.
+func (m member) display(w *rows.Window) *rows.QuotaWindowDisplay {
+	if i := slices.IndexFunc(m.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID }); i >= 0 {
+		return &m.Windows[i]
+	}
+	return nil
+}
+
+// plan lists the plan's quotas that are shown with a value.
+func (m member) plan() (out []*rows.Window) {
+	for i := range m.account.Windows {
+		if w := &m.account.Windows[i]; w.RemainingPercent != nil && planWindow(*w) && m.display(w) != nil {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// monthlyOnly: the plan has monthly quotas and no other, so seven days would show nothing of it.
+func (m member) monthlyOnly() bool {
+	plan := m.plan()
+	return m.known() && len(plan) > 0 && !slices.ContainsFunc(plan, func(w *rows.Window) bool { return !monthlyQuota(*w) })
+}
+
+// stopsFirst orders two shown windows as the engine's verdict does: a limit before an overage, then the one that stops the
+// user first, then the least left; of two used-up ones the last to come back, an unknown reset being later than any other.
+func (b *builder) stopsFirst(m member, x, y *rows.Window) int {
+	full := func(w *rows.Window) int {
+		if w.Full {
+			return 1
+		}
+		return 0
+	}
+	horizon := func(w *rows.Window) int64 {
+		d := m.display(w)
+		switch {
+		case *w.RemainingPercent <= 0:
+			return 0
+		case d.State == rows.QuotaStateRunsOut && d.RunsOutAt != nil:
+			return d.RunsOutAt.UnixMilli()
+		}
+		return math.MaxInt64
+	}
+	back := func(w *rows.Window) int64 {
+		if *w.RemainingPercent > 0 {
+			return 0
+		}
+		if w.ResetsAt == nil || !w.ResetsAt.After(b.in.Now) {
+			return math.MaxInt64
+		}
+		return w.ResetsAt.UnixMilli()
+	}
+	return cmp.Or(full(x)-full(y), cmp.Compare(horizon(x), horizon(y)), cmp.Compare(*x.RemainingPercent, *y.RemainingPercent), cmp.Compare(back(y), back(x)))
+}
+
+// leaveOutCount takes ZCode's MCP count out of the verdict. The engine counts it as one more limit of the plan; on these
+// forms, as on the web page, it neither is the limiting window nor makes the subscription used up (#2644).
+func (b *builder) leaveOutCount(m *member, plan []*rows.Window) {
+	limited := false
+	counted := slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool {
+		shown := mcpCount(w) && m.display(&w) != nil
+		limited = limited || shown && w.ID == m.LimitingWindowID
+		return shown
+	})
+	if !counted || !m.known() || m.api() {
+		return
+	}
+	if len(plan) == 0 {
+		// A count alone says nothing about the plan: neither available nor used up.
+		m.countOnly, m.LimitingWindowID, m.Available, m.ReadingUsable, m.AvailabilityNotice = true, "", false, false, nil
+		if m.State == rows.QuotaStateUsedUp || m.State == rows.QuotaStateRunsOut {
+			m.State = rows.QuotaStateNormal
+		}
+		return
+	}
+	first := slices.MinFunc(plan, func(x, y *rows.Window) int { return b.stopsFirst(*m, x, y) })
+	if limited {
+		m.LimitingWindowID = ""
+		if !first.Full {
+			m.LimitingWindowID = first.ID
+		}
+	}
+	state := m.display(first).State
+	if first.Full && m.State != rows.QuotaStateStale {
+		state = rows.QuotaStateNormal
+	}
+	m.State = state
+	spent := slices.ContainsFunc(plan, func(w *rows.Window) bool { return !w.Full && *w.RemainingPercent <= 0 })
+	if !m.Available && m.ReadingUsable && !spent {
+		m.Available, m.AvailabilityNotice = true, nil
+	}
 }
 
 // grant is the one-time grant that stands in while no plan-wide window has a value: the one that lapses first among

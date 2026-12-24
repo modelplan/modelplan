@@ -4,7 +4,7 @@ import { effectiveAt } from '../../calendar-data.js';
 import { moneyText } from '../../prototype-data-adapter.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
-import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
+import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teMonth, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
 import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, readAt, rowBrand } from './page.js';
@@ -166,10 +166,14 @@ export function glanceRowHTML(c: TE, row: QuotaRow, status: string, now: number,
   }).join(''));
 }
 
+/** The plan's own window of its period, not a further limit that runs over the same period (#2988). */
+const ownWindow = (window: QuotaWindow, key: 'weekly' | 'five_hour') => planWide(window) && ['main', key].includes(window.wire.limitKey);
+const ownWeek = (window: QuotaWindow) => window.wire.role === 'weekly' && ownWindow(window, 'weekly');
+
 /** The column titles' words for the plan's own windows; any other keeps its name. */
 function windowName(c: TE, window: QuotaWindow) {
-  if (planWide(window) && window.wire.role === 'weekly') return teLongColumn[c.appearance.locale].week;
-  return planWide(window) && window.wire.durationSeconds === 18_000 ? teShortWindow(c.appearance.locale, 18_000)! : c.local(window.wire.label);
+  if (ownWeek(window)) return teLongColumn[c.appearance.locale].week;
+  return window.wire.durationSeconds === 18_000 && ownWindow(window, 'five_hour') ? teShortWindow(c.appearance.locale, 18_000)! : c.local(window.wire.label);
 }
 
 /** Its windows in the Deck's order: week, 5 hours, then the tightest of the others. The rest stay on its Deck page. */
@@ -306,7 +310,7 @@ function judgedNames(c: TE, row: QuotaRow) {
   const words = teGlanceWords[c.appearance.locale];
   return row.windows.filter(window => planWide(window) && window.remaining !== null)
     .sort((a, b) => (a.wire.durationSeconds ?? Infinity) - (b.wire.durationSeconds ?? Infinity))
-    .map(window => window.wire.role === 'weekly' ? words.week : monthlyQuota(window.wire) ? words.month : windowName(c, window));
+    .map(window => ownWeek(window) ? words.week : monthlyQuota(window.wire) && window.wire.label.en === teMonth.en ? words.month : windowName(c, window));
 }
 
 const newsRank = (event: QuotaEvent) => event.kind === 'forecast' ? 0 : event.kind === 'restore' || event.kind === 'overage' ? 1 : event.kind === 'reset' ? 3 : 2;
@@ -354,7 +358,9 @@ function conclusionLine(c: TE, event: QuotaEvent, selected: QuotaRow | undefined
   const mark = kind === 'forecast' ? '<i class="te-badge te-warning" aria-hidden="true">!</i>' :
     `<i class="te-tape-event-mark" data-mark="${tapeEventMark(kind)}" aria-hidden="true"></i>`;
   const name = selected ? '' : `<button type="button" class="te-glance-event-name" data-act="glance-open" data-member="${html(event.row.id)}" title="${html(memberName(c, event.row))}">${nameHTML(memberName(c, event.row), 'b')}${chevron}</button> `;
-  return `${mark}${name}<span data-estimate="${isTapeEstimate(event)}" data-compact="${html(strip(say('')))}" title="${html(whole)}">${html(strip(whole))}</span>${
+  // #2919: an announced reset's shorter form drops "(unconfirmed)"; its mark says it is only announced.
+  const compact = kind === 'announced' ? words.announcedShort(time) : strip(say(''));
+  return `${mark}${name}<span data-estimate="${isTapeEstimate(event)}"${kind === 'announced' ? ' data-announced' : ''} data-compact="${html(compact)}" title="${html(whole)}">${html(strip(whole))}</span>${
     basis ? ` <small data-role="glance-basis">${html(basis)}</small>` : ''}`;
 }
 
@@ -412,9 +418,22 @@ export function fitGlance(c: TE) {
   const basis = line?.querySelector<HTMLElement>('[data-role=glance-basis]');
   const detail = line?.querySelector<HTMLElement>('[data-compact]'), name = line?.querySelector<HTMLElement>('b');
   if (!line) return;
-  const cut = () => line.scrollWidth > line.clientWidth || !!name && name.scrollWidth > name.clientWidth;
+  const announced = detail?.hasAttribute('data-announced');
+  const cut = () => {
+    if (!announced) return line.scrollWidth > line.clientWidth || !!name && name.scrollWidth > name.clientWidth;
+    // #2919: measured with the name at its full width and in fractions: a cut of under a point already draws "…", and
+    // scrollWidth, a whole number, can miss it.
+    const member = name?.closest('button');
+    if (member) member.style.flexShrink = '0';
+    const over = detail!.getBoundingClientRect().right > line.getBoundingClientRect().right + .05;
+    if (member) member.style.flexShrink = '';
+    return over;
+  };
+  detail?.removeAttribute('data-tight');
   if (basis) basis.hidden = false;
   if (detail) detail.textContent = basis ? detail.title.replace(basis.textContent!, '').trimEnd() : detail.title;
   if (basis && cut()) basis.hidden = true;
   if (detail && cut()) detail.textContent = detail.dataset.compact!;
+  // #2919: beside a long name such as "Claude Code" the short announced sentence can still be a few points too long.
+  if (announced && cut()) detail!.setAttribute('data-tight', '');
 }

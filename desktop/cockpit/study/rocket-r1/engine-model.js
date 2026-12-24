@@ -101,7 +101,7 @@ function extraCell(a, w, ui, grey) {
   const c = cellOf(a, {...w, kind: period}, ui, null, grey, own);
   const name = w.name || w.scope?.label || '';
   // D417: only a window the engine names (a model scope or MCP) is shown in full, up to 6 characters; an unnamed
-  // window's generic label ("Other limit", 其他限额) keeps the compact first-character fallback.
+  // window's generic label ("Other limit", 其他额度) keeps the compact first-character fallback.
   const other = otherModelShort(name);
   if (other) return {...c, extra: true, named: true, period, name: other, label: w.label || name, tag: other, tagPeriod: false};
   const full = w.named ? [...name].length <= 6 : [...name].length <= 3;

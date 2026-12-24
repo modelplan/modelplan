@@ -7,8 +7,8 @@ import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
-const {displayedWindow,planWide,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const {teShortWindow}=await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
+const {displayedWindow,longColumn,monthlyOnly,monthlyQuota,planWide,quotaCells,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const {teLongColumn,teShortWindow}=await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 const golden=JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json',import.meta.url),'utf8'));
 const now=Date.parse(golden.now);
 
@@ -24,7 +24,8 @@ test('P2-31: the web Glance reads the same subscriptions, numbers and marks as t
    const shown=displayedWindow(row)??row.windows.find(w=>planWide(w)&&w.remaining!==null);
    assert.ok(shown,where);
    for(const [locale,language] of [['en','en'],['zh-CN','zh']]){
-    const label=teShortWindow(locale,shown.wire.durationSeconds);
+    // #2607: a monthly quota is always called month; the scenes hold one of them per subscription.
+    const label=monthlyQuota(shown.wire)?teLongColumn[locale].prefix:teShortWindow(locale,shown.wire.durationSeconds);
     if(label)assert.equal(native.label[language],label,where);
    }
    if(/^\d+$/.test(native.value.en))assert.equal(Number(native.value.en),Math.round(shown.remaining),where);
@@ -35,4 +36,32 @@ test('P2-31: the web Glance reads the same subscriptions, numbers and marks as t
   }
  }
  assert.ok(compared>=20,'compared '+compared);
+});
+
+test('#2967: the two quota columns of the native Glance hold the windows and titles of the web Glance',()=>{
+ let compared=0;
+ for(const scene of golden.scenes){
+  const {glance}=scene.surfaces,web=quotaRows({projection:scene.projection,subscriptions:[]},now);
+  const drawn=glance.rows.filter(row=>row.short||row.long);
+  if(!drawn.length)continue;
+  const rows=drawn.map(native=>web.find(row=>row.account?.subscriptionRef===native.memberId));
+  for(const [locale,language] of [['en','en'],['zh-CN','zh']]){
+   const long=drawn.some(row=>row.long)?teLongColumn[locale][longColumn(rows)]:'';
+   assert.equal(glance.columns.long[language],long,scene.name);
+   assert.equal(glance.columns.short[language],drawn.some(row=>row.short)?teShortWindow(locale,18_000):'',scene.name);
+  }
+  assert.equal(glance.rangeDays,web.every(monthlyOnly)?30:7,scene.name);
+  drawn.forEach((native,index)=>{
+   const fields=quotaCells(rows[index]).fields,where=scene.name+' '+native.memberId;
+   [native.short,native.long].forEach((cell,column)=>{
+    const window=fields[column];
+    assert.equal(!!cell,!!window&&window.remaining!==null,where);
+    if(!cell)return;
+    assert.equal(cell.unit.en?Number(cell.value.en):0,Math.round(window.remaining),where);
+    assert.equal(cell.mark==='warning',window.runOut!==null,where);
+    compared++;
+   });
+  });
+ }
+ assert.ok(compared>=25,'compared '+compared);
 });
