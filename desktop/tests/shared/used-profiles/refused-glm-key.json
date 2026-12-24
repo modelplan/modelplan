@@ -1,0 +1,118 @@
+{
+ "about": "A GLM key the user pasted is read first; a ZCode sign-in is allowed beside it. Nothing has been read yet. The tests answer 401 to the pasted key.",
+ "files": {
+  "config/consent.json": {
+   "schemaVersion": 2,
+   "storeEpoch": "5eed0000000000000000000000000001",
+   "generation": 2,
+   "privacy": "automatic",
+   "scopes": {
+    "zai.account_usage.api_key": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:zai",
+     "backend": "native",
+     "keyEnv": "Z_AI_API_KEY"
+    },
+    "zai.account_usage.saved_login": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:zai",
+     "backend": "native",
+     "keychain": "allowed"
+    }
+   },
+   "tools": {
+    "zai": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:zai",
+     "backend": "native",
+     "keyEnv": "Z_AI_API_KEY"
+    }
+   }
+  },
+  "cache/observed/subscriptions.json": {
+   "schemaVersion": 1,
+   "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+   "refs": {}
+  },
+  "cache/reader-keys-v1.json": {
+   "schemaVersion": 1,
+   "providers": {
+    "zai": {
+     "key": "invented-pasted-glm-key",
+     "region": "global"
+    }
+   }
+  },
+  "cache/observed/manual-key-generations.json": {
+   "zai": 1
+  },
+  "home/.zcode/v2/setting.json": {
+   "providerFamilyDomain": "zai",
+   "providerFamilyConnectionSelections": {
+    "zai": {
+     "kind": "individual-coding-plan"
+    }
+   }
+  },
+  "home/.zcode/v2/config.json": {
+   "provider": {
+    "builtin:zai-coding-plan": {
+     "enabled": true,
+     "options": {
+      "apiKey": ""
+     }
+    }
+   }
+  },
+  "home/.zcode/v2/credentials.json": {
+   "oauth:zai:user_info": "enc:v1:-vFuQdsT_uaVQr2Z.N5gfocWJcSMNt2YzSHpyIw.Pgb7UNIu9riWqEFDKqWo0byfuHj5ipgnXlv6E724vHZb",
+   "account-provider:coding-plan:account:zai-individual-coding-plan:account:invented-zcode-user:api-key": "enc:v1:npXqCigUUmlrkHNw.RIEBqVPElx_-ZhD67DILeQ.Yjc4Ci2j60asXD0raYRSmDqobZoD8iznnzw"
+  }
+ },
+ "env": {
+  "ZCODE_CREDENTIAL_SECRET": "invented-zcode-secret"
+ },
+ "expect": [
+  {
+   "surface": "settings",
+   "row": "zai",
+   "table": "quota:never-read",
+   "want": {
+    "shown": "yes",
+    "consent": "allowed",
+    "valueState": "none"
+   }
+  },
+  {
+   "surface": "glance",
+   "row": "zai",
+   "table": "quota:never-read",
+   "want": {
+    "shown": "no"
+   }
+  },
+  {
+   "surface": "widget",
+   "row": "zai",
+   "table": "widget:tile-failed-nothing-to-show",
+   "want": {
+    "shown": "no"
+   }
+  },
+  {
+   "surface": "engine",
+   "row": "zai",
+   "table": "issue:#2986",
+   "want": {
+    "keysSent": "invented-pasted-glm-key invented-zcode-account-key",
+    "usedPercent": "40"
+   }
+  }
+ ]
+}

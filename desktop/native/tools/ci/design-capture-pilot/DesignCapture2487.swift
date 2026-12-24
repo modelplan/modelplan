@@ -6,11 +6,16 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanSettings
-import ModelPlanTEShell
+@testable import ModelPlanTEShell
 import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
 @testable import ModelPlanCockpitWeb
+
+/// A window that says it is 2x, so the app's Glance body asks the Deck material for a 2x plate on a 1x hosted display.
+private final class EdgeTwoTimesWindow: NSWindow {
+    override var backingScaleFactor: CGFloat { 2 }
+}
 
 @MainActor
 private final class EdgeCaptureUpdater: AppUpdateServing {
@@ -44,6 +49,26 @@ for (const [role, ids] of Object.entries(roles)) {
 return lamps;
 """
 
+/// Whether the page shows this state of the count-only fixtures. A figure on Quota or Glance can only come from the local
+/// counts, because those fixtures hold no other usage. It reads names and figures, not the wording or the layout under
+/// review. `names` is `countTools` in te-edge-fixture.mjs. te-hardware.spec.mjs runs this too.
+private let edgeCountsShown = """
+const all = selector => [...document.querySelectorAll(selector)];
+const text = selector => document.querySelector(selector)?.textContent ?? '';
+switch (state) {
+  case 'glance': return all('[data-role=glance-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
+  case 'quota-all': return all('[data-role=quota-home-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
+  case 'quota-single': return text('.te-screen-title').includes(names.first)
+    && /[0-9]/.test(text('[data-role=quota-home-single-usage] .te-home-usage-value b'));
+  case 'usage': return text('[data-role=te-usage-rows]').includes(names.first);
+  case 'where': return text('.te-screen-title').includes(names.noticed)
+    && text('[data-role=te-where-sessions] .te-muted').includes(' · ');
+  case 'models': return all('[data-role=te-model-key]').some(key => key.title === names.model)
+    && all('[data-role=te-subscription]').every(key => key.disabled);
+  default: return false;
+}
+"""
+
 extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
@@ -51,6 +76,10 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
+    func testHostedDesignCapture2487GlanceMaterial() async throws { try await edgeCaptures("glance-material") }
+
+    func testHostedDesignCapture2400QuotaGlance() async throws { try await edgeCaptures("quota-glance") }
+    func testHostedDesignCapture2400LocalCounts() async throws { try await edgeCaptures("local-counts") }
 
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
 
@@ -159,7 +188,8 @@ extension G1SettingsJourneys {
 
     private func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let clock = ISO8601DateFormatter().string(from: Date())
-        let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread"][area] ?? area
+        let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
+                     "quota-glance": "local-counts", "glance-material": "deck"][area] ?? area
         var fixture = try edgeData(first, clock: clock)
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let app = try await entry(locale: locale, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
@@ -225,6 +255,8 @@ extension G1SettingsJourneys {
             result["teFinish"] = try XCTUnwrap(renderedFinish)
             return result
         }
+        /// Waits for one state of the count-only fixtures (`edgeCountsShown`).
+        func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
         case "where":
@@ -418,6 +450,33 @@ extension G1SettingsJourneys {
                 try await press("key-all")
                 try await waitDOM("!document.querySelector('[data-role=consent-title]')")
             }
+        case "quota-glance":
+            // Quota and Glance side by side: both draw the same reply.
+            try await waitCounts("quota-all")
+            images.append(try await image("deck-counts-quota-all"))
+            try await press("key-sub-1")
+            try await waitCounts("quota-single")
+            images.append(try await image("deck-counts-quota-single"))
+            images.append(try await edgeGlance(capture, owner: owner, coordinator: coordinator,
+                                               scenario: "glance-counts-\(suffix)", locale: locale, dark: dark))
+        case "glance-material":
+            images += try await edgeGlanceMaterial(capture, owner: owner, coordinator: coordinator,
+                                                   suffix: suffix, locale: locale, dark: dark)
+        case "local-counts":
+            try await press("key-page-usage")
+            try await waitCounts("usage")
+            images.append(try await image("deck-counts-usage"))
+            // The third subscription's history is incomplete, so its notice stands beside the one about local counts.
+            try await press("key-sub-3")
+            try await press("key-page-where")
+            try await waitCounts("where")
+            images.append(try await image("deck-counts-where"))
+            try await press("key-all")
+            try await press("key-page-models")
+            fixture = try edgeData("local-counts-unsubscribed", clock: clock)
+            coordinator.refresh()
+            try await waitCounts("models")
+            images.append(try await image("deck-counts-models-unsubscribed"))
         default:
             app.usesPackagedTEDeck = true
             app.installStatusItem()
@@ -444,6 +503,126 @@ extension G1SettingsJourneys {
             images.append(try await edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
         }
         return images
+    }
+
+    private func edgeWaitCounts(_ state: String, in web: WKWebView) async throws {
+        let names = try JSONSerialization.jsonObject(with: edgeOutput(["count-tools"]))
+        try await g1Wait("the \(state) page with local counts", seconds: 20) {
+            (try? await web.callAsyncJavaScript(edgeCountsShown, arguments: ["state": state, "names": names],
+                                                in: nil, contentWorld: .page)) as? Bool == true
+        }
+    }
+
+    /// The app's Glance panel, with the page the app builds for it, fed by the Deck's coordinator.
+    private func edgeGlance(_ capture: HostedDesignCapture, owner: CockpitConsoleOwner, coordinator: EngineCockpitCoordinator,
+                            scenario: String, locale: String, dark: Bool) async throws -> [String: Any] {
+        try await edgeWithGlance(owner: owner, coordinator: coordinator, dark: dark) { glance, panel, web in
+            try await edgeWaitCounts("glance", in: web)
+            try await edgeGlanceSettled(glance, web)
+            var result = try await capture.capture(panel, scenario: scenario, locale: locale, scale: 1)
+            let finish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
+            result["teFinish"] = try XCTUnwrap(finish)
+            return result
+        }
+    }
+
+    /// Glance as the app draws it where the Deck material can be drawn: the window as the display composes it (1x), and
+    /// at 2x the app's body plate with the page's keys and words over it. It never stands the fallback plate in.
+    private func edgeGlanceMaterial(_ capture: HostedDesignCapture, owner: CockpitConsoleOwner, coordinator: EngineCockpitCoordinator,
+                                    suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
+        try await edgeWithGlance(owner: owner, coordinator: coordinator, dark: dark) { glance, panel, web in
+            try await g1Wait("Glance to show its readings", seconds: 20) {
+                (try? await web.callAsyncJavaScript("return !!document.querySelector('[data-role=quota-value]')",
+                                                    arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
+            }
+            try await edgeGlanceSettled(glance, web)
+            let finish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
+            XCTAssertEqual(finish, dark ? "black" : "silver")
+            let twice = try await edgeGlanceTwoTimes(capture, web: web, scenario: "glance-material-\(suffix)-2x",
+                                                     locale: locale, dark: dark)
+            let display = try await capture.capture(panel, scenario: "glance-material-\(suffix)-display", locale: locale, scale: 1)
+            return [twice, display]
+        }
+    }
+
+    private func edgeGlanceTwoTimes(_ capture: HostedDesignCapture, web: WKWebView, scenario: String, locale: String,
+                                    dark: Bool) async throws -> [String: Any] {
+        let size = TEGlanceGeometry.size, bounds = CGRect(origin: .zero, size: size)
+        let window = EdgeTwoTimesWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let body = TEGlanceBodyView(frame: bounds)
+        body.finish = dark ? .black : .silver
+        window.contentView = body
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2,
+            pixelsHigh: Int(size.height) * 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = size
+        body.cacheDisplay(in: bounds, to: bitmap)
+
+        // The body falls back without a word, so ask its plate whether the material was drawn.
+        let plate = try XCTUnwrap(Mirror(reflecting: body).descendant("plate") as? TECompactPlate,
+                                  "TEGlanceBodyView no longer holds its TECompactPlate as `plate`")
+        let request = try XCTUnwrap(Mirror(reflecting: plate).descendant("previous") as? TECompactPlate.Request,
+                                    "Glance did not ask the Deck material for its plate")
+        XCTAssertEqual(request.scale, 2, "Glance asked for its plate at another scale")
+        if Mirror(reflecting: plate).descendant("raster") as? NSImage == nil {
+            do {
+                _ = try TECompactPlate.render(request, using: TEShellRenderer()).cgImage()
+                XCTFail("\(scenario): the body drew no material, though the same request renders on a second try")
+            } catch {
+                XCTFail("\(scenario): the Glance material cannot be drawn here: \(error)")
+            }
+            throw HostedDesignCapture.CaptureError.invalidImage
+        }
+
+        let configuration = WKSnapshotConfiguration()
+        configuration.snapshotWidth = NSNumber(value: Double(size.width) * 2)
+        let page = try await web.takeSnapshot(configuration: configuration)
+        let pageImage = try XCTUnwrap(page.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        XCTAssertGreaterThanOrEqual(pageImage.width, Int(size.width) * 2, "The page was drawn below 2x")
+        // The plate's left margin: the native page paints nothing there, so the material shows through.
+        let margin = try XCTUnwrap(NSBitmapImageRep(cgImage: pageImage).colorAt(x: pageImage.width / 90, y: pageImage.height * 3 / 4))
+        XCTAssertLessThan(margin.alphaComponent, 0.05, "The page's picture is opaque and would hide the material")
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        page.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let name = "\(scenario).png"
+        try FileManager.default.createDirectory(at: capture.output, withIntermediateDirectories: true)
+        try png.write(to: capture.output.appendingPathComponent(name), options: .atomic)
+        return [
+            "scenarioID": scenario, "headSHA": capture.headSHA, "runAttempt": capture.attempt, "locale": locale,
+            "displayScale": 2.0, "windowSizePoints": ["width": Double(size.width), "height": Double(size.height)],
+            "imageSizePixels": ["width": bitmap.pixelsWide, "height": bitmap.pixelsHigh],
+            "sha256": [name: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]
+        ]
+    }
+
+    private func edgeGlanceSettled(_ glance: TEGlanceWindow, _ web: WKWebView) async throws {
+        try await g1Wait("Glance to finish opening") { glance.phase == .open }
+        _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
+    }
+
+    /// Opens the app's Glance on the coordinator's reply, runs `body`, and closes it again.
+    private func edgeWithGlance<T>(owner: CockpitConsoleOwner, coordinator: EngineCockpitCoordinator, dark: Bool,
+                                   _ body: @MainActor (TEGlanceWindow, NSPanel, WKWebView) async throws -> T) async throws -> T {
+        owner.bindGlance(coordinator)
+        let content = TEGlancePageContent(owner: owner, coordinator: coordinator)
+        var environment = TEGlanceWindow.Environment()
+        environment.reduceMotion = { true }
+        environment.finish = { dark ? .black : .silver }
+        environment.visibleFrame = { _ in NSScreen.main?.visibleFrame }
+        let glance = TEGlanceWindow(environment: environment)
+        glance.content = content
+        content.enabled = true
+        defer { content.enabled = false; glance.handOffToDeck() }
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        let panel = try XCTUnwrap(glance.panel)
+        let web = try XCTUnwrap(coordinator.glancePage?.view as? WKWebView)
+        return try await body(glance, panel, web)
     }
 }
 

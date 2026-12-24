@@ -95,6 +95,9 @@ jobs:
     continue-on-error: ${{ matrix.leg != 'synthetic' }}
     strategy:
       fail-fast: false
+      # #3091: nobody waits for the daily run, so it walks one leg at a time. A dispatch is release evidence somebody
+      # waits for: 256 is the most legs a matrix can have, so it is never limited.
+      max-parallel: ${{ github.event_name == 'schedule' && 1 || 256 }}
       matrix:
         include:
           - leg: synthetic

@@ -99,13 +99,14 @@ const NONGUI = { labels: ["self-hosted", "modelplan-mac-nongui"], runner_name: "
 const HOSTED = { labels: ["macos-15"], runner_name: "GitHub Actions 1", runner_group_name: "GitHub Actions" };
 let id = 100;
 const trainRun = (sha, over = {}) => ({ id: id++, path: ".github/workflows/train.yml", head_sha: sha, head_branch: "main", event: "push", status: "completed", conclusion: "success", run_attempt: 1, html_url: "https://x", updated_at: new Date(NOW - 60_000).toISOString(), ...over });
-// mode: owner | hosted. over: leg key -> job fields.
+const PROOF = { name: POLICY.legs[0].hostedFallback.proof, status: "completed", conclusion: "success" };
+// mode: owner | hosted. over: leg key -> job fields; proven: the hosted GUI leg ran and passed every mapped class (#3053).
 function jobsOf(r, mode, over = {}) {
   const base = { run_id: r.id, head_sha: r.head_sha, run_attempt: r.run_attempt, status: "completed", conclusion: "success" };
   const out = [{ ...base, id: id++, name: "plan", labels: ["ubuntu-latest"], runner_name: "x" }];
   for (const leg of POLICY.legs) {
     const swap = leg.hostedFallback && mode === "hosted";
-    out.push({ ...base, id: id++, name: swap ? leg.hostedFallback.job : leg.job, ...(swap ? HOSTED : leg.runner === "owner-gui" ? OWNER : leg.runner === "any" ? HOSTED : NONGUI), ...over[leg.key] });
+    out.push({ ...base, id: id++, name: swap ? leg.hostedFallback.job : leg.job, ...(swap && over.proven && leg.hostedFallback.proof ? { steps: [PROOF] } : {}), ...(swap ? HOSTED : leg.runner === "owner-gui" ? OWNER : leg.runner === "any" ? HOSTED : NONGUI), ...over[leg.key] });
   }
   out.push({ ...base, id: id++, name: mode === "hosted" ? "train-perf" : "train-perf-hosted", conclusion: "skipped", labels: [], runner_name: "" });
   for (const l of hostedLegs()) out.push({ ...base, id: id++, name: l.caller + " / " + l.name.source.replace(/^\^|\$/g, "").replace(/\\(.)/g, "$1"), ...HOSTED });
@@ -130,9 +131,8 @@ test("#2507: a failure on a hosted Mac stays a failure; the wrong runner or a mi
   const r = trainRun(A);
   const failed = (over, map = (j) => j) => { const v = judge(r, jobsOf(r, "hosted", over).filter(Boolean).map(map)); return [v.state, v.failed.map((f) => [f.key, f.cls])]; };
   assert.deepEqual(failed({ native: { conclusion: "failure" } }), ["fail", [["native", "product"]]]);
-  assert.deepEqual(failed({ perf: { conclusion: "failure" } }), ["fail", [["perf", "product"]]]);
   assert.deepEqual(failed({ native: { conclusion: "timed_out" } }), ["fail", [["native", "infrastructure"]]]);
-  assert.deepEqual(failed({ perf: OWNER }), ["fail", [["perf", "infrastructure"]]]);
+  assert.deepEqual(failed({ native: OWNER }), ["fail", [["native", "infrastructure"]]]);
   assert.deepEqual(failed({ perf: { conclusion: "skipped" } }), ["fail", [["perf", "missing"]]]);
   assert.deepEqual(failed({ transport: { conclusion: "failure" } }), ["fail", [["transport", "product"]]], "any other failed leg");
   assert.deepEqual(judge(r, [...jobsOf(r, "hosted"), ...jobsOf(r, "owner").filter((j) => j.name === POLICY.legs[0].job)]).failed.map((f) => f.key), ["native"], "both jobs ran: ambiguous");
@@ -182,7 +182,7 @@ test("#2732: the newest owner result of a leg decides whether a hosted pass may 
     assert.deepEqual(verdict(key, [failure, lost]), red(1), "a lost runner does not clear the failure");
     assert.deepEqual(verdict(key, [failure, HOSTED]), red(1), "a pass off owner hardware does not clear it");
     assert.deepEqual(verdict(key, [failure, { head_sha: B }]), red(1), "a pass of another commit does not clear it");
-    assert.deepEqual(verdict(key, [failure, {}], failure), red(3), "a failed hosted run still fails");
+    assert.deepEqual(verdict(key, [failure, {}], failure), key === "perf" ? ["deferred", [], 3] : red(3), "a failed hosted run still fails; the hosted measurement is a report");
   }
 });
 
@@ -225,7 +225,7 @@ test("#2507: the publisher posts a separate train-deferred result, neutral train
   const out = await publish({ gh, app: null, git: line(A, G), now: NOW });
   assert.equal(out.next, null);
   assert.deepEqual(gh.writes.map(([path, c]) => [path, c.name, c.conclusion]), [["/check-runs", "train-deferred", "success"], ["/check-runs", "train-ok", "neutral"]]);
-  for (const [, check] of gh.writes) for (const text of ["D41KeychainJourneyTests", "DockAccessibilityFrameTests", "without running a test", "performance budgets", "SomeGuiTests"]) assert.ok(check.output.summary.includes(text), text);
+  for (const [, check] of gh.writes) for (const text of ["D41KeychainJourneyTests", "DockAccessibilityFrameTests", "holds no record that they ran", "performance budgets", "SomeGuiTests"]) assert.ok(check.output.summary.includes(text), text);
   assert.equal(deferredEvidence({ sha: A, train: judge(r, jobsOf(r, "owner")) }, line(A)), "");
 });
 
@@ -243,11 +243,91 @@ test("#2507: a deferred result permits no build or release until a full owner tr
   assert.deepEqual(await check("hosted"), [false, "deferred", false, true]);
 });
 
-test("#2507: the deferred list matches the partition: owner classes named, headless classes absent", () => {
+// --- #3053: a hosted GUI leg that really ran ----------------------------------------------------------------------------
+test("#3053: a full hosted pass moves green; a missing or failed class, an exit without a run and an unreadable result do not", async () => {
+  const step = (over) => ({ native: { steps: [{ ...PROOF, ...over }] } });
+  const cases = [
+    ["every mapped class ran and passed", { proven: true }, "pass"],
+    // A missing or failed class fails the share check, the step and the job (workflow-policy.test.mjs replays the step).
+    ["one missing or failed class", { native: { conclusion: "failure", steps: [{ name: "App integration tests, GUI leg", conclusion: "failure" }, { ...PROOF, conclusion: "skipped" }] } }, "fail"],
+    ["an exit without a run", step({ conclusion: "failure" }), "deferred"],
+    ["an exit without a run in a failed job", { native: { conclusion: "failure", steps: [{ ...PROOF, conclusion: "failure" }] } }, "fail"],
+    ["a partial selection", step({ conclusion: "skipped" }), "deferred"],
+    ["a workflow without the proof step", { native: { steps: [{ name: "Test", conclusion: "success" }] } }, "deferred"],
+    ["no step record", { native: { steps: undefined } }, "deferred"],
+    ["an unreadable step record", { native: { steps: [null] } }, "deferred"],
+    ["an unfinished step", step({ conclusion: null }), "deferred"],
+    ["two proof steps", { native: { steps: [PROOF, PROOF] } }, "deferred"],
+  ];
+  for (const [name, over, state] of cases) {
+    const r = trainRun(A), gh = github({ trains: [r], jobs: { [r.id]: jobsOf(r, "hosted", over) } });
+    const out = await publish({ gh, app: null, git: line(A, G), now: NOW });
+    assert.equal(out.records[0].state, state, name);
+    // Without the App token nothing is written; the reason shows that this commit, and only a passing one, was next.
+    assert.equal(!!out.held, state === "pass", name + ": green");
+    const conclusions = Object.fromEntries(gh.writes.map(([, c]) => [c.name, c.conclusion]));
+    assert.deepEqual(conclusions, state === "pass" ? { "train-ok": "success" } : state === "fail" ? { "train-ok": "failure" } : { "train-deferred": "success", "train-ok": "neutral" }, name);
+  }
+});
+
+test("#3053: the pass names what was not run, and only that", async () => {
+  const r = trainRun(A), v = judge(r, jobsOf(r, "hosted", { proven: true }));
+  assert.deepEqual([v.state, v.deferred, v.unproven, v.failed], ["pass", ["native", "perf"], [], []]);
+  assert.ok(describe({ state: v.state, train: v }).endsWith("; owed before a public release: native, perf"));
+  assert.ok(describe({ state: v.state, train: v }).length <= 139);
+  const text = deferredEvidence({ sha: A, train: v }, line(A));
+  for (const name of ["NOT RUN", "D41KeychainJourneyTests", "DockAccessibilityFrameTests", "performance budgets"]) assert.ok(text.includes(name), name);
+  for (const name of ["SomeGuiTests", "every other"]) assert.ok(!text.includes(name), name);
+});
+
+test("#3053: the hosted measurement never passes or fails a train, and a failure on the known GPU still does", () => {
+  const r = trainRun(A);
+  for (const over of [{ conclusion: "failure" }, { conclusion: "timed_out" }, { conclusion: "cancelled", runner_name: "" }, OWNER]) {
+    const v = judge(r, jobsOf(r, "hosted", { proven: true, perf: over }));
+    assert.deepEqual([v.state, v.failed, v.deferred], ["pass", [], ["native", "perf"]], JSON.stringify(over));
+    assert.equal(judge(r, jobsOf(r, "hosted", { perf: over })).state, "deferred", "it adds no proof to the GUI leg either");
+  }
+  assert.equal(judge(r, jobsOf(r, "hosted", { proven: true, perf: { conclusion: "skipped" } })).state, "fail", "no measurement job at all");
+  assert.equal(judge(r, jobsOf(r, "owner", { perf: { conclusion: "failure" } })).state, "fail");
+  assert.equal(parseWorkflowYaml(read(".github/workflows/train.yml")).doc.jobs["perf-hosted"]["continue-on-error"], true);
+  const jobs = jobsOf(r, "hosted", { proven: true, perf: { conclusion: "failure" } });
+  const outcome = classifyOutcome({ run: { ...r, created_at: "2026-12-21T10:00:00Z" }, verdict: judge(r, jobs), jobs, notes: new Map() });
+  assert.deepEqual([outcome.outcome, outcome.deferred, outcome.failures], ["success", true, []]);
+});
+
+test("#3053: owed owner evidence stops a public release, not a private owner build", async () => {
+  const r = trainRun(A);
+  const check = async (over, allowOwed) => {
+    const result = await verify({ gh: github({ trains: [r], jobs: { [r.id]: jobsOf(r, over.mode ?? "hosted", over) }, green: A }), git: line(A, G), sha: A, allowOwed });
+    return [result.ok, result.owed.length];
+  };
+  assert.deepEqual(await check({ proven: true }), [false, 3]);
+  assert.deepEqual(await check({ proven: true }, true), [true, 3], "it names the two owner classes and the budgets");
+  assert.deepEqual(await check({}, true), [false, 4], "a hosted leg without proof permits nothing");
+  assert.deepEqual(await check({ mode: "owner" }), [true, 0]);
+  const flag = (file) => read(".github/workflows/" + file).split("\n").filter((l) => /train\.mjs verify/.test(l)).map((l) => l.includes("--allow-owed"));
+  assert.deepEqual([flag("release.yml"), flag("desktop.yml")], [[false], [true]], "macos-release.yml: workflow-policy.test.mjs");
+});
+
+test("#3053: owner evidence is owed per release candidate, never per train", async () => {
+  const r = trainRun(A, ago(3 * HOLD_MS)), entry = [r, "hosted", { proven: true }];
+  assert.deepEqual((await sweep([entry], { inventory: stock(1, 1) })).writes, [], "no incident and no recovery train");
+  const issues = [issueBy("<!-- train-owner-deferred since=1 -->")];
+  assert.deepEqual((await sweep([entry, [trainRun(B, ago(4 * HOLD_MS)), "hosted"]], { issues })).writes, ["/issues/7/comments", "/issues/7"], "it covers an older deferred train");
+  const candidate = { event: "workflow_dispatch", head_branch: "main", conclusion: "success", created_at: new Date(NOW - 3600_000).toISOString(), display_title: "train-ok candidate " + A };
+  const out = await sweep([entry], { candidates: [candidate] });
+  assert.deepEqual(out.writes, ["/labels", "/issues"]);
+  assert.match(out.bodies[1].body, /release candidate without owner evidence/);
+  const verdict = judge(r, jobsOf(r, "hosted", { proven: true }));
+  assert.equal(reservationPlan({ runs: [r], sha: A, verdict }).run, r.id, "the candidate can be reserved again for that evidence");
+});
+
+test("#3053: the owed list matches the partition: owner classes named with their reasons, headless classes absent", () => {
   const pkg = JSON.parse(read("desktop/native/tools/ci/native-test-partition.json"));
-  assert.equal(pkg.hostedGuiLeg, "disabled", "once the hosted GUI step runs tests again, narrow policy.json's deferred list");
-  const { ownerGui, headless } = pkg.packages["app-integration"];
-  for (const name of ownerGui) assert.ok(POLICY.legs[0].hostedFallback.deferred.includes(name), name);
+  const { ownerGui, ownerGuiReasons, headless } = pkg.packages["app-integration"];
+  assert.deepEqual(POLICY.legs[0].hostedFallback.deferred, ownerGui.map((name) => name + " (" + ownerGuiReasons[name] + ")"));
+  const { steps } = parseWorkflowYaml(read(".github/workflows/trusted-mac.yml")).doc.jobs.native;
+  assert.equal(steps.filter((s) => s.name === PROOF.name).length, 1, "the proof step the policy names exists");
   const classes = gitTools().guiClasses("HEAD");
   if (classes) { // null in a checkout without history
     for (const name of ownerGui) assert.ok(classes.includes(name), name);

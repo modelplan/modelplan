@@ -214,7 +214,8 @@ public struct EngineMenuRefreshResult {
         set { clock.now = newValue }
     }
     private var resetNotifier:EngineResetNotifier?
-    private var forecastNotifier:EngineForecastNotifier?
+    private var desktopNotifier: EngineDesktopNotifier?
+    private var desktopNoticeAttachment: UUID?
     private var resetScratch:URL?
     private var newsPresence: NewsPresenceMonitor?
     private var seenBinding: SeenSubscriptionsBinding?
@@ -230,8 +231,18 @@ public struct EngineMenuRefreshResult {
         setLanguage(value.snapshot.preferences.language.rawValue)
         teSurfaces.configure(value.snapshot.preferences)
         dock.apply(value)
+        desktopNotifier?.update(value.snapshot.preferences)
         settingsDidChange?(value)
         menuDidChange?()
+    }
+    /// The engine's winner while it still ranks first (the reply can be older than the seven-day window allows),
+    /// and whether the ranking covered only part of that window.
+    nonisolated static func primaryModel(_ model: WireCockpitMainModel, now: Date) -> (value: String, partial: Bool)? {
+        guard let until = EngineResetTimestampContract.date(model.validUntil), now <= until else { return nil }
+        let marks = ["low": "L", "medium": "M", "high": "H", "xhigh": "XH", "max": "MAX"]
+        var value = model.name
+        if let effort = model.effort, let mark = marks[effort] { value += " " + (model.recommended ? "★" : "") + mark }
+        return (value, model.coverage != "complete")
     }
     public init(configuration: EngineClientConfiguration, createsNativePanels: Bool = true,
                 dockEnvironment: (@MainActor () -> DockEdgeEnvironment)? = nil, edition: ProductionEdition = .current,
@@ -266,30 +277,8 @@ public struct EngineMenuRefreshResult {
         }
         dock.tePrimaryModel = { [weak store] ref, now in
             guard let data = store?.snapshot.cockpit, data.subscriptions.contains(where: { $0.subscriptionRef == ref }),
-                  let details = data.details, let sessions = details.recentSessions,
-                  let models = details.publication?.models ?? details.publishedModels else { return nil }
-            let byID = Dictionary(models.map { ($0.id, $0) }, uniquingKeysWith: { current, _ in current })
-            let weekAgo = now.addingTimeInterval(-7 * 86_400)
-            let scoped = sessions.filter {
-                guard let stamp = EngineResetTimestampContract.date($0.lastObservedAt) else { return false }
-                return $0.subscriptionRef == ref && $0.modelApprox != true && stamp >= weekAgo && stamp <= now &&
-                    byID[$0.model] != nil
-            }
-            let unique = Dictionary(scoped.map { ($0.sessionRef, $0) }, uniquingKeysWith: {
-                ($0.totalTokens ?? 0) >= ($1.totalTokens ?? 0) ? $0 : $1
-            })
-            var totals: [String: Double] = [:]
-            for session in unique.values { totals[session.model, default: 0] += Double(max(0, session.totalTokens ?? 0)) }
-            let main = totals.filter { $0.value > 0 }.sorted {
-                $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
-            }.first
-            guard let main, let model = byID[main.key] else { return nil }
-            let active = unique.values.filter { $0.model == main.key }.compactMap { session in
-                EngineResetTimestampContract.date(session.lastObservedAt).map { (session, $0) }
-            }.max { $0.1 < $1.1 }?.0
-            let marks = ["low": "L", "medium": "M", "high": "H", "xhigh": "XH", "max": "MAX"]
-            guard let effort = active?.effort, let mark = marks[effort] else { return model.name }
-            return model.name + " " + (effort == model.recommended ? "★" : "") + mark
+                  let model = data.details?.subscriptions.first(where: { $0.subscriptionRef == ref })?.mainModel else { return nil }
+            return Self.primaryModel(model, now: now)
         }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection
@@ -451,7 +440,8 @@ public struct EngineMenuRefreshResult {
     public var memberInstability:[String:Bool] {
         Dictionary(uniqueKeysWithValues: presentedContent.snapshot.subscriptions.map { ($0.id, $0.isUnstable) })
     }
-    func installResetEvents(settings: SettingsStore, live: Bool, isolatedLedger: URL? = nil) {
+    func installResetEvents(settings: SettingsStore, live: Bool, isolatedLedger: URL? = nil,
+                            openNotice: @escaping @MainActor (WireDesktopNoticeForm, String) -> Void) {
         let base: URL
         if let isolatedLedger {
             base = isolatedLedger.deletingLastPathComponent()
@@ -486,17 +476,16 @@ public struct EngineMenuRefreshResult {
         } catch {
             Logger(subsystem:"ai.modelplan.notifications",category:"reset-ledger").error("Reset notification service could not be started.")
         }
-        // ALR-52 (WP-11): v1 sends only reset and official-extra-reset notifications. A forecast is shown on the ALERT
-        // lamp and in its list, never as a system notification, so no forecast notifier is attached.
-        if NotificationKind.delivered.contains(.forecast) {
-            let forecasts=EngineForecastNotifier(settings:settings,cacheURL:base.appendingPathComponent("forecast-notifications.json"),deliverToSystem:live,now:{ [weak self] in self?.currentDate() ?? Date() })
-            forecastNotifier=forecasts;_=store.attach(forecasts)
-        }
+        let desktop = EngineDesktopNotifier(client: client, live: live && isolatedLedger == nil,
+                                            now: { [weak self] in self?.currentDate() ?? Date() }, open: openNotice)
+        desktopNotifier = desktop
+        if let latestSettings { desktop.update(latestSettings.snapshot.preferences) }
+        desktopNoticeAttachment = store.attach(desktop)
     }
-    /// The same seam for forecast notices (unused while ALR-52 sends no forecast notifications).
-    public func setForecastNotificationDelivery(_ delivery:@escaping @MainActor (String) async throws -> Void) {
-        forecastNotifier?.deliveryOverride=delivery
-        forecastNotifier?.apply(store.snapshot)
+
+    public func setForecastNotificationDelivery(_ delivery: @escaping @MainActor (String) async throws -> Void) {
+        desktopNotifier?.deliveryOverride = delivery
+        desktopNotifier?.apply(store.snapshot)
     }
     /// A synthetic delivery adapter can be supplied by a non-windowed host.
     public func setResetNotificationDelivery(_ delivery:@escaping @MainActor (String) async throws -> Void) {
@@ -605,5 +594,11 @@ public struct EngineMenuRefreshResult {
     }
     func suspendDeadlines() { teSurfaces.setSuspended(true); deadlineLifecycleSuspended = true; activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
     func resumeDeadlines() { teSurfaces.setSuspended(false); deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
-    public func stop() async { teSurfaces.stop(); finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
+    private func stopDesktopNotices() {
+        desktopNotifier?.clear()
+        if let desktopNoticeAttachment { store.detach(desktopNoticeAttachment) }
+        desktopNoticeAttachment = nil
+        desktopNotifier = nil
+    }
+    public func stop() async { teSurfaces.stop(); finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); stopDesktopNotices(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
 }
