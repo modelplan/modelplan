@@ -168,7 +168,7 @@ test('P2-44 B first run 5 uses the selected provider in the no-upload statement'
 
 test('P2-44 B first run 6 fits the English settings action in the button', async ({ page }) => {
   await firstRun(page, 'en', '');
-  const button = page.getByRole('button', { name: 'Open Settings', exact: true });
+  const button = page.getByRole('button', { name: 'Open System Settings', exact: true });
   await expect(button).toBeVisible();
   expect(await button.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });

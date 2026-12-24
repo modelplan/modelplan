@@ -42,7 +42,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
 export function noToolHTML(locale: keyof typeof teFirstRunWords, keyAttributes: string) {
   const words = teFirstRunWords[locale];
   return `<section class="te-empty-state" data-role="te-no-tool" aria-labelledby="te-empty-title">
-    <div class="te-empty-intro"><h2 id="te-empty-title" data-role="te-empty">${teEdgeWords[locale].noSubscriptions}</h2>
+    <div class="te-empty-intro"><h2 id="te-empty-title" data-role="te-empty">${words.addTool}</h2>
       <p class="te-muted">${words.emptyNone}</p></div>
     <p><span class="te-muted">${words.emptyLocal}</span> ${words.emptyLocalTools}</p>
     <p><span class="te-muted">${words.emptyKey}</span> ${words.emptyKeyTools}</p>
@@ -58,9 +58,12 @@ export function emptyState(c: TE) {
   // #2030: "no supported tool" needs a finished detection that found nothing. The host leaves a tool that already reads out
   // of its list, so only an idle list proves there is none.
   if (!found.length && c.detectedIdle && c.detected.length) return noToolHTML(locale, 'data-act="subscriptions"');
-  const intro = (lead: string) => `<div class="te-empty-intro"><h2 id="te-empty-title" data-role="te-empty">${teEdgeWords[locale].noSubscriptions}</h2>
-      <p class="te-muted">${html(lead)}</p></div>`;
-  if (!found.length) return `<section class="te-empty-state" aria-labelledby="te-empty-title">${intro(teEdgeWords[locale].empty)}
+  // A list that says a tool reads: there are subscriptions, only their figures are not here. No list says neither.
+  const reading = c.detectedIdle === false;
+  const intro = (lead: string) => `<div class="te-empty-intro"><h2 id="te-empty-title" data-role="te-empty">${
+    reading ? words.emptyUnread : teEdgeWords[locale].noSubscriptions}</h2>
+      ${lead ? `<p class="te-muted">${html(lead)}</p>` : ''}</div>`;
+  if (!found.length) return `<section class="te-empty-state" aria-labelledby="te-empty-title">${intro(reading ? '' : teEdgeWords[locale].empty)}
     <div class="te-empty-actions te-empty-start"><button type="button" data-primary data-act="subscriptions">${teCommonWords[locale].subscriptions} ⏎</button></div></section>`;
   const connect = found.slice(0, 2).map((tool, index) => `<button type="button" ${index === 0 ? 'data-primary' : 'class="te-outline"'} data-act="consent-review:${html(tool.id)}">${
     html(words.emptyConnect.replace('{name}', () => tool.name))}${index === 0 ? ' ⏎' : ''}</button>`).join('');

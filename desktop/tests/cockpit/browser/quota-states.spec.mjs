@@ -49,7 +49,8 @@ const CELLS = `${ROWS} [data-role=quota-value]`;
 const RESETS = `${CELLS} small`;
 const VALUES = `${CELLS} [data-role=reading-number]`;
 const LINE = '.te-lower h2';
-const BUTTONS = '.te-lower button[data-act]:not([data-act^=tape-])';
+// P2-44 draws the empty state, with its keys, in the upper glass.
+const BUTTONS = ':is(.te-lower, .te-empty-state) button[data-act]:not([data-act^=tape-])';
 const LANES = '[data-role=tape-lane]';
 const LEGEND = '[data-role=te-peak-note]';
 
@@ -78,7 +79,7 @@ function deck(page, locale) {
     sent: async () => (await page.evaluate(() => window.sent)).filter(message => message.action).map(message => message.action),
     labels: async () => (await d.texts(BUTTONS)).map(label => label.replace(' ⏎', '')),
     async press(act, action) {
-      await page.locator(`.te-lower button[data-act="${act}"]`).click();
+      await page.locator(`:is(.te-lower, .te-empty-state) button[data-act="${act}"]`).click();
       await expect.poll(d.sent).toContain(action);
     },
     /** A row of the list opens that subscription's page. */
@@ -382,7 +383,7 @@ const STATES = {
     check('a tool can be opened for review', async d => {
       await d.open(firstRun());
       expect(await d.page.locator('[data-act^="consent-review:"]').count()).toBeGreaterThan(0);
-    }, both(CHANGE)),
+    }),
     check('no quota numbers', async d => {
       await d.open(firstRun());
       await d.count('[data-role=quota-value]', 0);

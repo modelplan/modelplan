@@ -7,7 +7,7 @@ export const teFirstRunWords = {
     review: 'See what {name} would read ⏎', consentTitle: '{name} · We ask before reading', localSettings: '{name} local settings',
     allowed: 'Allowed', allowedPlan: 'Allowed · {plan}', needsDisk: 'Needs Full Disk Access',
     signedOut: 'Sign-in expired', failed: 'Can’t read', readingNow: 'Reading',
-    allow: 'Allow reading ⏎', openSettings: 'Open Settings', retry: 'Retry',
+    allow: 'Allow reading ⏎', openSettings: 'Open System Settings', retry: 'Retry',
     detailReads: 'Reads', detailWhere: 'Location', detailKeeps: 'Keeps', detailNever: 'Never',
     keychainSource: 'Keychain · macOS asks after you allow',
     keychain: 'Keychain', keychainNote: 'Choose “Always Allow” when macOS asks',
@@ -24,6 +24,7 @@ export const teFirstRunWords = {
     emptyLocal: 'Local sign-in', emptyLocalTools: 'Codex, Claude Code, ZCode, Antigravity, Gemini CLI', emptyKey: 'API key', emptyKeyTools: 'Kimi, DeepSeek', emptyStart: 'Connect…',
     emptyManage: 'Subscriptions › Connect…', emptyDoctor: 'Can’t read or find a tool? Run in Terminal',
     emptyDoctorNone: 'Installed but not found? Run in Terminal',
+    emptyUnread: 'No quota to show', addTool: 'Add a tool',
   },
   'zh-CN': {
     foundTitle: '找到 {n} 个订阅的登录，读之前先逐个问你', foundOne: '找到 1 个订阅的登录，读之前先问你',
@@ -48,5 +49,6 @@ export const teFirstRunWords = {
     emptyLocal: '本机登录', emptyLocalTools: 'Codex、Claude Code、ZCode、Antigravity、Gemini CLI', emptyKey: 'API 密钥', emptyKeyTools: 'Kimi、DeepSeek', emptyStart: '接入…',
     emptyManage: '订阅管理 › 接入…', emptyDoctor: '读不到、找不到工具？在终端里运行',
     emptyDoctorNone: '装了却没找到？在终端里运行',
+    emptyUnread: '没有额度可以显示', addTool: '接入一个工具',
   },
 } as const;

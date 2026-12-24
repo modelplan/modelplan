@@ -37,6 +37,9 @@ const loginSources = new Map<string, { word?: 'claudeLogin' | 'zcodeLogin'; file
   ['zai.account_usage.saved_login', { word: 'zcodeLogin' }],
 ]);
 
+/** The saved sign-in this tool reads; none for a tool that is read through a local interface only. */
+export const savedLoginOf = (tool: string) => consentScopesOf(tool).map(scope => loginSources.get(scope)).find(entry => entry !== undefined);
+
 function detectedLocations(c: TE, tool: string): QuotaLocation[] {
   const detected = c.detected.find(entry => entry.id === tool && entry.detected);
   return [...new Set([...detected?.quotaSources ?? [], ...detected?.quotaLocations ?? []])];
@@ -46,7 +49,7 @@ function sourceLabel(c: TE, tool: string, source: QuotaLocation, compact: boolea
   const words = teConsentWords[c.appearance.locale];
   if (source === 'runtime') return words.runtimeSource;
   if (source === 'status') return words.statusSource;
-  const login = consentScopesOf(tool).map(scope => loginSources.get(scope)).find(entry => entry !== undefined);
+  const login = savedLoginOf(tool);
   if (login?.word) return words[login.word];
   return compact && login?.short ? login.short : login?.file;
 }

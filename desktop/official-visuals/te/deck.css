@@ -1235,6 +1235,8 @@ button.te-first-open { cursor:pointer }
 .te-first-withdraw button { flex:none }
 .te-first-actions { display:flex; gap:8px; padding:12px 14px }
 .te-first-note { margin:0; padding:14px }
+/* The Deck hides focus rings until data-kbd-nav, which this window never sets, so its ring needs this specificity. */
+#cockpit.te-deck.te-panel[data-panel=first-run] button:focus-visible { outline:2px solid var(--te-accent); outline-offset:-2px }
 .te-panel[data-panel=first-run] .te-empty-state { padding:4px 14px 14px }
 #cockpit.te-panel[data-panel=first-run][data-chrome=host] { width:100vw; height:100vh; padding:0; background:var(--te-glass); border-radius:0; box-shadow:none }
 .te-panel[data-panel=first-run] .te-sub-manage-screen { position:static; width:100%; height:100%; box-sizing:border-box }

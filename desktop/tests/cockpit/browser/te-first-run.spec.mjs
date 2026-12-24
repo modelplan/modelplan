@@ -109,7 +109,7 @@ test('P2-44 one Enter or one double-click cannot open a consent and allow it', a
 test('P2-44 a row that cannot be read keeps its own way to repair it', async ({ page }) => {
   await open(page, base('en', 'night', { subscriptionTools: tools() }));
   await expect(page.locator('[data-first-row=antigravity] .te-first-name > *').nth(1)).toHaveText('Needs Full Disk Access');
-  await page.getByRole('button', { name: 'Open Settings' }).click();
+  await page.getByRole('button', { name: 'Open System Settings' }).click();
   expect(await sent(page)).toEqual([{ action: 'manage', key: 'antigravity', value: 'permissions' }]);
 });
 
@@ -119,7 +119,7 @@ test('P2-44 with no tool found the page shows the approved block, and claims not
   await expect(page.locator('.te-first')).toHaveText('Reading');
   await push(page, base('en', 'night', { subscriptionTools: none }));
   expect(await page.locator('[data-role=te-no-tool]').evaluate(node => [...node.querySelectorAll('h2, p, button, code')]
-    .map(line => line.textContent.replace(/\s+/g, ' ').trim()))).toEqual(['No subscriptions yet', 'No supported tools found on this Mac',
+    .map(line => line.textContent.replace(/\s+/g, ' ').trim()))).toEqual(['Add a tool', 'No supported tools found on this Mac',
     'Local sign-in Codex, Claude Code, ZCode, Antigravity, Gemini CLI', 'API key Kimi, DeepSeek', 'Connect… ⏎',
     'Installed but not found? Run in Terminal', 'modelplan doctor']);
   await page.keyboard.press('Enter');
@@ -206,4 +206,62 @@ test('P2-44 a host update keeps the focused key, so Enter does not become Allow'
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-first-consent]')).toHaveCount(0);
   expect(await sent(page)).toEqual([]);
+});
+
+// Each tool's saved sign-in as the Deck consent's table names it; the host may give no path, or one of its own.
+const unnamed = 'See the native consent details for this tool’s reading locations';
+const saved = [
+  ['cursor', 'Cursor', unnamed, '~/Library/Application Support/Cursor/User/globalStorage/state.vscdb'],
+  ['grok', 'Grok', unnamed, '~/.grok/auth.json'],
+  ['kimi', 'Kimi Code', unnamed, '~/.kimi-code/credentials/kimi-code.json'],
+  ['grok', 'Grok', '/Volumes/work/grok/auth.json', '/Volumes/work/grok/auth.json'],
+  ['codex', 'Codex', '/Users/sam/My Codex/auth.json', '/Users/sam/My Codex/auth.json'],
+  ['codex', 'Codex', 'Quota token in /srv/codex/auth.json', '/srv/codex/auth.json'],
+  ['zai', 'ZCode', unnamed, '~/.zcode/v2/ or ~/.zcode/config.json', '~/.zcode/v2/ 或 ~/.zcode/config.json'],
+];
+const reads = {
+  en: file => `ReadsSign-in token in ${file}; quota endpoints: windows, remaining amounts, reset times`,
+  'zh-CN': file => `要读${file} 里的登录凭据；额度接口：窗口、余量、重置时间`,
+};
+
+for (const [locale, line] of Object.entries(reads)) {
+  test(`P2-44 a consent names the sign-in token and its file for every tool whose sign-in is read (${locale})`, async ({ page }) => {
+    await open(page, base(locale, 'night'));
+    for (const [id, name, location, file, chinese] of saved) {
+      await push(page, base(locale, 'night', { subscriptionTools: [tool(id, name, { location, attached: false, status: 'waiting', actions: ['allow'] })] }));
+      await page.locator(`[data-first-row=${id}] button`).click();
+      await expect(page.locator('.te-first-detail p').first()).toHaveText(line(locale === 'en' ? file : chinese ?? file));
+      await page.locator('[data-first-action=back]').click();
+    }
+  });
+}
+
+const ring = locator => locator.evaluate(node => {
+  const style = getComputedStyle(node);
+  return style.outlineStyle === 'none' ? 'none' : `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`;
+});
+
+test('P2-44 the key that has keyboard focus shows a ring, and a mouse press leaves none', async ({ page }) => {
+  await open(page, base('en', 'night', { subscriptionTools: two() }));
+  const shown = 'solid 2px rgb(223, 96, 76)';
+  const walk = async count => {
+    for (let at = 0; at < count; at++) {
+      await page.keyboard.press('Tab');
+      expect(await ring(page.locator(':focus'))).toBe(shown);
+    }
+  };
+  // Two rows, the add row and the review key.
+  await walk(4);
+  await page.getByRole('button', { name: 'See what Codex would read ⏎' }).click();
+  // The withdraw key, allow and not now.
+  await walk(3);
+  await expect(page.locator('[data-first-action=back]')).toBeFocused();
+  await push(page, base('en', 'night', { subscriptionTools: two() }));
+  expect(await ring(page.locator('[data-first-action=back]'))).toBe(shown);
+  expect(await ring(page.locator('[data-first-action=allow]'))).toBe('none');
+  const key = page.locator('.te-first-withdraw button');
+  await key.click();
+  expect(await ring(key)).toBe('none');
+  await push(page, base('en', 'night', { subscriptionTools: two() }));
+  expect(await ring(key)).toBe('none');
 });

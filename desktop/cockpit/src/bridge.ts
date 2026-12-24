@@ -390,7 +390,7 @@ export class CockpitBridge {
         this.view.seen?.(m.ids);this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'detected':
         // No receipt: the page only reads it. Only a tool the host named as detected may be asked for by name.
-        this.detectedIds=new Set(m.tools.filter(x=>x.detected).map(x=>x.id));this.view.detected?.(m.tools,m.idle===true);this.sequence=BigInt(m.sequence);return true;
+        this.detectedIds=new Set(m.tools.filter(x=>x.detected).map(x=>x.id));this.view.detected?.(m.tools,m.idle);this.sequence=BigInt(m.sequence);return true;
       default:return this.no('recv.type');
     }
   }

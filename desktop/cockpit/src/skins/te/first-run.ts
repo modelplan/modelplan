@@ -10,6 +10,7 @@ import { teFirstRunWords } from '../../strings/te/first-run.js';
 import { teEdgeWords } from '../../strings/te/quota.js';
 import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { brand } from './brand.js';
+import { savedLoginOf } from './overlays/consent.js';
 import { noToolHTML } from './overlays/empty.js';
 import type { TESubscriptionSnapshot } from './subscriptions.js';
 import { escapeHTML as html } from './tape.js';
@@ -27,9 +28,6 @@ const found = (tool: Tool) => tool.attached || tool.actions.includes('allow') ||
 export const firstRunFound = (tools: readonly Tool[]) => tools.filter(tool => !tool.id.startsWith('declared:') && !tool.dismissed && found(tool));
 
 const waiting = (tool: Tool) => tool.actions.includes('allow');
-
-// The sign-in files whose token a quota read uses, as the host names them. A local interface (localLocation) reads none.
-const signInFile = /~\/\.(?:codex\/auth\.json|claude\/\.credentials\.json|gemini\/oauth_creds\.json|zcode\/[\w./-]*)/;
 
 export function firstRunPanel(post: (message: string) => void) {
   /** The one tool whose consent is open; empty on the list. */
@@ -51,6 +49,16 @@ export function firstRunPanel(post: (message: string) => void) {
     const either = named && !!location?.includes('.credentials.json');
     const keychain = named && !either;
     return { keychain, either, text: keychain ? words.keychainSource : location || fill(words.localSettings, { name: tool.name }) };
+  }
+
+  /** Where the saved sign-in a quota read takes its token from: the host's own path, else the Deck consent's. A local
+      interface (localLocation) takes none. */
+  function signIn(locale: Locale, tool: Tool) {
+    const login = tool.localLocation ? undefined : savedLoginOf(tool.tool ?? tool.id);
+    if (!login) return undefined;
+    const name = login.file?.split('/').pop()?.replaceAll('.', '\\.');
+    const path = new RegExp(name ? `~?/[^（）()]*?${name}` : '~?/[\\w./-]+').exec(tool.location)?.[0];
+    return path ?? (login.word ? teConsentWords[locale][login.word] : login.file);
   }
 
   function state(words: Words, locale: Locale, tool: Tool) {
@@ -95,7 +103,7 @@ export function firstRunPanel(post: (message: string) => void) {
     const subscription = teSubscriptionWords[locale];
     const { keychain, either } = source(words, tool);
     const location = tool.localLocation || tool.location;
-    const file = tool.localLocation ? undefined : signInFile.exec(tool.location)?.[0];
+    const file = signIn(locale, tool);
     const reads = keychain ? words.quotaToken : either ? words.quotaTokenEither :
       file ? fill(words.signInToken, { file }) : subscription.quotaEndpoint;
     const line = (term: string, text: string) => `<p><i>${term}</i>${html(text)}</p>`;

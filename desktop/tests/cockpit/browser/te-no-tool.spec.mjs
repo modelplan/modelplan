@@ -10,14 +10,14 @@ test.use({ timezoneId: 'UTC' });
 const words = {
   en: {
     title: 'Quota',
-    lines: ['No subscriptions yet', 'No supported tools found on this Mac',
+    lines: ['Add a tool', 'No supported tools found on this Mac',
       'Local sign-in Codex, Claude Code, ZCode, Antigravity, Gemini CLI', 'API key Kimi, DeepSeek', 'Connect… ⏎', '',
       'Installed but not found? Run in Terminal', 'modelplan doctor'],
     short: 'Add one in Subscriptions',
   },
   'zh-CN': {
     title: '额度',
-    lines: ['还没有订阅', '本机没找到支持的工具',
+    lines: ['接入一个工具', '本机没找到支持的工具',
       '本机登录 Codex、Claude Code、ZCode、Antigravity、Gemini CLI', 'API 密钥 Kimi、DeepSeek', '接入… ⏎', '',
       '装了却没找到？在终端里运行', 'modelplan doctor'],
     short: '在订阅管理里接入一家',
@@ -99,9 +99,14 @@ test('#2030 the block needs a finished detection that found nothing', async ({ p
   await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }, ...absent.slice(1)] });
   await expect(page.locator('.te-lower')).toContainText('We ask before reading');
   await expect(block(page)).toHaveCount(0);
-  // Not idle: a tool already reads, and the host leaves it out of the list.
+  // The list does not say whether a tool reads: nothing more is claimed.
   await receive('detected', { tools: absent.slice(1) });
   await expectShortBlock(page);
+  await expect(page.locator('.te-top .te-empty-state h2')).toHaveText('No subscriptions yet');
+  // Not idle: a tool already reads, and the host leaves it out of the list.
+  await receive('detected', { tools: absent.slice(1), idle: false });
+  await expect(page.locator('.te-top .te-empty-state h2')).toHaveText('No quota to show');
+  await expect(block(page)).toHaveCount(0);
   await receive('detected', nothingFound);
   await expect(block(page)).toBeVisible();
   // The host dropped its facts.
@@ -161,3 +166,24 @@ test('#2030 only the quota page draws the block, in Glance and Deck, and a subsc
   await receive('detected', nothingFound);
   await expect(block(page)).toBeVisible();
 });
+
+const reading = { en: ['No quota to show', 'Subscriptions ⏎'], 'zh-CN': ['没有额度可以显示', '订阅管理 ⏎'] };
+
+for (const locale of ['en', 'zh-CN']) for (const form of ['deck', 'glance']) {
+  test(`P2-44 a list that says a tool reads does not say there is no subscription (${form}, ${locale})`, async ({ page }) => {
+    const { receive } = await open(page, { locale, form });
+    const empty = page.locator('.te-top .te-empty-state');
+    // The host leaves a reading tool out; with every supported tool reading, nothing is left in the list.
+    for (const tools of [[], absent.slice(1)]) {
+      await receive('detected', { tools, idle: false });
+      await expect(empty.locator('h2, p, button')).toHaveText(reading[locale]);
+    }
+    await empty.getByRole('button').click();
+    expect(await actions(page)).toContain('openSettingsSubscriptions');
+    // The same heading when another tool is found and waits (the Mac app sends `seen`, so the block is drawn).
+    await receive('seen', { ids: [] });
+    await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }, ...absent.slice(1)], idle: false });
+    await expect(empty.locator('h2')).toHaveText(reading[locale][0]);
+    await expect(empty.getByRole('button', { name: /Codex/ })).toHaveCount(1);
+  });
+}
