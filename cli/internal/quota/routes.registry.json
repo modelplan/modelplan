@@ -8,6 +8,7 @@
       "journey": {
         "reason": "Needs a synthetic selected provider_config.json and subscription response for the native first-run grant."
       },
+      "adapter": "zai",
       "reader": "zai",
       "scope": "zai.account_usage.api_key",
       "configSource": "zcode",
@@ -231,6 +232,7 @@
       "journey": {
         "reason": "Needs a synthetic sealed store and ZCode-specific Keychain reply for the native sign-in opt-in."
       },
+      "adapter": "zai",
       "reader": "zai",
       "scope": "zai.account_usage.saved_login",
       "configSource": "zcode-login",
@@ -1025,6 +1027,7 @@
       "journey": {
         "reason": "Needs an isolated environment key and a synthetic Z.ai response through the native key scope."
       },
+      "adapter": "zai",
       "reader": "zai",
       "scope": "zai.account_usage.api_key",
       "status": "unmigrated",
@@ -1070,6 +1073,7 @@
       "journey": {
         "reason": "Needs a synthetic Claude settings key and a Z.ai response that proves attribution to the configured source."
       },
+      "adapter": "zai",
       "reader": "zai",
       "scope": "zai.account_usage.api_key",
       "status": "unmigrated",
@@ -1111,6 +1115,7 @@
       "journey": {
         "reason": "Needs a native manual-key entry journey and a synthetic response from the selected region."
       },
+      "adapter": "zai",
       "reader": "zai",
       "scope": "zai.account_usage.api_key",
       "status": "unmigrated",

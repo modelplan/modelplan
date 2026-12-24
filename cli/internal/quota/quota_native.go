@@ -102,6 +102,10 @@ type readerAdapter interface {
 	ParseWindows(json.RawMessage, time.Time) codexbarEntry
 }
 
+// routeSelector is implemented by an adapter whose routes need different grants: a scope refresh is
+// authorised for the one selected route, never for the vendor as a whole.
+type routeSelector interface{ SelectedRoute(Paths) string }
+
 type adapterTarget struct {
 	profiles []ReaderProfile
 	runtime  string
@@ -132,7 +136,6 @@ func registerReaderAdapter(adapter readerAdapter) {
 var nativeReaders = map[string]*nativeReader{
 	"grok":       grokReader,
 	"gemini":     geminiReader,
-	"zai":        zaiReader,
 	"kimi":       kimiReader,
 	"cursor":     cursorReader,
 	"minimax":    minimaxReader,
