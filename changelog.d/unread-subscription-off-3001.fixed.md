@@ -1,0 +1,1 @@
+A subscription ModelPlan could never read can now be switched off in Settings, and switching it off stops the reading. After five failed reads in a row with no good read ever, automatic reading pauses and the row says so, with "Try again" and "Switch off". A closed tool program is no longer blamed on the tool's background service when the reason is unknown.

@@ -164,6 +164,7 @@ Then the rules apply in order:
 | 3 | tool missing from the machine, or retired | needs_action | tool_not_found, catalogue_retired |
 | 4 | no reader exists for the tool | unsupported | no_reader |
 | 5 | the credential read is **actually blocked** by the credential store (Keychain unset/denied/canceled/not found/unavailable/confirmation needed, and no readable credentials file), and C is empty | needs_keychain / needs_action | keychain_unset, keychain_denied, keychain_canceled, keychain_not_found, keychain_unavailable, keychain_confirmation_needed; not_signed_in when the Keychain has no login item (G3-38) |
+| 5a | C and R both empty, and the tool was never read and its automatic reading is paused after five failed reads in a row | off | never_read |
 | 6 | C and R both empty, and the latest attempt failed | failed / needs_action | reader error codes (D87 cause codes: not_found, runtime_missing, timeout, rpc_error, closed, key_missing for no_key, region_refused, codex_custom_provider, team_unsupported, no_plan, unsupported_client, option_rejected); login_expired, runtime_missing, not_found, region_refused, no_plan, codex_custom_provider, team_unsupported, unsupported_client, option_rejected and http_401 give needs_action |
 | 7 | C and R both empty, and the latest attempt succeeded with no windows | empty | no_usage_windows |
 | 8 | C and R both empty, and there was no attempt yet, or the reader is busy or cooling down | pending | not_read_yet, reader_busy, no_manual_reading |
@@ -209,6 +210,7 @@ The closed set of codes, with the state and next-step action each one gives:
 | policy_pending | off | open_settings_consent |
 | no_reader | unsupported | none |
 | cleanup_pending | off (Settings surface only) | open_settings_consent |
+| never_read | off (row 5a; automatic reading is paused, the user's own refresh still reads) | refresh |
 | file_missing, file_unreadable, parse_error, schema_changed, http_403, http_429, http_5xx, network, timeout, rpc_error, closed | failed (row 6, when there is no value; with a retained value the row is stale and the code lives in `lastFailure`) | refresh |
 | other | failed | refresh |
 

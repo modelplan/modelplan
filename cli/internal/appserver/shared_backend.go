@@ -398,6 +398,11 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	if b.WithholdFailures != nil && !changed {
 		b.WithholdFailures(&in, p.Cache)
 	}
+	if !changed {
+		for i := range in.Catalogue {
+			in.Catalogue[i].NeverRead = quota.FirstReadPaused(p, in.Catalogue[i].ToolID)
+		}
+	}
 	projection := rows.Build(in)
 	var resetEvents *[]rows.ResetEvent
 	var publicModels []digest.Model

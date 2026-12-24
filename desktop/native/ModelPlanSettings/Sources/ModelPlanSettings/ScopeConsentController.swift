@@ -619,6 +619,10 @@ public struct FirstRunReading: Sendable, Equatable {
         // shows On and its press sends Off, which refuses every allowed path including this one.
         return facts?.scopes.contains { $0.tool == tool && $0.scope == ZCodeSavedLogin.scope && !$0.retired && $0.state == .allowed } ?? false
     }
+    /// #3001: something of this tool is read or allowed, so there is a permission for switching it off to refuse.
+    public func mayReadTool(_ tool: String) -> Bool {
+        isToolReading(tool) || (facts?.scopes.contains { $0.tool == tool && $0.state == .allowed } ?? false)
+    }
     /// b8-owner-30: a tool that reads (its key or sign-in path is on) while its local-history path was never decided.
     /// The usage tab and the 7/30-day views come only from that path, and a tool row that shows On gives no other way
     /// to grant it, so Settings offers it on the row. A path the user refused is not offered again.

@@ -28,7 +28,8 @@ func eraseReadSchedule(cache, tool string) error {
 	if err := os.Remove(ReadSchedulePath(cache, tool)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return nil
+	// A withdrawal also starts the never-read count again (first_read.go).
+	return resetFirstRead(cache, tool, false)
 }
 
 // EraseAllReadSchedules drops every tool's record: a confirmed reset of the consent store makes
@@ -39,7 +40,7 @@ func EraseAllReadSchedules(cache string) error {
 	}
 	// No reader lock: a reset is the recovery action and must not wait for a read; a read that
 	// settles after it finds its grant stamp changed and leaves no record.
-	return os.RemoveAll(filepath.Join(cache, "read-schedule"))
+	return errors.Join(os.RemoveAll(filepath.Join(cache, "read-schedule")), os.RemoveAll(filepath.Join(cache, firstReadDir)))
 }
 
 // eraseReadScheduleGuarded is eraseReadSchedule for a withdrawal that stores nothing else.

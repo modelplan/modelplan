@@ -128,6 +128,7 @@ const (
 	CodeConsentChanged                 Code = "consent_changed"
 	CodeNoManualReading                Code = "no_manual_reading"
 	CodeNoUsageWindows                 Code = "no_usage_windows"
+	CodeNeverRead                      Code = "never_read"
 	CodeConsentRequired                Code = "consent_required"
 	CodeConsentDenied                  Code = "consent_denied"
 	CodeConsentOutdated                Code = "consent_outdated"

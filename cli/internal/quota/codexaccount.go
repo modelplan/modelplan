@@ -813,6 +813,11 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	var lease *readingLease
 	published := false
 	commit := func(s *accountSnap) error {
+		defer func() {
+			if published {
+				noteFirstRead(cache, toolid.Codex, firstReadCode(s.Status, s.ErrorCode))
+			}
+		}()
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		s.LoginGeneration = loginGeneration
 		// macrev2-1493-6: a saved-sign-in reading belongs to its own scope, so revoking or
@@ -984,6 +989,11 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return err
 	}
 	if now.Before(next) {
+		bb.Skip("not_due")
+		return nil
+	}
+	keepPastReading(cache, toolid.Codex)
+	if !askedByUser(ctx) && firstReadPaused(cache, toolid.Codex) {
 		bb.Skip("not_due")
 		return nil
 	}

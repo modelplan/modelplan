@@ -274,7 +274,11 @@ func storeManualKey(dir, provider string, k ManualKey) error {
 		return err
 	}
 	keys[provider] = k
-	return writeManualKeys(dir, keys)
+	if err := writeManualKeys(dir, keys); err != nil {
+		return err
+	}
+	// A new key is a new sign-in: the never-read count starts again.
+	return resetFirstRead(dir, provider, false)
 }
 
 // manualKeyGenerationFile holds one counter per manual-key provider, bumped on every replace and remove. Refresh compares

@@ -278,6 +278,9 @@ func managedDue(p Paths, provider string, now time.Time) bool {
 	}
 	g, _ := readerAllowed(p, provider)
 	early := s.retryEarly(p, provider, g, now)
+	if !early && firstReadPaused(p.Cache, provider) {
+		return false
+	}
 	return (early || !now.Before(s.deadline(p.Cache)) && readerAttemptDue(p.Cache, provider, now)) && nativeReaders[provider].budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
 }
 
@@ -508,6 +511,11 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	origState := cloneReaderState(s)
 	due := !now.Before(s.deadline(p.Cache)) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
+	// #3001: paused automatic reading still runs for the user and for a new sign-in or grant.
+	keepPastReading(p.Cache, provider)
+	if !askedByUser(ctx) && !localBackoffSpent && firstReadPaused(p.Cache, provider) && !s.retryEarly(p, provider, g, now) {
+		due, early = false, false
+	}
 	if s.unlockedSince(p) {
 		s.KeychainRetries = 0
 	}
@@ -816,6 +824,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		err = publish()
 	}
 	end.published = err == nil
+	if end.published && !stop {
+		noteFirstRead(p.Cache, provider, firstReadCode(e.Status, readerAttemptCode(e)))
+	}
 	if err == nil && round != nil {
 		managedBlackboxCache(round, previous, e, now)
 		round.Card(managedProjectedCard(p, provider, now))

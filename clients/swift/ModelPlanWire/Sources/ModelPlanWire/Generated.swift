@@ -527,6 +527,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `consentChanged`
     case `noManualReading`
     case `noUsageWindows`
+    case `neverRead`
     case `consentRequired`
     case `consentDenied`
     case `consentOutdated`
@@ -591,6 +592,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "consent_changed": self = .`consentChanged`
         case "no_manual_reading": self = .`noManualReading`
         case "no_usage_windows": self = .`noUsageWindows`
+        case "never_read": self = .`neverRead`
         case "consent_required": self = .`consentRequired`
         case "consent_denied": self = .`consentDenied`
         case "consent_outdated": self = .`consentOutdated`
@@ -657,6 +659,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`consentChanged`: return "consent_changed"
         case .`noManualReading`: return "no_manual_reading"
         case .`noUsageWindows`: return "no_usage_windows"
+        case .`neverRead`: return "never_read"
         case .`consentRequired`: return "consent_required"
         case .`consentDenied`: return "consent_denied"
         case .`consentOutdated`: return "consent_outdated"

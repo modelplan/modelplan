@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT
+package appserver
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/detect"
+	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
+)
+
+// #3001: a tool that was never read is paused. The automatic rounds leave it alone; "Try again" reads.
+func TestPausedToolRunsOnlyWhenTheUserAsks(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	backend, paths, _ := refreshFixture(t, consent.ScopeKiroRuntimeUsage)
+	ran := make(chan bool, 2)
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Now: func() time.Time { return now },
+		Plan: func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error) {
+			return quota.ScopeRefreshPlan{Admitted: true, BudgetKnown: true, At: now, Paused: true}, nil
+		},
+		Run: func(ctx context.Context, _ quota.Paths, _ string, _ time.Time) error {
+			ran <- quota.IsManualRefresh(ctx)
+			return nil
+		}})
+	t.Cleanup(s.Close)
+	params := wire.RefreshRequestParams{Scopes: []string{consent.ScopeKiroRuntimeUsage}}
+
+	got, _, err := s.request(context.Background(), params, true)
+	if err != nil || len(got) != 1 || got[0].DisabledReason == nil || *got[0].DisabledReason != wire.RefreshCooldown {
+		t.Fatalf("automatic round: %+v %v", got, err)
+	}
+	select {
+	case <-ran:
+		t.Fatal("an automatic round read a paused tool")
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	got, _, err = s.Request(context.Background(), params)
+	if err != nil || len(got) != 1 || got[0].DisabledReason != nil {
+		t.Fatalf("Try again: %+v %v", got, err)
+	}
+	select {
+	case manual := <-ran:
+		if !manual {
+			t.Fatal("the read did not carry the manual mark")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Try again did not run")
+	}
+}
+
+// The published row of a paused tool says so, and is neither a failure nor something that needs action.
+func TestPausedToolPublishesTheNeverReadRow(t *testing.T) {
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if err := consent.Change(consent.Path(), func(state *consent.State) error {
+		return consent.Set(state, "kiro", true, "native:kiro", quota.BackendNative, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cache := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cache, "first-read"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "first-read", "kiro.json"), []byte(`{"schemaVersion":1,"failures":5}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewSharedBackend(SharedConfig{Detect: func() detect.Report {
+		return detect.Report{Tools: []detect.Tool{{Entry: detect.Entry{ProviderID: "kiro", Preferred: "native", ReaderID: "native:kiro"}, Detected: true}}}
+	}, Paths: func(a consent.Admission) quota.Paths { return quota.ProductionPathsWithAdmission(cache, "1.0.0", a) },
+		Cleanup: func(string, bool, consent.EraseGuard) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := b.Get(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range view.Projection.Rows {
+		if row.ID == "kiro" {
+			if row.Reason.Code != rows.CodeNeverRead || row.State != rows.StateOff {
+				t.Fatalf("row = %s %s", row.State, row.Reason.Code)
+			}
+			return
+		}
+	}
+	t.Fatal("no Kiro row")
+}

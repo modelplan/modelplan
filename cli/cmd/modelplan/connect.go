@@ -50,6 +50,9 @@ func connectCmd(cmd string, args []string, stdout, stderr io.Writer, st *store.S
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
+			if !scheduled {
+				ctx = quota.WithUserRefresh(ctx) // reads a never-read tool whose reading is paused
+			}
 			home, _ := os.UserHomeDir()
 			now := time.Now()
 			err := quota.RefreshNative(ctx, p, now)

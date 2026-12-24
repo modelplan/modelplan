@@ -259,6 +259,15 @@ func loadNativeKept(cache string) (*nativeSnap, error) {
 	return nil, nil
 }
 
+func antigravityRetryFor(p Paths, provider string) bool {
+	return provider == "antigravity" && antigravityRetryDue(p)
+}
+
+// newZCodeRoute: a moved ZCode route generation is a new sign-in.
+func newZCodeRoute(p Paths, provider string, now time.Time) bool {
+	return provider == "zai" && zcodeGenerationRetryDue(p, now)
+}
+
 // NativeDue: a native provider runs and its cached reading is missing or old enough.
 func NativeDue(p Paths, now time.Time) bool {
 	if !nativePrivacyAllows() {
@@ -276,7 +285,11 @@ func NativeDue(p Paths, now time.Time) bool {
 	legacy := on[:0]
 	for _, x := range on {
 		// A moved ZCode route generation is due at once, as the dispatcher admits it (macrevb-1413-1).
-		if legacyNativeReader(p, x.Provider) && (nativeReaders[x.Provider].budgetDue(p.Cache, now) || x.Provider == "zai" && zcodeGenerationRetryDue(p, now)) {
+		if !legacyNativeReader(p, x.Provider) {
+			continue
+		}
+		newRoute := newZCodeRoute(p, x.Provider, now)
+		if (newRoute || antigravityRetryFor(p, x.Provider) || !firstReadPaused(p.Cache, x.Provider)) && (nativeReaders[x.Provider].budgetDue(p.Cache, now) || newRoute) {
 			legacy = append(legacy, x)
 		}
 	}
@@ -298,7 +311,7 @@ func NativeDue(p Paths, now time.Time) bool {
 			}
 			continue
 		}
-		if legacyNativeDue(p.Cache, x.Provider, by[x.Provider], now) || x.Provider == "antigravity" && antigravityRetryDue(p) {
+		if legacyNativeDue(p.Cache, x.Provider, by[x.Provider], now) || antigravityRetryFor(p, x.Provider) {
 			return true
 		}
 	}
@@ -597,6 +610,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				return err
 			}
 			due = n.budgetDue(p.Cache, now) && !now.Before(at)
+		}
+		// #3001: a tool never read pauses after five failed reads; a moved ZCode route is a new sign-in.
+		keepPastReading(p.Cache, x.Provider)
+		if !retry && !diagnostic && !askedByUser(ctx) && !newZCodeRoute(p, x.Provider, now) && firstReadPaused(p.Cache, x.Provider) {
+			due = false
 		}
 		if !due {
 			if old, ok := previous[x.Provider]; ok {
@@ -914,6 +932,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			refreshErr = finishErr
 		}
 		s.Providers = append(s.Providers, e)
+		outcome := firstReadCode(e.Status, e.ErrorCode)
+		reading.outcome = &outcome
 		if bb != nil {
 			if !bb.Asked() && e.ErrorCode != "network" && e.ErrorCode != "timeout" {
 				// The reader's own gate (its state file's back-off) answered from its cache: nothing was sent.
@@ -981,6 +1001,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	for _, r := range readings {
 		r.end.keyChanged = r.end.keyChanged || dropped[r.provider]
 		r.end.published = publishErr == nil && !r.end.keyChanged
+		if r.end.published && r.outcome != nil {
+			noteFirstRead(p.Cache, r.provider, *r.outcome)
+		}
 	}
 	settleReadings(publishErr)
 	if publishErr != nil {
@@ -1002,6 +1025,7 @@ type roundReading struct {
 	lease    *readingLease
 	sent     *atomic.Bool
 	end      readingEnd
+	outcome  *string // firstReadCode of a finished reading; counted once it is published (#3001)
 }
 
 // received records what the read brought back. stopped: the consent change refused a dispatch, so the

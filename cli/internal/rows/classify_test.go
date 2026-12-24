@@ -57,6 +57,9 @@ func TestTotalClassifierAndNamedOverlaps(t *testing.T) {
 		{"failure before cooldown", func(f *classification) { f.Latest = AttemptResultFailed; f.Failure = CodeHTTP429; f.Busy = true }, CodeHTTP429},
 		{"empty success", func(f *classification) { f.Latest = AttemptResultSucceeded }, CodeNoUsageWindows},
 		{"no attempt", func(f *classification) {}, CodeNotReadYet},
+		{"never read and paused", func(f *classification) { f.NeverRead = true; f.Latest = AttemptResultFailed; f.Failure = CodeClosed }, CodeNeverRead},
+		{"never read, being tried again", func(f *classification) { f.NeverRead = true; f.Busy = true }, CodeNeverRead},
+		{"a kept value is no never-read row", func(f *classification) { f.NeverRead = true; f.Retained = 1 }, CodeStaleReading},
 		{"busy", func(f *classification) { f.Busy = true }, CodeReaderBusy},
 		{"estimated", func(f *classification) { f.Current = 1; f.Estimated = true }, CodeEstimated},
 		{"declared bypasses tool predicates", func(f *classification) {
