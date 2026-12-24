@@ -729,9 +729,13 @@ struct DockHelpInteraction: Equatable {
     private var rebuildPending = false
     /// A non-privacy content withdrawal arrived while the widget was pressed; it is applied after the press.
     private var withdrawHeldForPress = false
+    /// The content this rebuild applies arrived during a press or carry: a reset in it lands at once, without the fill (#2392).
+    private var changedWhilePressed = false
     /// D397: what a completed resting pass drew. Two passes with equal keys draw the same face.
     private struct PassKey: Equatable {
         var rows: [DockInstrumentReading]
+        /// A reset can be confirmed while the shown numbers stay the same (the display had already moved on).
+        let refills: [String: TEWidgetRefillFact]
         let catalogue: String
         let menuStatusLines: [String]?, emptyText: String?
         let notices: [String: DockNotice]
@@ -1615,6 +1619,7 @@ struct DockHelpInteraction: Equatable {
     }
     func pauseForLifecycle() {
         lifecycleSuspended = true
+        dockView.forgetTERefills()
         NotificationCenter.default.post(name: LivePrivateMenus.lifecyclePause, object: self)
         setPresentationAllowed(false)
     }
@@ -1666,6 +1671,7 @@ struct DockHelpInteraction: Equatable {
         // G3-113 (Pulse rebuilds nothing during a drag): while the widget is pressed nothing is re-rendered, so
         // the carried rings stay exactly as painted. The change stays pending and the press's end applies it once.
         guard !rendering, !edge.isPublishingRelease, !edge.isBackgroundPressed else { return }
+        changedWhilePressed = withdrawHeldForPress
         if withdrawHeldForPress { withdrawHeldForPress = false; _ = withdrawAdmittedContent(privacy: false) }
         rendering = true
         defer { rendering = false; bindInteractionInput(); interactionController?.refresh() }
@@ -1710,6 +1716,7 @@ struct DockHelpInteraction: Equatable {
         if carriedTo == nil, key != catalogueKey { catalogueKey = key; reportCatalogue(next.subscriptions) }
         guard passIsCurrent(generation) else { return }
         let byID = Dictionary(uniqueKeysWithValues: next.inputs.map { ($0.id, $0) })
+        let refills = byID.compactMapValues(\.widgetRefill)
         let canonicalOrder = (try? passPreferences.presentedSubscriptionIDs(next.inputs.map(\.id))) ?? next.inputs.map(\.id)
         let order = interactionPreviewOrder.flatMap { preview -> [String]? in
             let visible = preview.filter { canonicalOrder.contains($0) }
@@ -1748,7 +1755,7 @@ struct DockHelpInteraction: Equatable {
         // runs the full pass below, which still repaints only changed readings.
         var passKey: PassKey?
         if carriedTo == nil {
-            passKey = PassKey(rows: rows, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText,
+            passKey = PassKey(rows: rows, refills: refills, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText,
                               notices: presentationNotices, display: display, backingScale: backingScale,
                               preferences: try? Self.passKeyEncoder.encode(passPreferences))
             let keep = replacementRetained && !rows.isEmpty && lastAppearanceError == nil && passKey == lastPassKey
@@ -1825,7 +1832,9 @@ struct DockHelpInteraction: Equatable {
                                    reduceMotion: (application?.effective.reduceMotion ?? false) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                                    steadyLamp: oriented.te.runLamp == .steady,
                                    tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
-                                   retainedFailureReadAt: retainedFailureReadAt)
+                                   retainedFailureReadAt: retainedFailureReadAt, refills: refills,
+                                   playsRefills: view === dockView && isWidgetShown && !teWindowOpen && tape == nil
+                                       && !changedWhilePressed && !edge.isBackgroundPressed)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium

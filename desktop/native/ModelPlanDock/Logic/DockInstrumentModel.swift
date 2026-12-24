@@ -69,6 +69,8 @@ public struct DockInstrumentInput: Sendable {
     public var fullWindowIDs: Set<String> = []
     /// D661: the Go display verdict for the widget dial.
     public var engineBindingWindowID: String?
+    /// The confirmed refill of the shown window, as the engine reports it (#2392).
+    public var widgetRefill: TEWidgetRefillFact?
     /// Legacy engine fallback when the wire has no display verdict.
     public var selectionMemory: DockWindowSelectionMemory?
     /// Window tag language (D661a A1).

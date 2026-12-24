@@ -23,6 +23,8 @@ import AppKit
     var deckOpen: Bool
     /// The top lamp turns white for unread items while the Deck is closed.
     var unread: Bool
+    /// The bar that fills after a confirmed reset, as drawn in this one frame (#2392); nil draws every bar as it stands.
+    var refill: (id: String, cells: [Double])?
 
     private let light = DockInstrumentView.teWidgetLegendInk
     private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
@@ -111,6 +113,14 @@ import AppKit
         }
         if row.readoutDimmed || row.dataState == .stale { return .stale }
         return .ready
+    }
+
+    /// A current number is on the tile. After a window's reset time the old number is gone and the tile waits for the next.
+    func hasCurrentNumber(_ row: DockInstrumentReading) -> Bool { state(row) == .ready && row.remainingPercent != nil }
+
+    /// Lit cells of the 12-cell bar at rest. A fill ends on exactly this count.
+    static func barCells(_ row: DockInstrumentReading) -> Int {
+        Int(round((row.remainingPercent.map { max(0, min(1, $0 / 100)) } ?? 0) * 12))
     }
 
     func isUnreadable(_ row: DockInstrumentReading) -> Bool { state(row) == .failed }
@@ -267,12 +277,17 @@ import AppKit
                   size: 9, ink: captionInk, weight: .medium, alignment: .left)
         }
         let slots = 12, step = (side - 8) / 12
-        let fraction = row.remainingPercent.map { max(0, min(1, $0 / 100)) } ?? 0
+        let lit = Self.barCells(row), filling = refill?.id == row.subscriptionID ? refill?.cells : nil
         let bar = CGRect(x: tile.minX + 4, y: barY, width: side - 8, height: 3)
         let track = NSColor(white: 0.16, alpha: 1)
         for i in 0..<slots {
-            (CGFloat(i) < round(CGFloat(fraction) * 12) ? ink : track).setFill()
-            CGRect(x: bar.minX + step * CGFloat(i), y: bar.minY, width: step - 1, height: bar.height).fill()
+            let cell = CGRect(x: bar.minX + step * CGFloat(i), y: bar.minY, width: step - 1, height: bar.height)
+            (i < lit && filling == nil ? ink : track).setFill()
+            cell.fill()
+            if let level = filling?[i], level > 0 {
+                ink.withAlphaComponent(CGFloat(level)).setFill()
+                cell.fill(using: .sourceOver)
+            }
         }
         if !overage, side > 56, let other = [row.outer, row.inner].compactMap({ $0 }).first(where: { $0.windowID != row.selectedWindowID }),
            let rest = other.remainingFraction {

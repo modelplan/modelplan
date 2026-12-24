@@ -338,6 +338,9 @@ public enum EngineDeadlineFacts {
             } else {
                 input.selectionMemory = windowMemories.memory(for: member.id)
             }
+            input.widgetRefill = member.account.widgetRefill.flatMap { refill in
+                date(refill.at).map { TEWidgetRefillFact(windowID: refill.windowId, at: $0, fromEmpty: refill.fromEmpty ?? false) }
+            }
             input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
