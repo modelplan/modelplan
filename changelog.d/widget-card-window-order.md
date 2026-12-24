@@ -1,0 +1,1 @@
+The widget's quota card now lists windows in the same order as every other surface: plan-wide limits first, short before long (5 hours, day, week, month), then per-model limits. The ring still shows the tightest window.
