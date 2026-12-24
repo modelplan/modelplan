@@ -933,14 +933,14 @@ jobs:
   # and also calls this workflow for its hosted legs; the second native-headless only queued behind the first on the one
   # non-GUI Mac (about 30 % of its busy time). #1477: while the train is on, a push to main leaves it to the train too; PRs,
   # merge groups and dispatches still run it.
-  # #3032: a hosted pull request run (also a dispatch with pr=) takes one of the three pull request Mac lanes
+  # #3032: a hosted pull request run (also a dispatch with pr=) takes one of the four pull request Mac lanes
   # (docs/mac-ci.md). Merge groups, pushes, other dispatches and the owner non-GUI pool stay outside them.
   native-headless:
     name: native-headless (macos-latest)
     needs: [queue-scope, pr-scope, gui-defer, nongui-pool]
     if: ${{ !cancelled() && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'merge_group' || needs.queue-scope.outputs.headless == 'true' || inputs.queue_headless == 'true') && (github.event_name != 'merge_group' || (needs.gui-defer.result != 'success' || needs.gui-defer.outputs.own != 'false')) && (github.event_name != 'pull_request' || ((needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && needs.pr-scope.outputs.mac == 'true')) && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     concurrency:
-      group: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && inputs.pr) && !(needs.nongui-pool.outputs.pool == 'owner' && needs.nongui-pool.outputs.attempt == github.run_attempt) && ((endsWith(github.event.pull_request.number || inputs.pr, '0') || endsWith(github.event.pull_request.number || inputs.pr, '1') || endsWith(github.event.pull_request.number || inputs.pr, '2') || endsWith(github.event.pull_request.number || inputs.pr, '3')) && 'mac-pr-lane-0-3' || (endsWith(github.event.pull_request.number || inputs.pr, '4') || endsWith(github.event.pull_request.number || inputs.pr, '5') || endsWith(github.event.pull_request.number || inputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-headless-{0}', github.run_id) }}
+      group: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && inputs.pr) && !(needs.nongui-pool.outputs.pool == 'owner' && needs.nongui-pool.outputs.attempt == github.run_attempt) && ((endsWith(github.event.pull_request.number || inputs.pr, '0') || endsWith(github.event.pull_request.number || inputs.pr, '1')) && 'mac-pr-lane-0-3' || (endsWith(github.event.pull_request.number || inputs.pr, '2') || endsWith(github.event.pull_request.number || inputs.pr, '3')) && 'mac-pr-lane-2-3' || (endsWith(github.event.pull_request.number || inputs.pr, '4') || endsWith(github.event.pull_request.number || inputs.pr, '5') || endsWith(github.event.pull_request.number || inputs.pr, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-headless-{0}', github.run_id) }}
       queue: max
       cancel-in-progress: false
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@3f5708e05d135cebb6c143a7ea11f539a8d1e896
