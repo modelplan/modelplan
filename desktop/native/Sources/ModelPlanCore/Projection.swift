@@ -178,3 +178,5 @@ public struct JoinedSnapshot: Sendable {
         return Self(personal: personal, presentation: presentation, publication: reason == nil ? publication : nil, scoredUnavailableReason: reason, aliases: aliases, ambiguousAliases: ambiguous)
     }
 }
+
+// Throwaway proof for #3032: a comment so that the Mac job builds this head.
