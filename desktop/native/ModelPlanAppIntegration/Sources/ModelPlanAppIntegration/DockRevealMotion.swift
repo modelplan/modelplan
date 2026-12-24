@@ -8,9 +8,24 @@ import ModelPlanDock
 /// drops the slide. Prototype: design-handoffs/opus-r7/src/rocket-r1/dock.css:25-29 (.dk-body /
 /// .collapsed transitions, per-edge translate, body.reduced transform none).
 enum DockRevealMotion {
-    static let revealDuration: CFTimeInterval = 0.16
-    static let collapseDuration: CFTimeInterval = 0.12
-    static let slide: CGFloat = 14
+    static let revealDuration: CFTimeInterval = DockWidgetSpec.revealDuration
+    static let collapseDuration: CFTimeInterval = DockWidgetSpec.collapseDuration
+    static let slide: CGFloat = DockWidgetSpec.slidePt
+
+    /// How far into a full transition one that starts at `progress` (1 = shown) already is. The reveal's ease-out is the
+    /// collapse's ease-in read backwards, so one progress paints the same image in both directions and a reversal that
+    /// starts there does not jump.
+    static func elapsed(revealing: Bool, from progress: Double) -> CFTimeInterval {
+        let done = min(1, max(0, revealing ? progress : 1 - progress))
+        return done * (revealing ? revealDuration : collapseDuration)
+    }
+    /// Adds the transition to a layer, begun `elapsed` seconds ago.
+    static func play(_ animations: [String: CABasicAnimation], on layer: CALayer, elapsed: CFTimeInterval) {
+        for (key, animation) in animations {
+            if elapsed > 0 { animation.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - elapsed }
+            layer.add(animation, forKey: key)
+        }
+    }
 
     /// The offset toward the attached edge, in the coordinates of a layer whose geometry is
     /// flipped (y down) when `flipped` is true.
@@ -43,12 +58,11 @@ enum DockRevealMotion {
     }
 
     /// Reveal: animate the presented content's own layer back to its resting model values.
-    @MainActor static func reveal(_ view: NSView, edge: DockEdge, reduceMotion: Bool) {
+    @MainActor static func reveal(_ view: NSView, edge: DockEdge, reduceMotion: Bool, from progress: Double = 0) {
         view.wantsLayer = true
         guard let layer = view.layer else { return }
-        for (key, animation) in animations(revealing: true, edge: edge, flipped: layer.isGeometryFlipped || view.isFlipped, reduceMotion: reduceMotion) {
-            layer.add(animation, forKey: key)
-        }
+        play(animations(revealing: true, edge: edge, flipped: layer.isGeometryFlipped || view.isFlipped, reduceMotion: reduceMotion),
+             on: layer, elapsed: elapsed(revealing: true, from: progress))
     }
 }
 
@@ -60,7 +74,7 @@ enum DockRevealMotion {
     private(set) var animatingForChecks = false
     var didStopForChecks: (() -> Void)?
 
-    func play(snapshotOf content: NSView, frame: CGRect, level: NSWindow.Level, edge: DockEdge, reduceMotion: Bool) {
+    func play(snapshotOf content: NSView, frame: CGRect, level: NSWindow.Level, edge: DockEdge, reduceMotion: Bool, from progress: Double = 1) {
         guard frame.width > 0, frame.height > 0, content.bounds.width > 0, content.bounds.height > 0,
               let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return }
         content.cacheDisplay(in: content.bounds, to: rep)
@@ -79,17 +93,16 @@ enum DockRevealMotion {
         ghost.level = level
         ghost.setFrame(frame, display: false)
         ghost.orderFrontRegardless()
+        let elapsed = DockRevealMotion.elapsed(revealing: false, from: progress)
         if let layer = view.layer {
-            for (key, animation) in DockRevealMotion.animations(revealing: false, edge: edge, flipped: layer.isGeometryFlipped || view.isFlipped,
-                                                                 reduceMotion: reduceMotion) {
-                layer.add(animation, forKey: key)
-            }
+            DockRevealMotion.play(DockRevealMotion.animations(revealing: false, edge: edge, flipped: layer.isGeometryFlipped || view.isFlipped,
+                                                              reduceMotion: reduceMotion), on: layer, elapsed: elapsed)
         }
         generation &+= 1
         let token = generation
         animatingForChecks = true
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(Int(DockRevealMotion.collapseDuration * 1000) + 20))
+            try? await Task.sleep(for: .milliseconds(Int(((DockRevealMotion.collapseDuration - elapsed) * 1000).rounded()) + 20))
             guard let self, self.generation == token else { return }
             self.stop()
         }
