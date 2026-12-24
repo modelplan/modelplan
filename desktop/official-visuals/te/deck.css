@@ -543,8 +543,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-time[data-strip][data-range="30d"] .te-tape-announced[data-confirmed=true] path { fill:var(--te-ink) }
 .te-deck .te-quota-conclusion .te-tape-event-mark { display:inline-block; flex:none; width:12px; font-style:normal }
 .te-deck .te-tape-event-mark::before { content:attr(data-mark) }
-/* The run-out mark is the dotted line drawn above; its text form would be a second row of dots. */
-.te-deck .te-run-out-conclusion .te-tape-event-mark::before { content:none }
 .te-deck .te-quota-conclusion [data-estimate=true] { color:var(--te-muted) }
 .te-deck .te-quota-conclusion button.te-tape-event-name {
   min-width:0; max-width:45%; padding:0; margin:0; border:0; background:none; color:inherit;
