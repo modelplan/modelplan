@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { keepWhereScroll, updateWhereIndicator } from './where.js';
 import { teParams } from '../../../generated/te-params.js';
+import { hiddenState } from '../../members.js';
 import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teGlanceWords, tePayAsYouGo } from '../../strings/te/quota.js';
@@ -35,7 +36,9 @@ export function refresh(c: TE, deliveredAt: number) {
   }
   followMonth(c);
   const pending = c.managedSubscriptions ? [] : pendingTools(c);
-  const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent);
+  // Hidden subscriptions are connected, so a page they leave without a column is not a first run.
+  const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent) &&
+    !(!c.rows.length && c.model && hiddenState(c.model.data, c.detected));
   const glanceList = c.glance && !detectionList, single = glanceList ? glanceSingle(c.rows) : undefined;
   const allQuotaTitle = single ? c.text('quotaPrefix') + c.local(single.row.name) : glanceList && c.rows.length > PAGE_SIZE ?
     teGlanceWords[c.appearance.locale].all(c.rows.length) : !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?

@@ -8,6 +8,7 @@ import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teGlanceWords
 import { glanceCells, glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
+import { hiddenState } from '../../../members.js';
 import { unread } from '../overlays/empty.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
@@ -222,9 +223,13 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const summary = c.model?.data.projection.rowsSummary;
   const readersOff = summary?.state === 'readers_off' ? summary.text : c.readersOffText;
   if (!c.rows.length && readersOff) return `<h2>${html(c.local(readersOff))}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  const hidden = !c.rows.length && c.model ? hiddenState(c.model.data, c.detected) : undefined;
+  const hiddenBlock = (role: string, title: string, note: string) => `<h2 data-role="${role}">${title}</h2><p class="te-muted">${note}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  if (hidden === 'all') return hiddenBlock('te-all-hidden', teEdgeWords[c.appearance.locale].allHidden, teEdgeWords[c.appearance.locale].allHiddenNote);
   // macrevb-1785-1: nothing to show while the host says the engine is busy (a restart after a crash, a slow first read):
   // a quiet waiting line, not the empty "no subscriptions" state. The host decides busy; this only displays it.
   if (!c.rows.length && c.engineBusy) return `<h2 data-role="te-engine-busy">${teEdgeWords[c.appearance.locale].busy}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].busyNote}</p>`;
+  if (hidden) return hiddenBlock('te-some-hidden', teEdgeWords[c.appearance.locale].someHidden, teEdgeWords[c.appearance.locale].someHiddenNote);
   if (!c.rows.length) return `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   if (c.glance) return glanceConclusion(c, glanceSingle(c.rows), visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';

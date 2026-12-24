@@ -3,6 +3,8 @@ import { teCopy } from './common.js';
 
 export const teEdgeWords = {
   en: { freshness: 'Latest quota needs a fresh reading', noSubscriptions: 'No subscriptions yet', empty: 'Add one in Subscriptions',
+    allHidden: 'All subscriptions are hidden', allHiddenNote: 'Restore one in Subscriptions',
+    someHidden: 'No quota to show', someHiddenNote: 'Some are hidden. Check Subscriptions',
     availableMore: ' +{remaining}', availableCount: '{total} subscriptions', meteredSuffix: ' (PAYG)',
     formatSettings: 'Review this reader in Subscriptions', gap: 'Gap', estimate: 'Estimated from recent usage',
     through: 'Available through the gap: ', atPace: ' (at current pace)',
@@ -11,6 +13,8 @@ export const teEdgeWords = {
     exhausted: '{name} · {window} used up · resets at {reset}', expected: 'Expected run-out', inspect: 'View gap',
     busy: 'Reading quotas…', busyNote: 'Retries on its own if the reader restarts' },
   'zh-CN': { freshness: '等待最新额度读数', noSubscriptions: '还没有订阅', empty: '在订阅管理里接入一家',
+    allHidden: '订阅已全部隐藏', allHiddenNote: '在订阅管理里恢复显示',
+    someHidden: '没有可显示的额度', someHiddenNote: '有订阅已隐藏，到订阅管理里查看',
     availableMore: ' 等 {total} 家', availableCount: '{total} 家', meteredSuffix: '（按量）',
     formatSettings: '在订阅里查看这家的读取方式', gap: '空档', estimate: '按近期速度估算',
     through: '那段时间还能用的：', atPace: '（按当前速度）',

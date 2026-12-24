@@ -150,7 +150,7 @@ test('S-08 failed subscriptions can be hidden and restored', async ({ page }) =>
   await page.getByRole('button', { name: '隐藏', exact: true }).click();
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'dismiss' });
   expect(await show({ ...cursor, dismissed: true, actions: ['restore'] })).toBe(true);
-  await page.getByText('已隐藏的订阅').click();
+  // The only subscription is now hidden, so its row and Restore are listed directly, with nothing to open first.
   await page.getByRole('button', { name: '恢复', exact: true }).click();
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'restore' });
 });
