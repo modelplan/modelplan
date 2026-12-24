@@ -63,6 +63,10 @@ test('#2977 a running session known only from history counts as running, by the 
 });
 test('#2119 unfamiliar tier uses its published label', () => {
   assert.equal(effortMark('extreme'), 'EXTR');
+  const short = { minimal: 'MIN', none: 'NONE', 'non-reasoning': 'NR', 'non-reasoning-high': 'NR', reasoning: 'R', observed: 'OBS', ultra: 'ULT' };
+  for (const [effort, mark] of Object.entries(short)) assert.equal(effortMark(effort), mark, effort);
+  // Any other id stops at its first - or _, so no mark ends in a separator.
+  for (const [effort, mark] of [['extra-4', 'EXTR'], ['max-thinking', 'MAX'], ['pro_high', 'PRO']]) assert.equal(effortMark(effort), mark, effort);
 });
 
 test('#2495 an unfamiliar base tier is squeezed like MAX beside the preview caption', () => {
