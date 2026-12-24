@@ -10,7 +10,7 @@ import ModelPlanWire
         let id: String, tool: String, dismissalKey: String, name: String, plan: String, status: String, location: String
         let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?, localLocation: String?
         let metered: Bool
-        let attached: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool
+        let attached: Bool, detected: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool
         let routes: [String], actions: [String], routeFacts: [String]
         var panelID: String {
             guard isDeclared else { return id }
@@ -28,6 +28,9 @@ import ModelPlanWire
             if let activeRoute { result["activeRoute"] = activeRoute }
             if let localLocation { result["localLocation"] = localLocation }
             if keyRefused { result["keyRefused"] = true }
+            if detected && !attached { result["detected"] = true }
+            // Only hiddenIDs stops reading. A connected row that is merely dismissed must not claim to be paused.
+            if dismissed && attached && !hidden { result["hidden"] = false }
             return result
         }
     }
@@ -190,7 +193,7 @@ import ModelPlanWire
                            last: observed.map { TEDiagnosticsSection.readTime($0) } ?? "",
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
                            reason: cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
-                           attached: attached, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
+                           attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) })
             }
         }.enumerated().sorted {

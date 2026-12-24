@@ -19,7 +19,9 @@ type Tool = {
   localLocation?: string; routeFacts?: string[];
   status: typeof states[number]; routes: Route[]; actions: Action[];
   activeRoute?: Route; reason?: string; reasonLabel?: string; age?: string; metered?: boolean;
-  tool?: string; dismissed?: boolean; hidden?: boolean; keyRefused?: boolean;
+  tool?: string; dismissed?: boolean; keyRefused?: boolean; detected?: boolean;
+  /** False on a dismissed row whose reading is not paused. */
+  hidden?: boolean;
 };
 export type TESubscriptionSnapshot = {
   subscriptionTools?: Tool[];
@@ -50,6 +52,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
       (tool.dismissed === undefined || typeof tool.dismissed === 'boolean') &&
       (tool.hidden === undefined || typeof tool.hidden === 'boolean') &&
       (tool.keyRefused === undefined || typeof tool.keyRefused === 'boolean') &&
+      (tool.detected === undefined || typeof tool.detected === 'boolean') &&
       bounded(tool.last, 64) && bounded(tool.location, 512) && oneOf(tool.status, states) && typeof tool.attached === 'boolean' &&
       (tool.localLocation === undefined || bounded(tool.localLocation, 512)) &&
       (tool.routeFacts === undefined || Array.isArray(tool.routeFacts) && tool.routeFacts.length <= 4 && tool.routeFacts.every((fact: unknown) => bounded(fact, 256))) &&
@@ -90,7 +93,8 @@ export function subscriptionPanel(post: (message: string) => void) {
     // A hidden subscription keeps its place in the list (dimmed, checkbox off). Tools that are not connected are listed
     // below; the hidden ones of those move to their own closed list.
     const attached = tools.filter(entry => entry.attached);
-    const detected = tools.filter(entry => !entry.attached && !entry.dismissed && entry.actions.includes('allow'));
+    const detected = tools.filter(entry => !entry.attached && !entry.dismissed &&
+      (entry.actions.includes('allow') || entry.detected && entry.actions.includes('key')));
     const dismissed = tools.filter(entry => !entry.attached && entry.dismissed);
     const available = tools.filter(entry => !entry.dismissed && !isDeclared(entry));
     const routeName = (route: Route) => route === 'key' ? words.keyName : words.localName;
@@ -154,7 +158,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         const signIn = tool.status === 'signed-out';
         const declared = isDeclared(tool);
         const hidden = tool.dismissed === true && !declared;
-        const status = hidden ? words.hiddenNotRead : declared ? (tool.status === 'reading' ? tool.age || tool.last || words.dash : words.noManualReading) :
+        const status = hidden ? tool.hidden === false ? words.hiddenOnly : words.hiddenNotRead : declared ? (tool.status === 'reading' ? tool.age || tool.last || words.dash : words.noManualReading) :
           tool.status === 'failed' ? failure(tool) : tool.status !== 'reading' ? words[tool.status] :
             [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
         const plate = hidden || tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' ? '·' : '?'}</i>`;

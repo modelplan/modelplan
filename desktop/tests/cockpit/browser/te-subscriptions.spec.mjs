@@ -635,6 +635,25 @@ for (const [locale, hide, title, show] of [['en', 'Hide', 'Hidden subscriptions'
   });
 }
 
+for (const [locale, key, add] of [['en', 'API key', 'Add deepseek'], ['zh-CN', 'API 密钥', '接入 deepseek']]) {
+  test(`a detected tool that connects by API key is listed as found (${locale})`, async ({ page }) => {
+    const keyOnly = (id, extra) => reviewTool(id, { attached: false, status: 'waiting', routes: ['key'], actions: ['key'], ...extra });
+    await openReview(page, locale, [keyOnly('deepseek', { detected: true }), keyOnly('kimi')]);
+    await expect(page.locator('[data-sub-row]')).toHaveCount(1);
+    await expect(page.locator('[data-sub-row=deepseek] .te-sub-name small')).toContainText(key);
+    await expect(page.getByRole('button', { name: add })).toBeVisible();
+  });
+}
+
+for (const [locale, hidden, paused] of [['en', 'Hidden', 'Hidden · reading paused'], ['zh-CN', '已隐藏', '隐藏 · 不读']]) {
+  test(`a dismissed row that is still read does not say reading is paused (${locale})`, async ({ page }) => {
+    const dismissed = (id, extra) => reviewTool(id, { dismissed: true, actions: ['restore'], ...extra });
+    await openReview(page, locale, [dismissed('codex', { hidden: false }), dismissed('claude')]);
+    await expect(page.locator('[data-sub-row=codex] .te-sub-status')).toHaveText(hidden);
+    await expect(page.locator('[data-sub-row=claude] .te-sub-status')).toHaveText(paused);
+  });
+}
+
 for (const [locale, route, paused] of [['en', 'Local sign-in', 'Hidden · reading paused'], ['zh-CN', '本机登录', '隐藏 · 不读']]) {
   test(`found and hidden rows are read whole (${locale})`, async ({ page }) => {
     const found = (id, extra) => reviewTool(id, { attached: false, status: 'waiting', actions: ['allow'], ...extra });

@@ -106,6 +106,7 @@ import ModelPlanWire
         try await app.editor.commit(TESurfaceEdit.dismissSubscription("cursor", true))
         XCTAssertEqual(try visibleRows().last?["dismissed"] as? Bool, true)
         XCTAssertEqual(try visibleRows().last?["actions"] as? [String], ["restore"])
+        XCTAssertEqual(try visibleRows().last?["hidden"] as? Bool, false, "A dismissal flag alone does not pause reading")
     }
 
     func testAnOpenedRowGivesTheDayOfAReadingThatIsNotFromToday() async throws {
@@ -229,6 +230,7 @@ import ModelPlanWire
             try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first { $0["id"] as? String == "kiro" })
         }
         XCTAssertEqual(try found()["attached"] as? Bool, false)
+        XCTAssertEqual(try found()["detected"] as? Bool, true)
         try await app.editor.commit(TESurfaceEdit.dismissSubscription("kiro", true))
         XCTAssertEqual(try found()["dismissed"] as? Bool, true)
         XCTAssertEqual(try found()["actions"] as? [String], ["restore"])
