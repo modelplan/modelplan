@@ -642,7 +642,7 @@ struct StatusNoticePresentation {
             switch row.cardReadingState {
             case .ok: state = .init("OK", "正常")
             case .loading: state = .init("Reading", "读取中")
-            case .stale: state = .init("Stale", "已过期")
+            case .stale: state = .init("Old reading", "旧读数")
             case .errorLastGood, .error: state = .init("Can't read", "读不到")
             }
             return .init(name: name,
@@ -2419,6 +2419,13 @@ struct StatusNoticePresentation {
         if usedUpDot.isHidden == visible { usedUpDot.isHidden = !visible }
         if !visible, usedUpDot.superview != nil, !show { usedUpDot.removeFromSuperview() }
     }
+    /// #2645: the widget's orange line is on the subscription an open Deck shows, and that one gets no card.
+    func refreshTEDeckMarks() {
+        let showing = console?.isShowing == true && console?.isClosing != true
+        var subscription: String?
+        if showing, case .subscription(let id)? = teDeckScope?() { subscription = id }
+        composition.dock.setTEDeck(showing: showing, subscriptionID: subscription)
+    }
     /// What the red dot shows now, for tests.
     var usedUpDotVisibleForTesting: Bool { usedUpDot.superview != nil && !usedUpDot.isHidden }
     /// G3-49: the icon's tooltip sits above every app window and drew over the porthole when a click left the
@@ -2431,6 +2438,7 @@ struct StatusNoticePresentation {
         composition.dock.ignitionCockpitState = console?.isShowing == true
             ? (console?.isDetached == true && !usesTEMenuBar ? .detachedOpen : .dockedOpen) : .closed
         composition.dock.teGlanceOpen = teGlance != nil && teEntry.glanceOpen
+        refreshTEDeckMarks()
         // G3-62: a tip shown for the ignition key goes when the cockpit opens, and stays away while it is open.
         dockHelp?.setCockpitShowing(statusTooltipHidden)
         guard let button = status?.button else { return }

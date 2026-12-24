@@ -213,6 +213,7 @@ public struct EngineMenuRefreshResult {
         get { clock.now }
         set { clock.now = newValue }
     }
+    private var returnTimeFeed: TEWidgetReturnTimeFeed?
     private var resetNotifier:EngineResetNotifier?
     private var desktopNotifier: EngineDesktopNotifier?
     private var desktopNoticeAttachment: UUID?
@@ -295,6 +296,14 @@ public struct EngineMenuRefreshResult {
         }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection
+        let returnTimeFeed = TEWidgetReturnTimeFeed(store: store, client: client) { [weak self] in
+            // Only an admitted face is redrawn: between a withdrawal and the next install, the install reads the values.
+            guard let self, self.admittedCache.isAdmissible(at: self.deadlineWall()) else { return }
+            self.dock.refreshDockContent()
+        }
+        self.returnTimeFeed = returnTimeFeed
+        dock.teReturnTimes = { [weak returnTimeFeed] in returnTimeFeed?.returnTimes ?? [:] }
+        dock.tePreviewReturnTimes = { [weak returnTimeFeed] at, members in returnTimeFeed?.preview(at: at, members: members) }
         // G3-136: the empty ring's one line comes from the same admitted rows as the menu.
         dock.emptyStationReason = { [weak self] in
             guard let self else { return nil }
@@ -613,5 +622,5 @@ public struct EngineMenuRefreshResult {
         desktopNoticeAttachment = nil
         desktopNotifier = nil
     }
-    public func stop() async { teSurfaces.stop(); finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); stopDesktopNotices(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
+    public func stop() async { returnTimeFeed?.stop(); returnTimeFeed = nil; teSurfaces.stop(); finishHeldReading(); activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); stopDesktopNotices(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
 }

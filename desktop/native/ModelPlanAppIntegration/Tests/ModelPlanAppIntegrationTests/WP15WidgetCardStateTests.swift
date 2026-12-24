@@ -59,7 +59,7 @@ enum WP15Rows {
     static func snapshot(_ members: [Member], base: Date, overage: Bool = false, sessionResetKnown: Bool = true,
                          sessionForecastKnown: Bool = true, weeklyRemaining: Double = 42,
                          weeklyResetKnown: Bool = true, weeklyForecastMinutes: Double? = nil,
-                         sessionRemaining: Double = 9,
+                         sessionRemaining: Double = 9, weeklyResetHours: Double = 58, lasting: [String] = [],
                          provider: (id: String, name: String, vendorKey: String)? = nil) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
@@ -107,7 +107,7 @@ enum WP15Rows {
                     session["validUntil"] = account["freshUntil"]
                 }
                 if overage { session["full"] = true }
-                let weeklyReset = weeklyResetKnown ? base.addingTimeInterval(2 * 86_400 + 10 * 3600) : nil
+                let weeklyReset = weeklyResetKnown ? base.addingTimeInterval(weeklyResetHours * 3600) : nil
                 var weekly = window(Self.weekly, remaining: weeklyRemaining, resets: weeklyReset, observed: observed, current: true)
                 if !weeklyResetKnown { weekly["validUntil"] = account["freshUntil"] }
                 account["windows"] = [session, weekly]
@@ -126,6 +126,10 @@ enum WP15Rows {
                     forecasts.append(["source": member.rawValue.lowercased(), "subscriptionRef": member.ref, "windowId": Self.weekly,
                                       "runsOutAt": stamp(base.addingTimeInterval(weeklyForecastMinutes * 60)), "pace": "tight",
                                       "basis": "recent-rate", "observedAt": stamp(observed)])
+                }
+                for windowID in lasting {
+                    forecasts.append(["source": member.rawValue.lowercased(), "subscriptionRef": member.ref, "windowId": windowID,
+                                      "runsOutAt": NSNull(), "pace": "on_track", "basis": "none", "observedAt": stamp(observed)])
                 }
             case .keptRecent, .keptOld, .keptReset, .keptNoReset:
                 let keptAge: TimeInterval
@@ -181,12 +185,63 @@ enum WP15Rows {
 }
 
 /// An engine that serves the WP-15 rows and counts the card's "重新读取" refresh requests.
+/// The widget form `surfaces/query` gives for one used-up subscription: a dimmed mark over a bar and the return time.
+func engineUsedUp(_ ref: String, hours: Double?, at: WireTimestamp? = nil) throws -> WireSurfaces {
+    let empty = try RowsText(en: "", zh: ""), back = try RowsText(en: "back", zh: "恢复")
+    let time = hours.map { String(Int($0)) } ?? "—"
+    let row = try WireSurfaceRow(kind: .subscription, memberId: ref, rowId: ref, markDimmed: true,
+        name: empty, plan: empty, label: back, labelLong: back, value: RowsText(en: time, zh: time),
+        unit: hours == nil ? empty : RowsText(en: "h", zh: "时"), detail: empty, mark: .none, emphasis: .value,
+        bar: WireSurfaceBar(lit: 0), peak: false, spoken: back)
+    let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
+                                 rows: [row], restRows: [], days: [])
+    return try WireSurfaces(glance: widget, widget: widget, at: at)
+}
+
+/// The widget form for one subscription in paid use: it keeps its number and carries the return time as its detail.
+func enginePaidUse(_ ref: String, zh: String, en: String) throws -> WireSurfaces {
+    let empty = try RowsText(en: "", zh: ""), week = try RowsText(en: "wk", zh: "周余")
+    let row = try WireSurfaceRow(kind: .subscription, memberId: ref, rowId: ref, markDimmed: false,
+        name: empty, plan: empty, label: week, labelLong: week, value: RowsText(en: "0", zh: "0"),
+        unit: RowsText(en: "%", zh: "%"), detail: RowsText(en: en, zh: zh), mark: .none, emphasis: .value,
+        bar: WireSurfaceBar(lit: 0), peak: false, spoken: week)
+    let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
+                                 rows: [row], restRows: [], days: [])
+    return try WireSurfaces(glance: widget, widget: widget)
+}
+
 actor WP15Engine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
     let store: EngineStore, rows: WireRowsSnapshot
     let context = EngineDeliveryContext(sessionID: "wp15", floor: .init(storeEpoch: "wp15", generation: 1), revision: 1)
     private(set) var refreshes = 0
-    init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
+    /// The `surfaces/query` reply; nil is an engine without the query.
+    let finished: WireSurfaces?
+    private(set) var asked: [[String]] = []
+    /// Numbers the request IDs, which are unique per query.
+    private var surfaceQueries = 0
+    /// The reply for a query about a previewed instant; without one, such a query is answered like any other.
+    private let previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)?
+    private(set) var previewedAt: [WireTimestamp] = []
+    init(store: EngineStore, rows: WireRowsSnapshot, finished: WireSurfaces? = nil,
+         previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)? = nil) {
+        self.store = store; self.rows = rows; self.finished = finished; self.previewed = previewed
+    }
+    func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
+        guard var finished else { throw EngineClientError.unsupportedCapability }
+        if let at = query.at, let previewed {
+            previewedAt.append(at)
+            finished = try previewed(at)
+        } else {
+            asked.append(query.order)
+        }
+        surfaceQueries += 1
+        let id = WireRequestID.string("wp15-surfaces-\(surfaceQueries)")
+        let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+            consentGeneration: 1, data: finished), delivery: context)
+        await store.consume(.response(requestID: id, .surfaces(reply)))
+        return .init(requestID: id)
+    }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         try await publishLifecycleConsent(store, for: context)
@@ -221,7 +276,10 @@ actor WP15Engine: EngineClient {
 
     private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .english,
                         sessionResetKnown: Bool = true, sessionForecastKnown: Bool = true,
-                        snapshot: WireRowsSnapshot? = nil) async throws -> (EngineDockMenuApplication, WP15Engine?) {
+                        snapshot: WireRowsSnapshot? = nil,
+                        finished: WireSurfaces? = nil,
+                        previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)? = nil) async throws
+        -> (EngineDockMenuApplication, WP15Engine?) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-card-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
@@ -233,7 +291,10 @@ actor WP15Engine: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
-            makeClient: { _, store in let value = WP15Engine(store: store, rows: rows); engine = value; return value },
+            makeClient: { _, store in
+                let value = WP15Engine(store: store, rows: rows, finished: finished, previewed: previewed)
+                engine = value; return value
+            },
             activateSettings: {})
         addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
@@ -281,18 +342,12 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(tile.selectedWindowID, WP15Rows.session)
             XCTAssertTrue(tile.atOverageLimit, "the pinned window still carries its own overage fact")
             let content = try card(app, member)
-            XCTAssertEqual(content.rows.first?.value, "Used up")
-            let basis = content.rows.first { $0.id == "te.basis" }?.value
-            let availability = content.rows.first { $0.id == "te.availability" }?.availability
-            if resetKnown {
-                XCTAssertEqual(basis, "in 2d 10h")
-                let band = try XCTUnwrap(availability)
-                XCTAssertEqual(band.usableThrough, 0)
-                XCTAssertEqual(try XCTUnwrap(band.restoresAt), 58.0 / (7 * 24), accuracy: 0.0001)
-            } else {
-                XCTAssertNil(basis, "the paid session's reset does not release the weekly limit")
-                XCTAssertNil(availability)
-            }
+            XCTAssertEqual(content.rows.first?.value, resetKnown ? "Used up, back in 2d 10h" : "Used")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, resetKnown ? "this one is certain" : "unknown",
+                           "the paid session's reset does not release the weekly limit")
+            XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, "used")
+            XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.session }?.value, "0%", "paid, not used up")
+            XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
         }
     }
 
@@ -323,14 +378,11 @@ actor WP15Engine: EngineClient {
             let sessionCard = try card(app, member)
 
             for content in [weeklyCard, sessionCard] {
-                XCTAssertEqual(content.rows.first?.value, "Est. out in 20m")
-                let band = try XCTUnwrap(content.rows.first { $0.id == "te.availability" }?.availability)
-                XCTAssertEqual(try XCTUnwrap(band.usableThrough), 20.0 / (7 * 24 * 60), accuracy: 0.0001)
-                if resetKnown {
-                    XCTAssertEqual(try XCTUnwrap(band.restoresAt), 58.0 / (7 * 24), accuracy: 0.0001)
-                } else {
-                    XCTAssertNil(band.restoresAt)
-                }
+                XCTAssertEqual(content.rows.first?.value, resetKnown ? "Out ~2 days early" : "Est. out in 20m")
+                // Without a reset there is no share of time left to state.
+                XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
+                               resetKnown ? "Week: 8% left, 35% of the time left" : nil)
+                XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
             }
         }
     }
@@ -350,7 +402,7 @@ actor WP15Engine: EngineClient {
                 (SettingsB20Edit.percentagePin(member.ref, .week), WP15Rows.weekly, 8.0, 4.0),
             ] {
                 _ = try await editor.commit(pin)
-                func checkForecast(minutes: Double, remaining: Double, tapeOffset: Double = 0) throws {
+                func checkForecast(minutes: Double, remaining: Double, weekly: Int, timeLeft: Int) throws {
                     let tile = try XCTUnwrap(view.presentedReadingsForChecks[member.ref])
                     XCTAssertFalse(tile.atOverageLimit)
                     XCTAssertEqual(tile.selectedWindowID, windowID)
@@ -362,21 +414,47 @@ actor WP15Engine: EngineClient {
                     XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).hasSuffix("\(Int(remaining.rounded()))% · \(conclusion)"))
 
                     let content = try card(app, member)
-                    XCTAssertEqual(content.rows.first?.value, conclusion)
-                    let band = try XCTUnwrap(content.rows.first { $0.id == "te.availability" }?.availability)
-                    XCTAssertEqual(try XCTUnwrap(band.usableThrough), minutes / (7 * 24 * 60), accuracy: 0.0001)
-                    if resetKnown {
-                        XCTAssertEqual(try XCTUnwrap(band.restoresAt), (58 * 60 - tapeOffset) / (7 * 24 * 60), accuracy: 0.0001)
-                    } else {
-                        XCTAssertNil(band.restoresAt)
-                    }
+                    XCTAssertEqual(content.rows.first?.value, resetKnown ? "Out ~2 days early" : conclusion)
+                    // The weekly window limits under either pin, so its figures stand on the second line.
+                    XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
+                                   resetKnown ? "Week: \(weekly)% left, \(timeLeft)% of the time left" : nil)
+                    XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
                 }
-                try checkForecast(minutes: 20, remaining: liveValue)
+                try checkForecast(minutes: 20, remaining: liveValue, weekly: 8, timeLeft: 35)
                 dock.setTETapePreview(base.addingTimeInterval(10 * 60))
-                try checkForecast(minutes: 10, remaining: previewValue, tapeOffset: 10)
+                try checkForecast(minutes: 10, remaining: previewValue, weekly: 4, timeLeft: 34)
                 dock.setTETapePreview(nil)
-                try checkForecast(minutes: 20, remaining: liveValue)
+                try checkForecast(minutes: 20, remaining: liveValue, weekly: 8, timeLeft: 35)
             }
+        }
+    }
+
+    /// #2850: a time-strip preview writes the engine's return time for the previewed instant, also where only the
+    /// forecast has used the quota up by then. Until the engine has answered, a known time stays and is never "—".
+    func testATimeStripPreviewWritesTheEngineReturnTimeForThatInstant() async throws {
+        let ref = WP15Rows.Member.tight.ref, tape = base.addingTimeInterval(3600)
+        let cases: [(weeklyRemaining: Double, forecastMinutes: Double?, live: String?)] = [(0, nil, "140h"), (8, 20, nil)]
+        for fixture in cases {
+            let snapshot = try WP15Rows.snapshot([.tight], base: base, sessionForecastKnown: false,
+                weeklyRemaining: fixture.weeklyRemaining, weeklyForecastMinutes: fixture.forecastMinutes)
+            let (app, engine) = try await launch([.tight], snapshot: snapshot,
+                finished: try engineUsedUp(ref, hours: 140),
+                previewed: { try engineUsedUp(ref, hours: 139, at: $0) })
+            let dock = app.composition.dock
+            func drawn() -> String? { dock.dockView.teReturnTextForChecks(ref) }
+            for _ in 0..<500 where drawn() != fixture.live { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(drawn(), fixture.live)
+
+            dock.setTETapePreview(tape)
+            XCTAssertEqual(drawn(), fixture.live, "the known time stays until the engine has answered")
+            for _ in 0..<500 where drawn() != "139h" { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(drawn(), "139h")
+            XCTAssertEqual(dock.dockView.teNumberTextForChecks(ref), "139h")
+            let previewedAt = await engine?.previewedAt
+            XCTAssertEqual(previewedAt?.last?.rawValue, ISO8601DateFormatter().string(from: tape))
+
+            dock.setTETapePreview(nil)
+            XCTAssertEqual(drawn(), fixture.live)
         }
     }
 
@@ -395,38 +473,45 @@ actor WP15Engine: EngineClient {
             let snapshot = try WP15Rows.snapshot([member], base: base, sessionResetKnown: fixture.sessionResetKnown,
                                                  weeklyRemaining: fixture.weekly, weeklyResetKnown: fixture.weeklyResetKnown,
                                                  weeklyForecastMinutes: 50, sessionRemaining: fixture.session)
-            let (app, _) = try await launch([member], snapshot: snapshot)
+            // The tile's return time is the engine's (#2850): a used-up tile's spoken state quotes it.
+            let finished: WireSurfaces? = try fixture.session == 0 ? engineUsedUp(member.ref, hours: fixture.recoveryHours) : nil
+            let (app, _) = try await launch([member], snapshot: snapshot, finished: finished)
             _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.percentagePin(member.ref, .fiveHour))
             let view = app.composition.dock.dockView
             let tile = try XCTUnwrap(view.presentedReadingsForChecks[member.ref])
+            if fixture.session == 0, fixture.recoveryHours != nil {
+                for _ in 0..<500 where view.teReturnTextForChecks(member.ref) == nil {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+            }
             let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + member.ref })
             let help = try XCTUnwrap(node.accessibilityHelp())
             let content = try card(app, member)
-            let band = content.rows.first { $0.id == "te.availability" }?.availability
+            XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
+            let basis = content.rows.first { $0.id == "te.basis" }?.value
+            XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.session }?.value,
+                           fixture.session == 0 ? "used" : "9%")
+            XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value,
+                           fixture.weekly == 0 ? "used" : "42%")
             if fixture.session == 0 {
-                XCTAssertEqual(content.rows.first?.value, "Used up")
+                let back = fixture.recoveryHours.map { $0 == 58 ? "2d 10h" : "2h" }
+                XCTAssertEqual(content.rows.first?.value, back.map { "Used up, back in " + $0 } ?? "Used")
                 XCTAssertNil(tile.widgetRunOutAt)
-                XCTAssertEqual(band?.usableThrough, fixture.recoveryHours == nil ? nil : 0)
-                let basis = content.rows.first { $0.id == "te.basis" }?.value
                 if let hours = fixture.recoveryHours {
                     let recovery = hours == 58 ? "in 2d 10h" : "in 2h"
-                    XCTAssertEqual(basis, recovery)
-                    XCTAssertTrue(help.hasSuffix("0% · Used up · \(recovery)"))
+                    XCTAssertEqual(basis, "this one is certain")
+                    // The card words its own row; the widget tile speaks the engine's whole hours (#2850).
+                    XCTAssertTrue(help.hasSuffix("0% · Used up · back in \(Int(hours))h"))
                 } else {
-                    XCTAssertNil(basis)
+                    XCTAssertEqual(basis, "unknown")
                     XCTAssertTrue(help.hasSuffix("0% · Used up"))
                 }
             } else {
-                XCTAssertEqual(content.rows.first?.value, "Est. out in 40m")
+                XCTAssertEqual(content.rows.first?.value, fixture.sessionResetKnown ? "Out ~1 h early" : "Est. out in 40m")
                 XCTAssertEqual(tile.widgetRunOutAt, base.addingTimeInterval(40 * 60))
                 XCTAssertTrue(help.hasSuffix("9% · Est. out in 40m"))
-                XCTAssertEqual(try XCTUnwrap(band?.usableThrough), 40.0 / (7 * 24 * 60), accuracy: 0.0001)
-            }
-            if let hours = fixture.recoveryHours {
-                XCTAssertEqual(try XCTUnwrap(band?.restoresAt), hours / (7 * 24), accuracy: 0.0001)
-            } else {
-                XCTAssertNil(band?.restoresAt)
+                XCTAssertEqual(basis, fixture.sessionResetKnown ? "5h: 9% left, 40% of the time left" : nil)
             }
         }
     }
@@ -466,7 +551,7 @@ actor WP15Engine: EngineClient {
     }
 
     /// D678 card20 leads with the estimate and gives each window its own reset time.
-    func testTECardLeadsWithTheEstimateAndKeepsBothWindowsAndTheAvailabilityBand() async throws {
+    func testTECardLeadsWithTheEstimateAndKeepsBothWindowsWithoutASevenDayStrip() async throws {
         for language in [SettingsLanguage.english, .chinese] {
             let (app, _) = try await launch([.tight], language: language)
             let en = language == .english
@@ -475,25 +560,28 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(content.sourceAndAge, en ? "Updated 2 min ago" : "2 分钟前更新", "the header is only the age")
             XCTAssertEqual(content.stateLabel, "")
             let five = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.session })
-            let conclusion = en ? "Est. out in 40m" : "预计40 分钟后用完"
+            let conclusion = en ? "Out ~1 h early" : "! 5时额预计早用完约 1 小时"
             XCTAssertEqual(content.rows.first?.id, "te.conclusion")
             XCTAssertEqual(content.rows.first?.value, conclusion)
-            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, en ? "Estimate at the recent pace" : "按近期速度估算")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
+                           en ? "5h: 9% left, 40% of the time left" : "5时额剩 9%，时间还剩 40%")
             XCTAssertEqual(five.value, "9%"); XCTAssertEqual(five.detail, en ? "in 2h" : "2时后")
             XCTAssertEqual(try XCTUnwrap(five.timeLeftFraction), 2.0 / 5, accuracy: 0.0001)
             XCTAssertEqual(five.secondLine, "")
             XCTAssertTrue(five.emphasised, "the tightest row is lit"); XCTAssertEqual(five.tone, .critical)
             let week = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.weekly })
             XCTAssertEqual(week.value, "42%"); XCTAssertEqual(week.detail, en ? "in 2d 10h" : "2天10时后"); XCTAssertFalse(week.emphasised)
+            XCTAssertEqual(week.label, en ? "Week" : "周")
             XCTAssertEqual(week.secondLine, "")
             XCTAssertNil(content.rows.first { $0.id == "today" })
-            let order = content.rows.map(\.id)
-            XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: "reserve")), try XCTUnwrap(order.firstIndex(of: "te.availability")))
-            let band = try XCTUnwrap(content.rows.first { $0.id == "te.availability" }?.availability)
-            XCTAssertEqual(try XCTUnwrap(band.usableThrough), 40.0 / (7 * 24 * 60), accuracy: 0.0001)
-            XCTAssertEqual(try XCTUnwrap(band.restoresAt), 2.0 / (7 * 24), accuracy: 0.0001)
-            XCTAssertEqual(content.rows.first { $0.id == "reserve" }?.detail,
-                           en ? "exp in 30h" : "1天6时后到期")
+            XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
+            let reserve = try XCTUnwrap(content.rows.first { $0.id == "reserve" })
+            XCTAssertEqual(reserve.label, en ? "Reserve" : "储备")
+            XCTAssertEqual(reserve.value, en ? "1" : "1 次")
+            XCTAssertEqual(reserve.detail, en ? "expires in 1d 6h" : "1天6时后到期")
+            let words = content.rows.flatMap { [$0.label, $0.value, $0.detail, $0.secondLine] }
+            XCTAssertFalse(words.contains { word in ["先用", "改用", "建议"].contains { word.contains($0) } },
+                           "the card states facts and never advises")
             XCTAssertFalse(content.rows.contains { $0.kind == .alert || $0.id.hasPrefix("next.") })
             XCTAssertEqual(content.rows.filter { [$0.value, $0.detail, $0.secondLine].contains(conclusion) }.count, 1)
             XCTAssertEqual(content.actionLabel, "")
@@ -516,13 +604,13 @@ actor WP15Engine: EngineClient {
             let (app, _) = try await launch([.tight], language: language, sessionForecastKnown: false)
             let en = language == .english
             let content = try card(app, .tight)
-            XCTAssertEqual(content.rows.first?.value, en ? "Quota available" : "当前额度可用")
+            XCTAssertEqual(content.rows.first?.value, en ? "Quota available" : "当前额度可用", "no forecast is no claim")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
+                           en ? "5h: 9% left, 40% of the time left" : "5时额剩 9%，时间还剩 40%")
             let session = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.session })
             XCTAssertEqual(session.value, "9%")
             XCTAssertEqual(session.detail, en ? "in 2h" : "2时后")
-            let band = try XCTUnwrap(content.rows.first { $0.id == "te.availability" }?.availability)
-            XCTAssertNil(band.usableThrough)
-            XCTAssertEqual(try XCTUnwrap(band.restoresAt), 2.0 / (7 * 24), accuracy: 0.0001)
+            XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
         }
     }
 
@@ -530,22 +618,235 @@ actor WP15Engine: EngineClient {
     func testKeptCardsShowTheirNumbersAndAgeWithoutBadgeOrAlert() async throws {
         let (app, _) = try await launch([.keptRecent, .keptOld, .keptReset], language: .chinese)
         let recent = try card(app, .keptRecent)
-        XCTAssertEqual(recent.sourceAndAge, "30 分钟前更新"); XCTAssertEqual(recent.stateLabel, "")
+        XCTAssertEqual(recent.plan, "Pro · 30 分钟前读到", "the header keeps the plan beside the age")
+        XCTAssertTrue(recent.planKeepsWidth, "the name gives way to them")
+        XCTAssertEqual(recent.sourceAndAge, "", "and is said once"); XCTAssertEqual(recent.stateLabel, "")
         let week = try XCTUnwrap(recent.rows.first { $0.id == "quota:" + WP15Rows.weekly })
         XCTAssertEqual(week.value, "63%"); XCTAssertEqual(week.tone, .unknown); XCTAssertEqual(week.detail, "5天5时后")
         XCTAssertEqual(week.secondLine, "", "a kept reading makes no claim on line 2")
         XCTAssertFalse(recent.rows.contains { $0.kind == .alert }, "a kept reading never alerts")
-        XCTAssertEqual(recent.rows.first?.value, "上次读数")
-        XCTAssertEqual(recent.rows.first { $0.id == "te.basis" }?.value, "30 分钟前更新")
+        XCTAssertEqual(recent.rows.first?.value, "周额上次剩 63%")
+        XCTAssertNil(recent.rows.first { $0.id == "te.basis" })
         XCTAssertNil(recent.rows.first { $0.id == "today" }, "no today half: no today row, never -- · -- t/s")
+        XCTAssertFalse(recent.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
         XCTAssertEqual(recent.actionLabel, "")
         let old = try card(app, .keptOld)
-        XCTAssertEqual(old.sourceAndAge, "3 小时前更新", "x 小时前更新 after the first hour")
+        XCTAssertEqual(old.plan, "Pro · 上次 " + TEWidgetTime.lastRead(base.addingTimeInterval(-3 * 3600), now: base, chinese: true),
+                       "a clock time after the first hour")
+        XCTAssertEqual(old.sourceAndAge, "")
         let oldWeek = try XCTUnwrap(old.rows.first { $0.id == "quota:" + WP15Rows.weekly })
         XCTAssertEqual(oldWeek.value, "63%"); XCTAssertEqual(oldWeek.tone, .unknown, "dimmed")
         let reset = try card(app, .keptReset)
         XCTAssertEqual(reset.rows.first { $0.id == "quota:" + WP15Rows.session }?.value, "--")
         XCTAssertEqual(reset.rows.first { $0.id == "quota:" + WP15Rows.session }?.detail, "", "no reset text for a passed reset")
+    }
+
+    func testTECardSaysHowManyDaysEarlyTheWeeklyQuotaRunsOut() async throws {
+        let member = WP15Rows.Member.tight
+        for language in [SettingsLanguage.english, .chinese] {
+            let snapshot = try WP15Rows.snapshot([member], base: base, sessionForecastKnown: false, weeklyRemaining: 8,
+                                                 weeklyForecastMinutes: 120, weeklyResetHours: 74)
+            let (app, _) = try await launch([member], language: language, snapshot: snapshot)
+            let content = try card(app, member)
+            XCTAssertEqual(content.rows.first?.value,
+                           language == .english ? "Out ~3 days early" : "! 周额预计早用完约 3 天")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
+                           language == .english ? "Week: 8% left, 44% of the time left" : "周额剩 8%，时间还剩 44%")
+        }
+    }
+
+    func testTECardSaysItLastsOnlyWhenTheEngineSaysSoForEveryWindow() async throws {
+        let member = WP15Rows.Member.tight
+        for language in [SettingsLanguage.english, .chinese] {
+            let en = language == .english
+            for windows in [[WP15Rows.session, WP15Rows.weekly], [WP15Rows.session]] {
+                let snapshot = try WP15Rows.snapshot([member], base: base, sessionForecastKnown: false, lasting: windows)
+                let (app, _) = try await launch([member], language: language, snapshot: snapshot)
+                let content = try card(app, member)
+                let lasts = windows.count == 2
+                XCTAssertEqual(content.rows.first?.value, lasts ? (en ? "5-hour lasts to its reset" : "5时额够用到恢复")
+                               : (en ? "Quota available" : "当前额度可用"))
+                XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
+                               lasts ? (en ? "quota left 9%, time left 40%" : "额度剩 9%，时间剩 40%")
+                               : (en ? "5h: 9% left, 40% of the time left" : "5时额剩 9%，时间还剩 40%"))
+            }
+        }
+    }
+
+    func testTECardSaysTheUsedUpQuotaAndWhenItIsBackInChinese() async throws {
+        let member = WP15Rows.Member.tight
+        for resetKnown in [true, false] {
+            let snapshot = try WP15Rows.snapshot([member], base: base, weeklyRemaining: 0, weeklyResetKnown: resetKnown)
+            let (app, _) = try await launch([member], language: .chinese, snapshot: snapshot)
+            let content = try card(app, member)
+            XCTAssertEqual(content.rows.first?.value, resetKnown ? "周额已用完，2天10时后恢复" : "用完")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, resetKnown ? "这是确定的" : "时间未知")
+            XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, "用完")
+        }
+    }
+
+    /// The TE card of one supplied row.
+    private func suppliedCard(_ row: DockContentRow, language: SettingsLanguage) async throws -> DockCardContent {
+        let subscription = SettingsSubscription(id: row.input.id, name: .init(row.input.name, row.input.name))
+        let provider = FixedDockContent(.init(snapshot: .init(inputs: [row.input], subscriptions: [subscription],
+                                                              presentationRows: [row.input.id: row])))
+        let wall = base
+        let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, contentProvider: provider,
+                                         usesTEWidget: true)
+        addTeardownBlock { @MainActor in host.close() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-supplied-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
+        _ = try await store.update { $0.language = language }
+        let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
+        await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
+        return try XCTUnwrap(host.cardContent(for: row.input.id, at: wall))
+    }
+
+    /// An old reading comes before "used up": at 0 % it says what it was, never that this is certain.
+    func testTECardSaysAnOldReadingAtZeroAsOldNotAsCertain() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let en = language == .english
+            let reset = base.addingTimeInterval(2 * 86_400)
+            var week = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 0,
+                                            resetsAt: reset, durationSeconds: 604_800)
+            week.validity = .retained(observedAt: base.addingTimeInterval(-1800), until: reset)
+            let input = DockInstrumentInput(id: "kept", name: "Kept", windows: [week])
+            let row = DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro", cardReadingState: .stale)
+            let content = try await suppliedCard(row, language: language)
+            XCTAssertEqual(content.rows.first?.value, en ? "Weekly was 0%" : "周额上次剩 0%")
+            XCTAssertNil(content.rows.first { $0.id == "te.basis" }, "nothing is certain about an old reading")
+            XCTAssertEqual(content.plan, en ? "Pro · read 30 min ago" : "Pro · 30 分钟前读到")
+        }
+    }
+
+    /// The header of an old card shows the whole plan and reading time; a long name is what gets cut.
+    func testTECardHeaderCutsTheNameBeforeThePlanAndTheReadingTime() throws {
+        for (plan, keeps) in [("Max · read 25 min ago", true), ("Max · 25 分钟前读到", true), ("Max · read 25 min ago", false)] {
+            var content = DockCardContent(subscriptionID: "kept", name: "A subscription with a very long name", plan: plan,
+                                          rows: [.init(id: "te.conclusion", kind: .event, label: "", value: "Weekly was 0%")])
+            content.planKeepsWidth = keeps
+            let view = DockCardView(frame: .zero)
+            var style = DockCardStyle()
+            style.width = 240
+            style.teFont = StaticDockPreviewHost.teWidgetFont
+            try view.apply(content, style: style)
+            func field(_ id: String, in root: NSView) -> NSTextField? {
+                if let field = root as? NSTextField, field.accessibilityIdentifier() == "dock.card.text." + id { return field }
+                return root.subviews.lazy.compactMap { field(id, in: $0) }.first
+            }
+            let shown = try XCTUnwrap(field("plan", in: view)), name = try XCTUnwrap(field("name", in: view))
+            XCTAssertEqual(shown.frame.width >= shown.fittingSize.width, keeps, "\(plan) \(keeps)")
+            XCTAssertLessThan(name.frame.width, name.fittingSize.width, "the name is what gets cut")
+            XCTAssertLessThanOrEqual(name.frame.maxX, shown.frame.minX)
+        }
+    }
+
+    /// A widget with no rows draws what its stated reason allows: "+ Add" only for no subscriptions.
+    func testAnEmptyTEWidgetDrawsItsReason() async throws {
+        let wall = base
+        let cases: [(String?, TEWidgetEmpty)] = [
+            (WidgetCardText.noSubscriptions.value(.english), .noSubscriptions), (WidgetCardText.stillReading.value(.english), .reading),
+            (WidgetCardText.noReadingYet.value(.english), .held), (nil, .held),
+        ]
+        for (reason, expected) in cases {
+            let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false,
+                                             contentProvider: FixedDockContent(.init(snapshot: .init(inputs: []))), usesTEWidget: true)
+            defer { host.close() }
+            host.emptyStationReason = { reason }
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-empty-" + UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+            let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
+            let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
+            await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
+            XCTAssertEqual(host.dockView.teEmptyForChecks, expected, reason ?? "no stated reason")
+        }
+    }
+
+    /// The engine's TE pass leaves a member without consent off the widget, so this card is built from a supplied catalogue.
+    func testTECardAsksForConsentInTheDecidedWords() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let input = DockInstrumentInput(id: "asks", name: "Asks", windows: [])
+            let row = DockContentRow(input: input, reason: "Reading permission required", nextStep: "")
+            let subscription = SettingsSubscription(id: "asks", name: .init("Asks", "Asks"), source: .denied)
+            let provider = FixedDockContent(.init(snapshot: .init(inputs: [input], subscriptions: [subscription],
+                                                                  presentationRows: [input.id: row])))
+            let wall = base
+            let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, contentProvider: provider,
+                                             usesTEWidget: true)
+            defer { host.close() }
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-consent-" + UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+            let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
+            _ = try await store.update { $0.language = language }
+            let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
+            await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
+            let content = try XCTUnwrap(host.cardContent(for: "asks", at: wall))
+            XCTAssertEqual(content.rows.first?.value, language == .english ? "Waiting for consent" : "等你同意")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
+                           language == .english ? "Click to see what would be read" : "点这一格，看要读什么")
+        }
+    }
+
+    func testTECardSaysPayAsYouGoPeakAndMainModelInTheDecidedWords() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let en = language == .english
+            var input = DockInstrumentInput(id: "paid", name: "Paid", windows: [])
+            input.dataState = .fresh
+            var row = DockContentRow(input: input, reason: "", nextStep: "")
+            row.payAsYouGo = true
+            row.paidToday = "≈$3.4"
+            row.peaks = [DockPeakWindow(from: base.addingTimeInterval(-3600), to: base.addingTimeInterval(3600))]
+            let provider = FixedDockContent(.init(snapshot: .init(inputs: [input], subscriptions: [], presentationRows: [input.id: row])))
+            let wall = base
+            let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, contentProvider: provider,
+                                             usesTEWidget: true)
+            defer { host.close() }
+            host.tePrimaryModel = { _, _ in "Sol 6.2 ★H" }
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-payg-" + UUID().uuidString)
+            addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+            let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
+            _ = try await store.update { $0.language = language }
+            let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
+            await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
+            let content = try XCTUnwrap(host.cardContent(for: "paid", at: wall))
+            XCTAssertEqual(content.rows.first?.value, en ? "Pay as you go" : "按量付费，没有额度")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, en ? "Today ≈$3.4" : "今天 ≈$3.4")
+            let peak = try XCTUnwrap(content.rows.first { $0.id == "te.peak" })
+            XCTAssertEqual(peak.label, en ? "Peak" : "高峰")
+            XCTAssertEqual(peak.value, TEWidgetCardWords.peakNow(until: base.addingTimeInterval(3600), chinese: !en))
+            let model = try XCTUnwrap(content.rows.first { $0.id == "te.primaryModel" })
+            XCTAssertEqual(model.label, en ? "Main model" : "主力型号")
+            XCTAssertEqual(model.value, "Sol 6.2 ★H")
+        }
+    }
+
+    /// #2645: a card that is open for the subscription the Deck starts to show goes away; another one stays.
+    func testOpenCardGoesWhenTheDeckShowsItsSubscription() async throws {
+        let (app, _) = try await launch([.tight])
+        let host = app.composition.dock, id = WP15Rows.Member.tight.ref
+        try presentSyntheticHostCard(host, id: id)
+        XCTAssertFalse(host.card.isHidden)
+        host.teCardAllowed = { $0 != id }
+        host.setTEDeck(showing: true, subscriptionID: "another")
+        XCTAssertFalse(host.card.isHidden)
+        host.setTEDeck(showing: true, subscriptionID: id)
+        XCTAssertTrue(host.card.isHidden)
+    }
+
+    func testEarlyGapAndReadingAgeWords() {
+        let reset = base.addingTimeInterval(10 * 86_400)
+        let gaps: [(TimeInterval, String, String)] = [
+            (20 * 60, "20 min", "20 分钟"), (5 * 3600, "5 h", "5 小时"), (24 * 3600, "1 day", "1 天"), (72 * 3600, "3 days", "3 天"),
+        ]
+        for (seconds, english, chinese) in gaps {
+            XCTAssertEqual(StaticDockPreviewHost.teEarlyGap(from: reset.addingTimeInterval(-seconds), to: reset, english: true), english)
+            XCTAssertEqual(StaticDockPreviewHost.teEarlyGap(from: reset.addingTimeInterval(-seconds), to: reset, english: false), chinese)
+        }
+        XCTAssertNil(StaticDockPreviewHost.teEarlyGap(from: reset, to: reset, english: true))
+        let observed = base.addingTimeInterval(-25 * 60)
+        XCTAssertEqual(StaticDockPreviewHost.teReadingAge(observedAt: observed, now: base, english: true), "read 25 min ago")
+        XCTAssertEqual(StaticDockPreviewHost.teReadingAge(observedAt: observed, now: base, english: false), "25 分钟前读到")
     }
 
     /// b14-owner-39: an unreadable subscription without a reading stays available in Subscriptions.
@@ -630,4 +931,10 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(rows("codex", zai, now: "2026-12-08T21:37:00Z", english: true), ["Next", "Tomorrow 02:20 5h reset"])
         XCTAssertEqual(rows("zai", [try peak("zai", "confirmed")], now: "2026-12-08T21:37:00Z", english: true)[1], "22:00 Peak starts · lasts 4h")
     }
+}
+
+@MainActor private final class FixedDockContent: DockContentProvider {
+    private let value: DockContent
+    init(_ value: DockContent) { self.value = value }
+    func makeContent(_ context: DockContentContext) -> DockContent { value }
 }
