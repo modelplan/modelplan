@@ -7,7 +7,7 @@
 // never downloads modules; if go cannot resolve them from the local cache the step is a recorded SKIP (CI runs it), not a failure.
 // Selected by the diff alone: skill copies, GUI-map script tests, and up to 3 WebKit specs that changed or import a changed
 // module (one file at a time; "CI will run" names the other related specs; --all-webkit runs every spec). Missing WebKit skips selected specs;
-// --strict refuses the stamp. A change under desktop/cockpit/src runs the whole cockpit unit suite. The PR-body check runs main's gate code and tables.
+// --strict refuses the stamp. A change under desktop/, schema/ or testdata/ runs the whole cockpit unit suite. The PR-body check runs main's gate code and tables.
 // Every affected reader route has its registered inputs checked. Reader route contracts run locally only for routes whose own files changed (reader, fixtures, own test), up to 3; contracts
 // affected through shared files, and routes past the cap, are counted in a "CI will run" note (ci.yml runs every affected one).
 // Go runs -short tests for changed packages and vets those packages plus importers (all packages for a module change).
@@ -27,6 +27,8 @@ export const STAMP_HEADER = "preflight v1";
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
 const LANGUAGE_AUDIT = `${COCKPIT_UNIT}host-strings.test.mjs`;
 const BROWSER = "desktop/tests/cockpit/browser/";
+// Many cockpit unit tests read files outside desktop/cockpit (#2933), so any change here runs all of them.
+const COCKPIT_SUITE_INPUTS = /^(desktop|schema|testdata)\//;
 export const WEBKIT_CAP = 3;
 export const ROUTE_CAP = 3;
 const SKILL_PATHS = ["skills/model-plan/", "claude-code/skills/", "codex/skills/", "scripts/package-skill.mjs"];
@@ -134,9 +136,9 @@ function routeContractChecks({ id, test }) {
   });
 }
 
-// Pure selection. input: changed (repo-relative paths), cockpitTests {path: [imported paths]},
+// Pure selection. input: changed (repo-relative paths), cockpitTests [unit test paths],
 // scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
-export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, yamlAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null }) {
+export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goAvailable = false, pythonAvailable = true, yamlAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null }) {
   const checks = [
     { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
@@ -144,7 +146,7 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
   const changedSet = new Set(changed);
   const nodeTest = (name, files) => files.length && checks.push({ name, kind: "run", cmd: "node", args: ["--test", ...files] });
 
-  if (changed.some((f) => f.startsWith("desktop/cockpit/") || f.startsWith(COCKPIT_UNIT))) {
+  if (changed.some((f) => COCKPIT_SUITE_INPUTS.test(f))) {
     // Unit tests import the compiled output; rebuild it from this commit's TypeScript (what `npm test` does) so a missing
     // build cannot fail and a stale ignored build cannot pass.
     const cockpit = "desktop/cockpit";
@@ -153,18 +155,7 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
     checks.push({ name: "cockpit livery check", kind: "run", cmd: "node", args: ["sync-livery.mjs", "--check"], cwd: cockpit });
     checks.push({ name: "cockpit compile", kind: "run", cmd: "node", args: ["node_modules/typescript/bin/tsc"], cwd: cockpit, clean: `${cockpit}/.tmp/compiled` });
     checks.push({ name: "cockpit language audit", kind: "run", cmd: "node", args: ["--test", LANGUAGE_AUDIT] });
-    // A change under src/ or shared/ runs the whole suite (13 s on a hosted runner): guards such as bundle.test.mjs read every source file
-    // and import none, so no import graph selects them.
-    const wholeSuite = changed.some((f) => f.startsWith("desktop/cockpit/src/") || f.startsWith("desktop/cockpit/shared/"));
-    const related = Object.keys(cockpitTests)
-      .filter((t) => t !== LANGUAGE_AUDIT)
-      .filter((t) => {
-        if (wholeSuite || changedSet.has(t)) return true;
-        const imports = cockpitTests[t].flatMap((p) => [p, ...changed.filter((c) => c.startsWith(`${p}/`))]);
-        return imports.some((p) => changedSet.has(p)) || changed.some((c) => c.startsWith("desktop/cockpit/") && stem(c) === stem(t));
-      })
-      .sort();
-    nodeTest(wholeSuite ? "cockpit unit tests (whole suite)" : "cockpit unit tests for changed files", related);
+    nodeTest("cockpit unit tests (whole suite)", cockpitTests.filter((t) => t !== LANGUAGE_AUDIT).sort());
   }
   if (changed.some((f) => f.startsWith("desktop/native/") || f.startsWith("desktop/cockpit/study/rocket-r1/strings/") || f.startsWith("desktop/cockpit/shared/runtime/strings/") || f.startsWith("scripts/check-i18n-pairs") || f === "scripts/i18n-pairs-allow.json")) {
     checks.push({ name: "i18n pairs", kind: "run", cmd: "node", args: ["scripts/check-i18n-pairs.mjs"] });
@@ -455,9 +446,7 @@ async function main() {
     const snapModules = resolve(snap, "desktop/cockpit/node_modules");
     if (existsSync(resolve(userModules, "typescript")) && !existsSync(snapModules)) symlinkSync(userModules, snapModules);
     const list = (dir, ok) => (existsSync(resolve(snap, dir)) ? readdirSync(resolve(snap, dir)).filter(ok).map((f) => `${dir}${f}`) : []);
-    const cockpitTests = Object.fromEntries(
-      list(COCKPIT_UNIT, (f) => f.endsWith(".test.mjs")).map((t) => [t, importedPaths(t, readFileSync(resolve(snap, t), "utf8"))]),
-    );
+    const cockpitTests = list(COCKPIT_UNIT, (f) => f.endsWith(".test.mjs"));
     const scriptTests = Object.fromEntries(
       [...list("scripts/tests/", (f) => f.endsWith(".test.mjs")), ...list("scripts/", (f) => f.endsWith(".test.mjs"))].map((t) => [t, readFileSync(resolve(snap, t), "utf8")]),
     );

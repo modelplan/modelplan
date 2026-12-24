@@ -3531,7 +3531,24 @@
     {
       "file": "WireSurface.json",
       "type": "WireSurface",
-      "optional": [],
+      "optional": [
+        {
+          "field": "rangeDays",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "columns",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "state",
         "title",
@@ -3587,6 +3604,37 @@
       ]
     },
     {
+      "file": "WireSurfaceCell.json",
+      "type": "WireSurfaceCell",
+      "optional": [
+        {
+          "field": "bar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "value",
+        "unit",
+        "detail",
+        "detailShort",
+        "mark",
+        "emphasis"
+      ]
+    },
+    {
+      "file": "WireSurfaceColumns.json",
+      "type": "WireSurfaceColumns",
+      "optional": [],
+      "required": [
+        "short",
+        "long"
+      ]
+    },
+    {
       "file": "WireSurfaceDay.json",
       "type": "WireSurfaceDay",
       "optional": [
@@ -3626,6 +3674,22 @@
         },
         {
           "field": "bar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "short",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "long",
           "omission": true,
           "null": false,
           "wrongType": false,

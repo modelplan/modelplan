@@ -3,13 +3,27 @@
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
+import { acceptanceFixture } from '../acceptance-fixture.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
-import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+import { withEffortComparisons, withFiveEffortSessions } from '../te-comparison-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
 const now = new Date('2026-11-04T12:00:00Z');
 const pictures = process.env.TE_TAPE_PICTURES;
+
+/** Codex's weekly reset is the next event, at 13:00. */
+const codexWeekAtOne = data => {
+  data.projection.rows[0].accounts[0].windows.find(window => window.id === 'week').resetsAt = '2026-11-04T13:00:00Z';
+};
+/** The prototype's second subscription. The shared scenarios list ZCode only on their third key page. */
+const withZCodeSecond = data => {
+  const zcode = acceptanceFixture('nine').data.projection.rows.find(row => row.id === 'zcode');
+  data.projection.rows[1] = { ...zcode, name: { en: 'ZCode', zh: 'ZCode' }, order: 2 };
+  data.subscriptions = data.projection.rows.map(row => ({
+    subscriptionRef: row.accounts[0].subscriptionRef, accounts: [{ tool: row.id, account: row.accounts[0] }],
+  }));
+};
 
 async function open(page, look = {}, customize = () => {}, fixture = 'normal') {
   const { scene, mut } = FIXTURES[fixture].skin;
@@ -251,6 +265,7 @@ for (const locale of ['en', 'zh-CN']) {
 for (const reduceMotion of [false, true]) {
   test(`B2 the announced reset reason takes the conclusion line, ${reduceMotion ? 'reduced motion' : 'motion'}`, async ({ page }) => {
     await open(page, { locale: 'en', reduceMotion }, data => {
+      codexWeekAtOne(data);
       const reset = new Date(+now + 3_600_000).toISOString();
       data.details.resetEvents = [{ version: 1, id: 'reason-line', rowId: 'codex', provider: 'openai', status: 'announced',
         kind: 'direct_reset', planIds: [data.projection.rows[0].accounts[0].plan.id], publishedAt: now.toISOString(),
@@ -300,7 +315,7 @@ for (const locale of ['en', 'zh-CN']) {
 }
 
 test('turning the knob goes back to now first', async ({ page }) => {
-  const deck = await open(page, {}, data => { withEffortComparisons(data); });
+  const deck = await open(page, {}, data => { withEffortComparisons(withFiveEffortSessions(data)); });
   await deck.tape.press('Shift+ArrowRight');
   await page.locator('[data-role=te-detent-key]:not(:disabled)[aria-pressed=false]').first().press('Enter');
   expect((await deck.said('deckTape')).at(-1)).toBe('now');
@@ -349,6 +364,7 @@ test('Home tape keeps a long accessible name in its own column in both finishes 
     for (const locale of ['en', 'zh-CN']) {
       const page = await browser.newPage({ timezoneId: 'UTC' });
       await open(page, { theme, locale }, data => {
+        withZCodeSecond(data);
         data.projection.rows.find(row => row.id === 'zcode').name = { en: name, zh: name };
       });
       const lane = page.getByRole('group', { name, exact: true });
@@ -509,7 +525,7 @@ test('TS-12 dragging snaps with hysteresis and rounds a free release', async ({ 
 });
 
 test('TS-03 TS-04 TS-05 next and previous preview the same event as the conclusion', async ({ page }) => {
-  await open(page);
+  await open(page, {}, codexWeekAtOne);
   const previous = page.getByRole('button', { name: '上一件' });
   const next = page.getByRole('button', { name: '下一件' });
   const conclusion = page.locator('.te-quota-conclusion');
@@ -814,6 +830,7 @@ test('P2-49 hovering a strip mark shows its legend without starting a preview', 
 
 test('P2-51 the ZCode peak is hatched visibly today and in seven days, and not on thirty', async ({ page }) => {
   const deck = await open(page, { locale: 'en' }, data => {
+    withZCodeSecond(data);
     data.details.peaks = [
       { rowId: 'zcode', status: 'confirmed', startsAt: '2026-11-04T14:00:00Z', endsAt: '2026-11-04T18:00:00Z' },
       { rowId: 'zcode', status: 'tentative', startsAt: '2026-11-04T19:00:00Z', endsAt: '2026-11-04T22:00:00Z' },
@@ -862,5 +879,140 @@ test('P2-49 the strip paints forecasts dotted and distinguishes open announcemen
     await solidMark.evaluate(node => getComputedStyle(node).backgroundColor));
   await openMark.click();
   await expect.poll(deck.moment).toContain('16:00');
-  await expect(page.locator('.te-quota-conclusion')).toContainText('(unconfirmed)');
+  // #2919: the whole sentence does not fit beside the preview's plate and keys, so the line drops "(unconfirmed)", as
+  // the approved design does (design review of #2947). The hollow mark and the full text in the title still say it.
+  const conclusion = page.locator('.te-quota-conclusion');
+  await expect(conclusion.locator('[data-compact]')).toHaveText('announced reset');
+  await expect(conclusion).toHaveAttribute('title', /Codex announced reset \(unconfirmed\)/);
+  await expect(conclusion.locator('.te-tape-event-mark')).toHaveAttribute('data-mark', '◇');
+  expect(await conclusion.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
+
+// The pointer's label and the ruler's words that are still painted and meet it.
+const covered = page => page.evaluate(() => {
+  const tip = document.querySelector('.te-tape-tip'), label = tip.getBoundingClientRect();
+  const painted = [...document.querySelectorAll('[data-role=tape-day]')].filter(tick => {
+    const style = getComputedStyle(tick);
+    return style.visibility !== 'hidden' && style.opacity !== '0';
+  });
+  return {
+    shown: !tip.hidden, text: tip.textContent,
+    hit: painted.filter(tick => {
+      const box = tick.getBoundingClientRect();
+      return box.right > label.left && box.left < label.right && box.bottom > label.top && box.top < label.bottom;
+    }).map(tick => tick.textContent),
+  };
+});
+// The first visit's help text takes ruler words away on its own; these readings are taken without it.
+const helpSeen = page => page.addInitScript(() => localStorage.setItem('te-tape-hover-help', '1'));
+
+for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+  test(`#2926 the pointer label never meets an hour tick or a day name: ${locale}, ${theme}`, async ({ page }) => {
+    await helpSeen(page);
+    const deck = await open(page, { locale, theme });
+    for (const range of ['today', '7d']) {
+      await page.locator(`[data-role=te-range-key][data-act="${range}"]`).click();
+      await expect(deck.tape).toHaveAttribute('data-range', range);
+      const words = await page.locator('[data-role=tape-day]').evaluateAll(ticks => ticks.map(tick => {
+        const box = tick.getBoundingClientRect();
+        return { text: tick.textContent, left: box.left, right: box.right };
+      }));
+      // Today has hour ticks and the next day's name; seven days has day names only.
+      expect(words.length).toBeGreaterThan(range === 'today' ? 3 : 5);
+      for (const word of words) {
+        // On the word and just to either side of it, as far as the pointer can go on the band.
+        for (const at of [(word.left + word.right) / 2, word.left - 8, word.right + 8]) {
+          const spot = Math.max(deck.band.x + 1, Math.min(deck.band.x + deck.band.width - 1, at));
+          await page.mouse.move(spot, deck.y);
+          const found = await covered(page);
+          expect(found.shown).toBe(true);
+          expect(found.hit, `${range}: ${found.text} next to ${word.text}`).toEqual([]);
+        }
+      }
+      // A word the label no longer meets comes back.
+      await page.mouse.move(0, 0);
+      await expect(page.locator('.te-tape-tip')).toBeHidden();
+      for (const tick of await page.locator('[data-role=tape-day]').all()) await expect(tick).toBeVisible();
+    }
+  });
+}
+
+test('#2926 on thirty days the pointer label carries its date and stays on the ruler', async ({ page }) => {
+  await helpSeen(page);
+  const deck = await open(page, { locale: 'en' });
+  await page.locator('[data-role=te-range-key][data-act="30d"]').click();
+  await expect(deck.tape).toHaveAttribute('data-range', '30d');
+  const tip = page.locator('.te-tape-tip');
+  // WebKit and the scaled Deck quantize the pointer, so only the form of the stamp is fixed.
+  await page.mouse.move(deck.band.x + deck.band.width / 2, deck.y);
+  await expect(tip).toHaveText(/^Nov (18|19|20) \d\d:\d\d$/);
+  for (const fraction of [0, .25, .5, .75, 1]) {
+    await page.mouse.move(deck.band.x + 1 + (deck.band.width - 2) * fraction, deck.y);
+    const found = await covered(page), box = await tip.boundingBox();
+    expect(found.hit, found.text).toEqual([]);
+    expect(box.x).toBeGreaterThanOrEqual(deck.band.x - .5);
+    expect(box.x + box.width).toBeLessThanOrEqual(deck.band.x + deck.band.width + .5);
+  }
+});
+
+// The pointer on every quarter of the band, both ends included.
+const QUARTERS = [0, .25, .5, .75, 1];
+const along = (deck, fraction) => deck.band.x + 1 + (deck.band.width - 2) * fraction;
+
+for (const [locale, thursday, friday] of [['en', 'Thu', 'Fri'], ['zh-CN', '四', '五']]) {
+  test(`#2926 the pointer label names the day of a time that is not today: ${locale}`, async ({ page }) => {
+    await helpSeen(page);
+    const deck = await open(page, { locale });
+    const tip = page.locator('.te-tape-tip');
+    // The middle of a day name is the midnight that begins its day.
+    const midnight = async name => {
+      const box = await page.locator('[data-role=tape-day]', { hasText: new RegExp(`^${name}$`) }).boundingBox();
+      return box.x + box.width / 2;
+    };
+    let at = await midnight(thursday);
+    await page.mouse.move(at - 8, deck.y);
+    await expect(tip).toHaveText(/^2[23]:\d\d$/);
+    await page.mouse.move(at + 8, deck.y);
+    await expect(tip).toHaveText(new RegExp(`^${thursday} 0[01]:\\d\\d$`));
+    await page.locator('[data-role=te-range-key][data-act="7d"]').click();
+    await expect(deck.tape).toHaveAttribute('data-range', '7d');
+    at = await midnight(friday);
+    await page.mouse.move(at - 3, deck.y);
+    await expect(tip).toHaveText(new RegExp(`^${thursday} 2[23]:\\d\\d$`));
+    await page.mouse.move(at + 3, deck.y);
+    await expect(tip).toHaveText(new RegExp(`^${friday} 0[01]:\\d\\d$`));
+    for (const fraction of QUARTERS) {
+      await page.mouse.move(along(deck, fraction), deck.y);
+      const found = await covered(page), box = await tip.boundingBox();
+      expect(found.hit, found.text).toEqual([]);
+      expect(box.x).toBeGreaterThanOrEqual(deck.band.x - .5);
+      expect(box.x + box.width).toBeLessThanOrEqual(deck.band.x + deck.band.width + .5);
+    }
+  });
+
+  for (const range of ['today', '7d', '30d']) {
+    test(`#2926 the first visit's help text gives way to the pointer label: ${locale}, ${range}`, async ({ page }) => {
+      const deck = await open(page, { locale });
+      await page.locator(`[data-role=te-range-key][data-act="${range}"]`).click();
+      await expect(deck.tape).toHaveAttribute('data-range', range);
+      for (const fraction of QUARTERS) {
+        await page.mouse.move(along(deck, fraction), deck.y);
+        const found = await page.evaluate(() => {
+          const tip = document.querySelector('.te-tape-tip'), help = document.querySelector('.te-tape-help');
+          return {
+            text: tip.textContent, shown: !tip.hidden, help: !help.hidden,
+            space: help.getBoundingClientRect().left - tip.getBoundingClientRect().right,
+            faded: [...document.querySelectorAll('[data-role=tape-day]')].filter(tick => tick.style.opacity === '0').length,
+          };
+        });
+        expect(found.shown).toBe(true);
+        // At the left end there is room for both, so the help is really on its first visit here.
+        if (fraction === 0) expect(found.help).toBe(true);
+        if (found.help) expect(found.space, found.text).toBeGreaterThanOrEqual(8);
+        else expect(found.faded, `ruler words left faded by a hidden help at ${found.text}`).toBe(0);
+        // At the right end the label stands where the help does.
+        if (fraction === 1) expect(found.help).toBe(false);
+      }
+    });
+  }
+}

@@ -1,5 +1,10 @@
 {
   "note": "Independent cost fixture (D352 change 4). Every expectedUsd was worked out by hand from the price table, NOT produced by any code in this repo; each case carries its arithmetic. Prices are USD per million tokens. A request whose whole input (input + cacheRead + cacheWrite) is above longContext.aboveInputTokens is billed entirely at the long-context rates. Reasoning is billed as output. outputOnlyUsd is what the wrong 'output tokens only' sum would give.",
+  "teAcceptance": {
+    "today": {"tokens": 16500000, "usd": 16.1, "arithmetic": "1M+9M+3M+1.5M+2M tokens; 0.6+9+3+1.5+2 dollars"},
+    "recent7d": {"tokens": 28500000, "usd": 28.1, "arithmetic": "today + 4M+6M+2M priced tokens at one dollar per million"},
+    "recent30d": {"tokens": 28500000, "usd": 28.1, "arithmetic": "no priced or unpriced tokens before the seven-day range"}
+  },
   "prices": {
     "alpha": {"input": 2, "output": 10, "cacheRead": 0.2, "cacheWrite": 2.5,
       "longContext": {"aboveInputTokens": 200000, "input": 4, "output": 20, "cacheRead": 0.4, "cacheWrite": 5}},
