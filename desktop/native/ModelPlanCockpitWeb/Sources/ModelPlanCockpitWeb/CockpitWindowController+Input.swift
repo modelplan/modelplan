@@ -72,11 +72,13 @@ extension CockpitWindowController {
       refreshRack()
     case .ended:
       restorePageFocus()
-      guard dragStart != nil else { return }; dragStart = nil
+      guard let start = dragStart else { return }; dragStart = nil
       defer { syncPassThrough() } // D454: the drag held the pass-through off; the pointer may now be over the strip
       guard shellSession.detached else { return }
       takeDisplay(of: window.frame)
-      if inCatchZone(window.frame), let home = attachedHome() {
+      // #2624: a click on the strip sends a press and a release too. It did not move the TE Deck, so it changes no place.
+      let unmoved = usesTE && start.detached && window.frame == start.frame
+      if !unmoved, inCatchZone(window.frame), let home = attachedHome() {
         // The catch zone acts on the release only: straight home along the rack, then latched.
         forgetPlace(window.frame) // P2-50 rule 7: a put back clears the record of the display it leaves
         dragCatching = false
@@ -96,7 +98,8 @@ extension CockpitWindowController {
         if dragCatching { dragCatching = false; retractRack(); ignite(false) }
         shellSession.glanceGrown = nil // the user's own place now
         // macrev2-845-1: a drop on a shorter display refits there; the drag kept the old size, which can overhang it.
-        fitToDropDisplay(window); onShellChanged?()
+        if !unmoved { fitToDropDisplay(window) }
+        onShellChanged?()
         // Spec item 4: applied once at the drop, never mid-drag (a policy flip changes the app menu and can drop key).
         let wasActive = applicationIsActive, wasRegular = applicationIsRegular
         onPresenceChanged?(true)

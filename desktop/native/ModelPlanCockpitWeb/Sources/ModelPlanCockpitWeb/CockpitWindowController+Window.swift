@@ -423,8 +423,9 @@ extension CockpitWindowController {
     case .wake: grantHealthGrace(); freshnessDriver.notify(.wake)
     case .unlock: grantHealthGrace(); freshnessDriver.notify(.unlock)
     case .clockChanged: freshnessDriver.notify(.clockChange)
-    case .displaysChanged: cancelDrag(); applyLayout()
-    case .displaysSettled: if dragStart == nil { applyLayout() }
+    // #2624: a removed display first, as in `installOwnSystemObservers`; a plain layout would forget where the Deck stood.
+    case .displaysChanged: cancelDrag(); if !leaveRemovedDisplay() { applyLayout() }
+    case .displaysSettled: if dragStart == nil, !leaveRemovedDisplay() { applyLayout() }
     }
   }
   private func menuTracking(began: Bool) {
