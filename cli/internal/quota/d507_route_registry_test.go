@@ -86,6 +86,7 @@ type registryJourneyCase struct {
 		Remaining        map[string]float64
 		LastFailure      string
 		NewSignIn        bool
+		WithheldOnStart  bool
 	}
 }
 

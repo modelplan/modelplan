@@ -60,6 +60,10 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let remaining: [String: Double]?
         let lastFailure: String?
         let newSignIn: Bool?
+        /// The engine reads on its own after this start, and this is the first failure, of a cause that can
+        /// clear by itself: it is withheld (D202), so the app shows the old reading without a cause. The
+        /// cause after a request of the user is the Go journey's to check.
+        let withheldOnStart: Bool?
 
         var quota: Quota { Quota(percent: remainingPercent, byRole: remaining) }
     }
@@ -230,10 +234,12 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 let before = try XCTUnwrap(shownCard(route, in: application), route.id + " has no card to continue from")
                 await application.composition.stop()
                 application.composition.dock.close()
+                // Before the start: the engine's own read may be the request that this step waits for.
+                let requestsBeforeStart = try fixtureRequestCount(in: root)
                 try step.answer.write(to: root.appendingPathComponent("journey-next"), atomically: true, encoding: .utf8)
                 application = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
                 controller = application.scopeConsentEntry.controller
-                try await replay(step, of: route, after: before, in: application, root: root)
+                try await replay(step, of: route, after: before, in: application, root: root, requests: requestsBeforeStart)
             }
 
             requestsBefore = try fixtureRequestCount(in: root)
@@ -287,18 +293,30 @@ private actor JourneyCredentialAgent: CredentialAgent {
     /// The app opens again after the reader's own waiting time, with the permission and the readings of the step before,
     /// and the vendor gives its next answer.
     private func replay(_ step: Step, of route: Route, after before: ShownCard, in application: EngineDockMenuApplication,
-                        root: URL) async throws {
+                        root: URL, requests: Int) async throws {
         let controller = application.scopeConsentEntry.controller
         let name = step.answer + " (" + step.state + ")"
-        let requests = try fixtureRequestCount(in: root)
         try await wait(route, name + ": permission kept", in: application, after: before) {
             controller.canMutate && controller.facts?.scopes.first { $0.scope == route.scope }?.state == .allowed
         }
-        _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
+        let withheld = step.withheldOnStart == true
+        if !withheld {
+            _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
+        }
+        // The engine's record of the failed read. Until it stands, "no failure shown" would prove nothing.
+        let record = root.appendingPathComponent("Library/Caches/modelplan/read-schedule/" + route.tool + ".json")
         try await wait(route, name + ": card", in: application, after: before) {
-            guard let shown = self.shownCard(route, in: application), self.shows(step.quota, in: shown),
-                  shown.member.account.lastFailure?.code.rawValue == step.lastFailure else { return false }
-            return shown.member.account.valueState == (step.lastFailure == nil ? .current : .retained)
+            guard let shown = self.shownCard(route, in: application), self.shows(step.quota, in: shown) else { return false }
+            let failure = shown.member.account.lastFailure?.code.rawValue
+            if withheld {
+                return failure == nil && (try? String(contentsOf: record, encoding: .utf8))?.contains("\"withheld\":true") == true
+            }
+            return failure == step.lastFailure && shown.member.account.valueState == (step.lastFailure == nil ? .current : .retained)
+        }
+        if withheld {
+            // The record comes just before the rows that follow it. A failure that was not withheld would be here by now.
+            try await Task.sleep(for: .seconds(2))
+            XCTAssertNil(shownCard(route, in: application)?.member.account.lastFailure, name)
         }
         let shown = try XCTUnwrap(shownCard(route, in: application), name)
         XCTAssertGreaterThan(try fixtureRequestCount(in: root), requests, name + " must come from a new request")

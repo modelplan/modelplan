@@ -235,7 +235,7 @@
             "fixture": "zcode-signin",
             "remaining": { "session": 63, "weekly": 88 },
             "steps": [
-              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx" },
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx", "withheldOnStart": true },
               { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "login_expired" },
               { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
               { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
