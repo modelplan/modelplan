@@ -63,7 +63,7 @@ echo '{"model":{"id":"claude-opus-5-5"},"rate_limits":{"five_hour":{"used_percen
 
 ### Clean reset
 
-`modelplan reset` lists every folder and file that holds ModelPlan's own state in the profile in force: settings, permissions, usage history, the file of pasted API keys, caches, the plugins' notices and, on macOS, the app's settings, logs, cache and preferences. It removes them only after you type `reset`, or with `--confirm`; without a terminal, or with `--json`, it only lists them. The next start is a first run, except for keys in the Mac app's Keychain (below). Two empty lock files stay in the settings folder, so a waiting reader or permission change cannot slip past the reset. There is no undo.
+`modelplan reset` lists every folder and file that holds ModelPlan's own state in the profile in force: settings, permissions, usage history, the file of pasted API keys, caches, the plugins' notices and, on macOS, the app's settings, logs, cache and preferences. It removes them only after you type `reset`, or with `--confirm`; without a terminal, or with `--json`, it only lists them. The next start is a first run, except for keys in the Mac app's Keychain (below). Two empty lock files stay in the settings folder, so a waiting reader or permission change cannot slip past the reset. A few lock files also stay in the data folder's `observed` folder, for the same reason: they guard the pace and effort notices, the advice state, the project labels and the background refresh, and hold no data. If a background refresh or another ModelPlan command is still working after about two seconds, the reset stops before it removes your data; run it again. There is no undo.
 
 **Not removed: keys pasted in the app stay in the macOS Keychain.** The signed Mac app keeps the keys you paste for GLM Coding Plan and OpenCode Go in its own Keychain items. The command neither removes them nor looks for them, and says so before and after the removal. To remove them after the reset, open the signed app, go to **Subscriptions**, open the API key entry of each of the two, and choose **Remove** where it says that the Keychain holds a ModelPlan key.
 
@@ -71,7 +71,7 @@ Before it removes anything, the command reads ModelPlan's own key file (`reader-
 
 It never removes other tools' files or sign-ins, the ModelPlan programs or the plugins. A link inside ModelPlan's folders is removed without following it; if one of the listed folders is itself a link, or if the folder in `MODELPLAN_CACHE` holds files ModelPlan does not write, it stops before removing anything. Quit the Mac app first. The login item and the notification permission stay with macOS. `MODELPLAN_PROFILE_ROOT` limits the reset to that profile.
 
-`modelplan reset` 会先列出当前配置中 ModelPlan 自己的全部状态：设置、授权、用量记录、粘贴 API 密钥的文件、缓存、插件的提示记录，以及 macOS 应用的设置、日志、缓存和偏好。输入 `reset` 或加上 `--confirm` 后才删除；没有终端或使用 `--json` 时只列出。之后会像首次运行一样启动（Mac 应用钥匙串中的密钥除外，见下），无法撤销。设置文件夹中会留下两个空的锁文件，避免等待中的读取或授权更改绕过重置。
+`modelplan reset` 会先列出当前配置中 ModelPlan 自己的全部状态：设置、授权、用量记录、粘贴 API 密钥的文件、缓存、插件的提示记录，以及 macOS 应用的设置、日志、缓存和偏好。输入 `reset` 或加上 `--confirm` 后才删除；没有终端或使用 `--json` 时只列出。之后会像首次运行一样启动（Mac 应用钥匙串中的密钥除外，见下），无法撤销。设置文件夹中会留下两个空的锁文件，避免等待中的读取或授权更改绕过重置。数据文件夹的 `observed` 中也会留下几个锁文件，原因相同：它们保护节奏和强度提示、建议状态、项目名称和后台刷新，不含任何数据。如果约两秒后后台刷新或其他 ModelPlan 命令仍在运行，重置会在删除数据之前停止；请再运行一次。
 
 **不会删除：在应用中粘贴的密钥会留在 macOS 钥匙串中。** 已签名的 Mac 应用把你为 GLM 编程套餐和 OpenCode Go 粘贴的密钥保存在它自己的钥匙串项目中。此命令不会删除也不会查找它们，并在删除前后都会说明。要移除它们，请在重置后打开已签名的应用，进入**订阅**，分别打开这两家的 API 密钥输入，在提示钥匙串里有 ModelPlan 保存的密钥时选择**移除**。
 

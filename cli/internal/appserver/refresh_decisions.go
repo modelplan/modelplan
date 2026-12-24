@@ -30,6 +30,7 @@ const (
 	refreshInFlight    refreshReason = "in_flight"
 	refreshUnavailable refreshReason = "unavailable"
 	refreshCompleted   refreshReason = "completed"
+	refreshWithheld    refreshReason = "withheld"
 )
 
 type refreshDecision struct {
@@ -102,7 +103,7 @@ func validRefreshDecision(scope string, outcome refreshOutcome, reason refreshRe
 	}
 	switch reason {
 	case refreshStartup, refreshWake, refreshDue, refreshNotGranted, refreshOffline,
-		refreshReadOnly, refreshBudget, refreshInFlight, refreshUnavailable, refreshCompleted:
+		refreshReadOnly, refreshBudget, refreshInFlight, refreshUnavailable, refreshCompleted, refreshWithheld:
 		return true
 	default:
 		return false

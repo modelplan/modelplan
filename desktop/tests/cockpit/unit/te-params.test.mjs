@@ -9,6 +9,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, check, TABLE_FILE, OUTPUTS } from '../../../shared/te/params/generate.mjs';
 import { readProtoParams, refreshDeclared } from '../fidelity/proto-params.mjs';
+import { CONSTANTS, readConstant, readConstants, strokeTimes } from '../fidelity/tokens-lib.mjs';
+import { DIR_ENV, assertApproved, readReference, recordedHashProblems, resolvePrototype } from '../fidelity/reference.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SNAPSHOT = resolve(here, '../fidelity/snapshot/d26-proto.html');
@@ -47,7 +49,7 @@ test('D833: Metal scenes read the shared light89 and LCD opening parameters', ()
   for (const name of ['silverScene', 'blackScene']) {
     const before = JSON.parse(initial[name]);
     const after = JSON.parse(changed[name]);
-    assert.equal(after.prototypeSHA256, t.source.sha256);
+    assert.equal(after.prototypeSHA256, t.sceneCapture.sha256);
     assert.deepEqual(Object.keys(after.params).sort(), Object.keys(before.params).sort());
     assert.deepEqual(after.params, { ...before.params, 'pocket.cast': 3.5 });
     const wp = before.uniforms.uWP;
@@ -196,6 +198,43 @@ test('the Metal uniform struct and the Swift packing agree on the hull slot and 
   assert.match(shader, new RegExp('#define uMetal \\(C\\.u->' + scalars[slot] + '\\)'));
 });
 
+test('#2640: the Metal scenes are refused when the capture is not the one the table records', () => {
+  const t = table();
+  t.sceneCapture.sha256 = t.source.sha256;
+  assert.throws(() => build(t), /different snapshots/);
+});
+
+test('#2640: every design constant is read from the skin code that runs today', () => {
+  // the nightly reads these for its token comparison; a pattern left behind by a skin change makes every run incomplete
+  assert.deepEqual(Object.fromEntries(Object.entries(readConstants({ proto: false })).map(([id, c]) => [id, c.skin])), {
+    'key.press-hold-min-ms': 80, 'knob.px-per-detent': 26, 'knob.drag-start-px': 4, 'knob.hold-compare-ms': 260,
+    'knob.detent-hysteresis': 0.56, 'time-slider.return-ms': 60000,
+    'time-slider.unit-hours': '1,3,24', 'time-slider.drag-snaps-to-unit': false,
+  });
+});
+
+test('#2640: a function the reference declares twice counts as declared last', () => {
+  const hold = ms => 'S.tapeT=setTimeout(function(){if(S.tape)tapeRelease()},' + ms + ')', { proto } = CONSTANTS.find(c => c.id === 'time-slider.return-ms');
+  assert.equal(readConstant('prototype', proto, hold(4000) + ';' + hold(60000)), 60000);
+  assert.throws(() => readConstant('prototype', proto, 'nothing here'), /not found/);
+});
+
+test('#2640: key press and release times are those the reference draws, and must equal its timing table', () => {
+  const src = 'var spec=m===1?[58,126,1.35]:m===2?[52,108,1.10]:m===4?[64,134,1.16]:m===-1?[72,146,1.18]:[60,120,1.28];', { press } = table().tok26;
+  assert.deepEqual(strokeTimes(src, press), { dark: [58, 126], grey: [52, 108], model: [64, 134], light: [60, 120] });
+  assert.throws(() => strokeTimes(src.replace('58,126', '70,90'), press), /draws dark keys with 70,90 ms but declares 58,126/);
+  assert.throws(() => strokeTimes('', press), /pattern not found/);
+});
+
+test('#2640: the reference declares no CAST89; one that declares it again is not read in silence', () => {
+  const page = shadows => 'window.TOK26={"lamp":{"on":40}}</script>float light89(vec2 n){return smoothstep(-.10,.96,facing89(n));}'
+    + 'const float WALL89=2.4, SEAL89=.8, PRINT89=2.8;const float ' + shadows + ';const float LIP89=1.85;';
+  const read = readProtoParams(page('SLOT89=2., DEPTH89=3.'));
+  assert.deepEqual(read.light89, { sunLo: -0.1, sunHi: 0.96, slot: 2, depth: 3, lip: 1.85 });
+  assert.equal(JSON.parse(refreshDeclared(table(), page('SLOT89=2., DEPTH89=3.'))).light89.cast, table().light89.cast, 'the declared cast is kept');
+  assert.throws(() => readProtoParams(page('CAST89=3.32, SLOT89=2., DEPTH89=3.')), /prototype pattern not found: SLOT89/);
+});
+
 test('D833: the sections the shell needs are in the table and in both languages', () => {
   const t = table(), out = build(t);
   assert.deepEqual(Object.keys(t.tok26.wgHide).sort(), ['arrival', 'collapse', 'dwell', 'eventMs', 'leave', 'reveal', 'slackPt', 'slidePt', 'sliverPt', 'wakePt']);
@@ -225,23 +264,32 @@ test('D833: knob addendum: the tune-on-device values are listed and exist', () =
 
 test('D833: the table records the sha256 of the frozen prototype, which is not in the repository', () => {
   const src = JSON.parse(readFileSync(resolve(here, '../fidelity/snapshot/source.json'), 'utf8'));
-  assert.equal(table().source.sha256, src.sha256);
+  // #2640: source.json is the approved reference; its parameterTable records what the table was read from (reference.mjs says when it may lag).
+  assert.deepEqual(recordedHashProblems(table(), src), []);
+  assert.equal(table().source.sha256, src.sha256, 'regenerate the table from the approved reference');
   assert.match(table().source.sha256, /^[0-9a-f]{64}$/);
   assert.ok(!JSON.stringify(table()).includes('<html'));
 });
 
-const skip = existsSync(SNAPSHOT) ? false : 'no prototype snapshot';
+// The approved file in TE_PROTO_DIR (hash checked), else the local snapshot. A directory that does not give the approved file fails, never skips.
+const prototype = () => {
+  if (!process.env[DIR_ENV]) return assertApproved(SNAPSHOT);
+  const found = resolvePrototype(readReference(), process.env[DIR_ENV]);
+  assert.ok(!found.problem, found.problem?.message);
+  return found.path;
+};
+const skip = process.env[DIR_ENV] || existsSync(SNAPSHOT) ? false : 'no prototype (set TE_PROTO_DIR)';
 test('D833: the declared sections equal the prototype (timing table, light89, section 16)', { skip }, () => {
-  const src = readFileSync(SNAPSHOT, 'utf8');
+  const src = readFileSync(prototype(), 'utf8');
   assert.equal(createHash('sha256').update(src).digest('hex'), table().source.sha256);
   const p = readProtoParams(src), t = table();
   assert.deepEqual(t.tok26, p.tok26);
-  assert.deepEqual(t.light89, p.light89);
+  assert.deepEqual(t.light89, { ...p.light89, cast: t.light89.cast }); // cast is declared: v5 has no CAST89
   for (const k of ['wall', 'seal', 'print']) assert.equal(t.lcdEdge[k], p.lcdEdge[k]);
 });
 
 test('D833: reading the prototype twice gives byte-identical table text', { skip }, () => {
-  const src = readFileSync(SNAPSHOT, 'utf8');
+  const src = readFileSync(prototype(), 'utf8');
   assert.equal(refreshDeclared(table(), src), refreshDeclared(table(), src));
   assert.equal(refreshDeclared(table(), src), readFileSync(TABLE_FILE, 'utf8'));
 });
@@ -253,7 +301,7 @@ test('D833: the declared sections carry the sha256 of the prototype they were re
 });
 
 test('D833: refreshing declared sections from another snapshot updates them and the stamp together', { skip }, () => {
-  const src = readFileSync(SNAPSHOT, 'utf8').replace('lamp:{on:40,', 'lamp:{on:47,');
+  const src = readFileSync(prototype(), 'utf8').replace('lamp:{on:40,', 'lamp:{on:47,');
   const out = JSON.parse(refreshDeclared(table(), src));
   assert.equal(out.tok26.lamp.on, 47);
   assert.equal(out.declared.sha256, createHash('sha256').update(src).digest('hex'));

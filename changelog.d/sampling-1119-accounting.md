@@ -1,0 +1,1 @@
+Codex history import and the doctor's usage check now read rollout logs that Codex has compressed (`.jsonl.zst`), in sessions and archived sessions. When plain and compressed copies of a thread both exist, its usage is counted once.

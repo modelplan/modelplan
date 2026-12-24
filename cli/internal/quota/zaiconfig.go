@@ -255,6 +255,9 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 	}
 	client := *c
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if ref, hidden := hiddenAccountsOf(ctx).account(zaiKeyBasis, key); hidden || IdentityOff() && hiddenAccountsOf(ctx).unverified(toolid.Zai) {
+		return codexbarEntry{Status: "ok", Withheld: true, SubscriptionRef: ref, Region: region, ObservedAt: now.UTC()}, key
+	}
 	authorization := "Bearer " + key
 	if source.Tool == "zcode" {
 		authorization = key

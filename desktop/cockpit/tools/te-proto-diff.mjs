@@ -1,20 +1,23 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// TE prototype vs build diff (D766 step 1). Renders the same named states in the D24 prototype page and in the built TE cockpit
+// TE prototype vs build diff (D766 step 1). Renders the same named states in the approved reference (fidelity/snapshot/source.json, in the
+// material it opens with, d26) and in the built TE cockpit
 // (WebKit, silver and black, one language), compares per named part (a) element boxes and computed styles, (b) the same
 // styles under hover / press / focus / selected, (c) a pixel diff per state, and writes a markdown report with a verdict.
-//   node desktop/cockpit/tools/te-proto-diff.mjs [--proto <d14-proto.html>] [--out <dir>] [--lang zh|en] [--themes silver,black]
+//   node desktop/cockpit/tools/te-proto-diff.mjs [--proto <directory or file>] [--out <dir>] [--lang zh|en] [--themes silver,black]
 //                                                [--states a,b] [--no-build] [--strict] [--dsf 1|2] [--trace]
 // Exit: 0 report written (--strict: also needs ZERO-DIFF or EXPLAINED), 1 unexplained diffs under --strict or a render error,
-// 3 prototype page not found (skip). Prototype default: $TE_PROTO_HTML or the exchange copy. Docs: desktop/cockpit/README.md.
+// 3 prototype page not found (skip). Only the approved reference is read (fidelity/snapshot/source.json). Docs: desktop/cockpit/README.md.
 import { webkit } from '../node_modules/playwright-core/index.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { STYLE_PROPS, diffBox, diffStyles, applyExplained, verdict, renderReport, interactionMissing } from './te-proto-diff-lib.mjs';
+import { REFERENCE_MATERIAL, STYLE_PROPS, comparedProps, diffBox, diffStyles, applyExplained, verdict, renderReport, interactionMissing } from './te-proto-diff-lib.mjs';
 import { scenes, mutators, NOW } from './te-proto-diff-scenes.mjs';
+import { DIR_ENV, readReference, resolvePrototype } from '../../tests/cockpit/fidelity/reference.mjs';
+import { PROTO_VIEWPORT, assertFullSize } from '../../tests/cockpit/fidelity/harness.mjs';
 import { appearance, commands, pageId, shell } from '../../tests/cockpit/fixture.mjs';
 import { withEffortComparisons } from '../../tests/cockpit/te-comparison-fixture.mjs';
 
@@ -22,7 +25,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const cockpit = resolve(here, '..');
 const arg = (name, fallback) => { const i = process.argv.indexOf('--' + name); return i >= 0 ? process.argv[i + 1] : fallback; };
 const flag = (name) => process.argv.includes('--' + name);
-const PROTO = resolve(arg('proto', process.env.TE_PROTO_HTML || '/mnt/dev-data/exchange/te-cockpit-1209/d14-proto.html'));
+// Only the approved reference is compared (#2640): found in --proto or $TE_PROTO_DIR, hash checked.
+const FOUND = resolvePrototype(readReference(), arg('proto', process.env[DIR_ENV]));
+const PROTO = FOUND.path;
 const LANG = arg('lang', 'zh');
 const THEMES = arg('themes', 'silver,black').split(',');
 const OUT = resolve(arg('out', resolve(cockpit, '.tmp/te-proto-diff')));
@@ -91,22 +96,24 @@ const PIXELS = async ({ a, b, thr }) => {
 let protoPage = null;
 async function protoSide(browser, state, theme) {
   if (!protoPage) {
-    protoPage = await browser.newPage({ deviceScaleFactor: DSF, viewport: { width: 1000, height: 900 } });
+    // the reference page floats the Deck with its right edge past x = 1500: a narrower viewport cuts it off and the pointer never reaches it
+    protoPage = await browser.newPage({ deviceScaleFactor: DSF, viewport: PROTO_VIEWPORT });
     await protoPage.goto(pathToFileURL(PROTO).href);
     await protoPage.waitForFunction(() => document.body.hasAttribute('data-marks'), null, { timeout: 15000 });
     await protoPage.waitForTimeout(300);
+    await assertFullSize(protoPage);
     await protoPage.evaluate(() => { document.querySelector('#fit').style.transform = 'none'; document.querySelector('#strip').style.position = 'static'; D14.S.rm = true; document.documentElement.classList.add('rm'); });
   }
   const page = protoPage;
   await page.mouse.up().catch(() => {});
-  await page.evaluate(([lang, t]) => {
+  await page.evaluate(([lang, t, mat]) => {
     try { D14.menu(false); } catch {}
     const w = document.querySelector('#win24'); if (w) w.remove();
     D14.fxReset(); D14.tapeRelease(1); D14.gap(null);
     D14.S.rm = true; D14.S.occluded = false; D14.S.hinted22 = false; document.documentElement.classList.add('rm');
-    D14.set({ scen: 'used', lang, theme: t, wsize: 'M', hc: false, mat: 'd24', toprow: 'F', range: 'w' });
-    D14.material('d24'); D14.closeCard(true); D14.form('deck', { anchor: 'icon', noAnim: 1 }); D14.deckHome();
-  }, [LANG, THEME[theme].proto]);
+    D14.set({ scen: 'used', lang, theme: t, wsize: 'M', hc: false, mat, toprow: 'F', range: 'w' });
+    D14.material(mat); D14.closeCard(true); D14.form('deck', { anchor: 'icon', noAnim: 1 }); D14.deckHome();
+  }, [LANG, THEME[theme].proto, REFERENCE_MATERIAL]);
   await page.mouse.move(2, 2); await page.waitForTimeout(500);
   for (const s of STATES[state].proto.steps) {
     if (s.keys) for (const k of s.keys) { await page.evaluate((k) => D14.key(k), k); await page.waitForTimeout(150); }
@@ -148,7 +155,8 @@ const shot = async (s, rootInfo, clip) => (await s.page.screenshot({ clip: { x: 
 const clamp = (c, root) => { const x = Math.max(0, c.x - PAD), y = Math.max(0, c.y - PAD); return { x, y, w: Math.min(root.w - x, c.w + 2 * PAD), h: Math.min(root.h - y, c.h + 2 * PAD) }; };
 
 async function main() {
-  if (!existsSync(PROTO)) { console.log('te-proto-diff: SKIP prototype page not found: ' + PROTO + ' (pass --proto <d14-proto.html> or set TE_PROTO_HTML)'); return 3; }
+  if (FOUND.problem?.code === 'wrong-hash') { console.error('te-proto-diff: ' + FOUND.problem.message); return 1; }
+  if (FOUND.problem) { console.log('te-proto-diff: SKIP prototype page not found: ' + FOUND.problem.message); return 3; }
   if (!flag('no-build')) {
     const b = spawnSync('node', ['build.mjs', '--official'], { cwd: cockpit, stdio: 'inherit' });
     if (b.status !== 0) { console.error('te-proto-diff: official build failed'); return 1; }
@@ -188,7 +196,7 @@ async function main() {
   function compare(ctxInfo, p, i, spec) {
     if (!p.found || !i.found) return;
     for (const d of diffBox(p.box, i.box)) diffs.push({ ...ctxInfo, kind: 'box', ...d });
-    for (const d of diffStyles(p.style, i.style)) diffs.push({ ...ctxInfo, kind: 'style', ...d });
+    for (const d of diffStyles(p.style, i.style, comparedProps(ctxInfo.part))) diffs.push({ ...ctxInfo, kind: 'style', ...d });
   }
   const applies = (list, state) => list === '*' || (Array.isArray(list) && list.includes(state));
 

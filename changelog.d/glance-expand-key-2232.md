@@ -1,1 +1,1 @@
-Glance shows the short destination name when the Full Panel is already open elsewhere, with the compact window mark and room on both sides of the key.
+The Glance top key reads "Expand" whether the Deck is closed or open elsewhere; only its window mark differs, with room on both sides of the key.

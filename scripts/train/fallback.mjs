@@ -5,7 +5,7 @@ import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hos
 import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
 export { stem };
 
-import { capacityNotes as readNotes, isCapacityMiss as confirmedMiss, trainUnstarted as unstarted } from "../merge-gates/hosted-retry.mjs";
+import { admissionRefused, capacityNotes as readNotes, isCapacityMiss as confirmedMiss, trainUnstarted as unstarted } from "../merge-gates/hosted-retry.mjs";
 export { NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 export { unstarted };
 
@@ -40,11 +40,12 @@ const hosted = [
 export const fallbackTask = (name) => hosted.find((leg) => leg.match({ name }))?.task;
 // The job that already ran a never-started hosted job's work in this train run: its owner task,
 // in the attempt of the miss or any later one. jobs: raw job records of every attempt read so far. null: nothing ran it.
+// An owner Mac that refused the task at admission did not run it (#2751).
 export function replacementFor(jobs, missed) {
   if (!unstarted(missed)) return null;
   const task = fallbackTask(missed.name);
   return (task && jobs.find((x) => x.status === "completed" && x.conclusion !== "skipped" && x.runner_name && x.run_id === missed.run_id && x.head_sha === missed.head_sha
-    && x.name === fallbackName(task))) || null;
+    && x.name === fallbackName(task) && !admissionRefused(x))) || null;
 }
 const matching = (jobs, leg) => jobs.filter(leg.match);
 export const capacityNotes = (gh, jobs) => readNotes(gh, jobs, unstarted);
