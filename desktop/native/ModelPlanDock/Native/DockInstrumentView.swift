@@ -522,11 +522,11 @@ enum DockGripInk {
         guard let face = teFace, let reading = readings[id] else { return nil }
         return teReturnTextForChecks(id) ?? face.numberText(reading)
     }
-    /// The return line a tile in paid use draws, and the width the tile gives it.
-    @_spi(DockResourceChecks) public func tePaidUseLineForChecks(_ id: String) -> (text: String, width: CGFloat)? {
+    /// The return line a tile in paid use draws, the width it takes as drawn and the width the tile gives it.
+    @_spi(DockResourceChecks) public func tePaidUseLineForChecks(_ id: String) -> (text: String, needed: CGFloat, width: CGFloat)? {
         guard let face = teFace, let reading = readings[id], let tile = face.layout.tiles.first,
               let text = face.paidUseLine(reading) else { return nil }
-        return (text, face.readoutRect(in: tile).width)
+        return (text, face.paidUseFit(text, in: tile).needed, face.paidUseLineRect(in: tile).width)
     }
     @_spi(DockResourceChecks) public var teKeyLampIsOnForChecks: Bool? { teFace?.deckOpen }
     /// #2645: what the Deck shows, kept across face rebuilds. It moves the one orange line.

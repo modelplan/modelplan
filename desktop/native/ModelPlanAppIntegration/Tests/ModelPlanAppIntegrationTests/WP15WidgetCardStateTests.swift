@@ -218,6 +218,8 @@ actor WP15Engine: EngineClient {
     /// The `surfaces/query` reply; nil is an engine without the query.
     let finished: WireSurfaces?
     private(set) var asked: [[String]] = []
+    /// Numbers the request IDs, which are unique per query.
+    private var surfaceQueries = 0
     /// The reply for a query about a previewed instant; without one, such a query is answered like any other.
     private let previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)?
     private(set) var previewedAt: [WireTimestamp] = []
@@ -233,7 +235,8 @@ actor WP15Engine: EngineClient {
         } else {
             asked.append(query.order)
         }
-        let id = WireRequestID.string("wp15-surfaces")
+        surfaceQueries += 1
+        let id = WireRequestID.string("wp15-surfaces-\(surfaceQueries)")
         let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
             consentGeneration: 1, data: finished), delivery: context)
         await store.consume(.response(requestID: id, .surfaces(reply)))
@@ -499,7 +502,7 @@ actor WP15Engine: EngineClient {
                     let recovery = hours == 58 ? "in 2d 10h" : "in 2h"
                     XCTAssertEqual(basis, "this one is certain")
                     // The card words its own row; the widget tile speaks the engine's whole hours (#2850).
-                    XCTAssertTrue(help.hasSuffix("0% · Used up · in \(Int(hours))h"))
+                    XCTAssertTrue(help.hasSuffix("0% · Used up · back in \(Int(hours))h"))
                 } else {
                     XCTAssertEqual(basis, "unknown")
                     XCTAssertTrue(help.hasSuffix("0% · Used up"))

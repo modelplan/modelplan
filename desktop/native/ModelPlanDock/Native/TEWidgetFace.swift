@@ -206,7 +206,7 @@ import AppKit
                       let recovery = time.spoken(chinese: chinese) else {
                     return usedUp
                 }
-                return "\(usedUp) · \(recovery)"
+                return chinese ? "\(usedUp) · \(recovery)恢复" : "\(usedUp) · back \(recovery)"
             }
             guard row.atOverageLimit else { return nil }
             let title = TEWidgetOverage.label(chinese: chinese)
@@ -258,7 +258,22 @@ import AppKit
     }
 
     /// The line a tile in paid use draws under its number: the engine's time until the included quota comes back.
-    func paidUseLine(_ row: DockInstrumentReading) -> String? { overageReturnTime(row)?.spoken(chinese: chinese) }
+    func paidUseLine(_ row: DockInstrumentReading) -> String? { overageReturnTime(row)?.paidUseLine(chinese: chinese) }
+
+    /// That line's room: from the caption's left edge to the tile's right edge, wider than the number's.
+    func paidUseLineRect(in tile: CGRect) -> CGRect {
+        let x = readoutRect(in: tile).minX
+        return CGRect(x: x, y: tile.maxY - 13, width: tile.maxX - x - 0.5, height: 10)
+    }
+
+    /// The line's size and tracking: 8 pt, set tighter or smaller where the words need it, so they are never cut.
+    func paidUseFit(_ words: String, in tile: CGRect) -> (size: CGFloat, needed: CGFloat) {
+        let room = paidUseLineRect(in: tile).width
+        let fit = fitting(words, sizes: Self.paidUseSizes, room: room)
+        return (fit.size, (words as NSString).size(withAttributes: [.font: typeface(fit.size, .medium), .kern: fit.kern]).width)
+    }
+
+    private static let paidUseSizes: [CGFloat] = [8, 7]
 
     /// The engine's time under a tile in paid use: when the included quota comes back.
     private func overageReturnTime(_ row: DockInstrumentReading) -> TEWidgetReturnTime? {
@@ -343,7 +358,8 @@ import AppKit
             let caption = CGRect(x: readout.minX, y: tile.maxY - 22, width: readout.width, height: 10)
             label(TEWidgetOverage.tileLabel(chinese: chinese), at: caption, size: 8, ink: muted, weight: .medium)
             if let time = paidUseLine(row) {
-                label(time, at: caption.offsetBy(dx: 0, dy: 9), size: 8, ink: muted, weight: .medium)
+                let line = paidUseLineRect(in: tile)
+                fittedLabel(time, at: line, sizes: Self.paidUseSizes, room: line.width, ink: muted, alignment: .left)
             }
         } else {
             let lines = captionLines(row, side: side)
@@ -411,11 +427,15 @@ import AppKit
     /// The largest of `sizes` at which the words fit, set tighter at the smallest one: a word is never cut.
     private func fittedLabel(_ words: String, at rect: CGRect, sizes: [CGFloat], room: CGFloat, ink: NSColor,
                              alignment: NSTextAlignment) {
+        let fit = fitting(words, sizes: sizes, room: room)
+        label(words, at: rect, size: fit.size, ink: ink, weight: .medium, alignment: alignment, kern: fit.kern)
+    }
+
+    private func fitting(_ words: String, sizes: [CGFloat], room: CGFloat) -> (size: CGFloat, kern: CGFloat) {
         let size = sizes.first {
             Self.captionKern(words, font: typeface($0, .medium), width: room) > -1
         } ?? sizes.last ?? Self.captionSize
-        label(words, at: rect, size: size, ink: ink, weight: .medium, alignment: alignment,
-              kern: Self.captionKern(words, font: typeface(size, .medium), width: room))
+        return (size, Self.captionKern(words, font: typeface(size, .medium), width: room))
     }
 
     private func drawBadge(_ sign: String, at rect: CGRect) {

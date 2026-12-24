@@ -29,6 +29,10 @@ typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered:
     private var previewAsked: Preview?
     private var previewAnswer: (question: Preview, times: [String: TEWidgetReturnTime])?
     private var previewTask: Task<Void, Never>?
+    /// The replies that arrived while a query of this feed was running, by request: another face asks the same query
+    /// with other hidden rows and order (#2969), and its reply is not an answer here.
+    private var running = 0
+    private var arrivals: [(requestID: WireRequestID, reply: EngineReply<WireSurfaces>)] = []
     private struct Preview: Equatable { let at: Date, members: [String] }
 
     init(store: EngineStore, client: any EngineClient, onChange: @escaping @MainActor () -> Void) {
@@ -84,8 +88,25 @@ typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered:
     }
 
     func acceptedEvent(_ event: EngineClientEvent) {
-        guard case .response(_, let response) = event, case .surfaces(let reply) = response,
-              client.isCurrent(reply.delivery) else { return }
+        guard running > 0, case .response(let requestID, .surfaces(let reply)) = event else { return }
+        arrivals.append((requestID, reply))
+    }
+
+    /// Asks one query and takes its own reply.
+    private func send(_ query: WireSurfacesQueryParams) async throws {
+        running += 1
+        defer {
+            running -= 1
+            if running == 0 { arrivals = [] }
+        }
+        let completion = try await client.surfaces(query, timeout: nil)
+        guard let reply = arrivals.first(where: { $0.requestID == completion.requestID })?.reply,
+              !Task.isCancelled else { return }
+        accept(reply)
+    }
+
+    private func accept(_ reply: EngineReply<WireSurfaces>) {
+        guard client.isCurrent(reply.delivery) else { return }
         if let at = reply.envelope.data.at { acceptPreview(reply.envelope.data, at: at); return }
         guard !members.isEmpty else { return }
         publish(Self.returnTimes(reply.envelope.data).filter { members.contains($0.key) })
@@ -141,9 +162,9 @@ typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered:
         requestTask?.cancel(); wakeTask?.cancel()
         let order = Array(members.prefix(256))
         guard !order.isEmpty else { return }
-        requestTask = Task { [weak self, client] in
+        requestTask = Task { [weak self] in
             do {
-                _ = try await client.surfaces(Self.query(order: order), timeout: nil)
+                try await self?.send(Self.query(order: order))
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.failed(error)
@@ -160,11 +181,11 @@ typealias TEPreviewReturnTimes = (times: [String: TEWidgetReturnTime], answered:
     private func askPreview(_ question: Preview) {
         previewTask?.cancel()
         previewAsked = question
-        previewTask = Task { [weak self, client] in
+        previewTask = Task { [weak self] in
             while !Task.isCancelled {
                 do {
                     let at = try WireTimestamp(ISO8601DateFormatter().string(from: question.at))
-                    _ = try await client.surfaces(Self.query(order: question.members, at: at), timeout: nil)
+                    try await self?.send(Self.query(order: question.members, at: at))
                     return
                 } catch EngineClientError.localBusy {
                     // The open Deck's own queries take the same few places; the strip may rest here, so ask again.

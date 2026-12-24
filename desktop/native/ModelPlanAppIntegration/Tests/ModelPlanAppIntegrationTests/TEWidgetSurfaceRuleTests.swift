@@ -47,8 +47,8 @@ import ModelPlanWire
             let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription.codex" })
             return try XCTUnwrap(node.accessibilityHelp())
         }
-        for (locale, drawn, spoken, unknown) in [("en", "5.9d", "Used up · in 5.9d", "Used up"),
-                                                 ("zh-Hans", "5.9天", "额度用完 · 5.9天后", "额度用完")] {
+        for (locale, drawn, spoken, unknown) in [("en", "5.9d", "Used up · back in 5.9d", "Used up"),
+                                                 ("zh-Hans", "5.9天", "额度用完 · 5.9天后恢复", "额度用完")] {
             func apply(_ returnTimes: [String: TEWidgetReturnTime]) throws {
                 try view.applyTEWidget([reading], layout: .init(side: 56, count: 1), dark: true, locale: locale, marks: [:],
                     topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false,
@@ -100,8 +100,8 @@ import ModelPlanWire
         }
     }
 
-    /// The line drawn under a tile in paid use fits the small tile in Chinese for hours, days and a monthly plan, and
-    /// says "in N" ("后"), as the English line does.
+    /// The line drawn under a tile in paid use says the state table's "N后恢复" and is never cut on the small tile, for
+    /// hours, days and a monthly plan.
     func testThePaidUseReturnLineFitsTheSmallTile() throws {
         XCTAssertTrue(StaticDockPreviewHost.hasTEFont, "The line is measured in the widget's own face")
         var input = weekly("codex", remaining: 0, hours: 140)
@@ -111,17 +111,15 @@ import ModelPlanWire
         let view = DockInstrumentView(frame: .zero)
         defer { view.dispose() }
         view.presentationBackingScale = 1
-        for (time, drawn) in [("26时", "26时后"), ("5.9天", "5.9天后"), ("29.9天", "29.9天后")] {
+        for (time, drawn) in [("26时", "26时后恢复"), ("5.9天", "5.9天后恢复"), ("29.9天", "29.9天后恢复")] {
             let engine = TEWidgetReturnTime(valueZH: time, unitZH: "", valueEN: time, unitEN: "", overage: true)
             try view.applyTEWidget([reading], layout: .init(side: 48, count: 1), dark: true, locale: "zh-Hans", marks: [:],
                 topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false,
                 font: StaticDockPreviewHost.teWidgetFont, returnTimes: ["codex": engine])
             let line = try XCTUnwrap(view.tePaidUseLineForChecks("codex"))
             XCTAssertEqual(line.text, drawn)
-            XCTAssertEqual(line.width, 41)
-            let needed = (line.text as NSString)
-                .size(withAttributes: [.font: StaticDockPreviewHost.teWidgetFont(8, .medium)]).width
-            XCTAssertLessThanOrEqual(needed, line.width, drawn)
+            XCTAssertEqual(line.width, 43.5)
+            XCTAssertLessThanOrEqual(line.needed, line.width, drawn)
             let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             let help = nodes.first { $0.accessibilityIdentifier() == "dock.subscription.codex" }?.accessibilityHelp()
             XCTAssertTrue(help?.hasSuffix("超额按量 · \(time)后恢复") == true, help ?? "no help")
@@ -154,6 +152,24 @@ import ModelPlanWire
                 XCTAssertTrue(feed.returnTimes.isEmpty)
             }
         }
+    }
+
+    /// Another face asks the same query with other hidden rows and order (#2969): its reply is not this feed's answer.
+    func testTheFeedTakesOnlyTheReplyToItsOwnQuery() async throws {
+        let member = WP15Rows.Member.tight
+        let store = EngineStore()
+        let rows = try WP15Rows.snapshot([member], base: base, sessionRemaining: 0)
+        let engine = WP15Engine(store: store, rows: rows, finished: try engineUsedUp(member.ref, hours: 140))
+        let feed = TEWidgetReturnTimeFeed(store: store, client: engine) {}
+        defer { feed.stop() }
+        _ = try await engine.start()
+        for _ in 0..<500 where feed.returnTimes[member.ref] == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(feed.returnTimes[member.ref]?.value(chinese: false), "140")
+        let context = engine.context
+        let other = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+            consentGeneration: 1, data: try engineUsedUp(member.ref, hours: 12)), delivery: context)
+        await store.consume(.response(requestID: .string("another-face"), .surfaces(other)))
+        XCTAssertEqual(feed.returnTimes[member.ref]?.value(chinese: false), "140")
     }
 
     /// A tile in paid use writes the engine's time under its number, never in its place.

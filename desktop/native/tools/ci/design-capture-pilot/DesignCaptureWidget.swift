@@ -460,6 +460,7 @@ import ModelPlanWire
 /// else is the WP-15 engine's.
 private actor ReturnTimeEngine: EngineClient {
     let engine: WP15Engine, store: EngineStore, ref: String
+    private var surfaceQueries = 0
     init(engine: WP15Engine, store: EngineStore, ref: String) {
         self.engine = engine; self.store = store; self.ref = ref
     }
@@ -477,7 +478,8 @@ private actor ReturnTimeEngine: EngineClient {
             bar: WireSurfaceBar(lit: 0), peak: false, spoken: back)
         let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
                                      rows: [row], restRows: [], days: [])
-        let id = WireRequestID.string("capture-surfaces")
+        surfaceQueries += 1
+        let id = WireRequestID.string("capture-surfaces-\(surfaceQueries)")
         var data = try WireSurfaces(glance: widget, widget: widget)
         if let at, var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(data)) as? [String: Any] {
             object["at"] = at
