@@ -66,7 +66,6 @@
 - 操作：重试 ⏎ / Retry; 订阅管理 / Subscriptions
 - 不能出现：run-out warning, pace note
 - 出处：design v5; decision (D943)
-- 代码与设计不同处：Code on main differs: the selected page shows no grey numbers and no greyed-numbers sentence (open PR #2596 adds them for a kept timeout).
 
 ## 7. failed-reading-no-action
 
@@ -77,7 +76,6 @@
 - 操作：现在重试 / Retry now
 - 不能出现："?" mark, run-out warning
 - 出处：decision (D943); owner 2026-12-24
-- 代码与设计不同处：Code on main differs: the selected page draws the "?" badge and no grey numbers, and English writes "Last successful read".
 
 ## 8. failed-no-valid-reading-must-act
 
@@ -88,7 +86,6 @@
 - 操作：重试 ⏎ or 打开系统设置
 - 不能出现：numbers, bars, times
 - 出处：decision (D943); owner 2026-12-24
-- 代码与设计不同处：Code on main differs: no sentence about expired numbers; English writes "Signed out" and "Last successful read"; the button says "现在重试" / "Retry now", not "重试" / "Retry".
 
 ## 9. failed-without-last-reading
 
@@ -99,7 +96,7 @@
 - 操作：Handled in Subscriptions
 - 不能出现：whole row
 - 出处：decision (D943)
-- 代码与设计不同处：Code and prototype (lines 1558, 3709, 3734) still show "?" and a cause; D943 overrides them.
+- 代码与设计不同处：Prototype (lines 1558, 3709, 3734) still shows "?" and a cause; D943 overrides it.
 
 ## 10. failed-no-information-no-action
 
@@ -110,7 +107,7 @@
 - 操作：none
 - 不能出现：whole row
 - 出处：decision (D943)
-- 代码与设计不同处：Code on main differs: a subscription with nothing still valid is still listed: the ZCode placeholder with "?", any other tool as a row with its failed date and no numbers.
+- 代码与设计不同处：The engine sends no place for such a subscription (#3007). The page itself would still draw one if it were sent.
 
 ## 11. all-failed-kept
 
@@ -121,7 +118,6 @@
 - 操作：Row opens that subscription
 - 不能出现：run-out and reset conclusions
 - 出处：design v5
-- 代码与设计不同处：Code differs: main prints "读不到最新额度 · 下面是上次读到的数（已变灰）"; open PR #2596 prints "Nothing can be read right now".
 
 ## 12. never-read
 
@@ -154,7 +150,7 @@
 - 操作：Allow in Subscriptions
 - 不能出现：whole row
 - 出处：decision (D943)
-- 代码与设计不同处：Prototype shows a "等你同意" row (lines 3707-3708) and consent page (2961-2965); read here as overridden by D943. Code still shows it.
+- 代码与设计不同处：Prototype shows a "等你同意" row (lines 3707-3708) and consent page (2961-2965); read here as overridden by D943.
 
 ## 15. no-permission-system
 
@@ -165,7 +161,7 @@
 - 操作：打开系统设置 ⏎ / Open System Settings
 - 不能出现：run-out warning
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: the selected page shows no grey numbers, and English writes "› Enable ModelPlan".
+- 代码与设计不同处：Code on main differs: English writes "› Enable ModelPlan".
 
 ## 16. no-permission-keychain
 
@@ -186,7 +182,7 @@
 - 操作：Restore in Subscriptions
 - 不能出现：its row, lane, conclusion
 - 出处：decision (D831); design v5
-- 代码与设计不同处：Code on main differs: the Subscriptions window shows the reader's status on a hidden row, not that it is hidden.
+- 代码与设计不同处：Code differs: the Subscriptions window says "已隐藏" / "Hidden" with the plan; what that window hides is still read, so "reading paused" is an open question.
 
 ## 18. all-hidden
 
@@ -197,7 +193,6 @@
 - 操作：订阅管理 / Subscriptions
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
-- 代码与设计不同处：Code on main differs: it says "No subscriptions yet".
 
 ## 19. some-hidden-rest-empty
 
@@ -208,7 +203,6 @@
 - 操作：订阅管理 / Subscriptions
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
-- 代码与设计不同处：Code on main differs: it says "No subscriptions yet".
 
 ## 20. none-has-information
 
@@ -219,7 +213,6 @@
 - 操作：订阅管理 / Subscriptions
 - 不能出现：rows, strip
 - 出处：design v5; owner 2026-12-24
-- 代码与设计不同处：Code on main differs: it says "No subscriptions yet".
 
 ## 21. no-tool
 
