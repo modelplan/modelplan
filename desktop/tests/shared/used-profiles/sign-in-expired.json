@@ -1,0 +1,369 @@
+{
+ "about": "Two tools that were read before and whose sign-ins have expired since. Gemini's last weekly reading is still valid; Claude Code's window reset after its last reading, so no number still holds. A DeepSeek key that was read before is now refused and nothing of its reading is left. All three carry the record newer versions keep of having been read.",
+ "files": {
+  "config/consent.json": {
+   "schemaVersion": 2,
+   "storeEpoch": "5eed0000000000000000000000000001",
+   "generation": 1,
+   "privacy": "automatic",
+   "scopes": {
+    "gemini.account_usage.saved_login": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:gemini",
+     "backend": "native"
+    },
+    "claude.account_usage.saved_login": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:claude",
+     "backend": "native"
+    },
+    "deepseek.account_usage.api_key": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:deepseek",
+     "backend": "native",
+     "keyEnv": "DEEPSEEK_API_KEY"
+    }
+   },
+   "tools": {
+    "gemini": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:gemini",
+     "backend": "native"
+    },
+    "claude": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:claude",
+     "backend": "native"
+    },
+    "deepseek": {
+     "allowed": true,
+     "consentTextVersion": 2,
+     "at": "{{time:-720h}}",
+     "readerId": "native:deepseek",
+     "backend": "native",
+     "keyEnv": "DEEPSEEK_API_KEY"
+    }
+   }
+  },
+  "cache/observed/subscriptions.json": {
+   "schemaVersion": 1,
+   "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+   "refs": {}
+  },
+  "home/.gemini/oauth_creds.json": {
+   "access_token": "invented-gemini-access",
+   "expiry_date": "{{unixms:-240h}}"
+  },
+  "cache/observed/native.json": {
+   "schemaVersion": 1,
+   "observedAt": "{{time:-2m}}",
+   "providers": [
+    {
+     "admission": {
+      "storeEpoch": "5eed0000000000000000000000000001",
+      "generation": 1,
+      "scope": "deepseek.account_usage.api_key"
+     },
+     "provider": "deepseek",
+     "status": "error",
+     "errorCode": "http_401",
+     "keyEnv": "DEEPSEEK_API_KEY",
+     "observedAt": "{{time:-2m}}"
+    }
+   ]
+  },
+  "cache/read-schedule/gemini.read-before.json": {
+   "subscriptionRefs": [],
+   "readAt": {
+    "": "{{time:-1h}}"
+   }
+  },
+  "cache/read-schedule/claude.read-before.json": {
+   "subscriptionRefs": [],
+   "readAt": {
+    "": "{{time:-288h}}"
+   }
+  },
+  "cache/read-schedule/deepseek.read-before.json": {
+   "subscriptionRefs": [],
+   "readAt": {
+    "": "{{time:-288h}}"
+   }
+  },
+  "home/.claude/.credentials.json": {
+   "claudeAiOauth": {
+    "accessToken": "invented-claude-access",
+    "expiresAt": "{{unixms:-240h}}",
+    "scopes": [
+     "user:profile"
+    ],
+    "subscriptionType": "max"
+   }
+  },
+  "cache/observed/readers/gemini.json": {
+   "schemaVersion": 1,
+   "provider": "gemini",
+   "grantKey": "{{hash|gemini:grant|5eed0000000000000000000000000001:1}}",
+   "attemptedAt": "{{time:-2m}}",
+   "nextAttemptAt": "{{time:1h}}",
+   "intervalMinutes": 30,
+   "failures": 1,
+   "nextProfile": 0,
+   "entries": [
+    {
+     "admission": {
+      "storeEpoch": "5eed0000000000000000000000000001",
+      "generation": 1,
+      "scope": "gemini.account_usage.saved_login"
+     },
+     "attemptedAt": "{{time:-2m}}",
+     "profileKey": "{{hash|gemini:profile|{{home}}/.gemini\u0000}}",
+     "status": "expired",
+     "account": {
+      "source": "gemini",
+      "plan": "Pro",
+      "observedAt": "{{time:-1h}}",
+      "windows": [
+       {
+        "kind": "weekly",
+        "usedPercent": 34,
+        "windowMinutes": 10080,
+        "resetsAt": "{{time:72h}}",
+        "observedAt": "{{time:-1h}}",
+        "scopeKnown": true
+       }
+      ],
+      "headroom": "normal"
+     },
+     "lastFailure": {
+      "code": "login_expired",
+      "at": "{{time:-2m}}"
+     },
+     "errorCode": "login_expired"
+    }
+   ]
+  },
+  "cache/observed/readers/claude.json": {
+   "schemaVersion": 1,
+   "provider": "claude",
+   "grantKey": "{{hash|claude:grant|5eed0000000000000000000000000001:1}}",
+   "attemptedAt": "{{time:-2m}}",
+   "nextAttemptAt": "{{time:1h}}",
+   "intervalMinutes": 30,
+   "failures": 1,
+   "nextProfile": 0,
+   "entries": [
+    {
+     "admission": {
+      "storeEpoch": "5eed0000000000000000000000000001",
+      "generation": 1,
+      "scope": "claude.account_usage.saved_login"
+     },
+     "attemptedAt": "{{time:-2m}}",
+     "profileKey": "{{hash|claude:profile|{{home}}/.claude\u0000{{home}}/.claude.json}}",
+     "status": "expired",
+     "account": {
+      "source": "claude-code",
+      "plan": "max",
+      "observedAt": "{{time:-288h}}",
+      "windows": [
+       {
+        "kind": "weekly",
+        "usedPercent": 61,
+        "windowMinutes": 10080,
+        "resetsAt": "{{time:-240h}}",
+        "observedAt": "{{time:-288h}}",
+        "scopeKnown": true
+       }
+      ],
+      "headroom": "normal"
+     },
+     "lastFailure": {
+      "code": "login_expired",
+      "at": "{{time:-2m}}"
+     },
+     "errorCode": "login_expired"
+    }
+   ]
+  }
+ },
+ "expect": [
+  {
+   "surface": "settings",
+   "row": "gemini",
+   "table": "quota:failed-reading-user-must-act",
+   "want": {
+    "failure": "login_expired",
+    "valueState": "retained"
+   }
+  },
+  {
+   "surface": "deck",
+   "row": "gemini",
+   "table": "quota:failed-reading-user-must-act",
+   "want": {
+    "shown": "yes",
+    "state": "failed",
+    "valueState": "retained"
+   }
+  },
+  {
+   "surface": "glance",
+   "row": "gemini",
+   "table": "glance:failed-reading-user-must-act",
+   "want": {
+    "shown": "yes",
+    "mark": "question",
+    "value": "66"
+   },
+   "pending": {
+    "mark": {
+     "today": "none",
+     "waitsFor": "the #3020 Glance table is not implemented: a kept reading after a failure the user must fix shows its read time and no \"?\", also on the #2990 branch"
+    }
+   }
+  },
+  {
+   "surface": "widget",
+   "row": "gemini",
+   "table": "widget:tile-failed-must-act-kept-reading",
+   "want": {
+    "shown": "yes",
+    "mark": "question",
+    "value": "66"
+   },
+   "pending": {
+    "value": {
+     "today": "",
+     "waitsFor": "the #3020 widget table is not implemented: the kept number should stand beside \"?\", and the widget draws \"?\" alone, also on the #2990 branch"
+    }
+   }
+  },
+  {
+   "surface": "settings",
+   "row": "claude",
+   "table": "quota:failed-no-valid-reading-must-act",
+   "want": {
+    "failure": "login_expired",
+    "valueState": "none"
+   }
+  },
+  {
+   "surface": "deck",
+   "row": "claude",
+   "table": "quota:failed-no-valid-reading-must-act",
+   "want": {
+    "shown": "yes",
+    "state": "failed"
+   },
+   "pending": {
+    "shown": {
+     "today": "no",
+     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
+    },
+    "state": {
+     "today": "",
+     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
+    }
+   }
+  },
+  {
+   "surface": "glance",
+   "row": "claude",
+   "table": "glance:failed-no-valid-reading-must-act",
+   "want": {
+    "shown": "yes",
+    "mark": "question",
+    "value": "Sign-in expired"
+   },
+   "pending": {
+    "shown": {
+     "today": "no",
+     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
+    },
+    "mark": {
+     "today": "",
+     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
+    },
+    "value": {
+     "today": "",
+     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
+    }
+   }
+  },
+  {
+   "surface": "widget",
+   "row": "claude",
+   "table": "widget:tile-failed-must-act-no-reading",
+   "want": {
+    "shown": "yes",
+    "mark": "question",
+    "value": "—"
+   },
+   "pending": {
+    "shown": {
+     "today": "no",
+     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
+    },
+    "mark": {
+     "today": "",
+     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
+    },
+    "value": {
+     "today": "",
+     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
+    }
+   }
+  },
+  {
+   "surface": "settings",
+   "row": "deepseek",
+   "table": "quota:failed-no-valid-reading-must-act",
+   "want": {
+    "shown": "yes",
+    "reason": "http_401",
+    "state": "needs_action"
+   }
+  },
+  {
+   "surface": "deck",
+   "row": "deepseek",
+   "table": "quota:failed-no-valid-reading-must-act",
+   "want": {
+    "shown": "yes",
+    "state": "failed"
+   }
+  },
+  {
+   "surface": "glance",
+   "row": "deepseek",
+   "table": "glance:failed-no-valid-reading-must-act",
+   "want": {
+    "shown": "yes",
+    "mark": "question"
+   }
+  },
+  {
+   "surface": "widget",
+   "row": "deepseek",
+   "table": "widget:tile-failed-must-act-no-reading",
+   "want": {
+    "shown": "yes",
+    "mark": "question"
+   }
+  }
+ ],
+ "env": {
+  "DEEPSEEK_API_KEY": "invented-deepseek-key"
+ }
+}
