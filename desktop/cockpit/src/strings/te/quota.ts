@@ -15,8 +15,8 @@ export const teEdgeWords = {
     formatSettings: '在订阅里查看这家的读取方式', gap: '空档', estimate: '按近期速度估算',
     through: '那段时间还能用的：', atPace: '（按当前速度）',
     unknownCover: '读数还不够，估不出来', nobodyCovers: '那段时间没有一直能用的订阅（按当前速度）',
-    projectedGap: '{name} {window}额预计空档约 {span}（按当前速度）',
-    exhausted: '{name} {window}额度已用完 · {reset} 恢复', expected: '预计用完', inspect: '查看空档',
+    projectedGap: '{name} {window}预计空档约 {span}（按当前速度）',
+    exhausted: '{name} {window}已用完 · {reset} 恢复', expected: '预计用完', inspect: '查看空档',
     busy: '正在读取额度…', busyNote: '读取服务重启时会自动重试' },
 } as const;
 
@@ -39,6 +39,12 @@ export function teGapSpan(locale: keyof typeof teCopy, milliseconds: number): st
 }
 
 /** A subscription's monthly quota has one name everywhere (#2607). "MCP" is only ZCode's call count. */
+/** A window's name as a Chinese quota noun: 周额. A name that already says 额 (其他额度, 其他额度 2) takes no second one, and a
+ *  numbered name (每周 2) stands as it is. */
+export const teZhQuota = (name: string, noun = '额') => !name || /额度?( \d+)?$| \d+$/.test(name) ? name : name + noun;
+/** The same in a sentence of either language: English takes the name as it is. */
+export const teQuotaNoun = (locale: 'en' | 'zh-CN', name: string, full = false) => locale === 'zh-CN' ? teZhQuota(name, full ? '额度' : '额') : name;
+
 export const teMonth = { en: 'Month', 'zh-CN': '月' } as const;
 /** The second column: its title, and what a month's small text starts with while weeks stand in the same column. */
 export const teLongColumn = {
@@ -93,9 +99,12 @@ export function teBackIn(locale: keyof typeof teCopy, milliseconds: number, long
 /** A duration of days and hours without its hours, for a column too narrow for both: "20d 20h" reads "20d". */
 export const teWithoutHours = (duration: string) => duration.replace(/(\d+(?:d|天)) ?\d+(?:h|时)/, '$1');
 
-/** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. */
+/** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. A further limit over
+ *  the same period keeps its own name (#2988). */
 export function teWindowWord(locale: keyof typeof teCopy, window: { role: string; durationSeconds: number | null; label: { en: string; zh: string } }): string {
   if (locale === 'zh-CN') return window.role === 'weekly' && window.label.zh === '每周' ? '周' : window.label.zh;
+  // The engine's names for a limit nothing identifies, or one of two alike: saying only the period would merge them.
+  if (/^Other limit| \d+$/.test(window.label.en)) return window.label.en;
   if (window.durationSeconds === 18_000) return '5-hour';
   return window.role === 'weekly' ? 'weekly' : window.label.en === teMonth.en ? 'monthly' : window.label.en;
 }
@@ -117,6 +126,8 @@ export const teQuotaWords = {
     dragHelp: 'Drag or press ▶ to look ahead',
     previousEvent: 'Previous event',
     nextEvent: 'Next event',
+    savedKeyRefused: 'The saved key no longer works',
+    savedKeyHint: 'Replace or remove it in Subscriptions.',
     keychainAccess: 'Keychain access needed',
     keychainHint: 'Review this tool’s Keychain access in Subscriptions.',
     subscriptionPermissionsHint: 'Review this tool’s reading permissions in Subscriptions.',
@@ -141,6 +152,8 @@ export const teQuotaWords = {
     dragHelp: '拖动或按 ▶ 看以后',
     previousEvent: '上一件',
     nextEvent: '下一件',
+    savedKeyRefused: '保存的密钥已失效',
+    savedKeyHint: '在订阅管理中更换或移除它',
     keychainAccess: '需要钥匙串访问权限',
     keychainHint: '在订阅管理中查看该工具的钥匙串访问权限',
     subscriptionPermissionsHint: '在订阅管理中查看该工具的读取权限',
@@ -178,6 +191,10 @@ export const teGlanceConclusion = {
     forecast: (window: string, time: string) => [window, 'runs out', time && `~${time}`, '(at current pace)'].filter(Boolean).join(' '),
     reset: (window: string, time: string) => [window, 'resets', time].filter(Boolean).join(' '),
     announced: (time: string) => ['announced reset', time, '(unconfirmed)'].filter(Boolean).join(' '),
+    // The compact form of an overflowing line: the event's mark says it is only announced, the title keeps the full text.
+    announcedShort: (time: string) => ['announced reset', time].filter(Boolean).join(' '),
+    // The preview's shortest form; its time is on the plate.
+    announcedBrief: 'announced',
     confirmed: (time: string) => ['extra reset', time, '(confirmed)'].filter(Boolean).join(' '),
     page: (page: number) => ` (page ${page})`,
   },
@@ -189,9 +206,11 @@ export const teGlanceConclusion = {
     overage: (time: string) => [time, '回到额度内（现在按量）'].filter(Boolean).join(' '),
     overageShort: (time: string) => `${[time, '回到额度内'].filter(Boolean).join(' ')}（现在按量）`,
     overageTight: (time: string) => time ? `按量中，${time} 恢复` : '现在按量',
-    forecast: (window: string, time: string) => `${window ? window + '额' : ''}${time ? `约 ${time} ` : ''}用完（按当前速度）`,
-    reset: (window: string, time: string) => `${window ? window + '额' : ''}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
+    forecast: (window: string, time: string) => `${teZhQuota(window)}${time ? `${/\d$/.test(window) ? ' ' : ''}约 ${time} ` : ''}用完（按当前速度）`,
+    reset: (window: string, time: string) => `${teZhQuota(window)}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
     announced: (time: string) => time ? `官宣 ${time} 重置（待确认）` : '官宣重置（待确认）',
+    announcedShort: (time: string) => time ? `官宣 ${time} 重置` : '官宣重置',
+    announcedBrief: '官宣重置',
     confirmed: (time: string) => `${time ? time + ' ' : ''}额外重置（已确认）`,
     page: (page: number) => `（第 ${page} 页）`,
   },
@@ -281,7 +300,7 @@ export function teReserveText(locale: keyof typeof teCopy, count: number) {
 /** D759: the estimate and its smaller pace qualifier share one conclusion line. */
 export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time: string) {
   if (locale === 'zh-CN') {
-    return { detail: `${window ? window + '额' : ''}约 ${time} 用完`, basis: '（按当前速度）' };
+    return { detail: `${teZhQuota(window)}${/\d$/.test(window) ? ' ' : ''}约 ${time} 用完`, basis: '（按当前速度）' };
   }
   return { detail: `${window ? window + ' ' : ''}runs out ~${time}`, basis: ' (at current pace)' };
 }

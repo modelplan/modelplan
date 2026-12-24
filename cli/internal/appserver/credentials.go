@@ -41,7 +41,8 @@ type credentialOperation struct {
 	timer   *time.Timer
 }
 
-// A committed explicit action waiting for cleanup in the same consent generation.
+// A committed explicit action waiting, in the same consent generation, for cleanup or for the
+// answer to another provider's prompt.
 type deferredCredentialGrant struct {
 	need    CredentialNeed
 	stamp   Stamp
@@ -115,7 +116,7 @@ func (s *Server) ReadCredential(ctx context.Context, need CredentialNeed) (wire.
 		return wire.CredentialResult{}, ProtocolError{wire.CodeCredentialRejected}
 	}
 	reply := make(chan credentialReply, 1)
-	id, err := s.openCredential(ctx, need, false, reply, nil)
+	id, err := s.openCredentialInTurn(ctx, need, reply)
 	if err != nil {
 		return wire.CredentialResult{}, err
 	}
@@ -134,6 +135,43 @@ func (s *Server) ReadCredential(ctx context.Context, need CredentialNeed) (wire.
 		return wire.CredentialResult{}, ctx.Err()
 	case <-s.ctx.Done():
 		return wire.CredentialResult{}, context.Canceled
+	}
+}
+
+// credentialTurnPoll is how often a read that waits its turn looks for the end of the operation before it.
+const credentialTurnPoll = 20 * time.Millisecond
+
+type credentialTurnContextKey struct{}
+
+// inCredentialTurn marks the one read behind a user's own test of a saved key: while the provider's one
+// credential operation is taken, it waits for its turn instead of failing. Every other read stays "busy".
+func inCredentialTurn(ctx context.Context) context.Context {
+	return context.WithValue(ctx, credentialTurnContextKey{}, true)
+}
+
+// openCredentialInTurn opens a background operation, after the open one when the read may wait. Every attempt
+// refreshes the consent and checks the scope again, so a withdrawal during the wait asks the app for nothing.
+func (s *Server) openCredentialInTurn(ctx context.Context, need CredentialNeed, reply chan credentialReply) (string, error) {
+	if waits, _ := ctx.Value(credentialTurnContextKey{}).(bool); !waits || s.ctx == nil {
+		return s.openCredential(ctx, need, false, reply, nil)
+	}
+	for {
+		s.mu.Lock()
+		taken := s.credentialActiveLocked(need.Provider) || s.credentialSettling[need.Provider] > 0
+		s.mu.Unlock()
+		if !taken {
+			// Busy again when another read was first: its operation is waited for too.
+			if id, err := s.openCredential(ctx, need, false, reply, nil); err == nil || errorCode(err) != wire.CodeBusy {
+				return id, err
+			}
+		}
+		select {
+		case <-time.After(credentialTurnPoll):
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-s.ctx.Done():
+			return "", context.Canceled
+		}
 	}
 }
 
@@ -178,10 +216,7 @@ func (s *Server) openCredentialLocked(need CredentialNeed, explicit bool, reply 
 			continue
 		}
 		if scope.CleanupPending && grant != nil && need.Interactive {
-			if s.deferredCredentialGrants == nil {
-				s.deferredCredentialGrants = make(map[string]deferredCredentialGrant)
-			}
-			s.deferredCredentialGrants[need.Provider] = *grant
+			s.deferCredentialLocked(*grant)
 			return "", nil
 		}
 		allowed = !scope.CleanupPending
@@ -198,6 +233,12 @@ func (s *Server) openCredentialLocked(need CredentialNeed, explicit bool, reply 
 	}
 	if busy {
 		return "", ProtocolError{wire.CodeBusy}
+	}
+	// The app shows one macOS prompt at a time. A second one waits here, so the time of its
+	// operation starts, on both sides, when its prompt can open (#3006).
+	if grant != nil && need.Interactive && s.credentialPromptOpenLocked() {
+		s.deferCredentialLocked(*grant)
+		return "", nil
 	}
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
@@ -224,11 +265,24 @@ func (s *Server) openCredentialLocked(need CredentialNeed, explicit bool, reply 
 	return id, nil
 }
 
+func (s *Server) deferCredentialLocked(grant deferredCredentialGrant) {
+	if s.deferredCredentialGrants == nil {
+		s.deferredCredentialGrants = make(map[string]deferredCredentialGrant)
+	}
+	s.deferredCredentialGrants[grant.need.Provider] = grant
+}
+
 // Called after the refreshed consent facts are queued. Retrying against that
 // view keeps the original generation and expiry, and drops superseded grants.
 func (s *Server) resumeDeferredCredentials() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.resumeDeferredCredentialsLocked()
+}
+
+// An answer to a prompt resumes the next one here too. A prompt that ends without an answer has
+// outlived every action that waited for it: they are of one grant, whose time began first.
+func (s *Server) resumeDeferredCredentialsLocked() {
 	for provider, grant := range s.deferredCredentialGrants {
 		if _, err := s.openCredentialLocked(grant.need, true, nil, &grant); err != nil {
 			delete(s.deferredCredentialGrants, provider)
@@ -284,6 +338,15 @@ func (s *Server) credentialOpenLocked(provider string) bool {
 	return false
 }
 
+func (s *Server) credentialPromptOpenLocked() bool {
+	for _, op := range s.credentials {
+		if op.need.Interactive {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) acceptCredential(ctx context.Context, p wire.CredentialResult) error {
 	// Refresh before matching: an external CLI revoke need not have reached the
 	// watcher yet. The receiver repeats the atomic U2 admission/fence before use.
@@ -295,6 +358,17 @@ func (s *Server) acceptCredential(ctx context.Context, p wire.CredentialResult) 
 	if ok {
 		delete(s.credentials, p.OperationID)
 		op.timer.Stop()
+		// The app may refuse a new operation until it has the answer to this result. That answer is queued before
+		// the request's context ends, so a read that waits its turn follows it on the wire.
+		if s.credentialSettling == nil {
+			s.credentialSettling = map[string]int{}
+		}
+		s.credentialSettling[op.need.Provider]++
+		context.AfterFunc(ctx, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.credentialSettling[op.need.Provider]--
+		})
 		if op.reply == nil {
 			// The operation is spent, but its read has only begun.
 			if s.credentialReads == nil {
@@ -310,6 +384,10 @@ func (s *Server) acceptCredential(ctx context.Context, p wire.CredentialResult) 
 				}
 				s.credentialReadEnded[op.need.Provider] = time.Now()
 			}()
+		}
+		if op.need.Interactive {
+			// Any answer, a refusal too, lets the next prompt open. The consent was refreshed above.
+			s.resumeDeferredCredentialsLocked()
 		}
 	}
 	recovery := s.clientCapabilities[CapabilityCredentialRecoveryV1]

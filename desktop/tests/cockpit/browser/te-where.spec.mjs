@@ -842,6 +842,36 @@ test('#2044: a focused Where list scrolls by arrows, keeps its place across repa
   await expect.poll(() => scrolled(sessions)).toBe(0);
 });
 
+test('#2044: the wheel scrolls the Where list from the text of a row, not only from the space between', async ({ page }) => {
+  const data = manySessions(8);
+  Object.assign(data.history.usage.today.sessions[1], { running: true, lastObservedAt: last });
+  const { sessions } = await openWhere(page, data);
+  await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+  await page.evaluate(() => document.fonts.ready);
+  const position = page.locator('[data-role=te-where-position]');
+  // A clipping box that keeps the deck's `overscroll-behavior: none` stops the wheel before it reaches the list.
+  expect(await sessions.evaluate(list => [...list.querySelectorAll('*')].filter(node => {
+    const style = getComputedStyle(node);
+    return style.overflowY === 'hidden' && style.overscrollBehaviorY !== 'auto';
+  }).map(node => node.tagName + '.' + node.className))).toEqual([]);
+  // Running and ended state cells are drawn differently. Running sessions sort first, so find that row by its title.
+  const rows = sessions.getByRole('row');
+  const running = rows.filter({ hasText: 'Work 2' });
+  await expect(running.locator('.te-where-status')).toContainText('Running');
+  for (const ended of [rows.nth(1), rows.nth(2)]) {
+    await expect(ended.locator('.te-where-status')).toContainText('ago');
+  }
+  for (const [row, cell] of [[running, '.te-where-status'], [rows.nth(1), 'b'], [rows.nth(1), '.te-where-tool .te-name'],
+    [rows.nth(1), '.te-where-status'], [rows.nth(2), '.te-where-status'], [rows.nth(1), '.te-where-model .te-name'],
+    [rows.nth(1), 'strong']]) {
+    await page.keyboard.press('Home');
+    await expect.poll(() => scrolled(sessions)).toBe(0);
+    await row.locator(cell).hover();
+    await page.mouse.wheel(0, 2000);
+    await expect(position, `${row} ${cell}`).toHaveText('5–8 / 8');
+  }
+});
+
 test('#2044: four Where sessions show no count, and an unlisted-session notice stays in view with them', async ({ page }) => {
   const data = manySessions(4);
   const { receive, sessions } = await openWhere(page, data);

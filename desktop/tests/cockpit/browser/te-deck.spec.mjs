@@ -2238,6 +2238,57 @@ test('D791 P2-58: Deck stays open and shows the engine’s readers-off message',
   }
 });
 
+// #2919: previewing an announced reset, the plate says when; the line keeps the name. It gives up "(unconfirmed)",
+// "(page 2)" and "reset" before the word "Preview", which only a long name such as "Claude Code" takes. A very short name
+// ("AI") shows that the note goes on its own where that is enough.
+for (const theme of ['day', 'night']) {
+  test(`#2919: the Deck preview of an announced reset keeps the subscription name (${theme})`, async ({ browser }, testInfo) => {
+    const page = await browser.newPage({ baseURL: testInfo.project.use.baseURL, timezoneId: 'UTC' });
+    try {
+      const { receive } = await open(page, theme);
+      const conclusion = page.locator('.te-lower h2');
+      const thu = ['2026-11-05T20:42:00Z', 'Thu 20:42'], mon = ['2026-11-09T00:00:00Z', 'Mon 00:00'];
+      for (const [name, bank, [at, plate], sentence, preview] of [
+        ['Codex', 1, thu, 'announced', true], ['Codex', 1, mon, 'announced', true], ['Claude Code', 1, mon, 'announced', false],
+        ['Codex', 2, thu, 'announced', true], ['AI', 2, thu, 'announced reset', true], ['Claude Code', 2, mon, 'announced', false]]) {
+        const state = `${name}, ${plate}, page ${bank}`;
+        const data = readings();
+        data.projection.rows[0].name = { en: name, zh: name };
+        for (const row of data.projection.rows) for (const account of row.accounts) {
+          for (const window of account.windows) window.resetsAt = '2026-11-10T12:00:00Z';
+        }
+        data.details.forecasts = [];
+        data.details.resetEvents = [{ version: 1, id: 'announced', rowId: 'codex', provider: 'openai', kind: 'direct_reset',
+          status: 'announced', publishedAt: now.toISOString(), expiresAt: '2026-11-11T00:00:00Z',
+          schedule: { from: at, through: at, precision: 'deadline' },
+          source: { kind: 'publication', publicationId: data.details.publication.publicationId } }];
+        // A fifth row ahead of the announced one puts it on the second page; the preview stays on the first.
+        if (bank === 2) {
+          const filler = structuredClone(data.projection.rows[1]);
+          Object.assign(filler, { id: 'filler', vendorKey: 'filler', name: { en: 'Filler', zh: 'Filler' } });
+          data.projection.rows.push(filler, data.projection.rows.shift());
+        }
+        expect(await receive('display', { data })).toBe(true);
+        await page.locator('[data-act=tape-next]').click();
+        await expect(page.locator('.te-tape-preview .te-tape-plate')).toHaveText(plate);
+        await expect(conclusion.locator('[data-compact]'), state).toHaveText(sentence);
+        await expect(conclusion).toHaveAttribute('title',
+          new RegExp(`${name} announced reset \\(unconfirmed\\)${bank === 2 ? ' \\(page 2\\)' : ''}$`));
+        const word = page.locator('[data-role=tape-preview-word]');
+        await expect(word, state).toBeVisible({ visible: preview });
+        const label = conclusion.locator('.te-tape-event-name');
+        await expect(label).toHaveText(name);
+        expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth), state).toBe(true);
+        expect(await conclusion.evaluate(node => node.scrollWidth <= node.clientWidth), state).toBe(true);
+        await page.locator('[data-act=tape-now]').click();
+        await expect(page.locator('.te-tape-preview')).toHaveCount(0);
+      }
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 function runOutReadings() {
   const data = quotaHomeDesignFixture();
   const [codex, claude] = data.projection.rows;

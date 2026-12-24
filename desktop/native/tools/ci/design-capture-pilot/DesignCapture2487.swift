@@ -280,8 +280,11 @@ extension G1SettingsJourneys {
             func js(_ script: String) async throws {
                 _ = try await web.callAsyncJavaScript(script + "; return true", arguments: [:], in: nil, contentWorld: .page)
             }
+            // #3008: this scene runs against main's Models page and the entry view of #2855 (#2098). A wait that differs takes
+            // the value of the view the page drew; only the entry view has a verdict. Drop the old values once #2855 is on main.
+            let entry = "!!document.querySelector('[data-role=te-verdict]')"
             try await press("key-page-models")
-            try await waitDOM("\(usedCount) === 8 && \(ringCount) === 0")
+            try await waitDOM("\(usedCount) === (\(entry) ? 9 : 8) && \(ringCount) === 0")
             images.append(try await image("deck-models-nine-used"))
             try await press("key-model-more")
             try await waitDOM("!!document.querySelector('[data-act=\"extra:5\"]')")
@@ -295,7 +298,7 @@ extension G1SettingsJourneys {
                     characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
                 if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
             }
-            try await waitDOM("\(chart)?.querySelector('g.focus .model-name')?.textContent.includes('Model 9')")
+            try await waitDOM("\(chart)?.querySelector(\(entry) ? 'g.lit .model-name' : 'g.focus .model-name')?.textContent.includes('Model 9')")
             images.append(try await image("deck-models-ninth-selected"))
             // Supply the display-only appearance flag to the synthetic page, without editing Settings.
             let allModels = CockpitAppearance(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
@@ -304,7 +307,8 @@ extension G1SettingsJourneys {
             try await waitDOM("\(usedCount) === 9 && \(ringCount) === 6 && !!document.querySelector('[data-model-id=comparison-14]')")
             images.append(try await image("deck-models-show-all"))
             coordinator.updateAppearance(owner.appearance)
-            try await waitDOM("\(ringCount) === 0")
+            // The entry view keeps one ring: the stronger model that its answers name.
+            try await waitDOM("\(ringCount) === (\(entry) ? 1 : 0)")
             try await press("key-model-1")
             fixture = try edgeData("models-five", clock: clock)
             coordinator.refresh()
@@ -372,12 +376,17 @@ extension G1SettingsJourneys {
             try await waitDOM("document.querySelector('[data-role=te-model-key][title=\"Model 1\"]') !== null")
             try await press("key-model-1")
             let provisional = locale == "en-US" ? "provisional" : "暂定"
-            try await waitDOM("document.querySelector('.te-comparison')?.textContent.includes('\(provisional)')")
+            // The entry view compares from MAX here and draws no "provisional": its plate and verdict are the value.
+            let costMore = locale == "en-US" ? "Stronger ones all cost more" : "更强的都更贵"
+            let vs = locale == "en-US" ? "vs " : "比 "
+            let verdict = "document.querySelector('[data-role=te-verdict]')?.textContent"
+            let plate = "document.querySelector('[data-role=te-base]')?.textContent"
+            try await waitDOM("\(entry) ? \(verdict) === '\(costMore)' && \(plate) === '\(vs)Model 1 MAX' : document.querySelector('.te-comparison')?.textContent.includes('\(provisional)')")
             images.append(try await image("deck-models-provisional"))
             fixture = try edgeData("models-recommended", clock: clock)
             coordinator.refresh()
             let recommended = locale == "en-US" ? "Recommended" : "推荐"
-            try await waitDOM("document.querySelector('[data-role=comparison-now]')?.textContent.includes('\(recommended)') && document.querySelector('[data-role=comparison-value]')?.textContent === '±0%'")
+            try await waitDOM("\(entry) ? \(verdict) === '\(costMore)' && \(plate) === '\(vs)Model 1 ★M' : document.querySelector('[data-role=comparison-now]')?.textContent.includes('\(recommended)') && document.querySelector('[data-role=comparison-value]')?.textContent === '±0%'")
             images.append(try await image("deck-models-recommended"))
             fixture = try edgeData("models-empty-range", clock: clock)
             coordinator.refresh()

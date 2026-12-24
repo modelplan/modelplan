@@ -506,6 +506,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-lane > span { top:0; margin-inline-end:4px }
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-track { top:0 }
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-overlay { inset:20px 0 auto 98px; height:64px }
+/* #2926: the pointer's label and the help text sit on the ruler's own line. */
+.te-deck:not([data-tour-step]) .te-time[data-strip] :is(.te-tape-tip,.te-tape-help) { bottom:calc(100% + 3.5px); line-height:13px }
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-overlay .te-tape-now {
   top:0; left:0; width:1px; height:64px;
 }
@@ -588,7 +590,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] + :is(.te-lower,.te-snapshot-lower):has(.te-comparison) { padding-top:1px; overflow:hidden }
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] + :is(.te-lower,.te-snapshot-lower)::before { content:''; position:absolute; left:0; right:0; top:1px; height:1px; background:#222221; pointer-events:none }
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-compare-head { align-items:baseline; gap:10px; margin:3px 0 0; height:15px; line-height:15px }
-.te-deck .te-compare-head .te-badge { box-sizing:border-box; align-self:flex-start; height:15px; padding:2.5px 5px 0; line-height:10.8px; font-size:11px }
+.te-deck .te-compare-head .te-badge { flex:none; white-space:nowrap; box-sizing:border-box; align-self:flex-start; height:15px; padding:2.5px 5px 0; line-height:10.8px; font-size:11px }
 .te-deck .te-compare-head .te-compare-name { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .te-deck .te-compare-head small { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px }
 .te-deck .te-comparison { --te-comparison-width:131px; display:grid; grid-template-columns:repeat(3,140px); margin-top:11px }
@@ -604,7 +606,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   transform:translateX(clamp(calc(0px - var(--te-baseline-position)), -50%, calc(var(--te-comparison-width) - var(--te-baseline-position) - 100%)));
 }
 .te-deck .te-comparison em .star { color:var(--te-accent) }
-.te-deck .te-comparison > div > small { position:absolute; left:0; top:68.01px; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
+.te-deck .te-comparison > div > small { position:absolute; left:0; top:68.01px; max-width:138px; overflow:hidden; text-overflow:ellipsis; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar { width:3px }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-track { background:transparent }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-thumb { background:#959592; border-radius:2px }
@@ -776,6 +778,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-where-sessions { height:193px; margin-left:-30px; padding-left:30px; overflow-y:auto; overscroll-behavior:contain; scroll-snap-type:y mandatory }
 .te-deck .te-where-sessions:focus-visible { outline:1px solid var(--te-ink); outline-offset:-1px }
 .te-deck .te-where-session { scroll-snap-align:start }
+/* A clipped cell is a scroll box: under the deck's `overscroll-behavior: none` it would keep the wheel from the list. */
+.te-deck .te-where-sessions * { overscroll-behavior:auto }
 .te-deck .te-where-title-markers { display:flex; gap:6px; align-items:baseline }
 /* The notice stands on the last column's second line, the only one empty in every row. */
 .te-deck .te-where-foot { position:sticky; bottom:5px; height:0 }
@@ -896,7 +900,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-sub-route { padding:12px 14px 0 40px }
 .te-sub-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:12px 14px }
 .te-sub-grid button { grid-template-columns:20px minmax(0,1fr); grid-template-rows:16px 14px; column-gap:6px;
-  height:44px; padding:6px 8px; border:1px solid var(--te-rule) }
+  height:44px; padding:6px 4px; border:1px solid var(--te-rule) }
 .te-sub-grid .te-vendor { grid-row:1/3 }
 .te-sub-grid b { font:700 12px var(--te-font) }
 .te-sub-grid button:hover:not(:disabled) { border-color:var(--te-ink) }
@@ -1045,6 +1049,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-lower .te-glance-event-name { flex:0 1 auto; display:inline-flex; align-items:baseline; min-width:0; margin:0; padding:0 5px 0 0; border:0; background:none; color:var(--te-ink); font:inherit; letter-spacing:inherit; cursor:pointer }
 .te-deck[data-form=glance] .te-glance-event-name b { min-width:0; overflow:hidden; text-overflow:ellipsis; line-height:1.3 }
 .te-deck[data-form=glance] .te-glance-conclusion > :is(span,small) { flex:none }
+/* #2919: an announced reset beside a long name, one size down so both stay whole on one baseline. */
+.te-deck[data-form=glance] .te-glance-conclusion > span[data-tight] { font-size:13px }
 .te-deck[data-form=glance] .te-lower .te-glance-conclusion > small { margin-left:4px; font:500 11px/1 var(--te-font); letter-spacing:0; color:var(--te-muted) }
 .te-deck[data-form=glance] .te-glance-conclusion > small[hidden] { display:none }
 
@@ -1235,4 +1241,5 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-effort-map [data-role=te-selected-cross] { stroke-width:1; stroke-dasharray:1.5 3 }
 .te-deck .te-compare-head .te-compare-unused { flex:none; color:var(--te-muted); font-weight:500 }
 .te-deck [data-role=te-model-comparison] small { margin-left:auto }
+.te-deck .te-compare-head:not([data-role=te-model-comparison]) small { flex:none }
 #cockpit.te-deck[data-kbd-nav] .te-effort-map [data-role=te-model-point]:focus circle { stroke:var(--te-ink); stroke-width:2 }

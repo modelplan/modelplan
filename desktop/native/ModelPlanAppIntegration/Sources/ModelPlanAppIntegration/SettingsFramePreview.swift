@@ -10,6 +10,8 @@ import ModelPlanTEWindowLayout
 /// route through SettingsWindowHost.
 @MainActor final class SettingsFramePreview {
     private let window: NSWindow
+    /// The calling window of what its pages start.
+    var hostWindow: NSWindow { window }
     private let presence: PulseDockPresence
     private var frame: TEWindowFrame
     private let surface: TELayout.Surface

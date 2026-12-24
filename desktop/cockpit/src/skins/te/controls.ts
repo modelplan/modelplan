@@ -8,6 +8,7 @@ import { lockedKeyReason } from './input.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend } from './brand.js';
 import { dotMatrix, effortMark } from './dot.js';
+import { fitName } from './label.js';
 import { pendingTools } from './overlays/consent.js';
 import type { TELegend } from './hardware.js';
 import { brandID } from './page.js';
@@ -213,7 +214,15 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       const short = entry.unlisted ? entry.model.name : shortModelName(entry.model.name, peers);
       if (measure) measure.font = '500 10px ' + getComputedStyle(button).getPropertyValue('--te-font');
       // A family and version share the first line when they fit the 50 px key window. Longer names use two lines.
-      const parts = entry.unlisted ? null : short.match(/^(.*) (\d+(?:\.\d+)*)$/) ?? short.match(/^(.*[- ])([A-Za-z][A-Za-z-]*)$/);
+      const fitsKey = (text: string, width = 50) => !measure || measure.measureText(text.trimEnd()).width <= width;
+      const usual = entry.unlisted ? null : short.match(/^(.*) (\d+(?:\.\d+)*)$/) ?? short.match(/^(.*[- ])([A-Za-z][A-Za-z-]*)$/);
+      // "MiniMax M2.7" and "DeepSeek V4 Pro" break before the version, so it is never the part that is cut.
+      const versioned = entry.unlisted ? null : short.match(/^(.+?) ([A-Za-z]{0,2}\d+(?:\.\d+)*(?: [A-Za-z]+)*)$/);
+      // The second line shares its 50 px with the effort mark and a 2 px gap.
+      const mark = effort ? (effort === entry.model.recommended ? '★' : '') + effortMark(effort) : '';
+      const room = mark && measure ? 48 - measure.measureText(mark).width : 50;
+      const parts = versioned && fitsKey(versioned[1]) && fitsKey(versioned[2], room) &&
+        !(usual && fitsKey(usual[1]) && fitsKey(usual[2], room)) ? versioned : usual;
       const { text, detail, recommended } = print<TELegend>(c, button, {
         text: parts && measure && measure.measureText(short).width > 50 ? parts[1].trimEnd() + '\n' + parts[2] : short,
         detail: entry.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : effort ? effortMark(effort) : '',
@@ -274,11 +283,26 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
     dot.dataset.caption = caption;
     dot.innerHTML = dotMatrix(key, effort, showingPreview, caption, key?.current ? baseCaption : '', marker.trim());
   }
-  // D691: the dot matrix prints the full name when it fits, and the short name otherwise.
+  // D691: the dot matrix prints the full name when it fits, and the short name otherwise. A short name a little too long
+  // is condensed, as "Recommended" is; a much longer one ends in "…". The glass never cuts it.
   const name = dot.querySelector<SVGTextElement>('text.name');
-  if (key && !key.unlisted && !showingPreview && name) {
-    name.textContent = key.model.name;
-    if (name.getComputedTextLength() > 58) name.textContent = caption;
+  if (key && !showingPreview && name) {
+    const fits = (text: string, width = 58) => {
+      name.removeAttribute('textLength');
+      name.textContent = text;
+      return name.getComputedTextLength() <= width;
+    };
+    if ((key.unlisted || !fits(key.model.name)) && !fits(caption)) {
+      if (fits(caption, 72)) {
+        name.setAttribute('textLength', '58');
+        name.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+      } else {
+        // "DeepSeek V4 Pro" shortens its family, so the version and tier after it stay.
+        const tail = caption.match(/ [A-Za-z]{0,2}\d+(?:\.\d+)*(?: [A-Za-z]+)*$/)?.[0] ?? '';
+        const short = fitName(caption.slice(0, caption.length - tail.length), tail, fits);
+        name.textContent = fits(short) ? short : fitName(caption, '', fits);
+      }
+    }
   }
   return showingPreview;
 }

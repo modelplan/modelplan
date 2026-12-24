@@ -213,11 +213,21 @@ export function fitQuotaConclusion(c: TE) {
   // Text that only runs on after the fact is cut at the end of the line; it takes no room from the name or the window.
   const more = heading.querySelector<HTMLElement>('.te-conclusion-more');
   if (more) more.style.display = 'none';
+  const previewWord = heading.querySelector<HTMLElement>('[data-role=tape-preview-word]');
+  if (previewWord) previewWord.hidden = false;
   if (detail) {
-    detail.textContent = detail.title;
     const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
-    if (cut()) detail.textContent = detail.dataset.compact!;
-    if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
+    detail.textContent = detail.title;
+    if (cut()) {
+      detail.textContent = detail.dataset.compact!;
+      if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
+      // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
+      // The plate and "Back to now" already say this is a preview, so the word "Preview" goes last.
+      if (previewWord && detail.hasAttribute('data-announced')) {
+        for (const shorter of [detail.dataset.unpaged!, detail.dataset.brief!]) if (cut()) detail.textContent = shorter;
+        if (cut()) previewWord.hidden = true;
+      }
+    }
   }
   const excess = heading.scrollWidth - heading.clientWidth;
   // One point more than measured: both widths are whole numbers, the text is not.
