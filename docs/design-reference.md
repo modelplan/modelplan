@@ -33,13 +33,30 @@ a build is right. These still come from version 2:
 The contradictions that #2630 lists as decided override older rules too. Plate, keys, knob and edge are separate work (#2597); no page work
 changes them.
 
+## One place per fact (#3052)
+
+| Fact | Place |
+|---|---|
+| Look | approved pictures: `desktop/official-visuals/cockpit-baselines/`, for the pages that are switched |
+| Words, states, actions, movement | state tables: `desktop/tests/shared/states/*.json` |
+| Values | `desktop/shared/te/params/params.json` |
+| Provider behaviour | reader card and recorded responses |
+| Architecture | ADR: `docs/adr/` |
+| What is still to do | the issue |
+
+- A prototype is made for one choice and archived. Until a page has its table, the issue body holds the reconciled facts.
+- Approved pictures, state tables, ADRs and this file do not change together with product code (`cli/`, `clients/`, `desktop/` outside
+  tests). One exception: a table row loses its `code_differs` mark and nothing else changes. `checks` enforces this on a pull request.
+- A pull request that changes only these names its decision issue in the body, and the reviewer App compares the two. It needs no Mac
+  job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records (a removed decision test still does).
+- The void list above goes when its last reader is gone.
+
 ## Working with it
 
-- An issue and its pull request name the approved scene. `Visual-change:` keeps the existing area names, and `Design-captures:` covers the
-  registered native scenarios.
+- `Visual-change:` keeps the existing area names, and `Design-captures:` covers the registered native scenarios.
 - A web-only change can build an older design without touching a recorded value, so no automatic check proves a change matches the
-  reference. The design review of the exact final head against the named scene is the check before merging; the nightly comparison is the
-  one after it.
+  reference. The design review of the exact final head against the approved facts above is the check before merging; the nightly
+  comparison is the one after it.
 - The nightly comparison keeps three things apart: planned differences (each with the issue that brings it, listed in
   `desktop/tests/cockpit/fidelity/planned-differences.json`), new differences, and missing or failed comparisons.
 - **The approved look is the page as it opens: its material `d26`.** The file also holds an older look, `d24`. Where the two differ, `d26`
