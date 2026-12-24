@@ -115,7 +115,7 @@ func (s *Server) ReadCredential(ctx context.Context, need CredentialNeed) (wire.
 		return wire.CredentialResult{}, ProtocolError{wire.CodeCredentialRejected}
 	}
 	reply := make(chan credentialReply, 1)
-	id, err := s.openCredential(ctx, need, false, reply, nil)
+	id, err := s.openCredentialInTurn(ctx, need, reply)
 	if err != nil {
 		return wire.CredentialResult{}, err
 	}
@@ -134,6 +134,43 @@ func (s *Server) ReadCredential(ctx context.Context, need CredentialNeed) (wire.
 		return wire.CredentialResult{}, ctx.Err()
 	case <-s.ctx.Done():
 		return wire.CredentialResult{}, context.Canceled
+	}
+}
+
+// credentialTurnPoll is how often a read that waits its turn looks for the end of the operation before it.
+const credentialTurnPoll = 20 * time.Millisecond
+
+type credentialTurnContextKey struct{}
+
+// inCredentialTurn marks the one read behind a user's own test of a saved key: while the provider's one
+// credential operation is taken, it waits for its turn instead of failing. Every other read stays "busy".
+func inCredentialTurn(ctx context.Context) context.Context {
+	return context.WithValue(ctx, credentialTurnContextKey{}, true)
+}
+
+// openCredentialInTurn opens a background operation, after the open one when the read may wait. Every attempt
+// refreshes the consent and checks the scope again, so a withdrawal during the wait asks the app for nothing.
+func (s *Server) openCredentialInTurn(ctx context.Context, need CredentialNeed, reply chan credentialReply) (string, error) {
+	if waits, _ := ctx.Value(credentialTurnContextKey{}).(bool); !waits || s.ctx == nil {
+		return s.openCredential(ctx, need, false, reply, nil)
+	}
+	for {
+		s.mu.Lock()
+		taken := s.credentialActiveLocked(need.Provider) || s.credentialSettling[need.Provider] > 0
+		s.mu.Unlock()
+		if !taken {
+			// Busy again when another read was first: its operation is waited for too.
+			if id, err := s.openCredential(ctx, need, false, reply, nil); err == nil || errorCode(err) != wire.CodeBusy {
+				return id, err
+			}
+		}
+		select {
+		case <-time.After(credentialTurnPoll):
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-s.ctx.Done():
+			return "", context.Canceled
+		}
 	}
 }
 
@@ -295,6 +332,17 @@ func (s *Server) acceptCredential(ctx context.Context, p wire.CredentialResult) 
 	if ok {
 		delete(s.credentials, p.OperationID)
 		op.timer.Stop()
+		// The app may refuse a new operation until it has the answer to this result. That answer is queued before
+		// the request's context ends, so a read that waits its turn follows it on the wire.
+		if s.credentialSettling == nil {
+			s.credentialSettling = map[string]int{}
+		}
+		s.credentialSettling[op.need.Provider]++
+		context.AfterFunc(ctx, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.credentialSettling[op.need.Provider]--
+		})
 		if op.reply == nil {
 			// The operation is spent, but its read has only begun.
 			if s.credentialReads == nil {
