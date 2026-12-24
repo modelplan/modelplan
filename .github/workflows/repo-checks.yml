@@ -196,7 +196,8 @@ jobs:
             -ignore '^unexpected key "queue" for "concurrency" section\.' \
             -ignore '^property "result" is not defined in object type \{outputs: ' \
             .github/workflows/ci.yml .github/workflows/train.yml .github/workflows/train-cadence.yml .github/workflows/train-ok.yml \
-            .github/workflows/desktop.yml .github/workflows/macos-release.yml .github/workflows/release.yml .github/workflows/repo-checks.yml
+            .github/workflows/desktop.yml .github/workflows/macos-release.yml .github/workflows/release.yml .github/workflows/repo-checks.yml \
+            .github/workflows/mac-compile-pr.yml .github/workflows/mac-compile-pr-job.yml .github/workflows/mac-compile-pr-withdraw.yml
       - name: "source-policy: once per head and base (#2740)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/repo-checks-reuse.test.mjs
@@ -214,12 +215,11 @@ jobs:
       - name: "source-policy: mac-compile runner tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/mac-compile-run.test.mjs
-      - name: "source-policy: mac-compile sweep tests"
+      - name: "source-policy: pull request Mac job tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
-        run: node --test scripts/tests/mac-compile-sweep.test.mjs
-      - name: "source-policy: mac-compile hosted overflow tests"
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
-        run: node --test scripts/tests/mac-compile-overflow.test.mjs
+        env:
+          MODELPLAN_REQUIRE_YAML: '1'
+        run: node --test scripts/tests/mac-compile-pr.test.mjs
       - name: "source-policy: rerun-once tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/rerun-once.test.mjs

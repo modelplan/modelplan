@@ -33,8 +33,8 @@
       "job": "compile",
       "route": "self-hosted",
       "via": "runs-on",
-      "reason": "owner compile pool (D486); hosted overflow is the separate compile-hosted job",
-      "snapshot": "803fd4e1c2f68cab"
+      "reason": "owner compile pool (D486), started by hand; pull requests compile in the one hosted Mac job (#3032)",
+      "snapshot": "48629dbd02171c5b"
     },
     {
       "workflow": "mac-compile.yml",
@@ -43,6 +43,13 @@
       "via": "runs-on",
       "reason": "the build seed lives on the runner that wrote it; one leg per runner slot label",
       "snapshot": "90f97977f5c84bef"
+    },
+    {
+      "workflow": "mac-compile-pr-job.yml",
+      "job": "build",
+      "route": "hosted",
+      "via": "runs-on",
+      "reason": "one hosted Mac job per pull request head: build, tests and captures (#3032)"
     },
     {
       "workflow": "desktop.yml",

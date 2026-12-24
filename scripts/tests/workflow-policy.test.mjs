@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems, DESIGN_CAPTURES_IF, DESIGN_CAPTURES_PATH } from "../workflow-policy.mjs";
+import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_PR_PATH, MAC_PR_JOB_PATH, MAC_PR_PLAN_IF, macPrProblems, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
@@ -257,33 +257,29 @@ test("every macOS workflow in this repository draft-guards its jobs and keeps a 
   }
 });
 
-// #3044: design-captures' own `if:` and concurrency group, evaluated as GitHub evaluates them.
-function captureRun(doc, { action, label, draft = true, labels = [], head = "modelplan/modelplan", number = 3044, event = "pull_request" }) {
-  const contains = (list, item) => list.some((entry) => entry.toLowerCase() === item.toLowerCase());
-  const format = (pattern, ...values) => pattern.replace(/\{(\d+)\}/g, (_, i) => values[i]);
-  const run = (expression, github) => new Function("github", "contains", "format", `return (${expression
+// #3044: the plan job's own `if:` of the pull request Mac job, evaluated as GitHub evaluates it (#3032: the captures are
+// its last steps). The run's concurrency group is evaluated in mac-pr-lanes.test.mjs.
+function macStarts(doc, { action, label, draft = true, labels = [], head = "modelplan/modelplan", event = "pull_request" }) {
+  const contains = (list, item) => (list ?? []).some((entry) => entry.toLowerCase() === item.toLowerCase());
+  const expression = doc.jobs.plan.if.slice(3, -2)
     .replaceAll("labels.*.name", "labels.map((l) => l.name)").replace(/\.(?=[a-z_])/g, "?.")
-    .replaceAll("labels?.map((l) => l?.name)", "labels?.map((l) => l.name)")});`)(github, contains, format);
+    .replaceAll("labels?.map((l) => l?.name)", "labels?.map((l) => l.name)");
   const pull_request = event === "pull_request"
-    ? { number, draft, labels: labels.map((name) => ({ name })), head: { repo: { full_name: head } } } : undefined;
-  const github = { event_name: event, run_id: 90, repository: "modelplan/modelplan",
-    event: { action, label: label ? { name: label } : undefined, pull_request } };
-  return {
-    starts: Boolean(run(doc.jobs["design-captures"].if, github)),
-    group: doc.concurrency.group.replace(/\$\{\{(.+?)\}\}(?!')/g, (_, e) => run(e.trim(), github)),
-    cancels: run(doc.concurrency["cancel-in-progress"].slice(3, -2).trim(), github),
-  };
+    ? { number: 3044, draft, labels: labels.map((name) => ({ name })), head: { repo: { full_name: head } } } : undefined;
+  const github = { event_name: event, repository: "modelplan/modelplan", event: { action, label: label ? { name: label } : undefined, pull_request } };
+  return Boolean(new Function("github", "contains", `return (${expression});`)(github, contains));
 }
 
-const captureDoc = () => parseWorkflowYaml(fs.readFileSync(new URL(`../../${DESIGN_CAPTURES_PATH}`, import.meta.url), "utf8")).doc;
+const macPrText = () => fs.readFileSync(new URL(`../../${MAC_PR_PATH}`, import.meta.url), "utf8");
 
 test("#3044: a draft starts the capture only with the label pictures and a head of this repository", { skip: !HAVE_YAML }, () => {
-  const doc = captureDoc();
-  assert.deepEqual(doc.on.pull_request.types, ["ready_for_review", "synchronize", "labeled"]);
-  const starts = (context) => captureRun(doc, context).starts;
+  const doc = parseWorkflowYaml(macPrText()).doc;
+  assert.deepEqual(doc.on.pull_request.types, ["opened", "synchronize", "reopened", "ready_for_review", "labeled"]);
+  const starts = (context) => macStarts(doc, context);
 
   // Without the label: neither a push nor another label starts a Mac.
   assert.equal(starts({ action: "synchronize" }), false);
+  assert.equal(starts({ action: "opened" }), false);
   assert.equal(starts({ action: "synchronize", labels: ["priority:P1"] }), false);
   assert.equal(starts({ action: "labeled", label: "priority:P1", labels: ["priority:P1"] }), false);
 
@@ -292,47 +288,52 @@ test("#3044: a draft starts the capture only with the label pictures and a head 
   assert.equal(starts({ action: "synchronize", labels: ["priority:P1", "pictures"] }), true);
   // Another label on a labelled draft is not a second request.
   assert.equal(starts({ action: "labeled", label: "priority:P1", labels: ["priority:P1", "pictures"] }), false);
-  // The label does not take fork code to a Mac through a draft.
+  // The label does not take fork code to a Mac, draft or ready.
   assert.equal(starts({ action: "labeled", label: "pictures", labels: ["pictures"], head: "someone/modelplan" }), false);
   assert.equal(starts({ action: "synchronize", labels: ["pictures"], head: "someone/modelplan" }), false);
+  assert.equal(starts({ action: "synchronize", draft: false, head: "someone/modelplan" }), false);
 
-  // A ready pull request is captured as before, and another label adds no capture.
-  for (const action of ["ready_for_review", "synchronize"]) assert.equal(starts({ action, draft: false }), true, action);
+  // A ready pull request starts as before, and another label adds no run.
+  for (const action of ["opened", "reopened", "ready_for_review", "synchronize"]) assert.equal(starts({ action, draft: false }), true, action);
   assert.equal(starts({ action: "labeled", label: "priority:P1", draft: false, labels: ["priority:P1"] }), false);
-  assert.equal(starts({ action: "synchronize", draft: false, number: 2466 }), false);
   assert.equal(starts({ event: "workflow_dispatch" }), true);
 });
 
-test("#3044: another label cancels no capture of the pull request; a push still cancels the old one", { skip: !HAVE_YAML }, () => {
-  const doc = captureDoc();
-  const running = captureRun(doc, { action: "synchronize", labels: ["pictures"] });
-  assert.equal(running.group, "design-captures-pr-3044");
-  assert.equal(running.cancels, true);
-  const other = captureRun(doc, { action: "labeled", label: "priority:P1", labels: ["priority:P1", "pictures"] });
-  assert.equal(other.group, "design-captures-label-90", "a group of its own run, so there is nothing to cancel");
-  for (const context of [{ action: "labeled", label: "pictures", labels: ["pictures"] }, { action: "synchronize" }]) {
-    assert.deepEqual([captureRun(doc, context).group, captureRun(doc, context).cancels], [running.group, true], context.action);
+test("#3044: the policy accepts the pull request Mac job's conditions only as reviewed", () => {
+  const text = macPrText();
+  assert.ok(text.includes("    " + MAC_PR_PLAN_IF + "\n"));
+  assert.deepEqual(workflowProblems(text, MAC_PR_PATH), []);
+  for (const [why, from, to] of [
+    ["no label needed", MAC_PR_PLAN_IF, MAC_PR_PLAN_IF.replace("contains(github.event.pull_request.labels.*.name, 'pictures')", "true")],
+    ["a fork's head", MAC_PR_PLAN_IF, MAC_PR_PLAN_IF.replace("github.event.pull_request.head.repo.full_name == github.repository && ", "")],
+    ["any label starts it", MAC_PR_PLAN_IF, MAC_PR_PLAN_IF.replace(" && (github.event.action != 'labeled' || github.event.label.name == 'pictures')", "")],
+    ["the Mac job without the plan", "    if: ${{ needs.plan.outputs.mac == 'true' }}\n", "    if: ${{ always() }}\n"],
+    ["another trigger", "on:\n  pull_request:\n", "on:\n  push:\n  pull_request:\n"],
+    ["a secret", "          PR: ${{ github.event.pull_request.number || inputs.pr }}\n", "          PR: ${{ github.event.pull_request.number || inputs.pr }}\n          T: ${{ secrets.X }}\n"],
+    ["a wider write", "      statuses: write\n", "      statuses: write\n      contents: write\n"],
+    ["a writing plan job", "      actions: read\n    outputs:\n", "      actions: read\n      statuses: write\n    outputs:\n"],
+    ["persisted credentials", "          filter: blob:none\n          persist-credentials: false\n", "          filter: blob:none\n"],
+  ]) {
+    assert.ok(text.includes(from), why);
+    assert.ok(macPrProblems(text.replace(from, to), MAC_PR_PATH).length > 0, why);
   }
-  const dispatched = captureRun(doc, { event: "workflow_dispatch" });
-  assert.deepEqual([dispatched.group, dispatched.cancels], ["design-captures-90", false]);
+  assert.ok(workflowProblems("jobs:\n  a:\n    uses: ./.github/workflows/mac-compile-pr-job.yml\n", ".github/workflows/other.yml")
+    .includes("only mac-compile-pr.yml may call mac-compile-pr-job.yml"), "no other workflow may call the Mac job");
 });
 
-test("#3044: the draft guard accepts design-captures' condition only as reviewed, and only there", () => {
-  const text = fs.readFileSync(new URL(`../../${DESIGN_CAPTURES_PATH}`, import.meta.url), "utf8");
-  assert.ok(text.includes(DESIGN_CAPTURES_IF + "\n"));
-  assert.deepEqual(draftGuardProblems(text, DESIGN_CAPTURES_PATH), []);
+test("#3032: the job that publishes the compile verdict runs no repository code, and only it may write", () => {
+  const text = fs.readFileSync(new URL(`../../${MAC_PR_JOB_PATH}`, import.meta.url), "utf8");
+  assert.deepEqual(workflowProblems(text, MAC_PR_JOB_PATH), []);
   for (const [why, from, to] of [
-    ["no label needed", "contains(github.event.pull_request.labels.*.name, 'pictures'))))", "true)))"],
-    ["a fork's head", "github.event.pull_request.head.repo.full_name == github.repository &&", "true &&"],
-    ["any label starts it", "github.event.label.name == 'pictures') &&", "true) &&"],
-    ["a wider alternative", "'pictures'))))\n", "'pictures'))))\n      || github.event.pull_request.draft\n"],
-    ["the plain guard with an alternative", DESIGN_CAPTURES_IF, "    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || true"],
+    ["the build job writes", "      pull-requests: read\n    env:\n", "      pull-requests: read\n      statuses: write\n    env:\n"],
+    ["the verdict job checks out", "      - name: Publish the compile verdict\n", "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n        with:\n          persist-credentials: false\n      - name: Publish the compile verdict\n"],
+    ["persisted credentials", "          ref: ${{ inputs.sha }}\n          persist-credentials: false\n", "          ref: ${{ inputs.sha }}\n"],
+    ["its own trigger", "on:\n  workflow_call:\n", "on:\n  pull_request:\n  workflow_call:\n"],
+    ["a self-hosted runner", "    runs-on: macos-latest\n", "    runs-on: [self-hosted, macOS]\n"],
   ]) {
-    const changed = text.replace(from, to);
-    assert.notEqual(changed, text, why);
-    assert.equal(draftGuardProblems(changed, DESIGN_CAPTURES_PATH).length, 1, why);
+    assert.ok(text.includes(from), why);
+    assert.ok(workflowProblems(text.replace(from, to), MAC_PR_JOB_PATH).length > 0, why);
   }
-  assert.equal(draftGuardProblems(text, ".github/workflows/other.yml").length, 1, "no other workflow may use it");
 });
 
 test("macrev2-579-3 regressions: quoted on-keys, dynamic fromJSON matrices and reversed draft guards", () => {
@@ -777,28 +778,27 @@ test("D481: a pr+sha dispatch is the PR GUI leg: exact head on its own branch, m
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the compile runner is confined to main's mac-compile.yml trigger, dispatch and nightly", () => {
+test("the compile runner is confined to main's mac-compile.yml dispatch and nightly", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MAC_COMPILE_PATH), []);
   // the gate names the checks that keep fork, stale and non-owner runs off the Macs
-  for (const part of ["github.ref == 'refs/heads/main'", "github.event.workflow_run.event == 'pull_request'", "github.event.workflow_run.conclusion == 'success'",
-    "github.event.workflow_run.head_repository.full_name == github.repository", "github.actor_id == '11829005'", "needs.plan.outputs.run == 'true'"]) assert.ok(MAC_COMPILE_IF.includes(part), part);
+  for (const part of ["github.ref == 'refs/heads/main'", "github.actor_id == '11829005'", "needs.plan.outputs.run == 'true'"]) assert.ok(MAC_COMPILE_IF.includes(part), part);
   // the route elsewhere, or the label in any other form, fails
   assert.ok(workflowProblems(text, ".github/workflows/other.yml").length > 0);
   assert.ok(workflowProblems("jobs:\n  a:\n    runs-on: modelplan-compile\n", ".github/workflows/other.yml").includes("compile runner label outside mac-compile.yml"));
   const bad = [
-    [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.event.workflow_run.head_repository.full_name == github.repository", "")], // forks admitted
+    [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.actor_id == '11829005'", "")],                                          // anyone's dispatch
     [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.ref == 'refs/heads/main'", "")],                                         // a branch's copy
-    ["on:\n  workflow_run:\n", "on:\n  pull_request:\n  workflow_run:\n"],                                                       // the PR's own copy
+    ["on:\n  schedule:\n", "on:\n  pull_request:\n  schedule:\n"],                                                               // the PR's own copy
+    ["on:\n  schedule:\n", "on:\n  workflow_run:\n    workflows: [ci]\n    types: [completed]\n  schedule:\n"],                     // another trigger
     ['    - cron: "17 8 * * *"', '    - cron: "17 18 * * *"'], // a different schedule
     [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.event.schedule == '17 8 * * *'", "")], // any schedule
-    ["    workflows: [mac-compile trigger]\n", "    workflows: [ci]\n"],                                                         // another workflow
     ["permissions:\n  contents: read\n#", "permissions:\n  contents: write\n#"],                                                 // write token
     ["      statuses: write\n", "      statuses: write\n      pull-requests: write\n"],                                         // more write scopes
     ["      statuses: write\n    steps:\n", "      statuses: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n        with:\n          persist-credentials: false\n"], // writer runs code
     ["      actions: read\n    steps:\n      - uses: actions/setup-node@", "      actions: read\n      statuses: write\n    steps:\n      - uses: actions/setup-node@"], // Mac job writes
     ["          path: pr\n          persist-credentials: false\n", "          path: pr\n"],                                         // persisted credentials
-    ["          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          T: ${{ secrets.X }}\n"], // a secret
+    ["          SHA: ${{ needs.plan.outputs.sha }}\n", "          SHA: ${{ needs.plan.outputs.sha }}\n          T: ${{ secrets.X }}\n"], // a secret
     ["slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]", "slot: [modelplan-mac-gui]"],                                    // another runner
     ["'modelplan-compile-slot-2') && 'modelplan-compile-slot-2'", "'modelplan-compile-slot-2') && 'none'"],                       // #2260: a current slot queues a job
     ["        exclude:\n", "        include:\n"],                                                                                    // more legs
@@ -897,55 +897,40 @@ test("#1519: the job if text fallback ignores plain scalar comments and keeps bl
 });
 
 // D578: a cold seed build outruns the 70 minute PR cap, so only seed runs of the owner job get 180.
-test("D578: the owner compile job caps seed runs at 180 minutes and PR compiles at 70; hosted stays 75", () => {
+test("D578: the owner compile job caps seed runs at 180 minutes and PR compiles at 70", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   const limits = [...text.matchAll(/^    timeout-minutes: (.+)$/gm)].map((m) => m[1]);
   assert.ok(limits.includes("${{ needs.plan.outputs.seed == 'true' && 180 || 70 }}"), limits.join(" | "));
-  assert.ok(limits.includes("75"));
 });
 
-// D486 (owner 2026-11-28): the hosted compile pool of mac-compile.yml.
-test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, gated like the owner job, one status job for both", () => {
+// D486: the hosted compile pool left mac-compile.yml for mac-compile-pr.yml (#3032); the owner job keeps its bounds.
+test("D486: the owner job compiles with the seed, and one status job reports it", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   const job = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
-  const owner = job("compile"), hosted = job("compile-hosted");
-  assert.ok(owner.includes("    " + MAC_COMPILE_IF + "\n") && hosted.includes("    " + MAC_COMPILE_HOSTED_IF + "\n"));
-  assert.equal(MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF.replace("pool == 'owner'", "pool == 'hosted'")
-    .replace(/ \|\| \(github\.event_name == 'schedule'[^)]*\)/, ""), "same PR gate, other pool, with the nightly excluded");
+  const owner = job("compile");
+  assert.ok(owner.includes("    " + MAC_COMPILE_IF + "\n"));
   assert.match(owner, /\n    runs-on: \[self-hosted, macOS, ARM64, modelplan-compile\]\n(?:    #.*\n)*    timeout-minutes: \$\{\{ needs\.plan\.outputs\.seed == 'true' && 180 \|\| 70 \}\}\n/, "owner cap 70 for PR compiles (above the 49.5-minute #1289 compile), 180 for a cold seed build (D578)");
-  assert.match(hosted, /\n    runs-on: macos-15\n(?:    #.*\n)*    timeout-minutes: 75\n/, "hosted cold build cap 75");
-  // The two jobs compile the same plan and exact SHA. Only the owner job has a seed guard and on-disk seed.
-  for (const block of [owner, hosted]) {
-    assert.match(block, /swift --version/);
-    assert.match(block, /run\.sh" "\$RUNNER_TEMP\/mac-compile-plan\.tsv" "\$root" "\$SHA"/);
-    assert.match(block, /git rev-parse HEAD\)" = "\$SHA"/);
-  }
+  assert.match(owner, /swift --version/);
+  assert.match(owner, /run\.sh" "\$RUNNER_TEMP\/mac-compile-plan\.tsv" "\$root" "\$SHA"/);
+  assert.match(owner, /git rev-parse HEAD\)" = "\$SHA"/);
   assert.match(owner, /seed-renew\.mjs" build bash/);
   assert.match(owner, /export SEED_ROOT=\$HOME\/mac-compile-seed/);
-  assert.match(hosted, /SEED_WRITE: "0"/);
-  assert.match(hosted, /export SEED_ROOT=\n/);
-  assert.doesNotMatch(hosted, /mac-compile-seed|secrets\.|write/);
-  // The pool input, validated in the plan job; a seed is owner-only; a dispatch selects automatically unless it names a pool.
-  assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[auto, owner, hosted\]\n        default: auto\n/);
-  assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'auto' \}\}\n/);
+  // The pool input, validated in the plan job: a seed or a compile on the compile Macs, nothing routed automatically.
+  assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[none, owner\]\n        default: none\n/);
+  assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'none' \}\}\n/);
   const group = /^  group: mac-compile-.*$/m.exec(text)[0];
   // Per-slot seeds take a unique run group (their jobs serialise by slot); the single seed job keeps the 'seed' group.
   assert.match(group, /inputs\.seed && \(vars\.MAC_CI_SEED_SLOTS == 'on' && github\.run_id \|\| 'seed'\) \|\| .*format\('head-\{0\}', inputs\.sha\)/);
-  assert.match(group, /workflow_run\.head_sha/);
   assert.doesNotMatch(group, /inputs\.pool/);
   assert.match(text, /^  cancel-in-progress: false$/m);
-  // The run title does not depend on the pool (the gate and pr-review-sol.yml bind either run alike).
   assert.doesNotMatch(/^run-name: .*$/m.exec(text)[0], /pool/);
   const report = job("report");
-  assert.match(report, /^    needs: \[plan, compile, compile-hosted\]\n    if: \$\{\{ !cancelled\(\) && /);
-  assert.match(report, /RESULT: \$\{\{ needs\.plan\.outputs\.pool == 'hosted' && needs\.compile-hosted\.result \|\| needs\.compile\.result \}\}/);
+  assert.match(report, /^    needs: \[plan, compile\]\n    if: \$\{\{ !cancelled\(\) && /);
+  assert.match(report, /RESULT: \$\{\{ needs\.compile\.result \}\}/);
   // mutations the policy refuses
   for (const [from, to] of [
-    ["    runs-on: macos-15\n", "    runs-on: [self-hosted, macOS, ARM64, modelplan-compile]\n"],     // hosted job onto the owner Macs
-    ["    runs-on: macos-15\n", "    runs-on: macos-latest\n"],
-    ["needs.plan.outputs.pool == 'hosted' && github.repository", "github.repository"],              // hosted job on every run
-    ["needs.plan.outputs.pool == 'owner' && github.repository", "github.repository"],               // owner job on hosted runs too
-    ["  compile-hosted:\n", "  compile-hosted2:\n"],
+    ["needs.plan.outputs.pool == 'owner' && github.repository", "github.repository"],               // any pool on the owner Macs
+    ["  report:\n", "  hosted:\n    runs-on: macos-15\n    steps: []\n  report:\n"],                    // a hosted Mac job beside it
   ]) {
     assert.ok(text.includes(from), from);
     assert.ok(workflowProblems(text.replace(from, to), MAC_COMPILE_PATH).length > 0, `accepted: ${from} -> ${to}`);
@@ -972,10 +957,12 @@ case "$*" in
     event=workflow_dispatch
     title=$CURRENT
     case "$CURRENT:$*" in
-      *"/11") event=workflow_run; title="mac-compile $SHA";;
+      *"/11") title="mac-compile PR #9 @ $SHA";;
       404:*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;;
       403:*|403-then-success:*) echo 'gh: Forbidden (HTTP 403)' >&2; exit 1;;
       malformed:*) echo '<invalid>'; exit 0;;
+      pr-job:*) jq -n --arg sha "$SHA" '{repository:{full_name:"o/r"},path:".github/workflows/mac-compile-pr.yml",head_sha:$sha,status:"in_progress",event:"pull_request"}'; exit 0;;
+      pr-job-other-head:*) jq -n '{repository:{full_name:"o/r"},path:".github/workflows/mac-compile-pr.yml",head_sha:("e" * 40),event:"pull_request"}'; exit 0;;
     esac
     jq -n --arg event "$event" --arg title "$title" '{repository:{full_name:"o/r"},path:".github/workflows/mac-compile.yml",head_branch:"main",
       status:"completed",conclusion:"success",event:$event,display_title:$title}';;
@@ -987,13 +974,15 @@ esac
     const statusWarning = /::warning::Could not list prior mac-compile statuses/;
     const runWarning = /::warning::Could not verify prior mac-compile run 10/;
     for (const [result, current, state, warning] of [
-      ["success", "", "success"], ["skipped", "", "success"], ["failure", "", "failure"],
+      ["success", "", "success"], ["skipped", "", ""], ["failure", "", "failure"],
       ["cancelled", "", "failure"], ["failure", "mac-compile PR #9", "failure"],
       ["failure", `mac-compile PR #9 @ ${"d".repeat(40)}`, ""],
       ["failure", "unread", "failure", statusWarning], ["failure", "partial", "", statusWarning],
       // macrev2-1947-6: a deleted earlier run cannot prevent reporting a new failure.
       ["failure", "404", "failure", runWarning], ["failure", "403", "failure", runWarning],
       ["failure", "malformed", "failure", runWarning], ["failure", "403-then-success", "", runWarning],
+      // #3032: a success the pull request job published for this head stands; one of another head does not.
+      ["failure", "pr-job", ""], ["failure", "pr-job-other-head", "failure"],
     ]) {
       const post = `${dir}/post`; fs.rmSync(post, { force: true });
       const r = spawnSync("bash", ["-c", sh], { encoding: "utf8",
@@ -1012,7 +1001,6 @@ test("D486: concurrent reports of the two pools never leave a failure over the o
   // For runs identified by SHA, the same workflow lock now covers plan, compile and report in both pools.
   const group = /^  group: mac-compile-.*$/m.exec(text)[0];
   assert.match(group, /format\('head-\{0\}', inputs\.sha\)/);
-  assert.match(group, /format\('head-\{0\}', github\.event\.workflow_run\.head_sha\)/);
   assert.doesNotMatch(group, /inputs\.pool/);
   assert.match(text, /^  cancel-in-progress: false$/m);
   assert.match(text, /needs\.plan\.outputs\.already_done != 'true'/);
@@ -1077,7 +1065,7 @@ esac
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("D486: the plan job accepts pool owner or hosted only, and builds a seed on the owner pool only", () => {
+test("D486: the plan job compiles a named head on the compile Macs only, and builds a seed there", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   const sh = /      - id: pr\n(?:        .*\n)*?        run: \|\n((?:          .*\n|\n)+)/.exec(text)[1].replace(/^          /gm, "");
   const dir = fs.mkdtempSync("/tmp/mac-compile-plan-");
@@ -1090,24 +1078,20 @@ esac
 `, { mode: 0o755 });
   const go = (env) => {
     const out = `${dir}/out`; fs.writeFileSync(out, "");
-    const r = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out,
-      REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", GITHUB_SHA: sha, SHA_INPUT: sha, POOL: "owner",
-      OVERFLOW: "false", ...env } });
-    return { status: r.status, out: fs.readFileSync(out, "utf8") };
+    const r = spawnSync("bash", ["-c", sh], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out,
+      REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", GITHUB_SHA: sha, SHA_INPUT: sha, POOL: "owner", ...env } });
+    return { status: r.status, out: fs.readFileSync(out, "utf8"), log: r.stdout };
   };
   try {
-    assert.match(go({ POOL: "auto" }).out, /^pool=auto$/m, "#2430: the selector step decides");
-    assert.match(go({ POOL: "auto", SEED: "true", PR: "" }).out, /^pool=owner\npr=0/m, "a seed stays on the owner pool");
-    assert.match(go({ POOL: "owner" }).out, /^pool=owner$/m);
-    assert.match(go({ POOL: "hosted" }).out, /^pool=hosted$/m);
-    const overflow = { OVERFLOW: "true", POOL: "hosted", SHA_INPUT: sha };
-    assert.equal(go(overflow).status, 0);
-    assert.notEqual(go({ ...overflow, DRAFT: "true" }).status, 0);
-    assert.notEqual(go({ ...overflow, SHA_INPUT: "" }).status, 0);
-    assert.equal(go({ POOL: "hosted", DRAFT: "true" }).status, 0, "explicit owner dispatch can still compile a draft");
-    assert.notEqual(go({ POOL: "elsewhere" }).status, 0);
-    assert.notEqual(go({ SEED: "true", PR: "", POOL: "hosted" }).status, 0);
-    assert.match(go({ SEED: "true", PR: "" }).out, /^pool=owner\npr=0\nsha=.*\nseed=true$/m);
+    assert.match(go({}).out, /^pool=owner$/m);
+    assert.equal(go({ DRAFT: "true" }).status, 0, "explicit owner dispatch can still compile a draft");
+    for (const POOL of ["none", "auto", "hosted", "elsewhere"]) {
+      const r = go({ POOL });
+      assert.notEqual(r.status, 0, POOL);
+      assert.match(r.log, /hosted compiles are mac-compile-pr\.yml/, POOL);
+    }
+    assert.notEqual(go({ SHA_INPUT: "" }).status, 0, "a compile names the head");
+    assert.match(go({ SEED: "true", PR: "", POOL: "none" }).out, /^pool=owner\npr=0\nsha=.*\nseed=true$/m, "a seed stays on the compile Macs");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -1225,23 +1209,6 @@ test("macrevc-1107-3: after a rejected runner name no step runs, so the name nev
   const guardOut = spawnSync("bash", ["-c", text.slice(text.indexOf("        case \"${RUNNER_NAME:-}\""), text.indexOf("        echo \"HEADLESS_SCRATCH")).replace(/^ {8}/gm, "")], { env: { RUNNER_NAME: "Synthetic-Host-Mini", PATH: process.env.PATH }, encoding: "utf8" });
   assert.equal(guardOut.status, 1);
   assert.ok(!(guardOut.stdout + guardOut.stderr).includes("Synthetic-Host"));
-});
-
-test("the mac-compile trigger is a no-permission, no-action pull_request run", () => {
-  const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile-trigger.yml", import.meta.url), "utf8");
-  assert.deepEqual(workflowProblems(text, MAC_COMPILE_TRIGGER_PATH), []);
-  assert.deepEqual(macConcurrencyProblems(text), []);
-  assert.deepEqual(draftGuardProblems(text), []);
-  for (const [from, to] of [
-    ["permissions: {}", "permissions:\n  contents: read"],
-    ["    steps:\n", "    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n"],
-    ["    steps:\n", "    permissions:\n      statuses: write\n    steps:\n"],
-    ["on:\n  pull_request:\n", "on:\n  pull_request:\n  push:\n"],
-    ["    steps:\n", "    env:\n      T: ${{ secrets.X }}\n    steps:\n"],
-  ]) {
-    assert.ok(text.includes(from), from);
-    assert.ok(macCompileTriggerProblems(text.replace(from, to)).length > 0, `accepted: ${from} -> ${to}`);
-  }
 });
 
 test("desktop.yml queue-scope declares 'GUI share not needed' for the merge gate, as valid YAML", () => {
@@ -1411,6 +1378,12 @@ test("2422: PR-triggered workflows can cancel superseded work, except queued rep
       assert.deepEqual(proof[0].env, { GITHUB_TOKEN: "${{ github.token }}" });
       assert.equal(checks.steps[1], proof[0], "it runs before repository code");
       for (const step of checks.steps) assert.ok(!/proof/.test(step.if ?? "") || step.if.includes("steps.proof.outputs.reuse != 'true'") || step.name === "Full checks reused", step.name);
+      continue;
+    }
+    if (file === "mac-compile-pr.yml") {
+      // #3032: a running Mac job is never cancelled; only the waiting run of the same pull request is replaced.
+      assert.equal(concurrency["cancel-in-progress"], false);
+      assert.equal(concurrency.queue, undefined);
       continue;
     }
     assert.ok(concurrency["cancel-in-progress"] === true ||

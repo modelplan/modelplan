@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// The plan of the one pull request Mac job (mac-compile-pr.yml, #3032): whether this head needs a Mac, whether it needs
+// design captures, and which packages the job builds and tests. Runs on hosted Linux from main's copy; the pull request's
+// files are only read as text (git show) and as names.
+//
+//   env GITHUB_TOKEN, GITHUB_REPOSITORY, PR, SHA, EVENT (pull_request | workflow_dispatch), RUN_ID, RUN_ATTEMPT,
+//       RUN_SHA (the dispatched ref's commit), GITHUB_OUTPUT, GITHUB_STEP_SUMMARY
+//   outputs: pr, sha, mac (true|false), captures (true|false), p0 (true|false), plan (run.sh's TSV)
+//
+// No Mac only when the inputs are provably unaffected (macAffected, merge-gates/rules.mjs). A draft gets the job by itself
+// only with the label "pictures" and a native change; a dispatch on the branch gets it for any affected head.
+import { execFileSync } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { declares, missingDeclaration, visualChange } from "../design-captures-plan.mjs";
+import { client } from "../merge-gates/github.mjs";
+import { MAC_PR_WORKFLOW, macAffected } from "../merge-gates/rules.mjs";
+import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, toTsv, withTestTargets } from "./plan.mjs";
+
+// desktop/native and ModelPlanAppIntegration build into one scratch (the app depends on the root package), so the root
+// modules compile once; the headless leg, the root checks and the captures use those products.
+export const SHARED_SCRATCH = "headless";
+export const BUILD_JOB = /(^|\/ )build$/;
+export const CAPTURE_STEP = "Capture the declared scenarios";
+const REGISTRY = "desktop/native/tools/ci/design-capture-registry.json";
+const ROCKET = "desktop/tests/cockpit/rocket-frozen.json";
+const TREES = [ROOT, "clients/swift", "desktop/official-visuals", "desktop/third-party"];
+
+// The rows of plan.mjs plus the two builds every job makes, ordered so that the app is the last build in the shared scratch.
+export function jobRows(rows) {
+  const out = rows.map((row) => ({ ...row }));
+  for (const dir of [ROOT, `${ROOT}/${LIMITED_PACKAGE}`]) {
+    let row = out.find((r) => r.dir === dir && !r.flags);
+    if (!row) out.push(row = { dir, scratch: "", mode: "build-tests", filter: "", skip: [...NEVER_RUN, ...HOSTED_NEVER_RUN].join("|") });
+    row.scratch = SHARED_SCRATCH;
+  }
+  const rank = (r) => (r.scratch !== SHARED_SCRATCH ? 2 : r.dir === ROOT ? 0 : 1);
+  return out.sort((a, b) => rank(a) - rank(b) || a.dir.localeCompare(b.dir) || (a.flags ?? "").localeCompare(b.flags ?? ""));
+}
+
+// pr: REST pull request; paths: its changed files (a rename lists both names).
+// -> { mac, captures, why }
+export function decide({ pr, paths, registry, event }) {
+  const native = paths.some((p) => p.startsWith(ROOT + "/") && !p.endsWith(".md"));
+  const pictures = (pr.labels ?? []).some((l) => l.name === "pictures");
+  if (!paths.some(macAffected)) return { mac: false, captures: false, why: "no changed file can affect the Mac build, its tests or its captures" };
+  if (event === "pull_request" && pr.draft && !(pictures && native))
+    return { mac: false, captures: false, why: "a draft starts no Mac job by itself (the label pictures with a native change does)" };
+  const captures = declares(pr.body) || native && (pictures || visualChange(pr.body) || missingDeclaration(pr.body, paths, registry) !== null);
+  return { mac: true, captures, why: "a changed file can affect the Mac build" };
+}
+
+// A pull request labelled priority:P0 takes a free Mac directly instead of waiting in its lane.
+export const takesNoLane = (pr) => (pr.labels ?? []).some((l) => l.name === "priority:P0");
+
+// The successful earlier run of this workflow at this head that already did this job, or null. ready_for_review and the
+// label follow a push or a hand start of the same head; one Mac job per head.
+export async function doneBy(gh, repo, sha, runId, captures) {
+  const file = MAC_PR_WORKFLOW.split("/").pop();
+  const { workflow_runs: runs = [] } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&status=success&per_page=20`);
+  for (const run of runs) {
+    if (run.id === Number(runId) || run.head_sha !== sha || run.head_repository?.full_name !== repo) continue;
+    const jobs = await gh.all(`/actions/runs/${run.id}/jobs?filter=latest`, "jobs");
+    const job = jobs.find((j) => BUILD_JOB.test(j.name) && j.conclusion === "success");
+    if (!job) continue;
+    if (!captures || job.steps?.some((s) => s.name === CAPTURE_STEP && s.conclusion === "success")) return run.id;
+  }
+  return null;
+}
+
+export function buildPlan({ changed, files, read, rocket }) {
+  const rows = withTestTargets(plan(changed, files, read, rocket, macAffected), files, changed, read, { affected: macAffected });
+  return toTsv(jobRows(forHosted(rows)));
+}
+
+async function main() {
+  const { GITHUB_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: api, PR, SHA, EVENT, RUN_ID, RUN_ATTEMPT,
+    RUN_SHA, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
+  if (!/^[1-9][0-9]*$/.test(PR ?? "") || !/^[0-9a-f]{40}$/.test(SHA ?? "")) throw new Error("need a PR number and its full 40-character head SHA");
+  if (EVENT === "workflow_dispatch" && RUN_SHA !== SHA)
+    throw new Error(`start this on the pull request's branch: the dispatched ref is at ${RUN_SHA}, not at ${SHA}`);
+  const gh = client({ repo, token, api });
+  const pr = await gh.get(`/pulls/${PR}`);
+  if (pr.state !== "open" || pr.base.ref !== "main" || pr.head.repo?.full_name !== repo)
+    throw new Error(`PR #${PR} is not an open pull request into main from a branch of ${repo}`);
+  if (pr.head.sha !== SHA) throw new Error(`superseded, nothing built: PR #${PR} is at ${pr.head.sha}, this run is for ${SHA}`);
+
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 << 20 });
+  const list = (...args) => git(...args).split("\0").filter(Boolean);
+  const base = git("merge-base", "origin/main", SHA).trim();
+  const paths = list("diff", "--no-renames", "--name-only", "-z", base, SHA);
+  const registry = JSON.parse(readFileSync(REGISTRY, "utf8"));
+  let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
+  if (mac && EVENT === "pull_request" && RUN_ATTEMPT === "1") {
+    const done = await doneBy(gh, repo, SHA, RUN_ID, captures);
+    if (done) { mac = false; captures = false; why = `run ${done} already did this job for this head`; }
+  }
+  let tsv = "";
+  if (mac) {
+    const files = list("ls-tree", "-r", "-z", "--name-only", SHA, "--", ...TREES);
+    // Rocket-only exclusions come from the merge base, never from the head (D709).
+    const rocket = list("ls-tree", "-z", "--name-only", base, "--", ROCKET).includes(ROCKET)
+      ? JSON.parse(git("show", `${base}:${ROCKET}`)) : {};
+    tsv = buildPlan({ changed: paths, files, read: (f) => git("show", `${SHA}:${f}`), rocket });
+  }
+  appendFileSync(GITHUB_OUTPUT, `pr=${PR}\nsha=${SHA}\nmac=${mac}\ncaptures=${captures}\np0=${takesNoLane(pr)}\nplan<<MAC_PR_PLAN_EOF\n${tsv}\nMAC_PR_PLAN_EOF\n`);
+  const lines = [`Mac job for ${SHA.slice(0, 8)}: ${mac ? "yes" : "no"} (${why}); captures: ${captures ? "yes" : "no"}.`];
+  if (tsv) lines.push("```", ...tsv.split("\n").map((row) => row.split("\t").filter((_, i) => i !== 1 && i < 3).join("  ")), "```");
+  console.log(lines.join("\n"));
+  if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main().catch((error) => {
+  console.log(`::error title=Mac pull request plan::${error.message.replace(/[\r\n]+/g, " ")}`);
+  process.exitCode = 1;
+});

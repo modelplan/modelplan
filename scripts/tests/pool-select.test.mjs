@@ -165,7 +165,7 @@ test("#2430: live selection is off by default, and an untrusted event never read
   const { read: job } = doc("runner-inventory.yml").jobs;
   assert.match(job.if, /&& \(vars\.MAC_POOL_INVENTORY == 'on' \|\| startsWith\(github\.workflow_ref, 'modelplan\/modelplan\/\.github\/workflows\/runner-inventory-proof\.yml@'\)\) \}\}$/);
   assert.doesNotMatch(job.if, /pull_request|merge_group/);
-  for (const [name, source, picker, step] of [["desktop.yml", "gui-inventory", "gui-pool", "pick"], ["mac-compile.yml", "inventory", "plan", "pick"], ["nongui-pool.yml", "inventory", "pick", "pick"]]) {
+  for (const [name, source, picker, step] of [["desktop.yml", "gui-inventory", "gui-pool", "pick"], ["nongui-pool.yml", "inventory", "pick", "pick"]]) {
     const { jobs } = doc(name);
     assert.equal(jobs[source].uses, "./.github/workflows/runner-inventory.yml", name);
     assert.equal(jobs[source].secrets, undefined, name + ": no secret is passed along");
@@ -189,7 +189,7 @@ test("#2585: an inventory failure preserves a successful compile proof, but requ
     conclusion: conclusion === "failure" && failed["continue-on-error"] === true ? "success" : conclusion }, repo, sha, 7);
   assert.equal(decide({ ...base, label: "modelplan-compile", inventory: null, jobs: [] }).pool, "hosted");
   assert.equal(proof(inventoryJob, "failure"), null, "the hosted compile can vouch after the read fails");
-  for (const id of ["plan", "compile", "compile-hosted", "report"]) {
+  for (const id of ["plan", "compile", "report"]) {
     assert.equal(proof(jobs[id], "failure"), "the mac-compile run is failure", id);
     assert.equal(proof(jobs[id], "cancelled"), "the mac-compile run is cancelled", id);
   }
@@ -258,12 +258,14 @@ test("#2430: the proof workflow runs on main by hand and routes nothing", () => 
   assert.equal(jobs.preview.outputs, undefined);
 });
 
-test("#2430: a compile without a named pool goes through the selector, the sweep included", () => {
+test("#3032: no compile is routed automatically; the compile Macs take only a hand start that names them", () => {
   const { jobs, on, true: yamlOn } = parseWorkflowYaml(read(".github/workflows/mac-compile.yml")).doc;
-  assert.equal((on ?? yamlOn).workflow_dispatch.inputs.pool.default, "auto");
-  assert.match(jobs.plan.steps.find((s) => s.id === "pick").if, /steps\.pr\.outputs\.pool == 'auto'$/);
-  assert.match(jobs.inventory.if, /inputs\.pool == 'auto' && !inputs\.seed/);
-  assert.match(read("scripts/mac-compile/sweep.mjs"), /mac-compile\.yml\/dispatches", \{ ref: "main", inputs: \{ pr: String\(p\.number\), sha: head \} \}/);
+  assert.deepEqual(Object.keys(on ?? yamlOn), ["schedule", "workflow_dispatch"]);
+  assert.deepEqual((on ?? yamlOn).workflow_dispatch.inputs.pool.options, ["none", "owner"]);
+  assert.equal((on ?? yamlOn).workflow_dispatch.inputs.pool.default, "none");
+  assert.match(jobs.compile.if, /needs\.plan\.outputs\.pool == 'owner'/);
+  assert.match(jobs.plan.steps.find((s) => s.id === "pr").run, /\[ "\$POOL" = owner \] \|\| \{ echo "::error::[^\n]*exit 1; \}/);
+  assert.doesNotMatch(read(".github/workflows/mac-compile.yml"), /ci-pool\/select\.mjs|workflow_run/);
 });
 
 test("#2430: a standing variable cannot force the owner GUI pool", () => {
@@ -386,15 +388,6 @@ test("desktop.yml: gui-pool picks the pool, the three GUI jobs follow it, truste
   assert.match(job_(text, "gui-owner-unavailable"), /owner_admitted != 'true'/);
   assert.match(job_(text, "gui-owner-unavailable"), /exit 1/);
   assert.match(pool, /GUI_CLASSES: \$\{\{ needs\.gui-scope\.outputs\.classes \}\}/);
-});
-
-test("mac-compile.yml: plan selects the pool for workflow_run, a dispatch keeps its explicit pool", () => {
-  const text = read(".github/workflows/mac-compile.yml");
-  const plan = job_(text, "plan");
-  assert.match(plan, /node scripts\/ci-pool\/select\.mjs/);
-  assert.match(plan, /LABEL: modelplan-compile\n/);
-  assert.match(plan, /\n      actions: read\n/);
-  assert.match(plan, /github\.event_name == 'workflow_run'/);
 });
 
 const started = (minutesAgo, status = "completed") => ({ ...job(status, 90), started_at: new Date(now - minutesAgo * 60000).toISOString() });
@@ -843,7 +836,7 @@ const macPoolLabel = "modelplan-mac-nongui";
 const pooledMacFamilies = [
   ["u4b-engine-client.yml", "transport", "push"],
   ["u6-engine-store-core.yml", "sequences", "workflow_dispatch"],
-  ["desktop.yml", "native-headless", "pull_request"],
+  ["desktop.yml", "native-headless", "workflow_dispatch"],
 ];
 
 for (const [workflow, key, event] of pooledMacFamilies) {

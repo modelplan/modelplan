@@ -1,63 +1,29 @@
 # Design captures
 
-The `design-captures` workflow renders the production windows of a ready native PR, or of a
-[labelled draft](#pictures-of-a-draft), on hosted macOS and uploads the
-images as the artifact `design-captures-pr-<pr>-<full head sha>` (14 days). It is report-only: it is not a required
-check and stays in the merge gate's ignored-workflow list.
+The last steps of the [pull request Mac job](mac-ci.md#pull-request-mac-job-3032) (`mac-compile-pr.yml`) render the
+production windows of a pull request head on hosted macOS and upload the images as the artifact
+`design-captures-pr-<pr>-<full head sha>` (14 days). They reuse the job's one build; a scenario with its own compile
+flags builds apart. No capture is a required check, and no capture changes the `mac-compile` verdict, which is posted
+after the build. A failed capture turns the `mac pr` run red.
+
+The job captures a head when its body has a `Design-captures:` line, or when it changes `desktop/native` and has a
+`Visual-change:` line other than `none`, carries the label `pictures`, or has a [missing
+declaration](#missing-declaration). The hold label does not stop a capture.
 
 ## Pictures of a draft
 
-A draft starts no capture by itself. Set the label `pictures` on it, and `design-captures` runs on its own
-`pull_request` event: once when the label is set, and again for every later push while the label stays. A push cancels
-the capture of the older head. Other labels start and cancel nothing. No person has to start a run.
+A draft starts no Mac job by itself. Set the label `pictures` on it: with a change under `desktop/native`, the job runs
+once when the label is set and again for every later push while the label stays. A newer push replaces the waiting run
+of the pull request; a running one finishes. Other labels start and replace nothing. No person has to start a run.
 
 - **Who sets it, and when.** The author of the change, in their last turn, when the change draws something native and no
-  conflict with `main` is left. A change that draws nothing native gets no label. The workflow's own path filter
-  (`desktop/native`, this workflow) still applies, so the label alone starts nothing elsewhere. Declare the scenarios as
-  usual ([Choosing scenarios](#choosing-scenarios)) before you set the label.
+  conflict with `main` is left. A change that draws nothing native gets no label. Declare the scenarios as usual
+  ([Choosing scenarios](#choosing-scenarios)) before you set the label.
 - **Conflicts.** While the pull request conflicts with its base, GitHub starts no `pull_request` run: the head has no
-  `design-captures` run at all, so nothing waits for a Mac. The pull request page shows the conflict. The label stays,
-  and the push that resolves the conflict starts the run.
-- **Which drafts.** Only a head on a branch of this repository. A fork's draft starts nothing, with or without the label.
-- **No automatic retry.** `design-capture-readiness` below skips drafts. Re-run a run that failed outside the capture
-  step, or dispatch the workflow by hand.
-
-## Automatic dispatch
-
-`design-capture-readiness` (hosted Linux, `scripts/design-capture-readiness.mjs`) dispatches this workflow for an open,
-non-draft, owner-authored, same-repository PR into `main` whose current head has no stored capture of its scenario set.
-Drafts are captured through the label above, not by this workflow.
-
-- **Which PRs.** A ready PR with a `Design-captures:` line, or one that changes `desktop/native` and has a
-  `Visual-change:` line other than `none` (default scenario; none when a declaration is [missing](#missing-declaration)). It never dispatches a draft; the hold label does not stop a capture.
-- **When.** The build proof at that head is `mac-compile` success for Swift or `desktop/native` changes. Other PRs get no
-  `mac-compile`, so their `U11 cockpit web` success at the head stands in (`ci` for paths U11 does not watch). A ready
-  native PR already starts its own capture through this workflow's `pull_request` trigger, so a finished `mac-compile`
-  does not wake the readiness run. A finished `U11 cockpit web` or `design-captures` run wakes it, and a sweep every 30
-  minutes covers missed captures.
-- **Once.** The key is PR, head SHA and scenario set, recorded by every capture run as the artifact
-  `design-capture-set-pr-<pr>-<sha>-<set>`. A queued or running capture of the head is waited for, however old. A run that finds its
-  set already captured, or being captured by an earlier run, skips the captures; dispatch with `force` to capture again.
-  A stored capture counts for a set only when the run's latest attempt uploaded
-  `design-capture-done-pr-<pr>-<sha>-<set>-attempt-<n>` after capturing it.
-  A rerun replaces the images artifact, whose name carries no attempt number, so the images are the latest upload's.
-- **One request.** The head is read again right before the dispatch, and the request is never retried. When it fails,
-  the run is looked for; if none shows, the sweep sends nothing else and the next one looks again.
-- **Retry.** A scenario that failed at a head (the capture step failed, its time limit and its cockpit build included) is not run
-  again there: push a fix, or dispatch by hand. A run that failed outside that step (no runner, a lost runner, a failed
-  checkout, API read or upload) gets one retry. A scenario failure
-  from before a shared-harness issue was closed counts as such a run, so closing the issue allows the retry.
-- **Bounds.** Two failed runs that would count as a capture (see below) end a key until a new head or set. A run that could not read the PR head counts; only a
-  run that read it and found another head does not. Failed runs are asked for by conclusion, so newer runs do not renew
-  the allowance. At most two captures are queued or running when it
-  dispatches.
-- **Shared harness failure.** Capture failures of two PRs with no success between them (in the order the runs finished) open one issue and fail that
-  readiness run. Only runs that would count as a capture are evidence (`main`'s definition, or a same-repository
-  `pull_request` run of a PR that leaves the workflow alone). Nothing is dispatched until the issue is closed. The request
-  that opens it is never retried: when it fails, the readiness run fails, and the next sweep opens one only if none is open.
-
-Each dispatched run is a cold `swift test` build on `macos-15`; nothing from `mac-compile` is reused. Jobs measured on
-2026-12-21 ran 4.5 to 6.6 minutes.
+  run at all, so nothing waits for a Mac. The pull request page shows the conflict. The label stays, and the push that
+  resolves the conflict starts the run.
+- **Which drafts.** Only a head on a branch of this repository. A fork starts nothing, with or without the label.
+- **No automatic retry.** Re-run the failed jobs, or dispatch the workflow by hand.
 
 ## Design review
 
@@ -66,16 +32,13 @@ capture. It is written outside Actions, so somebody still starts it for each hea
 successful capture, these are missing:
 
 - A review to run: a workflow and script on `main` with the reviewer's instructions. It would start on `workflow_run` of
-  `design-captures` (completed, successful), which runs `main`'s definition; a `needs:` job inside `design-captures`
-  would run the pull request's definition. It must check that the pictures artifact exists, because a successful run can
-  have skipped the capture.
+  `mac pr` (completed), which runs `main`'s definition; a `needs:` job inside `mac-compile-pr.yml` would run the pull
+  request's definition. It must check that the pictures artifact exists, because a successful run can have made none.
 - A model credential for it in an environment that only `main` may use.
 - The approved reference it compares with: the file is not in this repository ([design-reference.md](design-reference.md)),
   so a job has nothing to compare with.
 - Admission of the comment token for this use in `scripts/workflow-policy.mjs`: the gate counts only the trusted
   account's comment.
-- For captures that `design-capture-readiness` dispatches with the job token: GitHub creates no `workflow_run` run for
-  them ([mac-ci.md](mac-ci.md#main-train-d587-wp2)), so that workflow would have to start their review.
 
 ## Choosing scenarios
 
@@ -115,14 +78,14 @@ and builds the TE shell package for the second one.
 
 `surfaces` in the registry lists the source directories whose windows the scenarios show, each with the scenarios to
 choose from. A PR that changes a file there needs a `Design-captures:` line, or a `Visual-change: none` line when nothing
-visible changes. With neither, `node scripts/preflight.mjs` fails on the body draft, the `design-captures` run fails
-before it builds, and the automatic dispatch sends nothing. The message names the directories and the ids. The run is
-report-only, so this does not block a merge. Cockpit web sources, the Dock, and the menu-bar and other
+visible changes. With neither, `node scripts/preflight.mjs` fails on the body draft, the `mac pr` run fails
+at the declaration step, after the build. The message names the directories and the ids. No capture is a required check,
+so this does not block a merge. Cockpit web sources, the Dock, and the menu-bar and other
 `ModelPlanAppIntegration` sources are not listed.
 
 ## When a run fails
 
-The failed job carries one error annotation, `Design capture <id>: <reason>`: the first compile or test error, the
+The failed `mac / build` job carries one error annotation, `Design capture <id>: <reason>`: the first compile or test error, the
 verifier's last line, or the missing output. Scenarios after the failed one do not run; the images of those that passed
 before it are uploaded as `design-captures-partial-pr-<pr>-<sha>`, which is not a complete capture. A job that never got a hosted
 runner has no such line; GitHub's own annotation says so, and a re-run is enough.
@@ -138,14 +101,14 @@ it did, the app lost or did not present its last hull drawing: that is a fault t
 ## Trust boundary
 
 - A draft is admitted by the label (which needs write or triage access to set) and only from a branch of this
-  repository. The job holds a read-only token and no secret. `scripts/workflow-policy.mjs` (`DESIGN_CAPTURES_IF`) pins
-  the job's condition line for line.
+  repository. The job holds a read-only token and no secret. `scripts/workflow-policy.mjs` (`MAC_PR_PLAN_IF`) pins the
+  condition that starts it, line for line.
 - The declaration is read from the pull request through the API when the job runs, not from the PR's checkout. A new
-  body takes effect on the next run (use `workflow_dispatch` with `pr` and `sha` to re-run after editing it).
+  body takes effect on the next run (re-run the failed jobs, or dispatch the workflow with `pr` and `sha`).
 - The registry, the parser (`scripts/design-captures-plan.mjs`), the extra harness `.swift` files and the verifier are
-  taken from the `main` checkout. PR content never supplies them or any shell text; only validated registry ids reach
+  taken from `main`. PR content never supplies them or any shell text; only validated registry ids reach
   the job.
-- The subject is the verified full head SHA of the PR (the job fails if it is no longer the head). Each scenario writes
+- The subject is the verified full head SHA of the PR (the job fails if it is no longer the head when it starts). Each scenario writes
   to `design-captures/<id>/` in the artifact.
 
 ## Calibration against a physical Mac

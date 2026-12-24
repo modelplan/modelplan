@@ -32,7 +32,7 @@ export const SELF_WORKFLOWS = Object.freeze([".github/workflows/merge-gates.yml"
 export const REPORT_ONLY_WORKFLOWS = Object.freeze([
   ".github/workflows/te-fidelity-report.yml",
   ".github/workflows/rocket-widget-report.yml",
-  ".github/workflows/design-captures.yml",
+  ".github/workflows/design-captures.yml", // retired (#3032); runs on older heads stay report-only
 ]);
 // Report-only workflows, the retired CI shadow and the auto-merge lander, which acts on gate results (#2541), are never
 // gate evidence.
@@ -182,10 +182,23 @@ export const prTier = (paths, override = null, ledger = false) => {
   return ledger ? Math.max(reviewRouting.ledgerMinTier, t) : t;
 };
 
-// The paths mac-compile-trigger.yml starts the Mac compile for ("desktop/native/**"); the sol test keeps them in step.
-// A PR that changes (or renames away) a file there cannot merge without a mac-compile success status at its head.
-export const COMPILE_PATHS = /^desktop\/native\//;
-export const needsCompile = (paths) => paths.some((p) => COMPILE_PATHS.test(p));
+// #3032: the paths that provably cannot change what the pull request Mac job (mac-compile-pr.yml) builds, tests or
+// captures. Every other path counts, an unknown one too: dependencies, build settings, generators and test fixtures are
+// inputs. scripts/tests/mac-compile-pr.test.mjs checks that no repository path a Swift source names is listed here.
+export const MAC_UNAFFECTED = Object.freeze([
+  /^(?!(desktop|clients|testdata|schema)\/).*\.md$/,
+  /(^|\/)(AGENTS|CLAUDE|README)(\.[\w-]+)?\.md$/,
+  /^(docs|data|reader|changelog\.d|claude-code|skills|\.claude-plugin|\.agents)\//,
+  /^codex\/(?!cli-pin\.json$)/,
+  /^cli\/(?!go\.(mod|sum)$|internal\/(snapshot|digest|desktopcontract|contracttest|detect)\/|internal\/quota\/routes\.registry\.json$)/,
+  /^\.github\/(?!workflows\/(mac-compile|desktop\.yml$|trusted-mac\.yml$)|actions\/)/,
+  // Of scripts/, only what a build or the Mac job reads counts: its own scripts, the generators and the pack checks.
+  /^scripts\/(?!mac-compile\/|gen|check-[a-z-]+-pack|visual-pack|design-captures-plan|quota-colour)/,
+  /^desktop\/native\/verification\/tests\/[^/]+\.py$/,
+]);
+export const macAffected = (path) => !MAC_UNAFFECTED.some((re) => re.test(path));
+// A PR that changes (or renames away) such a file cannot merge without a mac-compile success status at its head.
+export const needsCompile = (paths) => paths.some(macAffected);
 export const COMPILE_CONTEXT = "mac-compile";
 
 export function prPaths(files) {
@@ -348,7 +361,10 @@ const REQUIRED_CHECK_PATHS = new Set([
   ...QUEUE_WORKFLOWS,
   ...HOSTED_RETRY_WORKFLOWS,
   ".github/workflows/review-label.yml",
-  ".github/workflows/mac-compile-trigger.yml",
+  ".github/workflows/mac-compile-pr.yml",
+  ".github/workflows/mac-compile-pr-job.yml",
+  "scripts/design-captures-plan.mjs", // decides which captures the required Mac job makes.
+  "desktop/native/tools/check-fixture-manifests.py", // a step of the required Mac job.
   "scripts/changelog.mjs", // repo-checks runs its validation mode.
   // repo-checks runs the checker from the merge checkout and its tests from the detached PR-head checkout.
   "desktop/native/tools/distribution/check_cli_pin_consistency.py",
@@ -1170,6 +1186,7 @@ import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, shar
 const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 const ACTIVE_RUN_STATES = new Set(["queued", "in_progress", "pending", "requested", "waiting"]);
 const cancelledRun = (run) => run.status === "completed" && run.conclusion === "cancelled";
+export const MAC_PR_WORKFLOW = ".github/workflows/mac-compile-pr.yml";
 
 function runChoices(runs, scope) {
   const workflows = new Map();
@@ -1179,6 +1196,9 @@ function runChoices(runs, scope) {
     // action_required: GitHub holds the run for approval (a bot-opened or fork PR) and never executes it, so it
     // proves nothing and must not displace a real run; with no executed run the workflow stays "waiting to start".
     if (r.status === "completed" && r.conclusion === "action_required") continue;
+    // #3032: a mac pr run that started no job (a draft, or another label) says nothing about its head, so it must not
+    // replace the run that did the work.
+    if (path === MAC_PR_WORKFLOW && r.status === "completed" && r.conclusion === "skipped") continue;
     const workflow = r.workflow_id ?? path;
     if (!workflows.has(workflow)) workflows.set(workflow, new Map());
     const byId = workflows.get(workflow);

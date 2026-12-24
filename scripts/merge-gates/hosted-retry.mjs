@@ -3,7 +3,7 @@ import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, onHostedMac, unassignedGroup } from "./hosted.mjs";
 
 export const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
-export const HOSTED_RETRY_WORKFLOWS = [".github/workflows/mac-compile-runner-smoke.yml", ".github/workflows/macos-updater-compile.yml"];
+export const HOSTED_RETRY_WORKFLOWS = [".github/workflows/mac-compile-runner-smoke.yml", ".github/workflows/macos-updater-compile.yml", ".github/workflows/mac-compile-pr.yml"];
 export const HOSTED_WAIT = "waiting for a hosted Mac";
 export const HOSTED_ATTEMPTS = 6;
 export const HOSTED_BUDGET_MS = 4 * 60 * 60 * 1000;

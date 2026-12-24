@@ -694,23 +694,20 @@ function reviewerAppProblems(text, steps) {
 }
 
 // The Mac compile check (owner 2026-11-15). Only mac-compile.yml may name the compile runners, with exactly this line,
-// in one job whose condition is exactly MAC_COMPILE_IF. The PR trigger follow-up, owner dispatch on main and the
-// main nightly use the trusted workflow: a pull_request run would execute the PR's own
-// copy, so a fork could drop the condition. Read-only token except one statuses: write job that checks nothing
-// out, no secrets, no persisted checkout credentials. The trigger workflow runs on pull_request with no permissions,
-// no checkout and no actions. The enforced boundary is the modelplan-compile runner group, restricted to
-// mac-compile.yml@refs/heads/main.
+// in one job whose condition is exactly MAC_COMPILE_IF. Owner dispatch on main and the main nightly use the trusted
+// workflow: a pull_request run would execute the PR's own copy, so a fork could drop the condition. Read-only token
+// except one statuses: write job that checks nothing out, no secrets, no persisted checkout credentials. The enforced
+// boundary is the modelplan-compile runner group, restricted to mac-compile.yml@refs/heads/main. Pull requests compile
+// on a hosted Mac in mac-compile-pr.yml (#3032), pinned by macPrProblems.
 export const MAC_COMPILE_PATH = ".github/workflows/mac-compile.yml";
 export const REVIEW_LABEL_PATH = ".github/workflows/review-label.yml";
-export const MAC_COMPILE_TRIGGER_PATH = ".github/workflows/mac-compile-trigger.yml";
 export const MAC_COMPILE_ROUTE = "runs-on: [self-hosted, macOS, ARM64, modelplan-compile]";
 const MAC_COMPILE_MAIN = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'";
-const MAC_COMPILE_PR_EVENTS = "(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005')";
-export const MAC_COMPILE_GATE = `${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS})`;
+const MAC_COMPILE_DISPATCH = "(github.event_name == 'workflow_dispatch' && github.actor_id == '11829005')";
 const MAC_COMPILE_NIGHTLY = "(github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')";
 // The status function is required: plan follows the inventory job, which is skipped on most runs, and GitHub skips every
 // later job without one behind a skipped ancestor (#2430).
-export const MAC_COMPILE_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS} || ${MAC_COMPILE_NIGHTLY}) }}`;
+export const MAC_COMPILE_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_MAIN} && (${MAC_COMPILE_DISPATCH} || ${MAC_COMPILE_NIGHTLY}) }}`;
 // Per-runner seed renewal: one more job on the compile runners, pinned to a literal matrix of slot labels, started only
 // by the nightly schedule or an owner dispatch (never by a PR event). The plan's output may only exclude labels (#2260).
 export const MAC_COMPILE_SEED_ROUTE = 'runs-on: [self-hosted, macOS, ARM64, modelplan-compile, "${{ matrix.slot }}"]';
@@ -718,10 +715,15 @@ export const MAC_COMPILE_SEED_MATRIX = "slot: [modelplan-compile-slot-1, modelpl
 export const MAC_COMPILE_SEED_STRATEGY = ["    strategy:", "      fail-fast: false", "      matrix:", "        " + MAC_COMPILE_SEED_MATRIX, "        exclude:",
   ...["modelplan-compile-slot-1", "modelplan-compile-slot-2"].map((slot) => `          - slot: \${{ !contains(fromJSON(needs.plan.outputs.seed_slots), '${slot}') && '${slot}' || 'none' }}`)].join("\n");
 export const MAC_COMPILE_SEED_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && ${MAC_COMPILE_MAIN} && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || ${MAC_COMPILE_NIGHTLY}) }}`;
-// D486 (owner 2026-11-28): the hosted overflow pool. One job, compile-hosted, on exactly this GitHub-hosted route, under
-// the same gate with pool hosted, read-only like the owner job. The plan job sets pool (owner for every workflow_run).
-export const MAC_COMPILE_HOSTED_ROUTE = "runs-on: macos-15";
-export const MAC_COMPILE_HOSTED_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'hosted' && ${MAC_COMPILE_GATE} }}`;
+// #3032: the one hosted Mac job of a pull request head. mac-compile-pr.yml decides (its plan job's condition is pinned line
+// for line: only this repository's branches, a draft only with the label "pictures"), and calls mac-compile-pr-job.yml:
+// a read-only "build" job on a hosted Mac that runs the PR's code, and a "verdict" job, the only one with statuses:
+// write, which runs no repository code. No other workflow may call it, and neither file may name a secret.
+export const MAC_PR_PATH = ".github/workflows/mac-compile-pr.yml";
+export const MAC_PR_JOB_PATH = ".github/workflows/mac-compile-pr-job.yml";
+export const MAC_PR_PLAN_IF = "if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}";
+export const MAC_PR_MAC_IF = "if: ${{ needs.plan.outputs.mac == 'true' }}";
+const MAC_PR_CALL = "uses: ./.github/workflows/mac-compile-pr-job.yml";
 
 // Runner acceptance smoke (owner D353, 2026-11-20). Only runner-smoke.yml may take a runner by its temporary smoke
 // label, with exactly this line, in one job gated to the owner on main's definition. It starts only from
@@ -811,9 +813,8 @@ export function macCompileAppProblems(doc) {
 export function macCompileProblems(text) {
   const problems = [];
   const keys = onKeys(text);
-  if (keys.join(",") !== "workflow_run,schedule,workflow_dispatch") problems.push("mac-compile.yml may start only from workflow_run, the nightly schedule and workflow_dispatch");
+  if (keys.join(",") !== "schedule,workflow_dispatch") problems.push("mac-compile.yml may start only from the nightly schedule and workflow_dispatch");
   if (!/^  schedule:\n    - cron: "17 8 \* \* \*"\n  workflow_dispatch:$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("mac-compile.yml must use its canonical nightly cron");
-  if (!/^ {4}workflows: \[mac-compile trigger\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("mac-compile.yml's workflow_run must follow only the mac-compile trigger workflow");
   if (significant(topLevelBlock(text, "permissions")) !== "permissions:\n  contents: read") problems.push("mac-compile.yml needs top-level permissions: contents: read");
   // The only secrets: the report job's pinned App-token action inputs (environment merge-gates, main only). With a parsed
   // document the rules follow step ownership (macCompileAppProblems); the line rules are the fallback without PyYAML.
@@ -880,14 +881,35 @@ export function macCompileProblems(text) {
       problems.push("the seed job runs exactly on its literal slot matrix, less the current slots");
     if (seed.lines.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + MAC_COMPILE_SEED_IF) problems.push("the seed job's condition must be exactly MAC_COMPILE_SEED_IF");
   }
-  const hosted = jobs.filter((j) => j.name === "compile-hosted");
-  const otherMac = jobs.filter((j) => !["compile-hosted", "seed"].includes(j.name) && j.lines.some((l) => /^    runs-on:.*macos/i.test(l) && l.trim() !== MAC_COMPILE_ROUTE));
-  if (hosted.length !== 1 || otherMac.length) problems.push("mac-compile.yml has exactly one hosted compile job, compile-hosted");
-  else {
-    const h = hosted[0].lines;
-    if (h.filter((l) => /^    runs-on:/.test(l)).map((l) => l.trim()).join("\n") !== MAC_COMPILE_HOSTED_ROUTE) problems.push("compile-hosted runs exactly on " + MAC_COMPILE_HOSTED_ROUTE);
-    if (h.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + MAC_COMPILE_HOSTED_IF) problems.push("compile-hosted's condition must be exactly MAC_COMPILE_HOSTED_IF");
-    if (!h.some((l) => l === "    permissions:") || !h.some((l) => l === "      contents: read")) problems.push("compile-hosted needs job permissions: contents: read");
+  const otherMac = jobs.filter((j) => j.name !== "seed" && j.lines.some((l) => /^    runs-on:.*macos/i.test(l) && l.trim() !== MAC_COMPILE_ROUTE));
+  if (otherMac.length) problems.push("mac-compile.yml runs on the compile Macs only; pull requests compile in mac-compile-pr.yml");
+  return problems;
+}
+
+const jobLine = (job, pattern) => job.lines.filter((l) => pattern.test(l)).map((l) => l.trim()).join("\n");
+const writesOf = (job) => job.lines.filter((l) => !/^\s*#/.test(l) && /:\s*write\b/.test(l)).map((l) => l.trim());
+
+export function macPrProblems(text, path) {
+  const problems = [];
+  const file = path.split("/").pop();
+  const live = text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  const jobs = jobBlocks(text), job = (name) => jobs.find((j) => j.name === name) ?? { lines: [] };
+  if (significant(topLevelBlock(text, "permissions")) !== "permissions:\n  contents: read") problems.push(`${file} needs top-level permissions: contents: read`);
+  if (/\bsecrets\b|^\s*environment:/m.test(live)) problems.push(`${file} may not use secrets or an environment`);
+  if ((live.match(/uses: actions\/checkout@/g) ?? []).length !== (live.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push(`every ${file} checkout must set persist-credentials: false`);
+  const writer = path === MAC_PR_PATH ? "mac" : "verdict";
+  if (jobs.some((j) => writesOf(j).length && (j.name !== writer || writesOf(j).join() !== "statuses: write")) || /permissions:\s*write-all/.test(live)) problems.push(`${file} may ask only for statuses: write, in the ${writer} job`);
+  if (path === MAC_PR_PATH) {
+    if (onKeys(text).join(",") !== "pull_request,workflow_dispatch") problems.push("mac-compile-pr.yml may start only from pull_request and workflow_dispatch");
+    if (jobs.map((j) => j.name).join(",") !== "plan,mac,result") problems.push("mac-compile-pr.yml has exactly the jobs plan, mac and result");
+    if (jobLine(job("plan"), /^    if:/) !== MAC_PR_PLAN_IF) problems.push("the plan job's condition must be exactly MAC_PR_PLAN_IF: this repository's branches only, a draft only with the label pictures");
+    if (jobLine(job("mac"), /^    if:/) !== MAC_PR_MAC_IF || jobLine(job("mac"), /^    needs:/) !== "needs: plan" || jobLine(job("mac"), /^    uses:/) !== MAC_PR_CALL) problems.push("the mac job calls mac-compile-pr-job.yml only when the plan asks for it");
+    for (const name of ["plan", "result"]) if (jobLine(job(name), /^    runs-on:/) !== "runs-on: ubuntu-latest") problems.push(`the ${name} job runs on ubuntu-latest`);
+  } else {
+    if (onKeys(text).join(",") !== "workflow_call") problems.push("mac-compile-pr-job.yml may start only from workflow_call");
+    if (jobs.map((j) => j.name).join(",") !== "build,verdict") problems.push("mac-compile-pr-job.yml has exactly the jobs build and verdict");
+    if (jobLine(job("build"), /^    runs-on:/) !== "runs-on: macos-latest") problems.push("the build job runs on a hosted macos-latest runner");
+    if (jobLine(job("verdict"), /^    runs-on:/) !== "runs-on: ubuntu-24.04" || job("verdict").lines.some((l) => /^\s*(?:-\s*)?(?:uses|working-directory):/.test(l))) problems.push("the verdict job, which holds statuses: write, may not check out or run repository code");
   }
   return problems;
 }
@@ -1075,16 +1097,7 @@ export function runnerSmokeYamlProblems(doc) {
   return problems;
 }
 
-export function macCompileTriggerProblems(text) {
-  const problems = [];
-  if (onKeys(text).join(",") !== "pull_request") problems.push("mac-compile-trigger.yml may start only from pull_request");
-  if (!/^permissions: \{\}$/m.test(text)) problems.push("mac-compile-trigger.yml needs top-level permissions: {}");
-  if (/^\s*(?:-\s*)?(?:uses|permissions):/m.test(text.replace(/^permissions: \{\}$/m, ""))) problems.push("mac-compile-trigger.yml may not use actions or ask for permissions");
-  if (/\bsecrets\./.test(text)) problems.push("mac-compile-trigger.yml may not use secrets");
-  return problems;
-}
-
-// review-label.yml: the no-op trigger of pr-review-sol.yml for the review:gpt label (same shape as the compile trigger).
+// review-label.yml: the no-op trigger of pr-review-sol.yml for the review:gpt label (no permissions, no actions, no checkout).
 export function reviewLabelProblems(text) {
   const problems = [];
   if (onKeys(text).join(",") !== "pull_request") problems.push("review-label.yml may start only from pull_request");
@@ -1419,7 +1432,9 @@ export function workflowProblems(text, path = "") {
   if (path === MAC_COMPILE_PATH) for (const p of macCompileProblems(text)) problems.add(p);
   if (path === RUNNER_SMOKE_PATH) for (const p of runnerSmokeProblems(text)) problems.add(p);
   if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);
-  if (path === MAC_COMPILE_TRIGGER_PATH) for (const p of macCompileTriggerProblems(text)) problems.add(p);
+  if (path === MAC_PR_PATH || path === MAC_PR_JOB_PATH) for (const p of macPrProblems(text, path)) problems.add(p);
+  // A call, not a mention: repo-checks names the file for actionlint.
+  else if (text.split("\n").some((l) => !/^\s*#/.test(l) && /\buses["']?\s*:.*mac-compile-pr-job\.yml/.test(l))) problems.add("only mac-compile-pr.yml may call mac-compile-pr-job.yml");
   if (path === AUTO_MERGE_PATH) for (const p of autoMergeProblems(text)) problems.add(p);
   if (path === DESKTOP_PATH) for (const p of desktopOwnerTestProblems(text)) problems.add(p);  for (const p of macosReleaseProblems(text, path)) problems.add(p);
   if (path !== ".github/workflows/trusted-mac.yml" && text.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
@@ -1634,27 +1649,6 @@ function jobDraftGuarded(lines) {
     || lines.some((l) => DISPATCH_ONLY_IF.test(l));                                  // dispatch-only job
 }
 
-// #3044: the one macOS job that the label `pictures` starts for a draft head: design-captures. Its whole condition is pinned
-// line for line, so the label, the same-repository head and the other-label exclusion cannot be dropped or widened unnoticed.
-export const DESIGN_CAPTURES_PATH = ".github/workflows/design-captures.yml";
-export const DESIGN_CAPTURES_IF = [
-  "    if: >-",
-  "      github.event_name != 'pull_request' ||",
-  "      (github.event.pull_request.number != 2466 &&",
-  "      (github.event.action != 'labeled' || github.event.label.name == 'pictures') &&",
-  "      (!github.event.pull_request.draft ||",
-  "      (github.event.pull_request.head.repo.full_name == github.repository &&",
-  "      contains(github.event.pull_request.labels.*.name, 'pictures'))))",
-].join("\n");
-
-// The job's own `if:` with its continuation lines.
-function jobIfBlock(lines) {
-  const start = lines.findIndex((l) => /^    if:/.test(l));
-  if (start === -1) return "";
-  const end = lines.findIndex((l, i) => i > start && !/^      /.test(l));
-  return lines.slice(start, end === -1 ? lines.length : end).join("\n");
-}
-
 export function draftGuardProblems(text, path = "") {
   const problems = [];
   const on = topLevelBlock(text, "on");
@@ -1664,9 +1658,7 @@ export function draftGuardProblems(text, path = "") {
   }
   for (const job of jobBlocks(text)) {
     if (!jobRunsMacos(job.lines)) continue;
-    if (path === DESIGN_CAPTURES_PATH && job.name === "design-captures") {
-      if (jobIfBlock(job.lines) !== DESIGN_CAPTURES_IF) problems.push("macOS job design-captures must carry exactly the reviewed condition (DESIGN_CAPTURES_IF): a draft only with the label pictures and a head of this repository");
-    } else if (!jobDraftGuarded(job.lines)) {
+    if (!jobDraftGuarded(job.lines)) {
       problems.push(`macOS job ${job.name} runs on draft PRs; add "if: github.event_name != 'pull_request' || !github.event.pull_request.draft" (or collapse the matrix to ubuntu on drafts)`);
     }
   }
