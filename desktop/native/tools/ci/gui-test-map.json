@@ -236,7 +236,8 @@
         "app-integration": [
           "CommunityCockpitEntryTests",
           "EngineRowsEntryTests",
-          "WP17LaunchOpenTests"
+          "WP17LaunchOpenTests",
+          "WidgetPrimaryModelTests"
         ]
       }
     },

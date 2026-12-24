@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: df75c94be7c028ad666a5a33acffdaca62c7221bc2b40ccb298f48a13cb3793b
+// Schema SHA-256: fc687c8b57f7cf42f784da78fb17f1d96a999e44cefe686e20933bcfda59bd5c
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -270,6 +270,7 @@ export type WireCockpitMainModel = {
   readonly "sessionCount": number;
   readonly "tokenSessionCount": number;
   readonly "totalTokens": number;
+  readonly "validUntil": string;
   readonly "windowSessionCount": number;
 };
 
@@ -2275,6 +2276,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "minimum": 1,
         "type": "integer"
       },
+      "validUntil": {
+        "format": "date-time",
+        "type": "string"
+      },
       "windowSessionCount": {
         "minimum": 1,
         "type": "integer"
@@ -2290,7 +2295,8 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "windowSessionCount",
       "tokenSessionCount",
       "basis",
-      "coverage"
+      "coverage",
+      "validUntil"
     ],
     "type": "object"
   },

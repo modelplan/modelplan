@@ -1486,6 +1486,10 @@
           "minimum": 1,
           "type": "integer"
         },
+        "validUntil": {
+          "format": "date-time",
+          "type": "string"
+        },
         "windowSessionCount": {
           "minimum": 1,
           "type": "integer"
@@ -1501,7 +1505,8 @@
         "windowSessionCount",
         "tokenSessionCount",
         "basis",
-        "coverage"
+        "coverage",
+        "validUntil"
       ],
       "type": "object"
     },
