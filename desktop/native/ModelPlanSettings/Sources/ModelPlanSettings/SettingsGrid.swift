@@ -18,6 +18,9 @@ import AppKit
     static var orderColumns: CGFloat { handle + 2 * step + 2 * gap }
     /// Everything right of the name column: alias, switch and order columns with their gaps.
     static var trailingColumns: CGFloat { alias + toggle + orderColumns + 3 * gap }
+    /// #2989: a row's status lines run under its grid line, from the name's left edge to just before the switch column.
+    static var statusLeading: CGFloat { mark + gap }
+    static var statusTrailing: CGFloat { toggle + orderColumns + 2 * gap }
     /// The "Reading permissions" and path rows (opus-r7): name and note on the left, the button on the right.
     static let rowSpacing: CGFloat = 8
 
