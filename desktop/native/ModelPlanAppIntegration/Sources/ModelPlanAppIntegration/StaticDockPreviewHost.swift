@@ -2958,6 +2958,14 @@ struct DockHelpInteraction: Equatable {
                     chinese: !english)
             } ?? ""
         }
+        /// The window as a sentence names it, and the same word at the start of an English one.
+        func quotaName(_ window: DockQuotaWindowInput?) -> String {
+            window.map { Self.teQuotaName($0, english: english) } ?? (english ? "quota" : "额度")
+        }
+        func openingName(_ window: DockQuotaWindowInput?) -> String {
+            let name = quotaName(window)
+            return name.prefix(1).uppercased() + name.dropFirst()
+        }
         let conclusion: String
         let reason: String
         if awaitingConsent {
@@ -2972,8 +2980,8 @@ struct DockHelpInteraction: Equatable {
             conclusion = TEWidgetTime.cannotRead(lastReadAt: observed, now: now, chinese: !english)
             reason = [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")
         } else if row.payAsYouGo {
-            conclusion = english ? "Pay as you go, no quota" : "按量付费，没有额度"
-            reason = row.paidToday.map { english ? "\($0) · today" : "\($0) · 今天" } ?? ""
+            conclusion = english ? "Pay as you go" : "按量付费，没有额度"
+            reason = row.paidToday.map { english ? "Today \($0)" : "今天 \($0)" } ?? ""
         } else if overage {
             conclusion = english ? "Available: \(shown.name) (PAYG)" : "现在能用：\(shown.name)（按量）"
             reason = TEWidgetOverage.detail(until: paidWindow?.resetsAt, now: at, chinese: !english)
@@ -2986,25 +2994,31 @@ struct DockHelpInteraction: Equatable {
             }
             let stopping = exhausted.first { $0.resetsAt == nil }
                 ?? exhausted.max { ($0.resetsAt ?? .distantPast) < ($1.resetsAt ?? .distantPast) } ?? window
-            let quota = stopping.map { Self.teQuotaName($0, english: english) } ?? (english ? "quota" : "额度")
+            let quota = quotaName(stopping)
             if let back = TEWidgetTime.duration(until: stopping?.resetsAt, now: at, chinese: !english) {
                 conclusion = english ? "Used up, back in \(back)" : "\(quota)已用完，\(back)后恢复"
                 reason = english ? "this one is certain" : "这是确定的"
             } else {
-                conclusion = english ? "Used up, reset time unknown" : "\(quota)已用完，恢复时间未知"
-                reason = ""
+                conclusion = english ? "Used" : "用完"
+                reason = english ? "unknown" : "时间未知"
             }
         } else if let runOut, let estimate = TEWidgetTime.earlyRunOut(until: runOut, now: at, chinese: !english) {
             let early = shown.windows.first { $0.isGeneral && $0.runOutAt == runOut && $0.resetsAt == reset } ?? window
             if let reset, let gap = Self.teEarlyGap(from: runOut, to: reset, english: english) {
-                let quota = early.map { Self.teQuotaName($0, english: english) } ?? (english ? "quota" : "额度")
+                let quota = quotaName(early)
                 conclusion = english ? "! Out ~\(gap) early" : "! \(quota)预计早用完约 \(gap)"
             } else {
                 conclusion = estimate
             }
             reason = quotaAndTime(early)
         } else if stale {
-            conclusion = english ? "Last reading" : "上次读数"
+            // The headline is the last value; the header beside the name says when it was read.
+            if let remaining = reading.remainingPercent {
+                let left = Int(remaining.rounded())
+                conclusion = english ? "\(openingName(window)) was \(left)%" : "\(quotaName(window))上次剩 \(left)%"
+            } else {
+                conclusion = english ? "Last reading" : "上次读数"
+            }
             reason = ""
         } else if reading.remainingPercent != nil {
             // "Lasts" is said only when the engine says it of every general window; its silence is not that claim.
@@ -3013,9 +3027,18 @@ struct DockHelpInteraction: Equatable {
                 row.lastingWindowIDs.contains($0.id) && ($0.resetsAt ?? .distantPast) > at
                     && DockInstrumentProjection.admittedRemaining($0, in: shown, now: at) != nil
             }
-            conclusion = lasts ? (english ? "Lasts to the reset" : "照现在的速度撑得到恢复")
-                : (english ? "Quota available" : "当前额度可用")
-            reason = quotaAndTime(window)
+            if lasts {
+                conclusion = english ? "\(openingName(window)) lasts to its reset" : "\(quotaName(window))够用到恢复"
+                reason = window.flatMap {
+                    TEWidgetCardWords.quotaLeftAndTimeLeft(
+                        remainingPercent: DockInstrumentProjection.admittedRemaining($0, in: shown, now: at),
+                        timeLeft: TEWidgetCardWords.timeLeft(resetsAt: $0.resetsAt, durationSeconds: $0.durationSeconds, now: at),
+                        chinese: !english)
+                } ?? ""
+            } else {
+                conclusion = english ? "Quota available" : "当前额度可用"
+                reason = quotaAndTime(window)
+            }
         } else {
             conclusion = english ? "No quota reading" : "还没有额度读数"
             reason = row.reason
@@ -3090,13 +3113,13 @@ struct DockHelpInteraction: Equatable {
         return english ? "\(days) day\(days == 1 ? "" : "s")" : "\(days) 天"
     }
 
-    /// "25m ago" under an hour, "last 04:02" after that.
+    /// "read 25 min ago" under an hour, "last 04:02" after that.
     static func teReadingAge(observedAt: Date, now: Date, english: Bool) -> String? {
         let seconds = now.timeIntervalSince(observedAt)
         guard seconds.isFinite, seconds >= 0 else { return nil }
         if seconds < 3600 {
             let minutes = max(1, Int(seconds / 60))
-            return english ? "\(minutes)m ago" : "\(minutes) 分钟前"
+            return english ? "read \(minutes) min ago" : "\(minutes) 分钟前读到"
         }
         let read = TEWidgetTime.lastRead(observedAt, now: now, chinese: !english)
         return english ? "last \(read)" : "上次 \(read)"

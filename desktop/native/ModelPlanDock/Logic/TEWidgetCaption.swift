@@ -63,11 +63,19 @@ public enum TEWidgetCardWords {
         return chinese ? "\(name)剩 \(quota)%，时间还剩 \(time)%" : "\(name): \(quota)% left, \(time)% of the time left"
     }
 
-    /// The value of the card's Peak row while a peak runs: "现在 · 到 18:00" / "now, until 18:00".
+    /// The large bar's two figures on a card whose headline already names the window:
+    /// "额度剩 34%，时间剩 61%" / "quota left 34%, time left 61%". Nil without both.
+    public static func quotaLeftAndTimeLeft(remainingPercent: Double?, timeLeft: Double?, chinese: Bool) -> String? {
+        guard let remainingPercent, remainingPercent.isFinite, let timeLeft, timeLeft.isFinite else { return nil }
+        let quota = Int(remainingPercent.rounded()), time = Int((timeLeft * 100).rounded())
+        return chinese ? "额度剩 \(quota)%，时间剩 \(time)%" : "quota left \(quota)%, time left \(time)%"
+    }
+
+    /// The value of the card's Peak row while a peak runs: "现在，到 18:00" / "now, until 18:00".
     public static func peakNow(until end: Date?, chinese: Bool, calendar: Calendar = .current) -> String {
         guard let end else { return chinese ? "现在" : "now" }
         let parts = calendar.dateComponents([.hour, .minute], from: end)
         let clock = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
-        return chinese ? "现在 · 到 \(clock)" : "now, until \(clock)"
+        return chinese ? "现在，到 \(clock)" : "now, until \(clock)"
     }
 }

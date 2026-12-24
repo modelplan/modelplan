@@ -321,7 +321,7 @@ import AppKit
         let barY = tile.maxY - (overage ? 4 : side > 56 ? 12 : 7)
         if overage {
             let caption = CGRect(x: readout.minX, y: tile.maxY - 22, width: readout.width, height: 10)
-            label(TEWidgetOverage.label(chinese: chinese), at: caption, size: 8, ink: muted, weight: .medium)
+            label(TEWidgetOverage.tileLabel(chinese: chinese), at: caption, size: 8, ink: muted, weight: .medium)
             if let reset = TEWidgetOverage.resetText(until: row.selectedResetAt, now: now, chinese: chinese, compact: true) {
                 label(reset, at: caption.offsetBy(dx: 0, dy: 9), size: 8, ink: muted, weight: .medium)
             }

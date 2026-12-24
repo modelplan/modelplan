@@ -540,7 +540,7 @@ actor EntrySyntheticClient: EngineClient {
             return root.subviews.lazy.compactMap { text($0, named: name) }.first
         }
         // Issue #2088: an old reading says its age once, where the plan name stands.
-        XCTAssertEqual(text(dock.card, named: "plan"), "37m ago")
+        XCTAssertEqual(text(dock.card, named: "plan"), "read 37 min ago")
         XCTAssertNil(text(dock.card, named: "source"))
         // The header names the selected window's source and age; only a row that differs repeats it.
         // WP-15 (DOCK-3.8-50, V1-FINAL §2): the header carries only the age; no row repeats a source or age.
@@ -548,11 +548,11 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertFalse(text(dock.card, named: "row.quota:weekly:604800:main:main.detail")?.contains("Tool runtime · 11m ago") == true)
         XCTAssertFalse(text(dock.card, named: "row.quota:missing-provenance.detail")?.contains("Unknown source · Reading time unknown") == true)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertEqual(text(dock.card, named: "plan"), "37 分钟前")
+        XCTAssertEqual(text(dock.card, named: "plan"), "37 分钟前读到")
         XCTAssertFalse(text(dock.card, named: "row.quota:weekly:604800:main:main.detail")?.contains("工具运行时 · 11分钟前") == true)
         XCTAssertFalse(text(dock.card, named: "row.quota:missing-provenance.detail")?.contains("未知来源 · 读数时间未知") == true)
         _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.percentagePin(id, .week))
-        XCTAssertEqual(text(dock.card, named: "plan"), "11 分钟前")
+        XCTAssertEqual(text(dock.card, named: "plan"), "11 分钟前读到")
     }
 
     func testNormalCardRetainsAccountProvenanceForRestrictedAndSourceLessMembers() async throws {
@@ -607,10 +607,10 @@ actor EntrySyntheticClient: EngineClient {
         dock.interactionControllerForChecks?.dismissCard()
         events.hoverNozzle(nil)
         try open("bbbbbbbbbbbbbbbb")
-        XCTAssertEqual(text("plan", in: dock.card), "23m ago")
+        XCTAssertEqual(text("plan", in: dock.card), "read 23 min ago")
         XCTAssertNil(text("row.source.label", in: dock.card), "The header names the source")
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertEqual(text("plan", in: dock.card), "23 分钟前")
+        XCTAssertEqual(text("plan", in: dock.card), "23 分钟前读到")
         _ = try await editor.commit(SettingsB21Edit.language(.english))
 
         dock.interactionControllerForChecks?.dismissCard()
@@ -871,8 +871,8 @@ actor EntrySyntheticClient: EngineClient {
     func testNormalOpenCardUpdatesReportedResetExpiryWithoutNewRows() async throws {
         let captureDirectory = ProcessInfo.processInfo.environment["MODELPLAN_546_CARD_CAPTURE_DIR"].map { URL(fileURLWithPath: $0) }
         for (language, labels) in [
-            ("en", ["exp. 12m", "exp. 9m", "expired"]),
-            ("zh", ["12分到期", "9分到期", "已到期"]),
+            ("en", ["expires in 12m", "expires in 9m", "expired"]),
+            ("zh", ["12 分钟后到期", "9 分钟后到期", "已到期"]),
         ] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("reset-expiry-" + UUID().uuidString)
             addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -981,7 +981,7 @@ actor EntrySyntheticClient: EngineClient {
             try XCTUnwrap(try XCTUnwrap(dock.cardContent(for: id, at: wall)).rows.first { $0.id == "reserve" })
         }
         XCTAssertEqual(try reserve().label, "Reserve"); XCTAssertEqual(try reserve().value, "2")
-        XCTAssertTrue(text(dock.card).contains("exp. 1d"), "one unit")
+        XCTAssertTrue(text(dock.card).contains("expires in 1d 6h"))
         // The verified title and state are readable in the TE card's neutral palette.
         func fields(_ root: NSView) -> [NSTextField] { ((root as? NSTextField).map { [$0] } ?? []) + root.subviews.flatMap(fields) }
         let noticeFields = fields(dock.card).filter { $0.accessibilityIdentifier().hasPrefix("dock.card.text.row.reset-event:") }
@@ -1017,7 +1017,7 @@ actor EntrySyntheticClient: EngineClient {
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertTrue(text(dock.card).contains { $0.hasSuffix("17:00 前") }, "b8-owner-73: \"明天 17:00 前\", the day in words")
         XCTAssertEqual(try reserve().label, "储备"); XCTAssertEqual(try reserve().value, "2 次")
-        XCTAssertTrue(text(dock.card).contains("1天到期"))
+        XCTAssertTrue(text(dock.card).contains("1天6时后到期"))
         let chinese = try XCTUnwrap(dock.cardContent(for: id, at: wall))
         XCTAssertEqual(chinese.links.map(\.url.absoluteString), [aihotURL, officialURL, originalURL, publicationURL])
         XCTAssertEqual(chinese.links.map(\.label), ["AIHot ↗", "官方来源 ↗", "原文 ↗", "来源 ↗"])
@@ -1047,7 +1047,7 @@ actor EntrySyntheticClient: EngineClient {
         try await render(Self.rows(weekly: 75, sequence: 9, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: 12 * 60, retainedPartial: true)))
         XCTAssertEqual(try reserve().value, "1")
-        XCTAssertTrue(text(dock.card).contains("exp. 12m · Reported subset · Details truncated · Last known reading"))
+        XCTAssertTrue(text(dock.card).contains("expires in 12m · Reported subset · Details truncated · Last known reading"))
         try await render(Self.rows(weekly: 75, sequence: 10, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: -60, restarted: true)))
         // DOCK-3.7-03 / C19 (D474, macrev2-1289-4) replaced D166's "a restarted local reading is shown as an

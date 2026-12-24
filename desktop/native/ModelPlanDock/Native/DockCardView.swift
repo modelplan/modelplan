@@ -713,7 +713,7 @@ import CryptoKit
             let body = field(rowID + ".value", row.value, x: valueX, y: valueY, width: width - valueX,
                              colour: style.ink, parent: group)
             let bodyWidth = max(singleLineWidth(row.value), ceil(body.intrinsicContentSize.width) + 4)
-            // Issue #2088: "Reserve 1 · exp. 16d" reads as one line, so the expiry follows a dot.
+            // Issue #2088: "Reserve 1 · expires in 16d 23h" reads as one line, so the expiry follows a dot.
             let dotWidth = singleLineWidth("·")
             let inlineExpiry = row.kind == .reserve && !row.detail.isEmpty &&
                 bodyWidth + dotWidth + 4 + singleLineWidth(row.detail) <= body.frame.width

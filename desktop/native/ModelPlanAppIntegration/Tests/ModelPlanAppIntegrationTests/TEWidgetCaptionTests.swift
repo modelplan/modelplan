@@ -232,7 +232,23 @@ import XCTest
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let six = Date(timeIntervalSince1970: 18 * 3600)
-        XCTAssertEqual(TEWidgetCardWords.peakNow(until: six, chinese: true, calendar: calendar), "现在 · 到 18:00")
+        XCTAssertEqual(TEWidgetCardWords.peakNow(until: six, chinese: true, calendar: calendar), "现在，到 18:00")
         XCTAssertEqual(TEWidgetCardWords.peakNow(until: six, chinese: false, calendar: calendar), "now, until 18:00")
+    }
+
+    /// The words the widget state table gives for the bar's legend, the overage cell and a failed read.
+    func testWordsFromTheWidgetStateTable() {
+        XCTAssertEqual(TEWidgetCardWords.quotaLeftAndTimeLeft(remainingPercent: 34, timeLeft: 0.61, chinese: true),
+                       "额度剩 34%，时间剩 61%")
+        XCTAssertEqual(TEWidgetCardWords.quotaLeftAndTimeLeft(remainingPercent: 34, timeLeft: 0.61, chinese: false),
+                       "quota left 34%, time left 61%")
+        XCTAssertNil(TEWidgetCardWords.quotaLeftAndTimeLeft(remainingPercent: nil, timeLeft: 0.61, chinese: false))
+        XCTAssertEqual(TEWidgetOverage.tileLabel(chinese: true), "超额")
+        XCTAssertEqual(TEWidgetOverage.tileLabel(chinese: false), "Overage")
+        let now = Date(timeIntervalSince1970: 18 * 3600)
+        XCTAssertEqual(TEWidgetTime.cannotRead(lastReadAt: now, now: now, chinese: true),
+                       "读不到 · 上次成功 " + TEWidgetTime.lastRead(now, now: now, chinese: true))
+        XCTAssertEqual(TEWidgetTime.cannotRead(lastReadAt: now, now: now, chinese: false),
+                       "Can't read · last ok " + TEWidgetTime.lastRead(now, now: now, chinese: false))
     }
 }

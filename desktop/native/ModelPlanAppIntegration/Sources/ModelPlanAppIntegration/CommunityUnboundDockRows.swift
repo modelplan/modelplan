@@ -189,8 +189,8 @@ public struct DockContentRow: Sendable {
             if seconds.isFinite, seconds < Double(Int.max) {
                 if seconds <= 0 { expiryText = english ? "expired" : "已到期" }
                 else if usesTETime {
-                    expiryText = TEWidgetTime.duration(until: expiry, now: now, chinese: !english, compact: true)
-                        .map { english ? "exp. " + $0 : $0 + "到期" } ?? ""
+                    expiryText = TEWidgetTime.duration(until: expiry, now: now, chinese: !english)
+                        .map { english ? "expires in " + $0 : $0 + "后到期" } ?? ""
                 }
                 else {
                     let duration = Self.expiryDuration(Int(ceil(seconds / 60)))
@@ -208,7 +208,7 @@ public struct DockContentRow: Sendable {
         let soon = count != nil && ReserveExpiry.soon(resetCountExpiry, now: now)
         let label = english ? "Reserve" : "储备"
         var value = Self.reserveText(resets: count?.value, credits: credits?.value, creditsClass: credits?.hint ?? "", creditsLabel: credits?.label ?? "", english: english)
-        // Issue #2088: banked resets alone read "Reserve 1 · exp. 16d" on the TE card.
+        // Banked resets alone read "Reserve 1 · expires in 16d 23h" on the TE card.
         if usesTETime, credits == nil, let resets = count?.value {
             let number = String(resets.drop { $0 == "↺" })
             value = number.isEmpty ? "--" : english ? number : number + " 次"
