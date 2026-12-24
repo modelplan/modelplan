@@ -13,15 +13,18 @@ import AppKit
     private let help = NSTextField(wrappingLabelWithString: "")
     private let result = NSTextField(wrappingLabelWithString: "")
     private let otherKey = NSTextField(wrappingLabelWithString: "")
+    /// P2-54: a key found in the Keychain without a record, or one that only the signed app reads.
+    private let keychain = NSTextField(wrappingLabelWithString: "")
+    private var useFound: ConnectionButton!
     private var test: ConnectionButton!
     private var save: ConnectionButton!
     private var remove: ConnectionButton!
     /// GLM only: opens the region's official console, where a key is created (owner 11-22).
     private var getKey: ConnectionButton?
-    var buttons: [ConnectionButton] { [test, save, remove] }
+    var buttons: [ConnectionButton] { [test, save, useFound, remove] }
     /// Called when whether a key is saved changes (after load, save or remove), so the host row can say so.
     var onPresenceChange: (() -> Void)?
-    private var lastPresent = false
+    private var lastHasKey = false
 
     /// Inline in a tool row: the heading names the action ("Add a key"), not the provider the row already names.
     private let inline: Bool
@@ -42,6 +45,10 @@ import AppKit
         help.font = .systemFont(ofSize: 11); help.textColor = .secondaryLabelColor
         result.font = .systemFont(ofSize: 12); result.setAccessibilityIdentifier(id + ".result")
         otherKey.font = .systemFont(ofSize: 12); otherKey.textColor = .secondaryLabelColor; otherKey.setAccessibilityIdentifier(id + ".otherkey")
+        keychain.font = .systemFont(ofSize: 12); keychain.textColor = .secondaryLabelColor; keychain.setAccessibilityIdentifier(id + ".keychain")
+        useFound = ConnectionButton(title: "", identifier: id + ".usefound") { [weak self] in
+            guard let entry = self?.entry else { return }; Task { @MainActor in await entry.useFound() }
+        }
         test = ConnectionButton(title: "", identifier: id + ".test") { [weak self] in
             guard let entry = self?.entry else { return }; Task { @MainActor in await entry.test() }
         }
@@ -53,6 +60,7 @@ import AppKit
         }
         addArrangedSubview(title)
         addArrangedSubview(otherKey)
+        addArrangedSubview(keychain)
         if entry.provider.hasRegion { addArrangedSubview(picker) }
         addArrangedSubview(field)
         if entry.provider.hasRegion {
@@ -60,13 +68,13 @@ import AppKit
                 guard let region = self?.entry.region else { return }; NSWorkspace.shared.open(region.keyConsoleURL)
             }
         }
-        addArrangedSubview(NSStackView(views: [test, save, remove] + (getKey.map { [$0] } ?? [])))
+        addArrangedSubview(NSStackView(views: [test, save, useFound, remove] + (getKey.map { [$0] } ?? [])))
         addArrangedSubview(help)
         addArrangedSubview(result)
         entry.onChange = { [weak self] in
             guard let self else { return }
             self.refresh()
-            if self.entry.status.present != self.lastPresent { self.lastPresent = self.entry.status.present; self.onPresenceChange?() }
+            if self.entry.status.hasKey != self.lastHasKey { self.lastHasKey = self.entry.status.hasKey; self.onPresenceChange?() }
         }
         refresh()
     }
@@ -94,9 +102,13 @@ import AppKit
         }
         test.title = language == .english ? "Test" : "测试"
         save.title = language == .english ? "Save" : "保存"
+        useFound.title = language == .english ? "Use this key" : "使用这个密钥"
         remove.title = language == .english ? "Remove" : "移除"
         getKey?.title = language == .english ? "Get a key" : "获取 key"
         test.isEnabled = entry.canTest; save.isEnabled = entry.canSave; remove.isEnabled = entry.canRemove
+        useFound.isEnabled = entry.canUseFound; useFound.isHidden = !entry.status.foundInKeychain
+        keychain.stringValue = entry.status.keychainLine?.value(language) ?? ""
+        keychain.isHidden = keychain.stringValue.isEmpty
         field.isEnabled = !entry.isBusy; picker.isEnabled = !entry.isBusy
         help.stringValue = entry.provider.help.value(language)
         result.stringValue = entry.isBusy ? (language == .english ? "Checking…" : "检查中…") : (entry.message?.value(language) ?? "")

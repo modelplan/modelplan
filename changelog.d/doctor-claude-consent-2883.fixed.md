@@ -1,0 +1,1 @@
+`modelplan doctor readers` no longer reports Claude Code as `granted` when no grant is recorded for that reader, or when its saved-login permission was revoked while local history stayed allowed: its `consent` word now matches `modelplan consent --json`. A reader that is on by default shows `consent=none` with `admitted=yes`. What ModelPlan may read is unchanged.

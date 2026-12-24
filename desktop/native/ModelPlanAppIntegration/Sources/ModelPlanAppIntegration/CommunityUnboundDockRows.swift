@@ -32,6 +32,8 @@ public struct DockContentRow: Sendable {
     public let runOutTimes: [String: Date]
     /// D507 step 3: windows whose limit may run over (producer pace "full"). At 100% such a window is full, never used up.
     public let fullWindowIDs: Set<String>
+    /// Windows that are one-time grants (Kiro bonus credits) and when they lapse. An expiry is worded as one and is never a reset.
+    public var expiryTimes: [String: Date] = [:]
     /// D507: windows the reading itself marks "may run over", kept readings included.
     var mayRunOverWindowIDs: Set<String> = []
     /// Windows the engine's current forecast says reach their reset (a safe pace and no run-out moment).
@@ -105,6 +107,8 @@ public struct DockContentRow: Sendable {
             var detail = ""
             if let reset = resetTimes[window.id] ?? window.resetsAt, let m = Self.minutes(until: reset, now: now) {
                 detail = WidgetCardText.resetsIn(DockWidgetFigures.duration(minutes: m)).value(language)
+            } else if let expiry = expiryTimes[window.id], let m = Self.minutes(until: expiry, now: now) {
+                detail = WidgetCardText.expiresIn(DockWidgetFigures.duration(minutes: m)).value(language)
             }
             if let description = windowDescriptions[window.id], !description.isEmpty, description != window.label {
                 detail = detail.isEmpty ? description : description + " · " + detail
@@ -243,8 +247,10 @@ public struct DockContentRow: Sendable {
     public func resetDetails(at now:Date,english:Bool,selectedWindowID:String?=nil) -> [String:String] {
         let selectedObservation = selectedWindowID.map { observationText(for: $0, at: now, english: english) }
         return input.windows.reduce(into:[:]) { result,window in
-            let reset=Self.resetDetail(resetTimes[window.id] ?? window.resetsAt,now:now,english:english)
-            var detail = reset
+            var detail=Self.resetDetail(resetTimes[window.id] ?? window.resetsAt,now:now,english:english)
+            if let expiry = expiryTimes[window.id], let m = Self.minutes(until: expiry, now: now) {
+                detail = WidgetCardText.expiresIn(Self.compactDuration(Int(m))).value(english ? .english : .chinese)
+            }
             if let description = windowDescriptions[window.id], !description.isEmpty, description != window.label {
                 detail = description + " · " + detail
             }

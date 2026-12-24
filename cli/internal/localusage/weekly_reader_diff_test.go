@@ -228,8 +228,8 @@ func weeklyHistoryJSONL(t *testing.T, tool, name, data string) []historyDatum {
 	fixtureFile(t, filepath.Join(root, rel), strings.TrimRight(data, "\n")+"\n")
 	RefreshHistory(context.Background(), tool, root, cache, a, now)
 	entries := historyReadState(cache, tool, a).Entries
-	// A record the production decoder rejects, such as a Qwen record with no
-	// message identity, is an observed zero and is still compared. Rows that
+	// A record the production decoder rejects, such as a Qwen record with
+	// neither a uuid nor a time, is an observed zero and is still compared. Rows that
 	// decode but never reach the store mean there is nothing to compare.
 	if decoded > 0 && len(entries) == 0 {
 		t.Fatalf("%s fixture decoded %d rows but the history reducer stored none", tool, decoded)
@@ -260,9 +260,9 @@ func TestWeeklyHistoryFixtureReplacesQwenMessage(t *testing.T) {
 	}
 }
 
-func TestWeeklyHistoryFixtureReportsUnkeyedQwenRecord(t *testing.T) {
+func TestWeeklyHistoryFixtureReportsUnidentifiedQwenRecord(t *testing.T) {
 	fixture := filepath.Join(t.TempDir(), "session.jsonl")
-	fixtureFile(t, fixture, qwenHistoryLine("", 10))
+	fixtureFile(t, fixture, qwenUnkeyedLine("", "10"))
 	output := filepath.Join(t.TempDir(), "output.json")
 	t.Setenv("WEEKLY_READER_OUTPUT", output)
 	weeklyHistoryDecoder(t, "qwen", []string{fixture})

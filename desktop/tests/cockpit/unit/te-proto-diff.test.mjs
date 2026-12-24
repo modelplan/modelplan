@@ -2,7 +2,8 @@
 // The pure half of the TE prototype-vs-build diff tool (desktop/cockpit/tools/te-proto-diff.mjs, D766).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseColor,colorsClose,diffBox,diffStyles,applyExplained,verdict,renderReport,stateKey,interactionMissing} from '../../../cockpit/tools/te-proto-diff-lib.mjs';
+import {readFileSync} from 'node:fs';
+import {parseColor,colorsClose,diffBox,diffStyles,applyExplained,verdict,renderReport,stateKey,interactionMissing,comparedProps,REFERENCE_MATERIAL,STYLE_PROPS} from '../../../cockpit/tools/te-proto-diff-lib.mjs';
 
 test('colours parse from computed rgb and rgba values',()=>{
  assert.deepEqual(parseColor('rgb(10, 20, 30)'),[10,20,30,1]);
@@ -83,4 +84,18 @@ test('F08: a focus target that accepts focus and then stops matching is recorded
  const build=interactionMissing({part:'key',tag:'quota/silver',interaction:'focus',regionOnly:false,pbase:f,ibase:f,p2:f,i2:n});
  assert.deepEqual(build,[{part:'key',state:'quota/silver/focus',side:'build'}]);
  assert.equal(verdict([],proto),'INCOMPLETE');
+});
+
+test('#2640: the look the reference opens with is measured, and what it draws on a canvas is not compared',()=>{
+ assert.equal(REFERENCE_MATERIAL,'d26');
+ for(const part of ['key-all','knob','screen']){
+  const props=comparedProps(part);
+  assert.ok(!props.some(p=>/^(background|border|boxShadow)/.test(p)),part);
+  for(const p of ['color','opacity','fontSize','outlineColor'])assert.ok(props.includes(p),part+' '+p);
+ }
+ assert.deepEqual(comparedProps('wordmark'),STYLE_PROPS);
+ for(const file of ['../../../cockpit/tools/te-proto-diff.mjs','../fidelity/harness.mjs']){
+  const src=readFileSync(new URL(file,import.meta.url),'utf8');
+  assert.match(src,/D14\.material\(mat\)/,file);assert.doesNotMatch(src,/'d24'/,file);
+ }
 });

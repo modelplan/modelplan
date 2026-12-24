@@ -275,6 +275,7 @@ func (v PerfView) UsageCappedWithProjectScopes(p Pricer, limit int, admitted fun
 			running[s.Ref] = true
 		}
 	}
+	v = v.withoutReadImports()
 	out.Today = v.usageWindow(windowFrom(v.Now, 1), p, running, limit, admitted)
 	out.Recent7d = v.usageWindow(windowFrom(v.Now, 7), p, running, limit, admitted)
 	out.Recent30d = v.usageWindow(windowFrom(v.Now, 30), p, running, limit, admitted)
@@ -295,10 +296,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		epoch           GrantEpoch
 	}
 	retained := map[responseKey]time.Time{}
-	accounted := map[string]bool{}
-	for _, r := range v.Ledger.UsageRows {
-		accounted[r.Source] = true
-	}
+	accounted := v.accountedSources()
 	through := day(v.Now)
 	for _, s := range v.Ledger.Sessions {
 		responseEnd := v.Now
@@ -401,7 +399,9 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	liveDays := map[bindingDayKey]int{}
 	remainder := make([]PerfRow, 0, len(v.Ledger.Rows))
 	for _, r := range v.Ledger.Rows {
-		if r.Day < from || r.Day > through || accounted[r.Source] {
+		// An accounted source's live rows are counted from its responses and sessions. Its imported
+		// rows stay, as far as the history totals keep them (withoutReadImports).
+		if r.Day < from || r.Day > through || accounted[r.Source] && (r.Origin != OriginImport || r.ObservedRequests == 0) {
 			continue
 		}
 		if r.Origin == OriginImport {

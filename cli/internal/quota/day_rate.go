@@ -78,6 +78,9 @@ func (w Window) sampledRise(now time.Time, lookback time.Duration) float64 {
 // Both rates come from the account's own percent readings, which the provider counts for the whole
 // account, so use on another machine is already in them; this machine's token log never enters.
 func (w Window) RunOutForecast() *rows.WindowForecast {
+	if w.OneTime() {
+		return nil // A grant has no cycle to run out before.
+	}
 	switch w.Pace {
 	case "tight", "on_track", "surplus", "exhausted", "full":
 	default:

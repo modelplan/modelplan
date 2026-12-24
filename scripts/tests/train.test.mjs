@@ -14,7 +14,7 @@ import { HOSTED_MAC_LEGS, HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
 import { requeuePlan, reserveCandidate, runRequeue, MAX_ATTEMPTS } from "../train/requeue.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { onlyPublisherJobFailed, PUBLISHER_JOB, retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
-import { classifyOutcome } from "../train/outcomes.mjs";
+import { classifyOutcome, readOutcomes } from "../train/outcomes.mjs";
 import { evidence, RED_POLICY } from "../train/red.mjs";
 import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, sharedMacMembers, stem } from "../train/shared-mac.mjs";
 import { reconcileTrain } from "../merge-gates/post-merge.mjs";
@@ -1223,6 +1223,98 @@ test("issue 2207: issue-shaped outcomes keep capacity, test evidence and cancell
   assert.equal(daily[0].total, fixture.length);
   assert.equal(daily[0].counts["acquisition miss"], 1);
   assert.equal(daily[0].withAcquisitionMiss, 2, "mixed failures retain their confirmed capacity miss");
+});
+
+test("#2282: a cancelled shared job keeps the test failure it already witnessed", async () => {
+  const r = run(A, { conclusion: "cancelled", created_at: "2026-12-18T12:00:00Z" });
+  const records = sharedJobs(r, { fail: "transport" });
+  const shared = records.find((j) => j.name === SHARED_MAC_CHECKS);
+  // The job is cancelled after its failed check: the checks that follow never ran.
+  shared.conclusion = "cancelled";
+  const failedAt = shared.steps.findIndex((s) => s.conclusion === "failure");
+  for (const s of shared.steps.slice(failedAt + 1)) Object.assign(s, { status: "completed", conclusion: "skipped" });
+  const id = "RealBinaryTests.testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows";
+  const read = async (notes) => {
+    const requested = [];
+    const gh = {
+      pages: async (path) => {
+        if (path.startsWith("/actions/workflows/train.yml/runs")) return { complete: true, items: [r] };
+        if (path === `/actions/runs/${r.id}/attempts/1/jobs`) return { complete: true, items: records };
+        requested.push(path);
+        return { complete: true, items: notes };
+      },
+      get: async () => [],
+    };
+    const [record] = await readOutcomes(gh, "2026-12-18");
+    return { record, requested };
+  };
+  const { record, requested } = await read([{ title: "main train test failure", message: `transport | ${id}` }]);
+  assert.deepEqual(requested, [`/check-runs/${shared.id}/annotations`]);
+  assert.equal(record.outcome, "test failure");
+  assert.deepEqual(record.failures.find((f) => f.key === "transport"), { key: "transport", stage: "transport", tests: [id], outcome: "test failure" });
+  // Without a test identifier the failed step alone still proves nothing.
+  assert.equal((await read([])).record.outcome, "incomplete evidence");
+});
+
+test("#2282: a failed dependency install is no test failure in the daily outcomes", () => {
+  const outcome = (key, step) => {
+    const r = run(A, { conclusion: "failure", created_at: "2026-12-18T12:00:00Z" });
+    const records = jobs(r, { [key]: { conclusion: "failure", steps: [{ number: 2, name: step, conclusion: "failure" }] } });
+    const verdict = trainVerdict({ run: r, jobs: records, sha: A });
+    assert.deepEqual(verdict.failed.map((f) => [f.key, f.cls]), [[key, "product"]]);
+    return classifyOutcome({ run: r, verdict, jobs: records, notes: new Map() }).outcome;
+  };
+  assert.equal(outcome("perf", "Build the official cockpit and its pins"), "incomplete evidence");
+  assert.equal(outcome("u11-native:native", "Canonical web/native pin regression (no GUI)"), "incomplete evidence");
+  assert.equal(outcome("perf", "Measure the cockpit (cold start, attached and detached open/close, idle CPU)"), "test failure");
+});
+
+test("#2282: a successful run without train proof (MAIN_TRAIN off, every job skipped) can be reserved", async () => {
+  const candidate = run(A);
+  const skipped = jobs(candidate).map((j) => ({ ...j, conclusion: "skipped", runner_name: null, runner_group_name: null, steps: [] }));
+  assert.equal(trainVerdict({ run: candidate, jobs: skipped, sha: A }).state, "void");
+  for (const [evidence, reserved] of [[skipped, true], [jobs(candidate), false]]) {
+    const writes = [];
+    const gh = {
+      pages: async (path) => ({ complete: true, items: path.includes("/jobs?") ? evidence : path.includes("head_sha=") ? [candidate] : [] }),
+      get: async () => [],
+      post: async (path) => writes.push(path),
+    };
+    assert.equal((await reserveCandidate({ gh, sha: A })).run, reserved ? candidate.id : null);
+    assert.deepEqual(writes, reserved ? [`/actions/runs/${candidate.id}/rerun`] : []);
+  }
+});
+
+test("#2283: a missing pinned Xcode on app-smoke is not a product test failure; a failed smoke check still is", async () => {
+  const { dailyRates } = await import("../train/outcomes.mjs");
+  const { doc } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8"));
+  // The names come from the workflow, so renaming the step there cannot silently bring the misclassification back.
+  const steps = doc.jobs["app-smoke"].steps;
+  const pin = steps.find((s) => s.run?.includes("is not installed on this runner"))?.name;
+  const checks = steps.filter((s) => s.run?.includes("desktop/native/tools/app-smoke")).map((s) => s.name);
+  assert.ok(pin, "app-smoke still fails explicitly when the pinned Xcode is missing");
+  assert.equal(checks.length, 2);
+  const judge = (step) => {
+    const r = run(A, { conclusion: "failure", created_at: "2026-12-18T12:00:00Z" });
+    const records = jobs(r, { "desktop:app-smoke": { conclusion: "failure", steps: [
+      { number: 1, name: "Set up job", conclusion: "success" }, { number: 2, name: step, conclusion: "failure" }] } });
+    const verdict = trainVerdict({ run: r, jobs: records, sha: A });
+    assert.deepEqual(verdict.failed.map((f) => [f.key, f.cls]), [["desktop:app-smoke", "product"]]);
+    return { record: classifyOutcome({ run: r, verdict, jobs: records, notes: new Map() }), red: evidence(verdict, records) };
+  };
+
+  const setup = judge(pin);
+  assert.equal(setup.record.outcome, "incomplete evidence");
+  assert.deepEqual(setup.record.failures, [{ key: "desktop:app-smoke", stage: pin, tests: [], outcome: "incomplete evidence" }]);
+  assert.equal(dailyRates([setup.record])[0].counts["test failure"], 0);
+  assert.deepEqual(setup.red.map((f) => [f.cls, f.step]), [["infrastructure", pin]]);
+
+  for (const step of checks) {
+    const product = judge(step);
+    assert.equal(product.record.outcome, "test failure", step);
+    assert.equal(dailyRates([product.record])[0].counts["test failure"], 1, step);
+    assert.deepEqual(product.red.map((f) => [f.cls, f.step]), [["product", step]]);
+  }
 });
 
 test("issue 2207: candidate reservation selects exact older SHA in the next free pending train window", async () => {

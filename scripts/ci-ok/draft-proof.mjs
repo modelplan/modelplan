@@ -2,13 +2,25 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import resultNames from "./results.json" with { type: "json" };
 
 const workflow = ".github/workflows/ci.yml";
 const macTail = ".github/workflows/mac-tail.yml";
 const sha = (value) => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
+// The merge-group jobs of ci.yml (#2312) are listed as skipped in every draft run: the scope job, one call per workflow family
+// and the results of those families. GitHub lists a skipped job whose name is one expression under the expression's own text.
+export const queueOnlyJobs = [
+  "shared-queue-scope",
+  ...["desktop", "dock-host-port", "macos-distribution", "official-dock", "official-visuals", "repo-checks", "transport-fuzz",
+    "u10-candidate", "u11-cockpit", "u11-native", "u11a-aggregate", "u14-engine-drive", "u14-harness", "u14-macos", "u4-swift-wire",
+    "u4b-engine-client", "u6-engine-store-core", "u7-credential-agent", "u7-helper-producer", "verification-pointer-helper"],
+  ...Object.entries(resultNames).filter(([path]) => path !== workflow)
+    .map(([, name]) => `github.event_name == 'merge_group' && '${name}' || '${name} (non-admission)'`),
+];
 const evidenceJobs = {
-  "queue-reuse": "skipped",
+  ...Object.fromEntries(queueOnlyJobs.map((name) => [name, "skipped"])),
+  "draft-proof": "skipped",
   cli: "success",
   codex: "success",
   checks: "success",

@@ -31,7 +31,11 @@ async function openDeck(page, state) {
   await page.clock.setFixedTime(new Date(edgeClock));
   await page.addInitScript(() => {
     window.posted = [];
-    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.posted.push(JSON.parse(raw)) } } };
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => {
+      const message = JSON.parse(raw);
+      window.posted.push(message);
+      if (message.type === 'hardwareFrame' && message.frame.focus) window.focusDirective = message.frame.focus;
+    } } } };
   });
   await page.goto('/?skin=te&hardware=native&pageId=' + pageId);
   const send = commands();
@@ -48,6 +52,17 @@ async function openDeck(page, state) {
   const input = async events => expect(await page.evaluate(list => list.every(({ raw, bank2 }) =>
     bank2 && document.querySelector('[data-role=page-index]')?.textContent !== '2/2' || window.modelPlanCockpit.receive(raw) === true),
   events.map(({ bank2, ...event }) => ({ raw: message(event), bank2 })))).toBe(true);
+  /** The shell's answer to a focus request (DeckInput.choose): a hull part takes the focus from the web view, which WebKit
+   *  tells the page as a blur of its window, and the shell confirms the move. */
+  async function moveFocus() {
+    const directive = await page.evaluate(() => {
+      const asked = window.focusDirective;
+      window.focusDirective = undefined;
+      if (asked?.kind === 'focusRequest' && asked.partId !== 'lcd-main') window.dispatchEvent(new Event('blur'));
+      return asked;
+    });
+    if (directive?.kind === 'focusRequest') await input([{ kind: 'focusChanged', partId: directive.partId }]);
+  }
   const commit = partId => ({ kind: 'commit', partId, pointerGen: ++pointerGen });
 
   /** The glass and the frame as the list's `expect` names them, and what can be clicked. */
@@ -75,6 +90,7 @@ async function openDeck(page, state) {
     else if (event === 'return-current') {
       await input([{ kind: 'knobStep', partId: target, tier: (await read()).frame.currentTier }, { kind: 'knobPreviewExit', partId: target }]);
     } else expect(event, 'a press the shell answers without a message').toBe('none');
+    await moveFocus();
   }
   /** From anywhere to the scene, by the same clicks a user has. */
   async function enter(scene) {
@@ -83,6 +99,7 @@ async function openDeck(page, state) {
       ...scene.page === 'alerts' ? [] : [commit('key-page-' + scene.page)],
       ...scene.view === 'all' ? [] : [commit(scene.view.replace('tool', 'key-sub'))],
       ...scene.page === 'alerts' ? [commit('key-alert')] : []]);
+    await moveFocus();
     for (const element of scene.open ?? []) {
       const base = scenes.find(item => item.id === [scene.page, scene.view, scene.state].join('/'));
       const row = rowsOf(base).find(item => item.element === element);

@@ -365,9 +365,11 @@ public enum EngineDeadlineFacts {
             let account=member.account
             let hasWindowSources = account.windows.contains { $0.source != nil }
             var resets:[String:Date]=[:]
+            var expiries:[String:Date]=[:]
             var descriptions:[String:String]=[:]
             for window in account.windows {
                 if let reset=date(window.resetsAt) { resets[window.id]=reset }
+                else if window.role == .other, let expiry=date(window.expiresAt) { expiries[window.id]=expiry }
                 switch window.role {
                 case .daily: descriptions[window.id]=english ? "Daily":"每日"
                 case .monthly: descriptions[window.id]=english ? "Monthly":"每月"
@@ -560,6 +562,7 @@ public enum EngineDeadlineFacts {
                 windowObservations: observations, cardReadingState: cardState,
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
+            presentation.expiryTimes=expiries
             presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
             presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
             presentation.payAsYouGo = account.kind == .api
@@ -745,9 +748,11 @@ public enum EngineDeadlineFacts {
               observed.timeIntervalSinceReferenceDate.isFinite, observed <= now else { return nil }
         // macrevb-1051-1: only a producer-stated reset ends a kept reading. A guessed end (reading time plus duration) can
         // outlive the real reset by hours when the reading was taken near the window's end, so no reset means no kept value.
-        guard let reset = date(window.resetsAt) else { return nil }
+        // A one-time grant has no reset; its producer-stated expiry ends it in the same way.
+        let reset = date(window.resetsAt)
+        guard let end = reset ?? (window.role == .other ? date(window.expiresAt) : nil) else { return nil }
         // Q1: the engine's display deadline (reset, or 24 h after this window's own reading) ends a kept value too.
-        let until = date(window.displayUntil).map { min($0, reset) } ?? reset
+        let until = date(window.displayUntil).map { min($0, end) } ?? end
         guard until.timeIntervalSinceReferenceDate.isFinite, until > now else { return nil }
         return .init(memberID: member.id, windowID: window.id, remainingPercent: percent, resetsAt: reset, observedAt: observed, until: until)
     }

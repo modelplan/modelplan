@@ -1,0 +1,1 @@
+The Deck tour dims the panel by 28%, keeps its fourth explanation above the strip, and shows keyboard focus on tour controls. Disabled model keys explain why they are unavailable, reading squares light every 240 ms, and time lever labels stay readable across the thumb.

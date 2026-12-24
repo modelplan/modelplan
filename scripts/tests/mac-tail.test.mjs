@@ -71,7 +71,7 @@ test("rules: a queue commit with a deferred run needs the verified cover; unread
   assert.notEqual(q.state, R.SUCCESS);
 });
 
-function stub({ queues = [[]], runs = () => [], compare = {}, jobs = {}, mainRules = `${M.COVER_MARKER_LINE}\n`, files = {}, graphqlFail = 0 } = {}) {
+function stub({ queues = [[]], runs = () => [], ciRuns = () => [], compare = {}, jobs = {}, mainRules = `${M.COVER_MARKER_LINE}\n`, files = {}, graphqlFail = 0 } = {}) {
   let poll = 0, qi = 0, fails = graphqlFail;
   const calls = [];
   const rules = mainRules;
@@ -85,6 +85,7 @@ function stub({ queues = [[]], runs = () => [], compare = {}, jobs = {}, mainRul
     },
     all: async (path) => {
       calls.push(path);
+      if (/\/workflows\/ci\.yml\/runs\?event=merge_group/.test(path)) return ciRuns(poll);
       if (/\/workflows\/[^/]+\/runs\?event=merge_group/.test(path)) { poll++; return runs(poll); }
       const m = /\/runs\/(\d+)\/jobs/.exec(path);
       if (m) { const j = jobs[m[1]]; if (!j) throw new Error("404"); return typeof j === "function" ? j(poll) : j; }

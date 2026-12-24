@@ -307,6 +307,33 @@ import XCTest
             XCTAssertEqual(entry.handle(.markClick, display: left), [.closeDeck], "fully \(fully)")
         }
     }
+    /// #2890: the display that shows the Glance is disconnected. Its place is on no display any more (nil), or on the Deck's
+    /// once the arrangement has moved: the Glance goes, the Deck on the display that is left stays.
+    func testLosingTheDisplayOfTheGlanceLeavesTheDeckOpen() {
+        for remaining in [nil, left] as [CGRect?] {
+            let name = remaining == nil ? "on no display" : "on the Deck's display"
+            let world = World(); world.deckShowing = true; world.deckVisible = true; world.deckDisplay = left; world.deckContent = Self.a
+            let entry = coordinator(world)
+            XCTAssertEqual(entry.handle(.markClick, display: right), [.showGlance(offersDeck: true)], name)
+            XCTAssertEqual(entry.handle(.glanceDismiss, display: remaining), [.closeGlance], name)
+            XCTAssertFalse(entry.glanceOpen, name)
+            XCTAssertTrue(world.deckShowing, name)
+            XCTAssertEqual(world.deckDisplay, left, name)
+            XCTAssertEqual(world.log, ["glance(true)", "closeGlance"], name)
+            XCTAssertEqual(entry.handle(.markClick, display: left), [.closeDeck], "a press on the mark still closes the Deck")
+        }
+    }
+    /// #2890: a dismissal is no press on an entry: it closes the Glance and nothing else, wherever the Deck is.
+    func testDismissingTheGlanceClosesOnlyTheGlanceWhereverTheDeckIs() {
+        for entry in [TEEntry.glanceDismiss, .glanceEscape] {
+            for deck in [TEOpenSurfaces.Deck.closed, .here(covered: false), .here(covered: true), .onAnotherDisplay] {
+                XCTAssertEqual(TESurfaceRule.effects(entry, open: Self.state(glance: true, deck, Self.a)), [.closeGlance], "\(entry) with \(deck)")
+                XCTAssertEqual(TESurfaceRule.effects(entry, open: Self.state(deck, Self.a)), [], "\(entry) with \(deck) and no Glance")
+            }
+        }
+        // The mark is a press on an entry: with an uncovered Deck on its display it still closes both (#2624).
+        XCTAssertEqual(TESurfaceRule.effects(.markClick, open: Self.state(glance: true, .here(covered: false))), [.closeGlance, .closeDeck])
+    }
     /// A keyboard entry names no display: the Deck counts as here and is never pulled over.
     func testAnUnknownDisplayCountsAsTheDecks() {
         let world = World(); world.deckShowing = true; world.deckVisible = true; world.deckDisplay = right

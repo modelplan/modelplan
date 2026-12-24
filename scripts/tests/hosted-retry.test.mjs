@@ -50,6 +50,18 @@ for (const [workflow, job, entry] of [
   });
 }
 
+test("#2844: post-merge loads from the production sparse checkout", (t) => {
+  const root = new URL("../../", import.meta.url);
+  const { doc } = parseWorkflowYaml(readFileSync(new URL(".github/workflows/post-merge-hosted.yml", root), "utf8"));
+  assert.ok(doc, "workflow YAML parser unavailable");
+  const paths = doc.jobs.report.steps.find((step) => step.with?.["sparse-checkout"]).with["sparse-checkout"].trim().split(/\s+/);
+  const dir = mkdtempSync(join(tmpdir(), "post-merge-sparse-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const path of paths) cpSync(new URL(path, root), join(dir, path), { recursive: true });
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", 'await import("./scripts/merge-gates/post-merge.mjs")'], { cwd: dir, encoding: "utf8", timeout: 10_000 });
+  assert.equal(result.status, 0, result.stderr);
+});
+
 const REPO = "modelplan/modelplan";
 const prHead = { event: "pull_request", head_branch: "fixture/branch", pull_requests: [],
   head_repository: { owner: { login: "modelplan" }, full_name: REPO } };

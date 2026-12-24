@@ -20,6 +20,12 @@ import (
 // one tool that is absent on the first view and installed afterwards.
 func laterToolBackend(t *testing.T, later string, paths func(consent.Admission) quota.Paths) (*SharedBackend, func()) {
 	t.Helper()
+	return laterToolBackendWith(t, "cursor", later, paths)
+}
+
+// laterToolBackendWith is laterToolBackend with a chosen baseline tool, so Cursor can be the later one.
+func laterToolBackendWith(t *testing.T, baseline, later string, paths func(consent.Admission) quota.Paths) (*SharedBackend, func()) {
+	t.Helper()
 	testenv.IsolateHome(t)
 	t.Setenv("MODELPLAN_READERS", "")
 	if _, err := consent.EnsureStore(consent.Path()); err != nil {
@@ -30,7 +36,7 @@ func laterToolBackend(t *testing.T, later string, paths func(consent.Admission) 
 	b, err := NewSharedBackend(SharedConfig{
 		Detect: func() detect.Report {
 			return detect.Report{Tools: []detect.Tool{
-				{Entry: detect.Entry{ProviderID: "cursor", Preferred: "native", ReaderID: "native:cursor"}, Detected: true},
+				{Entry: detect.Entry{ProviderID: baseline, Preferred: "native", ReaderID: "native:" + baseline}, Detected: true},
 				{Entry: detect.Entry{ProviderID: later, Preferred: "native", ReaderID: "native:" + later}, Detected: installed},
 			}}
 		},
