@@ -3630,6 +3630,30 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "single",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "lanes",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "lanesRest",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -3658,6 +3682,22 @@
       "optional": [
         {
           "field": "until",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "time",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "timeShort",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -3737,10 +3777,29 @@
     {
       "file": "WireSurfaceLane.json",
       "type": "WireSurfaceLane",
-      "optional": [],
+      "optional": [
+        {
+          "field": "announced",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "bands",
         "resets"
+      ]
+    },
+    {
+      "file": "WireSurfaceReserve.json",
+      "type": "WireSurfaceReserve",
+      "optional": [],
+      "required": [
+        "name",
+        "value",
+        "expiry"
       ]
     },
     {
@@ -3820,6 +3879,70 @@
         "emphasis",
         "peak",
         "spoken"
+      ]
+    },
+    {
+      "file": "WireSurfaceSingle.json",
+      "type": "WireSurfaceSingle",
+      "optional": [
+        {
+          "field": "reserve",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "memberId",
+        "plan",
+        "windows"
+      ]
+    },
+    {
+      "file": "WireSurfaceStripLane.json",
+      "type": "WireSurfaceStripLane",
+      "optional": [
+        {
+          "field": "vendorKey",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "memberId",
+        "rowId",
+        "name",
+        "lane"
+      ]
+    },
+    {
+      "file": "WireSurfaceWindow.json",
+      "type": "WireSurfaceWindow",
+      "optional": [
+        {
+          "field": "bar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "name",
+        "value",
+        "unit",
+        "detail",
+        "period",
+        "pace",
+        "paceBasis",
+        "mark",
+        "emphasis"
       ]
     },
     {

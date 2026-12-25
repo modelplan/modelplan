@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MIT
-import {readFileSync} from 'node:fs';
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import {appearance,commands,pageId,shell} from '../fixture.mjs';
 import {visualFixture} from '../visual-fixture.mjs';
+import {baseReserve as RESERVE,bellRow as BELL_ROW} from '../native-values.mjs';
 
 // D454 (owner 2026-11-26): the whole engine flame is visible, attached, detached and flying. The native window lays the
-// page out on the open root plus the exhaust reserve (CockpitShellLayout.baseReserve, read here from the Swift source so
-// the two never drift) and fits that whole canvas to the screen. The tallest flame, full thrust under the widest bell,
-// must end inside the reserve, and nothing under the bell row may take the pointer (the native window passes clicks
-// there through to what is beneath).
-const swift=readFileSync(new URL('../../../native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitShellLayout.swift',import.meta.url),'utf8');
-const RESERVE=Number(/static let baseReserve: CGFloat = (\d+(?:\.\d+)?)/.exec(swift)?.[1]);
-const BELL_ROW=Number(/static let bellRow: CGFloat = (\d+(?:\.\d+)?)/.exec(swift)?.[1]);
+// page out on the open root plus the exhaust reserve (CockpitShellLayout.baseReserve, copied in native-values.mjs, where a
+// unit test keeps the two from drifting) and fits that whole canvas to the screen. The tallest flame, full thrust under
+// the widest bell, must end inside the reserve, and nothing under the bell row may take the pointer (the native window
+// passes clicks there through to what is beneath).
 const ROOT=905;
 function data(){
  const d=visualFixture().data;

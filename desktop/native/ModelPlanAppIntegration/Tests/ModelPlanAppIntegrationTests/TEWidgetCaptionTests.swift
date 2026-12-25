@@ -69,9 +69,14 @@ import ModelPlanSettings
         defer { view.dispose() }
         for side in sides {
             for chinese in [true, false] {
-                try apply(view, rows, side: side, chinese: chinese, failed: ["failed"], consent: ["consent"],
-                          waiting: ["reading"], paidToday: ["paid": "$3.4"])
-                func words(_ id: String) -> [String]? { view.teTileWordsForChecks(id) }
+                // The widget draws at most eight tiles, so the ten states go on in two passes of five.
+                var drawn: [String: [String]] = [:]
+                for pass in [rows.prefix(5), rows.suffix(5)] {
+                    try apply(view, Array(pass), side: side, chinese: chinese, failed: ["failed"], consent: ["consent"],
+                              waiting: ["reading"], paidToday: ["paid": "$3.4"])
+                    for row in pass { drawn[row.subscriptionID] = view.teTileWordsForChecks(row.subscriptionID) }
+                }
+                func words(_ id: String) -> [String]? { drawn[id] }
                 func window(_ short: (String, String), _ reset: (String, String)) -> [String] {
                     let word = chinese ? short.0 : short.1
                     return side > 56 ? [word, chinese ? reset.0 : reset.1] : [word]
