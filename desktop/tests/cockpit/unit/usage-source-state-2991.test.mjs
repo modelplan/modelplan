@@ -24,10 +24,10 @@ const lines = markup => [...markup.matchAll(/<small[^>]*>([^<]*)<\/small>/g)].ma
 const rowWord = markup => /<span class="te-muted"[^>]*>([^<]*)</.exec(markup.top)[1].replaceAll('&#39;', "'");
 
 const states = {
-  en: { consent_required: ['Not allowed yet', 'See Settings'], empty: ['No record', 'None in 30 days'],
+  en: { consent_required: ['Not allowed yet', 'Allow in Settings'], empty: ['No record', 'No records in 30 days'],
     not_counted: ['Not counted', 'Has records'], not_offered: ['Not provided', 'Not reported'],
     partial: ['Incomplete'], off: ['Off'], privacy_blocked: ['Off'], denied: ["Can't read"] },
-  'zh-CN': { consent_required: ['还没允许', '在设置里允许'], empty: ['没有记录', '近 30 天没有'],
+  'zh-CN': { consent_required: ['还没允许', '在设置里允许'], empty: ['没有记录', '近 30 天没有记录'],
     not_counted: ['未计入', '本机有记录'], not_offered: ['不提供', '这家不给用量'],
     partial: ['不完整'], off: ['已关闭'], privacy_blocked: ['已关闭'], denied: ['读不到'] },
 };
@@ -132,7 +132,7 @@ for (const [locale, one, two, count, single] of [['en', 'Not counted: Grok Build
 const titles = markup => [...markup.matchAll(/data-height="[^"]*" title="([^"]*)"/g)].map(match => match[1]);
 const blocks = (locale, states) => [[now, '30d'], [now, 'today'], [now + 86_400_000, 'today']]
   .map(([instant, range]) => all([grok], [grok], locale, undefined, states, instant, range).lower);
-for (const [locale, sentence] of [['en', 'No figures to total yet'], ['zh-CN', '还没有可合计的数字']]) {
+for (const [locale, sentence] of [['en', 'No figures to total yet'], ['zh-CN', '还没有能加总的数据']]) {
   const words = teUsageWords[locale];
   for (const state of ['partial', 'stale', 'denied', 'not_supported_yet', 'off', 'privacy_blocked']) {
     test(`R1: All with a "${state}" tool and no figure does not say that nothing was recorded (${locale})`, () => {

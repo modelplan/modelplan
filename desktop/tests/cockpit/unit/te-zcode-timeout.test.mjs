@@ -52,12 +52,12 @@ function surfaces(seen,locale){
  };
 }
 
-// The All and Glance rows are narrow and take the short words (#2512); the header keeps the long ones. Chinese is one wording.
+// The All and Glance rows are narrow and take the short words (#2512); the header keeps the long ones. Glance names the last read.
 test('#2592 after a timeout the digits turn old and the quota status says it cannot be read, in Deck All, the header and Glance',()=>{
- for(const [locale,long,short] of [['en',"Can't read · ",'failed '],['zh-CN','读不到 · ','读不到 · ']]){
+ for(const [locale,long,short,glance] of [['en',"Can't read · last read ","Can't read · ","Can't read · last "],['zh-CN','读不到 · 上次成功 ','读不到 · ','读不到 · 上次 ']]){
   const seen=scene(),drawn=surfaces(seen,locale);
   for(const [surface,html] of Object.entries(drawn)){
-   const status=(surface==='single'?long:short)+clock(seen.observed);
+   const status=({single:long,deckAll:short,glance}[surface])+clock(seen.observed);
    assert.ok(html.includes(`>${status}</small>`),`${locale} ${surface}: ${status}`);
   }
   for(const [surface,greyRow] of [['deckAll',/class="te-reading stale /],['glance',/class="te-glance-row stale"/]]){
@@ -81,16 +81,16 @@ test('#2592 an old reading with no failed read still says how old it is',()=>{
  }
  const alone=surfaces(seen,'en').glance;
  assert.match(alone,/data-window="s"/,'alone it shows its windows');
- assert.ok(!alone.includes("Can't read")&&!alone.includes('failed '));
+ assert.ok(!alone.includes("Can't read"));
 });
 
 const said={
  en:{reason:"Can't reach the service",lastOk:'last ok ',greyed:'Greyed numbers are from then; a new read replaces them',
   retry:'Retry now',unread:'Nothing can be read right now',calm:'No known changes',
   never:'There is no previous reading for this subscription.',lastRead:'Last successful read '},
- 'zh-CN':{reason:'连不上服务',lastOk:'上次成功 ',greyed:'上面是那时读到的数，已经变灰；读到新的会自动换掉',
+ 'zh-CN':{reason:'连不上服务',lastOk:'上次成功 ',greyed:'灰色数字是上次读到的，读到新数会自动更新',
   retry:'现在重试',unread:'现在都读不到',calm:'没有已知变化',
-  never:'这项订阅还没有成功读取的额度',lastRead:'上次成功 '},
+  never:'这个订阅还没成功读到过额度',lastRead:'上次成功 '},
 };
 
 // The lower half of the Quota page: of one subscription when one is selected, else of All or of Glance.

@@ -5,7 +5,7 @@ import { dayOffset } from '../../calendar-time.js';
 import { moneyText } from '../../prototype-data-adapter.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
-import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teMonth, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
+import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teMonth, teShortWindow, teQuotaWords, teResetText, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
 import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, readAt, rowBrand } from './page.js';
@@ -365,7 +365,7 @@ function conclusion(c: TE, scope: readonly QuotaRow[], { ordered: events, allBlo
     }).sort((a, b) => a.at - b.at)[0];
     if (!restore) return { text: html(words.unavailable) };
     const name = memberName(c, restore.row);
-    const written = (dateOnly: boolean) => tapeEventTime(locale, restore.at, now, false, dateOnly, teTapeWeekdayWidth[locale]).text;
+    const written = (dateOnly: boolean) => tapeEventTime(locale, restore.at, now, false, dateOnly).text;
     // Beyond a week the time is a date, which can stand without its clock.
     const forms = words.earliest(written(false), Math.abs(dayOffset(now, restore.at)) > 6 ? written(true) : undefined);
     const [head, tail] = forms[0]!;
@@ -399,7 +399,7 @@ function conclusion(c: TE, scope: readonly QuotaRow[], { ordered: events, allBlo
 
 function conclusionLine(c: TE, event: QuotaEvent, selected: QuotaRow | undefined, now: number) {
   const locale = c.appearance.locale, words = teGlanceConclusion[locale], { kind } = event;
-  const time = tapeEventTime(locale, event.at, now, kind === 'forecast', event.dateOnly, teTapeWeekdayWidth[locale]).text;
+  const time = tapeEventTime(locale, event.at, now, kind === 'forecast', event.dateOnly).text;
   const window = event.window ? teWindowWord(locale, event.window.wire) : '';
   const say = (name: string) => kind === 'forecast' || kind === 'reset' ? words[kind](name, time) : words[kind](time);
   // The sentence and, smaller and first to go, what it assumes.

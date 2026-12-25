@@ -4,7 +4,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teTapeWeekdayWidth, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun } from '../../../strings/te/quota.js';
+import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun } from '../../../strings/te/quota.js';
 import { expiredHeading, expiredRows, expiredStatus, expiryLead, glanceCells, glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
@@ -269,8 +269,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const pageNote = !selected && bank !== c.page ? events.page(bank + 1) : '';
   // Spec section 5: in the preview the time is on the plate, so the event text carries none.
   // #2086: the Deck conclusion line writes the Chinese weekday as one character; row notes and Glance keep two.
-  const weekday = teTapeWeekdayWidth[locale];
-  const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week, event!.dateOnly, weekday).text;
+  const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week, event!.dateOnly).text;
   // #3050: with one subscription selected no name leads the line, so an English event starts it with a capital.
   const lead = (text: string) => selected && !c.tapeOffset && locale === 'en' ? text.charAt(0).toUpperCase() + text.slice(1) : text;
   const eventText = event && (() => {

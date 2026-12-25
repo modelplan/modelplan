@@ -1,0 +1,1 @@
+Plainer wording in the Deck, Glance, widget and tour, in both languages: a failed read says when it last succeeded, reset counts and times are written out, and the tour, subscription page and model page drop internal terms.
