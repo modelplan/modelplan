@@ -13,7 +13,7 @@
 //      Chinese/English pair, however the pair is picked (`english ? …`, `both(…)`, `SettingsText(…)`, a `switch`);
 //   2. every read of a member of one of the Swift word tables named in TABLES (`WidgetCardText.usedUp`): a sentence
 //      written elsewhere in Swift and chosen here. A member that hands back no words is not one: a static member the
-//      table declares as Bool, Int or Double (found in the declaration), or one of NOT_WORDS.
+//      table declares as a yes/no, a number, a date or a colour (found in the declaration), or one of NOT_WORDS.
 // A file also counts its extensions (`Name+Part.swift` beside `Name.swift`). A surface is the sum of its files.
 // NOT counted: English with no Chinese half, a language pick between two texts the engine sent (`value.en`/`value.zh`),
 // and files that SURFACES does not list. A listed file can hold words of the app's own (menu commands, alerts); the rule
@@ -26,7 +26,8 @@
 //
 // MERGE GROUP: the queue builds one merge commit per entry on top of the entry ahead, so base_sha..HEAD is the change of
 // the one pull request the group's ref names (pr-<n>-…), and the current body of that pull request is the one read. The
-// entries ahead are part of the base; each was judged in its own group, with its own body.
+// entries ahead are part of the base; each was judged in its own group, with its own body. A change without Swift sources
+// cannot grow a surface, so its group asks GitHub nothing.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -45,12 +46,13 @@ export const SURFACES = {
     APP + 'StaticDockPreviewHost.swift', APP + 'TEWidgetMediumFace.swift', APP + 'WidgetEmptyReason.swift',
     NATIVE + 'DockInstrumentView.swift', NATIVE + 'DockTEStrip.swift', NATIVE + 'TEWidgetFace.swift',
     LOGIC + 'DockBindingWindow.swift', LOGIC + 'TEWidgetCaption.swift', LOGIC + 'TEWidgetReturnTime.swift',
+    APP + 'CommunityReaderFactsBinding.swift',
   ],
   'hover card': [
     APP + 'EngineDockContentProvider.swift', APP + 'CommunityUnboundDockRows.swift', APP + 'CommunityDockObservation.swift',
     APP + 'EngineResetEventWording.swift', SETTINGS + 'WidgetCardText.swift', LOGIC + 'DockCardContent.swift',
     LOGIC + 'DockInstrumentModel.swift', LOGIC + 'DockNextBlock.swift', LOGIC + 'RunOutWording.swift',
-    NATIVE + 'DockCardView.swift',
+    NATIVE + 'DockCardView.swift', APP + 'APIBalanceRing.swift', APP + 'CommunityReaderReason.swift',
   ],
   menus: [
     APP + 'EngineDockMenuApplication.swift', APP + 'EngineDockMenuComposition.swift', APP + 'CommunityMenuBar.swift',
@@ -63,7 +65,8 @@ const TABLES = ['AlertSentence', 'EngineRowsText', 'ReaderCauseTable', 'ReadingL
 // Members of those tables that hand back an id, a key, a set of codes, a colour or an age, never words.
 const NOT_WORDS = ['AlertSentence.causeKey', 'AlertSentence.notUnreadable', 'ReaderCauseTable.canonical', 'ReaderCauseTable.outsideSettings',
   'RunOutWording.textHex', 'RunOutWording.textRGB', 'RunOutWording.tone', 'WidgetCardText.age'];
-const tableRead = new RegExp(`\\b(?:${TABLES.join('|')})\\.[a-z]\\w*`, 'g');
+const tableRead = new RegExp(`\\b(?:${TABLES.join('|')})\\.(?!self\\b)[a-z]\\w*`, 'g');
+const PLAIN = 'Bool|Int|Double|Float|CGFloat|TimeInterval|Date|Color|NSColor';
 
 /** Splits Swift source into the text of its string literals and the code around them; comments belong to neither. */
 function scanSwift(source) {
@@ -86,6 +89,9 @@ function scanSwift(source) {
     while (at < source.length) {
       if (source.startsWith('//', at)) { while (at < source.length && source[at] !== '\n') at++; continue; }
       if (source.startsWith('/*', at)) { blockComment(); continue; }
+      // A regex literal may hold a quote: `#/…/#`, or `/…/` where a value begins.
+      const regex = match(/(#+)\/[\s\S]*?\/\1/y) ?? (/(?:^|[=(,:[{};!&|?]|\breturn)\s*$/.test(code) ? match(/\/(?![\s)])(?:\\.|[^/\\\n])+\//y) : null);
+      if (regex) { at += regex[0].length; code += '""'; continue; }
       const open = match(/(#*)("""|")/y);
       if (open) { readString(open[1], open[2]); code += '""'; continue; }
       const char = source[at++];
@@ -114,7 +120,7 @@ function scanSwift(source) {
   return { literals, code };
 }
 
-// The static members of a table, declared in `source`, that answer yes or no or give a number: `Table.member`.
+// The static members of a table, declared in `source`, that hold or return a PLAIN type: `Table.member`.
 function plainMembers(source) {
   const { code } = scanSwift(source);
   const found = [];
@@ -122,9 +128,8 @@ function plainMembers(source) {
     const from = opened.index + opened[0].length;
     let at = from;
     for (let depth = 1; at < code.length && depth; at++) depth += code[at] === '{' ? 1 : code[at] === '}' ? -1 : 0;
-    for (const member of code.slice(from, at).matchAll(/\bstatic\s+(?:func\s+(\w+)[^{}]*?->\s*(?:Bool|Int|Double)\??\s*\{|(?:let|var)\s+(\w+)\s*:\s*(?:Bool|Int|Double)\b)/g)) {
-      found.push(`${opened[1]}.${member[1] ?? member[2]}`);
-    }
+    const plain = new RegExp(`\\bstatic\\s+(?:func\\s+(\\w+)[^{}]*?->\\s*(?:${PLAIN})\\??\\s*\\{|(?:let|var)\\s+(\\w+)\\s*(?::\\s*(?:${PLAIN})\\b|=\\s*(?:-?\\d|true\\b|false\\b)))`, 'g');
+    for (const member of code.slice(from, at).matchAll(plain)) found.push(`${opened[1]}.${member[1] ?? member[2]}`);
   }
   return found;
 }
@@ -138,6 +143,12 @@ const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 
 const filesAt = (root, rev) => new Set(git(root, 'ls-tree', '-r', '-z', '--name-only', rev, '--', NATIVE_ROOT)
   .split('\0').filter(Boolean).map(path => path.slice(NATIVE_ROOT.length)));
 
+// `parse` of one committed file; a misread names the file.
+function read(root, key, parse) {
+  const source = git(root, 'show', key);
+  try { return parse(source); } catch (error) { throw new Error(`${key}: ${error.message}`); }
+}
+
 // NOT_WORDS plus what the tables declare at either commit: one set, so that both are counted alike.
 function notWordsAt(root, revs) {
   const notWords = new Set(NOT_WORDS);
@@ -148,7 +159,7 @@ function notWordsAt(root, revs) {
     } catch (error) {
       if (error.status !== 1) throw error; // 1: no file declares a table
     }
-    for (const key of declaring.split('\0').filter(Boolean)) for (const member of plainMembers(git(root, 'show', key))) notWords.add(member);
+    for (const key of declaring.split('\0').filter(Boolean)) for (const member of read(root, key, plainMembers)) notWords.add(member);
   }
   return notWords;
 }
@@ -173,9 +184,9 @@ function renames(root, base, head) {
 export function declared(body) {
   const prose = String(body ?? '').replace(/<!--[\s\S]*?-->/g, ' ').replace(/(```|~~~)[\s\S]*?\1/g, ' ');
   const allowed = new Map(), unreadable = [];
-  const form = new RegExp(`^\\s*Swift-texts:\\s*\\+([1-9]\\d*)\\s+(${Object.keys(SURFACES).join('|')})\\s*,\\s*\\S.*$`);
+  const form = new RegExp(`^ {0,3}Swift-texts:\\s*\\+([1-9]\\d*)\\s+(${Object.keys(SURFACES).join('|')})\\s*,\\s*\\S.*$`);
   for (const line of prose.split(/\r?\n/)) {
-    if (!/^\s*Swift-texts\s*:/i.test(line)) continue;
+    if (!/^ {0,3}Swift-texts\s*:/i.test(line)) continue; // indented further is a Markdown code block
     const found = form.exec(line);
     if (found && !allowed.has(found[2])) allowed.set(found[2], Number(found[1]));
     else unreadable.push(line.trim());
@@ -193,16 +204,14 @@ export function judge(root, base, head, body) {
   const counts = new Map();
   const count = (rev, path) => {
     const key = `${rev}:${NATIVE_ROOT}${path}`;
-    if (!counts.has(key)) {
-      try { counts.set(key, countChosen(git(root, 'show', key), notWords)); } catch (error) { throw new Error(`${key}: ${error.message}`); }
-    }
+    if (!counts.has(key)) counts.set(key, read(root, key, source => countChosen(source, notWords)));
     return counts.get(key);
   };
   const listed = Object.values(SURFACES).flat();
   const { allowed, unreadable } = declared(body);
   const found = unreadable.map(line => `unreadable or repeated line in the pull request body: ${JSON.stringify(line)}. Write it as: Swift-texts: +<n> <${Object.keys(SURFACES).join('|')}>, <reason>`);
   for (const [to, from] of renamed) {
-    if (surfaceFiles(listed, [from]).length && !surfaceFiles(listed, [to]).length) {
+    if (surfaceFiles(listed, [from]).length && !surfaceFiles(listed, [to]).length && to.endsWith('.swift') && count(head, to) > 0) {
       found.push(`${from} was renamed to ${to}, which is not counted: list the new name in SURFACES (scripts/swift-texts.mjs).`);
     }
   }
@@ -227,17 +236,30 @@ export function judge(root, base, head, body) {
   return found;
 }
 
+// One read of the API, tried again when GitHub or the network fails for a moment.
+async function get(url, token) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url, { headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+      if (attempt === 3 || (response.status < 500 && response.status !== 429)) return response;
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+    await new Promise(done => setTimeout(done, attempt * 1000));
+  }
+}
+
 // The body that speaks for this change. A merge group event carries none, so the one of the entry its ref names is read now.
-async function bodyOf(eventFile, env) {
+async function bodyOf(root, base, eventFile, env) {
   if (!eventFile) return env.SWIFT_TEXTS_BODY_FILE ? readFileSync(env.SWIFT_TEXTS_BODY_FILE, 'utf8') : '';
   const event = JSON.parse(readFileSync(eventFile, 'utf8'));
   if (!event.merge_group) {
     if (!event.pull_request) throw new Error('the event names no pull request');
     return event.pull_request.body ?? '';
   }
+  if (!git(root, 'diff', '--name-only', base, 'HEAD', '--', `${NATIVE_ROOT}*.swift`)) return '';
   const [number] = ownNumbers(event);
-  const response = await fetch(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/pulls/${number}`, {
-    headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${env.GITHUB_TOKEN}` }, signal: AbortSignal.timeout(10_000) });
+  const response = await get(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/pulls/${number}`, env.GITHUB_TOKEN);
   if (!response.ok) throw new Error(`cannot read the body of #${number}: GitHub answered ${response.status}`);
   return (await response.json()).body ?? '';
 }
@@ -245,7 +267,7 @@ async function bodyOf(eventFile, env) {
 async function main() {
   const root = process.cwd();
   const base = process.env.SWIFT_TEXTS_BASE || git(root, 'merge-base', 'origin/main', 'HEAD').trim();
-  const found = judge(root, base, 'HEAD', await bodyOf(process.argv[2], process.env));
+  const found = judge(root, base, 'HEAD', await bodyOf(root, base, process.argv[2], process.env));
   if (!found.length) {
     console.log(`Swift-chosen texts: no surface grew against ${base} beyond what the body declares.`);
     return;

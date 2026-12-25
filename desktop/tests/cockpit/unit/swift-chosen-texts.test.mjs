@@ -83,8 +83,8 @@ test('a table member that hands back no words is no text, also a yes/no or a num
   const declared = 'enum AlertSentence {\n  static func gone() -> String { "" }\n  static func text() -> String { let gone: Bool = true; return "" }\n}\n';
   const r = repo(t, { ...START, [table]: declared });
   const asks = r.branch({
-    [table]: declared + 'extension AlertSentence {\n  public static func notOpen(_ code: String?) -> Bool { code == "}" }\n  static var left: Double? { nil }\n}\n',
-    [MENU]: START[MENU] + 'if AlertSentence.notOpen(code) { use(AlertSentence.left, AlertSentence.causeKey(code), RunOutWording.tone) }\n',
+    [table]: declared + 'extension AlertSentence {\n  public static func notOpen(_ code: String?) -> Bool { code == "}" }\n  static var left: Double? { nil }\n  static let gap: CGFloat = 4\n  static let limit = 3\n}\n',
+    [MENU]: START[MENU] + 'if AlertSentence.notOpen(code) { use(AlertSentence.left, AlertSentence.gap, AlertSentence.limit, AlertSentence.self, AlertSentence.causeKey(code), RunOutWording.tone) }\n',
   });
   assert.deepEqual(judge(r.root, r.base, asks, ''), []);
   // Words of the same table still count, and a local yes/no inside it hides none.
@@ -110,6 +110,10 @@ test('extensions count with their file, and a renamed listed file keeps its text
   assert.match(judge(r.root, r.base, away, '')[0], /CommunityUnboundDockRows\.swift was renamed to .*Elsewhere\.swift, which is not counted/);
   const removed = r.branch({ [ROWS]: null });
   assert.deepEqual(judge(r.root, r.base, removed, ''), []);
+  // A rename that takes no text along is no way out of the count.
+  const code = Array.from({ length: 20 }, (_, i) => `let value${i} = ${i}\n`).join('');
+  const long = repo(t, { ...START, [ROWS]: code + START[ROWS] });
+  assert.deepEqual(judge(long.root, long.base, long.branch({ [ROWS]: null, [APP + 'Elsewhere.swift']: code }), ''), []);
 });
 
 test('only a whole line declares, and an unreadable or repeated line is red (#3314)', t => {
@@ -122,13 +126,15 @@ test('only a whole line declares, and an unreadable or repeated line is red (#33
     assert.match(judge(r.root, r.base, r.base, body)[0], /^unreadable or repeated line/, body);
   }
   assert.equal(declared('Swift-texts: +1 menus, a\nSwift-texts: +1 menus, b').unreadable.length, 1);
+  assert.deepEqual(declared('Write:\n\n    Swift-texts: +<n> <surface>, <reason>'), { allowed: new Map(), unreadable: [] });
 });
 
 /** Runs the script as the workflow does, in `root`. `bodies` is what the fake GitHub holds, by pull request number. */
-async function run(root, { event, env = {}, bodies = {} } = {}) {
+async function run(root, { event, env = {}, bodies = {}, failures = 0 } = {}) {
   const requests = [];
   const server = createServer((req, res) => {
     requests.push(req.url);
+    if (requests.length <= failures) { res.writeHead(502); res.end(); return; }
     const body = bodies[/\/pulls\/(\d+)$/.exec(req.url)?.[1]];
     res.writeHead(body === undefined ? 404 : 200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ body }));
@@ -191,6 +197,12 @@ test('a merge group is judged against merge_group.base_sha with the body of the 
   assert.equal(unread.status, 1);
   assert.match(unread.log, /cannot read the body of #12: GitHub answered 404/);
   assert.equal(r.git('rev-parse', 'HEAD'), group);
+  // A moment's failure is asked again; a change without Swift sources asks nothing.
+  const again = await run(r.root, { event, env, bodies, failures: 1 });
+  assert.deepEqual([again.status, again.requests.length], [0, 2], again.log);
+  r.merge(group, r.branch({ 'README.md': 'words\n' }));
+  const without = await run(r.root, { event: { merge_group: { ...event.merge_group, base_sha: group } }, env: { SWIFT_TEXTS_BASE: group } });
+  assert.deepEqual([without.status, without.requests], [0, []], without.log);
 });
 
 test('repo checks runs it for pull requests and merge groups, against their base, also when it reuses full checks (#3314)', () => {
@@ -214,5 +226,9 @@ test('the counter reads Swift as Swift: comments are no texts, interpolations ar
   assert.equal(countChosen('let a = "\\(english ? "used" : "用完") of \\(WidgetCardText.today.value(language))"'), 2);
   assert.equal(countChosen('let a = """\n第一行 "引号"\n第二行\n"""\nlet b = #"原样 "引号" \\(不是代码)"#'), 2);
   assert.equal(countChosen('let id = ReaderCauseTable.canonical(tool); let w: WidgetCardText.Age; let t = row.name.zh'), 0);
+  // Regex literals may hold one quote; a division or an operator is none.
+  assert.equal(countChosen('let q = /"/; let zh = "中"'), 1);
+  assert.equal(countChosen('let e = x.wholeMatch(of: #/[^"]+/#); let zh = "中"'), 1);
+  assert.equal(countChosen('let half = total / 2 // "注"\nlet r = a.reduce(0, /) + b / c; let s = "文"'), 1);
   assert.throws(() => countChosen('let a = "开着'), /unterminated string literal/);
 });
