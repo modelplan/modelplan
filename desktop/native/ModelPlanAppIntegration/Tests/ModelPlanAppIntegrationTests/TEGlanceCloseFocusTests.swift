@@ -85,6 +85,7 @@ private actor WakingEngine: EngineClient {
             makeSettingsSurface: { _ in NoWindowSurface() },
             makeConsole: { [unowned self] _ in let deck = Deck(); self.decks.append(deck); return deck }, activateSettings: {})
         await app.prepare()
+        app.usesPackagedTEDeck = true    // with a client of the test's own, the factory does not read it from the package
         app.installStatusItem(); app.renderMenu()
         addTeardownBlock { @MainActor in
             await app.stopLifecycle()
