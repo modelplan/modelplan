@@ -5,7 +5,7 @@
 
 ## 1. current-all
 
-- 中文字样：额度 · 全部；5时 / 周 / 用量 · 7天；2时后
+- 中文字样：额度 · 全部；5时 / 周 / 用量 · 7天；2 小时后
 - 英文字样：Quota · All; 5h / Week / Usage · 7 days; in 2h
 - 情形：All view; fresh readings
 - 要看到：Name, plan; 5h and long-window remaining % with bar and time to reset; usage column
@@ -241,7 +241,7 @@
 
 ## 23. used-up
 
-- 中文字样：用完；2时后恢复；等它恢复；{名称} 周额 周四 12:42 恢复
+- 中文字样：用完；2 小时后恢复；等它恢复；{名称} 周额 周四 12:42 恢复
 - 英文字样：Used; back in 2h; wait for the reset; {name} weekly back Thu 12:42
 - 情形：A plan window has 0 left
 - 要看到："用完", empty bar, time until it returns; line gives the return time
@@ -274,7 +274,7 @@
 
 ## 26. paid-use-overage
 
-- 中文字样：超额按量 · 2时后恢复
+- 中文字样：超额按量 · 2 小时后恢复
 - 英文字样：Overage · resets in 2h
 - 情形：Plan window exhausted but extra use is billed
 - 要看到：0% and paid-overage note with return time
