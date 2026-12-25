@@ -82,6 +82,7 @@ type RefreshScheduler struct {
 	pending        map[string]time.Time
 	observeDone    chan struct{}
 	autoWake       chan struct{}
+	historyWake    chan struct{}
 	autoNext       map[string]time.Time
 	autoReason     map[string]wire.MemberRefreshReason
 	autoLast       map[string]time.Time
@@ -105,6 +106,10 @@ type RefreshScheduler struct {
 	// unlockEnds: sources whose pace came from a temporary Keychain failure, so an unlock ends it.
 	unlockEnds map[string]bool
 	unlockedAt atomic.Pointer[time.Time] // the latest reported unlock; read without mu
+	// lookedAt and wokeAt: the latest view or request of the user's and the latest reported wake,
+	// two signals of the read rhythm (#3166, read_rhythm.go); read without mu.
+	lookedAt, wokeAt atomic.Pointer[time.Time]
+	replanAsked      atomic.Bool // a view looked: the worker replans the queued reads
 }
 
 func (s *RefreshScheduler) now() time.Time {
@@ -138,7 +143,7 @@ const observeEvery = 30 * time.Second
 
 func NewRefreshScheduler(ctx context.Context, config RefreshConfig) *RefreshScheduler {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}, asked: map[string]Stamp{}, unlockEnds: map[string]bool{}, parked: config.parked}
+	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), historyWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}, asked: map[string]Stamp{}, unlockEnds: map[string]bool{}, parked: config.parked}
 	go s.work()
 	return s
 }
@@ -249,6 +254,9 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 	}
 	if len(scopes) > wire.MaxRefreshScopes {
 		return nil, stamp, ProtocolError{wire.CodeInvalidParams}
+	}
+	if !automatic {
+		s.noteLook()
 	}
 	seen := map[string]bool{}
 	for _, scope := range scopes {
@@ -442,6 +450,7 @@ func (s *RefreshScheduler) safePaths(p quota.Paths) quota.Paths {
 	if at := s.unlockedAt.Load(); at != nil {
 		p.UnlockedAt = *at
 	}
+	s.rhythmPaths(&p)
 	return p
 }
 func (s *RefreshScheduler) signal() {
@@ -480,6 +489,9 @@ func (s *RefreshScheduler) work() {
 			autoAt = time.Time{}
 		default:
 		}
+		if s.replanAsked.Swap(false) {
+			s.replanLooked()
+		}
 		now := s.now()
 		s.mu.Lock()
 		var next refreshJob
@@ -510,6 +522,14 @@ func (s *RefreshScheduler) work() {
 		automatic := s.autoStarted
 		s.mu.Unlock()
 
+		select {
+		case <-s.historyWake:
+			if automatic {
+				s.historyPass()
+				continue
+			}
+		default:
+		}
 		if automatic && !autoAt.After(now) {
 			autoAt = s.automaticPass(first, &previous)
 			first = false
@@ -538,6 +558,9 @@ func (s *RefreshScheduler) work() {
 		case <-s.wake:
 		case <-s.autoWake:
 			autoAt = time.Time{}
+		case <-s.historyWake:
+			// Put back for the check above, which runs it.
+			s.ReadGrantedHistory()
 		case <-running:
 			running = nil
 		case <-elapsed:
@@ -550,7 +573,7 @@ func (s *RefreshScheduler) work() {
 
 // idle: nothing runs and no signal waits (tests).
 func (s *RefreshScheduler) idle(running <-chan struct{}) bool {
-	return running == nil && len(s.wake) == 0 && len(s.autoWake) == 0
+	return running == nil && len(s.wake) == 0 && len(s.autoWake) == 0 && len(s.historyWake) == 0
 }
 
 func earlierRefresh(a, b refreshJob, now time.Time) bool {
@@ -577,10 +600,19 @@ func (s *RefreshScheduler) resetPacing(stamp Stamp) bool {
 	return true
 }
 
+// keychainScope: the saved logins whose grant asks the app for a Keychain value (credential_broker.go).
+func keychainScope(scope string) bool {
+	return scope == consent.ScopeClaudeAccountUsageSavedLogin || scope == consent.ScopeZaiAccountUsageSavedLogin
+}
+
+func keychainSignIn(source string) bool {
+	return source == refreshSource(consent.ScopeClaudeAccountUsageSavedLogin) || source == refreshSource(consent.ScopeZaiAccountUsageSavedLogin)
+}
+
 func (s *RefreshScheduler) pacingDeadline(source string, manual bool) (time.Time, wire.MemberRefreshReason) {
 	at, reason := s.autoNext[source], s.autoReason[source]
 	if manual {
-		if source == "claude" && reason == "" {
+		if keychainSignIn(source) && reason == "" {
 			// A requested read honors the active credential operation, while
 			// its quiet period is for automatic reads only.
 			return time.Time{}, ""
@@ -736,8 +768,10 @@ func (s *RefreshScheduler) run(job refreshJob) {
 		return
 	}
 	s.mu.Unlock()
-	if job.scope == consent.ScopeClaudeAccountUsageSavedLogin && s.config.CredentialHold != nil {
-		active, until := s.config.CredentialHold("claude")
+	// A read that began while the grant's question is open would find the provider's one operation
+	// taken, fail, and count as the attempt that holds back the grant's own read (#3068).
+	if keychainScope(job.scope) && s.config.CredentialHold != nil {
+		active, until := s.config.CredentialHold(refreshSource(job.scope))
 		s.mu.Lock()
 		if s.requested[job.key] {
 			delete(s.requested, job.key)

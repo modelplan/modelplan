@@ -10,7 +10,33 @@ export const unpublishedNames = ['Nova', 'Aurora Frontier Research Preview Exten
 // What the native capture needs beside the display data. Its Swift file names no provider itself.
 export const deckTools = { second: 'Claude Code',
   waiting: [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }] };
+// Count-only readers: daily token counts per model, but no session, price or speed (#2400). In the order of the Deck's keys.
+const countOnlyTools = [
+  { id: 'kimi', name: 'Kimi Code', measure: 'input-output', availability: 'ok', models: [['kimi-k2.6', 412_600]] },
+  { id: 'cursor', name: 'Cursor', measure: 'reader-total', availability: 'ok', models: [['model-a', 1_240_000], ['model-b', 86_000]] },
+  { id: 'gemini', name: 'Gemini CLI', measure: 'reader-total', availability: 'partial', models: [['model-b', 96_400]] },
+  { id: 'grok', name: 'Grok', measure: 'input-output', availability: 'ok', models: [['model-a', 9_300]] },
+];
+// The names the native capture waits for. `noticed` is the third key's tool, whose local history is incomplete.
+export const countTools = { first: countOnlyTools[0].name, noticed: countOnlyTools[2].name, model: 'Qwen 3.6 Plus' };
 const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
+
+const countSource = ({ id, measure, availability, models }, subscriptionRef) => {
+  // The longer ranges hold more than today, so a wrong range shows.
+  const window = factor => ({ measure, tokens: models.reduce((sum, [, count]) => sum + count, 0) * factor,
+    models: models.map(([model, count]) => ({ model, tokens: count * factor })) });
+  return { source: id, subscriptionRef, availability, today: window(1), recent7d: window(4), recent30d: window(11) };
+};
+
+/** Leaves the scene without a session, a price or measured usage; what is left to show comes from `localCounts`. */
+function withoutLedger(data) {
+  const { today } = data.history.usage;
+  delete today.bindings;
+  Object.assign(today, { sessions: [], sessionCount: 0, projects: [], projectCount: 0, tokens: tokens(0) });
+  data.history.subscriptions = [];
+  data.history.cost.models = { today: [], recent7d: [], recent30d: [] };
+  data.history.cost.hourly = data.history.cost.daily = [];
+}
 
 export function teEdgeFixture(scenario, clock = edgeClock) {
   const data = mutators.rich(scenes['edge-base']().data);
@@ -171,16 +197,54 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     // No subscription yet. The host separately reports the detected tool that waits for consent (deckTools.waiting).
     data.projection.rows = [];
     data.subscriptions = [];
-    delete data.history.usage.today.bindings;
-    Object.assign(today, { sessions: [], sessionCount: 0, projects: [], projectCount: 0, tokens: tokens(0) });
-    data.history.subscriptions = [];
-    data.history.cost.models = { today: [], recent7d: [], recent30d: [] };
-    data.history.cost.hourly = data.history.cost.daily = [];
+    withoutLedger(data);
+  } else if (scenario === 'local-counts' || scenario === 'local-counts-mixed') {
+    // Four subscriptions with quota, whose tools give local counts only. The counts name their subscription.
+    const ledgerRow = structuredClone(data.projection.rows[0]), ledgerHistory = structuredClone(data.history.subscriptions[0]);
+    for (const [index, { id, name }] of countOnlyTools.entries()) {
+      const tool = data.projection.rows[index];
+      Object.assign(tool, { id, vendorKey: id, name: { en: name, zh: name } });
+      // Plan windows only: in All, a used-up model window takes the usage column, and these rows are here to show counts.
+      tool.accounts[0].windows = tool.accounts[0].windows.filter((window, at, windows) => windows.findIndex(other => other.role === window.role) === at);
+      for (const window of tool.accounts[0].windows)
+        if (window.role === 'weekly') Object.assign(window, { resetsAt: at((3 + index) * 24 * 60), remainingPercent: 64 - index * 12 });
+    }
+    data.subscriptions = data.projection.rows.map(tool => ({ subscriptionRef: tool.accounts[0].subscriptionRef,
+      accounts: [{ tool: tool.id, account: structuredClone(tool.accounts[0]) }] }));
+    withoutLedger(data);
+    data.history.localCounts = countOnlyTools.map((tool, index) => countSource(tool, data.subscriptions[index].subscriptionRef));
+    data.history.providerHistory = countOnlyTools.map(({ id, availability }) => ({ tool: id, availability }));
+    if (scenario === 'local-counts-mixed') {
+      // A fifth subscription with ledger usage and enough sessions to fill Where, second on the keys.
+      const subscriptionRef = 'fedcba9876543210';
+      ledgerRow.accounts[0].subscriptionRef = subscriptionRef;
+      ledgerRow.accounts[0].windows = ledgerRow.accounts[0].windows.filter((window, at, windows) => windows.findIndex(other => other.role === window.role) === at);
+      data.projection.rows.splice(1, 0, ledgerRow);
+      data.subscriptions.splice(1, 0, { subscriptionRef, accounts: [{ tool: ledgerRow.id, account: structuredClone(ledgerRow.accounts[0]) }] });
+      const measured = { state: 'measured', tokens: 36_000, unit: 'total' };
+      data.history.subscriptions = [{ ...ledgerHistory, subscriptionRef, usage: { today: measured, recent7d: measured, recent30d: measured } }];
+      const { today } = data.history.usage;
+      today.sessions = Array.from({ length: 8 }, (_, index) => makeSession(index, subscriptionRef));
+      Object.assign(today, { sessionCount: 8, tokens: tokens(36_000) });
+    }
+  } else if (scenario === 'local-counts-unsubscribed') {
+    // Counts of a tool that has no quota reader, so there is no subscription to put them on.
+    const model = 'qwen3.6-plus';
+    data.projection.rows = [{ ...row, id: 'qwen', vendorKey: null, name: { en: 'Qwen', zh: 'Qwen' },
+      surfaces: ['menu', 'settings'], state: 'unsupported', accounts: [], expiresAt: null, stateAfterExpiry: null,
+      reason: { code: 'no_reader', text: { en: 'No usage reader is available for this tool', zh: '此工具暂无用量读取器' } },
+      nextStep: { action: 'none', text: { en: 'Reader support is not available yet', zh: '暂不支持此读取器' } } }];
+    data.subscriptions = [];
+    withoutLedger(data);
+    data.details.subscriptions = [];
+    data.details.publication.models = [{ ...data.details.publication.models[0], id: model, name: countTools.model }];
+    data.history.localCounts = [countSource({ id: 'qwen', measure: 'input-output', availability: 'ok', models: [[model, 412_600]] }, null)];
   } else throw new Error(`Unknown TE edge fixture: ${scenario}`);
   data.history.usage.recent7d = data.history.usage.recent30d = today;
   return withQuotaDisplay(data);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.stdout.write(JSON.stringify(process.argv[2] === 'deck-tools' ? deckTools : teEdgeFixture(process.argv[2], process.argv[3])));
+  process.stdout.write(JSON.stringify(process.argv[2] === 'deck-tools' ? deckTools :
+    process.argv[2] === 'count-tools' ? countTools : teEdgeFixture(process.argv[2], process.argv[3])));
 }

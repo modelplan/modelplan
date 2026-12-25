@@ -71,7 +71,7 @@ Failures for the same binding preserve the last good reading and capture age.
 Expired, malformed or unsupported changed bindings suppress the previous account
 before returning, with no compatibility request. Effective account/source JSON
 keeps `beta:true` for success, stale captures and unavailable states. Cross-process/profile
-spacing is at least five minutes, with stable-source 10/15/30-minute cadence and
+spacing is at least five minutes, with the shared read rhythm (claude-native-quota.md) and
 10/20/40/60-minute error backoff plus Retry-After. Forget/disconnect purges the
 personal reading while preserving `observed/reader-attempts/gemini.json`, a
 non-personal reservation containing only its next permitted attempt time. New
