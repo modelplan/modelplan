@@ -3589,9 +3589,9 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
 
 // #3292 design review: states one step from the three above. Luna is the selected model, Sol the second; both were used at High.
 const speedDetails = [
-  { name: 'knob-no-speed', knob: 'xhigh', change: ([luna]) => { luna.efforts[3].time = null; } },
-  { name: 'no-pole', change: ([, sol]) => { sol.efforts = [sol.efforts[1]]; } },
-  { name: 'between-no-speed', change: ([, sol]) => { sol.efforts[0].time = null; sol.efforts[2].time = null; } },
+  { name: 'knob-no-speed', knob: 'xhigh', dots: 0, change: ([luna]) => { luna.efforts[3].time = null; } },
+  { name: 'no-pole', dots: 1, change: ([, sol]) => { sol.efforts = [sol.efforts[1]]; } },
+  { name: 'between-no-speed', dots: 1, change: ([, sol]) => { sol.efforts[0].time = null; sol.efforts[2].time = null; } },
 ];
 
 /** The chart's points and rockets as painted: whether each centre pixel is its line colour or the screen. */
@@ -3716,6 +3716,8 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
           await expect(chart.locator('circle.preview.no-speed')).toHaveCount(1);
         }
         await expect(chart.locator('polyline.te-pole')).toHaveCount(state.name === 'no-pole' ? 2 : 3);
+        // Sol's one level with a speed that no line reaches is a solid dot.
+        await expect(chart.locator('g.secondary circle.solid')).toHaveCount(state.dots);
         await expect(chart.locator('.model-name')).toHaveCount(3);
         await still(page);
         if (out) {
