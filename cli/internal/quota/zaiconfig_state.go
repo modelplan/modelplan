@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -94,6 +96,24 @@ func loadZaiConfigState(cache string) zaiConfigState {
 	}
 	return s
 }
+
+// lastAttempt and deadline are what this state holds the next read back with: both zero when the read
+// that recorded them gave its reservation back (readinglease.go), as readerState.deadline. AttemptAt
+// itself stays for display.
+func (s zaiConfigState) lastAttempt(cache string) time.Time {
+	if readingReleased(cache, toolid.Zai, s.AttemptAt) {
+		return time.Time{}
+	}
+	return s.AttemptAt
+}
+
+func (s zaiConfigState) deadline(cache string) time.Time {
+	if readingReleased(cache, toolid.Zai, s.AttemptAt) {
+		return time.Time{}
+	}
+	return s.NextAt
+}
+
 func saveZaiConfigState(cache string, s zaiConfigState) bool {
 	path := zaiConfigStatePath(cache)
 	if os.MkdirAll(filepath.Dir(path), 0700) != nil {
@@ -193,7 +213,7 @@ func ReadZaiConfigCache(ctx context.Context, cache string, now time.Time) ZaiCon
 	if r.Availability != "ok" && r.Availability == s.Availability && s.ErrorCode != "" {
 		r.ErrorCode = ReaderErrorCode(s.ErrorCode)
 	}
-	r.NextAttemptAt = s.NextAt
+	r.NextAttemptAt = s.deadline(cache)
 	r.authHeld = s.authenticationHeld(access.LoginGeneration)
 	// A last-good reading belongs only to its capture generation. Cache-only
 	// requests for a new generation must not expose the preceding login's quota.
@@ -315,7 +335,7 @@ func zaiDeferredAt(cache, source string) time.Time {
 	return n.At
 }
 
-func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now time.Time) codexbarEntry {
+func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now time.Time) (result codexbarEntry) {
 	access, blocked := zaiConfigAdmission(ctx)
 	source := zaiProviderFile
 	if zaiConfigScope(ctx) == consent.ScopeZaiAccountUsageSavedLogin {
@@ -350,14 +370,14 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	var lease *readingLease
 	if standalone {
 		budget, err := readReaderAttempt(cache, "zai")
-		local := laterRefreshTime(s.NextAt, s.AttemptAt.Add(5*time.Minute))
+		local := laterRefreshTime(s.deadline(cache), s.lastAttempt(cache).Add(5*time.Minute))
 		if moved {
-			local = s.AttemptAt.Add(zcodeGenerationRetryFloor)
+			local = s.lastAttempt(cache).Add(zcodeGenerationRetryFloor)
 		}
 		if last, ok := zaiConfigAttempts.Load(cache); ok && s.AttemptAt.Before(last.(time.Time)) {
 			s.AttemptAt = last.(time.Time)
 		}
-		if err != nil || now.Before(budget.deadline(local, s.AttemptAt, s.ErrorCode, IsManualRefresh(ctx))) {
+		if err != nil || now.Before(budget.deadline(local, s.lastAttempt(cache), s.ErrorCode, IsManualRefresh(ctx))) {
 			noteZaiDeferredRefresh(ctx, cache, source, now)
 			return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 		}
@@ -368,6 +388,23 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 		}
 		lease.hold()
 	}
+	// Every exit below settles the read here, under the provider lock; readingEnd.keeps decides. Inside a
+	// native round the lease is the round's own (settleReadings), so a discarded read hands its end over.
+	ctx, sent := trackReadingDispatch(ctx)
+	var end readingEnd
+	undo := func() {}
+	defer func() {
+		_, blocked := zaiConfigAdmission(ctx)
+		end.consentChanged = blocked != ""
+		end.unsent = !end.published && !sent.Load() && (end.consentChanged || ctx.Err() != nil)
+		if end.unsent {
+			undo()
+		}
+		lease.settle(end)
+		if end.consentChanged && !end.published {
+			result.discarded = &end
+		}
+	}()
 
 	if !IsManualRefresh(ctx) && !access.SignedInAgain && s.authenticationHeld(access.LoginGeneration) {
 		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
@@ -376,26 +413,21 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	s.NextAt = now.Add(5 * time.Minute).UTC()
 	s.AttemptGeneration = access.LoginGeneration
 	s.AttemptRoute = source
-	undo := restoreUnsentCheckpoint(zaiConfigStatePath(cache), 128<<10, &zaiConfigAttempts, cache, now, s)
+	undo = restoreUnsentCheckpoint(zaiConfigStatePath(cache), 128<<10, &zaiConfigAttempts, cache, now, s)
 	if !publishReaderCache(access.Publish, func() bool { return saveZaiConfigState(cache, s) }) {
-		if _, blocked := zaiConfigAdmission(ctx); blocked != "" || ctx.Err() != nil {
-			undo()
-			lease.settle(readingEnd{unsent: true})
-		}
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
 	}
 	zaiConfigAttempts.Store(cache, now)
-	ctx, sent := trackReadingDispatch(ctx)
 	readCtx, observation := observeZaiRead(ctx)
 	e, key := fetchZaiConfigKey(readCtx, nativeClient, now)
+	attempt := currentReaderAttempt(ctx)
+	end.serverWait = e.ErrorCode == "http_429" || attempt != nil && attempt.serverUntil.After(now)
+	end.failed = e.Status != "ok" && e.ErrorCode != "consent_required" && !errors.Is(ctx.Err(), context.Canceled)
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := zaiConfigAdmission(ctx); ctx.Err() != nil || blocked != "" {
 		reason := runtimeReadStopReason(ctx, blocked)
 		code := reason
-		if !sent.Load() {
-			undo()
-			lease.settle(readingEnd{unsent: true})
-		} else if blocked != "" {
+		if sent.Load() && blocked != "" {
 			code = ""
 		}
 		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: zaiConfigNext(reason)}
@@ -485,11 +517,8 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 		lease.hold()
 	}
 	if !publishReaderCache(access.Publish, func() bool { return saveZaiConfigState(cache, s) }) {
-		if _, blocked := zaiConfigAdmission(ctx); !sent.Load() && (blocked != "" || ctx.Err() != nil) {
-			undo()
-			lease.settle(readingEnd{unsent: true})
-		}
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig result cache unavailable"}
 	}
+	end.published = true
 	return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 }

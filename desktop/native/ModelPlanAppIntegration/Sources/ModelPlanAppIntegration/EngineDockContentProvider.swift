@@ -334,6 +334,10 @@ public enum EngineDeadlineFacts {
                 for verdict in timeline {
                     if let from = EngineResetTimestampContract.date(verdict.from), from > context.now { break }
                     input.engineBindingWindowID = verdict.limitingWindowId
+                    input.headline = verdict.headline.map { said in
+                        DockHeadline(windowID: said.windowId, text: english ? said.text.en : said.text.zh,
+                                     kept: said.state == .stale || said.state == .failed, usedUp: said.state == .usedUp)
+                    }
                 }
             } else {
                 input.selectionMemory = windowMemories.memory(for: member.id)

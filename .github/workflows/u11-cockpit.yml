@@ -64,7 +64,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
-          QUEUE_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/shared/te/params/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|scripts/workflow-policy\.mjs$|scripts/check-porthole-pack\.mjs$|scripts/check-font-pack\.mjs$|scripts/visual-pack-format\.mjs$|scripts/merge-gates/visual\.mjs$|\.github/workflows/u11-cockpit\.yml$)
+          QUEUE_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/tests/shared/states/|desktop/official-visuals/|desktop/shared/te/params/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|scripts/workflow-policy\.mjs$|scripts/check-porthole-pack\.mjs$|scripts/check-font-pack\.mjs$|scripts/visual-pack-format\.mjs$|scripts/merge-gates/visual\.mjs$|\.github/workflows/u11-cockpit\.yml$)
           # The visual job's own scope: exactly the gate's list (scripts/merge-gates/visual.mjs VISUAL_PATHS), which decides when a
           # group needs a visual report. QUEUE_PATHS above adds the shared scripts the checks import (WP3.1).
           VISUAL_PATHS: ^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/third-party/fonts/|schema/app-cli/|source-policy\.json$|scripts/check-source-policy\.mjs$|scripts/check-visual-pack\.mjs$|\.github/workflows/u11-cockpit\.yml$)

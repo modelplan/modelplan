@@ -91,19 +91,19 @@ Look at the official vendor source first. Then compare at least two of these pro
 
 ### Reference panel (D239, 2026-11-13)
 
-Reader, detection and metric work follows one of these apps. The per-tool winners, the pinned commits and the full rules are in the maintainers' reference-apps policy (D239); this is the short form.
+Reader, detection and metric work follows one of these apps ([ADR 0008](../adr/0008-reference-apps-for-readers.md), D239). [`scripts/merge-gates/reference-map.json`](../../scripts/merge-gates/reference-map.json) is the one place that names the primary and the secondary per tool and part, with their pins. For a tool and part that it lists, its entry comes first; the roles below apply beside it.
 
 | App | Licence | We follow it for | Mode | Never take |
 |---|---|---|---|---|
 | CodexBar | MIT | Per-tool reader routes, detection signals, re-read timing, error causes and their sign-in remedy, actions | PORT or MATCH | Token refresh, CLI launches, browser cookies |
 | Pulse | Apache-2.0 | No-renew credential stance, existence-only detection, structured tool seams (Kiro ACP, app-server notifications); Dock shell | PORT or MATCH | Routes it only profiled from fixtures (trust its hand-written ones: Claude, Codex, Cursor, Kiro, GLM, Kimi, MiniMax, Copilot) |
-| TokenMonitor | MIT | Tie-breaker between CodexBar and Pulse; auto-detect of later installs | MATCH | Its key storage and token auto-import |
+| TokenMonitor | MIT | Detection of tools installed later; a tool's reader route only where the map names it | MATCH | Its key storage and token auto-import |
 | ccusage | MIT | Local usage logs: Claude and Codex JSONL, archived and compressed sessions, dedupe, periods; cost validation | PORT or MATCH | Nothing about quota (it reads local logs only) |
 | Tokei | No licence file | Metric definitions (speed, TTFT, cache hit) and local-file routes, as tie-breaker | MATCH only | Any code |
 
 **How we borrow.**
 
-1. Pick the panel app whose route for this tool wins, at a pinned commit or tag. Our privacy rules (section 2) beat parity whenever the panel disagrees with them.
+1. Follow the primary that the map names for the tool and part, at a pinned commit or tag; where it names none, pick the allowed app whose route wins. Our privacy rules (section 2) beat parity whenever the panel disagrees with them.
 2. Choose the mode: **PORT** copies code under MIT or Apache-2.0, keeps the licence header, cites the upstream commit in the file header and records it in `docs/borrowed/` and `desktop/third-party/NOTICES.md`. **MATCH** writes our own code for the same behaviour and cites the source in a comment. **PATTERN** borrows an interface idea only.
 3. Copy no user-facing strings verbatim; match the meaning.
 4. Name the reference in the PR. For the reader group (`cli/internal/{quota,detect,localusage,speed,consent}` and the reader-cause tables) the merge gate enforces it (D507, 2026-12-02: port the reference, do not invent); the other areas stay advisory (D243: noted in the status description, never a failure). A PR that touches a mapped area needs a body line
