@@ -458,6 +458,20 @@ jobs:
             echo '::warning::PR-open lint is not yet present on the base branch; verify design IDs and staging manually.'
           fi
 
+      # #3314: a change adds no text that Swift chooses by itself, counted at its base and at its head. It reads the current
+      # body for a `Swift-texts:` line, so it runs on every event, reused full checks included. A base that cannot be read is
+      # red. A merge group reads the body of the entry its ref names only when a surface grew; after three failed reads it
+      # passes with a warning, as the same change was judged on the pull request.
+      - name: "source-policy: Swift-chosen texts do not grow (#3314)"
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        env:
+          GITHUB_TOKEN: ${{ github.event_name == 'merge_group' && github.token || '' }}
+          SWIFT_TEXTS_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || 'HEAD^1' }}
+        run: |
+          event="$GITHUB_EVENT_PATH"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then event="$RUNNER_TEMP/pr-event.json"; fi
+          node scripts/swift-texts.mjs "$event"
+
       # #3094: a mark `repair: "#<n>"` naming this change has to go with it, or main goes red once both have landed. On a
       # pull request the current metadata is read (the body names the issues it closes); a merge group has its ref only.
       - name: "repair marks: none names this pull request (#3094)"
