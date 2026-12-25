@@ -59,6 +59,8 @@ export interface TE extends TapeState {
   readingIndicator?: boolean;
   userRead?: boolean;
   alertsOpener?: HTMLButtonElement;
+  /** The open disclosure came from the white or number key, not from a row link. */
+  consentFromKey?: boolean;
   more: boolean;
   hostScope: string;
   hostScopeRevision: number;
@@ -66,6 +68,11 @@ export interface TE extends TapeState {
   engineBusy: boolean;
   readersOffText?: ShellState['readersOffText'];
   modelID: string;
+  /** #2119: the model the user pressed, kept while it is listed and over a close of the Deck; '' while the choice is automatic. */
+  pickedModelID: string;
+  /** #2119: until this performance.now() instant, arriving readings still decide an automatic choice: the Deck was just
+   *  opened, and the host shows the reply it kept before it reads afresh. The user's first action ends it. */
+  entryUntil: number;
   modelComparison?: string;
   clearModelComparison?: () => void;
   modelChartRepainted?: (focusedModel?: string) => void;
@@ -139,7 +146,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, showAllModels: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
-    modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
+    modelID: '', pickedModelID: '', entryUntil: 0, preview: null, holdingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
     tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: undefined, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: null, noteTimer: undefined,
     rows: [], models: [], chartModels: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,

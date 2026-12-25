@@ -56,7 +56,7 @@ private let edgeCountsShown = """
 const all = selector => [...document.querySelectorAll(selector)];
 const text = selector => document.querySelector(selector)?.textContent ?? '';
 switch (state) {
-  case 'glance': return all('[data-role=glance-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
+  case 'glance': return all('[data-role=glance-row-open]').filter(row => /[0-9]/.test(row.querySelector('[data-role=reading-number]')?.textContent ?? '')).length === 4;
   case 'quota-all': return all('[data-role=quota-home-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
   case 'quota-single': return text('.te-screen-title').includes(names.first)
     && /[0-9]/.test(text('[data-role=quota-home-single-usage] .te-home-usage-value b'));
@@ -150,7 +150,7 @@ extension G1SettingsJourneys {
             .init(name: .init("Synthetic reader", "合成读取器"), source: .init("Local runtime", "本地运行时"),
                   lastRead: Date(timeIntervalSince1970: 1_797_768_000), nextRefresh: nil, state: .init("OK", "正常")),
             .init(name: .init("Hidden reader", "隐藏读取器"), source: nil, lastRead: nil, nextRefresh: nil,
-                  state: .init("Hidden · not read", "隐藏 · 不读"))
+                  state: .init("Hidden · reading paused", "隐藏 · 不读"))
         ]
         let refreshed = SettingsText("Refresh started: 1", "开始刷新 1 项")
         context.refreshHistory = [.init(at: Date(timeIntervalSince1970: 1_797_768_000), result: refreshed)]
@@ -269,7 +269,7 @@ extension G1SettingsJourneys {
             images.append(try await image("where-notices"))
             fixture = try edgeData("where-other-sessions", clock: clock)
             coordinator.refresh()
-            let omittedNotice = locale == "en-US" ? "More sessions fall outside this list" : "还有会话未列出"
+            let omittedNotice = locale == "en-US" ? "More not listed" : "还有会话未列出"
             try await waitDOM("document.querySelector('[data-role=te-where-sessions] .te-muted')?.textContent.includes('\(omittedNotice)')")
             images.append(try await image("where-other-sessions"))
         case "usage":

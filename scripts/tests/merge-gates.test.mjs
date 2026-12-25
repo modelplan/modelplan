@@ -1091,6 +1091,8 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
   const git = (...args) => G.git(dir, args).trim();
   const posts = new Map(), statuses = new Map(), requests = [], conditional = [];
   let statusId = 0;
+  // #3032: heads whose change needs the Mac, with the pull request job's proof of their compile (setCompiled).
+  const compiled = new Map(), proofRun = (id) => [...compiled].find(([, run]) => run === id)?.[0];
   let reply, failOnce, holdWrite, releases = () => ({ nodes: [], pageInfo: { hasPreviousPage: false } });
   // GitHub's answer about all open PRs and the subjects' heads (waiting.mjs readPulls). setPulls(null) refuses it, a function changes it.
   const state = {};
@@ -1136,6 +1138,15 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
     if (path.endsWith("/status") && Array.isArray(data?.statuses)) {
       data = { ...data, statuses: data.statuses.map(({ creator, ...status }) => status) };
     }
+    const [, shaPath, plural] = /^\/commits\/([0-9a-f]{40})\/status(es)?$/.exec(path) ?? [];
+    if (compiled.has(shaPath)) {
+      const proof = { context: "mac-compile", state: "success" };
+      if (!plural) data = { ...data, statuses: [...(data?.statuses ?? []), proof] };
+      else data = [...data, { ...proof, creator: { login: "github-actions[bot]", id: 41898282 }, target_url: `https://github.com/modelplan/modelplan/actions/runs/${compiled.get(shaPath)}` }];
+    }
+    if (path === "/actions/workflows/mac-compile.yml/runs" && url.searchParams.has("status")) data = { workflow_runs: [] };
+    const proven = proofRun(Number(/^\/actions\/runs\/(\d+)$/.exec(path)?.[1]));
+    if (proven) data = run(R.MAC_PR_WORKFLOW, "success", compiled.get(proven), "completed", { head_sha: proven, repository: { full_name: "modelplan/modelplan" } });
     const etag = '"' + createHash("sha256").update(JSON.stringify(data ?? null)).digest("hex") + '"';
     const matched = data != null && data !== "rate limit" && req.headers["if-none-match"] === etag;
     if (req.headers["if-none-match"]) conditional.push({ path, matched });
@@ -1263,6 +1274,7 @@ async function gateReplay(check, { decisionTestRollout = false, extraGroup = fal
       summary: join(dir, "summary.md"),
       evaluationFile: join(dir, "last-evaluated.json"),
       setRefs: (next) => { active = next; }, intercept: (next) => { override = next; },
+      setCompiled: (...shas) => { for (const sha of shas) compiled.set(sha, 9000 + compiled.size); },
       setReleases: (next) => { releases = next; }, setFailOnce: (next) => { failOnce = next; },
       setPulls: (next) => { state.pulls = next; }, setHoldWrite: (next) => { holdWrite = next; } });
   } finally {
@@ -2181,14 +2193,14 @@ test("2311: repo-checks metadata events still revalidate the current head", asyn
 });
 
 test("#2802: a rebuilt list of 300 files classifies CI files from their patches, as the request and prepare scripts do", async () => {
-  await gateReplay(async ({ replay, headRun, posts, statuses, pulls, first, setRefs, intercept }) => {
+  await gateReplay(async ({ replay, headRun, posts, statuses, pulls, first, setRefs, intercept, setCompiled }) => {
     setRefs([]);
+    setCompiled(first);
     pulls.splice(1);
     const review = { user: { ...R.REVIEWER_APP }, state: "APPROVED", commit_id: first, submitted_at: "2026-12-23T01:00:00Z", body: `REVIEWER-APP: merge @ ${first} (ghclaude)` };
     intercept((path) => {
       if (path === "/issues/7/comments") return [];
       if (path === "/pulls/7/reviews") return [review];
-      if (path === `/commits/${first}/status`) return { statuses: [{ context: "mac-compile", state: "success" }] };
       if (path.startsWith("/compare/")) return { files: Array.from({ length: 300 }, (_, i) => file(`docs/${i}.md`)) };
     });
     const r = await replay(headRun, "workflow_run", undefined, undefined, { LOCAL_REVIEW_SCOPE: "off" });
@@ -4072,7 +4084,7 @@ test("macrevb-1311-1: an IMPORTANT PR is at least tier 1 (prReview); a NORMAL ti
   // macrevb-1311-4: every workflow that triggers, labels, dispatches or posts reviews or gate inputs is IMPORTANT
   for (const w of R.prPaths([file(".github/workflows/review-label.yml"), file(".github/workflows/pr-review.yml"), file(".github/workflows/pr-review-sol.yml"),
     file(".github/workflows/merge-gates.yml"), file(".github/workflows/merge-gates-probe.yml"), file(".github/workflows/mac-compile.yml"),
-    file(".github/workflows/mac-compile-trigger.yml"), file(".github/workflows/mac-compile-sweep.yml"), file(".github/workflows/trusted-mac.yml"),
+    file(".github/workflows/mac-compile-pr.yml"), file(".github/workflows/mac-compile-sweep.yml"), file(".github/workflows/trusted-mac.yml"),
     file(".github/workflows/data-sync.yml"), file(".github/workflows/post-merge-hosted.yml"), file(".github/workflows/ci.yml"), file(".github/workflows/repo-checks.yml"), file(".github/workflows/release.yml"),
     file(".github/workflows/macos-distribution.yml"), file(".github/workflows/u10-candidate.yml")]))
     assert.equal(R.prReview({ paths: [w] }).cls, R.IMPORTANT, w);
@@ -4121,7 +4133,7 @@ test("every other required workflow's script is classified or named as sampled t
   for (const p of sampled) assert.equal(R.auditGatePath(p), false, p);
   // Called by another script or by the train only, so the scan of the workflows does not find them (macrev2-1922-4).
   for (const p of ["scripts/visual-pack-format.mjs", "scripts/test-consent-engine.py", "desktop/native/tools/perf/perf_report.py"]) assert.equal(R.auditGatePath(p), true, p);
-  const required = new Set([...R.QUEUE_WORKFLOWS, ...R.RETRY_WORKFLOWS, ".github/workflows/review-label.yml", ".github/workflows/mac-compile-trigger.yml"]);
+  const required = new Set([...R.QUEUE_WORKFLOWS, ...R.RETRY_WORKFLOWS, ".github/workflows/review-label.yml", ".github/workflows/mac-compile-pr.yml", ".github/workflows/mac-compile-pr-job.yml"]);
   required.delete(".github/workflows/repo-checks.yml");
   assert.ok(required.has(".github/workflows/u10-candidate.yml"));
   assert.ok(scriptsOf(".github/workflows/u10-candidate.yml").includes("tools/u10/package_candidate.py"));
@@ -6062,7 +6074,8 @@ test("#2526: an enforced designer wake withdraws its own PR first, then serves t
 });
 
 test("#2526: in shadow a designer event makes the writes of any ordinary comment", async () => {
-  await gateReplay(async ({ replay, pulls, statuses, requests, first, group, refs, setRefs, intercept, headRun }) => {
+  await gateReplay(async ({ replay, pulls, statuses, requests, first, group, refs, setRefs, intercept, headRun, setCompiled }) => {
+    setCompiled(first);
     setRefs(refs.slice(0, 1));
     pulls[0].changed_files = 1;
     const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
@@ -6115,7 +6128,8 @@ test("#2526: only an enforced verdict replaces GitHub's patch of the pin file wi
 });
 
 test("#2526: designer comment creation, edit and deletion refresh the PR and its live queue group", async () => {
-  await gateReplay(async ({ replay, pulls, posts, first, group, refs, setRefs, intercept, headRun }) => {
+  await gateReplay(async ({ replay, pulls, posts, first, group, refs, setRefs, intercept, headRun, setCompiled }) => {
+    setCompiled(first);
     setRefs(refs.slice(0, 1));
     pulls[0].changed_files = 1;
     const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
@@ -6142,7 +6156,8 @@ test("#2526: designer comment creation, edit and deletion refresh the PR and its
 
 test("#2526: a designer comment edit or deletion during publication voids the head and queue group", async () => {
   for (const queued of [false, true]) {
-    await gateReplay(async ({ replay, pulls, statuses, posts, first, group, refs, setRefs, intercept, headRun }) => {
+    await gateReplay(async ({ replay, pulls, statuses, posts, first, group, refs, setRefs, intercept, headRun, setCompiled }) => {
+      setCompiled(first);
       setRefs(queued ? refs.slice(0, 1) : []);
       pulls[0].changed_files = 1;
       const approval = comment(`Design-conformance review\nDESIGN: pass @ ${first}\nEVIDENCE: capture/123`);
@@ -6953,7 +6968,8 @@ test("#2737: a hostile title cannot make a replaced wake mean another subject th
 // so the drain reads the designer's comments of every pull request it serves.
 const designed = (sha, decision = "pass") => comment(`Design-conformance review\nDESIGN: ${decision} @ ${sha}\nEVIDENCE: capture/123`);
 // PR 7 changes official art; it, its group and the group stacked on it are green, and their CI does not change after that.
-const greenDesign = ({ state, statuses, pulls, setRefs, refs, base, first, second, group, descendant }) => {
+const greenDesign = ({ state, statuses, pulls, setRefs, refs, base, first, second, group, descendant, setCompiled }) => {
+  setCompiled(first);
   setRefs(refs.slice(0, 2));
   pulls[0].changed_files = 1;
   const at = new Date().toISOString();
@@ -8252,4 +8268,33 @@ test("#2791: the trusted account's change request, approval and dismissal start 
     assert.equal(probeIf(ev(action, state, APP_BOT.login, "NONE")), true, `${state} by the App`);
   }
   assert.equal(probeIf(ev("submitted", "commented", R.TRUSTED.login, "OWNER")), false, "a comment changes nothing");
+});
+
+test("#3032: the gate script reads the mac pr build-and-test job and the reviewer App's approval of a changed proof file", async () => {
+  const APP = { login: R.REVIEWER_APP.login, id: R.REVIEWER_APP.id, type: "Bot" };
+  for (const proof of [false, true]) {
+    await gateReplay(async ({ replay, posts, statuses, intercept, setCompiled, first }) => {
+      setCompiled(first);
+      let conclusion = "failure", reviews = [];
+      const mac = run(R.MAC_PR_WORKFLOW, "success", 9000, "completed", { head_sha: first, run_attempt: 1, display_title: `mac pr #7 @ ${first}` });
+      intercept((path, query) => {
+        if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [run(R.ANCHOR_WORKFLOW, "success", 20, "completed", { head_sha: first }), mac] };
+        if (path === "/actions/runs/9000/attempts/1/jobs") return { total_count: 1, jobs: [{ id: 1, run_id: 9000, head_sha: first, name: "mac / build", status: "completed", conclusion, run_attempt: 1, steps: [{ name: "Build", conclusion: "success" }] }] };
+        if (path === "/issues/7/comments") return [{ ...comment(v("merge", first, "macrev2")), created_at: "2026-11-04T00:00:00Z" }];
+        if (path === "/pulls/7/reviews") return reviews;
+        if (path.startsWith("/compare/") && path.endsWith(`...${first}`)) return { files: [file(proof ? "scripts/mac-compile/run.sh" : "desktop/native/Package.swift", { patch: "@@ -1 +1 @@\n-a\n+b" })] };
+      });
+      const judged = async () => {
+        const result = await replay();
+        assert.equal(result.code, 0, result.out);
+        return `${posts.get(first)} ${statuses.get(first)?.description}`;
+      };
+      assert.match(await judged(), /^failure .*mac build and tests failure at this head/);
+      conclusion = "success";
+      if (!proof) return assert.match(await judged(), /^success /);
+      assert.match(await judged(), /^pending .*needs the reviewer App's approval of this head/);
+      reviews = [{ id: 1, user: APP, state: "APPROVED", commit_id: first, submitted_at: "2026-11-04T01:00:00Z", body: `CODEX-TRANSLATOR: ${"f".repeat(64)}` }];
+      assert.match(await judged(), /^success /);
+    });
+  }
 });

@@ -552,7 +552,6 @@
 - 不能出现：rows, strip
 - 放不下时：Two lines; main 300 px, note below.
 - 出处：decision (owner 2026-12-24, quota table)
-- 代码与设计不同处：Go says "正在读取 / Still reading".
 
 ## 47. consent-first-run
 

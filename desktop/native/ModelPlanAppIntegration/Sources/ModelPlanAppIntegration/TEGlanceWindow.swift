@@ -73,6 +73,7 @@ import QuartzCore
     func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void)
     /// Glance went away (closed or handed to the Deck): the page forgets what it showed.
     func didHide()
+    func applySettings(_ value: SettingsApplication)
     /// The page's own entry actions (its 展开 / 到完整面板 key, its last Esc, ⌘W) go here: the entry state machine.
     var route: ((TEEntry) -> Void)? { get set }
     /// The app has a Glance (the TE skin): keep a loaded page for it.
@@ -81,6 +82,7 @@ import QuartzCore
 
 extension TEGlanceContent {
     func finishDidChange() {}
+    func applySettings(_ value: SettingsApplication) {}
 }
 
 /// Glance (速览): only draws and moves. Whether it shows is decided by `TEEntryCoordinator`; every press that should

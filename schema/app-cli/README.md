@@ -399,6 +399,16 @@ is `other`, and `displayUntil` is never later, with `displayEnds: "retention"`.
 A client words it as an expiry and draws no reset. Without the capability the
 field is removed, and the window reads as one with no known reset.
 
+`localUsageV1` (#2991) adds optional `localUsage` on a tool row: what is known of
+the tool's local usage records. `not_offered` means no reader exists,
+`consent_required` that it is not allowed yet, `empty` that it ran and the last
+30 days hold nothing, and `not_counted` that records exist but the usage totals,
+which sum the history ledgers only, leave them out. Other values are the
+reader's own codes (`stale`, `partial`, `not_detected`, `not_supported_yet`,
+`denied`, `off`, `privacy_blocked`). The field is absent for a tool whose figures come
+from the ledgers. The cockpit's `history.providerHistory` carries the same code
+from the same function. Without the capability the field is removed.
+
 `surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
 content of the two native forms, the Glance and the widget: rows in the shared
 order, numbers, marks, the conclusion, what VoiceOver says, all in both
@@ -413,7 +423,11 @@ the width of the strip: 30 while every plan has monthly quotas only, else 7. Fro
 nine subscriptions on the last row, `rest`, names the others in `plan`;
 `restRows` is always empty. The new fields are optional, for an older engine.
 The time strip is in `days` and in each row's
-`lane`: instants, not positions, so the strip moves without a new query. While
+`lane`: instants, not positions, so the strip moves without a new query. A widget
+tile in paid use keeps its number and carries the included quota's return time,
+rounded up, in `detail`. With `at`, the instant the Deck's time strip previews,
+the widget's return times count from it (a limit the trusted forecast has run out
+by then is used up, a reset one is back) and the reply repeats `at`. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
 Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
 -update-surfaces`.

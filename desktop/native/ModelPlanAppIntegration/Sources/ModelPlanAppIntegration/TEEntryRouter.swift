@@ -120,6 +120,8 @@ enum TESurfaceRule {
     static func decide(_ entry: TEEntry, open: TEOpenSurfaces) -> TESurfaceDecision? {
         switch entry {
         case .pointAtCell(let id):
+            // #2645: the Deck already shows that subscription, and nothing lies over it: no card.
+            if case .here(covered: false) = open.deck, open.content == .subscription(id) { return nil }
             return TESurfaceDecision(surface: .card, content: .subscription(id), place: .besideTheCell)
         case .markClick:
             // The Glance may stand on another display, so a covered Deck here is decided first.
@@ -289,7 +291,7 @@ enum TESurfaceRule {
     }
     /// Pointing at a cell: whether its card opens now. The widget owns the card's window and its timing.
     func opensCard(_ id: String) -> Bool {
-        TESurfaceRule.decide(.pointAtCell(id), open: TEOpenSurfaces(glance: glanceOpen))?.surface == .card
+        TESurfaceRule.decide(.pointAtCell(id), open: surfaces(display: nil))?.surface == .card
     }
 
     @discardableResult

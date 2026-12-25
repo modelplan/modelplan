@@ -401,6 +401,9 @@ struct StatusNoticePresentation {
     /// D532 option B: the update service sets this when a newer version waits; the cockpit gear shows a small blue lamp.
     private var updateReminder = AppUpdateReminder()
     private var updateReadMemory: AppUpdateReadMemory?
+    private var updateOfferMemory: AppUpdateOfferMemory?
+    private var updateOfferChannel: UpdateChannel?
+    private let installedVersion: String
     /// The unread offer (lamps and menu-bar dot); `teUpdateAlert` is the listed row, read or not.
     var teUpdateReminder: UUID? { updateReminder.unreadID }
     var teUpdateAlert: TEUpdateAlert? { updateReminder.alert }
@@ -457,6 +460,7 @@ struct StatusNoticePresentation {
         self.foundationStore = settingsStore
         self.cockpitRange = CockpitRangeState(memory: FileCockpitRangeMemory(url: settingsStore.directory.appendingPathComponent("cockpit-range.json")))
         self.appBundleURL = bundleURL
+        self.installedVersion = configuration.applicationVersion
         self.edition = edition
         self.cockpitEntryEnabled = cockpitEntryEnabled ?? (Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool ?? false)
         self.makeSettingsSurface = makeSettingsSurface; self.makeConsole = makeConsole; self.activateSettings = activateSettings
@@ -468,6 +472,9 @@ struct StatusNoticePresentation {
         let readMemory = AppUpdateReadMemory(url: settingsStore.directory.appendingPathComponent("app-update-read.json"))
         updateReadMemory = readMemory
         updateReminder.acknowledgedBuild = readMemory.load()
+        let installedBuild = Bundle(url: appBundleURL)?.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        updateOfferMemory = AppUpdateOfferMemory(url: settingsStore.directory.appendingPathComponent("app-update-offer.json"),
+                                                 installed: installedVersion + "/" + installedBuild)
         showSettingsObserver = settings.editor.observeChanges { [weak self] in
             guard let self, !self.terminating, self.liveStatusMenu != nil else { return }
             self.renderMenu()
@@ -500,7 +507,8 @@ struct StatusNoticePresentation {
             self.applyUpdatePreferences(value.snapshot.preferences)
             self.updateSettingsContext()
             if self.liveStatusMenu != nil { self.renderMenu() }
-            self.console?.applySettings(value)
+            if let console = self.console { console.applySettings(value) }
+            else if self.usesTEMenuBar { self.teGlanceContent?.applySettings(value) }
             self.dockHelp?.refresh()
         }
         composition.dock.requestAutoCollapse = { [weak self] on in
@@ -635,14 +643,14 @@ struct StatusNoticePresentation {
             let name = SettingsText(member.name(english: true), member.name(english: false))
             if hidden.contains(member.id) {
                 return .init(name: name, source: nil, lastRead: nil, nextRefresh: nil,
-                             state: .init("Hidden", "已隐藏"))
+                             state: .init("Hidden · reading paused", "已隐藏"))
             }
             guard let row = admitted[member.id] else { return nil }
             let state: SettingsText
             switch row.cardReadingState {
             case .ok: state = .init("OK", "正常")
             case .loading: state = .init("Reading", "读取中")
-            case .stale: state = .init("Stale", "已过期")
+            case .stale: state = .init("Old reading", "旧读数")
             case .errorLastGood, .error: state = .init("Can't read", "读不到")
             }
             return .init(name: name,
@@ -652,7 +660,7 @@ struct StatusNoticePresentation {
         let presentIDs = Set(composition.accountMembers.members.map(\.id))
         let hiddenReaders: [SettingsReaderDiagnostic] = settings.editor.context.subscriptions
             .filter { hidden.contains($0.id) && !presentIDs.contains($0.id) }
-            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden", "已隐藏")) }
+            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden · reading paused", "已隐藏")) }
         let allReaders = readers + hiddenReaders
         // G3-67: About's copied diagnostics come from the running engine: the server version of the accepted hello, the
         // tools whose consent is allowed, and the coarse classes of the accepted row reasons.
@@ -1217,7 +1225,9 @@ struct StatusNoticePresentation {
             updateService.onStateChange = { [weak self] state, offer in self?.observeUpdate(state, offer: offer) }
             if let preferences = settings.editor.snapshot?.preferences {
                 updateReminder.automaticChecks = preferences.automaticUpdates
+                updateOfferChannel = preferences.updateChannel
                 updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
+                restorePendingUpdate(channel: preferences.updateChannel)
             } else {
                 updateService.start(automaticChecks: false, channel: UpdateChannel.installed)
             }
@@ -1505,11 +1515,18 @@ struct StatusNoticePresentation {
         if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
         var context = settings.editor.context
         let previousAlert = teUpdateAlert
+        let previousOffer = updateReminder.offer
         updateReminder.observe(state, offer: offer)
+        if let channel = updateOfferChannel, updateReminder.offer != previousOffer {
+            updateOfferMemory?.save(updateReminder.offer, channel: channel)
+        }
         let offeredVersion = updateReminder.offer?.displayVersion
+        let checked = updateService?.lastUpdateCheckDate
         let settingsChanged = context.updateState != state || context.availableUpdateVersion != offeredVersion
+            || context.lastUpdateCheckDate != checked
         if settingsChanged {
             context.updateState = state; context.availableUpdateVersion = offeredVersion
+            context.lastUpdateCheckDate = checked
             settings.update(context: context)
         }
         let reminderChanged = previousAlert != teUpdateAlert
@@ -1517,10 +1534,24 @@ struct StatusNoticePresentation {
         guard settingsChanged || reminderChanged else { return }
         if usesTEMenuBar { renderMenu() }
     }
+    private func restorePendingUpdate(channel: UpdateChannel) {
+        guard let offer = updateOfferMemory?.load(channel: channel) else { return }
+        updateReminder.restore(offer)
+        var context = settings.editor.context
+        context.availableUpdateVersion = updateReminder.offer?.displayVersion
+        settings.update(context: context)
+        onTEReminderChange?()
+        if usesTEMenuBar { renderMenu() }
+    }
     /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
     func applyUpdatePreferences(_ preferences: SettingsPreferences) {
         let previous = teUpdateAlert
         updateReminder.automaticChecks = preferences.automaticUpdates
+        if let updateOfferChannel, updateOfferChannel != preferences.updateChannel {
+            updateReminder.forget()
+            updateOfferMemory?.save(nil, channel: preferences.updateChannel)
+        }
+        updateOfferChannel = preferences.updateChannel
         updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
         if previous != teUpdateAlert { onTEReminderChange?(); if usesTEMenuBar { renderMenu() } }
     }
@@ -2444,6 +2475,13 @@ struct StatusNoticePresentation {
         if usedUpDot.isHidden == visible { usedUpDot.isHidden = !visible }
         if !visible, usedUpDot.superview != nil, !show { usedUpDot.removeFromSuperview() }
     }
+    /// #2645: the widget's orange line is on the subscription an open Deck shows, and that one gets no card.
+    func refreshTEDeckMarks() {
+        let showing = console?.isShowing == true && console?.isClosing != true
+        var subscription: String?
+        if showing, case .subscription(let id)? = teDeckScope?() { subscription = id }
+        composition.dock.setTEDeck(showing: showing, subscriptionID: subscription)
+    }
     /// What the red dot shows now, for tests.
     var usedUpDotVisibleForTesting: Bool { usedUpDot.superview != nil && !usedUpDot.isHidden }
     /// G3-49: the icon's tooltip sits above every app window and drew over the porthole when a click left the
@@ -2456,6 +2494,7 @@ struct StatusNoticePresentation {
         composition.dock.ignitionCockpitState = console?.isShowing == true
             ? (console?.isDetached == true && !usesTEMenuBar ? .detachedOpen : .dockedOpen) : .closed
         composition.dock.teGlanceOpen = teGlance != nil && teEntry.glanceOpen
+        refreshTEDeckMarks()
         // G3-62: a tip shown for the ignition key goes when the cockpit opens, and stays away while it is open.
         dockHelp?.setCockpitShowing(statusTooltipHidden)
         guard let button = status?.button else { return }

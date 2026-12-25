@@ -42,10 +42,12 @@ import ModelPlanWire
         var route: ((TEEntry) -> Void)?
         var enabled = false
         var shows = 0, hides = 0
+        var settingsApplications = 0
         var ready: (@MainActor () -> Void)?
         init() { page = WKWebView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size)) }
         func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void) { shows += 1; self.ready = ready }
         func didHide() { hides += 1 }
+        func applySettings(_ value: SettingsApplication) { settingsApplications += 1 }
     }
 
     private func click(_ type: NSEvent.EventType, on button: NSButton) throws -> NSEvent {
@@ -97,6 +99,8 @@ import ModelPlanWire
         app.teGlanceContent = content
         XCTAssertTrue(content.enabled)
         XCTAssertTrue(glance.content === content)
+        app.composition.applySettings(try XCTUnwrap(app.composition.latestSettings))
+        XCTAssertEqual(content.settingsApplications, 1, "Glance follows committed settings before the Deck is created")
         let button = try XCTUnwrap(app.statusButtonForTesting)
 
         // Click: the panel is up at opacity 0 with the page mounted; it grows once the page has drawn.
