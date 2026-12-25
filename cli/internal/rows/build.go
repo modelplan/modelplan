@@ -378,6 +378,7 @@ func buildCandidate(in Input, c *candidate) Row {
 // keepPlaces gives every subscription that was read before and whose own cause needs the user its "?" placeholder. An
 // account without a failure of its own takes the row's cause. It reports whether any place was kept.
 func keepPlaces(in Input, before Established, row Row) (out []Account, kept bool) {
+	out = []Account{}    // never nil: the app reads a list, and refuses the whole rows message for a null (#3351)
 	absent := []string{} // read before, and not named by any account of this read
 	for i := range before.SubscriptionRefs {
 		if ref := safeRef(&before.SubscriptionRefs[i], in.IdentityOff); ref != nil {
