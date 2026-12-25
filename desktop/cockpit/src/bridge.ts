@@ -5,7 +5,6 @@ import { definitions as hardwareDefinitions, type HardwareFrame, type HardwareIn
 import {websiteFields} from './website-link.js';
 import { conforms, exact, parseMessage, record } from './schema.js';
 import { cockpitMembers } from './members.js';
-import {forgetReserveReadings} from './reset-evidence.js';
 import {effectiveRedBelow,effectiveYellowBelow,type RedBelow} from './threshold.js';
 import {isCockpitRange,type CockpitRange} from './range.js';
 import {parsePluginState,pluginStateFault,type PluginState} from './plugin-state.js';
@@ -278,7 +277,7 @@ export class CockpitBridge {
     if(m.type==='load') {
       if(this.loaded) return this.no('load.again');
       // First load is also an explicit privacy barrier.
-      forgetReserveReadings();this.view.clear(); this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;
+      this.view.clear(); this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;
       this.context={sessionId:m.sessionId,storeEpoch:m.storeEpoch,generation:m.generation,viewRevision:m.viewRevision};
       this.sequence=BigInt(m.sequence); this.loaded=true;this.cleared=false;this.loadRequestId=m.requestId;
       this.hiddenMembers=new Set(m.hiddenMembers??[]);
@@ -296,7 +295,7 @@ export class CockpitBridge {
       // A generation or epoch change is the store/consent barrier: the page forgets what was acknowledged before it. A
       // session-only clear keeps it (the owner's pressed cautions must not blink again).
       if(m.storeEpoch!==old.storeEpoch||m.generation!==old.generation){this.view.forgetAcked?.();this.pendingAck=null;}
-      forgetReserveReadings();this.view.clear(); this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;if(this.shellState)this.shellState={...this.shellState,scope:'all'};this.cleared=true;
+      this.view.clear(); this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;if(this.shellState)this.shellState={...this.shellState,scope:'all'};this.cleared=true;
       if(m.sessionId!==old.sessionId) this.retiredSessions.add(old.sessionId);
       if(m.storeEpoch!==old.storeEpoch) this.retiredEpochs.add(old.storeEpoch);
       this.context={sessionId:m.sessionId,storeEpoch:m.storeEpoch,generation:m.generation,viewRevision:m.viewRevision};

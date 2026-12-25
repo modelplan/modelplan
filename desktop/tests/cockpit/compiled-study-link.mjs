@@ -5,7 +5,7 @@ import {symlinkSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 export function linkCompiledStudy(){
- for(const dir of ['study','shared']){
+ for(const dir of ['shared']){
   const link=fileURLToPath(new URL('../../cockpit/.tmp/compiled/'+dir,import.meta.url));
   try{symlinkSync('../../'+dir,link,'dir');}
   catch(e){if(e?.code!=='EEXIST')throw e;}

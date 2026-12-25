@@ -12,14 +12,14 @@ import {dirname,resolve,relative,join} from 'node:path';
 const desktop=resolve(dirname(fileURLToPath(import.meta.url)),'../../..');
 const read=p=>readFileSync(resolve(desktop,p),'utf8');
 const tokens=JSON.parse(read('shared/ui-tokens.json'));
-const colours={...tokens.skins.rocket.colours,...tokens.colours};
+const colours={...tokens.status,...tokens.colours};
 const baseline=JSON.parse(read('tests/cockpit/unit/ui-raw-hex-baseline.json'));
 const walk=(dir,pred,out=[])=>{for(const e of readdirSync(resolve(desktop,dir),{withFileTypes:true})){const p=join(dir,e.name);if(e.isDirectory()){if(!['node_modules','.build','.tmp','generated'].includes(e.name))walk(p,pred,out);}else if(pred(p))out.push(p);}return out;};
 const HEX=/#[0-9a-fA-F]{6}\b/g;
-const GENERATED=new Set(['cockpit/prototype/prototype-tokens.css','cockpit/src/ui-tokens.ts']);
-// maker identity (ADR 0007) and art stay outside this lint.
-const EXEMPT=new Set(['cockpit/src/livery-table.ts','cockpit/prototype/prototype-theme.css','cockpit/prototype/prototype-rocket.css','cockpit/prototype/prototype-style.css',...GENERATED]);
-const cockpitFiles=()=>[...walk('cockpit/web',p=>p.endsWith('.css')),...walk('cockpit/prototype',p=>p.endsWith('.css')),...walk('cockpit/src',p=>p.endsWith('.ts'))].filter(p=>!EXEMPT.has(p));
+const GENERATED=new Set(['cockpit/web/tokens.css','cockpit/src/ui-tokens.ts']);
+// maker identity (ADR 0007) stays outside this lint.
+const EXEMPT=new Set(['cockpit/src/livery-table.ts',...GENERATED]);
+const cockpitFiles=()=>[...walk('cockpit/web',p=>p.endsWith('.css')),...walk('cockpit/src',p=>p.endsWith('.ts'))].filter(p=>!EXEMPT.has(p));
 
 test('generated token files match shared/ui-tokens.json',()=>{
  execFileSync(process.execPath,[resolve(desktop,'scripts/gen-ui-tokens.mjs'),'--check'],{stdio:'pipe'});
@@ -51,26 +51,15 @@ test('raw hex in cockpit CSS and TS cannot grow (ratchet); status, info and ink 
  assert.ok(values.size>10);
 });
 
-test('--blue is one colour and the legacy palette no longer reaches the cockpit build',()=>{
+test('--blue is one colour',()=>{
  const defs=[];
- for(const f of walk('cockpit/prototype',p=>p.endsWith('.css')).concat(walk('cockpit/web',p=>p.endsWith('.css'))))for(const m of read(f).matchAll(/--blue:([^;}]+)/g))defs.push(m[1].trim());
+ for(const f of walk('cockpit/web',p=>p.endsWith('.css')))for(const m of read(f).matchAll(/--blue:([^;}]+)/g))defs.push(m[1].trim());
  assert.deepEqual([...new Set(defs)],['var(--trial)']);
- const style=read('cockpit/prototype/prototype-style.css');
- assert.doesNotMatch(style,/--red:#|--blue:#|--gold:#/);
 });
 
-test('three hint levels, one token each; amber is a hint colour only for the run-out warning (D667 supersedes D516 there)',()=>{
- const css=read('cockpit/prototype/prototype-tokens.css');
+test('three hint levels, one token each',()=>{
+ const css=read('cockpit/web/tokens.css');
  assert.match(css,/--hint-alert:var\(--st-crit-text\)/);assert.match(css,/--hint-notice:var\(--trial\)/);assert.match(css,/--hint-normal:var\(--ink-2\)/);
- const mfd=read('cockpit/prototype/prototype-mfd.css'),eng=read('cockpit/prototype/prototype-engine.css'),ck=read('cockpit/web/cockpit.css');
- assert.match(mfd,/\.al-red,\.al-amber\{color:var\(--hint-alert\)\}\.al-blue\{color:var\(--hint-notice\)\}/);
- assert.match(ck,/\.al-grey\{color:var\(--hint-normal-label\)\}/);
- assert.match(eng,/\.qtxt\.warn,\.ck-eng \.qtxt\.crit\{color:var\(--hint-alert\)\}/);
- // D667 (owner 2026-12-09): "预计 … 后用完" is the amber warning, red text stays for credits being drawn (.ql2.crit).
- assert.match(ck,/\.ck-eng \.qlines \.ql2\.warn\{color:var\(--st-mid\)\}\.ck-eng \.qlines \.ql2\.crit\{color:var\(--hint-alert\)\}/);
- for(const sel of ['.ag-run span','.w7-run span','.mo-m.runout','.cp-l.warn'])assert.ok((ck+eng).split('\n').some(l=>l.includes(sel)&&/^[^{]*\{[^}]*color:var\(--st-mid\)/.test(l.split(sel)[1]??'')),'D667 run-out amber: '+sel);
- // Amber stays off every other hint: plain .qtxt lines and the crit line never take it.
- for(const sel of ['.qtxt.crit','.ql2.crit'])for(const line of (ck+eng).split('\n').filter(l=>l.includes(sel)))assert.doesNotMatch(line.split(sel)[1]??'',/^[^{]*\{[^}]*color:var\(--st-mid\)/,sel);
 });
 
 const swiftFiles=()=>walk('native',p=>p.endsWith('.swift')&&!/\/(Tests|ShellTests|InstrumentProof|WindowInputProof|LogicChecks|S1GalleryCore|\.build)\//.test(p)&&!p.endsWith('UIToken.swift'));

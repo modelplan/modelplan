@@ -4,7 +4,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {RESERVE_SOON_H,reserveSoon} from '../../../cockpit/shared/runtime/reserve-expiry.js';
-import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 
 const fixture=JSON.parse(readFileSync(new URL('../../shared/reserve-expiry.json',import.meta.url),'utf8'));
 const now=Date.parse(fixture.now);
@@ -15,9 +14,3 @@ for(const c of fixture.cases)test(`reserve expiry: ${c.name}`,()=>{
  if(c.expiresAt!==null&&Number.isFinite(Date.parse(c.expiresAt)))assert.equal(reserveSoon(Date.parse(c.expiresAt),now),c.soon);
 });
 
-test('the band reserve line uses the same rule (no 72 h left)',()=>{
- const account=at=>({id:'z',name:'ZCode',short:'ZCode',colour:'#0096ae',logo:'',state:'ok',windows:[],cards:[{count:1,expiresAt:at},{count:2,expiresAt:null}]});
- const model=at=>engineModel({now,accounts:[account(at)],alerts:[]},{page:0}).cols[0].reserve;
- assert.equal(model(now+47*3600e3).warn,true);assert.equal(model(now+47*3600e3).expiring,1);assert.equal(model(now+47*3600e3).cards,3);
- assert.equal(model(now+60*3600e3).warn,false);assert.equal(model(now+60*3600e3).expiring,0);
-});

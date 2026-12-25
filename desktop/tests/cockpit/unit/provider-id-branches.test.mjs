@@ -8,7 +8,6 @@ import {capture,withoutDeadlines} from '../fixture.mjs';
 import {providerCatalogue} from '../../../cockpit/.tmp/compiled/generated/providers.js';
 import {unavailableZCodeMember} from '../../../cockpit/.tmp/compiled/src/members.js';
 import {calendarFromCockpit} from '../../../cockpit/.tmp/compiled/src/calendar-data.js';
-import {calendarModel} from '../../../cockpit/.tmp/compiled/src/calendar-model.js';
 import {teConsentWords} from '../../../cockpit/.tmp/compiled/src/strings/te/consent.js';
 import {teSubscriptionWords} from '../../../cockpit/.tmp/compiled/src/strings/te/subscriptions.js';
 
@@ -36,9 +35,6 @@ test('the calendar data knows peak rules for the ZCode row alone',()=>{
  for(const id of ids)assert.equal(calendarFromCockpit(single(id),NOW).peakRules,id==='zai'?'yes':'no',id);
 });
 
-test('the calendar model gives peak rules to the ZCode subscription alone',()=>{
- for(const id of ids)assert.deepEqual(calendarModel(single(id),NOW).subs.map(sub=>sub.rules),[id==='zai'],id);
-});
 
 test('the consent row names the same saved sign-in for every tool',()=>{
  const words=teConsentWords.en;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// #2702. Invariant: an announced exact moment is shown to the minute in the alerts list, the time strip and the calendar,
+// #2702. Invariant: an announced exact moment is shown to the minute in the alerts list, the time strip and the calendar data,
 // in both languages; an announced time range keeps each surface's rounding; a date-only announcement shows no clock.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +11,6 @@ globalThis.document??={documentElement:{}};
 const src='../../../cockpit/.tmp/compiled/src/';
 const {cautionItems}=await import(src+'caution.js');
 const {calendarFromCockpit,effectiveAt}=await import(src+'calendar-data.js');
-const {calendarModel}=await import(src+'calendar-model.js');
 const {tapeHTML,tapeEventTime}=await import(src+'skins/te/tape.js');
 const {quotaEvents}=await import(src+'skins/te/glance.js');
 const {hhmm}=await import(src+'calendar-time.js');
@@ -39,7 +38,6 @@ function strip(d,lang){
  assert.equal(events.length,1);
  return {tip:mark[1],at:Number(mark[2]),event:events[0]};
 }
-const official=d=>calendarModel(d,NOW).items.find(x=>x.kind==='official');
 const span=d=>calendarFromCockpit(d,NOW).spans.find(x=>x.kind==='announced');
 
 test('an announced exact moment off the half hour shows that minute in all three places',()=>{
@@ -52,8 +50,7 @@ test('an announced exact moment off the half hour shows that minute in all three
   assert.equal(s.at,EXACT);assert.equal(s.event.at,EXACT);assert.match(s.tip,/20:42/);
   assert.match(tapeEventTime(lang,s.event.at,NOW,false,s.event.dateOnly).text,/20:42$/);
  }
- assert.equal(hhmm(official(d).at),'20:42');assert.equal(official(d).allDay,false);
- assert.equal(span(d).to,EXACT);
+ assert.equal(hhmm(span(d).to),'20:42');assert.equal(span(d).to,EXACT);
 });
 
 test('the alert clock time: no day today, the weekday within a week, else the date',()=>{
@@ -75,10 +72,9 @@ test('the alert and the time strip name the same day at the edge of a week',()=>
 test('an announced time range keeps the current rule in all three places',()=>{
  const d=display(range),half=local(17,20,30);
  const nearest=t=>relativeMoment(Math.round(t/18e5)*18e5,{now:NOW,lang:'en'}); // the alerts' own grid (epoch half hours)
- // Alerts: the middle, to the nearest half hour. Strip and plugin span: the middle, down to the half hour. Calendar page: the start.
+ // Alerts: the middle, to the nearest half hour. Strip and plugin span: the middle, down to the half hour.
  for(const [key,lang] of [['en','en'],['zh','zh-CN']]){assert.ok(alert(d)[key].includes(relativeMoment(Math.round(EXACT/18e5)*18e5,{now:NOW,lang})));assert.doesNotMatch(alert(d)[key],/\d:\d\d/);}
  for(const lang of ['en','zh-CN']){const s=strip(d,lang);assert.equal(s.at,half);assert.equal(s.event.at,half);assert.match(s.tip,/20:30/);}
- assert.equal(official(d).at,FROM);
  assert.equal(span(d).to,half);
  // The two roundings stay different: nearest for the alerts, down for the strip.
  const late={precision:'window',from:iso(local(17,20,40)),through:iso(local(17,20,50))};
@@ -100,5 +96,4 @@ test('a date-only announcement shows the date and no clock',()=>{
   assert.equal(s.event.dateOnly,true);
   assert.equal(tapeEventTime(lang,s.event.at,NOW,false,true).text,day);
  }
- assert.equal(official(d).allDay,true);assert.equal(official(d).at,local(18));
 });
