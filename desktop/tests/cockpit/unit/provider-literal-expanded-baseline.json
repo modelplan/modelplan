@@ -42,7 +42,7 @@
  "cli/internal/quota/claudesession.go": 5,
  "cli/internal/quota/codex_oauth.go": 2,
  "cli/internal/quota/codex_rollout_index.go": 2,
- "cli/internal/quota/codexaccount.go": 32,
+ "cli/internal/quota/codexaccount.go": 31,
  "cli/internal/quota/codexbar.go": 8,
  "cli/internal/quota/codexbin.go": 1,
  "cli/internal/quota/connect.go": 42,

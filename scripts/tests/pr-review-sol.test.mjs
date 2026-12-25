@@ -2108,9 +2108,8 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
       state.dispatched = [];
       state.files = [{ filename: "data/manifest.json" }];
       await run(mode);
-      assert.equal(state.comments[0]?.body, C.requestBody(H), `proven bot PR under ${scope} needs no local verdict`);
       await run({ ...mode, CODEX_NOW: "2026-12-04T02:30:00Z" });
-      assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }], scope);
+      assert.deepEqual([state.comments, state.dispatched], [[], []], `#3183: under ${scope} the gate compares the bytes of a mirror; nobody is asked to review it`);
       state.comments = []; state.files = [{ filename: "scripts/tool.mjs" }];
       await run(mode);
       assert.deepEqual(state.comments, [], `provenance still rejects bot changes outside data/ under ${scope}`);
