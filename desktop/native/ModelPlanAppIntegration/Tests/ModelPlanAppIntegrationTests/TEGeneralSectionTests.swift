@@ -2,7 +2,7 @@
 import AppKit
 import Metal
 import XCTest
-import ModelPlanSettings
+@testable import ModelPlanSettings
 import ModelPlanShell
 import ModelPlanCockpitWeb
 import ModelPlanTEShell
@@ -903,6 +903,44 @@ import ModelPlanWire
                     try capture("disabled")
                 }
             }
+        }
+        try capturePausedRows(to: out)
+    }
+
+    /// #3001: the Subscriptions rows of paused tools at the smallest window's pane width, in both languages. This test is
+    /// the one opt-in capture a pull request runs from its own head (design-captures id 2404-te-settings-pages).
+    private func capturePausedRows(to out: URL) throws {
+        let width = SettingsWindowController.minimumPaneWidth - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        let paused = [("kiro", "Kiro", "not_signed_in"), ("cursor", "Cursor", "network"), ("copilot", "GitHub Copilot", "closed")]
+        let subscriptions = paused.map { item in
+            SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, isUnstable: true,
+                                 causeCode: "never_read", tool: item.0, lastCauseCode: item.2)
+        }
+        let model = SubscriptionRowModel.build(subscriptions: subscriptions, orderedIDs: paused.map { $0.0 }, hiddenIDs: [], tools: [],
+                                               facts: [:], isReading: { _ in true }, name: { .init($0, $0) })
+        for (language, suffix) in [(SettingsLanguage.english, "en"), (SettingsLanguage.chinese, "zh")] {
+            let view = SubscriptionRowsView(.init(model: model, language: language, mark: { _ in NSView() }, toolName: { _ in .init("", "") },
+                lockedReason: { _ in nil }, canMutate: true, canSave: true, canResetOrder: false, fixAvailable: { _ in true },
+                notInstalledExpanded: false, notices: [:], handlers: .init(), highlightedID: nil, mayRead: { _ in true }))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 420), styleMask: [.titled], backing: .buffered,
+                                  defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .aqua)
+            defer { window.close() }
+            let content = try XCTUnwrap(window.contentView)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+            NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                                         view.topAnchor.constraint(equalTo: content.topAnchor),
+                                         view.widthAnchor.constraint(equalToConstant: width)])
+            // A status line's height follows the width the first pass gives it.
+            content.layoutSubtreeIfNeeded(); content.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            let chrome = try XCTUnwrap(content.superview)
+            let bitmap = try XCTUnwrap(chrome.bitmapImageRepForCachingDisplay(in: chrome.bounds))
+            chrome.cacheDisplay(in: chrome.bounds, to: bitmap)
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                .write(to: out.appendingPathComponent("subscriptions-paused-\(suffix).png"))
         }
     }
 }
