@@ -133,13 +133,14 @@ func (b *builder) expires(to *time.Time) rows.Text {
 }
 
 // compact is the widget's return time: always rounded up, never earlier than true (D26 8). Minutes below an hour, whole
-// hours to 100, then days with one decimal: 140 h is 5.9 days.
+// hours to 100, then days with one decimal: 140 h is 5.9 days. It counts from the previewed instant, if one is asked.
 func (b *builder) compact(to *time.Time) (value, unit rows.Text) {
-	if to == nil || !to.After(b.in.Now) {
+	from := b.instant()
+	if to == nil || !to.After(from) {
 		return same("—"), rows.Text{}
 	}
 	const tenth = 144 * time.Minute // a tenth of a day
-	left := to.Sub(b.in.Now)
+	left := to.Sub(from)
 	steps := func(step time.Duration) int { return int((left + step - 1) / step) }
 	switch {
 	case left <= 59*time.Minute:
