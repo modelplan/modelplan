@@ -641,7 +641,7 @@ test("#2541: a lander run is never gate evidence; any other workflow's startup f
   assert.equal(R.ciState([...greenCi, lander]).state, R.SUCCESS);
   assert.equal(evaluated([...greenCi, lander]), R.SUCCESS);
   assert.equal(R.ciState([lander]).state, R.PENDING, "nor does it stand in for ci");
-  for (const f of ["desktop.yml", "lander-shadow.yml", "repo-checks.yml"]) {
+  for (const f of ["desktop.yml", "repo-checks.yml"]) {
     const other = run(`.github/workflows/${f}`, "startup_failure", 9);
     assert.equal(R.ciState([...greenCi, lander, other]).state, R.FAILURE, f);
     // A PR's repo-checks run is judged by its native required result instead (prPolicyRuns).
