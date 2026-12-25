@@ -188,6 +188,8 @@ import ModelPlanWire
         var emptyCard = false
         var paused = false
         var hidden = false
+        /// The first subscription is in a confirmed peak.
+        var peak = false
     }
 
     private func week(_ left: Int?, _ hours: Double? = 100) -> Window { Window(role: "weekly", left: left, resetHours: hours) }
@@ -231,6 +233,8 @@ import ModelPlanWire
                 Sub(provider: "claude", windows: [week(53)], state: "stale", value: "retained", age: 1_500),
                 Sub(provider: "kimi", windows: [week(71)]),
             ])),
+            // #3143: a confirmed peak hatches the empty cells of the bar.
+            WidgetScene(name: "peak", rows: .subs([Sub(provider: "zai", windows: [week(34)])]), peak: true),
             WidgetScene(name: "empty-none", rows: .none, empty: .noSubscriptions, emptyCard: true),
             WidgetScene(name: "empty-reading", rows: .silent, empty: .reading, emptyCard: true),
             WidgetScene(name: "empty-permission", rows: .unreadRow(consent: "unset", code: "consent_required"),
@@ -343,11 +347,35 @@ import ModelPlanWire
                 XCTAssertEqual(dock.dockView.presentedReadingsForChecks.count, subs.count, scene.name)
                 XCTAssertTrue(timed.allSatisfy { writesTime($0) }, "\(scene.name): a return time is missing")
             }
+            if scene.peak { try await deliverPeak(subs, to: app) }
             try await body(app)
         } catch { failure = error }
         app.composition.dock.close()
         await app.composition.stop()
         if let failure { throw failure }
+    }
+
+    /// The engine's cockpit reply with a confirmed peak of the first subscription, then the same rows once more: the
+    /// widget draws a peak with the next rows.
+    private func deliverPeak(_ subs: [Sub], to app: EngineDockMenuApplication) async throws {
+        let store = app.composition.store, stamp = ISO8601DateFormatter()
+        let delivery = try XCTUnwrap(store.snapshot.delivery)
+        var value = try XCTUnwrap(json("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
+        var details = try XCTUnwrap(value["details"] as? [String: Any])
+        details["peaks"] = [["rowId": try XCTUnwrap(subs.first).provider, "status": "confirmed",
+                             "startsAt": stamp.string(from: wall.addingTimeInterval(-3600)),
+                             "endsAt": stamp.string(from: wall.addingTimeInterval(3600))]]
+        value["details"] = details
+        let cockpit = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: value))
+        await store.consume(.response(requestID: .string("synthetic-peak"), .cockpit(try EngineReply(
+            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                consentGeneration: delivery.floor.generation, data: cockpit), delivery: delivery))))
+        let rows = try snapshot(subs, later: true)
+        await store.consume(.rowsChanged(try EngineReply(
+            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                consentGeneration: delivery.floor.generation, data: rows), delivery: delivery),
+            invalidRowCount: rows.projection.invalidRowCount))
+        XCTAssertEqual(app.composition.dock.dockView.tePeakIDsForChecks, [Self.ref(0)], "the peak is not drawn")
     }
 
     /// The engine's widget form for the subscriptions that have a return time: a used-up one is a dimmed mark over a bar,
@@ -412,8 +440,11 @@ import ModelPlanWire
         return try decoded(root, projection, rows: [row])
     }
 
-    private func snapshot(_ subs: [Sub]) throws -> WireRowsSnapshot {
-        let (root, projection, template) = try captured()
+    /// `later`: the next delivery of the same rows.
+    private func snapshot(_ subs: [Sub], later: Bool = false) throws -> WireRowsSnapshot {
+        let (wire, projection, template) = try captured()
+        var root = wire
+        if later { root["sequence"] = try XCTUnwrap(root["sequence"] as? Int) + 1 }
         let accountTemplate = try XCTUnwrap((template["accounts"] as? [[String: Any]])?.first)
         let windowTemplate = try XCTUnwrap((accountTemplate["windows"] as? [[String: Any]])?.first)
         let providers = try XCTUnwrap(json("desktop/tests/cockpit/fidelity/provider-surfaces.json") as? [[String: Any]])
@@ -659,6 +690,7 @@ import ModelPlanWire
             "widget-states-return": ["tile-used-up", "tile-used-up-unknown", "tile-overage"],
             "widget-states-plans": ["widget-twins", "tile-old", "tile-used-up", "tile-overage"],
             "widget-states-kept": ["tile-old", "tile-failed-must-act-kept-reading"],
+            "widget-states-peak": ["tile-peak"],
             "widget-states-empty-none": ["widget-none"],
             "widget-states-empty-reading": ["widget-reading"],
             "widget-states-empty-all-hidden": ["widget-all-hidden"],

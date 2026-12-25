@@ -1380,7 +1380,9 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
 // .github/workflows/data-sync.yml opens a PR as the github-actions bot. That PR is admitted, instead of failing
 // the trusted-same-repository rule, only when every check below holds; the verdict and CI rules still apply.
 // pr.user is the PR author. `sync` is read by evaluate.mjs: {run: the workflow run named by the branch, commit:
-// the head commit}. A PR that does not pass stays "not a trusted same-repository PR" as before.
+// the head commit, mirror: the byte comparison with the published release (open-data.mjs readMirror)}. A PR that does not pass stays
+// "not a trusted same-repository PR" as before. #3183: a mirror that equals its release needs no model review; one that does not, or
+// whose release cannot be read, stays closed whatever a review says. A high-risk label still asks for its two reviews.
 export const DATA_SYNC = Object.freeze({
   bot: { login: "github-actions[bot]", id: 41898282 },
   workflow: ".github/workflows/data-sync.yml",
@@ -1396,6 +1398,9 @@ export function dataSyncRunId(pr) {
   const m = DATA_SYNC.branch.exec(pr.head?.ref ?? "");
   return m ? Number(m[1]) : null;
 }
+
+// The release the branch name claims, or null. The gate compares data/ with that release (open-data.mjs readMirror, #3183).
+export const mirrorVersion = (pr) => (dataSyncRunId(pr) ? /^data\/sync-(\d+\.\d+\.\d+)-\d+$/.exec(pr.head.ref)?.[1] ?? null : null);
 
 // Returns null when the PR is an admitted data-sync PR, else the first reason it is not.
 export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM_TIERS, requireVerdict = true }) {
@@ -1441,7 +1446,7 @@ export const highRiskLabel = (labels = []) =>
 
 // pr: REST pull request; items: feed(); files: REST PR files; runs/statuses: CI at the head;
 // verifiedEdge(old, new): carry proof; proveMainMerges(old, new): auto-carry proof (autoCarry); conf: parsed design-paths.conf; members: a train's member PRs;
-// tiers: parseTiers(); sync: dataSyncRunId's run and head commit (see dataSyncProblem).
+// tiers: parseTiers(); sync: dataSyncRunId's run and head commit, and the mirror comparison (see DATA_SYNC).
 // glmFallbackUntil/now: the GLM-out fallback window (parseFallbackUntil); null keeps it closed.
 // glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
 // guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
@@ -1493,10 +1498,13 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   }
   // Only the trusted account's own same-repository PRs land; a stranger's or a fork PR waits for the coordinator.
   // Narrow exception: a data-sync PR from the github-actions bot (dataSyncProblem); the gates below still apply.
-  let dataSync = false;
+  let dataSync = false, mirrored = false;
   if (!isTrusted(pr.user) || pr.head.repo?.full_name !== pr.base.repo.full_name) {
-    const problem = dataSyncRunId(pr) ? dataSyncProblem({ pr, files, items, sync, glmTiers, requireVerdict: !connectorScope }) : "not data-sync";
+    const mirror = sync?.mirror ?? null, unproven = !!mirror && mirror.state !== SUCCESS;
+    mirrored = mirror?.state === SUCCESS && !highRisk;
+    const problem = dataSyncRunId(pr) ? dataSyncProblem({ pr, files, items, sync, glmTiers, requireVerdict: !connectorScope && !mirrored && !unproven }) : "not data-sync";
     if (problem) return res(FAILURE, dataSyncRunId(pr) ? `data-sync PR not admitted: ${problem}` : "not a trusted same-repository PR; coordinator decides");
+    if (unproven) return res(mirror.state === PENDING ? PENDING : FAILURE, `data mirror not proven: ${mirror.why}`);
     dataSync = true;
   }
   const design = designTouch(files, conf, filesComplete);
@@ -1551,8 +1559,9 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // Advisory notes, shortest and most useful first, so the 140-character description keeps them.
   const notes = [...allLanes].filter(([l, v]) => v === "block" && !lanes.has(l)).map(([l]) => `${l} block`);
   if (sticky) notes.unshift(`reviewer ${sticky}`);
-  if (tier !== 0) notes.push(route.cls === NORMAL ? "D482 normal: GLM counts" : `D482 important (${route.why.slice(0, 60)})`);
-  if (codex && tier !== 0 && codex.state === "pending") notes.push(`codex: ${codex.why}`);
+  if (mirrored) notes.push(sync.mirror.why);
+  else if (tier !== 0) notes.push(route.cls === NORMAL ? "D482 normal: GLM counts" : `D482 important (${route.why.slice(0, 60)})`);
+  if (codex && !mirrored && tier !== 0 && codex.state === "pending") notes.push(`codex: ${codex.why}`);
   if (codex && !codexCounts && codex.state === "pass") notes.push("codex pass (advice)");
   if (tier !== 0 && glmInScope(paths)) {
     const g = glmVerdict(items, head, fb);
@@ -1585,7 +1594,9 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     : `fresh Codex review (${codex.why}): ${claude ? "add label review:codex" : highRisk ? "asked once, else push" : "asked once, then fallback"}`;
   const missing = [];
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
-  if (rv.connectorOnly) {
+  if (mirrored) {
+    // #3183: every byte below data/ is the published release's, which was reviewed upstream. A block above still blocks.
+  } else if (rv.connectorOnly) {
     if (!merged([CODEX_LANE]) && !claudeAdmits) missing.push(cleanCodex ?? (claude ? `readable Codex findings (${codex?.why ?? "not read"})` : "clean Codex review at the exact head"));
   } else if (lo && !highRisk && (tier === 1 || tier === 2)) {
     // D870: both results at the exact head. Connector: clean (or its own timeout passed, so the local verdict alone decides); local: a local Sol merge.

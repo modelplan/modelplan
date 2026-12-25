@@ -101,6 +101,36 @@ func Lookup(home, name string, extra ...string) (string, error) {
 	return "", nil
 }
 
+// LookupForChild is Lookup for a tool that a child of ModelPlan looks up and starts itself (CodexBar
+// runs kiro-cli), so Command never sees that start. Which copy the child takes is not known: one copy on
+// PATH or in the usual folders that ModelPlan would not start refuses them all (#2985). Otherwise it
+// returns the copy the child should find first, "" when there is none.
+func LookupForChild(ctx context.Context, home, name string) (string, error) {
+	found := ""
+	var unjudged error
+	for _, d := range append(filepath.SplitList(os.Getenv("PATH")), SearchDirs(home)...) {
+		if d == "" || !filepath.IsAbs(d) {
+			continue
+		}
+		p := filepath.Join(d, name)
+		if !executable(p) {
+			continue
+		}
+		if InsideOtherApp(p) {
+			return "", ErrInsideAppBundle
+		}
+		if err := unjudgedRefusal(ctx, p); err != nil {
+			unjudged = err
+		} else if found == "" {
+			found = p
+		}
+	}
+	if unjudged != nil {
+		return "", unjudged
+	}
+	return found, nil
+}
+
 // Find is Lookup without the reason: "" when no runnable CLI is installed.
 func Find(home, name string, extra ...string) string {
 	p, _ := Lookup(home, name, extra...)
