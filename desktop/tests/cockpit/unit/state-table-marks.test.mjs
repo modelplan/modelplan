@@ -38,6 +38,10 @@ function falseMarks(rows, titles, { row, fails }) {
     silent: rows.filter(row => failing.has(row.id) && !Object.hasOwn(row, 'code_differs')).map(({ id }) => id) };
 }
 
+/** What the rule says about one row. The two tests of the sides ask only about their own row, so a fault in a committed
+ *  table turns the table's own test red, with its repair, and not these as well. */
+const about = (rows, titles, spec, id) => Object.entries(falseMarks(rows, titles, spec)).filter(([, ids]) => ids.includes(id)).map(([key]) => key);
+
 let listed;
 function titles(file) {
   if (!listed) {
@@ -72,9 +76,9 @@ for (const [name, spec] of Object.entries(SPECS)) {
     const rows = readTable(name), all = titles(spec.file);
     const right = rows.find(row => !Object.hasOwn(row, 'code_differs') && !all.some(title => spec.row.exec(title)?.[1] === row.id && spec.fails.test(title)));
     const kept = rows.map(row => row === right ? { ...row, code_differs: 'Code writes other words.' } : row);
-    assert.deepEqual(falseMarks(kept, all, spec), { met: [right.id], unchecked: [], silent: [] });
-    assert.deepEqual(falseMarks(rows, all, spec), { met: [], unchecked: [], silent: [] });
-    assert.deepEqual(falseMarks([...rows, { id: 'new-row', code_differs: 'Code differs.' }], all, spec), { met: [], unchecked: ['new-row'], silent: [] });
+    assert.deepEqual(about(kept, all, spec, right.id), ['met']);
+    assert.deepEqual(about(rows, all, spec, right.id), []);
+    assert.deepEqual(about([...rows, { id: 'new-row', code_differs: 'Code differs.' }], all, spec, 'new-row'), ['unchecked']);
   });
 
   // A silent deletion: the key is gone and the spec still expects the difference.
@@ -83,7 +87,8 @@ for (const [name, spec] of Object.entries(SPECS)) {
     const differs = rows.find(row => row.code_differs && all.some(title => spec.row.exec(title)?.[1] === row.id && spec.fails.test(title)));
     const { code_differs: _mark, ...bare } = differs;
     const deleted = rows.map(row => row === differs ? bare : row);
-    assert.deepEqual(falseMarks(deleted, all, spec), { met: [], unchecked: [], silent: [differs.id] });
+    assert.deepEqual(about(rows, all, spec, differs.id), []);
+    assert.deepEqual(about(deleted, all, spec, differs.id), ['silent']);
   });
 }
 
