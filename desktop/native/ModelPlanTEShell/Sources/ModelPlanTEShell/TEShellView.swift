@@ -20,6 +20,11 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   var visibilityOverride: TEShellRedraw.Visibility?
   var refusesDrawable = false
   private(set) var retryCount = 0
+  /// #2083: the lamp follows the Deck's window. At rest and with the setting off it has no timer and asks for no draw.
+  private(set) var light = TEDeckLightFollower()
+  private var lightTimer: Timer?
+  private(set) var lightDrawRequests = 0
+  var isLightTickingForTests: Bool { lightTimer != nil }
   private let brandMarks: [String: NSImage]?
   private let brandMark = NSImageView(frame: .zero)
 
@@ -90,7 +95,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     brandMark.frame = NSRect(x: left, y: bottom, width: CGFloat(mark.w) * scale, height: height)
   }
 
-  deinit { ticker?.invalidate(); retry?.invalidate() }
+  deinit { ticker?.invalidate(); retry?.invalidate(); lightTimer?.invalidate() }
 
   public func apply(pressed: [String: TEPressKind], lamps: [String: TEShellAnimator.LampColor],
                     knobAngle: Double?, leverPosition: Double?, focus: String?, reduceMotion: Bool) {
@@ -163,6 +168,32 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     RunLoop.main.add(timer, forMode: .common)
   }
 
+  public func moveLight(to lamp: TEDeckLight.Lamp, _ motion: TEDeckLight.Motion) {
+    let now = ProcessInfo.processInfo.systemUptime
+    switch motion {
+    case .follow: if light.follow(lamp, at: now) { requestLightDraw() }
+    case .settle: light.settle(lamp, at: now)
+    case .jump: if light.set(lamp, at: now) { requestLightDraw() }
+    }
+    guard light.isSettling else { lightTimer?.invalidate(); lightTimer = nil; return }
+    guard lightTimer == nil else { return }
+    let timer = Timer(timeInterval: TEDeckLightFollower.tick, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.tickLight() }
+    }
+    lightTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+
+  private func tickLight() {
+    if light.tick(at: ProcessInfo.processInfo.systemUptime) { requestLightDraw() }
+    if !light.isSettling { lightTimer?.invalidate(); lightTimer = nil }
+  }
+
+  private func requestLightDraw() {
+    lightDrawRequests += 1
+    requestDraw()
+  }
+
   public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { requestDraw() }
 
   private func requestDraw() {
@@ -213,7 +244,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       return
     }
     let dpr = Double(drawableSize.width) / scene.canvasPoints.width
-    do { try renderer.encode(scene, dpr: dpr, into: pass, commandBuffer: cb, frame: frameState, layout: surface) }
+    do { try renderer.encode(scene, dpr: dpr, into: pass, commandBuffer: cb, frame: frameState, layout: surface, lamp: light.drawn) }
     catch { assertionFailure(String(describing: error)); return }
     drawCount += 1
     scheduleRetry(after: nil)

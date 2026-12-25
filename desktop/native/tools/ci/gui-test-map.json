@@ -598,6 +598,7 @@
         "app-integration": [
           "CockpitDetachedDeckTests",
           "CockpitMetalDragTests",
+          "DeckLightDragTests",
           "CommunityCockpitEntryTests",
           "NativeDeckMountTests"
         ]
