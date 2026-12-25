@@ -222,6 +222,16 @@ func loadReadBefore(cache, tool string) (rows.Established, bool) {
 	return rows.Established{SubscriptionRefs: refs[:min(len(refs), readBeforeMaxRefs)], ReadAt: record.ReadAt}, true
 }
 
+// forgetReadBeforeAccounts keeps the fact that the tool was read and drops whose readings they were: after a change of
+// login or grant they may be another account's. A reader stores that when it sees the change, because its next read no
+// longer does.
+func forgetReadBeforeAccounts(cache, tool string) error {
+	if _, ok := loadReadBefore(cache, tool); !ok {
+		return nil
+	}
+	return writeReadBefore(readBeforePath(cache, tool), readBefore{SubscriptionRefs: []string{}})
+}
+
 // AddReadBefore adds the recorded tools to in.Established. An entry the report proved itself stands: it
 // knows more about the account. The references are left out once the login or the grant changed, because
 // they may then be another account's.

@@ -2,6 +2,8 @@
 package quota
 
 import (
+	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,6 +24,72 @@ func d943Projection(tool string, surfaces []rows.Surface, state rows.ValueState,
 }
 
 var d943Dock = []rows.Surface{rows.SurfaceDock, rows.SurfaceSettings}
+
+// The same when the first read of the other account succeeds and no view draws it.
+func TestD943AnotherAccountsReadingErasesTheReferences(t *testing.T) {
+	p, token := kimiLoginTestPaths(t)
+	mode, hits := "ok", 0
+	kimiLoginServer(t, token, &mode, &hits)
+	if err := RefreshNative(context.Background(), p, kimiNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeReadBefore(readBeforePath(p.Cache, "kimi"), readBefore{SubscriptionRefs: []string{"00000000000000a1"}}); err != nil {
+		t.Fatal(err)
+	}
+	other := "e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"synthetic-other-account"}`)) + ".synthetic-signature"
+	path := filepath.Join(p.ReaderAccess.Grants["kimi"].Profiles[0].Root, "credentials", "kimi-code.json")
+	if err := os.WriteFile(path, []byte(`{"access_token":"`+other+`","expires_at":4102444800}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kimiLoginServer(t, other, &mode, &hits)
+	if err := RefreshNative(context.Background(), p, kimiNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := loadReaderState(p.Cache, "kimi")
+	if e, ok := loadReadBefore(p.Cache, "kimi"); hits != 2 || s.Entries[0].Status != "ok" || !ok || len(e.SubscriptionRefs) != 0 {
+		t.Fatalf("after another account's reading: hits %d, %s, %+v %t", hits, s.Entries[0].Status, e, ok)
+	}
+}
+
+// A reader that sees another login stores that the recorded references may not be its account's: the next failed read
+// no longer says the login changed.
+func TestD943ALoginChangeErasesTheReferencesForGood(t *testing.T) {
+	const ref = "00000000000000a1"
+	for _, switched := range []bool{true, false} {
+		p, token := kimiLoginTestPaths(t)
+		mode, hits := "ok", 0
+		kimiLoginServer(t, token, &mode, &hits)
+		refresh := func(after time.Duration) {
+			t.Helper()
+			if err := RefreshNative(context.Background(), p, kimiNow.Add(after)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		refresh(0)
+		if err := writeReadBefore(readBeforePath(p.Cache, "kimi"), readBefore{SubscriptionRefs: []string{ref}, ReadAt: map[string]time.Time{ref: kimiNow}}); err != nil {
+			t.Fatal(err)
+		}
+		mode = "rejected"
+		if switched {
+			path := filepath.Join(p.ReaderAccess.Grants["kimi"].Profiles[0].Root, "credentials", "kimi-code.json")
+			if err := os.WriteFile(path, []byte(`{"access_token":"synthetic-other-expired","expires_at":1}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, after := range []time.Duration{time.Hour, 3 * time.Hour} {
+			refresh(after)
+			in := rows.Input{Consents: []rows.ConsentRecord{{ToolID: "kimi"}}}
+			AddReadBefore(&in, p.Cache)
+			e, ok := in.Established["kimi"]
+			if !ok || switched && (len(e.SubscriptionRefs) != 0 || len(e.ReadAt) != 0) || !switched && !slices.Equal(e.SubscriptionRefs, []string{ref}) {
+				t.Fatalf("switched=%t, after %v: %+v %t", switched, after, e, ok)
+			}
+		}
+		if s, _ := loadReaderState(p.Cache, "kimi"); len(s.Entries) != 1 || s.Entries[0].LoginChanged {
+			t.Fatalf("switched=%t: the second failure was to say no change: %+v", switched, s.Entries)
+		}
+	}
+}
 
 // D943: every withdrawal of any scope of a tool, its local history included, erases "read before on this
 // Mac" with the history it is derived from, and leaves other tools' facts alone.
