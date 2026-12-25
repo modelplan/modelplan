@@ -205,7 +205,7 @@ func (b *builder) windowLane(m member, w *rows.Window) *wire.SurfaceLane {
 	return out
 }
 
-// reserve is the row of banked resets. A list that is not complete states no expiry but the earliest one it names itself.
+// reserve is the row of banked resets. The rows state a first expiry only for a complete list.
 func (b *builder) reserve(m member) *wire.SurfaceReserve {
 	cards := m.account.ResetCards
 	if cards == nil || cards.Count == nil || *cards.Count <= 0 {
@@ -213,19 +213,7 @@ func (b *builder) reserve(m member) *wire.SurfaceReserve {
 	}
 	n := same(strconv.Itoa(*cards.Count))
 	out := &wire.SurfaceReserve{Name: text("储备", "Reserve"), Value: wordf("%s 次", "%s×", n)}
-	ends := []*time.Time{cards.EarliestExpiresAt}
-	if !cards.Truncated && cards.State == rows.ResetCardComplete {
-		for _, item := range cards.Items {
-			ends = append(ends, item.ExpiresAt)
-		}
-	}
-	var first *time.Time
-	for _, at := range ends {
-		if at != nil && at.After(b.in.Now) && (first == nil || at.Before(*first)) {
-			first = at
-		}
-	}
-	if first != nil {
+	if first := cards.EarliestExpiresAt; first != nil && first.After(b.in.Now) {
 		b.wake(*first)
 		local := first.In(b.in.Zone)
 		when := text(local.Format("1月2日"), local.Format("Jan 2"))

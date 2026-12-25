@@ -40,6 +40,7 @@ type sub struct {
 	failed     string
 	balance    *float64
 	reserve    int
+	lapses     *time.Time // when the first banked reset lapses
 	running    bool
 	consent    rows.Consent // default allowed
 	unread     bool         // allowed, never read
@@ -116,6 +117,12 @@ func project(subs ...sub) rows.Projection {
 		if s.reserve > 0 {
 			account.ResetCards = &rows.ResetCards{State: rows.ResetCardPartial, Count: &s.reserve, Truncated: true,
 				Sources: []rows.ResetCardSource{{Source: rows.ResetCardCodexAccount, ObservedAt: *observed}}}
+		}
+		if s.lapses != nil { // a complete list, the only kind that states its first expiry
+			account.ResetCards.State, account.ResetCards.Truncated = rows.ResetCardComplete, false
+			for n := range s.reserve {
+				account.ResetCards.Items = append(account.ResetCards.Items, rows.ResetCardItem{ID: fmt.Sprintf("%064x", n+1), ExpiresAt: ptr(s.lapses.Add(time.Duration(n) * day))})
+			}
 		}
 		if s.running {
 			input.Activities = append(input.Activities, rows.ActivityInput{ToolID: s.tool, SubscriptionRef: ref, SessionRef: "aaaaaaaaaaaaaaaa", BindingVerified: true,
