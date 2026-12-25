@@ -373,8 +373,10 @@ private actor KeyEngine: EngineClient {
         let editor = SettingsEditor(store: store)
         await editor.reload()
         let id = "0123456789abcdef"
+        let other = "fedcba9876543210"
         var context = editor.context
-        context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), source: .fresh, tool: "codex")]
+        context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), source: .fresh, tool: "codex"),
+                                 .init(id: other, name: .init("Claude", "Claude"), source: .fresh, tool: "claude")]
         editor.update(context: context)
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
@@ -421,13 +423,19 @@ private actor KeyEngine: EngineClient {
         XCTAssertEqual(try stored.preferences.presentedSubscriptionIDs([id]), [])
         XCTAssertNil(stored.preferences.te.dismissedSubscriptions)
         let managed = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
-        XCTAssertEqual(managed.first?["actions"] as? [String], ["restore"])
+        XCTAssertEqual(managed.first?["actions"] as? [String], ["move", "alias", "restore"])
         XCTAssertTrue(entry.controller.isAllowed(scope.scope))
+
+        manager.move(tool: id, to: other, window: window)
+        try await until {
+            (try? editor.snapshot?.preferences.presentedSubscriptionIDs([id, other], includingHidden: true)) == [other, id]
+        }
+        XCTAssertTrue(isHidden())
 
         manager.perform(tool: id, action: "restore", window: window)
         try await until { !isHidden() }
         let restored = await editor.store.snapshot()
-        XCTAssertEqual(try restored.preferences.presentedSubscriptionIDs([id]), [id])
+        XCTAssertEqual(try restored.preferences.presentedSubscriptionIDs([id, other]), [other, id])
         XCTAssertTrue(entry.controller.isAllowed(scope.scope))
     }
 

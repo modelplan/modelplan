@@ -235,12 +235,15 @@ const MAX_BODY_CHARS = 8000;
 const MAX_EARLIER_CHARS = 6000;
 
 // Generated, reproducible files whose diff is left out of the review request (the request budget is characters and a
-// bundle diff alone can be larger than all of it). Each entry names the CI check that proves the committed file matches
-// its sources: ci.yml job `codex`, steps "The Node 22/24 bundle and its notices are committed as built"
-// (`npm run build` in codex/, then `git diff --exit-code`). Keep this list explicit; the pattern rules below it (D428) are
+// bundle diff alone can be larger than all of it). Each entry names the command that writes the file and the CI check that
+// proves the committed file matches its sources: ci.yml job `codex`, steps "The Node 22/24 bundle and its notices are
+// committed as built" (`npm run build` in codex/, then `git diff --exit-code`); ci.yml job `cli`, step "CLI tests"
+// (`go test ./...` compares the program's output with the committed file byte for byte). Keep this list explicit; the pattern rules below it (D428) are
 // the only other way a file is left out.
 export const GENERATED_DIFF_OMITTED = Object.freeze({
   "codex/server.bundle.mjs": "`npm run build` in codex/ and checked by the ci.yml `codex` job (committed-as-built steps)",
+  "schema/app-cli/surfaces/scenes.json": "`go test ./internal/surfaces -args -update-surfaces` in cli/ and checked by the ci.yml `cli` job (TestScenesMatchTheGoldenFile)",
+  "desktop/tests/shared/provider-surfaces.json": "`MODELPLAN_UPDATE_PROVIDER_SURFACES=1 go test ./cmd/modelplan -run '^TestProviderSurfaceWire$'` in cli/ and checked by the ci.yml `cli` job (TestProviderSurfaceWire)",
 });
 
 // Paths whose diff is left out of the budget by rule (D428): binary baselines, generated wire code and capture files.
