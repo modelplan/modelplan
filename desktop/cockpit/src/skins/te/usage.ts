@@ -10,6 +10,7 @@ import { teHomeQuotaWords } from '../../strings/te/quota.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
+import { providerCatalogue } from '../../../generated/providers.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 import { historyNotCounted, historyUnread, historySettingsOffer, historyWaiting, localCountUnit, localCountWindows, missingUsageWords, noUsageSource, providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
@@ -335,29 +336,46 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
   const localEntries = currentDay || retained ? localCountWindows(data, rows, selected, range) : [];
   const countRefs = new Set(localEntries.flatMap(entry => entry.source.subscriptionRef ? [entry.source.subscriptionRef] : []));
-  const entries = selected ? single.map(([id, value]) =>
-    line(selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id) ?? id, selected, value, !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
-    visible.filter(row => totals.has(row.id) || !countRefs.has(row.id)).map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id),
-      total.tokens > 0 && totals.has(row.id) ? 100 * totals.get(row.id)!.tokens / total.tokens : null));
-
-  for (const {source, window} of localEntries) {
-    // Keep unlike count measures and ledger cost totals separate. An unbound source
-    // appears only in All; no synthetic quota row or session is needed.
-    const ref = source.subscriptionRef ?? source.source;
-    const row = rows.find(candidate => candidate.id === ref);
-    if (row && !selected && !visible.some(candidate => candidate.id === ref)) continue;
-    // Unreadable names have no row (#2113), but a source without a quota row keeps its total.
-    const named = window.models.filter(entry => entry.model !== 'unknown');
-    const total = [{model: '', tokens: window.tokens ?? 0}];
-    const entriesToShow = selected ? (named.length ? named : total) : row || !named.length ? total : named;
-    for (const entry of entriesToShow) {
-      const name = entry.model ? names.get(entry.model)?.name ?? entry.model : row ? row.row.name[locale === 'en' ? 'en' : 'zh'] : source.source;
-      const key = ref + (selected && entry.model ? ':' + entry.model : '');
-      const [digits, suffix] = usageNumber(entry.tokens);
-      entries.push(`<div class="te-usage-row" role="row"><div class="te-usage-name" role="rowheader">${nameHTML(name, 'b')}</div>
-        <div role="cell"></div><div role="cell"><span class="te-value" data-reading="${html('usage:' + range + ':' + key)}" ${retained ? '' : `data-reading-value="${entry.tokens}"`}>
+  // While the page lists a local count, the shares have an incomplete base, so none is drawn.
+  const listsLocal = localEntries.some(({ source }) => selected || !source.subscriptionRef || visible.some(row => row.id === source.subscriptionRef));
+  const rowName = (row: QuotaRow) => locale === 'en' ? row.row.name.en : row.row.name.zh;
+  const planName = (row: QuotaRow) => observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '';
+  // Keep unlike count measures and ledger cost totals separate.
+  const localRow = (key: string, head: string, window: typeof localEntries[number]['window'], partial: boolean, tokens: number) => {
+    const [digits, suffix] = usageNumber(tokens);
+    return `<div class="te-usage-row" role="row"><div class="te-usage-name" role="rowheader">${head}</div>
+        <div role="cell"></div><div role="cell"><span class="te-value" data-reading="${html('usage:' + range + ':' + key)}" ${retained ? '' : `data-reading-value="${tokens}"`}>
         <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
-        <small class="te-usage-caption te-local-caption">${html(window.measure === 'input-output' ? words.captionInputOutput : localCountUnit(window.measure, locale))} · ${html(source.availability === 'partial' ? words.incomplete : words.localObserved)}</small></span></div><div role="cell"></div></div>`);
+        <small class="te-usage-caption te-local-caption">${html(window.measure === 'input-output' ? words.captionInputOutput : localCountUnit(window.measure, locale))} · ${html(partial ? words.incomplete : words.localObserved)}</small></span></div><div role="cell"></div></div>`;
+  };
+  const entries: string[] = [];
+  if (selected) {
+    for (const [id, value] of single)
+      entries.push(line(selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id) ?? id, selected, value,
+        !listsLocal && !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id));
+    for (const { source, window } of localEntries) {
+      // Unreadable names have no row (#2113); without a readable one the tool's own row keeps the count.
+      const named = window.models.filter(entry => entry.model !== 'unknown');
+      for (const entry of named.length ? named : [{ model: '', tokens: window.tokens ?? 0 }])
+        entries.push(localRow(selected.id + (entry.model ? ':' + entry.model : ''),
+          nameHTML(entry.model ? names.get(entry.model)?.name ?? entry.model : rowName(selected), 'b'),
+          window, source.availability === 'partial', entry.tokens));
+    }
+  } else {
+    // A subscription's local count stands in its own place, under the same name cell as any other subscription row.
+    for (const row of visible) {
+      if (totals.has(row.id) || !countRefs.has(row.id)) entries.push(line(row.id, rowName(row), row, totals.get(row.id),
+        !listsLocal && total.tokens > 0 && totals.has(row.id) ? 100 * totals.get(row.id)!.tokens / total.tokens : null));
+      for (const { source, window } of localEntries.filter(entry => entry.source.subscriptionRef === row.id))
+        entries.push(localRow(row.id, `${brand(row)}${nameHTML(rowName(row), 'b')}${nameHTML(planName(row), 'small')}`,
+          window, source.availability === 'partial', window.tokens ?? 0));
+    }
+    // A count without a subscription is one row of its tool, holding the window's total.
+    for (const { source, window } of localEntries.filter(entry => !entry.source.subscriptionRef)) {
+      const tool = data?.projection?.rows.find(row => row.id === source.source)?.name ??
+        providerCatalogue.providers.find(provider => provider.id === source.source || (provider.countSources as readonly string[]).includes(source.source));
+      entries.push(localRow(source.source, nameHTML(tool ? locale === 'en' ? tool.en : tool.zh : source.source, 'b'),
+        window, source.availability === 'partial', window.tokens ?? 0));
     }
   }
 
@@ -422,7 +440,12 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const unit = usageUnit === 'total' ? words.tokens : words.output;
   const allTotal = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) : '';
   // The first line of the lower area states the page's answer; what qualifies it stands grey at the right edge.
-  const conclusion = rangeLabel + (hasTotals ? ' ' + amount(total) + ' ' + unit : '');
+  const own = selected && !hasTotals && localEntries.length === 1 ? localEntries[0]!.window : undefined;
+  const conclusion = rangeLabel + (hasTotals ? ' ' + amount(total) + ' ' + unit : own ?
+    ' ' + usageNumber(own.tokens ?? 0).join('') + ' ' + (own.measure === 'output' ? words.output : words.tokens) : '');
+  // Unreadable names and models past the wire's bound have no row.
+  const someModelsMissing = !!own && own.models.some(entry => entry.model !== 'unknown') &&
+    own.models.reduce((sum, entry) => sum + (entry.model === 'unknown' ? 0 : entry.tokens), 0) < (own.tokens ?? 0);
   const estimate = price ? price + ' ' + words.estimate : '';
   // The engine decides whether the publication behind these prices is stale (cost.publicationStale); this page only says so.
   const staleLabel = price && cost?.publicationStale ? `<span data-role="te-usage-price-stale">${html(words.priceStale)}</span>` : '';
@@ -444,7 +467,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
     lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-range="${range}"${foot ? ' data-foot' : ''}>
       <h2>${conclusion} <small>${qualifiers.filter(Boolean).join(' · ')}</small></h2>
-      ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>` : `<p class="te-muted">${selected && chartBindings ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : historySettingsOffer(notice, locale) || `<p class="te-muted">${localEntries.length ? [waiting.markup, words.localObserved].filter(Boolean).join(' · ') : !notice && waiting.markup || html(notice ??
+      ${hasTotals ? (chartScoped ? `<div class="te-usage-bars">${chart}</div>` : `<p class="te-muted">${selected && chartBindings ? words.noAccountBreakdown : words.noTimeBreakdown}</p>`) : historySettingsOffer(notice, locale) || `<p class="te-muted">${localEntries.length ? [waiting.markup, words.localObserved, someModelsMissing ? words.someModelsMissing : ''].filter(Boolean).join(' · ') : !notice && waiting.markup || html(notice ??
         // Models listed above are recorded use; only their time breakdown is missing.
         (single.length ? words.noAccountBreakdown : uncounted.notice ? words.historyNotCounted : nothing ?? (range === 'today' && !currentDay ? words.noToday : words.empty)))}</p>`}
       ${foot ? `<p class="te-muted te-usage-waiting" data-role="te-usage-waiting">${foot}</p>` : ''}</section>`,

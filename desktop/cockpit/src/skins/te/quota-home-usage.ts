@@ -9,11 +9,11 @@ import { teHomeQuotaWords } from '../../strings/te/quota.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
-import { modelKeys, type QuotaRow } from './quota.js';
+import { modelKeys, publishedModelLookup, type QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
 import { subscriptionUsageTotals } from './usage.js';
-import { addLocalCounts, localCountUnit, missingUsageWords, quotaUsageView, usageNumber, vendorDoesNotReportUsage } from './usage-data.js';
+import { addLocalCounts, localCountUnit, localCountWindows, missingUsageWords, quotaUsageView, usageNumber, vendorDoesNotReportUsage } from './usage-data.js';
 
 export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number, now = countedAt) {
   const all = homeUsage(c, currentDay, countedAt, c.tapeHome ?? c.range, now);
@@ -89,7 +89,16 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     if (!usage || usage.tokens === 0) return '';
     // The row's own range ranks its models and says which effort ran; c.models follows the lever.
     const keys = c.model ? modelKeys(c.model.data, [row], committedRange, now, false, currentDay) : [];
-    const model = keys[0];
+    let model = keys[0] as typeof keys[number] | undefined;
+    if (usage.localObserved) {
+      // A local count names a top model only when what it cannot name (unknown, unpublished, past the wire's bound) is smaller.
+      const window = localCountWindows(c.model?.data, [row], row, committedRange)[0]?.window;
+      const published = publishedModelLookup(c.model?.data.details);
+      const named = window?.models.filter(entry => published.has(entry.model)) ?? [];
+      const top = named.reduce((best, entry) => entry.tokens > (best?.tokens ?? 0) ? entry : best, named[0]);
+      const unnamed = (window?.tokens ?? 0) - named.reduce((sum, entry) => sum + entry.tokens, 0);
+      model = top && unnamed < top.tokens ? keys.find(key => key.model.id === top.model) : undefined;
+    }
     const effort = model?.current ? effortMark(model.current) : '';
     const star = effort && model?.current === model?.model.recommended ? '<i>★</i>' : '';
     // A local count is a narrower observation than the ledger's figures, so it takes no part in shares.

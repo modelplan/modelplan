@@ -53,7 +53,7 @@ test('local count windows exclude unsupported coverage, availability and measure
   }, [row], row, 'today'), []);
 });
 
-test('TE Usage gives unreadable local count models no row and keeps a row-less total', () => {
+test('TE Usage gives an unbound count one row under its tool, whatever its model names', () => {
   const window = { measure: 'reader-total', tokens: 42,
     models: [{ model: 'synthetic-model', tokens: 37 }, { model: 'unknown', tokens: 5 }] };
   const source = { source: 'kimi', subscriptionRef: null, availability: 'ok', today: window };
@@ -61,11 +61,13 @@ test('TE Usage gives unreadable local count models no row and keeps a row-less t
   const now = Date.parse('2026-12-18T12:00:00Z');
   const render = () => usageHTML(data, [], [], undefined, [], now, now, 'today', 'en', () => '', () => '', () => '').top;
 
-  assert.match(render(), /synthetic-model/);
-  assert.doesNotMatch(render(), />unknown</);
-  window.models = [{ model: 'unknown', tokens: 42 }];
-  assert.match(render(), />kimi</);
-  assert.doesNotMatch(render(), />unknown</);
+  // One row for the tool, holding the window's total: no model name, readable or not.
+  for (const models of [window.models, [{ model: 'unknown', tokens: 42 }]]) {
+    window.models = models;
+    assert.match(render(), />Kimi Code</);
+    assert.match(render(), /data-reading-value="42"/);
+    assert.doesNotMatch(render(), />unknown<|synthetic-model/);
+  }
 });
 
 test('TE Where shows the local count notice the way it shows other session notices', () => {
@@ -233,4 +235,71 @@ test('incomplete history says so on Quota, and Usage keeps a figure for unreadab
   assert.match(column(), /Observed locally · Local history is incomplete"/);
   source.today.models = [{ model: 'unknown', tokens: 9300 }];
   assert.match(usageHTML(data, rows, rows, rows[0], [], now, now, 'today', 'en', blank, blank, blank).top, /9\.3<sup>K/);
+});
+
+// Design review round 2 of the local counts (#2400): what a page with local counts says and leaves out.
+const countScene = async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+  const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+  const now = Date.parse('2026-11-04T12:00:00Z'), blank = () => '';
+  const data = engineProviders()['kimi-local-counts'].display;
+  const [base] = data.details.publication?.models ?? data.details.publishedModels;
+  const published = { ...base, id: 'fixture-counted', name: 'Counted Model' };
+  (data.details.publishedModels ??= []).push(published);
+  const rows = quotaRows(data, now);
+  const [source] = data.history.localCounts;
+  const count = (named, unknown) => {
+    source.today = source.recent7d = source.recent30d = { measure: 'reader-total', tokens: named + unknown,
+      models: [{ model: published.id, tokens: named }, { model: 'unknown', tokens: unknown }] };
+  };
+  const usage = (locale, selected) => usageHTML(data, rows, rows, selected, [], now, now, 'today', locale, blank, blank, blank);
+  const detail = locale => renderHomeUsage({ appearance: { locale }, range: 'today', rows, models: [], model: { data }, text: key => key },
+    true, now).detailRows(rows[0]).join('');
+  return { data, rows, source, published, count, usage, detail };
+};
+
+test('a selected subscription totals its own count and says when models are not listed', async () => {
+  const { rows, count, usage } = await countScene();
+  count(12_600, 400_000);
+  for (const [locale, line] of [['en', 'Some models not listed'], ['zh-CN', '部分型号未列出']]) {
+    const page = usage(locale, rows[0]);
+    assert.match(page.lower, /412\.6K token/, locale);
+    assert.ok(page.lower.includes(line), locale);
+  }
+  count(412_600, 0);
+  assert.doesNotMatch(usage('en', rows[0]).lower, /not listed/);
+});
+
+test('Quota names no top model when the unnamed tokens are at least as large', async () => {
+  const { count, detail } = await countScene();
+  count(12_600, 400_000);
+  assert.doesNotMatch(detail('en'), /Top model/);
+  assert.doesNotMatch(detail('zh-CN'), /主力/);
+  assert.match(detail('en'), /data-act="page1"/);
+  count(400_000, 12_600);
+  assert.match(detail('en'), /Top model Counted Model/);
+});
+
+test('counts without a subscription are one row for each tool, named by the tool', async () => {
+  const { data, source, published, usage } = await countScene();
+  const window = tokens => ({ measure: 'reader-total', tokens, models: [{ model: published.id, tokens: 10 }] });
+  data.history.localCounts = [['droid', 5_100], ['qwen', 7_200]].map(([name, tokens]) =>
+    ({ ...source, source: name, subscriptionRef: null, today: window(tokens) }));
+  const { top } = usage('en', undefined);
+  assert.match(top, />Droid<\/b>[\s\S]*?5\.1<sup>K[\s\S]*?>Qwen[^<]*<\/b>[\s\S]*?7\.2<sup>K/);
+  assert.doesNotMatch(top, /Counted Model/);
+});
+
+test('a page that lists a local count draws no share', async () => {
+  const { data, rows, usage } = await countScene();
+  const other = 'fedcba9876543210';
+  data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef: other });
+  const measured = { state: 'measured', tokens: 500, unit: 'output' };
+  data.history.subscriptions.push({ subscriptionRef: other, sources: [], usage: { today: measured, recent7d: measured, recent30d: measured } });
+  rows.push({ ...rows[0], id: other, account: { ...rows[0].account, subscriptionRef: other } });
+  assert.doesNotMatch(usage('en', undefined).top, /te-usage-caption">Share /);
+  data.history.localCounts = [];
+  assert.match(usage('en', undefined).top, /te-usage-caption">Share /);
 });
