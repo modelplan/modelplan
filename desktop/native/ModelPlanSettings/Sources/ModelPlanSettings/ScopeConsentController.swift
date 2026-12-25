@@ -184,8 +184,17 @@ public struct FirstRunReading: Sendable, Equatable {
         requestTightening(id, mutation: .revoke(scope: id))
     }
     @discardableResult public func requestForget(_ id: String) -> ScopeConsentConfirmation? {
-        requestTightening(id, mutation: .forget(scope: id))
+        requestForget(scopes: [id])
     }
+
+    @discardableResult public func requestForget(scopes: [String]) -> ScopeConsentConfirmation? {
+        guard canMutate, !scopes.isEmpty, Set(scopes).count == scopes.count, let facts else { return nil }
+        let accepted = facts.scopes.filter { scopes.contains($0.scope) }
+        guard accepted.count == scopes.count, Set(accepted.map(\.tool)).count == 1 else { return nil }
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .forget(scopes: scopes)))
+        phase = .confirmation(value); changed(); return value
+    }
+
     private func requestTightening(_ id: String, mutation: ScopeConsentMutation) -> ScopeConsentConfirmation? {
         // Detection and reader availability cannot hide revocation of a saved scope.
         guard canMutate, facts?.scopes.contains(where: { $0.scope == id }) == true else { return nil }

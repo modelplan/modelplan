@@ -92,8 +92,9 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `native` | self-hosted | GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted |
 | `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot pass on a hosted Mac (signature, Keychain or a system permission of the signed app) |
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
-| `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
+| `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486), started by hand; pull requests compile in the one hosted Mac job (#3032) |
 | `mac-compile.yml` | `seed` | self-hosted | the build seed lives on the runner that wrote it; one leg per runner slot label |
+| `mac-compile-pr-job.yml` | `build` | hosted | one hosted Mac job per pull request head: build, tests and captures (#3032) |
 | `desktop.yml` | `native-headless` | pooled | Hosted macos-latest first; an admitted run uses an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Queue coverage and train routing stay as before. |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
@@ -206,9 +207,8 @@ and otherwise selects the hosted split. `MAC_CI_GUI_POOL` and the `gui_pool`
 dispatch input can force `hosted`; only the input can force `owner-mac`. The selector uses the read-only Actions token and defaults to one owner GUI
 slot (`MAC_CI_GUI_CAPACITY`). A GUI job queued for more than `MAC_CI_POOL_FALLBACK_MINUTES` (default 15) sends
 later runs hosted. The automatically routed hosted GUI leg uses two GitHub Actions concurrency groups (one with
-`MAC_CI_HOSTED_GUI_CAP=1`). Explicit hosted dispatch bypasses those groups. The compile selector uses its own
-capacity and chooses a pool before the compile starts. D486/D736 overflow covers owner compiles that remain queued.
-The non-GUI test legs described above select their own pool independently of GUI and compile capacity.
+`MAC_CI_HOSTED_GUI_CAP=1`). Explicit hosted dispatch bypasses those groups. No compile is routed to the compile Macs
+automatically (#3032). The non-GUI test legs described above select their own pool independently of GUI capacity.
 
 "Hosted" always keeps the split above: `native-hosted` takes every GUI class except the `ownerGui` ones, and the
 `ownerGui` classes never run on a hosted Mac. `gui-pool` compares gui-scope's class selection with the manifest's
@@ -408,7 +408,7 @@ Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API can
 - **Scheduled macOS jobs.** `reader-perf-macos` and the scheduled `test-build-walkthrough` skip a day while a main train
   is queued or running. The log says why. A dispatched walkthrough is release evidence and always
   runs. A scheduled walkthrough also runs one leg at a time, `notch-geometry` beside it (#3091); a dispatched one
-  is not limited. `mac-compile` and `design-captures` do not wait: the merge gate needs their results.
+  is not limited. The pull request Mac job does not wait: the merge gate needs its verdict.
 
 ### First unattended red
 
@@ -797,7 +797,8 @@ each Mac job on a scope output (`desktop.yml` `pr-scope`, `ci.yml` and `repo-che
 `merge_group`, `push`, `schedule` and `workflow_dispatch` are never filtered and keep the full suite. A workflow or
 job a PR does not trigger needs no stub: `merge-gates` counts only runs that exist (plus the `ci` anchor) and a skipped
 job is green. `trusted-mac.yml` stays untouched; the filters live in its callers. Concurrency cancels only
-`pull_request` runs of the same PR (`workflow-policy.test.mjs` enforces both rules).
+`pull_request` runs of the same PR (`workflow-policy.test.mjs` enforces both rules). The one exception is the
+[pull request Mac job](#pull-request-mac-job-3032): its `plan` job is the scope gate, and it never cancels a running job.
 
 ## PR GUI leg before the merge queue (D481)
 
@@ -860,9 +861,85 @@ queue. The queue's full GUI leg and the nightly stay as they are.
   in the CI check, and a `desktop` dispatch run with that title re-evaluates the PR it names (`merge-gates.yml`). PRs
   with no mapped class are unaffected.
 
+## Pull request Mac job (#3032)
+
+A pull request head gets one hosted Mac job, `mac-compile-pr.yml` (run title `mac pr #N @ <sha>`), with one checkout
+and one build. Branches of this repository only; a fork never reaches it. It runs on the `pull_request` event, so it
+runs the pull request's own definition, with no secret and no self-hosted runner. The scripts, the capture registry,
+the harness files and the verifier it runs are `main`'s.
+
+1. **`plan`** (Linux) decides whether a Mac is needed, with the same function as the merge gate (`needsMac` in
+   `scripts/merge-gates/rules.mjs`). It is not needed only when every changed file is provably unaffected
+   (`MAC_UNAFFECTED`) and the body declares no capture. The web cockpit (`desktop/cockpit/`), its tests and their shared
+   tables (`desktop/tests/cockpit/`, `desktop/tests/shared/`) and the TE drawings that no Swift file reads are among
+   them: their Linux checks judge them until the main train, after the merge. A file of those folders that a Swift source, a Swift test
+   or the job's planner reads counts all the same; `MAC_READS` lists them, and a test finds the reads and fails on one
+   the list misses. Shared schemas, generators, build settings, other test fixtures and any unknown path count, and so
+   does a list of 3000 or more files, which GitHub cuts off. A change of the approved target alone
+   needs none either (#3052, `scripts/approved-target.mjs`); beside any other file a target counts like every file. On
+   a pull request event it also skips a head that an earlier run for this pull request already did, and it builds the
+   package plan (`scripts/mac-compile/pr.mjs`): the touched packages and their dependents, the test-only-SPI
+   configurations, and always `desktop/native` and `ModelPlanAppIntegration`, which share one scratch. A run that did
+   nothing is passed over, and nothing older than a build that did not succeed is reused. When the newest build of the
+   head failed, was stopped or still runs, such a later event builds nothing and its run is red: one head, one Mac job.
+   Captures that were tried are not made again by an event. To turn such a red run green, re-run that run once the run
+   it names has succeeded, or push: a re-run of a run that never built takes over a green build of the head (and builds
+   when there is none). A re-run of a run that built, and a hand start, build again. A pull request whose base is not
+   `main` is refused; base is not main: retarget it to main, then re-run this run (a base change starts nothing).
+2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
+   the merge, judges the newest Xcode) checks again that the head is
+   current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
+   It builds once, runs the headless leg and the `desktop/native` checks and the tests of the touched packages, and then
+   makes the [design captures](design-captures.md) when the pull request needs them. Compile, contract checks and tests
+   block. Captures are a report: none of their steps fails this job, and they have 35 minutes of their own on top of the
+   90 for compile and tests.
+3. **`mac / verdict`** (Linux, the only job with `statuses: write`, runs no repository code) watches the `Build` step
+   and posts the commit status `mac-compile` as soon as it ends.
+4. **`design captures (report only)`** shows whether the captures were made. Red there fails nothing else.
+
+**What the gate asks for.** For a head that needs the Mac, `modelplan-gates` requires the status `mac-compile` and,
+because that status comes right after the build, the success of the newest `mac / build` job of this pull request and
+head that did something. A later run that built nothing does not replace a failed one. A `mac-compile` success that the
+owner compile Mac posted (`mac-compile.yml`) counts where no `mac / build` job exists for the head; it never clears a
+failed one.
+
+**Who defines the proof.** The job runs the pull request's own workflow file. A pull request that changes
+`mac-compile-pr.yml`, `mac-compile-pr-job.yml`, `scripts/mac-compile/` or `scripts/design-captures-plan.mjs` therefore
+also needs the reviewer App's approval of exactly that head: the connector's
+translation, or a `(ghsol)` or `(ghclaude)` merge. The gate's status says so while it is missing.
+
+**Heads that are open when this arrives.** A `pull_request` run takes its workflow files from the merge of the head into
+`main`, so a branch without the new workflow gets it on its next push, `ready_for_review` or reopen. A label does not
+start it on a pull request that is ready. A head that already has a `mac-compile` success keeps it. A head without one
+and without a new event waits: update its branch, or put it back to draft and ready again. The hand start below needs
+the workflow file on the branch itself; the owner compile Mac can also prove such a head.
+
+**Drafts.** A draft starts the job by itself only with the label `pictures` and a change under `desktop/native` or a
+declared capture.
+
+**Starting by hand.** For one head, dispatch on the pull request's own branch; a dispatch from `main` is refused:
+
+```
+gh workflow run mac-compile-pr.yml -R modelplan/modelplan --ref <headRefName> -f pr=<n> -f sha=<headRefOid>
+```
+
+**Waiting and cancelling.** One run per pull request waits while one runs; a newer head replaces the waiting one, and a
+running job is never cancelled by a push. A run that will start no job (another label, a draft without `pictures`) has a
+group of its own and replaces nothing. A run that waits for a lane counts as running: when its head was replaced, it
+ends without building once it reaches the front, and the newer run follows it. Cancel a run to free its lane earlier.
+
+**Back in draft or closed.** `mac-compile-pr-withdraw.yml` cancels the pull request's runs of that head that are older than the
+event and whose `mac / build` job has not started. It does so only for an open draft without the label `pictures`, or a
+pull request closed and not merged, and it reads the pull request again directly before each cancel. It is the one job
+with `actions: write`, and it runs no repository code. A running build is left alone (one that starts between the read
+and the cancel is cancelled too).
+
+**A failed verdict.** "Re-run failed jobs" builds again and judges the new build. When the build step did not run to an
+end (a lost runner, a failed checkout), no status is posted.
+
 ## Pull request Mac lanes (#3032)
 
-Three hosted Mac jobs of pull requests share four lanes, so at most four of those run at once. Merge groups,
+Two hosted Mac jobs of pull requests share four lanes, so at most four of those run at once. Merge groups,
 the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lane
 follows the last digit of the pull request number:
 
@@ -878,45 +955,31 @@ older workflow files still puts the numbers ending in 0 to 3 in that group, so o
 place and together never hold more places than meant.
 
 The fourth lane is a trial. Its Mac waits are measured for 24 hours after the merge. Go back to three lanes (the
-numbers ending in 0 to 3 share `mac-pr-lane-0-3` again, in all three workflows) if any of these happens:
+numbers ending in 0 to 3 share `mac-pr-lane-0-3` again, in both workflows) if any of these happens:
 
 - the median wait of merge-group Mac jobs is over 10 minutes;
 - one merge-group Mac job waits over 30 minutes;
 - a Mac job of the main train waits over 30 minutes.
 
-The jobs are `compile-hosted` (`mac-compile.yml`), `design-captures` (`design-captures.yml`) and the hosted
-pull request run of `native-headless` (`desktop.yml`, also a dispatch with `pr=`). Each uses `queue: max`
-without `cancel-in-progress`: GitHub keeps up to 100 waiting jobs in a group and cancels further ones, and it
-does not guarantee their order. Every other run of these jobs gets its own group. A lane cancels nothing:
-`desktop` and `design-captures` cancel an outdated head with the workflow-level group of its pull request.
-`mac-compile` cancels none, so the compile of an outdated head finishes in its lane first.
+The jobs are `mac` (`mac-compile-pr.yml`, the job above) and a hand-started run of `native-headless`
+(`desktop.yml`, a dispatch with `pr=`). Each uses `queue: max` without `cancel-in-progress`: GitHub keeps up to 100
+waiting jobs in a group and cancels further ones, and it does not guarantee their order. Every other run of these jobs
+gets its own group. A lane cancels nothing.
 
-A draft starts no `design-captures` job unless it carries the label `pictures`
-([design-captures.md](design-captures.md#pictures-of-a-draft), #3044).
+A pull request labelled `priority:P0` takes no lane: its `mac` job starts as soon as GitHub has a free Mac. `plan` reads
+the label when it runs, so set it before the push; for a run that already waits, cancel it and re-run all jobs. A
+hand-started `native-headless` keeps its lane.
 
 ## Mac compile pools
 
-`mac-compile.yml` builds a native PR head and runs the touched packages' test classes. The hosted report
-job posts `mac-compile` on the PR head. The plan job validates the PR against the API. Only the Mac job runs
-PR code, with read-only permissions and no persisted credentials.
+Pull requests compile in the job above. `mac-compile.yml` keeps the compile Macs: it builds the seed, and on a hand
+start with `pool=owner`, the PR number and the full current head SHA it compiles one head there and posts the same
+`mac-compile` status from its `report` job. The plan job validates the PR against the API. Only the Mac job runs PR
+code, with read-only permissions and no persisted credentials.
 
-- The PR trigger uses automatic routing. The selector uses the owner pool when it is known online with a free slot and
-  uses GitHub-hosted macOS otherwise. The sweep and a default dispatch use the same selection (`pool=auto`), and
-  manual PR dispatches supply the full current head SHA and can choose `pool=hosted` or `pool=owner`. The main seed
-  always uses the owner runner. The hosted job starts cold and skips classes that need the owner runner.
-- **Two-minute overflow (D486, 2026-11-28; D736; threshold lowered by #2430).** The watcher checks a ready, open PR's
-  current head and full compile status history, matching each result to its run title. After two minutes
-  of runnable time in the owner queue it clears redundant pending requests, then rechecks the owner job. It requests
-  owner cancellation only while the job appears unassigned. A hosted replacement requires confirmed
-  cancellation without a runner and a fresh PR check. A job observed with a runner stays on the owner pool.
-- PR runs use one concurrency group per head across both pools. The replacement is dispatched after
-  its predecessor has left that group. The plan and Sol read the status history and use evidence
-  tied to the PR head by its run title. An Actions rerun can retry a failure. Cancelled jobs publish
-  no result.
-- GitHub's cancellation endpoint has no queue-state precondition. If GitHub assigns a runner between
-  the last job read and cancellation, the watcher withholds the hosted replacement.
-- A dispatch with a SHA uses the title `mac-compile PR #N @ <sha>`. A PR trigger uses `mac-compile <sha>`.
-  The sweep and review gate use these titles to identify the PR head.
+- A dispatch with a SHA uses the title `mac-compile PR #N @ <sha>`; the review gate uses it to identify the PR head.
+- PR runs use one concurrency group per head. An Actions rerun can retry a failure. Cancelled jobs publish no result,
+  and a run that compiled nothing posts no status.
 
 ### Build seeds per runner
 
@@ -938,9 +1001,8 @@ label alone decides; the next nightly run with an inventory catches a replaced M
 before the new Mac takes its name: a registration replaced in place can keep its ID. In that case, dispatch a seed, which
 renews every slot.
 
-A queued seed leg takes no compile capacity. A running one keeps its runner busy in the live inventory, so an
-automatically routed PR compile goes hosted unless another compile Mac is idle. A leg still stops for owner PR work. An offline runner's leg waits without holding
-the other slot. Unset the variable to return to the single job. With one eligible runner, leave it unset:
+A queued seed leg takes no compile capacity. A leg still stops for owner PR work. An offline runner's leg waits without
+holding the other slot. Unset the variable to return to the single job. With one eligible runner, leave it unset:
 the other slot's leg would wait for a runner that does not exist.
 
 ## Migration

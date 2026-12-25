@@ -117,7 +117,7 @@ func (b *builder) days() []wire.SurfaceDay {
 				out = append(out, wire.SurfaceDay{At: &at, Label: text(noon.Format("1/2"), noon.Format("Jan 2"))})
 				continue
 			}
-			out = append(out, wire.SurfaceDay{At: &at, Label: text([]string{"日", "一", "二", "三", "四", "五", "六"}[name], name.String()[:3])})
+			out = append(out, wire.SurfaceDay{At: &at, Label: text(weekdaysZH[name], name.String()[:3])})
 		}
 	}
 	return out

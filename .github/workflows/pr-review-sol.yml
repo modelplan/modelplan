@@ -56,10 +56,10 @@
 #   appeared meanwhile.
 #
 # Claude (#2802): while vars.AUTO_REVIEW_PROVIDER is "claude" (unset, "codex" or anything else: these jobs never start), three more
-# jobs review the heads the connector would decide alone and that are not sensitive (rules.mjs claudeReviews). They start with a
+# jobs review the heads the connector would decide alone, sensitive ones included (rules.mjs claudeReviews). They start with a
 # green ci run, or by the sweep of codex-review.yml (input claude_head), at most three attempts per head.
 # - claude-prepare builds the packet (sol-prepare.mjs with REVIEWER=claude) after checking the ci run, the PR and the head
-#   through the API. Forks, other authors, sensitive and stale heads are refused. No secret.
+#   through the API. Forks, other authors, stale heads and unread or cut file lists are refused. No secret.
 # - claude-review runs the pinned, digest-checked Claude Code CLI without tools. It has no checkout, no token permission and
 #   an empty home and working directory; CLAUDE_CODE_OAUTH_TOKEN (environment pr-review) is named only by its call step.
 # - claude-post reads the PR again, writes the findings comment with the job token and submits the result as the reviewer App,
