@@ -36,12 +36,15 @@ successful capture, these are missing:
   `mac pr` (completed), which runs `main`'s definition; a `needs:` job inside `mac-compile-pr.yml` would run the pull
   request's definition. It must check that the pictures artifact exists, because a successful run can have made none.
 - A model credential for it in an environment that only `main` may use.
-- The approved reference it compares with: the file is not in this repository ([design-reference.md](design-reference.md)),
-  so a job has nothing to compare with.
+- Everything it compares with: [design-reference.md](design-reference.md) says what counts. A page that is not switched
+  has no approved pictures in this repository, so a job cannot judge its look.
 - Admission of the comment token for this use in `scripts/workflow-policy.mjs`: the gate counts only the trusted
   account's comment.
 
 ## Choosing scenarios
+
+The capture scenario of a new surface lands first, as its own small pull request. The job takes the registry and the
+harness files from `main`, so a scenario that a pull request adds cannot be captured before it is merged.
 
 Add one line to the PR body:
 
