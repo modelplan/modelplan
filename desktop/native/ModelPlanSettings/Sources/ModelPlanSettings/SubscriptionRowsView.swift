@@ -335,11 +335,13 @@ import AppKit
         for cell in capability.cells {
             let line = NSTextField(labelWithString: text(cell.capability.title) + " · " + text(cell.word))
             line.font = .systemFont(ofSize: 11); line.textColor = .secondaryLabelColor; block.addArrangedSubview(line)
+            configuration.look?.dress(line, .note)
         }
         if let diagnosis = capability.diagnosis {
             let code = NSTextField(labelWithString: SettingsWords.text("Diagnosis: ", "诊断代码：", language) + diagnosis)
             code.font = .monospacedSystemFont(ofSize: 11, weight: .regular); code.textColor = .secondaryLabelColor
             code.isSelectable = true; code.setAccessibilityIdentifier(prefix + "diagnosis." + row.id); block.addArrangedSubview(code)
+            if let look = configuration.look { code.textColor = look.color(.note) }
         }
         let diagnostics = SubscriptionCapabilities.diagnosticsText(tool: row.tool, status: capability)
         let copy = button(.init("Copy diagnostics", "复制诊断信息"), id: prefix + "copyDiagnostics." + row.id, enabled: true) {

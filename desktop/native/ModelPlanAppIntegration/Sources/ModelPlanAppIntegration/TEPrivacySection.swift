@@ -39,6 +39,8 @@ import ModelPlanTEShell
         observer = editor.observeChanges { [weak self] in self?.refresh() }
         refresh()
         measure()
+        // The key in the navigation column builds the page without showing the window again.
+        self.historyImport?.shown()
     }
 
     deinit {
