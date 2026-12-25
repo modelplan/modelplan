@@ -180,8 +180,50 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 		}
 	}
 	applyZCodeLogin(&p, home, state, mode, configured)
+	p.ZaiSourceLinked = zaiSourceLinked(home, state, mode)
 	passOverRefusedPastedKey(&p, state, mode)
 	return p
+}
+
+// zaiSourceLinked: a sign-in or settings file that GLM could use is reached through a link, so
+// zaiConfigFile refuses it. Discovery leaves such a source out, and without this fact the row asks
+// for a key (#3081). Metadata only: no file is opened, and no path is kept.
+func zaiSourceLinked(home string, state consent.State, mode string) bool {
+	if home == "" || mode != consent.Automatic {
+		return false
+	}
+	record, decided := state.Tools["zai"]
+	if decided && !record.Allowed {
+		return false
+	}
+	if decided && len(record.Profiles) == 1 && record.Profiles[0] == "claude-code" {
+		profiles := claudeProfiles()
+		return len(profiles) == 1 && pathThroughLink(filepath.Join(profiles[0].Root, "settings.json"))
+	}
+	if decided && zaiRecordChoseSource(record) && !zaiStaleDefaultKeyEnv(record) {
+		return false
+	}
+	dir := ZCodeLoginDir(home)
+	for _, path := range []string{ZCodeProviderConfig(home), filepath.Join(dir, "setting.json"), filepath.Join(dir, "config.json"), filepath.Join(dir, "credentials.json")} {
+		if pathThroughLink(path) {
+			return true
+		}
+	}
+	return false
+}
+
+// pathThroughLink: path exists and it, or a folder on the way to it, is a symbolic link; the same
+// components zaiConfigFile refuses.
+func pathThroughLink(path string) bool {
+	if _, err := os.Lstat(path); err != nil || !filepath.IsAbs(path) {
+		return false
+	}
+	for p := filepath.Clean(path); p != filepath.Dir(p); p = filepath.Dir(p) {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // applyZCodeLogin selects ZCode's QR-code sign-in (D369) when no admitted key or
@@ -248,6 +290,9 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 	if !detect.LocalRoot(ZCodeLoginDir(home)) {
 		// b8-owner-61 (3): the sign-in folder is not a plain local folder (a link or another volume).
 		p.ZCodeLoginRoute, p.ZCodeLoginSkipped = "login_dir_not_local", "file_unreadable"
+		if pathThroughLink(ZCodeLoginDir(home)) {
+			p.ZCodeLoginSkipped = "file_linked"
+		}
 		return
 	}
 	scope := consent.ScopeZaiAccountUsageSavedLogin

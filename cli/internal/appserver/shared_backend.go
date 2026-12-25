@@ -377,13 +377,21 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 				if selected.Backend == quota.BackendNative && selected.Blocked == "reader-consent-or-privacy" && admission.Allows(selected.Provider, consent.Local) {
 					continue
 				}
+				// #3081: a file GLM could be read from is refused because of a link, so no key is asked for. A
+				// sign-in that still waits for its permission or Keychain choice keeps its own cause, and a
+				// subscription read before keeps its retained reading beside the skipped route's cause.
+				veto := selected.Blocked
+				if selected.Provider == "zai" && veto == "no-key" && p.ZaiSourceLinked && !p.ZCodeLoginConsent && !p.ZCodeLoginDenied && p.ZCodeKeychainPending == "" &&
+					!(in.ZaiSubscriptionEstablished && quota.ZCodeSignInIsTheCause(p)) {
+					veto = "file-linked"
+				}
 				// b8-owner-37/38: ZCode's own sign-in is the route and waits for its permission or Keychain
 				// choice, or ZCode keeps nothing readable. "No key" is not the cause there: as a veto it hid
 				// that state behind "No GLM key found" and the key form. The source's fixed cause stands.
-				if selected.Provider == "zai" && selected.Blocked == "no-key" && quota.ZCodeSignInIsTheCause(p) {
+				if selected.Provider == "zai" && veto == "no-key" && quota.ZCodeSignInIsTheCause(p) {
 					continue
 				}
-				in.Admissions = append(in.Admissions, rows.Admission{ToolID: selected.Provider, Veto: selected.Blocked})
+				in.Admissions = append(in.Admissions, rows.Admission{ToolID: selected.Provider, Veto: veto})
 			}
 		}
 	}
