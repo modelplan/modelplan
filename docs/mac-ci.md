@@ -140,8 +140,8 @@ without jobs is not evidence of anything.
   requests, merge groups and other branches skip the read, so their selectors pick hosted.
 - **Lost inventory.** With the switch on, a read that failed, timed out or never started leaves a warning on the run (job
   `warn` in `runner-inventory.yml`). It fails nothing by itself: the selectors treat every owner pool as unavailable.
-- **Switch.** `MAC_POOL_INVENTORY=on` turns the read on for the selectors. Unset, automatic routing stays hosted, except
-  that the main train's two GUI legs go straight to the owner GUI Mac (#2507).
+- **Switch.** `MAC_POOL_INVENTORY=on` turns the read on for the selectors. Unset, automatic routing stays hosted. It does not
+  decide where the main train's GUI legs run (#3250).
 - **Proof before the switch.** Dispatch `runner inventory proof` on `main`. It reads the live list and prints what each selector
   would pick, and routes nothing. `credential=invalid` proves the credential-failure fallback. Record one run each for
   owner selection, busy fallback, offline fallback and credential failure.
@@ -266,9 +266,9 @@ as `GITHUB_TOKEN`. Run `GITHUB_REPOSITORY=modelplan/modelplan node scripts/train
 repository root. Cancelled attempts with zero jobs cannot clear that finding. A nonzero exit is a finding. The AO check does not dispatch or cancel trains and needs no coordinator cron entry.
 Rollback is to restore the main push trigger in `train.yml` and disable the cadence dispatch.
 
-The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac (with
-`MAC_POOL_INVENTORY=on`, hosted while that pool is unavailable, see below) and `native-headless` on the ordinary
-owner Macs when available. A complete train requests **four hosted Macs** when native-headless falls back to hosted, down from eight before #2540.
+The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac only for a train dispatched with `owner_gui`
+(see below) and `native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, a
+normal train requests **six hosted Macs** and an `owner_gui` train four.
 
 | Hosted jobs | Checks |
 | --- | --- |
@@ -307,25 +307,19 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 ### GUI legs without a GUI Mac (#2507)
 
-`gui-pool` in `train.yml` picks the pool for `train-native` and `train-perf` before either asks for a runner. It uses
-the live runner inventory and selector above. An unavailable pool selects hosted at once. For an online but busy pool the
-inventory job reads the list again for up to five minutes, then the train goes hosted. Hosted jobs wait for hosted
-capacity and never move to the owner pool. The choice is valid only for the attempt that made it, so a failed-jobs rerun
-runs its GUI legs hosted.
+A normal train never asks for the owner GUI Mac (#3250): `train-native` and `train-perf` run on hosted Macs, whatever the
+runner inventory or `MAC_POOL_INVENTORY` say. The train has no pool choice and reads no inventory for these legs.
 
-A commit that is to be released needs the owner evidence (#3250). The input `owner_gui` of `train.yml` (default false) sends
-both GUI legs of that one train to the owner GUI Mac, whatever the pool choice says, and again in a rerun. A queued job waits
-for that Mac. While the commit is the head of main:
+A commit that is to be released needs the owner evidence. The input `owner_gui` of `train.yml` (default false) is the only way
+to that Mac: it sends both GUI legs of that one train there, and again in a rerun. A queued job waits for the Mac. While the
+commit is the head of main:
 
 ```sh
 gh workflow run train.yml --ref main -f owner_gui=true -f expected_sha=<sha>
 ```
 
-The `plan` job records the input as its step `Owner GUI legs requested`, which the judge reads.
-
-All of this needs `MAC_POOL_INVENTORY=on`. Otherwise both GUI legs go straight to the owner GUI Mac, as before #2507: no
-selection, no hosted fallback, and `train-ok` and `green` work as they did. Recovery from hosted misses, the red rerun and the
-train retry then also keep the rules from before #2507.
+A release reservation (below) dispatches the same train. Recovery from hosted misses of the other legs still follows
+`MAC_POOL_INVENTORY`.
 
 | Leg | On a hosted Mac | Owner evidence owed |
 | --- | --- | --- |
@@ -346,14 +340,13 @@ it, and with `--allow-owed` lets a private owner build pass and names what was n
 Without that proof (no such step, a skipped or unreadable one) and with everything else passed, a separate `train-deferred`
 check is `success` and lists the missing evidence, `train-ok` is `neutral`, and `green` does not move. A failure stays a
 failure, and a hosted pass does not replace a test that failed on owner hardware in an earlier attempt of the run, unless
-the owner Mac passed the same leg in a later attempt. So, with the switch on and without `owner_gui`, no rerun of such a
-train is started (#3250): neither the red rerun nor an acquisition retry. The train stays red, its check says why, and the red
-procedure opens the incident without a rerun. Nothing was reproduced, so it plans no revert.
+the owner Mac passed the same leg in a later attempt. A rerun keeps the inputs of its run, so a rerun of an `owner_gui` train
+goes to the owner Mac again.
 
 An owner Mac can also take a job and refuse it at admission, before the commit is checked out (#2751). GitHub records that
 as a failed `Set up runner` step with a skipped checkout. With the switch on, a refusal counts as "pool unavailable": the
-`requeue` job of `train-ok.yml` retries that leg once, on a hosted Mac, and a hosted pass leaves the owner evidence owed.
-Until then the leg is an infrastructure failure. A leg that failed after the checkout is a real failure: this retry never
+`requeue` job of `train-ok.yml` retries that leg once: `native-headless` on a hosted Mac, a GUI leg of an `owner_gui` train on
+the owner Mac again. Until then the leg is an infrastructure failure. A leg that failed after the checkout is a real failure: this retry never
 starts it, and no hosted pass replaces it.
 
 The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/owner-evidence.mjs`, every ten minutes) follows the
@@ -1117,12 +1110,14 @@ remains unknown. Reporting has no effect on train-ok, green or revert eligibilit
 
 Before every test build or release, reserve or join the candidate train. Dispatch
 `train-ok.yml` on protected `main` as the owner with `candidate_sha=<full SHA>` while
-`TRAIN_REQUEUE` is enabled. If the candidate has no train and is current main, this
-dispatches the train with its expected SHA. Keep landing paused until that dispatch
+`TRAIN_REQUEUE` is enabled. While the candidate is current main, this dispatches a train
+for it with its expected SHA and `owner_gui` (#3250), also when an earlier train of that
+commit passed without the owner evidence. Keep landing paused until that dispatch
 is recorded at the candidate SHA. An existing active train at that SHA is joined;
 an existing full passing train suffices. An older candidate with its own original
-train can reserve a full rerun at that exact commit. A candidate with no original
-train that is no longer main cannot be dispatched at a different ref.
+train can reserve a full rerun at that exact commit; a rerun keeps the inputs of that
+train. A candidate with no original train that is no longer main cannot be dispatched
+at a different ref.
 
 Wait for `node scripts/train/train.mjs verify --sha <full SHA>` to succeed before
 starting a build or release. A test build also requires
