@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { nameHTML } from '../label.js';
 import { teCommonWords } from '../../../strings/te/common.js';
-import { teFirstRunWords } from '../../../strings/te/first-run.js';
 import { teConsentWords } from '../../../strings/te/consent.js';
 import { teTourWords } from '../../../strings/te/tour.js';
 import type { QuotaLocation } from '../../../first-run-detection.js';
@@ -16,15 +15,6 @@ export function pendingTools(c: TE) {
     id: row.row.id, name: c.local(row.row.name), detected: true,
   }));
   return [...list, ...c.detected.filter(tool => tool.detected && !tool.historyConsentPending && !c.rows.some(row => row.row.id === tool.id))];
-}
-
-/** consent-later of the Glance state table (D943): a tool waits while another is allowed, so the Glance lists no waiting one,
- * whether or not the allowed one has a column at this moment. A declared plan is no tool. */
-export function laterConsent(c: TE) {
-  const rows = (c.glance ? c.model?.data.projection.rows : undefined)?.filter(row => row.kind === 'tool') ?? [];
-  const allowed = rows.filter(row => ['allowed', 'implicit', 'not_required', 'retired'].includes(row.consent));
-  return allowed.length > 0 && (allowed.length < rows.length ||
-    c.detected.some(tool => tool.detected && !rows.some(row => row.id === tool.id)));
 }
 
 export function consentTool(c: TE) {
@@ -70,7 +60,7 @@ export function consentLocationsHTML(c: TE, tool: string) {
     return label ? `<small title="${html(sourceLabel(c, tool, location, false) ?? label)}">${html(label)}</small>` : '';
   });
   const words = teConsentWords[c.appearance.locale];
-  // The short form fits the Glance row (one 11 pt line, no ellipsis); the full sentence stays in the tooltip and the consent panel.
+  // The short form fits a row (one 11 pt line, no ellipsis); the full sentence stays in the tooltip and the consent panel.
   return labels.join('') || `<small title="${html(words.unknownSource)}">${words.unknownSourceShort}</small>`;
 }
 
@@ -85,11 +75,6 @@ export function consentPanel(c: TE) {
   const tool = consentTool(c);
   if (!tool) {
     const words = teConsentWords[c.appearance.locale];
-    // The Glance says the state table's one line under the waiting rows (consent-first-run).
-    if (c.glance) {
-      const count = pendingTools(c).length, lines = teFirstRunWords[c.appearance.locale];
-      return `<h2>${count === 1 ? lines.glanceAskOne : lines.glanceAsk.replace('{n}', String(count))}</h2>`;
-    }
     const first = pendingTools(c)[c.page * PAGE_SIZE];
     const primary = !first ? '' : `<button type="button" data-primary data-act="consent-disclosure:${html(first.id)}">${html(words.reviewFirst(first.name))}</button>`;
     return `<h2>${c.text('consentTitle')}</h2><p>${words.chooseDeck}</p>${primary}`;
@@ -103,11 +88,7 @@ export function consentPanel(c: TE) {
   const plate = settingsPrimary ? ' data-primary' : c.managedSubscriptions ? '' : ' class="te-outline"';
   const manage = `<button type="button"${plate} data-act="subscriptions">${c.managedSubscriptions ? teConsentWords[c.appearance.locale].allowInSettings :
     teCommonWords[c.appearance.locale].subscriptions}${settingsPrimary ? '<span aria-hidden="true"> ⏎</span>' : ''}</button>`;
-  // #1756: Glance has no consent confirmation of its own (the grant needs the Deck in front); its primary key hands
-  // the disclosure to the Deck instead, so the shown button always works.
-  const confirm = sources.length && c.glance ?
-    `<button type="button" data-primary data-act="consent-to-deck" data-role="consent-to-deck" data-tool="${html(tool.id)}">${teConsentWords[c.appearance.locale].allowInDeck}</button>` :
-    sources.length ?
+  const confirm = sources.length ?
     `<button type="button" data-primary data-act="consent" data-tool="${html(tool.id)}" data-sources="${sources.join(',')}">${teConsentWords[c.appearance.locale].allowRead}</button>` :
     '';
   const later = `<button type="button" class="te-outline" data-act="all">${c.text('notNow')} Esc</button>`;
@@ -126,16 +107,15 @@ export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnTyp
   if (!firstRun) return '';
   const tourFirst = c.appearance.teTour;
   const rows = visiblePending.map((tool, index) => {
-    const key = c.glance ? '' : ` data-lcd-key="${index}"`;
-    return `<div class="te-first-row" role="row"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${brand(tool.id, tool.name)}
+    return `<div class="te-first-row" role="row" data-lcd-key="${index}"><i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>${brand(tool.id, tool.name)}
       <button type="button" data-act="consent-review:${html(tool.id)}">${nameHTML(tool.name)}</button>
-      <span>${teConsentWords[c.appearance.locale].signInFound}${c.glance ? '' : (tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread) + consentLocationsHTML(c, tool.id)}</span></div>`;
+      <span>${teConsentWords[c.appearance.locale].signInFound}${(tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread) + consentLocationsHTML(c, tool.id)}</span></div>`;
   }).join('');
   return rows + (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '');
 }
 
 export function historyConsentOffer(c: TE, tool: string | undefined): string {
-  if (!tool || c.glance || !c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) return '';
+  if (!tool || !c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) return '';
   const words = teConsentWords[c.appearance.locale];
   return `<div class="te-focused-consent"><p>${words.historyNotAllowed}</p><button type="button" class="te-outline" data-act="history-consent">${words.allowHistory}</button></div>`;
 }

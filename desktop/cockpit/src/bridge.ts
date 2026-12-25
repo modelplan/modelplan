@@ -21,7 +21,7 @@ export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
 export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOffText?:WireText }
-export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'historyConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'teAcknowledgeUpdate'|'openReaderPermissions'|'glanceToDeck'|'glanceOpenMember'|'glanceEscape'|'glanceDismiss'|'glanceConsent';
+export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'historyConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'teAcknowledgeUpdate'|'openReaderPermissions';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
   {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
@@ -30,9 +30,7 @@ export type HostMessage = Header & (
   {readonly type:'ignition'; readonly on:boolean} |
   {readonly type:'select'; readonly model:string|null} |
   {readonly type:'fieldClosed'} |
-  /** Spec 1.3 / D908 (TE Glance form): the Deck is open elsewhere, so the top key swaps its mark. No receipt. */
-  {readonly type:'glance'; readonly offersDeck:boolean} |
-  /** #1756 (TE Deck): open the consent disclosure of this detected tool (Glance's "Allow in the Deck" handed it over). No receipt. */
+  /** #1756 (TE Deck): open the consent disclosure of this detected tool (a surface outside the Deck handed it over). No receipt. */
   {readonly type:'consentReview'; readonly tool:string} |
   {readonly type:'display'; readonly data:WireCockpitData} |
   {readonly type:'visibility'; readonly visible:boolean; readonly occluded:boolean; readonly key:boolean} |
@@ -73,8 +71,6 @@ export interface CockpitView {
   selectModel?(id:string|null):void;
   /** Owner 11-19 (#1062): the enlarged field just closed (any close path); the porthole ignores its bounce. */
   fieldClosed?():void;
-  /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到面板). */
-  glance?(offersDeck:boolean):void;
   /** P2-22: present only while the native shell draws the machine (te-hardware v1, skins/te/hardware.ts). */
   readonly hardware?:{view(context:string,viewRevision:number):void;receive(input:HardwareInput):boolean}|undefined;
   /** #1756 (TE Deck): show the consent disclosure of this tool, replacing the current page or subscription. */
@@ -91,7 +87,7 @@ export interface CockpitView {
   /** Open = visible and not occluded (key or not); plugins sample only while this is true (D124). */
   visible?(visible:boolean):void;
   /** Host plugin state; false when it does not fit this page's registry rules. Absent on a page without plugin columns
-   *  (the TE Deck and Glance), which takes the message and does nothing with it. */
+   *  (the TE Deck), which takes the message and does nothing with it. */
   plugins?(state:PluginState):boolean;
   pluginData?(id:string,data:unknown):boolean;
   /** D466: the host's shared news clock answers. */
@@ -172,7 +168,6 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     case 'shell': if(!keys(shellFields,optionalShellFields)||!validShell(Object.fromEntries([...shellFields,...optionalShellFields].filter(key=>Object.hasOwn(m,key)).map(key=>[key,m[key]])))) return no('shell.fields'); break;
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
     case 'fieldClosed': if(!keys()) return no('fieldClosed.keys'); break;
-    case 'glance': if(!keys(['offersDeck'])||typeof m.offersDeck!=='boolean') return no('glance.fields'); break;
     case 'consentReview': if(!keys(['tool'])||!identity(m.tool)) return no('consentReview.fields'); break;
     case 'select': if(!keys(['model'])||(m.model!==null&&!identity(m.model))) return no('select.fields'); break;
     case 'display': if(!keys(['data']))return no('display.keys');if(quarantined?.(m.data))return no('display.quarantined');if(!validData(m.data)){refused?.(m.data);return null;} break;
@@ -328,10 +323,6 @@ export class CockpitBridge {
       case 'fieldClosed':
         try {this.view.fieldClosed?.();} catch {return this.no('fieldClosed.view');}
         this.sequence=BigInt(m.sequence);return true;
-      case 'glance':
-        // Presentation only: a page that is not the Glance form ignores it; a view error never unloads.
-        try {this.view.glance?.(m.offersDeck);} catch {return this.no('glance.view');}
-        this.sequence=BigInt(m.sequence);return true;
       case 'consentReview':
         // #1756: presentation only; a page without the disclosure (or a tool not pending) ignores it.
         try {this.view.consentReview?.(m.tool);} catch {return this.no('consentReview.view');}
@@ -440,12 +431,7 @@ export class CockpitBridge {
   private detectedIds=new Set<string>();
   action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
     const resetsTape = action === 'deckTape' && tool === 'now' && !this.ended && !this.cleared;
-    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions','glanceToDeck','glanceOpenMember','glanceEscape','glanceDismiss','glanceConsent'].includes(action)) return false;
-    // #1756: Glance hands a consent disclosure to the Deck, by the tool's id.
-    if(action==='glanceConsent') {
-      if(!tool||!identity(tool))return false;
-      this.emit('action',this.requestId(),{action,key:tool});return true;
-    }
+    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions'].includes(action)) return false;
     if (action === 'teAcknowledgeUpdate') {
       if (!tool || !uuid(tool)) return false;
       this.emit('action', this.requestId(), { action, key: tool });
@@ -486,8 +472,8 @@ export class CockpitBridge {
       if(!this.hasDisplay||!tool||(tool!=='all'&&!this.scopeMembers.has(tool)))return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;
     }
-    if(action==='scopeSelect'||action==='glanceOpenMember') {
-      if(!this.hasDisplay||!tool||(tool==='all'?action==='glanceOpenMember':!this.scopeMembers.has(tool)))return false;
+    if(action==='scopeSelect') {
+      if(!this.hasDisplay||!tool||tool!=='all'&&!this.scopeMembers.has(tool))return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;
     }
     // D63: a click on a still rocket opens the field focused on it, by the published display name the still and the

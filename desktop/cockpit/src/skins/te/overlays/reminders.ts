@@ -25,7 +25,7 @@ export function paintReminderKey(c: TE, now: number) {
   const unreadLabel = unreadCount ? reminderWords.unread.replace('{n}', String(unreadCount)) : reminderWords.none;
   const alertsLabel = print(c, reminderKey, { text: c.text('alerts'), icon: 'alert' }).text;
   if (reminderKey.dataset.locale !== c.appearance.locale) {
-    reminderKey.innerHTML = (c.glance ? '' : icon(6)) + alertsLabel + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
+    reminderKey.innerHTML = icon(6) + alertsLabel + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
     reminderKey.dataset.locale = c.appearance.locale;
   }
   reminderKey.setAttribute('aria-label', unreadCount ? `${alertsLabel} · ${unreadLabel}` : alertsLabel);

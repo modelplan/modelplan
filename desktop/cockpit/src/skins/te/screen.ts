@@ -5,16 +5,15 @@ import { hasConnected, hiddenState } from '../../members.js';
 import { nameHTML } from './label.js';
 import { teConsentWords } from '../../strings/te/consent.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
-import { teGlanceWords, tePayAsYouGo } from '../../strings/te/quota.js';
+import { tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
-import { fitGlance, glanceSingle, glanceVisible, paintExpand } from './glance.js';
 import { emptyState } from './overlays/empty.js';
 import { readersOffMessage } from './pages/quota.js';
 import { fitEntry } from './models-entry.js';
 import { comparisonOf, historyRead, modelUsage } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
-import { firstRunHTML, focusedConsentHTML, historyConsentOffer, laterConsent, pendingTools } from './overlays/consent.js';
+import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
 import { PAGE_SIZE, modelKeys, quotaRows, selectedModelID } from './quota.js';
@@ -34,8 +33,7 @@ export function refresh(c: TE, deliveredAt: number) {
   c.tapeNow = now;
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
-  const later = laterConsent(c);
-  const pending = later ? [] : pendingTools(c);
+  const pending = pendingTools(c);
   const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   if (c.managedSubscriptions && c.model && !selected && !focusedTool) {
     // Only a real scope change ends a held knob gesture; All staying All is not one.
@@ -47,14 +45,12 @@ export function refresh(c: TE, deliveredAt: number) {
   // Hidden subscriptions are connected, so a page they leave without a column is not a first run.
   const detectionList = (!c.managedSubscriptions || managedWaiting) && pending.length > 0 && c.rows.every(row => row.consent) &&
     !(!c.rows.length && c.model && hiddenState(c.model.data, c.detected));
-  const glanceList = c.glance && !detectionList, single = glanceList ? glanceSingle(c.rows) : undefined;
-  const allQuotaTitle = single ? c.text('quotaPrefix') + c.local(single.row.name) : glanceList && c.rows.length > PAGE_SIZE ?
-    teGlanceWords[c.appearance.locale].all(c.rows.length) : !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
+  const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
-  const maxPage = glanceList ? 0 : Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
+  const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
   c.page = Math.min(maxPage, c.page);
   if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
-  const visible = glanceList ? glanceVisible(c.rows) : c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
+  const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
@@ -96,12 +92,11 @@ export function refresh(c: TE, deliveredAt: number) {
   paintFinish(c);
   paintNav(c, selected, maxPage);
   const reminderView = paintReminderKey(c, now);
-  if (c.glance) paintExpand(c);
   paintKeys(c, selected, detectionList, visible, visiblePending);
   const showingPreview = paintDot(c, key, displayedEffort);
   const firstRun = c.scope === 'all' && detectionList;
   const pageContext: PageContext = {
-    model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models, chartModels: c.chartModels,
+    model: c.model, now, appearance: c.appearance, range: c.range, rows: c.rows, visible, selected, models: c.models, chartModels: c.chartModels,
     modelKey: key, preview: showingPreview ? c.preview : null, tapeOffset: c.tapeOffset, showUsed: c.showUsed, firstRun, focusedTool: !!focusedTool,
   };
   const open = !firstRun && !focusedTool;
@@ -112,7 +107,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
   // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show"), not this state (ADR 0002).
-  const ownLine = !!c.model && (!!hiddenState(c.model.data, c.detected) || hasConnected(c.model.data) || later);
+  const ownLine = !!c.model && (!!hiddenState(c.model.data, c.detected) || hasConnected(c.model.data));
   const emptyQuota = !c.rows.length && !ownLine && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   const pageName = tePageNames[c.appearance.locale][c.screenPage];
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
@@ -145,10 +140,7 @@ export function refresh(c: TE, deliveredAt: number) {
   c.screen.dataset.consent = String(!!selected?.consent || firstRun || c.scope.startsWith('consent:'));
   const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
   const locale = c.appearance.locale;
-  // Only the list of tools waiting for consent still turns pages in the Glance.
-  const pageMarker = emptyQuota ? '' : c.glance && bank ?
-    `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${bank}">${bank} <span aria-hidden="true">›</span></button>` :
-    bank ? `<small data-role="page-index">${bank}</small>` : '';
+  const pageMarker = emptyQuota || !bank ? '' : `<small data-role="page-index">${bank}</small>`;
   // A page that offers history permission leaves its upper half empty: the quota may well have been read.
   const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
   const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
@@ -192,9 +184,8 @@ export function refresh(c: TE, deliveredAt: number) {
     c.top.dataset.html = topHTML;
     if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
   }
-  if (repaintTop && c.glance) fitGlance(c);
   if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
-  const touringTape = c.root.dataset.tourStep === '4' && !c.glance ? c.model?.data : undefined;
+  const touringTape = c.root.dataset.tourStep === '4' ? c.model?.data : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
   if (c.lower.dataset.html !== shownLower) {
     const active = document.activeElement as HTMLElement | null;
@@ -239,7 +230,6 @@ export function refresh(c: TE, deliveredAt: number) {
 }
 
 export function fitQuotaConclusion(c: TE) {
-  if (c.glance) { fitGlance(c); return; }
   if (c.screenPage === 3) fitEntry(c.lower);
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;

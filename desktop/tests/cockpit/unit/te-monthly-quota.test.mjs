@@ -7,7 +7,7 @@ import { quotaTimeline } from '../quota-display-fixture.mjs';
 linkCompiledStudy();
 const { displayedWindow, longColumn, monthlyOnly, monthlyQuota, quotaCells, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const { glanceConclusion, quotaEvents } = await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
-const { teBackIn, teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
+const { teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 
 const now = Date.parse('2026-11-04T12:00:00Z'), HOUR = 3_600_000, DAY = 24 * HOUR;
 const at = ms => new Date(now + ms).toISOString();

@@ -56,54 +56,11 @@ export const teLongColumn = {
   'zh-CN': { week: '周', month: '月', both: '周 / 月', prefix: '月' },
 } as const;
 
-/** The Glance's own words (#2607). Nothing here says a quota lasts unless the engine judged it. */
+/** What a row or a kept figure says about an old reading. */
 export const teGlanceWords = {
-  en: {
-    all: (count: number) => `Quota · All ${count}`, more: (count: number) => `${count} more`, moreLabel: (count: number) => `${count} more, on the Deck`,
-    unread: 'not read yet · see what first', waiting: 'waiting for consent',
-    lastRead: (time: string) => `Last read ${time}`, outOfDate: 'Out of date',
-    used: 'used', payg: 'PAYG', separator: ', ', lastsOne: 'Lasts to the reset', lastsAll: 'All last to their reset', pace: '(at current pace)', week: 'week', month: 'month', day: 'day', other: 'other', tighterHidden: (name: string) => `${name} is tighter, not shown here`, read: (time: string) => `read ${time}`,
-    noCurrent: 'No current reading', noRunOut: 'No early run-out known',
-    noneCurrent: (count: number) => `None of the ${count} has a current reading`,
-    lastsNamed: (names: string[]) => {
-      const all = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)} last to their reset` : `${names[0]} lasts to its reset`;
-      return all[0]!.toUpperCase() + all.slice(1);
-    },
-    restLasts: (count: number) => `The other ${count} last to their reset`,
-    restSome: (good: number, count: number) => `${good} of the other ${count} last to their reset`,
-    restChanges: (count: number, days: number) => `${count} more ${count === 1 ? 'change' : 'changes'} in these ${days} days, see the rows`,
-    restNone: (count: number) => `No early run-out known for the other ${count}`,
-    restNoneWithin: (count: number, days: number) => `No early run-out known in ${days} days for the other ${count}`,
-  },
-  'zh-CN': {
-    all: (count: number) => `额度 · 全部 ${count} 个`, more: (count: number) => `另外 ${count} 个`, moreLabel: (count: number) => `另外 ${count} 个，在完整面板里看`,
-    unread: '还没读 · 进去看要读什么', waiting: '等你同意',
-    lastRead: (time: string) => `上次 ${time}`, outOfDate: '读数过期',
-    used: '用完', payg: '按量', separator: '、', lastsOne: '够用到恢复', lastsAll: '都够用到恢复', pace: '（按当前速度）', week: '周', month: '月', day: '日', other: '其他', tighterHidden: (name: string) => `${name}更紧，这里没显示`, read: (time: string) => `${time} 读到`,
-    noCurrent: '没有当前读数', noRunOut: '没有已知的提前用完',
-    noneCurrent: (count: number) => `${count} 个都没有当前读数`,
-    lastsNamed: (names: string[]) => names.length > 1 ? `${names.slice(0, -1).join('、')}和${names.at(-1)}都够用到恢复` : `${names[0]}够用到恢复`,
-    restLasts: (count: number) => `其余 ${count} 个都够用到恢复`,
-    restSome: (good: number, count: number) => `其余 ${count} 个里，${good} 个够用到恢复`,
-    restChanges: (count: number, days: number) => `还有 ${count} 个这 ${days} 天里有变化，看上面的行`,
-    restNone: (count: number) => `其余 ${count} 个没有已知的提前用完`,
-    restNoneWithin: (count: number, days: number) => `其余 ${count} 个 ${days} 天内没有已知的提前用完`,
-  },
+  en: { lastRead: (time: string) => `Last read ${time}`, outOfDate: 'Out of date', read: (time: string) => `read ${time}` },
+  'zh-CN': { lastRead: (time: string) => `上次 ${time}`, outOfDate: '读数过期', read: (time: string) => `${time} 读到` },
 } as const;
-
-/** When a quota is back, in one unit for the narrow rows: the whole form, and the one without "后" / "in". Each unit
- *  rounds up, as teCountdown does (Q12: time still to wait is never written earlier than the truth). An unknown time is
- *  said, never left out. */
-export function teBackIn(locale: keyof typeof teCopy, milliseconds: number, long: boolean): [string, string] {
-  const zh = locale === 'zh-CN';
-  const minutes = Math.max(1, Math.ceil(milliseconds / 60_000)), hours = Math.ceil(milliseconds / 3_600_000);
-  const time = !Number.isFinite(milliseconds) ? (zh && long ? '?天' : '?') : minutes < 60 ? minutes + (zh ? '分' : 'm') :
-    hours < 24 ? hours + (zh ? '时' : 'h') : Math.ceil(milliseconds / 86_400_000) + (zh ? '天' : 'd');
-  return zh ? [time + '后', time] : ['in ' + time, time];
-}
-
-/** A duration of days and hours without its hours, for a column too narrow for both: "20d 20h" reads "20d". */
-export const teWithoutHours = (duration: string) => duration.replace(/(\d+(?:d|天)) ?\d+(?:h|时)/, '$1');
 
 /** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. A further limit over
  *  the same period keeps its own name (#2988). */
@@ -187,9 +144,6 @@ export const teEventMonthDay = {
 export const teGlanceConclusion = {
   en: {
     unavailable: 'Nothing available now · return time unknown',
-    // The words before and after the name: the whole sentence, then what a long name or a far date leaves room for.
-    earliest: (time: string, day?: string): [string, string][] =>
-      [['None available · ', ` back ${time}`], ['', ` back ${time}`], ...day ? [['', ` back ${day}`] as [string, string]] : []],
     // A sentence writes the days out; the bare "30d" is the label of a key (D516 #6).
     none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range === '30d' ? '30 days' : range}`,
     // An empty time is the preview's form: the plate before the text already says when (spec section 5).
@@ -206,8 +160,6 @@ export const teGlanceConclusion = {
     // The preview's shortest form; its time is on the plate.
     announcedBrief: 'announced',
     confirmed: (time: string) => ['extra reset', time, '(confirmed)'].filter(Boolean).join(' '),
-    // Glance, only when the confirmed line overflows: the verb, the time and the status stay.
-    confirmedShort: (time: string) => `reset ${time} (confirmed)`,
     page: (page: number) => ` (page ${page})`,
     expired: (names: string, count: number) => `${names} ${count > 1 ? 'readings are' : 'reading is'} out of date`,
     // Deck, when the names do not fit the line.
@@ -215,8 +167,6 @@ export const teGlanceConclusion = {
   },
   'zh-CN': {
     unavailable: '现在都用不了 · 恢复时间未知',
-    earliest: (time: string, day?: string): [string, string][] =>
-      [['现在都用不了 · 最早 ', ` ${time} 恢复`], ['', ` ${time} 恢复`], ...day ? [['', ` ${day} 恢复`] as [string, string]] : []],
     none: (range: string) => `${range}内没有已知变化`,
     restore: (time: string) => [time, '恢复'].filter(Boolean).join(' '),
     overage: (time: string) => [time, '回到额度内（现在按量）'].filter(Boolean).join(' '),
@@ -228,7 +178,6 @@ export const teGlanceConclusion = {
     announcedShort: (time: string) => time ? `官宣 ${time} 重置` : '官宣重置',
     announcedBrief: '官宣重置',
     confirmed: (time: string) => `${time ? time + ' ' : ''}额外重置（已确认）`,
-    confirmedShort: (time: string) => `${time} 重置（已确认）`,
     page: (page: number) => `（第 ${page} 页）`,
     expired: (names: string) => `${names} 读数过期`,
     expiredCount: (count: number) => `${count} 个读数过期`,
@@ -382,6 +331,3 @@ export const teTapeLegend = {
   },
 } as const;
 
-export function teGlanceReserveText(locale: keyof typeof teCopy, count: number) {
-  return locale === 'zh-CN' ? `储备 ${count}` : `res. ${count}`;
-}

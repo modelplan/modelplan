@@ -31,18 +31,9 @@ function crossesKnobCentre(from: KnobPoint, to: KnobPoint) {
 
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
 
-function glanceRows(c: TE) {
-  return [...c.top.querySelectorAll<HTMLButtonElement>('button[data-role="glance-row-open"], button[data-role="glance-rest"], button[data-act^="consent-review:"]')];
-}
-
 export function select(c: TE, index: number) {
   // Every scope change ends a held knob gesture first, whichever key or action asked for it.
   c.endKnobDrag?.();
-  if (c.glance) {
-    const button = glanceRows(c)[index];
-    if (button?.dataset.act) c.act(button.dataset.act, button);
-    return;
-  }
   const position = c.page * PAGE_SIZE + index;
   if (c.root.dataset.tourStep !== undefined && c.rows[position]?.consent) return;
   if (c.rows.every(row => row.consent)) {
@@ -98,7 +89,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
   }
   return !owner || owner === 'alerts' &&
     (action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings' ||
-      !c.glance && action !== undefined &&
+      action !== undefined &&
         (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-model:\d+)$/.test(action) ||
           action.startsWith('consent-review:') || action.startsWith('consent-disclosure:')));
 }
@@ -106,7 +97,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (!allowsAction(c, action, button)) return;
   c.entryUntil = 0;
-  const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
+  const disabledKey = (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] :
     /^model[0-3]$/.test(action) ? c.modelButtons[Number(action.slice(5))] : undefined);
   if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
@@ -131,16 +122,11 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (c.root.dataset.tourStep === undefined) moveForm(c, false);
     return;
   }
-  if (action === 'expand') { c.actions.action('glanceToDeck'); return; }
-  if (action === 'glance-open' && c.glance && button?.dataset.member) {
-    c.actions.action('glanceOpenMember', button.dataset.member);
-    return;
-  }
-  else if (action === 'all' || action === 'next') {
+  if (action === 'all' || action === 'next') {
     // Q18: paging leaves a time being previewed where it is (TS §9 lists no path that ends a preview by paging).
     if (action === 'next') c.gap = null; else resetTape(c);
     c.scope = 'all';
-    if (!c.glance && c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', 'all');
+    if (c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', 'all');
     c.preview = null; c.more = false; c.alerts = false;
     if (action === 'next') {
       const count = c.rows.every(row => row.consent) ? pendingTools(c).length : c.rows.length;
@@ -163,7 +149,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
       if (records.length) c.actions.acknowledgeUnread(records);
       const offer = c.appearance.teUpdateReminder;
       if (offer && ids.includes(offer)) c.actions.action('teAcknowledgeUpdate', offer);
-    } else if (!c.glance) {
+    } else {
       c.alertsOpener = button ?? c.get<HTMLButtonElement>('te-alert');
     }
     c.alerts = !c.alerts; c.preview = null; c.more = false;
@@ -171,19 +157,16 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   else if (action === 'dial') c.preview = null;
   else if (c.alerts && (action === 'reminder-retry' || action === 'reminder-settings')) {
     const intent = action === 'reminder-retry' ? 'retryReadings' : 'openSettingsSubscriptions';
-    if (!c.glance) {
-      c.alerts = false;
-      c.refresh();
-      c.actions.action(intent);
-      return;
-    }
+    c.alerts = false;
+    c.refresh();
     c.actions.action(intent);
+    return;
   }
   else if (action === 'subscriptions') {
     // "Another tool, or an API key" (data-general) is always the general screen, never one found tool's row.
     const general = button?.dataset.general !== undefined;
     // With something hidden the list is the answer, so no detected tool's own row is opened instead.
-    const first = !c.glance && !c.rows.length && c.scope === 'all' &&
+    const first = !c.rows.length && c.scope === 'all' &&
       !(c.model && hiddenState(c.model.data, c.detected)) ? pendingTools(c)[0] : undefined;
     const tool = general ? undefined : consentTool(c)?.id ?? selected?.row.id ?? first?.id;
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
@@ -197,8 +180,6 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
       return;
     }
     if (!pendingTools(c).some(tool => tool.id === id)) return;
-    // The Glance hands the tool's consent to the Deck, where the host opens its disclosure.
-    if (c.glance && c.managedSubscriptions) { c.actions.action('glanceConsent', id); return; }
     if (c.managedSubscriptions && !disclosure) { c.actions.action('openSettingsRow', id); return; }
     c.scope = 'consent:' + id;
     c.consentFromKey = disclosure;
@@ -208,13 +189,9 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action === 'history-consent') {
     const tool = selected?.row.id;
-    if (!c.glance && tool && c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) c.actions.action('historyConsent', tool);
+    if (tool && c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) c.actions.action('historyConsent', tool);
   }
-  else if (action === 'consent-to-deck' && c.glance) {
-    const tool = consentTool(c);
-    if (tool && tool.id === button?.dataset.tool) c.actions.action('glanceConsent', tool.id);
-  }
-  else if (action === 'consent' && !c.glance && !c.managedSubscriptions) {
+  else if (action === 'consent' && !c.managedSubscriptions) {
     const tool = consentTool(c);
     const sources = button?.dataset.sources;
     if (tool && tool.id === button?.dataset.tool && sources && sources === consentSources(c, tool.id).join(',')) {
@@ -261,7 +238,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
     c.root.dispatchEvent(new Event('cockpit-deadline'));
   }
-  if (!c.glance && (action === 'next' || ((previousPage !== 0 || c.screenPage !== 0) &&
+  if ((action === 'next' || ((previousPage !== 0 || c.screenPage !== 0) &&
     (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.wireframe !== previousWireframe) &&
     c.screen.dataset.consent !== 'true'))) wipePage(c, before, action === 'next');
   if (action === 'alerts' && !c.alerts) {
@@ -306,7 +283,7 @@ export type TEKey = Pick<KeyboardEvent, 'key' | 'metaKey' | 'altKey' | 'ctrlKey'
 export function keyInput(c: TE, event: TEKey, target: Element) {
   const owner = inputOwner(c);
   if (owner === 'help' || owner === 'tour' && !c.tour.allows(target)) return;
-  const leavesAlerts = !c.glance && !event.altKey && (event.metaKey ? /^[1-4]$/ : /^[0-4]$/).test(event.key);
+  const leavesAlerts = !event.altKey && (event.metaKey ? /^[1-4]$/ : /^[0-4]$/).test(event.key);
   if (owner === 'alerts' && !leavesAlerts) {
     const key = event.key.toLowerCase();
     if (event.metaKey && key === 'w') moveForm(c, false);
@@ -331,11 +308,6 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     return;
   }
   if (event.metaKey) {
-    if (c.glance && event.key === 'Enter') { event.preventDefault(); c.act('expand'); return; }
-    if (c.glance) {
-      if (event.key.toLowerCase() === 'w') { event.preventDefault(); c.actions.action('glanceDismiss'); }
-      return;
-    }
     if (event.key.toLowerCase() === 'w') { event.preventDefault(); c.act('close'); }
     else if (/^[1-4]$/.test(event.key)) {
       const button = c.buttons('te-page-key')[Number(event.key) - 1];
@@ -350,11 +322,10 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   const key = event.key.toLowerCase();
   if (target.closest('[data-role=quota-home-window-scroll]') &&
     ['arrowup', 'arrowdown', 'pageup', 'pagedown', 'home', 'end'].includes(key)) return;
-  if (!c.glance && !event.altKey && !event.ctrlKey && !target.closest('[data-role=te-dial],[data-role=te-detent-key]') &&
+  if (!event.altKey && !event.ctrlKey && !target.closest('[data-role=te-dial],[data-role=te-detent-key]') &&
     scrollWhere(c.top, key, target)) { event.preventDefault(); return; }
-  if ((key === 'enter' || key === 'l' || c.glance && /^[1-4]$/.test(key)) && event.repeat) { event.preventDefault(); return; }
-  const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
-    { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
+  if ((key === 'enter' || key === 'l') && event.repeat) { event.preventDefault(); return; }
+  const actionsByKey: Record<string, string> = { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
   if (key === 'escape') {
     if (c.preview) c.preview = null;
     else if (c.gap) c.gap = null;
@@ -364,8 +335,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     else if (c.more) c.more = false;
     else {
       // #2624: nothing left to leave inside. A held Esc that left a level must not go on to close the Deck.
-      if (c.glance) c.actions.action('glanceEscape');
-      else if (!event.repeat) c.act('close');
+      if (!event.repeat) c.act('close');
       event.preventDefault();
       return;
     }
@@ -396,7 +366,6 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     const range = COCKPIT_RANGES[index];
     if (range) { c.act(range); focusElement(c, c.buttons('te-range-key')[index]); }
   } else if (key === 'arrowleft' || key === 'arrowright') {
-    if (c.glance) return;
     const direction = key === 'arrowright' ? 1 : -1;
     if (target.closest('[data-role=quota-tape], .te-tape-event-controls')) {
       if (event.shiftKey) stepTape(c, direction * tapeStep(c.range), !event.repeat);
@@ -406,17 +375,6 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   }
   else if (event.altKey && key === 'arrowdown') c.act('next');
   else if (key === 'arrowdown' || key === 'arrowup') {
-    if (c.glance) {
-      if (!c.scope.startsWith('consent:')) {
-        const rows = glanceRows(c);
-        const index = rows.indexOf(document.activeElement as HTMLButtonElement);
-        const next = index < 0 ? (key === 'arrowdown' ? 0 : rows.length - 1) :
-          Math.max(0, Math.min(rows.length - 1, index + (key === 'arrowdown' ? 1 : -1)));
-        rows[next]?.focus({ preventScroll: true });
-      }
-      event.preventDefault();
-      return;
-    }
     if (c.screenPage === 0 && c.scope === 'all' && c.top.querySelector('[data-lcd-key]')) {
       const keys = c.subKeys.filter(button => !button.disabled);
       const index = keys.indexOf(target as HTMLButtonElement);
@@ -459,7 +417,7 @@ export function lockedKeyReason(c: TE, button: HTMLButtonElement): string {
 
 export function showLockedKeyHint(c: TE, button: HTMLButtonElement) {
   const reason = lockedKeyCause(c, button);
-  if (!reason || !c.active || c.glance || c.root.dataset.tourStep !== undefined) return;
+  if (!reason || !c.active || c.root.dataset.tourStep !== undefined) return;
   c.lockHintTimer?.cancel();
   c.lockHint = reason;
   c.lockHintTimer = after(c, c.root, 3000 + 90, () => { c.lockHint = ''; c.refresh(); });
@@ -483,7 +441,7 @@ export function wireInput(c: TE) {
   const stopHover = () => { hoverTimer?.cancel(); pointedKey = undefined; };
   // Disabled buttons may swallow pointer events in WebKit. The Deck receives them through the chassis.
   const keyAt = (event: PointerEvent) => {
-    if (c.glance || c.root.dataset.hardware === 'native' || !(event.target instanceof Node) || !c.root.contains(event.target)) return;
+    if (c.root.dataset.hardware === 'native' || !(event.target instanceof Node) || !c.root.contains(event.target)) return;
     return [c.get<HTMLButtonElement>('te-next'), ...c.subKeys, ...c.modelButtons, ...c.buttons('te-detent-key')].find(key => {
       if (!key.disabled) return false;
       const { left, right, top, bottom } = key.getBoundingClientRect();
@@ -660,7 +618,7 @@ export function wireInput(c: TE) {
   const dial = c.get<HTMLButtonElement>('te-dial');
   const needle = c.root.querySelector<HTMLElement>('.te-dial-index')!;
   const canTurn = () => !dial.disabled && allowsAction(c, 'dial', dial);
-  if (!c.glance) wireKnobHint(c, dial, canTurn);
+  wireKnobHint(c, dial, canTurn);
   let spaceHold: Animation | undefined;
   let spaceSubject: string | undefined;
   const endSpaceHold = () => {

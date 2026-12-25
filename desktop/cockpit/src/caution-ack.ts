@@ -18,7 +18,7 @@
 // moment to the minute), so a new cycle seen only after a restart still blinks.
 import type {CautionItem,ReadWindow} from './caution.js';
 
-/** Deck and Glance use the same report, with a single identity for each unread item. */
+/** One report for the list, with a single identity for each unread item. */
 export function reminderUnreadIDs(ids: readonly string[], updateID?: string): string[] {
   return [...new Set(updateID ? [...ids, updateID] : ids)];
 }
