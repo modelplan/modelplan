@@ -52,7 +52,7 @@ export const incompleteVerdict = reason => ({ complete: false, reasons: [reason]
 export function fidelityVerdict(result, entries, { wanted, approved }) {
   if (!result) return incompleteVerdict('the fidelity run produced no report');
   const reasons = [...result.errors, ...(result.missing ?? [])];
-  if (!approved.startsWith(result.meta.snapshot || 'none')) reasons.push('the run compared another snapshot than the approved reference');
+  if (!approved.startsWith(result.meta.snapshot || 'none')) reasons.push('the run compared another snapshot than the pinned prototype');
   const ran = new Set(result.scenarios.map(s => s.id));
   for (const id of wanted) if (!ran.has(id)) reasons.push('scenario not compared: ' + id);
   if (result.meta.tokensMatchSnapshot !== true && !reasons.some(r => r.startsWith('design tokens'))) reasons.push('design tokens not compared');
@@ -67,7 +67,7 @@ const what = d => d.section === 'trace' ? [d.scenario + ' / ' + d.step, d.aspect
 const table = (head, rows) => ['| ' + head.join(' | ') + ' |', '|' + head.map(() => '---').join('|') + '|', ...rows.map(r => '| ' + r.map(cell).join(' | ') + ' |')];
 
 export function renderVerdict(v, ref) {
-  const out = ['', '## Prototype fidelity (' + (ref ? 'approved reference v' + ref.version + ', sha256 ' + ref.sha256.slice(0, 12) + ', #' + ref.issue : 'no approved reference') + ')', '',
+  const out = ['', '## Prototype fidelity (' + (ref ? 'pinned prototype v' + ref.version + ', sha256 ' + ref.sha256.slice(0, 12) + ', #' + ref.issue : 'no pinned prototype') + ')', '',
     v.complete ? 'Comparison: complete.' : 'Comparison: INCOMPLETE. It is repeated on the next run and the audited marker does not move.', '',
     '### Missing or failed comparison (' + v.reasons.length + ')', '', ...(v.reasons.length ? v.reasons.map(r => '- ' + cell(r)) : ['None.']), '',
     '### New differences (' + v.fresh.length + '), for the dispatcher', '',

@@ -259,6 +259,7 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 	usable := func() bool { return claudeClock().UnixMilli() < oauth.ExpiresAt }
 	ctx = readers.WithLiveAdmission(ctx, usable)
 	cold := meta.CredentialKey != credentialKey || meta.AccountKey == "" || meta.VerifiedAt.After(r.Now) || r.Now.Sub(meta.VerifiedAt) >= 24*time.Hour
+	proven := false
 	var binding *Binding
 	if cold {
 		var profile claudeOAuthProfile
@@ -276,7 +277,10 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 			out.Invalidate = changed
 			return out
 		}
+		before := meta
 		meta = readerMetadata{CredentialKey: credentialKey, AccountKey: readerHash(r.Paths.Cache, "claude:account", account), OrganizationKey: readerHash(r.Paths.Cache, "claude:organization", org), VerifiedAt: r.Now.UTC(), Plan: claudePlan(oauth.SubscriptionType)}
+		proven = changed && meta.AccountKey != "" && meta.AccountKey == before.AccountKey &&
+			meta.OrganizationKey != "" && meta.OrganizationKey == before.OrganizationKey
 		if !IdentityOff() {
 			ref := assignSubscription(r.Paths.Cache, "claude-oauth", account+"\x00"+org, r.Now)
 			if ref != "" {
@@ -292,42 +296,56 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		return hiddenOutcome(r, toolid.ClaudeCodeSource, binding, meta)
 	}
 	meta.FromKeychain = !fromFile
+	// The requests take time: a reading is only good while the login they were made with is still the
+	// saved one and the permission stands. Otherwise this is the outcome that discards it.
+	discarded := func() (readerOutcome, bool) {
+		notice := ""
+		if (fromFile || expiredFileKey != "") && !claudeGrantLive(r) {
+			// #2891: the file is opened again only while the permission stands.
+			notice = "Claude Code access changed during the read"
+		} else if fromFile && claudeFileCredentialKey(r.Profile.Root, r.Paths.Cache) != credentialKey {
+			// The saved login was replaced or removed: the reading belongs to the old account.
+			notice = "Claude Code sign-in changed during the read; refresh required"
+		} else if expiredFileKey != "" {
+			// The same for a new file login that arrived while the Keychain's login was read.
+			if key := claudeFileCredentialKey(r.Profile.Root, r.Paths.Cache); key != "" && key != expiredFileKey {
+				notice = "Claude Code sign-in changed during the read; refresh required"
+			}
+		}
+		if notice == "" {
+			return readerOutcome{}, false
+		}
+		out := claudeFailure("unavailable", notice)
+		out.Invalidate = true
+		return out, true
+	}
+	// #3220: the profile has just proven that the changed token belongs to the last reading's account
+	// and organization, so a failed usage read keeps that reading, bound to the proven login.
+	usageFailed := func(out readerOutcome) readerOutcome {
+		out.Invalidate = changed
+		if proven {
+			if _, gone := discarded(); !gone {
+				out.Invalidate, out.Proven = false, &meta
+			}
+		}
+		return out
+	}
 	var usage json.RawMessage
 	state, retry, code := claudeGet(ctx, c, "/api/oauth/usage", oauth.AccessToken, usable, &usage, r.Now)
 	if state != "" {
 		out := claudeFailure(state, claudeNextStep(state))
-		out.Invalidate = changed
 		out.Entry.ErrorCode = code
 		out.RetryAfter = retry
-		return out
+		return usageFailed(out)
 	}
 	reading := (claudeAdapter{}).ParseWindows(usage, r.Now)
 	if reading.Status != "ok" {
 		out := claudeFailure("unsupported_schema", "Claude usage is not supported yet")
-		out.Invalidate = changed
 		out.Entry.ErrorCode = reading.ErrorCode
-		return out
+		return usageFailed(out)
 	}
-	// #2891: the requests took time, so the file is opened again only while the permission stands.
-	if (fromFile || expiredFileKey != "") && !claudeGrantLive(r) {
-		out := claudeFailure("unavailable", "Claude Code access changed during the read", "other")
-		out.Invalidate = true
+	if out, gone := discarded(); gone {
 		return out
-	}
-	// The saved login may be replaced or removed while the requests run. A reading made with a
-	// login that is no longer the saved one belongs to the old account: discard it.
-	if fromFile && claudeFileCredentialKey(r.Profile.Root, r.Paths.Cache) != credentialKey {
-		out := claudeFailure("unavailable", "Claude Code sign-in changed during the read; refresh required")
-		out.Invalidate = true
-		return out
-	}
-	if expiredFileKey != "" {
-		// The same for a new file login that arrived while the Keychain's login was read.
-		if key := claudeFileCredentialKey(r.Profile.Root, r.Paths.Cache); key != "" && key != expiredFileKey {
-			out := claudeFailure("unavailable", "Claude Code sign-in changed during the read; refresh required")
-			out.Invalidate = true
-			return out
-		}
 	}
 	a := &Account{Source: "claude-code", Plan: meta.Plan, Via: "native", ObservedAt: r.Now.UTC(), Windows: reading.Windows, Subscription: binding}
 	// D99: the model access Claude Code itself cached locally; only that field, read-only, no extra request.

@@ -186,7 +186,7 @@ import ModelPlanWire
         return parser.date(from: timestamp.rawValue) ?? ISO8601DateFormatter().date(from: timestamp.rawValue)
     }
 
-    private static func content(_ notice: WireDesktopNotice, language: SettingsLanguage) -> UNMutableNotificationContent? {
+    static func content(_ notice: WireDesktopNotice, language: SettingsLanguage) -> UNMutableNotificationContent? {
         let english = language == .english
         let title: String
         switch notice.kind {
@@ -220,8 +220,12 @@ import ModelPlanWire
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let info = response.notification.request.content.userInfo
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+        await receive(actionIdentifier: response.actionIdentifier, userInfo: response.notification.request.content.userInfo)
+    }
+
+    /// The click routing, apart from the delegate so checks can drive it: `UNNotificationResponse` has no initializer.
+    nonisolated func receive(actionIdentifier: String, userInfo info: [AnyHashable: Any]) async {
+        guard actionIdentifier == UNNotificationDefaultActionIdentifier,
               let rawForm = info["modelplanNoticeForm"] as? String,
               let ref = info["subscription"] as? String else { return }
         let form = WireDesktopNoticeForm(rawValue: rawForm)

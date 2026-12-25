@@ -6,6 +6,7 @@ import CoreGraphics
 import QuartzCore
 import ModelPlanCore
 import ModelPlanCockpitWeb
+import ModelPlanShellInterface
 import ModelPlanShell
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanPrimitives
@@ -245,6 +246,8 @@ struct DockHelpInteraction: Equatable {
     var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
     /// #2624: the app's one entry decision: whether pointing at this cell opens its card. Nil (no app) opens it.
     var teCardAllowed: ((String) -> Bool)?
+    /// #2971: the engine's finished widget rows, which the medium face draws; nil while there are none to draw.
+    var teSurface: @MainActor () -> WireSurface? = { nil }
     /// #2850: the engine's return times of the used-up tiles, by subscription. Empty without an engine.
     var teReturnTimes: @MainActor () -> [String: TEWidgetReturnTime] = { [:] }
     /// The engine's times for the Deck's previewed instant; see `TEWidgetReturnTimeFeed.preview`.
@@ -392,7 +395,7 @@ struct DockHelpInteraction: Equatable {
     var spotlightHold = false {
         didSet {
             guard spotlightHold != oldValue, !retired else { return }
-            for window in [panel, cardPanel, overflowPanel, detachedShadow] { window?.collectionBehavior = panelCollectionBehavior }
+            for window in [panel, cardPanel, overflowPanel, detachedShadow, cardShadow] { window?.collectionBehavior = panelCollectionBehavior }
             if spotlightHold { closeHeldCardEverywhere() }
             Task { @MainActor [weak self] in
                 guard let self, !self.retired else { return }
@@ -763,6 +766,7 @@ struct DockHelpInteraction: Equatable {
         let backingScale: Int
         let preferences: Data?
         let returnTimes: [String: TEWidgetReturnTime]
+        let surface: Data?
     }
     private static let passKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
     /// The last completed resting pass; nil once its face is retired or it fell back.
@@ -1213,6 +1217,7 @@ struct DockHelpInteraction: Equatable {
         return NSImage(cgImage: image, size: bounds.size)
     }()
 
+    private static let teCardRadius: CGFloat = 12
     private static func teWidgetIsDark(_ appearance: SettingsTheme, in view: DockInstrumentView) -> Bool {
         TEAppearanceRule.isDark(appearance, systemIsDark: TEAppearanceRule.systemIsDark(view.effectiveAppearance))
     }
@@ -1312,7 +1317,9 @@ struct DockHelpInteraction: Equatable {
     private(set) var stripMotion = DockWidgetStripMotion(shown: false)
     private var presentedCarryLayout: DockEdgeLayout?
     private let collapseGhost = DockCollapseGhost()
-    private(set) var detachedShadow: DockDetachedShadowPanel?
+    private(set) var detachedShadow: TEOuterShadowPanel?
+    /// The TE card's shadow; any other card keeps the window server's.
+    private(set) var cardShadow: TEOuterShadowPanel?
     var collapseAnimatingForChecks: Bool { collapseGhost.animatingForChecks }
     var collapseCompletedForChecks: (() -> Void)? {
         get { collapseGhost.didStopForChecks }
@@ -1393,6 +1400,10 @@ struct DockHelpInteraction: Equatable {
             view.onNozzlePosesChanged = { [weak self, weak view] in
                 guard let self, let view, view === self.interactionView else { return }
                 self.refreshCardPlacement()
+            }
+            view.teRestRequested = { [weak self, weak view] tile in
+                guard let self, let view, view === self.interactionView else { return false }
+                return self.openTEDeck(from: tile, in: view)
             }
         }
         sliver.onReveal = { [weak self] in self?.edge.reveal() }
@@ -1507,7 +1518,7 @@ struct DockHelpInteraction: Equatable {
             admitted.show.write(to: &preferences); heldDrop = admitted.hold
         }
         // A panel keeps its Spaces behaviour until told otherwise, and the edge may not re-present.
-        for window in [panel, cardPanel, overflowPanel, detachedShadow] { window?.collectionBehavior = panelCollectionBehavior }
+        for window in [panel, cardPanel, overflowPanel, detachedShadow, cardShadow] { window?.collectionBehavior = panelCollectionBehavior }
         if value.effective.reduceMotion { locateLayer?.removeAnimation(forKey: "locate-pulse") }
         empty.stringValue = preferences.language == .english ? "No local subscriptions" : "还没有本地订阅"
         applyIgnitionLabel()
@@ -1789,7 +1800,7 @@ struct DockHelpInteraction: Equatable {
             passKey = PassKey(rows: rows, refills: refills, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText,
                               notices: presentationNotices, display: display, backingScale: backingScale,
                               preferences: try? Self.passKeyEncoder.encode(passPreferences),
-                              returnTimes: teReturnTimes())
+                              returnTimes: teReturnTimes(), surface: teSurface().flatMap { try? Self.passKeyEncoder.encode($0) })
             let keep = replacementRetained && !rows.isEmpty && lastAppearanceError == nil && passKey == lastPassKey
             replacementRetained = false
             if keep {
@@ -1876,6 +1887,34 @@ struct DockHelpInteraction: Equatable {
                     returnTimes[row.subscriptionID] = left ? nil : time
                 }
             }
+            let needsUserIDs = Set(next.presentationRows.values.filter(\.needsUser).map { $0.input.id })
+            // #2971: the engine marks "?" on a stale row whose last read failed, not only on a failed row, and leaves the
+            // number out of both. The medium face adds the kept number to whichever tile has that mark.
+            let keptReadAt = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, Date)? in
+                guard row.remainingPercent != nil, let presentation = next.presentationRows[row.subscriptionID],
+                      presentation.cardReadingState == .errorLastGood || presentation.cardReadingState == .stale,
+                      let observed = presentation.cardObservedAt(selectedWindowID: row.selectedWindowID)
+                else { return nil }
+                return (row.subscriptionID, observed)
+            })
+            let paidToday = Dictionary(uniqueKeysWithValues: samples.compactMap { row in
+                next.presentationRows[row.subscriptionID]?.paidToday.map { (row.subscriptionID, $0) }
+            })
+            let planWords = TEWidgetCaption.planWords(samples.map { row in
+                let presented = next.presentationRows[row.subscriptionID]
+                return (id: row.subscriptionID, provider: row.vendorResourceKey,
+                        plan: presented?.payAsYouGo == true ? "API" : presented?.plan ?? "")
+            })
+            let empty = samples.isEmpty ? Self.teEmpty(statedEmptyReason) : .noSubscriptions
+            // #2971: at M the engine's rows are drawn while they describe exactly these tiles, for now and with numbers.
+            let drawn = oriented.size == .medium && tape == nil && oriented.showPercentages ? teSurface() : nil
+            let medium = drawn.flatMap {
+                TEWidgetMediumFace(surface: $0, readings: samples, layout: layout, empty: empty, now: displayTime,
+                                   chinese: oriented.language == .chinese, zaiMarkEnabled: view.zaiMarkEnabled,
+                                   retainedFailureReadAt: keptReadAt, needsUserIDs: needsUserIDs,
+                                   paidToday: paidToday.filter { !failed.contains($0.key) }, planWords: planWords,
+                                   walletAmounts: next.presentationRows.compactMapValues(\.walletAmount))
+            }
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
                                    marks: marks, topMark: Self.teWidgetTopMark, peakIDs: peakIDs,
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
@@ -1884,20 +1923,13 @@ struct DockHelpInteraction: Equatable {
                                    steadyLamp: oriented.te.runLamp == .steady,
                                    tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
                                    retainedFailureReadAt: retainedFailureReadAt,
-                                   needsUserIDs: Set(next.presentationRows.values.filter(\.needsUser).map { $0.input.id }),
-                                   paidToday: Dictionary(uniqueKeysWithValues: samples.compactMap { row in
-                                       next.presentationRows[row.subscriptionID]?.paidToday.map { (row.subscriptionID, $0) }
-                                   }),
-                                   planWords: TEWidgetCaption.planWords(samples.map { row in
-                                       let presented = next.presentationRows[row.subscriptionID]
-                                       return (id: row.subscriptionID, provider: row.vendorResourceKey,
-                                               plan: presented?.payAsYouGo == true ? "API" : presented?.plan ?? "")
-                                   }),
+                                   needsUserIDs: needsUserIDs,
+                                   paidToday: paidToday, planWords: planWords,
                                    refills: refills,
                                    playsRefills: view === dockView && isWidgetShown && !teWindowOpen && tape == nil
                                        && !changedWhilePressed && !edge.isBackgroundPressed,
                                    returnTimes: returnTimes,
-                                   empty: samples.isEmpty ? Self.teEmpty(statedEmptyReason) : .noSubscriptions)
+                                   empty: empty, tiles: medium?.tiles)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
@@ -2156,6 +2188,17 @@ struct DockHelpInteraction: Equatable {
         closeHeldCardEverywhere()
         return true
     }
+    /// "+N" of the medium face takes the top key's entry (#2624): the Deck with every subscription, which holds the hidden ones.
+    private func openTEDeck(from tile: CGRect, in view: DockInstrumentView) -> Bool {
+        guard usesTEWidget, cockpitEntryEnabled, permitted, !retired, !retiring else { return false }
+        let frame = view.window.map { $0.convertToScreen(view.convert(tile, to: nil)) } ?? widgetScreenFrame
+        let point = frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
+        guard teWidgetEntryRequested?(nil, point) == true else { return false }
+        closeHeldCardEverywhere()
+        // A list the other face left open has no press of its own any more.
+        if let controller = interactionController, controller.presentation?.overflowIDs.isEmpty == false { controller.toggleOverflow() }
+        return true
+    }
     private func nativeEdge(_ value: SettingsDockEdge) -> DockEdge {
         switch value { case .left: return .left; case .right: return .right; case .bottom: return .bottom; case .top: return .top }
     }
@@ -2242,13 +2285,34 @@ struct DockHelpInteraction: Equatable {
         value.isReleasedWhenClosed = false; value.collectionBehavior = panelCollectionBehavior
         return value
     }
+    /// Docked, the widget's body goes on past the screen edge: no cut edge and no corners on that side.
+    private func syncDockedSide(_ value: DockEdgePresentation) {
+        guard usesTEWidget, let placement = value.placement else { return }
+        (edgeViews[placement.edge] ?? dockView).setTEWidgetDockedEdge(placement.floating == nil ? placement.edge : nil)
+    }
     /// The widget's shadow while it is off every edge; the dock panel must already be on screen.
     private func syncDetachedShadow(_ value: DockEdgePresentation) {
         guard usesTEWidget, value.state == .expanded, value.placement?.floating != nil,
               let panel, panel.isVisible else { detachedShadow?.detach(); return }
-        let shadow = detachedShadow ?? DockDetachedShadowPanel(radius: 9)
+        let shadow = detachedShadow ?? TEOuterShadowPanel()
         detachedShadow = shadow
-        shadow.attach(under: panel)
+        shadow.place(under: panel, radius: 9, cast: .floatingWidget)
+    }
+    private func placeCardShadow(opensDrawer: Bool) {
+        guard let cardPanel else { return }
+        cardPanel.hasShadow = !usesTEWidget
+        guard usesTEWidget else { cardShadow?.detach(); return }
+        let shadow = cardShadow ?? TEOuterShadowPanel()
+        cardShadow = shadow
+        shadow.place(under: cardPanel, radius: Self.teCardRadius,
+                     cast: .window(dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)))
+        if opensDrawer { shadow.fade(to: 1, seconds: cardReducesMotion ? 0.15 : 0.18) }
+        else if let layer = shadow.contentView?.layer, layer.opacity != 1 {
+            // A closed drawer left the shadow faded out; a card placed without one, such as the reason card, has all of it.
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            layer.opacity = 1
+            CATransaction.commit()
+        }
     }
     private func orderOutDockPanel() {
         detachedShadow?.detach()
@@ -2333,11 +2397,13 @@ struct DockHelpInteraction: Equatable {
            permitted, !retired, let panel, panel.isVisible, panel.contentView === container,
            let frame = value.paintedFrame, frame.size == panel.frame.size {
             if panel.frame.origin != frame.origin { panel.setFrameOrigin(frame.origin) }
+            syncDockedSide(value)
             syncDetachedShadow(value)
             publishPlacementObservation(value)
             return
         }
         presentedCarryLayout = nil
+        syncDockedSide(value)
         defer {
             // The controller is still sampling during onPresent. Apply a queued
             // reveal after this delivery so its own reveal intent can be sampled.
@@ -3468,7 +3534,7 @@ struct DockHelpInteraction: Equatable {
         if usesTEWidget {
             style = DockCardStyle()
             // D24 card19HTML: ch6/fc6 shell, a nearly full-bleed pk6 recess and the 208 pt glass.
-            style.width = 240; style.plateRadius = 12; style.showsActions = false
+            style.width = 240; style.plateRadius = Self.teCardRadius; style.showsActions = false
             let dark = Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)
             style.background = dark ? NSColor(srgbRed: 35 / 255, green: 37 / 255, blue: 40 / 255, alpha: 1)
                 : NSColor(srgbRed: 209 / 255, green: 210 / 255, blue: 210 / 255, alpha: 1)
@@ -3505,8 +3571,6 @@ struct DockHelpInteraction: Equatable {
     private func placeCardPanel(_ id: String, opensDrawer: Bool = false) {
         if cardPanel == nil {
             let panel = makePanel(); cardPanel = panel
-            // The plate's drop shadow (prototype face.css:52 0 8px 24px #0007) comes from the window server.
-            panel.hasShadow = true
             NotificationCenter.default.addObserver(self, selector: #selector(cardKeyStateChanged(_:)), name: NSWindow.didBecomeKeyNotification, object: panel)
             NotificationCenter.default.addObserver(self, selector: #selector(cardKeyStateChanged(_:)), name: NSWindow.didResignKeyNotification, object: panel)
         }
@@ -3529,7 +3593,10 @@ struct DockHelpInteraction: Equatable {
         if opensDrawer {
             openTECardDrawer(towardLeft: frame.midX < anchor.midX)
         }
-        cardPanel.orderFrontRegardless(); edge.refresh()
+        cardPanel.orderFrontRegardless()
+        // The TE card wears the shadow of the other TE windows; any other card takes the window server's.
+        placeCardShadow(opensDrawer: opensDrawer)
+        edge.refresh()
     }
     private var cardReducesMotion: Bool {
         application?.effective.reduceMotion == true || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -3584,6 +3651,7 @@ struct DockHelpInteraction: Equatable {
         animation.isRemovedOnCompletion = false
         face.removeAllAnimations()
         face.add(animation, forKey: "te.drawer.close")
+        cardShadow?.fade(to: 0, seconds: 0.12)
         cardDrawerClose = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
@@ -3666,7 +3734,7 @@ struct DockHelpInteraction: Equatable {
         removeOutsidePressMonitors()
         cardGeneration &+= 1; cardID = nil; cardPresentedRevision = nil; cardPresentedGeneration = nil
         card.isHidden = true; card.menu = nil
-        card.dispose(); cardPanel?.orderOut(nil)
+        card.dispose(); cardShadow?.detach(); cardPanel?.orderOut(nil)
         dockView.setHotNozzle(nil); edgeViews.values.forEach { $0.setHotNozzle(nil) }
         if let current = edge.presentation { publishDockHelpSurface(current) }
     }
@@ -3694,7 +3762,7 @@ struct DockHelpInteraction: Equatable {
         dockView.dispose(); alternateViews.forEach { $0.dispose() }; sliver.dispose(); card.dispose()
         edgeViews = [:]; edgeGeometries = [:]; appearanceDisplay = nil
         overflowTray.dispose(); overflowPanel?.orderOut(nil); overflowPanel = nil
-        collapseGhost.stop(); orderOutDockPanel(); cardPanel?.orderOut(nil); panel = nil; cardPanel = nil; detachedShadow = nil
+        collapseGhost.stop(); orderOutDockPanel(); cardShadow?.detach(); cardPanel?.orderOut(nil); panel = nil; cardPanel = nil; detachedShadow = nil; cardShadow = nil
         reportVisibility(false); visibilityChanged = nil
         showConsole = nil; showSettings = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
     }

@@ -1,6 +1,24 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 
+/// Tiles another module draws from finished rows (the engine's, at M). The face keeps the shell, the lit cell, the orange
+/// line, the lamp's rule and the fill of a bar; these tiles bring what stands on the glass and what VoiceOver says.
+@MainActor public struct TEWidgetTiles {
+    public enum Tile: Hashable, Sendable { case subscription(String), rest, add }
+    /// What the face adds to one drawing of a tile: the running lamp's opacity (nil: no lamp) and the bar while it fills.
+    public struct Moment: Equatable, Sendable {
+        public let lamp: Double?
+        public let fill: [Double]?
+        public init(lamp: Double? = nil, fill: [Double]? = nil) { self.lamp = lamp; self.fill = fill }
+    }
+    public let spoken: [Tile: String]
+    /// Draws one tile and returns each string it painted, for the checks.
+    public let draw: @MainActor (Tile, CGRect, Moment) -> [String]
+    public init(spoken: [Tile: String], draw: @escaping @MainActor (Tile, CGRect, Moment) -> [String]) {
+        self.spoken = spoken; self.draw = draw
+    }
+}
+
 @MainActor struct TEWidgetFace {
     let layout: TEWidgetLayout
     let dark: Bool
@@ -39,6 +57,8 @@ import AppKit
     var refill: (id: String, cells: [Double])?
     /// #2088: why the widget has no subscription to draw.
     var empty = TEWidgetEmpty.noSubscriptions
+    /// The tiles drawn in place of this face's own; nil draws its own.
+    var tiles: TEWidgetTiles?
     /// Checks only: receives each string as the face paints it.
     var onPaint: ((String) -> Void)?
 
@@ -54,10 +74,12 @@ import AppKit
             NSColor(white: dark ? 0.16 : 0.84, alpha: 1).setFill()
             NSBezierPath(roundedRect: layout.body, xRadius: 9, yRadius: 9).fill()
         }
-        // Give the antialiased rocket at least 3:1 on the silver cap at 1×.
-        (dark ? NSColor(srgbRed: 74 / 255, green: 76 / 255, blue: 80 / 255, alpha: 1)
-              : NSColor(srgbRed: 96 / 255, green: 97 / 255, blue: 99 / 255, alpha: 1)).setFill()
-        NSBezierPath(roundedRect: layout.topKey, xRadius: 4, yRadius: 4).fill()
+        if aluminium == nil {
+            // Metal draws the cap with the body; without it a flat one keeps the rocket at 3:1 or more.
+            (dark ? NSColor(srgbRed: 74 / 255, green: 76 / 255, blue: 80 / 255, alpha: 1)
+                  : NSColor(srgbRed: 96 / 255, green: 97 / 255, blue: 99 / 255, alpha: 1)).setFill()
+            NSBezierPath(roundedRect: layout.topKey, xRadius: 4, yRadius: 4).fill()
+        }
         if let tapeTime {
             let parts = Calendar.current.dateComponents([.hour, .minute], from: tapeTime)
             let time = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
@@ -66,8 +88,7 @@ import AppKit
             let logo = CGRect(x: layout.topKey.midX - 6.5, y: layout.topKey.midY - 6.5, width: 13, height: 13)
             topMark?.draw(in: logo, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
-        // Off is darker than the key cap on both bodies; a light grey reads as lit (#2608).
-        (deckOpen ? accent : unread ? light : NSColor(white: 0.22, alpha: 1)).setFill()
+        (deckOpen ? accent : light).setFill()
         NSGraphicsContext.saveGraphicsState()
         if deckOpen || unread {
             // Unread blooms like the web --te-white-glow; the open Deck keeps its orange bloom.
@@ -80,7 +101,7 @@ import AppKit
         let horizontal = layout.dragStrip.height > layout.dragStrip.width
         let lamp = horizontal ? CGRect(x: key.minX + 7.5, y: key.maxY - 9, width: 3, height: 3)
                               : CGRect(x: key.maxX - 9, y: key.minY + 7.5, width: 3, height: 3)
-        NSBezierPath(ovalIn: lamp).fill()
+        if deckOpen || unread { NSBezierPath(ovalIn: lamp).fill() } else { drawUnlitLens(lamp) }
         NSGraphicsContext.restoreGraphicsState()
         for (index, tile) in layout.tiles.enumerated() {
             let overflow = index == layout.tiles.count - 1 && layout.hidden > 0
@@ -95,14 +116,25 @@ import AppKit
                 NSColor(white: 1, alpha: 0.09).setFill()
                 NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
             }
-            if overflow {
+            if overflow, let tiles {
+                finished(tiles, .rest, tile)
+            } else if overflow {
                 label("+\(layout.hidden)", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: light, weight: .bold)
             } else if let reading {
-                draw(reading, tile: tile, activityTime: activityTime, runsOut: runsOut)
+                if let tiles {
+                    let steady = reduceMotion || steadyLamp
+                    let lamp: Double? = showsActivity(reading) ? (steady ? 1 : TEWidgetActivityLamp.opacity(at: activityTime)) : nil
+                    finished(tiles, .subscription(reading.subscriptionID), tile, .init(lamp: lamp,
+                        fill: refill?.id == reading.subscriptionID ? refill?.cells : nil))
+                } else {
+                    draw(reading, tile: tile, activityTime: activityTime, runsOut: runsOut)
+                }
                 if reading.subscriptionID == markedSubscriptionID {
                     accent.setFill()
                     CGRect(x: tile.minX, y: tile.minY + 8, width: 3, height: tile.height - 16).fill()
                 }
+            } else if let tiles, empty == .noSubscriptions {
+                finished(tiles, .add, tile)
             } else {
                 let place = CGRect(x: tile.minX, y: tile.midY - 18, width: tile.width, height: 24)
                 if let sign = empty.sign {
@@ -125,6 +157,35 @@ import AppKit
             CGRect(x: grip.minX, y: grip.minY, width: grip.width, height: 1).fill()
             CGRect(x: grip.minX, y: grip.maxY - 1, width: grip.width, height: 1).fill()
         }
+    }
+
+    private func finished(_ tiles: TEWidgetTiles, _ tile: TEWidgetTiles.Tile, _ rect: CGRect, _ moment: TEWidgetTiles.Moment = .init()) {
+        for string in tiles.draw(tile, rect, moment) { onPaint?(string) }
+    }
+
+    /// The unlit top lamp is a small lens, pale on the silver widget and smoked on the black one: a dark rim round a
+    /// face that catches the light, and a lit lip under it. Only unread items and the open Deck light it.
+    private func drawUnlitLens(_ lamp: CGRect) {
+        func tone(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) -> NSColor {
+            NSColor(srgbRed: red / 255, green: green / 255, blue: blue / 255, alpha: 1)
+        }
+        let rimWidth: CGFloat = dark ? 0.45 : 0.5
+        NSColor(white: 1, alpha: dark ? 0.19 : 0.35).setFill()
+        NSBezierPath(ovalIn: lamp.offsetBy(dx: 0, dy: rimWidth)).fill()
+        let colours = dark ? [tone(92, 94, 98), tone(92, 94, 98), tone(53, 55, 59), tone(36, 37, 41)]
+                           : [tone(163, 164, 166), tone(151, 152, 154), tone(151, 152, 154)]
+        let stops: [CGFloat] = dark ? [0, 0.08, 0.5, 1] : [0, 0.7, 1]
+        let centre = CGPoint(x: lamp.minX + lamp.width * (dark ? 0.36 : 0.5), y: lamp.minY + lamp.height * (dark ? 0.27 : 0.6))
+        let reach = hypot(max(centre.x - lamp.minX, lamp.maxX - centre.x), max(centre.y - lamp.minY, lamp.maxY - centre.y))
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(ovalIn: lamp).addClip()
+        NSGradient(colors: colours, atLocations: stops, colorSpace: .sRGB)?.draw(
+            fromCenter: centre, radius: 0, toCenter: centre, radius: reach, options: [.drawsAfterEndingLocation])
+        NSGraphicsContext.restoreGraphicsState()
+        (dark ? tone(20, 21, 24) : NSColor(white: 0, alpha: 0.55)).setStroke()
+        let rim = NSBezierPath(ovalIn: lamp.insetBy(dx: rimWidth / 2, dy: rimWidth / 2))
+        rim.lineWidth = rimWidth
+        rim.stroke()
     }
 
     private enum ReadState: Equatable { case ready, consent, waiting, failed, retainedFailure, stale }

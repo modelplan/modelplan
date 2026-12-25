@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { waitForIdle, WAIT_MS } from "../ci-pool/inventory.mjs";
 import { decide, main as selectPool } from "../ci-pool/select.mjs";
@@ -293,6 +295,32 @@ test("#3053: the hosted measurement never passes or fails a train, and a failure
   const jobs = jobsOf(r, "hosted", { proven: true, perf: { conclusion: "failure" } });
   const outcome = classifyOutcome({ run: { ...r, created_at: "2026-12-21T10:00:00Z" }, verdict: judge(r, jobs), jobs, notes: new Map() });
   assert.deepEqual([outcome.outcome, outcome.deferred, outcome.failures], ["success", true, []]);
+});
+
+test("#3059: verify hands the judged run and attempt to the release workflow, only for a proof it accepts", (t) => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "verify-output-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const out = join(dir, "out"), fixture = join(dir, "fixture.json"), preload = join(dir, "api.mjs");
+  // The command itself, as macos-release.yml runs it, with GitHub's answers read from the fixture.
+  fs.writeFileSync(preload, `import fs from "node:fs";
+const f = JSON.parse(fs.readFileSync(process.env.FIXTURE, "utf8"));
+globalThis.fetch = async (url) => {
+  const p = new URL(url).pathname.replace(/^\\/repos\\/[^/]+\\/[^/]+/, "");
+  const body = p.endsWith("/runs") ? { workflow_runs: [f.run] } : p.endsWith("/jobs") ? { jobs: f.jobs } : p.startsWith("/git/ref/") ? { object: { sha: f.run.head_sha } } : null;
+  return new Response(JSON.stringify(body ?? { message: "Not Found" }), { status: body ? 200 : 404 });
+};
+`);
+  const verified = (over) => {
+    const r = { ...trainRun(A), run_attempt: 1 };
+    fs.writeFileSync(fixture, JSON.stringify({ run: r, jobs: jobsOf(r, "owner", over) }));
+    fs.writeFileSync(out, "");
+    const p = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, fileURLToPath(new URL("../train/train.mjs", import.meta.url)), "verify", "--sha", A],
+      { encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, FIXTURE: fixture, INVENTORY_SWITCH: "on" } });
+    return [p.status, fs.readFileSync(out, "utf8"), r.id];
+  };
+  const [status, output, id] = verified({});
+  assert.deepEqual([status, output], [0, `train=${id}/1\n`]);
+  assert.deepEqual(verified({ native: { conclusion: "failure" } }).slice(0, 2), [1, ""]);
 });
 
 test("#3053: owed owner evidence stops a public release, not a private owner build", async () => {

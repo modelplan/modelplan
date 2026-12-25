@@ -1193,22 +1193,46 @@ export function macosReleaseProblems(text, path = "") {
 }
 
 // #3059: the release commit may lie behind the dispatched head. Only the candidate job, which holds no environment and no
-// secret, runs the head's code and reads the dispatched SHA; it hands on the one commit it accepted, and every other job
-// checks out exactly that commit and names no other. An absent ref would check out the head.
+// secret, runs the head's code (its one checkout, at github.sha) and reads the dispatched SHA; it hands on the one commit it
+// accepted and the train run and attempt that proved it. Every other job checks out exactly that commit, once, and names no
+// other. An absent ref would check out the head. A job with an environment may have waited for its approval, so the step
+// right before its first secret compares the accepted train with the newest one, and no secret step runs after a failure.
+// That step's script is RELEASE_RECHECK_RUN to the letter in every such job: a changed one might succeed whatever it reads.
 export const RELEASE_COMMIT = "${{ needs.candidate.outputs.sha }}";
+export const RELEASE_TRAIN = "${{ needs.candidate.outputs.train }}";
+export const RELEASE_RECHECK_RUN = String.raw`set -euo pipefail
+newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branch=main&head_sha=$SOURCE_COMMIT&per_page=100" --jq '
+  [.workflow_runs[] | select(.head_sha == env.SOURCE_COMMIT and .head_branch == "main"
+    and (.path | split("@")[0]) == ".github/workflows/train.yml" and (.event == "push" or .event == "workflow_dispatch")
+    and ((.display_title // "" | startswith("main train ") | not) or .display_title == "main train " + .head_sha))]
+  | max_by(.id) // empty | "\(.id)/\(.run_attempt) \(.status)"')
+[ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${"${newest:-none}"}; nothing was signed; dispatch the release again with the newest proven commit"; exit 1; }
+`;
+const checkoutSteps = (job) => stepList(job).filter((s) => typeof s.uses === "string" && /^actions\/checkout@/i.test(s.uses));
 function releaseCommitProblems(jobs) {
   const problems = [];
   const { candidate } = jobs;
   const say = (id, why) => problems.push(`macos-release.yml: job ${id} ${why} (#3059)`);
   if (!candidate || candidate.environment != null || secretUses(candidate).length) say("candidate", "must exist without an environment or a secret");
   const accept = stepList(candidate).at(-1);
-  if (JSON.stringify(candidate?.outputs) !== JSON.stringify({ sha: "${{ steps.accept.outputs.sha }}" }) || accept?.id !== "accept") say("candidate", "must output only the commit its last step accepted");
+  if (JSON.stringify(candidate?.outputs) !== JSON.stringify({ sha: "${{ steps.accept.outputs.sha }}", train: "${{ steps.proof.outputs.train }}" }) || accept?.id !== "accept") say("candidate", "must output only the commit its last step accepted and the train that proved it");
+  if (!stepList(candidate).some((s) => s.id === "proof" && /scripts\/train\/train\.mjs verify --sha "\$EXPECTED_SHA"/.test(s.run ?? ""))) say("candidate", "must take the accepted train from the step that verifies it");
+  const own = checkoutSteps(candidate);
+  if (own.length !== 1 || own[0].with?.ref !== "${{ github.sha }}" || own[0].with?.repository != null) say("candidate", "must check out github.sha, once");
   if (candidate && [candidate, ...stepList(candidate)].some((x) => x["continue-on-error"] != null) || stepList(candidate).some((s) => s.if != null)) say("candidate", "must run every check and fail on each");
   for (const [id, job] of Object.entries(jobs)) {
     if (id === "candidate") continue;
     if (![job?.needs].flat().includes("candidate")) say(id, "must need the candidate job");
     if (typeof job?.uses === "string") say(id, "may not call another workflow");
-    for (const s of stepList(job)) if (typeof s.uses === "string" && /^actions\/checkout@/i.test(s.uses) && (s.with?.ref !== RELEASE_COMMIT || s.with?.repository != null)) say(id, "must check out exactly the accepted commit");
+    const checkouts = checkoutSteps(job);
+    if (checkouts.length !== 1 || checkouts[0].with?.ref !== RELEASE_COMMIT || checkouts[0].with?.repository != null) say(id, "must check out exactly the accepted commit, once");
+    if (job?.environment != null) {
+      const steps = stepList(job), secret = (s) => secretUses(s).length > 0;
+      const again = steps[steps.findIndex(secret) - 1];
+      if (again?.env?.ACCEPTED_TRAIN !== RELEASE_TRAIN || again.env.SOURCE_COMMIT !== RELEASE_COMMIT || again.if != null || again["continue-on-error"] != null || again.run !== RELEASE_RECHECK_RUN)
+        say(id, "must check the train proof again right before its first secret");
+      if (steps.some((s) => secret(s) && /\b(?:always|failure|cancelled)\s*\(/i.test(String(s.if ?? "")))) say(id, "may read no secret after a failed step");
+    }
     if (/\bgithub\s*(?:\.\s*(?:workflow_)?sha\b|\[)|\bGITHUB_(?:WORKFLOW_)?SHA\b|\bexpected_sha\b/i.test(JSON.stringify(job))) say(id, "may name no commit but the accepted one");
   }
   return problems;

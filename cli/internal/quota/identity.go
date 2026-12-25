@@ -339,8 +339,10 @@ func zcodeBinding(cache string, admission consent.Admission, now time.Time) zcod
 	state, mode := admission.State(), admission.Mode()
 	// ZC-2: the same configured-source veto production applies (applyZCodeLogin, defaultZCodeGrant):
 	// a GLM source chosen in ModelPlan's own connections file takes the route from ZCode.
-	configured := home == "" || glmSourceConfigured(Paths{ConnectionsFile: profile.ConfigFile(home, "connections.json"), CodexBarFile: profile.ConfigFile(home, "codexbar.json")})
-	if configured {
+	files := Paths{Cache: cache, ConnectionsFile: profile.ConfigFile(home, "connections.json"), CodexBarFile: profile.ConfigFile(home, "codexbar.json")}
+	configured := home == "" || glmSourceConfigured(files)
+	claudeGivesWay := zcodeLoginReady(home, state, mode) && zaiClaudeKeyGivesWay(files, state, loadZaiRefusedKeys(cache))
+	if configured && !claudeGivesWay {
 		return zcodeAccountBinding{}
 	}
 	g, ok := defaultZCodeGrantBeside(home, state, mode, configured, zaiRefusedPastedBesideDefault(Paths{Cache: cache}, state))
@@ -362,7 +364,7 @@ func zcodeBinding(cache string, admission consent.Admission, now time.Time) zcod
 			files: []string{ZCodeProviderConfig(home)},
 		}
 	}
-	return zcodeSignInBinding(cache, home, admission, now)
+	return zcodeSignInBinding(cache, home, admission, claudeGivesWay, now)
 }
 
 // zcodeReadingCurrent (ZC-4): a reading binds only while it still says something now: at least one
@@ -384,7 +386,7 @@ func zcodeReadingCurrent(e *codexbarEntry, now time.Time) bool {
 // would select the sign-in route (applyZCodeLogin), its scope and Keychain choice are allowed, the
 // sign-in files are present, and the account they name now (the projection's stamp for exactly the
 // current file metadata; nothing is opened here) is the account the good reading was filed under.
-func zcodeSignInBinding(cache, home string, admission consent.Admission, now time.Time) zcodeAccountBinding {
+func zcodeSignInBinding(cache, home string, admission consent.Admission, claudeGivesWay bool, now time.Time) zcodeAccountBinding {
 	scope := consent.ScopeZaiAccountUsageSavedLogin
 	state, mode := admission.State(), admission.Mode()
 	if mode != consent.Automatic || nativeOff() || !state.AllowsScope(scope, mode) || admission.CleanupPending(scope) ||
@@ -397,7 +399,7 @@ func zcodeSignInBinding(cache, home string, admission consent.Admission, now tim
 	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || zaiRecordHoldsRoute(r, refused, pasted)) {
 		return zcodeAccountBinding{}
 	}
-	if env := os.Getenv(nativeReaders["zai"].KeyEnv); keyAllowed && (env != "" && !refused.environment(env) || pasted()) {
+	if env := os.Getenv(nativeReaders["zai"].KeyEnv); keyAllowed && (env != "" && !refused.environment(env) && !claudeGivesWay || pasted()) {
 		return zcodeAccountBinding{}
 	}
 	stamp := zcodeMemoStamp(cache, ZCodeLoginDir(home))

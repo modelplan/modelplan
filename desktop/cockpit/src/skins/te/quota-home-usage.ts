@@ -9,11 +9,11 @@ import { teHomeQuotaWords } from '../../strings/te/quota.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
-import { modelKeys, type QuotaRow } from './quota.js';
+import { modelKeys, publishedModelLookup, type QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
 import { subscriptionUsageTotals } from './usage.js';
-import { missingUsageWords, quotaUsageView, usageNumber, vendorDoesNotReportUsage } from './usage-data.js';
+import { addLocalCounts, localCountUnit, localCountWindows, missingUsageWords, quotaUsageView, usageNumber, vendorDoesNotReportUsage } from './usage-data.js';
 
 export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number, now = countedAt) {
   const all = homeUsage(c, currentDay, countedAt, c.tapeHome ?? c.range, now);
@@ -32,7 +32,8 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
   // D895 B2: this narrow column leaves out the year ("As of Nov 4"); the hover text keeps it.
   const stamped = !currentDay && committedRange !== 'today' && Number.isFinite(countedAt);
   const { todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, committedRange, stamped);
-  const values = subscriptionUsageTotals(c.model?.data, c.rows, committedRange, now, locale, currentDay, countedAt);
+  const values = new Map(subscriptionUsageTotals(c.model?.data, c.rows, committedRange, now, locale, currentDay, countedAt));
+  if (currentDay || stamped) addLocalCounts(values, c.model?.data, c.rows, committedRange);
   const asOf = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
   const asOfTitle = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })) : '';
 
@@ -73,14 +74,17 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     const output = usage.unit === 'output';
     const unit = output ? usageWords.outputShort : usageWords.tokens;
     // The column is narrow: an output figure shows "12.3 M output" and keeps the whole text in the title.
-    const title = output ? ' title="' + html([amount, suffix, usageWords.output].filter(Boolean).join(' ')) + '"' : '';
+    // A local count names its measure there too, and says on the second line that it was observed.
+    const title = usage.localObserved ? ' title="' + html([amount, suffix, localCountUnit(usage.unit === 'total' ? 'reader-total' : usage.unit, locale)].filter(Boolean).join(' ') + ' · ' + usageWords.localObserved + (usage.partial ? ' · ' + usageWords.historyPartial : '')) + '"' : output ? ' title="' + html([amount, suffix, usageWords.output].filter(Boolean).join(' ')) + '"' : '';
     const estimate = usage.usd === null ? '' : estCostText(usage.usd);
+    // A kept figure shows its date on the second line; a local count still says it was observed in the hover text.
+    const observed = usage.localObserved && !asOf ? '<small class="te-home-line-two">' + html(usage.partial ? usageWords.incomplete : usageWords.localObserved) + '</small>' : '';
     return '<b class="te-home-line-one' + (usage.tokens === 0 ? ' te-muted' : '') + '"' + title + '>' + amount +
       (single ? (suffix || output ? '<sup>' + html(suffix + (output ? ' ' + unit : '')) + '</sup>' : '') :
         ' <sup>' + [suffix, unit].filter(Boolean).join(' ') + '</sup>') + '</b>' +
-      (asOf ? '<small class="te-home-line-two" data-role="quota-home-as-of" title="' + html(asOfTitle) + '">' + html(asOf) + '</small>' :
+      (observed || (asOf ? '<small class="te-home-line-two" data-role="quota-home-as-of" title="' + html(asOfTitle) + '">' + html(asOf) + '</small>' :
         estimate ? '<small class="te-home-line-two">' + html(estimate) + (single ? '' : ' ' + usageWords.estimate) + '</small>' :
-        usage.tokens === 0 ? emptyLine(row, usage.used) : '');
+        usage.tokens === 0 ? emptyLine(row, usage.used) : ''));
   }
 
   function detail(row: QuotaRow) {
@@ -88,13 +92,24 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     if (!usage || usage.tokens === 0) return '';
     // The row's own range ranks its models and says which effort ran; c.models follows the lever.
     const keys = c.model ? modelKeys(c.model.data, [row], committedRange, now, false, currentDay) : [];
-    const model = keys[0];
+    let model = keys[0] as typeof keys[number] | undefined;
+    if (usage.localObserved) {
+      // A local count names a top model only when what it cannot name (unknown, unpublished, past the wire's bound) is smaller.
+      const window = localCountWindows(c.model?.data, [row], row, committedRange)[0]?.window;
+      const published = publishedModelLookup(c.model?.data.details);
+      const named = window?.models.filter(entry => published.has(entry.model)) ?? [];
+      const top = named.reduce((best, entry) => entry.tokens > (best?.tokens ?? 0) ? entry : best, named[0]);
+      const unnamed = (window?.tokens ?? 0) - named.reduce((sum, entry) => sum + entry.tokens, 0);
+      model = top && unnamed < top.tokens ? keys.find(key => key.model.id === top.model) : undefined;
+    }
     const effort = model?.current ? effortMark(model.current) : '';
     const star = effort && model?.current === model?.model.recommended ? '<i>★</i>' : '';
-    const compatible = [...values.values()].filter(value => value.unit === usage.unit);
+    // A local count is a narrower observation than the ledger's figures, so it takes no part in shares.
+    const measured = [...values.values()].filter(value => !value.localObserved);
+    const compatible = measured.filter(value => value.unit === usage.unit);
     const total = compatible.reduce((sum, value) => sum + value.tokens, 0);
-    // #3192: the share of the only subscription with use is 100% and says nothing, so it is not drawn.
-    const share = compatible.length > 1 && compatible.length === values.size ?
+    // #3192: the share of a single subscription is 100% and says nothing, so it is not drawn.
+    const share = !usage.localObserved && compatible.length > 1 && compatible.length === measured.length ?
       words.shareOf(Math.round(100 * usage.tokens / total)) : '';
     // #2118: the marker sits beside the name, which alone truncates. The second line has no room for it beside the share and link.
     const marker = model?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';

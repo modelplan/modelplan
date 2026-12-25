@@ -17,3 +17,17 @@ func CockpitHistoryEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(cockpitHistoryContextKey{}).(bool)
 	return enabled
 }
+
+// CapabilityCockpitLocalCountsV1 opts into the independent local count projection.
+const CapabilityCockpitLocalCountsV1 = "cockpitLocalCountsV1"
+
+type cockpitLocalCountsContextKey struct{}
+
+func WithCockpitLocalCountsForTest(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cockpitLocalCountsContextKey{}, true)
+}
+
+func CockpitLocalCountsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitLocalCountsContextKey{}).(bool)
+	return enabled
+}

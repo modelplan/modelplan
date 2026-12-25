@@ -197,6 +197,22 @@ test("the strip and face scenarios name tests of their trusted harness, and ever
     ...of("widget-face", ["engine140h", "preview"], ["black"], ["small", "medium", "large"], ["en-US", "zh-CN"])]);
 });
 
+test("the medium widget scenario pictures the engine's own scenes in both finishes and languages", () => {
+  const p = plan("Design-captures: widget-medium-face", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const [s] = p.scenarios, read = (file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const [type, method] = s.filter.split("/"), harness = read(s.harnessFiles[0]);
+  assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+  // The drawing test names the scenes; each is one the engine wrote, and each has its four pictures.
+  const drawing = read("desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetMediumFaceTests.swift");
+  const names = JSON.parse(`[${/captureScenes = \[([^\]]+)\]/.exec(drawing)[1]}]`);
+  const engine = new Set(JSON.parse(read("schema/app-cli/surfaces/scenes.json")).scenes.map((scene) => scene.name));
+  for (const name of names) assert.ok(engine.has(name), name);
+  assert.deepEqual(s.outputs, names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+    ["en", "zh"].map((locale) => `widget-medium-${name.replaceAll("_", "-")}-${finish}-${locale}.png`))));
+});
+
 test("the widget state scenario names a test of its trusted harness, and every picture that test writes", () => {
   const p = plan("Design-captures: 3051-te-widget-states", registry);
   assert.equal(p.error, undefined);
@@ -396,4 +412,25 @@ test("the Glance capture waits only for elements the Glance page still renders (
   assert.ok(roles.length > 0);
   const page = read("desktop/cockpit/src/skins/te/glance.ts");
   for (const role of roles) assert.ok(page.includes(`data-role="${role}"`), `Glance renders no ${role}`);
+});
+
+test("the Settings window scenario runs the pull request's capture from a trusted harness and requires every picture", () => {
+  const p = plan("Design-captures: 3151-te-settings-window", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const [scenario] = p.scenarios;
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture3151.swift";
+  assert.deepEqual(scenario.harnessFiles, [file]);
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
+  // One picture for each section, finish and language; the notifications section once per engine scene.
+  const notices = ["allowed_on", "allowed_off", "not_asked_on", "not_asked_off", "denied_on", "denied_off"];
+  // The scenes arrive with #3151; this scenario is registered on main before them.
+  const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
+  if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
+  const names = ["general", "appearance", "widget", "subs", "models", "privacy", "diag", "about",
+    ...notices.map((name) => `notify-${name}`)];
+  const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+    ["en-US", "zh-CN"].map((locale) => `settings-${name}-${finish}-${locale}.png`)));
+  assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
 });
