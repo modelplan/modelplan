@@ -212,6 +212,28 @@ class StateRowTests(Repo):
         self.assertEqual(self.pick(), "full")
 
 
+def refused_if_selected(root, ref, allowed):
+    """Every GUI class as if a change named it: (classes the hosted plan runs, reasons of the others, classes that would be refused).
+    What runs here comes from the plan itself, not from the function that gives the reasons."""
+    manifest = partition.load_manifest(root / TOOLS / "native-test-partition.json")
+    partition.load_rocket_report(manifest, partition.trusted_frozen(root, ref))
+    pkg = partition.package(manifest, "app-integration")
+    module, files = pkg["testModule"], partition.source_classes(root, pkg)
+    suite = [f"{module}.{name}/{test}" for name, file in files.items()
+             for test in sorted(selection.tests_with(partition._strip_code(file.read_text()), name, set()))]
+    planned = {i.split("/")[0].removeprefix(module + ".") for i in partition.plan(pkg, suite, "hosted-gui")[1]}
+    runs, reasons, refused = [], {}, []
+    for name in sorted(set(files) - set(pkg["headless"])):
+        why = None if name in planned else selection.cannot_run_here(root, name, files[name], ref, allowed)
+        if name in planned:
+            runs.append(name)
+        elif why is None:
+            refused.append(name)
+        else:
+            reasons[name] = why
+    return runs, reasons, refused
+
+
 class LeftOutListTests(Repo):
     def test_every_entry_needs_a_valid_name_and_a_reason(self):
         good = {"schemaVersion": 1, "skips": {"ATests/testA": "no Metal device"}, "buildFlags": {"MODELPLAN_X": "runs elsewhere"}}
@@ -228,11 +250,15 @@ class LeftOutListTests(Repo):
         listed = partition.left_out_entries(json.loads((selection.ROOT / partition.LEFT_OUT_PATH).read_text()))
         for test, reason in listed["skips"].items():
             self.assertNotRegex(reason, r"(?i)\bpins\b|canonical|synthetic|\bCLI\b", test)
-        # Every GUI class of today that is only compiled with a flag has its reason, so no pull request meets a refusal it did not cause.
-        pkg = partition.package(partition.load_manifest(), "app-integration")
-        for name, file in partition.source_classes(selection.ROOT, pkg).items():
-            if name not in pkg["headless"] and not selection.tests_with(partition._strip_code(file.read_text()), name, set()):
-                self.assertIsNotNone(selection.cannot_run_here(selection.ROOT, name, file, "HEAD", listed), name)
+
+    def test_every_gui_class_of_the_repository_runs_here_or_has_a_reason(self):
+        # So no pull request meets a refusal it did not cause.
+        listed = partition.left_out_entries(json.loads((selection.ROOT / partition.LEFT_OUT_PATH).read_text()))
+        runs, reasons, refused = refused_if_selected(selection.ROOT, "HEAD", listed)
+        self.assertEqual(refused, [])
+        self.assertGreater(len(runs), 100)
+        self.assertGreater(len(reasons), 10)
+        self.assertEqual([n for n, why in reasons.items() if not why], [], "a class without a test")
 
     def test_a_skip_of_the_headless_leg_is_judged_by_the_same_list(self):
         # #3351: the reader journey skipped in the pull request's headless leg, and the manifest called that allowed.
@@ -392,6 +418,41 @@ class JobStepTests(Repo):
         status, line, out = hide()
         self.assertEqual(status, 0, out)
         self.assertIn("1 asked for but not run here: BetaTests (build flag MODELPLAN_NEW)", line)
+
+    def rocket_cases(self, *cases, on_main=True):
+        self.git("reset", "-q", "--hard", self.base)
+        self.write(partition.FROZEN_PATH, json.dumps({"nativeGuiCases": {f"app-integration:{case}": "Rocket only" for case in cases}}))
+        if on_main:
+            self.base = self.commit()
+            self.git("update-ref", "refs/remotes/origin/main", self.base)
+
+    def test_a_class_whose_cases_are_all_in_the_rocket_report_is_named_alone_and_beside_another(self):
+        self.rocket_cases("BetaTests/testB")
+        self.change_beta()
+        status, line, out = self.run_step()
+        self.assertEqual(status, 0, out)
+        self.assertRegex(line, r"^GUI classes: 0 ran, 17 left out; 1 asked for but not run here: BetaTests \(Rocket report\); passed")
+        self.edit(f"{LIB}/Two.swift", "secret = 1", "secret = 2")
+        status, line, out = self.run_step()
+        self.assertEqual(status, 0, out)
+        self.assertRegex(line, r"^GUI classes: 1 ran, 16 left out; 1 asked for but not run here: BetaTests \(Rocket report\); passed")
+
+    def test_a_case_that_is_not_in_the_rocket_report_and_did_not_run_is_refused(self):
+        self.write(f"{TESTS}/BetaTests.swift", "final class BetaTests: XCTestCase { func testB() { _ = Beta() }; func testMore() {} }\n")
+        self.base = self.commit()
+        self.rocket_cases("BetaTests/testB")
+        self.change_alpha_and_beta()
+        status, line, out = self.run_step()  # the built suite lacks testMore
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("REFUSED, left out although the change names their subject: ", line)
+        self.assertIn("BetaTests", line.split("REFUSED")[1])
+
+    def test_a_rocket_case_only_in_the_pull_requests_own_head_is_refused(self):
+        self.rocket_cases("BetaTests/testB", on_main=False)
+        self.change_alpha_and_beta()
+        status, line, out = self.run_step(silent=["BetaTests"])
+        self.assertNotEqual(status, 0, out)
+        self.assertRegex(line, r"1 ran, 16 left out; REFUSED, left out although the change names their subject: BetaTests; FAILED")
 
     def test_a_pull_request_cannot_hand_its_class_to_the_owners_mac(self):
         self.change_alpha_and_beta()

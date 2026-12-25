@@ -931,8 +931,11 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
   hosted GUI share, up to the time cap. It never becomes "nothing to run".
 - **What must have run.** Exactly the selected classes, checked by `native_test_partition.py verify` as on the hosted GUI leg. A
   selected class that is missing from the built suite is an error. A selected class that did not run is refused, unless `main`
-  gives a reason: it is an `ownerGui` class, belongs to the Rocket report, or sits behind a build flag that `gui-left-out.json`
+  gives a reason: it is an `ownerGui` class, belongs to the Rocket report (as a class, or with every one of its cases), or sits behind a build flag that `gui-left-out.json`
   names. The result line shows the class with that reason. A class that did not fit into the time cap is a warning.
+- **Branches from before this rule.** The workflow comes from the merge with `main`, the scripts from the head. When the head's
+  `native_test_partition.py` has no `--left-out-ref`, the job runs as it did before, without the pins and the CLIs, and says
+  "merge main to get the rule of #3053".
 - **A new reason lands first.** The job reads these lists from `main`, so a pull request cannot excuse its own class or test. A new opt-in
   test, owner class or build flag gets its entry in a pull request of its own before the test arrives.
 - **Time cap.** The step ends within 5 minutes (`GUI_SECONDS`, 280, plus the clean-up). The closest classes run first: the changed test

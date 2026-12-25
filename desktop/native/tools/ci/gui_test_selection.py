@@ -454,12 +454,12 @@ def cut(only: str, log: str) -> tuple[list[str], str]:
     return done, "\n".join(lines) + "\n"
 
 
-def tests_with(code: str, name: str, flags: set[str]) -> bool:
-    """Whether the class has a test when exactly these MODELPLAN_* build flags are set."""
+def tests_with(code: str, name: str, flags: set[str]) -> set[str]:
+    """The tests of the class, by name, when exactly these MODELPLAN_* build flags are set."""
     line = lambda m: re.sub(r"\bMODELPLAN_\w+", lambda f: "true" if f[0] in flags else "false", m[1])
     code = partition._partition_code(re.sub(r"^([ \t]*#(?:if|elseif)\b.*)$", line, code, flags=re.M))
     bodies = partition._bodies(code, re.compile(r"\b(?:class|extension)\s+" + name + r"\b[^{;]*\{"))
-    return any(partition._is_test(m) for body in bodies for m in partition.TEST_FUNC_RE.finditer(partition._top_level(body)))
+    return {m[3] for body in bodies for m in partition.TEST_FUNC_RE.finditer(partition._top_level(body)) if partition._is_test(m)}
 
 
 def cannot_run_here(root: Path, name: str, file: Path, ref: str, allowed: dict[str, dict[str, str]]) -> str | None:
@@ -473,9 +473,13 @@ def cannot_run_here(root: Path, name: str, file: Path, ref: str, allowed: dict[s
     frozen = partition.trusted_frozen(root, ref)
     if f"{PACKAGE_KEY}:{name}" in frozen.get("nativeGuiClasses", []):
         return "Rocket report"
+    # The plan leaves single cases of the Rocket report out as well; a class of which nothing is left cannot run here.
+    prefix = f"{PACKAGE_KEY}:{name}/"
+    cases = {case.removeprefix(prefix) for case in frozen.get("nativeGuiCases", {}) if case.startswith(prefix)}
     code = partition._strip_code(file.read_text())
-    if tests_with(code, name, set()):
-        return None
+    plain = tests_with(code, name, set())
+    if plain:
+        return None if plain - cases else "Rocket report"
     flags = sorted({f for line in re.findall(r"^[ \t]*#(?:if|elseif)\b.*$", code, flags=re.M) for f in re.findall(r"\bMODELPLAN_\w+", line)})
     if not tests_with(code, name, set(flags)):
         return ""
