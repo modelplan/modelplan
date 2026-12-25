@@ -160,12 +160,19 @@ The release owner is the person who approves the release environments. The deadl
 `update_publish.py`.
 
 `macos-publication-check.yml` runs the command daily (and on demand) and puts the records in its run summary. A step not
-done by its deadline is `overdue`, and the run fails with the build, step, owner and reason. Before the deadline it is
-`open` and the run stays green. A host, release or artifact that cannot be read is never counted as done.
+done by its deadline is `overdue`, and the run fails with the build, step, owner and reason (except as below). Before
+the deadline it is `open` and the run stays green. A host, release or artifact that cannot be read is never counted as
+done.
 
+- A build that is not published on purpose is named in `tools/distribution/withheld-builds.json`: build number, version,
+  reason and the link to the decision (#3311). Both build number and version must match. Its record is printed as
+  `withheld`, with the reason and the link, and does not fail the run. Add the entry when you decide not to publish.
+- An older build is not due any more once a newer build of the same channel is published (its archive is live and its
+  GitHub release public): its open and overdue steps are `superseded`. A newer build that is only signed, or published
+  on the other channel only, does not do this.
 - A feed step is `superseded` when the live feed is exactly the one a newer signed build made. If the older build's
   archive was never uploaded either, it was passed over: its other steps are `superseded` too and are not reported. If its
-  archive is live, a forgotten draft is still reported.
+  archive is live, a forgotten draft is still reported until a newer build of its channel is published.
 - A beta and a stable release from one commit have the same build number. Either one's `appcast-beta.xml` then counts for
   the other: the stable release keeps the live beta feed, or takes it from a beta that never went up, which is passed
   over the same way.

@@ -123,8 +123,8 @@ class CheckUpload(unittest.TestCase):
             bundle.writestr('ModelPlan.app/Contents/Info.plist', plistlib.dumps(info))
         return buffer.getvalue()
 
-    def draft(self, build, channel, cockpit_entry=False, archive=None):
-        version = f'1.0.{build}' + ('-beta.1' if channel == 'beta' else '')
+    def draft(self, build, channel, cockpit_entry=False, archive=None, version=None):
+        version = version or f'1.0.{build}' + ('-beta.1' if channel == 'beta' else '')
         out = self.root / f'draft-{build}'
         out.mkdir()
         name = f'ModelPlan-{version}-{build}-arm64.zip'
@@ -343,8 +343,8 @@ class Publication(unittest.TestCase):
         self.host, self.runs, self.public, self.expired = self.helper.host, {}, set(), set()
         self.unlisted = set()  # runs whose artifact is no longer in the listing
 
-    def sign(self, build, channel='beta', run=None):
-        out, approved = self.helper.draft(build, channel)
+    def sign(self, build, channel='beta', run=None, version=None):
+        out, approved = self.helper.draft(build, channel, version=version)
         self.runs[run or build] = {name: (out / name).read_bytes() for name in approved}
         return out, approved
 
@@ -437,9 +437,67 @@ class Publication(unittest.TestCase):
         text, problems = self.report()
         self.assertEqual(problems, [])
         self.assertEqual(text.count('| superseded |'), 5, text)  # build 10: feed; build 11, passed over: four steps.
-        # Uploaded and then forgotten as a draft: a newer build does not hide it.
-        self.host[f'{BASE}/ModelPlan-1.0.11-beta.1-11-arm64.zip'] = self.runs[11]['ModelPlan-1.0.11-beta.1-11-arm64.zip']
-        self.assertRegex(' '.join(self.report()[1]), r'^1.0.11-beta.1 \(build 11\): GitHub publication')
+
+    def test_a_published_newer_build_of_the_same_channel_ends_an_older_ones_deadlines(self):
+        """#3311: an uploaded archive with a draft release is due until a newer build of its channel is published."""
+        self.healthy(10); self.sign(11); self.upload(11)
+        self.sign(12)  # Signed only: it ends nothing.
+        self.assertIn('1.0.11-beta.1 (build 11): GitHub publication is overdue', ' '.join(self.report()[1]))
+        self.upload(12)  # Live, but its release is still a draft: not published.
+        self.assertIn('1.0.11-beta.1 (build 11): GitHub publication is overdue', ' '.join(self.report()[1]))
+        self.publish_github(12)
+        text, problems = self.report()
+        self.assertEqual(problems, [])
+        self.assertIn('Build 12 of the same channel is published', text)
+        # The newest build is never covered by an older published one.
+        self.sign(13)
+        self.assertEqual({p.split(':')[0] for p in self.report()[1]}, {'1.0.13-beta.1 (build 13)'})
+
+    def test_a_published_newer_build_of_the_other_channel_does_not(self):
+        self.sign(10); self.upload(10)
+        self.healthy(11, 'stable')
+        self.assertIn('1.0.10-beta.1 (build 10): GitHub publication is overdue', ' '.join(self.report()[1]))
+
+    def withheld_and_published(self):
+        """The state #3311 was filed in: a published beta, then the two signed builds of beta.5 that stay unpublished."""
+        self.healthy(8230)
+        for build in (9162, 9237):
+            self.sign(build, version='1.0.0-beta.5')
+
+    def test_a_build_withheld_on_purpose_is_printed_and_passes(self):
+        """#3311: the committed withheld-builds.json names both builds."""
+        self.withheld_and_published()
+        text, problems = self.report()
+        self.assertEqual(problems, [])
+        for build in (9162, 9237):
+            self.assertIn(f'### 1.0.0-beta.5 (build {build}), run {build}: withheld', text)
+        self.assertEqual(text.count('| withheld |'), 8, text)  # every step but signing, which is done
+        self.assertIn('Decision: https://github.com/modelplan/modelplan/issues/3311', text)
+
+    def test_a_build_in_no_list_still_fails(self):
+        """#3311: the list covers a version and build number together, nothing else."""
+        self.withheld_and_published()
+        self.sign(9240, version='1.0.0-beta.5')  # the listed version, another build
+        self.helper.root /= 'stable'; self.helper.root.mkdir()
+        self.sign(9237, 'stable', run=9999, version='1.0.0')  # the listed build number, another version
+        problems = self.report()[1]
+        self.assertEqual({p.split(':')[0] for p in problems}, {'1.0.0-beta.5 (build 9240)', '1.0.0 (build 9237)'})
+        self.assertEqual(len(problems), 8)
+
+    def test_a_withheld_list_that_cannot_be_read_exactly_refuses(self):
+        path = self.helper.root / 'withheld-builds.json'
+        row = {'build': 1, 'version': '1.0.0', 'reason': 'r', 'decision': 'https://github.com/modelplan/modelplan/issues/1'}
+        path.write_text(json.dumps([row]))
+        self.assertEqual(list(publish.withheld_builds(path)), [('1.0.0', '1')])
+        for wrong in ({}, [1], [dict(row, build='1')], [dict(row, reason=' ')], [dict(row, decision='see chat')],
+                      [dict(row, note='x')], [{k: v for k, v in row.items() if k != 'decision'}]):
+            with self.subTest(wrong=wrong):
+                path.write_text(json.dumps(wrong))
+                with self.assertRaises(publish.PublishError):
+                    publish.withheld_builds(path)
+        path.write_text('[')
+        with self.assertRaises(publish.PublishError):
+            publish.withheld_builds(path)
 
     def test_a_stable_release_with_a_betas_build_number_is_the_followed_procedure(self):
         """#2817: one commit gives one build number; check-upload lets the stable release keep the live beta feed, or
