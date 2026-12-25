@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // #3052: `code_differs` in a state table says that the app does not show the row as written. The state specs put the app
-// into every row and hold it to the row's words; what the app does not do yet is a strict expected failure there. So a mark
-// is true only while the row has such a failure:
-//   - a mark on a row the app meets in every check is false, and fails here (this suite runs on every pull request);
-//   - an expected failure that the app meets after all fails in the spec itself, which u11-cockpit runs whenever the app,
-//     the specs or the tables change.
+// into every row and hold it to the row's words; what the app does not do yet is a strict expected failure there. So the
+// key and the expected failure go together, and this suite, which runs on every pull request, fails either one alone:
+//   - a mark on a row the app meets in every check is false;
+//   - a row with an expected failure and no key has lost its mark in silence.
+// A change that repairs a difference deletes both. That the app now meets the row, and that an expected failure still
+// fails, is the spec's own proof: u11-cockpit runs it whenever the app, the specs or the tables change.
 // Playwright only lists the tests here, so no browser starts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,7 +23,8 @@ const SPECS = {
 // The widget's checks are native tests, which Linux cannot run: its marks are not judged here.
 const NOT_JUDGED = ['widget'];
 
-/** The marked rows with no expected failure, and the marked rows that no check covers. A null is no mark. */
+/** The marked rows with no expected failure, the marked rows that no check covers, and the rows with an expected failure
+ *  and no key. A null says nothing, so it is no false mark; its key still has to stay while the row differs. */
 function falseMarks(rows, titles, { row, fails }) {
   const covered = new Set(), failing = new Set();
   for (const title of titles) {
@@ -32,7 +34,8 @@ function falseMarks(rows, titles, { row, fails }) {
     if (fails.test(title)) failing.add(id);
   }
   const marked = rows.filter(({ code_differs: mark }) => mark !== undefined && mark !== null).map(({ id }) => id);
-  return { met: marked.filter(id => covered.has(id) && !failing.has(id)), unchecked: marked.filter(id => !covered.has(id)) };
+  return { met: marked.filter(id => covered.has(id) && !failing.has(id)), unchecked: marked.filter(id => !covered.has(id)),
+    silent: rows.filter(row => failing.has(row.id) && !Object.hasOwn(row, 'code_differs')).map(({ id }) => id) };
 }
 
 let listed;
@@ -54,23 +57,33 @@ function titles(file) {
 
 for (const [name, spec] of Object.entries(SPECS)) {
   test(`#3052: every code_differs mark of the ${name} table is a difference the app shows`, () => {
-    const { met, unchecked } = falseMarks(readTable(name), titles(spec.file), spec);
+    const { met, unchecked, silent } = falseMarks(readTable(name), titles(spec.file), spec);
     assert.deepEqual(met, [], `${name}.json: the app meets every check of these rows, so their code_differs mark is false. `
       + `Delete the key (never set it to null) and run node desktop/tests/shared/states/${spec.view}. `
       + `If the app does differ, add the check that shows it to desktop/tests/cockpit/browser/${spec.file}, as an expected failure`);
     assert.deepEqual(unchecked, [], `${name}.json: no check in ${spec.file} covers these marked rows. Add the row's check there, `
       + 'as an expected failure where the app differs, or delete the mark');
+    assert.deepEqual(silent, [], `${name}.json: ${spec.file} expects the app to differ on these rows, but they carry no code_differs key. `
+      + 'Put the key back; or, if the app now shows the row, remove the expected failure from the spec in this same change');
   });
 
-  test(`#3052: a mark put on a row of the ${name} table that the app meets is false`, () => {
+  // A repaired difference: the spec holds no expected failure for the row any more.
+  test(`#3052: ${name}: a repaired row is red while it keeps its mark, and green once the key is deleted`, () => {
     const rows = readTable(name), all = titles(spec.file);
-    const right = rows.find(({ id, code_differs: mark }) => !mark && !all.some(title => spec.row.exec(title)?.[1] === id && spec.fails.test(title)));
-    const marked = rows.map(row => row === right ? { ...row, code_differs: 'Code writes other words.' } : row);
-    assert.deepEqual(falseMarks(marked, all, spec), { met: [right.id], unchecked: [] });
-    // The same row is true again once the spec holds the difference.
-    const failing = { quota: `state ${right.id} (en), differs: the words`, glance: `${right.id} · en · the words · expected failure: #1` }[name];
-    assert.deepEqual(falseMarks(marked, [...all, failing], spec), { met: [], unchecked: [] });
-    assert.deepEqual(falseMarks([...rows, { id: 'new-row', code_differs: 'Code differs.' }], all, spec), { met: [], unchecked: ['new-row'] });
+    const right = rows.find(row => !Object.hasOwn(row, 'code_differs') && !all.some(title => spec.row.exec(title)?.[1] === row.id && spec.fails.test(title)));
+    const kept = rows.map(row => row === right ? { ...row, code_differs: 'Code writes other words.' } : row);
+    assert.deepEqual(falseMarks(kept, all, spec), { met: [right.id], unchecked: [], silent: [] });
+    assert.deepEqual(falseMarks(rows, all, spec), { met: [], unchecked: [], silent: [] });
+    assert.deepEqual(falseMarks([...rows, { id: 'new-row', code_differs: 'Code differs.' }], all, spec), { met: [], unchecked: ['new-row'], silent: [] });
+  });
+
+  // A silent deletion: the key is gone and the spec still expects the difference.
+  test(`#3052: ${name}: a key deleted while the spec still expects the difference is red`, () => {
+    const rows = readTable(name), all = titles(spec.file);
+    const differs = rows.find(row => row.code_differs && all.some(title => spec.row.exec(title)?.[1] === row.id && spec.fails.test(title)));
+    const { code_differs: _mark, ...bare } = differs;
+    const deleted = rows.map(row => row === differs ? bare : row);
+    assert.deepEqual(falseMarks(deleted, all, spec), { met: [], unchecked: [], silent: [differs.id] });
   });
 }
 

@@ -18,7 +18,6 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 const STATE_TABLE = /^desktop\/tests\/shared\/states\/[^/]+\.json$/;
-const PARAMS_TABLE = /^desktop\/shared\/te\/params\/params\.json$/;
 
 // The approved target, in one place (docs/design-reference.md).
 export const TARGET_FILES = Object.freeze([
@@ -26,16 +25,6 @@ export const TARGET_FILES = Object.freeze([
   /^desktop\/official-visuals\/cockpit-baselines\/.+\.png$/, // approved pictures of the pages that are switched
   /^docs\/adr\//, // architecture
   /^docs\/design-reference\.md$/, // where each fact lives
-  PARAMS_TABLE, // values: timing, curves, thresholds, shader constants
-]);
-// What desktop/shared/te/params/generate.mjs writes from params.json. The cockpit unit suite holds each file to the table on
-// every pull request, so a new value cannot land without them: they travel with it.
-export const FROM_PARAMS = Object.freeze([
-  "desktop/cockpit/generated/te-params.ts",
-  "desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/Generated/TEDesignParams.swift",
-  "desktop/shared/te/params/generated/scene-params.json",
-  "desktop/official-visuals/te-shell/Sources/ModelPlanTEShellVisuals/Scenes/silver.scene.json",
-  "desktop/official-visuals/te-shell/Sources/ModelPlanTEShellVisuals/Scenes/black.scene.json",
 ]);
 // Product code is what ships or drives the build of the app in cli/, clients/ and desktop/. What only tests, lists or
 // describes is not product code, so it may travel with a target.
@@ -52,9 +41,6 @@ const DESCRIPTION = /(^|\/)(README|AGENTS|CLAUDE)\.md$/;
 const PACKED = /^desktop\/(third-party|official-visuals)\/|(^|\/)Resources\//;
 
 export const isTarget = (path) => TARGET_FILES.some((pattern) => pattern.test(path));
-// The targets no build reads: a pull request of these alone needs no Mac job (merge-gates/rules.mjs). The values of params.json
-// are compiled into the app, so it is not one of them.
-export const isUnbuiltTarget = (path) => isTarget(path) && !PARAMS_TABLE.test(path);
 export const isProduct = (path) => PRODUCT.test(path) && !isTarget(path) && !NOT_SHIPPED.some((pattern) => pattern.test(path))
   && !(DESCRIPTION.test(path) && !PACKED.test(path));
 
@@ -78,8 +64,7 @@ export function onlyMarksRemoved(before, after) {
 // changes: [{status, path}] of `git diff --no-renames --name-status`, so a rename counts as a deletion and an addition.
 // read(side, path): the text of a modified file, side "base" or "head".
 export function judge(changes, read) {
-  const values = changes.some(({ path }) => PARAMS_TABLE.test(path));
-  const product = changes.filter(({ path }) => isProduct(path) && !(values && FROM_PARAMS.includes(path))).map(({ path }) => path);
+  const product = changes.filter(({ path }) => isProduct(path)).map(({ path }) => path);
   const targets = changes.filter(({ status, path }) => isTarget(path)
     && !(status === "M" && STATE_TABLE.test(path) && onlyMarksRemoved(read("base", path), read("head", path))))
     .map(({ path }) => path);
@@ -307,7 +292,6 @@ function judgeTarget({ number, base, head, pr }) {
   const shown = (paths) => paths.map((path) => JSON.stringify(path)).join(", ");
   annotate("approved target", `Pull request #${number} changes the approved target (${shown(targets)}) together with product code (${shown(product)}).`);
   console.log("Put the target change in its own pull request and name its decision issue in the body. Only one target change may travel with product code: a state table row loses its `code_differs` mark and nothing else of the table changes.");
-  if (targets.some((path) => PARAMS_TABLE.test(path))) console.log("A value in params.json lands first, with the files generate.mjs writes from it; the code that uses it follows in the next pull request.");
 }
 
 async function startOfWork(argv, env, repo) {
