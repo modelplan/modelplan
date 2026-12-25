@@ -264,15 +264,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -549,15 +549,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -746,15 +746,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -942,15 +942,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -2118,15 +2118,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -2876,15 +2876,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -3165,15 +3165,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -3312,15 +3312,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -4033,15 +4033,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -4229,15 +4229,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -5428,14 +5428,14 @@
               "code": "not_read_yet",
               "text": {
                 "en": "Waiting for the first reading",
-                "zh": "等待首次读取"
+                "zh": "还没读过"
               }
             },
             "nextStep": {
               "action": "none",
               "text": {
-                "en": "Wait for the next available reading",
-                "zh": "等待下一次可用读数"
+                "en": "Wait for the next reading",
+                "zh": "等下一次读取"
               }
             },
             "accounts": [
@@ -5504,14 +5504,14 @@
               "code": "not_read_yet",
               "text": {
                 "en": "Waiting for the first reading",
-                "zh": "等待首次读取"
+                "zh": "还没读过"
               }
             },
             "nextStep": {
               "action": "none",
               "text": {
-                "en": "Wait for the next available reading",
-                "zh": "等待下一次可用读数"
+                "en": "Wait for the next reading",
+                "zh": "等下一次读取"
               }
             },
             "accounts": [
@@ -5568,7 +5568,7 @@
             "code": "not_read_yet",
             "text": {
               "en": "Waiting for the first reading",
-              "zh": "等待首次读取"
+              "zh": "还没读过"
             }
           },
           "text": {
@@ -6156,15 +6156,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -6413,15 +6413,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -7158,15 +7158,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -7443,15 +7443,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -7639,15 +7639,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -7835,15 +7835,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -8032,15 +8032,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -8228,15 +8228,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -8424,15 +8424,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -8543,15 +8543,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -10061,15 +10061,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -10346,15 +10346,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -10543,15 +10543,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -10739,15 +10739,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -10935,15 +10935,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -11132,15 +11132,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -11328,15 +11328,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -11524,15 +11524,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -11643,15 +11643,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -13076,15 +13076,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -13286,15 +13286,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -14036,15 +14036,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -14233,15 +14233,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -14575,15 +14575,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -15516,15 +15516,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -15858,15 +15858,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -16605,15 +16605,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -16880,15 +16880,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -17621,15 +17621,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -17887,15 +17887,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -18153,15 +18153,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -18419,15 +18419,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -18685,15 +18685,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -18951,15 +18951,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -20314,15 +20314,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -20580,15 +20580,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -20846,15 +20846,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -21112,15 +21112,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -21304,15 +21304,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -21570,15 +21570,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -22908,15 +22908,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -22940,15 +22940,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -23374,15 +23374,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -23640,15 +23640,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -23906,15 +23906,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -24172,15 +24172,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -25535,15 +25535,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -25567,15 +25567,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -26245,15 +26245,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -26437,15 +26437,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -27328,15 +27328,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -27367,7 +27367,7 @@
               "action": "open_tool",
               "text": {
                 "en": "Open the tool to renew its sign-in",
-                "zh": "打开工具以更新登录"
+                "zh": "打开这个工具重新登录"
               },
               "hint": {
                 "signInCommand": "codex login",
@@ -27857,8 +27857,8 @@
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -27937,7 +27937,7 @@
               "action": "open_tool",
               "text": {
                 "en": "Open the tool to renew its sign-in",
-                "zh": "打开工具以更新登录"
+                "zh": "打开这个工具重新登录"
               },
               "hint": {
                 "signInCommand": "codex login",
@@ -28094,15 +28094,15 @@
             "reason": {
               "code": "network",
               "text": {
-                "en": "The reader could not reach the provider",
-                "zh": "读取器无法连接服务商"
+                "en": "Cannot reach the provider",
+                "zh": "连不上服务商"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -28167,13 +28167,13 @@
           },
           "text": {
             "en": "Codex: Open the tool to renew its sign-in",
-            "zh": "Codex：打开工具以更新登录"
+            "zh": "Codex：打开这个工具重新登录"
           },
           "nextStep": {
             "action": "open_tool",
             "text": {
               "en": "Open the tool to renew its sign-in",
-              "zh": "打开工具以更新登录"
+              "zh": "打开这个工具重新登录"
             }
           }
         }
@@ -28358,8 +28358,8 @@
                 "zh": ""
               },
               "value": {
-                "en": "The reader could not reach the provider",
-                "zh": "读取器无法连接服务商"
+                "en": "Cannot reach the provider",
+                "zh": "连不上服务商"
               },
               "unit": {
                 "en": "",
@@ -28373,8 +28373,8 @@
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, quota can't be read. The reader could not reach the provider",
-                "zh": "ZCode / GLM，读不到额度。读取器无法连接服务商"
+                "en": "ZCode / GLM, quota can't be read. Cannot reach the provider",
+                "zh": "ZCode / GLM，读不到额度。连不上服务商"
               }
             }
           ],
@@ -28614,8 +28614,8 @@
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "ZCode / GLM, quota can't be read. The reader could not reach the provider",
-                "zh": "ZCode / GLM，读不到额度。读取器无法连接服务商"
+                "en": "ZCode / GLM, quota can't be read. Cannot reach the provider",
+                "zh": "ZCode / GLM，读不到额度。连不上服务商"
               }
             }
           ],
@@ -28884,15 +28884,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -28915,15 +28915,15 @@
             "reason": {
               "code": "network",
               "text": {
-                "en": "The reader could not reach the provider",
-                "zh": "读取器无法连接服务商"
+                "en": "Cannot reach the provider",
+                "zh": "连不上服务商"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -29634,15 +29634,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -29665,15 +29665,15 @@
             "reason": {
               "code": "timeout",
               "text": {
-                "en": "The reader timed out",
-                "zh": "读取器超时"
+                "en": "Reading timed out",
+                "zh": "读取超时"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -30149,15 +30149,15 @@
             "reason": {
               "code": "timeout",
               "text": {
-                "en": "The reader timed out",
-                "zh": "读取器超时"
+                "en": "Reading timed out",
+                "zh": "读取超时"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -30216,13 +30216,13 @@
           "reason": {
             "code": "no_dock_rows",
             "text": {
-              "en": "No Dock reading or available action yet",
-              "zh": "尚无 Dock 读数或可用操作"
+              "en": "No quota to show yet",
+              "zh": "还没有可显示的额度"
             }
           },
           "text": {
-            "en": "No Dock reading or available action yet",
-            "zh": "尚无 Dock 读数或可用操作"
+            "en": "No quota to show yet",
+            "zh": "还没有可显示的额度"
           },
           "nextStep": {
             "action": "open_settings_consent",
@@ -30287,8 +30287,8 @@
                 "zh": ""
               },
               "value": {
-                "en": "The reader timed out",
-                "zh": "读取器超时"
+                "en": "Reading timed out",
+                "zh": "读取超时"
               },
               "unit": {
                 "en": "",
@@ -30302,8 +30302,8 @@
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Codex, quota can't be read. The reader timed out",
-                "zh": "Codex，读不到额度。读取器超时"
+                "en": "Codex, quota can't be read. Reading timed out",
+                "zh": "Codex，读不到额度。读取超时"
               }
             }
           ],
@@ -30417,8 +30417,8 @@
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Codex, quota can't be read. The reader timed out",
-                "zh": "Codex，读不到额度。读取器超时"
+                "en": "Codex, quota can't be read. Reading timed out",
+                "zh": "Codex，读不到额度。读取超时"
               }
             }
           ],
@@ -30687,15 +30687,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -30953,15 +30953,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -30985,15 +30985,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -32089,15 +32089,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -32342,15 +32342,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -32993,15 +32993,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -33172,15 +33172,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -33849,15 +33849,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -34036,15 +34036,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -34748,15 +34748,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -35014,15 +35014,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -35781,15 +35781,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -36047,15 +36047,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -36810,15 +36810,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -37297,15 +37297,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -38208,15 +38208,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -38474,15 +38474,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -39148,15 +39148,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -39414,15 +39414,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -39664,15 +39664,15 @@
             "reason": {
               "code": "timeout",
               "text": {
-                "en": "The reader timed out",
-                "zh": "读取器超时"
+                "en": "Reading timed out",
+                "zh": "读取超时"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             },
             "accounts": [
@@ -39978,15 +39978,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -40065,8 +40065,8 @@
                 "zh": ""
               },
               "value": {
-                "en": "The reader timed out",
-                "zh": "读取器超时"
+                "en": "Reading timed out",
+                "zh": "读取超时"
               },
               "unit": {
                 "en": "",
@@ -40080,8 +40080,8 @@
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Claude Code, quota can't be read. The reader timed out",
-                "zh": "Claude Code，读不到额度。读取器超时"
+                "en": "Claude Code, quota can't be read. Reading timed out",
+                "zh": "Claude Code，读不到额度。读取超时"
               }
             }
           ],
@@ -40195,8 +40195,8 @@
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Claude Code, quota can't be read. The reader timed out",
-                "zh": "Claude Code，读不到额度。读取器超时"
+                "en": "Claude Code, quota can't be read. Reading timed out",
+                "zh": "Claude Code，读不到额度。读取超时"
               }
             }
           ],
@@ -40217,13 +40217,13 @@
           "reason": {
             "code": "readers_off",
             "text": {
-              "en": "Tool readers are disabled",
-              "zh": "工具读取器已停用"
+              "en": "Reading is off",
+              "zh": "读取已关闭"
             }
           },
           "text": {
-            "en": "Tool readers are disabled",
-            "zh": "工具读取器已停用"
+            "en": "Reading is off",
+            "zh": "读取已关闭"
           },
           "nextStep": {
             "action": "open_settings_consent",
@@ -40682,15 +40682,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -41337,15 +41337,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }
@@ -41603,15 +41603,15 @@
               "reason": {
                 "code": "stale_reading",
                 "text": {
-                  "en": "A retained reading is shown",
-                  "zh": "正在显示保留的旧读数"
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
                 }
               },
               "nextStep": {
                 "action": "refresh",
                 "text": {
-                  "en": "Refresh when permitted",
-                  "zh": "在允许时刷新"
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
                 }
               }
             }

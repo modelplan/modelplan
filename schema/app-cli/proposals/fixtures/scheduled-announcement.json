@@ -29,14 +29,14 @@
               "code": "no_usage_windows",
               "text": {
                 "en": "No usage windows were reported",
-                "zh": "未报告用量窗口"
+                "zh": "没有返回额度时段"
               }
             },
             "nextStep": {
               "action": "none",
               "text": {
-                "en": "Wait for the next available reading",
-                "zh": "等待下一次可用读数"
+                "en": "Wait for the next reading",
+                "zh": "等下一次读取"
               }
             },
             "accounts": [
@@ -100,13 +100,13 @@
           "reason": {
             "code": "no_dock_rows",
             "text": {
-              "en": "No Dock reading or available action yet",
-              "zh": "尚无 Dock 读数或可用操作"
+              "en": "No quota to show yet",
+              "zh": "还没有可显示的额度"
             }
           },
           "text": {
-            "en": "No Dock reading or available action yet",
-            "zh": "尚无 Dock 读数或可用操作"
+            "en": "No quota to show yet",
+            "zh": "还没有可显示的额度"
           },
           "nextStep": {
             "action": "open_settings_consent",
