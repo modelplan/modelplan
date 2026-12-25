@@ -403,12 +403,18 @@ private actor JourneyCredentialAgent: CredentialAgent {
             if perModelOnly {
                 XCTAssertEqual(conclusion, "Last reading", name)
             } else {
-                let names: [RowsRole: String] = [.session: "5-hour", .weekly: "Weekly", .daily: "Daily", .monthly: "Monthly"]
                 let kept = shown.member.account.windows.compactMap { window -> String? in
                     guard let row = shown.card.rows.first(where: { $0.id == "quota:" + window.id }),
                           let left = row.remainingFraction else { return nil }
                     // A window of no named period goes by its own label.
-                    let title = names[window.role] ?? row.label
+                    let title: String
+                    switch window.role {
+                    case .session: title = "5-hour"
+                    case .weekly: title = "Weekly"
+                    case .daily: title = "Daily"
+                    case .monthly: title = "Monthly"
+                    case .other, .unknown: title = row.label
+                    }
                     return "\(title) was \(Int((left * 100).rounded()))%"
                 }
                 XCTAssertTrue(kept.contains(conclusion),
