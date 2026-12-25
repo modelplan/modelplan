@@ -111,12 +111,13 @@ func TestGLMKeyChangeClearsSubscribedRows(t *testing.T) {
 				}
 				for _, row := range update.Data.Projection.Rows {
 					if row.ID == "zai" {
-						if len(row.Accounts) != 1 {
-							return false
+						// The old key's reading is gone, and until the new key is read there is nothing to do (D943).
+						for _, account := range row.Accounts {
+							if account.ValueState != rows.ValueStateNone || account.SubscriptionRef != nil || len(account.Windows) != 0 {
+								return false
+							}
 						}
-						account := row.Accounts[0]
-						return account.ValueState == rows.ValueStateNone && account.SubscriptionRef == nil &&
-							len(account.Windows) == 0 && hasDockSurface(row)
+						return !hasDockSurface(row)
 					}
 				}
 				return false
@@ -132,9 +133,9 @@ func TestGLMKeyChangeClearsSubscribedRows(t *testing.T) {
 }
 
 // The production rows backend reads existing sanitized cache provenance. The
-// real subscription survives failed, empty and missing detection snapshots,
-// while its previous account's private values and identity do not follow it.
-func TestEstablishedZCodeKeepsUnavailableRingAcrossCacheAndDetectionChanges(t *testing.T) {
+// real subscription keeps its place with "?" while its key is refused, and has none while a read
+// failed, was empty or found no tool (D943); its previous account's private values and identity do not follow it.
+func TestEstablishedZCodeFollowsTheClassAcrossCacheAndDetectionChanges(t *testing.T) {
 	testenv.IsolateHome(t)
 	t.Setenv("MODELPLAN_READERS", "")
 	cache := t.TempDir()
@@ -209,9 +210,11 @@ func TestEstablishedZCodeKeepsUnavailableRingAcrossCacheAndDetectionChanges(t *t
 	for _, tc := range []struct {
 		name, status, errorCode string
 		state                   rows.State
+		place                   bool
 	}{
-		{"failed", "error", "network", rows.StateFailed},
-		{"empty", "ok", "", rows.StateEmpty},
+		{"failed", "error", "network", rows.StateFailed, false},
+		{"empty", "ok", "", rows.StateEmpty, false},
+		{"refused", "error", "http_401", rows.StateNeedsAction, true},
 	} {
 		entry := map[string]any{"provider": "zai", "status": tc.status, "errorCode": tc.errorCode, "admission": stamp, "observedAt": at}
 		writeCache(entry, false)
@@ -220,8 +223,11 @@ func TestEstablishedZCodeKeepsUnavailableRingAcrossCacheAndDetectionChanges(t *t
 		}
 		writeCache(entry, true)
 		r := row()
-		if r == nil || !hasDockSurface(*r) || r.State != tc.state || len(r.Accounts) != 1 {
-			t.Fatalf("%s read dropped the established ring: %+v", tc.name, r)
+		if r == nil || hasDockSurface(*r) != tc.place || r.State != tc.state || tc.place && len(r.Accounts) != 1 {
+			t.Fatalf("%s read, want a ring %t: %+v", tc.name, tc.place, r)
+		}
+		if !tc.place {
+			continue
 		}
 		a := r.Accounts[0]
 		if a.ValueState != rows.ValueStateNone || len(a.Windows) != 0 || a.SubscriptionRef != nil || len(a.Activity) != 0 {
@@ -229,8 +235,12 @@ func TestEstablishedZCodeKeepsUnavailableRingAcrossCacheAndDetectionChanges(t *t
 		}
 	}
 	detected = false
-	if r := row(); r == nil || !hasDockSurface(*r) || r.Reason.Code != rows.CodeToolNotFound {
-		t.Fatalf("temporary loss of detection removed the established ring: %+v", r)
+	if r := row(); r == nil || hasDockSurface(*r) || r.Reason.Code != rows.CodeToolNotFound {
+		t.Fatalf("a tool that is not there kept a ring: %+v", r)
+	}
+	detected = true
+	if r := row(); r == nil || !hasDockSurface(*r) {
+		t.Fatalf("a temporary loss of detection forgot the place: %+v", r)
 	}
 	state := consent.Capture().State()
 	_, err = consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "deny-zai-ring", ExpectStoreEpoch: state.StoreEpoch,

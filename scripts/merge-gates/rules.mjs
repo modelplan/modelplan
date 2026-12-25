@@ -433,7 +433,7 @@ const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new Re
 const GATE_PATH = ROUTING_AREAS.find(({ area }) => area === "gates-ci").re;
 const AUDIT_ONLY_GATE_PATHS = [
   /^\.github\/workflows\/(dependency-wake|mac-tail|runner-smoke|train)[^/]*$/i,
-  /^scripts\/(ci-pool|train)\/|^scripts\/(approved-target|repair-marks|dependency-wake|workflow-policy|route-selectors|mac-ci-routing|check-source-policy|check-pr-body|check-font-pack|check-porthole-pack|check-visual-pack|check-i18n-pairs)\.mjs$/i,
+  /^scripts\/(ci-pool|train)\/|^scripts\/(approved-target|repair-marks|dependency-wake|workflow-policy|route-selectors|mac-ci-routing|check-source-policy|check-pr-body|check-font-pack|check-porthole-pack|check-visual-pack|check-i18n-pairs|check-swift-test-targets)\.mjs$/i,
   /^scripts\/(mac-ci-routing|step-timeout-baseline|i18n-pairs-allow)\.json$|^scripts\/(pr_open_gate_lint|third-party-notices)\.py$/i,
   /^desktop\/native\/tools\/ci\/[^/]+$|^source-policy\.json$/i,
 ];
@@ -1489,7 +1489,9 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
   const stack = admission?.state === SUCCESS ? admission.stack : null;
-  const res = (state, why, extra = {}) => ({ state, why, head, ...(stack && { stack }), ...extra });
+  // #3322: every verdict on a proven data mirror begins with the proof: that status is the gate's record of it (open-data.mjs).
+  const proof = sync?.mirror?.state === SUCCESS ? sync.mirror.why : null;
+  const res = (state, why, extra = {}) => ({ state, why: proof ? `${proof}; ${why}` : why, head, ...(stack && { stack }), ...extra });
   if (!SHA.test(head)) return res(FAILURE, "head is not a full sha");
   if (pr.state !== "open") return res(FAILURE, `PR is ${pr.state}`);
   if (admission && admission.state !== SUCCESS) return res(admission.state, admission.why, { admissionPending: admission.state === PENDING });
@@ -1559,8 +1561,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // Advisory notes, shortest and most useful first, so the 140-character description keeps them.
   const notes = [...allLanes].filter(([l, v]) => v === "block" && !lanes.has(l)).map(([l]) => `${l} block`);
   if (sticky) notes.unshift(`reviewer ${sticky}`);
-  if (mirrored) notes.push(sync.mirror.why);
-  else if (tier !== 0) notes.push(route.cls === NORMAL ? "D482 normal: GLM counts" : `D482 important (${route.why.slice(0, 60)})`);
+  if (!mirrored && tier !== 0) notes.push(route.cls === NORMAL ? "D482 normal: GLM counts" : `D482 important (${route.why.slice(0, 60)})`);
   if (codex && !mirrored && tier !== 0 && codex.state === "pending") notes.push(`codex: ${codex.why}`);
   if (codex && !codexCounts && codex.state === "pass") notes.push("codex pass (advice)");
   if (tier !== 0 && glmInScope(paths)) {

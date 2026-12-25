@@ -30,6 +30,9 @@ func ScopeRefreshOutcome(p Paths, scope string, at time.Time) string {
 		return runtimeRefreshOutcome(s.AttemptAt, s.Availability, at)
 	case "antigravity":
 		s := loadAntigravityState(p.Cache)
+		if s.Availability == "not_detected" {
+			return "not_attempted" // the app is not open: nothing was asked, so no failure is counted (D943)
+		}
 		return runtimeRefreshOutcome(s.AttemptAt, s.Availability, at)
 	}
 	if state, err := loadReaderState(p.Cache, definition.Tool); err == nil && state.AttemptedAt.Equal(at) {

@@ -10,7 +10,7 @@ import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, readAt, rowBrand } from './page.js';
 import { quotaPace, value } from './pages/quota.js';
-import { columnRead, hasRetainedQuota, isShort, lapsesAt, longColumn, monthlyOnly, monthlyQuota, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota, stopsFirst } from './quota.js';
+import { columnRead, isShort, lapsesAt, longColumn, monthlyOnly, monthlyQuota, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota, stopsFirst } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, tapeSpan } from './tape.js';
@@ -352,10 +352,8 @@ const newsRank = (event: QuotaEvent) => event.kind === 'forecast' ? 0 : event.ki
 function conclusion(c: TE, scope: readonly QuotaRow[], { ordered: events, allBlocked, runOuts }: ReturnType<typeof quotaEvents>, now: number,
   left: readonly QuotaWindow[]): Conclusion & { named?: boolean } {
   const locale = c.appearance.locale, words = teGlanceConclusion[locale], own = teGlanceWords[locale];
-  // #2592: a kept reading after a failed read is no calm state either.
+  // #2592: a kept reading after a failed read is no calm state either. F1: the reference's words, which fit the line.
   if (nothingReadable(scope)) return { text: html(teQuotaWords[locale].unreadNow) };
-  // F1: the reference's words, which fit the line.
-  if (scope.length && scope.every(row => row.failed)) return { text: html(hasRetainedQuota(scope) ? own.nothingNow : c.text('cannotRead')) };
   if (allBlocked) {
     // The events stop at 30 days; a month can come back later than that, and its time is still known.
     const restore = events.find(event => event.kind === 'restore') ?? scope.flatMap(row => {

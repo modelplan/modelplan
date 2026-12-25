@@ -80,7 +80,8 @@ public struct CockpitAppearance: Equatable, Sendable {
   /// D244 (owner 2026-11-13): the saved subscription order from Settings › Subscriptions, shared with the
   /// widget. Members it names come first in this order; the rest follow in the engine's order. Empty = default.
   public let memberOrder: [String]
-  /// Subscription visibility from Settings; session data remains available to the tape.
+  /// Subscription visibility from Settings and the TE Subscriptions window's Hide (member keys, or a tool id for an
+  /// entry with no member key); session data remains available to the tape.
   public let hiddenMembers: [String]
   public let skin: Skin
   public let teContrast: Bool, teKeySounds: Bool, teSelfTest: Bool, teMotionOff: Bool, teTour: Bool, teCanUpdate: Bool, teSteadyLamp: Bool
@@ -99,7 +100,7 @@ public struct CockpitAppearance: Equatable, Sendable {
     var seen = Set<String>()
     self.memberOrder = Array(memberOrder.filter { $0 != "all" && CockpitMemberScopes.isValidKey($0) && seen.insert($0).inserted }.prefix(256))
     seen.removeAll()
-    self.hiddenMembers = Array(hiddenMembers.filter { $0 != "all" && CockpitMemberScopes.isValidKey($0) && seen.insert($0).inserted }.prefix(256))
+    self.hiddenMembers = Array(hiddenMembers.filter { CockpitMemberScopes.isHiddenEntry($0) && seen.insert($0).inserted }.prefix(256))
     let critical = QuotaColour.red(redBelow)
     self.redBelow = critical
     self.yellowBelow = QuotaColour.yellow(yellowBelow, above: critical)

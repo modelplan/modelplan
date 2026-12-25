@@ -19,9 +19,9 @@ import (
 // widgetRows are the tiles in their order. A subscription has a tile while there is something of it to show (D942, D943):
 // one that waits for consent and a tool that was never read have none.
 func (b *builder) widgetRows(list []member) []wire.SurfaceRow {
-	shown := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.tool != toolNone || m.State == rows.QuotaStateConsent })
+	shown := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.reading })
 	if len(shown) == 0 {
-		if i := slices.IndexFunc(list, func(m member) bool { return m.tool == toolReading }); i >= 0 {
+		if i := slices.IndexFunc(list, func(m member) bool { return m.reading }); i >= 0 {
 			return []wire.SurfaceRow{b.widgetRow(list[i], rows.Text{})}
 		}
 		return []wire.SurfaceRow{b.noTile()}
@@ -104,7 +104,8 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 	caption := func(t rows.Text) { row.Label, row.LabelLong = t, t }
 	old := func(tile wire.SurfaceTile) wire.SurfaceRow {
 		caption(text("旧", "old"))
-		row.Tile, row.Emphasis, row.NeedsUser = tile, wire.SurfaceEmphasisNone, mustAct(m)
+		// D943: the verdict calls a kept reading failed only where the user must act, and old after every other failure.
+		row.Tile, row.Emphasis, row.NeedsUser = tile, wire.SurfaceEmphasisNone, m.State == rows.QuotaStateFailed
 		if row.NeedsUser {
 			row.Mark = wire.SurfaceMarkQuestion
 		}
@@ -113,12 +114,12 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 	failed := m.State == rows.QuotaStateFailed
 	balance := m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil && *m.account.Credits.Balance >= 0
 	switch {
-	case m.tool == toolReading:
+	case m.reading:
 		row.Tile = wire.SurfaceTileReading
 		caption(text("读取中", "Reading"))
 		return row
 	case failed && m.left == nil && !(balance && b.balanceKept(m)):
-		row.Tile, row.Mark, row.Emphasis, row.MarkDimmed, row.NeedsUser = wire.SurfaceTileUnreadable, wire.SurfaceMarkQuestion, wire.SurfaceEmphasisNone, true, mustAct(m)
+		row.Tile, row.Mark, row.Emphasis, row.MarkDimmed, row.NeedsUser = wire.SurfaceTileUnreadable, wire.SurfaceMarkQuestion, wire.SurfaceEmphasisNone, true, true
 		row.Value = same("—")
 		caption(text("读不到", "No data"))
 		return row
@@ -248,36 +249,6 @@ func usdText(usd float64) string {
 	default:
 		return "≈$" + digits(thousands/1000, 2) + "M"
 	}
-}
-
-// userCauses are the failures with a step only the user can take (D943). A cause that clears by itself, a tool that is not
-// open and one with nothing to do are not listed.
-var userCauses = []rows.Code{
-	rows.CodeConsentRequired, rows.CodeConsentDenied, rows.CodeConsentOutdated,
-	rows.CodeKeychainUnset, rows.CodeKeychainDenied, rows.CodeKeychainCanceled, rows.CodeKeychainNotFound, rows.CodeKeychainUnavailable,
-	rows.CodeKeychainConfirmationNeeded, rows.CodeLoginExpired, rows.CodeHTTP401, rows.CodeHTTP403, rows.CodeUnsupportedLogin,
-	rows.CodeKeyMissing, rows.CodeFileLinked, rows.CodeNotFound, rows.CodeToolNotFound, rows.CodeRuntimeMissing, rows.CodeUpdateRequired,
-	rows.CodeOptionRejected, rows.CodeSavedKeyRefused, rows.CodeNotSignedIn, rows.CodeUnsupportedClient,
-	"unknown_store_format", "keychain_choice_needed",
-}
-
-// mustAct: the user has to do something before this subscription can be read again.
-func mustAct(m member) bool {
-	codes := []rows.Code{m.row.Reason.Code}
-	if m.account.LastFailure != nil {
-		codes = append(codes, m.account.LastFailure.Code)
-	}
-	return slices.ContainsFunc(codes, func(code rows.Code) bool { return needsUser(code, m.row.ID) })
-}
-
-func needsUser(code rows.Code, tool string) bool {
-	switch {
-	case code == rows.CodeRuntimeMissing && tool == "antigravity":
-		return false // the app is only not open
-	case code == rows.CodeSchemaChanged && tool == "codex":
-		return true // an old command-line tool, to be updated
-	}
-	return slices.Contains(userCauses, code)
 }
 
 // twinWords tell the subscriptions of one provider apart, by member: the user's own name, else the first word of the plan

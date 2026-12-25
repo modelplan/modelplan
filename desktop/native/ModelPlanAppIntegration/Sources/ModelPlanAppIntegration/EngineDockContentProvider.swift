@@ -344,9 +344,10 @@ public enum EngineDeadlineFacts {
             let hasReading = member.account.valueState == .current || member.account.valueState == .retained
             let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
-            // b8-owner-61: the engine proves that this unavailable ZCode subscription was previously read on this Mac.
-            let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
-                member.account.valueState == .none
+            // D943: the engine's placeholder of a subscription that was read before on this Mac and needs the user now. The
+            // engine decides that by the cause, for every tool; it keeps its ring and shows "?".
+            let establishedPlaceholder = member.account.route.rawValue == "unknown" &&
+                member.account.valueState == .none && (member.account.quotaDisplay?.first.map { $0.state == .failed } ?? true)
             if teWidgetEnabled {
                 let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
                     row.reason.code.rawValue == "consent_changed"
@@ -356,8 +357,8 @@ public enum EngineDeadlineFacts {
                 // Older snapshots can still mark an admitted reading "off" with a successful reason.
                 // The account keeps its slot; makeInput still checks whether its quota is current.
                 let inactive = row.state == .off && (row.reason.code.rawValue != "ok" || !hasReading)
-                if needsConsent || inactive || row.state == .unsupported ||
-                    (unreadable && !hasReading && !establishedPlaceholder) { continue }
+                if !establishedPlaceholder && (needsConsent || inactive || row.state == .unsupported ||
+                    (unreadable && !hasReading)) { continue }
             }
             if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)

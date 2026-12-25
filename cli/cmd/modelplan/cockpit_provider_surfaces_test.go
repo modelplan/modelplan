@@ -433,7 +433,7 @@ func observeProviderSurfaceTranscript(t *testing.T, cache, source, model, ref st
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	in := speed.Ingest{Subscription: ref}
+	in := speed.Ingest{Subscription: ref, Endpoint: speed.ClaudeEndpointOwn}
 	var err error
 	if source == "codex" {
 		err = speed.ObserveCodex(cache, []string{path}, func(string) bool { return false }, in, now)

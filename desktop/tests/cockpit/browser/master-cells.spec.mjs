@@ -101,8 +101,12 @@ test('decision 3: with the host seen set a never-read subscription has no column
  await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(2);
  await page.locator('[data-role=alert-control]').click();
  await expect(page.locator('.pg-alerts .mfd-alerts.all li.al-grey')).toHaveText(/Sub 3 no reading · not signed in/);
- // Read before on this Mac: the column stays with -- 读不到.
+ // D943: a signed-out tool stays out also when it was read before on this Mac.
  expect(await receive(send('seen',{ids:[...seen,account(2).subscriptionRef]}))).toBe(true);
+ await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(2);
+ // Read before and needing the user (the engine's placeholder): the column stays with -- 读不到.
+ Object.assign(account(2),{route:'unknown',lastFailure:{at:iso(-1),code:'login_expired'}});sync();
+ expect(await receive(send('display',{data}))).toBe(true);
  await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(3);
  await expect(cell(page,2,'first').locator('.qvalue')).toHaveText('--');
 });
@@ -111,7 +115,8 @@ test('decision 3: with the host seen set a never-read subscription has no column
 // display before any fresh seen state: no column. Fresh seen state then brings it back.
 test('macrevb-1290-6 a privacy clear drops the seen set before the next display',async({page})=>{
  const {data,account,sync}=fixture(3);
- Object.assign(account(2),{valueState:'none',observedAt:null,windows:[],lastFailure:{at:iso(-1),code:'not_signed_in'}});sync();
+ // A first read still running: here only the seen set decides the column (D943 gives a failed read without a value none).
+ Object.assign(account(2),{valueState:'none',observedAt:null,windows:[],lastFailure:null});sync();
  const all=[0,1,2].map(i=>account(i).subscriptionRef);
  const {send,receive}=await open(page,data,'en',[['seen',{ids:all}]]);
  await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(3);

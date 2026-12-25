@@ -2,9 +2,7 @@
 package surfaces
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -62,7 +60,7 @@ func TestEveryStateOfATileIsStated(t *testing.T) {
 		{"used up, return unknown", one(unknown), nil, "used_up: , 恢复, —, -, none, 0", "used_up: , back, —, -, none, 0"},
 		{"paid use", one(full(week(0, 2*hour))), nil, "paid_use: , 超额, 0%, 2时后恢复, none, 0|", "paid_use: , Overage, 0%, in 2h, none, 0|"},
 		{"old", old, nil, "kept: , 旧, 34%, -, none, 5| grey", "kept: , old, 34%, -, none, 5| grey"},
-		{"kept after a failure, nothing to do", kept(one(week(34, 4*day)), rows.CodeNetwork), nil, "kept: , 旧, 34%, -, none, 5 grey", "kept: , old, 34%, -, none, 5 grey"},
+		{"kept after a failure, nothing to do", kept(one(week(34, 4*day)), rows.CodeNetwork), nil, "kept: , 旧, 34%, -, none, 5| grey", "kept: , old, 34%, -, none, 5| grey"},
 		{"kept after a failure, the user must act", kept(one(week(34, 4*day)), rows.CodeLoginExpired), nil, "kept: , 旧, 34%, -, question, 5 grey act", "kept: , old, 34%, -, question, 5 grey act"},
 		{"wallet", wallet, nil, "amount: , 余额, $18.46, -, none, -", "amount: , Balance, $18.46, -, none, -"},
 		{"wallet kept after a failure", keptWallet, nil, "kept: , 旧, $18.46, -, question, - grey act", "kept: , old, $18.46, -, question, - grey act"},
@@ -209,38 +207,25 @@ func TestATilePreviewsTheAskedInstant(t *testing.T) {
 	}
 }
 
-// The causes the shared fixture gives the user a step for are the ones a kept tile marks with "?".
-func TestTheUserMustActWhereTheSharedCausesNameAStep(t *testing.T) {
-	raw, err := os.ReadFile("../../../desktop/tests/shared/reader-causes.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fixture struct {
-		Cases []struct {
-			Tool     string
-			RowCode  rows.Code
-			Settings struct{ Action map[string]string }
-		}
-	}
-	if err := json.Unmarshal(raw, &fixture); err != nil {
-		t.Fatal(err)
-	}
-	steps := 0
-	for _, c := range fixture.Cases {
-		if c.Settings.Action["en"] != "" {
-			steps++
-			if !needsUser(c.RowCode, c.Tool) {
-				t.Errorf("%s %s has a step for the user", c.Tool, c.RowCode)
+// D943: a kept tile asks the user, with "?", exactly where the class of the cause says that the user must act. The class
+// table is the one of the rows; this surface has no list of its own.
+func TestAKeptTileAsksExactlyWhereTheUserMustAct(t *testing.T) {
+	asks := map[string]bool{"login_expired": true, "http_401": true, "http_403": true, "file_unreadable": true, "keychain_denied": true,
+		"timeout": false, "network": false, "http_429": false, "http_5xx": false, "rpc_error": false, "schema_changed": false, "something_new": false}
+	for _, tool := range []string{"codex", "claude"} {
+		for code, want := range asks {
+			kept := sub{tool: tool, plan: "pro", age: 20 * time.Minute, failed: code, windows: []rows.WindowInput{week(34, 4*day)}}
+			row := at(project(kept), now).Widget.Rows[0]
+			mark := wire.SurfaceMarkNone
+			if want {
+				mark = wire.SurfaceMarkQuestion
 			}
-		}
-	}
-	if steps == 0 {
-		t.Error("the fixture names no step")
-	}
-	for _, c := range [][2]string{{"timeout", "zai"}, {"network", "codex"}, {"http_429", "codex"}, {"http_5xx", "claude"}, {"rpc_error", "codex"},
-		{"runtime_missing", "antigravity"}, {"region_refused", "claude"}, {"no_plan", "zai"}, {"schema_changed", "claude"}, {"something_new", "codex"}} {
-		if needsUser(rows.Code(c[0]), c[1]) {
-			t.Errorf("%s %s clears by itself or has no step", c[1], c[0])
+			if row.Tile != wire.SurfaceTileKept || row.NeedsUser != want || row.Mark != mark || row.Value != same("34") || row.Label != text("旧", "old") {
+				t.Errorf("%s %s: %+v, want the user asked: %t", tool, code, row, want)
+			}
+			if failure := project(kept).Rows[0].Accounts[0].LastFailure; failure == nil || (rows.Describe(failure.Code).Class == rows.ClassUserMustAct) != want {
+				t.Errorf("%s %s: the class table says otherwise: %+v", tool, code, failure)
+			}
 		}
 	}
 }

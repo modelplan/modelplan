@@ -41,7 +41,6 @@ var widgetGaps = func() map[string]map[string]int {
 		"card-permission-system": {widgetSceneGap: 3051},
 		"card-paid-api":          {widgetSceneGap: 3051},
 		"card-long-names":        {widgetSceneGap: 3051},
-		"strip-failed":           {"only the subscriptions the user must act on": 3051},
 		"strip-unread":           {"the unread alerts": 3051},
 		"strip-label":            {"the unread alerts": 3051},
 	}
@@ -319,9 +318,9 @@ func TestTheWidgetSceneCheckRefuses(t *testing.T) {
 			return table
 		}, "card-reserve: scene normal lacks a reserve reset and its expiry"},
 		"a new gap": {func(table []widgetTableRow, gaps map[string]map[string]int) []widgetTableRow {
-			delete(gaps, "strip-failed")
+			delete(gaps, "strip-unread")
 			return table
-		}, "strip-failed: scene unreadable lacks only the subscriptions the user must act on"},
+		}, "strip-unread: scene normal lacks the unread alerts"},
 		"an issue number alone": {func(table []widgetTableRow, gaps map[string]map[string]int) []widgetTableRow {
 			gaps["strip-old"] = map[string]int{"": 3051}
 			return table

@@ -6,7 +6,8 @@
 // The `checks` job of repo-checks.yml runs main's copy (a pull request: the base branch's) on every pull request event, from
 // the first draft push, and again on a merge group for each pull request it adds to its base. Issues change while a head
 // does not, so nothing about them is kept from an earlier run. The repository variable ISSUE_CHECK=off switches the second
-// question off, so a fault in main's rule cannot refuse its own repair.
+// question off, so a fault in main's rule cannot refuse its own repair. The workflow step reads it too, for a copy of this
+// file that does not load.
 //   node approved-target.mjs                in the checks job (reads the event)
 //   node approved-target.mjs --issue <n>    at the start of work, before a pull request exists
 // It stands alone (Node built-ins only), because the workflow takes this one file from the base.
@@ -190,17 +191,21 @@ async function ask(query, variables, env, budget) {
 const PULL = "number state body headRefName isCrossRepository author{__typename login}";
 const ISSUE = "number state body milestone{title state} issueDependenciesSummary{blockedBy} blockedBy(first:50){nodes{number state repository{nameWithOwner}}}";
 
-// One request for any number of pull requests and issues: {pulls: Map number -> node, issues: Map number -> node or null}.
-// Everything that is not a complete answer throws a ReadError.
+// One request for any number of pull requests and issues: {pulls: Map number -> node, issues: Map number -> node, null or
+// the ReadError of that issue alone}. Every other answer that is not complete throws a ReadError.
 export async function readBatch({ pulls = [], issues = [] }, env, budget = newBudget()) {
   const [owner, name] = (env.GITHUB_REPOSITORY || "modelplan/modelplan").split("/");
   const fields = [...pulls.map((n) => `p${n}:pullRequest(number:${n}){${PULL}}`), ...issues.map((n) => `i${n}:issue(number:${n}){${ISSUE}}`)];
   const answer = await ask(`query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${fields.join(" ")}}}`, { owner, name }, env, budget);
-  // One refusal is an answer: a number that is no issue.
-  const missing = new Set();
+  // One refusal is an answer: a number that is no issue. Another error inside an issue is that issue's alone: the numbers a
+  // commit only mentions are read too, and their errors must not take the question from the issues the bodies name.
+  const missing = new Set(), failed = new Map();
   for (const { type, path } of answer?.errors ?? []) {
-    if (type === "NOT_FOUND" && path?.length === 2 && /^i\d+$/.test(path[1])) missing.add(Number(path[1].slice(1)));
-    else throw new ReadError(`GraphQL error ${type ?? "without a type"}`);
+    const n = Number(path?.[0] === "repository" && /^i(\d+)$/.exec(path[1])?.[1]);
+    const error = new ReadError(`GraphQL error ${type ?? "without a type"}`);
+    if (!n) throw error;
+    if (type === "NOT_FOUND" && path.length === 2) missing.add(n);
+    else failed.set(n, error);
   }
   const read = answer?.data?.repository;
   if (!read) throw new ReadError("an answer without data");
@@ -210,8 +215,11 @@ export async function readBatch({ pulls = [], issues = [] }, env, budget = newBu
   };
   return {
     pulls: new Map(pulls.map((n) => complete(n, read[`p${n}`], (node) => typeof node.headRefName === "string" && typeof node.isCrossRepository === "boolean"))),
-    issues: new Map(issues.map((n) => (read[`i${n}`] === null && missing.has(n) ? [n, null] : complete(n, read[`i${n}`], (node) => node.milestone !== undefined
-      && Array.isArray(node.blockedBy?.nodes) && Number.isInteger(node.issueDependenciesSummary?.blockedBy))))),
+    issues: new Map(issues.map((n) => {
+      if (failed.has(n)) return [n, failed.get(n)];
+      if (read[`i${n}`] === null && missing.has(n)) return [n, null];
+      return complete(n, read[`i${n}`], (node) => node.milestone !== undefined && Array.isArray(node.blockedBy?.nodes) && Number.isInteger(node.issueDependenciesSummary?.blockedBy));
+    })),
   };
 }
 
@@ -234,12 +242,14 @@ export async function judgeIssues(members, { env, group }) {
     else waiting.set(n, { pull, issue: list[0] });
   }
   const unread = [...new Set([...waiting.values()].map(({ issue }) => issue))].filter((n) => !read.issues.has(n));
-  let error;
   if (unread.length) {
     try { for (const [n, issue] of (await readBatch({ issues: unread }, env, budget)).issues) read.issues.set(n, issue); }
-    catch (failure) { if (!(failure instanceof ReadError)) throw failure; error = failure; }
+    catch (failure) { if (!(failure instanceof ReadError)) throw failure; for (const n of unread) read.issues.set(n, failure); }
   }
-  for (const [n, { pull, issue }] of waiting) verdicts.set(n, read.issues.has(issue) ? { pull, problems: issueProblems(issue, read.issues.get(issue), repo) } : { pull, error });
+  for (const [n, { pull, issue }] of waiting) {
+    const found = read.issues.get(issue);
+    verdicts.set(n, found instanceof ReadError ? { pull, error: found } : { pull, problems: issueProblems(issue, found, repo) });
+  }
   return verdicts;
 }
 
@@ -287,7 +297,9 @@ function judgeTarget({ number, base, head, pr }) {
 async function startOfWork(argv, env, repo) {
   const number = argv.length === 2 && argv[0] === "--issue" && /^[1-9]\d{0,8}$/.test(argv[1]) ? Number(argv[1]) : null;
   if (!number) throw new Error("usage: approved-target.mjs [--issue <number>]");
-  const problems = issueProblems(number, (await readBatch({ issues: [number] }, env)).issues.get(number), repo);
+  const found = (await readBatch({ issues: [number] }, env)).issues.get(number);
+  if (found instanceof ReadError) throw found;
+  const problems = issueProblems(number, found, repo);
   for (const problem of problems) annotate(ISSUE_TITLE, problem);
   if (!problems.length) console.log(`Issue #${number}: work may start.`);
 }
