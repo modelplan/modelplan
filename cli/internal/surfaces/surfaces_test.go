@@ -383,15 +383,15 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 		name, zh, note string
 		subs           []sub
 	}{
-		{"a run-out comes before an earlier return", "ZCode / GLM 周额约 四 15:30 用完", "（按当前速度）", []sub{codexOut, zcodeRisk}},
-		{"the earliest run-out", "Codex 5时额约 11:30 用完", "（按当前速度）", []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(five(20, 3*hour), hour)}}, zcodeRisk}},
+		{"a run-out comes before an earlier return", "按当前速度，ZCode / GLM 每周额度约 四 15:30 用完", "", []sub{codexOut, zcodeRisk}},
+		{"the earliest run-out", "按当前速度，Codex 5时额度约 11:30 用完", "", []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(five(20, 3*hour), hour)}}, zcodeRisk}},
 		{"a run-out after the range is none", "7天内没有已知变化", "", []sub{{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}, gravity}},
-		{"with monthly quotas only the range is 30 days", "Cursor 月额约 12月23日 10:30 用完", "（按当前速度）", []sub{{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}}},
+		{"with monthly quotas only the range is 30 days", "按当前速度，Cursor 月额度约 12月23日 10:30 用完", "", []sub{{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}}},
 		{"the earliest return", "Codex 三 12:30 恢复", "", []sub{codexOut, spent("antigravity", week(0, 140*hour)), claudeOK}},
 		{"the window that comes back last decides", "Claude Code 一 06:30 恢复", "", []sub{{tool: "claude", windows: []rows.WindowInput{five(0, hour), week(0, 140*hour)}}, gravity}},
 		{"an unknown reset is no return", "7天内没有已知变化", "", []sub{{tool: "codex", windows: []rows.WindowInput{{Kind: "weekly", DurationSeconds: ptr(int64(604800)), Limit: "main", Pool: "main", RemainingPercent: ptr(0.0)}}}, gravity}},
 		{"nothing changes", "现在还看不出会不会提前用完", "", []sub{claudeOK, gravity}},
-		{"only a wallet is left", "额度都用完了 · 按量可用：DeepSeek API", "最早 Cursor 12天22时后恢复", []sub{spent("cursor", month(0, 310*hour)), wallet}},
+		{"only a wallet is left", "额度都用完了 · 按量可用：DeepSeek API", "最早恢复的是 Cursor：12天22时后", []sub{spent("cursor", month(0, 310*hour)), wallet}},
 		{"nothing usable, back after the range", "Cursor 12月28日 08:30 恢复", "", []sub{spent("cursor", month(0, 310*hour)), spent("codex", week(0, 340*hour))}},
 		{"a first run, no permission given yet", "还没读 · Codex 等你同意", "点它那一行看要读什么", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
 		{"one granted, its first read running", "正在读取额度…", "读取服务重启时会自动重试", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
@@ -493,7 +493,7 @@ func TestHeldWindowDoesNotHidePlanRunOut(t *testing.T) {
 			if row.Label != initialRow.Label || row.Value != initialRow.Value {
 				t.Errorf("held display changed: %v %v, previously %v %v", row.Label, row.Value, initialRow.Label, initialRow.Value)
 			}
-			if got := surfaces.Glance.Sentence.ZH; got != "Codex 周额约 11:00 用完" {
+			if got := surfaces.Glance.Sentence.ZH; got != "按当前速度，Codex 每周额度约 11:00 用完" {
 				t.Errorf("sentence = %q, want the weekly forecast", got)
 			}
 			if row.Mark != wire.SurfaceMarkWarning || surfaces.Widget.Rows[0].Mark != wire.SurfaceMarkInverted {
@@ -602,7 +602,7 @@ func TestD791SurfacesDrawTheEngineAvailabilityNotice(t *testing.T) {
 				t.Errorf("widget notice = %+v / %+v, want %+v / %+v", got.Widget.Sentence, got.Widget.Note, c.widget, wantDetail)
 			}
 			if c.forecast {
-				if got.Glance.Note.EN != "(at current pace)" {
+				if !strings.HasPrefix(got.Glance.Sentence.EN, "At this pace, ") {
 					t.Errorf("Glance lost its forecast: %+v / %+v", got.Glance.Sentence, got.Glance.Note)
 				}
 			} else if got.Glance.Sentence != c.heading || got.Glance.Note != wantDetail {
@@ -744,7 +744,7 @@ func TestD880D886ViewsHoldEverySubscription(t *testing.T) {
 		}
 	}
 	nine := sceneNamed(t, "nine").Surfaces
-	if rest := nine.Widget.Rows[7]; rest.Value.ZH != "+2" || rest.Detail.ZH != "最低 18%" || rest.Mark != wire.SurfaceMarkInverted {
+	if rest := nine.Widget.Rows[7]; rest.Value.ZH != "+2" || rest.Detail.ZH != "最少剩 18%" || rest.Mark != wire.SurfaceMarkInverted {
 		t.Errorf("+N of the widget: %+v", rest)
 	}
 }
@@ -924,7 +924,7 @@ func TestP234WidgetAndGlanceWords(t *testing.T) {
 	}{
 		{"same as the name", kimi, ""},
 		{"unknown", sub{tool: "codex", windows: []rows.WindowInput{week(60, 4*day)}}, ""},
-		{"a plan of its own", codexOut, "Pro Lite · 储备 1"},
+		{"a plan of its own", codexOut, "Pro Lite · 可重置 1"},
 	} {
 		if got := at(project(c.sub), now).Glance.Rows[0].Plan.ZH; got != c.want && !(c.name == "a plan of its own" && got != "") {
 			t.Errorf("%s: plan line %q, want %q", c.name, got, c.want)
@@ -946,12 +946,12 @@ func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
 		unread       []wire.UnreadRecord
 	}{
 		{"nothing", "", "", []sub{claudeOK}, nil},
-		{"one record", "有 1 条未读记录", "1 unread record", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour)}},
-		{"two records", "有 2 条未读记录", "2 unread records", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour), record(2 * hour)}},
+		{"one record", "有 1 条未读提醒", "1 unread reminder", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour)}},
+		{"two records", "有 2 条未读提醒", "2 unread reminders", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour), record(2 * hour)}},
 		{"an expired record is no record", "", "", []sub{claudeOK}, []wire.UnreadRecord{record(-time.Minute)}},
-		{"after the marks", "ZCode / GLM 会提前用完；有 1 条未读记录", "ZCode / GLM runs out early; 1 unread record", []sub{claudeOK, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
-		{"after the expiry notice", "读数已过期；有 1 条未读记录", "Readings are out of date; 1 unread record", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, []wire.UnreadRecord{record(time.Hour)}},
-		{"marks, then the expiry notice, then the records", "ZCode / GLM 会提前用完；Codex 读数已过期；有 1 条未读记录", "ZCode / GLM runs out early; Codex reading is out of date; 1 unread record",
+		{"after the marks", "ZCode / GLM 会提前用完；有 1 条未读提醒", "ZCode / GLM runs out early; 1 unread reminder", []sub{claudeOK, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
+		{"after the expiry notice", "读数已过期；有 1 条未读提醒", "Readings are out of date; 1 unread reminder", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, []wire.UnreadRecord{record(time.Hour)}},
+		{"marks, then the expiry notice, then the records", "ZCode / GLM 会提前用完；Codex 读数已过期；有 1 条未读提醒", "ZCode / GLM runs out early; Codex reading is out of date; 1 unread reminder",
 			[]sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
 	} {
 		got := at(project(c.subs...), now, func(in *Input) { in.Unread = c.unread }).Widget.Sentence
