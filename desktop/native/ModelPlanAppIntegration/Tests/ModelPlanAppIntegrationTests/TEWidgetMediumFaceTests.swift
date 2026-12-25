@@ -52,7 +52,7 @@ import XCTest
 
     /// The readings a widget has for a scene: one for each tile, and as many more as its last tile counts.
     private func readings(_ surface: WireSurface, now: Date) throws -> [DockInstrumentReading] {
-        let shown = surface.rows.filter { $0.kind == .subscription }.map(\.memberId)
+        let shown = surface.rows.filter { $0.kind == .subscription }.map(\.memberId).filter { !$0.isEmpty }
         let hidden = surface.rows.first { $0.kind == .rest }.flatMap { Int($0.value.en.dropFirst()) } ?? 0
         return try (shown + (0..<hidden).map { "hidden-\($0)" }).map { try reading($0, now: now) }
     }
@@ -125,8 +125,8 @@ import XCTest
             for chinese in [true, false] {
                 let place = "\(scene.name), \(chinese ? "zh" : "en")"
                 let drawn = try face(surface, now: all.now, chinese: chinese)
-                if surface.state == .loading {
-                    // Its rows have no subscription yet, so the widget keeps its own three dots.
+                if surface.state == .loading || surface.rows.contains(where: { $0.kind == .subscription && $0.memberId.isEmpty }) {
+                    // Rows without a subscription have no reading here, so the widget keeps its own face.
                     XCTAssertNil(drawn, place)
                     continue
                 }
@@ -224,27 +224,54 @@ import XCTest
         for x: CGFloat in [51, 52.5, 54] { XCTAssertLessThan(hatched.red(x, 43), 20, "nothing right of the bar") }
     }
 
-    /// `tile-old` for a pay-as-you-go account: grey and "old", never today's spend.
-    func testAnOldPayAsYouGoTileSaysOldAndShowsNoSpendForToday() throws {
-        let (scene, now) = try Self.widget("eight")
-        let surface = try Self.edited(scene) { rows in
+    /// The scene "eight" with its wallet read long ago, and the widget's readings for it.
+    private static func oldWallet() throws -> (surface: WireSurface, readings: [DockInstrumentReading], id: String, now: Date) {
+        let (scene, now) = try widget("eight")
+        let surface = try edited(scene) { rows in
             let wallet = try XCTUnwrap(rows.firstIndex { ($0["label"] as? [String: String])?["en"] == "Balance" })
             rows[wallet]["label"] = ["en": "old", "zh": "旧"]
             rows[wallet]["emphasis"] = "none"
         }
-        let row = try XCTUnwrap(surface.rows.first { $0.label.en == "old" })
-        let readings = try readings(surface, now: now).map {
-            try $0.subscriptionID == row.memberId ? reading(row.memberId, stale: true, now: now) : $0
+        let id = try XCTUnwrap(surface.rows.first { $0.label.en == "old" }).memberId
+        let readings = try surface.rows.filter { $0.kind == .subscription }.map { row -> DockInstrumentReading in
+            var input = DockInstrumentInput(id: row.memberId, name: row.name.en, windows: [])
+            input.dataState = row.memberId == id ? .stale : .fresh
+            return try DockInstrumentProjection.evaluate(input, now: now)
         }
+        return (surface, readings, id, now)
+    }
+
+    private static func oldWalletFace(chinese: Bool) throws -> (TEWidgetMediumFace, TEWidgetLayout) {
+        let old = try oldWallet(), layout = TEWidgetLayout(side: 56, count: old.readings.count)
+        return (try XCTUnwrap(TEWidgetMediumFace(surface: old.surface, readings: old.readings, layout: layout,
+            empty: .noSubscriptions, now: old.now, chinese: chinese, zaiMarkEnabled: true, paidToday: [old.id: "$1.20"])), layout)
+    }
+
+    /// `tile-old` for a pay-as-you-go account: grey and "old", never today's spend.
+    func testAnOldPayAsYouGoTileSaysOldAndShowsNoSpendForToday() throws {
+        let old = try Self.oldWallet()
+        let row = try XCTUnwrap(old.surface.rows.first { $0.memberId == old.id })
         for chinese in [true, false] {
-            let face = try XCTUnwrap(TEWidgetMediumFace(surface: surface, readings: readings, layout: layout(readings),
-                empty: .noSubscriptions, now: now, chinese: chinese, zaiMarkEnabled: true, paidToday: [row.memberId: "$1.20"]))
-            let picture = try picture(face, .subscription(row.memberId))
+            let picture = try picture(try Self.oldWalletFace(chinese: chinese).0, .subscription(old.id))
             XCTAssertTrue(picture.texts.contains(chinese ? "旧" : "old"), "\(picture.texts)")
             XCTAssertFalse(picture.texts.contains(chinese ? "今天" : "today"))
             XCTAssertFalse(picture.texts.contains("$1.20"))
             XCTAssertEqual(picture.lines.first { $0.text == row.value.en }?.white, false)
         }
+    }
+
+    /// Counted as used, the kept number turns and its bar still shows what is left (#2971).
+    func testCountedAsUsedAKeptNumberTurnsAndItsBarDoesNot() throws {
+        let (surface, now) = try Self.widget("unreadable"), id = surface.rows[0].memberId
+        let readings = try readings(surface, now: now).map { try reading($0.subscriptionID, usedPercent: true, now: now) }
+        let face = try XCTUnwrap(TEWidgetMediumFace(surface: surface, readings: readings, layout: layout(readings),
+            empty: .noSubscriptions, now: now, chinese: false, zaiMarkEnabled: true,
+            retainedFailureReadAt: [id: now.addingTimeInterval(-3600)]))
+        let picture = try picture(face, .subscription(id))
+        XCTAssertTrue(picture.texts.contains("66"), "34 % left reads 66 % used: \(picture.texts)")
+        // 34 % left lights five of the twelve cells.
+        XCTAssertGreaterThan(picture.red(6 + 4 * 3.75 + 1, 43), 100)
+        XCTAssertLessThan(picture.red(6 + 5 * 3.75 + 1, 43), 90)
     }
 
     /// `tile-failed-must-act-kept-reading` and its sibling with nothing to do (desktop/tests/shared/states/widget.json).
@@ -327,8 +354,6 @@ import XCTest
         XCTAssertFalse(made(surface, Array(readings.prefix(7))), "the engine counts two more")
         XCTAssertFalse(made(surface, readings + [try reading("another", now: now)]), "the engine counts one less")
         XCTAssertFalse(made(surface, [try reading("another", now: now)] + Array(readings.dropFirst())), "a tile without a row")
-        let used = try readings.map { try reading($0.subscriptionID, usedPercent: true, now: now) }
-        XCTAssertFalse(made(surface, used), "counted as used, the bar and the tick would disagree")
         let empty = try Self.widget("empty").0
         XCTAssertTrue(made(empty, []))
         XCTAssertFalse(made(empty, [], empty: .reading), "nothing to add while it still reads")
@@ -575,7 +600,7 @@ import XCTest
 
     /// Every state of size M that an engine scene holds. The names are the scenes' own (schema/app-cli/surfaces/scenes.json).
     private static let captureScenes = ["normal", "used_up", "used_up_unknown", "paid_use", "unreadable", "old", "months", "twins",
-                                        "eight", "nine", "empty"]
+                                        "eight", "nine", "empty", "peak", "counted_used"]
 
     /// The pictures of the design capture scenario `widget-medium-face` (desktop/native/tools/ci/design-capture-registry.json).
     /// The app gets one scene's readings and its finished rows through its normal entry, so what the host adds to a row (the
@@ -591,6 +616,21 @@ import XCTest
                 }
             }
         }
+        // Today's spend comes from the host's own history, which the app's synthetic entry has none of: this state is drawn
+        // by the widget with the face it would get.
+        for (finish, dark) in [("silver", false), ("black", true)] {
+            for (locale, chinese) in [("en", false), ("zh", true)] {
+                let old = try oldWallet(), (face, layout) = try oldWalletFace(chinese: chinese)
+                let view = DockInstrumentView(frame: .zero)
+                defer { view.dispose() }
+                try view.applyTEWidget(old.readings, layout: layout, dark: dark, locale: chinese ? "zh-Hans" : "en", marks: [:],
+                                       topMark: StaticDockPreviewHost.teWidgetTopMark, peakIDs: [], failedIDs: [], consentIDs: [],
+                                       now: old.now, deckOpen: false, font: StaticDockPreviewHost.teWidgetFont, tiles: face.tiles)
+                let bitmap = try rendered(view, scale: 2)
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                    .write(to: folder.appendingPathComponent("widget-medium-old-paid-\(finish)-\(locale).png"))
+            }
+        }
     }
 
     /// The app with one scene's readings and its finished rows, once the widget draws them.
@@ -602,6 +642,7 @@ import XCTest
         _ = try await settings.update { p in
             p.showDock = true; p.dockEdge = .right; p.size = .medium; p.language = language
             p.te.appearance = appearance; p.showPercentages = true
+            if name == "counted_used" { p.percentageMode = .used }
             // The engine's own order, so the tiles stand as in the scene and the same ones are behind "+N".
             p.subscriptions = DockSubscriptionPreferences(order: shown + hidden)
             for _ in 0..<16 { p.onboarding.next() }

@@ -770,7 +770,15 @@
         "widget-medium-empty-silver-en.png",
         "widget-medium-empty-silver-zh.png",
         "widget-medium-empty-black-en.png",
-        "widget-medium-empty-black-zh.png"
+        "widget-medium-empty-black-zh.png",
+        "widget-medium-peak-silver-en.png",
+        "widget-medium-peak-silver-zh.png",
+        "widget-medium-peak-black-en.png",
+        "widget-medium-peak-black-zh.png",
+        "widget-medium-counted-used-silver-en.png",
+        "widget-medium-counted-used-silver-zh.png",
+        "widget-medium-counted-used-black-en.png",
+        "widget-medium-counted-used-black-zh.png"
       ],
       "verifier": null
     }

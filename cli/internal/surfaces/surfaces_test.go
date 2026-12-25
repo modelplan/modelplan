@@ -203,6 +203,8 @@ type scene struct {
 	input       []sub
 	readersOff  bool
 	peaks       []wire.CockpitPeak
+	// Basis is what the scene's percentages count, when not what is left.
+	Basis wire.SurfaceBasis `json:"basis,omitempty"`
 }
 
 // scenes are the prototype's Glance and widget states (D26 7.6, 8, 14; D880).
@@ -229,6 +231,8 @@ func scenes() []scene {
 		scene{Name: "week_and_month", input: []sub{claudeOK, kimiMonth, cursorLow}},
 		// States of the widget's table that no scene above holds (#2971).
 		scene{Name: "paid_use", input: []sub{claudeOK, {tool: "cursor", plan: "pro", windows: []rows.WindowInput{full(week(0, 140*hour))}}}},
+		// The same widget with percentages counted as used: the numbers turn, the bar and the tick do not.
+		scene{Name: "counted_used", Basis: wire.SurfaceBasisUsed, input: []sub{claudeOK, zcodeRisk, gravity, codexOut}},
 		scene{Name: "mcp", input: []sub{codexOK, {tool: "zai", plan: "pro", windows: []rows.WindowInput{five(80, 3*hour), week(40, 3*day), mcp(5, 9*day)}}}},
 	)
 	out = append(out, tableScenes()...)
@@ -241,6 +245,9 @@ func scenes() []scene {
 			in.Params.Order = append([]string{}, out[i].Order...)
 			in.Params.Hidden = append([]string{}, out[i].Hidden...)
 			in.ResetEvents, in.Peaks = out[i].ResetEvents, out[i].peaks
+			if out[i].Basis != "" {
+				in.Params.Basis = out[i].Basis
+			}
 		})
 	}
 	return out
@@ -752,11 +759,31 @@ func TestPreferencesChooseAndNameTheRows(t *testing.T) {
 
 func TestUsedBasisCountsUp(t *testing.T) {
 	s := at(project(codexOut, claudeOK), now, func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed })
-	if row := s.Glance.Rows[0]; row.Value.ZH != "38" || row.Bar.Lit != 5 {
+	if row := s.Glance.Rows[0]; row.Value.ZH != "38" || row.Bar.Lit != 8 {
 		t.Errorf("claude: %+v %+v", row.Value, row.Bar)
 	}
 	if row := s.Glance.Rows[1]; row.Value.ZH != "100" || row.Unit.ZH != "%" || row.Detail.ZH != "1天2时后恢复" {
 		t.Errorf("codex: %+v", row)
+	}
+}
+
+// #2971: the bar and its tick mean one thing whatever the numbers count: what is left, and the time left.
+func TestTheBarAndTickShowWhatIsLeftInBothBases(t *testing.T) {
+	p := project(claudeOK, zcodeRisk, gravity, codexOut, cursorLow)
+	left := at(p, now)
+	used := at(p, now, func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed })
+	for _, pair := range [][2]wire.Surface{{left.Widget, used.Widget}, {left.Glance, used.Glance}} {
+		for i, row := range pair[0].Rows {
+			other := pair[1].Rows[i]
+			if !reflect.DeepEqual(row.Bar, other.Bar) || !reflect.DeepEqual(row.SecondBar, other.SecondBar) {
+				t.Errorf("%s: bar %+v %v, counted as used %+v %v", row.MemberID, row.Bar, row.SecondBar, other.Bar, other.SecondBar)
+			}
+			for j, cell := range []*wire.SurfaceCell{row.Short, row.Long} {
+				if twin := []*wire.SurfaceCell{other.Short, other.Long}[j]; cell != nil && !reflect.DeepEqual(cell.Bar, twin.Bar) {
+					t.Errorf("%s: column %d bar %+v, counted as used %+v", row.MemberID, j, cell.Bar, twin.Bar)
+				}
+			}
+		}
 	}
 }
 

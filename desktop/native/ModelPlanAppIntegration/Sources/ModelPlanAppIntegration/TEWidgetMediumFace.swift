@@ -30,13 +30,10 @@ import ModelPlanWire
     private let zaiMarkEnabled: Bool
 
     /// Nil when the rows do not describe exactly the tiles of `layout`: the readings and the engine's answer arrive one
-    /// after the other, and a widget never draws one tile of two states. The face then draws its own tiles. Nil too while
-    /// percentages count the share used: the engine's tick stays at the share of time left, so its bar would compare
-    /// unlike things.
+    /// after the other, and a widget never draws one tile of two states. The face then draws its own tiles.
     init?(surface: WireSurface, readings: [DockInstrumentReading], layout: TEWidgetLayout, empty: TEWidgetEmpty, now: Date,
           chinese: Bool, zaiMarkEnabled: Bool, retainedFailureReadAt: [String: Date] = [:], needsUserIDs: Set<String> = [],
           paidToday: [String: String] = [:], planWords: [String: String] = [:]) {
-        guard !readings.contains(where: \.clockShowsElapsed) else { return nil }
         let shown = readings.prefix(layout.tiles.count - (layout.hidden > 0 ? 1 : 0))
         var rows: [TEWidgetTiles.Tile: WireSurfaceRow] = [:]
         for reading in shown {
@@ -65,7 +62,9 @@ import ModelPlanWire
             if let readAt = retainedFailureReadAt[id], let left = reading.remainingPercent {
                 let oldWord = TEWidgetCaption.text(.stale, period: nil, chinese: chinese) ?? ""
                 // With nothing to do the caption says when it was read (#2645).
-                local.kept = .init(percent: Int(left.rounded()), lit: min(12, max(0, Int((left / 100 * 12).rounded(.up)))),
+                // The number counts what the setting says; the bar shows what is left, as the engine's does.
+                let percent = reading.clockShowsElapsed ? 100 - left : left
+                local.kept = .init(percent: Int(percent.rounded()), lit: min(12, max(0, Int((left / 100 * 12).rounded(.up)))),
                                    caption: asks ? oldWord : TEWidgetTime.lastRead(readAt, now: now, chinese: chinese))
             }
             return (id, local)

@@ -28,7 +28,8 @@ test('P2-31: the web Glance reads the same subscriptions, numbers and marks as t
     const label=monthlyQuota(shown.wire)?teLongColumn[locale].prefix:teShortWindow(locale,shown.wire.durationSeconds);
     if(label)assert.equal(native.label[language],label,where);
    }
-   if(/^\d+$/.test(native.value.en))assert.equal(Number(native.value.en),Math.round(shown.remaining),where);
+   // A scene counted as used reads the other share; the web page reads what is left.
+   if(/^\d+$/.test(native.value.en))assert.equal(Number(native.value.en),Math.round(scene.basis==='used'?100-shown.remaining:shown.remaining),where);
    else assert.equal(shown.remaining,0,where);
    assert.equal(native.mark==='warning',shown.runOut!==null,where);
    assert.equal(native.emphasis==='none',row.stale,where+': an old or kept reading is grey');
@@ -57,7 +58,7 @@ test('#2967: the two quota columns of the native Glance hold the windows and tit
     const window=fields[column];
     assert.equal(!!cell,!!window&&window.remaining!==null,where);
     if(!cell)return;
-    assert.equal(cell.unit.en?Number(cell.value.en):0,Math.round(window.remaining),where);
+    assert.equal(cell.unit.en?Number(cell.value.en):0,Math.round(scene.basis==='used'?100-window.remaining:window.remaining),where);
     assert.equal(cell.mark==='warning',window.runOut!==null,where);
     compared++;
    });
