@@ -143,13 +143,23 @@ contact that host. The existing display labels remain unchanged.
 
 ## Generate and verify
 
-From the repository root (Go 1.24 on PATH):
+A wire change has four generators. From the repository root (Go 1.24 and Node
+on PATH), run them in this order:
 
 ```sh
-make app-cli-fixtures
+(cd cli && go run ./internal/appserver/wire/cmd/schema)   # 1. app-server.json
+(cd cli && go run ./internal/swiftwire/cmd --write)       # 2. Swift DTOs, captures, catalogues
+node desktop/cockpit/generate-wire.mjs                    # 3. cockpit TypeScript
+make app-cli-fixtures                                     # 4. command fixtures
 make app-cli-contract-check
-cd cli && go vet ./... && go test ./...
+(cd cli && go vet ./... && go test ./...)
 ```
+
+`make app-cli-fixtures` runs generator 1 again before the fixtures, and
+`make app-cli-contract-check` fails on drift in `app-server.json` as well as in
+the fixtures. Generators 2 and 3 read that schema, so run it first. The
+[full regeneration procedure](../../clients/swift/ModelPlanWire/README.md#one-source-and-reproducible-generation)
+also covers the model-scope rows fixture and the Swift and cockpit drift checks.
 
 `cli/internal/appcontract` builds the actual CLI from this checkout and executes
 all inventory commands in separate synthetic homes. It validates raw stdout
