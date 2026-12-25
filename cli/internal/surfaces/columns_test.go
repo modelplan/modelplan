@@ -150,7 +150,7 @@ func TestMCPCountBesideAWeekIsNeverTheMainNumber(t *testing.T) {
 			row.Long.Emphasis != wire.SurfaceEmphasisValue || row.Short.Value != same("80") || s.Glance.Columns.Long != text("周", "Week") {
 			t.Errorf("row %+v, long %+v, columns %+v", row, row.Long, *s.Glance.Columns)
 		}
-		if tile.Value != same("40") || tile.Label != text("周余", "wk") || tile.Mark != wire.SurfaceMarkNone || *tile.SecondBar != 10 {
+		if tile.Value != same("40") || tile.Label != text("周", "wk") || tile.Mark != wire.SurfaceMarkNone || *tile.SecondBar != 10 {
 			t.Errorf("tile %+v, second %d", tile, *tile.SecondBar)
 		}
 		if drawn(row.Lane) != "+ | 72" || s.Glance.Sentence != text("现在还看不出会不会提前用完", "Too early to tell if it lasts") || s.Widget.Sentence != (rows.Text{}) {

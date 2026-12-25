@@ -81,7 +81,7 @@ func Build(in Input) wire.Surfaces {
 		b.emptyGlance(&glance)
 	}
 	if len(tiles) == 0 {
-		widget.Rows = []wire.SurfaceRow{addRow(rows.Text{}, rows.Text{}, text("接入", "add"))}
+		widget.Rows = []wire.SurfaceRow{addRow(rows.Text{}, rows.Text{}, text("接入", "Add"))}
 	}
 	return wire.Surfaces{Glance: glance, Widget: widget, NextChangeAt: b.next, At: in.Params.At}
 }
@@ -203,8 +203,10 @@ func lit(percent float64) int {
 	return min(max(int(math.Ceil(percent/100*12-1e-9)), 0), 12)
 }
 
+// bar lights what is left and its needle stands at the time left, whatever the numbers count: a used share beside the
+// time left would compare unlike things (#2971).
 func (b *builder) bar(w *rows.Window) *wire.SurfaceBar {
-	out := &wire.SurfaceBar{Lit: lit(b.amount(*w.RemainingPercent))}
+	out := &wire.SurfaceBar{Lit: lit(*w.RemainingPercent)}
 	if at, length := w.ResetsAt, w.DurationSeconds; at != nil && at.After(b.in.Now) && length != nil && *length > 0 {
 		share := math.Round(min(float64(b.minutesLeft(*at)*60)/float64(*length), 1)*1e4) / 1e4
 		out.Needle = &share
@@ -447,7 +449,8 @@ func cause(m member) rows.Text {
 	return words
 }
 
-// widgetRow is one tile. It has no room for words: the caption says which number it is.
+// widgetRow is one tile. It has no room for words: the caption says which number it is, in the words of
+// desktop/tests/shared/states/widget.json (#2088).
 func (b *builder) widgetRow(m member) wire.SurfaceRow {
 	row := b.base(m)
 	caption := func(t rows.Text) { row.Label, row.LabelLong = t, t }
@@ -467,7 +470,7 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 		}
 		return row
 	case m.api() && m.balance():
-		caption(text("余额", "left")) // a real Credits.Balance only; the widget never writes "balance"
+		caption(text("余额", "Balance")) // a real Credits.Balance only
 		row.Value = same(money(*m.account.Credits, true))
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
@@ -478,7 +481,7 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 		row.Bar, row.MarkDimmed = b.bar(m.window), true
 	default:
 		short := widgetWords(*m.window)
-		row.Label, row.LabelLong = wordf("%s余", "%s", short), short
+		row.Label, row.LabelLong = short, short // the bar says "left" (#2088)
 		if b.in.Params.Basis == wire.SurfaceBasisUsed {
 			row.Label = wordf("%s已用", "%s used", short)
 		}
@@ -498,7 +501,7 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 		}
 	}
 	if row.Bar != nil && m.second != nil {
-		n := lit(b.amount(*m.second.RemainingPercent))
+		n := lit(*m.second.RemainingPercent)
 		row.SecondBar = &n
 	}
 	if m.old() {

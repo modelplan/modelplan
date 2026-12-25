@@ -129,6 +129,7 @@ const eventKeys = async d => {
 const CHANGE = 'the change after #2501 (issue #3016)';
 const HIDDEN = 'an open question on #3007: what the window hides is still read, so "reading paused" would be untrue';
 const UNREADABLE = 'nobody yet: since #3007 the engine sends no such place, and the page shows what it is sent';
+const PACE_FIRST = '#3260';
 const both = pr => ({ en: pr, 'zh-CN': pr });
 const en = pr => ({ en: pr });
 const zh = pr => ({ 'zh-CN': pr });
@@ -215,7 +216,7 @@ const STATES = {
     check('window, estimated time and basis', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await d.says(fill(words('conclusion-run-out', d.locale)[0], 'Codex'));
-    }),
+    }, both(PACE_FIRST)),
     check('"!" on the window, no calm sentence', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await expect(d.page.locator('[data-reading$=":week"] .te-warning').first()).toHaveText('!');

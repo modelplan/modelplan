@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Admission decision: the lander (async.mjs) submits on it, and the read-only shadow report compares it with the queue.
-import { decide, OVERLAP_LABEL, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
+import { decide, OVERLAP_LABEL, ownPr, parseSwitch, priority, releaseFrozen, requiredChecks, trustedPr } from './decide.mjs';
 import { trialDecision, trialEligibility } from './trial.mjs';
 import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
 import resultNames from '../ci-ok/results.json' with { type: 'json' };
 import { client } from '../merge-gates/github.mjs';
-import { QUEUE_WORKFLOWS, TRUSTED } from '../merge-gates/rules.mjs';
+import { dataSyncProblem, dataSyncRunId, FILE_LIST_LIMIT, QUEUE_WORKFLOWS } from '../merge-gates/rules.mjs';
+import { readDataSyncEvidence } from '../merge-gates/codex.mjs';
 import { gateCovers, lastRelease } from '../merge-gates/release.mjs';
 import { all, bindQueueRemoval, removalHistory } from './queue-removals.mjs';
 import { readMacRetry } from './mac-retry.mjs';
@@ -42,14 +43,26 @@ export function repeatedFailure(failures, head) {
   return null;
 }
 
+// #3183: the head of a data mirror PR when the merge gate's own data-sync admission (dataSyncProblem) holds for it, else null.
+// The verdict is not read here: which review a mirror needs is the gate's decision, and admission() requires the gate's
+// success at the same head. A failed read throws, like every other evidence read.
+export async function admittedMirrorHead(gh, pr) {
+  if (ownPr(pr) || pr.isCrossRepository) return null;
+  const live = await gh.get(`/pulls/${pr.number}`);
+  if (live.head.sha !== pr.headRefOid || !dataSyncRunId(live)) return null;
+  const { items: files, complete } = await gh.pages(`/pulls/${pr.number}/files`, undefined, FILE_LIST_LIMIT);
+  if (!complete || files.length !== live.changed_files) return null;
+  const sync = await readDataSyncEvidence(gh, live);
+  return dataSyncProblem({ pr: live, files, sync, requireVerdict: false }) ? null : live.head.sha;
+}
+
 export function admission(pr, ctx) {
   const trial = trialDecision(pr, ctx);
   if (trial) return trial;
   // Reuse decide.mjs's readiness and trust decision with the scope enabled; async.mjs applies the switch scope.
   const readiness = { ...ctx, sw: parseSwitch('on') };
   const base = decide({ ...pr, isInMergeQueue: false, autoMergeRequest: null }, readiness);
-  const trusted = pr.state === 'OPEN' && pr.baseRefName === 'main' && !pr.isCrossRepository && pr.headRepository?.nameWithOwner === ctx.repo
-    && pr.author?.login === TRUSTED.login && Number(pr.author?.databaseId) === TRUSTED.id;
+  const trusted = pr.state === 'OPEN' && pr.baseRefName === 'main' && trustedPr(pr, ctx);
   const block = (why, extra = {}) => ({ action: trusted && pr.autoMergeRequest && !pr.isInMergeQueue ? 'disarm' : 'none', why, ...extra });
   // decide() also checks identity, head, review, conflict, hold and required rules.
   // Never propose withdrawal for an untrusted PR or an already queued entry.
@@ -160,7 +173,7 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
       candidate = { ...pr, commits: { nodes: [{ commit: { ...commit, statusCheckRollup } }] } };
     }
     const evidence = await queueEvidence(gh, candidate, repo);
-    const ctx = { repo, required, trialEligible: await trialEligibility(gh, pr), statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
+    const ctx = { repo, required, mirrorHead: await admittedMirrorHead(gh, pr), trialEligible: await trialEligibility(gh, pr), statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
     candidates.push({ pr: evidence.pr, ctx, initial: admission(evidence.pr, ctx) });
   }
   const eligible = candidates.filter(c => c.initial.action === 'arm' && !c.pr.isInMergeQueue && !c.pr.autoMergeRequest);

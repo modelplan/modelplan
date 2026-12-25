@@ -63,7 +63,9 @@ func tableScenes() []scene {
 		{Name: "overage", input: []sub{{tool: "cursor", windows: []rows.WindowInput{paid}}, lasting("claude")}},
 		{Name: "announced", input: two, ResetEvents: []rows.ResetEvent{reset("announced", "announced", now.Add(friday1530))}},
 		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done}},
-		{Name: "twins", input: []sub{lasting("codex"), lasting("codex"), lasting("claude")}},
+		// Two plans of one provider, so the widget's plan word tells them apart too (#2971).
+		{Name: "twins", input: []sub{func() sub { s := lasting("codex"); s.plan = "pro"; return s }(),
+			func() sub { s := lasting("codex"); s.plan = "prolite"; return s }(), lasting("claude")}},
 		{Name: "one_hidden", input: two, Hidden: []string{ref(1)}},
 		{Name: "all_hidden", input: two, Hidden: []string{ref(0), ref(1)}},
 		{Name: "hidden_and_nothing", input: []sub{lasting("codex"), gone("claude", rows.CodeTimeout)}, Hidden: []string{ref(0)}},
