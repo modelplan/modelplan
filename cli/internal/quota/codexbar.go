@@ -67,13 +67,14 @@ var CodexBarVersion, codexbarPin = func() (string, map[string][2]string) {
 }()
 
 // CodexBarProviders: the CodexBar providers this client reads, and what each needs. CodexBar
-// keeps the credential; the setup hint says where it goes.
-var CodexBarProviders = map[string]struct{ Name, Needs string }{
-	"copilot":    {"GitHub Copilot", "a GitHub token in CodexBar's config: gh auth token | <codexbar> config set-api-key --provider copilot --stdin"},
-	"cursor":     {"Cursor", "signed in to cursor.com in the browser, or to the Cursor app; on macOS run `<codexbar> --provider cursor` once in Terminal to allow Keychain access"},
-	"zai":        {"Z.ai / GLM Coding Plan", "an API key in CodexBar's config: printf '%s' \"$KEY\" | <codexbar> config set-api-key --provider zai --stdin"},
-	"kiro":       {"Kiro", "kiro-cli installed and signed in (kiro-cli login)"},
-	"opencodego": {"OpenCode Go", "an OpenCode API key in CodexBar's config (<codexbar> config set-api-key --provider opencodego --stdin), or signed in to opencode.ai; without one CodexBar only estimates from this machine's history, which is not shown"},
+// keeps the credential; the setup hint says where it goes. Starts names a program CodexBar looks up and
+// starts itself for that provider, outside toolcli.Command ("" when none).
+var CodexBarProviders = map[string]struct{ Name, Needs, Starts string }{
+	"copilot":    {"GitHub Copilot", "a GitHub token in CodexBar's config: gh auth token | <codexbar> config set-api-key --provider copilot --stdin", ""},
+	"cursor":     {"Cursor", "signed in to cursor.com in the browser, or to the Cursor app; on macOS run `<codexbar> --provider cursor` once in Terminal to allow Keychain access", ""},
+	"zai":        {"Z.ai / GLM Coding Plan", "an API key in CodexBar's config: printf '%s' \"$KEY\" | <codexbar> config set-api-key --provider zai --stdin", ""},
+	"kiro":       {"Kiro", "kiro-cli installed and signed in (kiro-cli login)", "kiro-cli"},
+	"opencodego": {"OpenCode Go", "an OpenCode API key in CodexBar's config (<codexbar> config set-api-key --provider opencodego --stdin), or signed in to opencode.ai; without one CodexBar only estimates from this machine's history, which is not shown", ""},
 }
 
 // CodexBarOff: MODELPLAN_CODEXBAR turns the CodexBar bridge off.
@@ -638,21 +639,22 @@ func runCodexBarGeneration(ctx context.Context, bin, provider, class string, fen
 	return out.Bytes(), err
 }
 
-// codexBarStarts judges the program CodexBar looks up and starts itself for a provider: Kiro's
-// kiro-cli, from its PATH, then the login shell's PATH and the usual places (#2985). CodexBar is run
-// only when ModelPlan finds a standalone copy and none that leads into another app's bundle, whose
-// self-update macOS would charge to ModelPlan (App Management). first is that copy's folder.
+// codexBarStarts judges the program CodexBar looks up and starts itself for a provider, from its PATH,
+// then the login shell's PATH and the usual places (#2985). CodexBar is run only when ModelPlan finds a
+// standalone copy and none that leads into another app's bundle, whose self-update macOS would charge
+// to ModelPlan (App Management). first is that copy's folder.
 func codexBarStarts(ctx context.Context, provider string) (first string, err error) {
-	if provider != "kiro" {
+	name := CodexBarProviders[provider].Starts
+	if name == "" {
 		return "", nil
 	}
 	home, _ := os.UserHomeDir()
-	p, err := toolcli.LookupForChild(ctx, home, "kiro-cli")
+	p, err := toolcli.LookupForChild(ctx, home, name)
 	if err != nil {
 		return "", err
 	}
 	if p == "" {
-		return "", codeError("runtime_missing", kiroInstall)
+		return "", codeError("runtime_missing", name+" not installed")
 	}
 	return filepath.Dir(p), nil
 }
