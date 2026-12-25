@@ -81,7 +81,7 @@ struct TESurfaceDecision: Equatable {
         case underTheMark
         /// The one place the Deck has on the display of the press.
         case deckPlace
-        /// Where the pulled Glance was let go. The placement slice (#2634) carries it out; until then this opens at `deckPlace`.
+        /// Where the pulled Glance was let go (`TEGlanceWindow.releasedFrame`); it becomes the Deck's place on that display.
         case whereReleased
         /// The Deck is already here and does not move.
         case unmoved

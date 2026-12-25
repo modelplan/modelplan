@@ -91,7 +91,9 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
   if (!c.active) return false;
   const owner = inputOwner(c);
   if (owner === 'tour') {
-    const target = button ?? (action ? c.root.querySelector('[data-act="' + CSS.escape(action) + '"]') : null);
+    // A knob detent and a level on the chart share an action: without a pressed control, the button is the one meant.
+    const named = action ? '[data-act="' + CSS.escape(action) + '"]' : '';
+    const target = button ?? (action ? c.root.querySelector('button' + named) ?? c.root.querySelector(named) : null);
     return !!target && c.tour.allows(target);
   }
   return !owner || owner === 'alerts' &&
@@ -556,6 +558,32 @@ export function wireInput(c: TE) {
     }
     updateComparison();
   };
+  // #2887: a level of the lit model is pressed like a detent of the knob. Its press area reaches past the drawing, and
+  // between neighbours the nearest point or text wins. A press on a drawn mark is that mark's own.
+  const levelNear = (event: MouseEvent) => {
+    const svg = c.top.querySelector<SVGSVGElement>('svg.te-effort-map');
+    if (!svg || !(event.target instanceof Element) || !svg.contains(event.target) || event.target.closest('[data-act]')) return;
+    let nearest: SVGElement | undefined, best = 12 * svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+    for (const mark of svg.querySelectorAll<SVGElement>('[data-level], [data-role=te-model-point]')) {
+      for (const part of mark.querySelectorAll('circle, text')) {
+        const { left, right, top, bottom } = part.getBoundingClientRect();
+        // A point is measured from its centre, so that the larger lit point has no larger claim; a text from its box.
+        const away = part.tagName === 'circle' ? Math.hypot(event.clientX - (left + right) / 2, event.clientY - (top + bottom) / 2) :
+          Math.hypot(Math.max(left - event.clientX, 0, event.clientX - right), Math.max(top - event.clientY, 0, event.clientY - bottom));
+        if (away <= best) { nearest = mark; best = away; }
+      }
+    }
+    const action = nearest?.dataset.level ? nearest.dataset.act : undefined;
+    return action && allowsAction(c, action) ? action : undefined;
+  };
+  c.top.addEventListener('click', event => {
+    const action = event.isTrusted ? levelNear(event) : undefined;
+    if (action) c.act(action);
+  }, { signal });
+  c.top.addEventListener('pointermove', event => {
+    const svg = c.top.querySelector<SVGSVGElement>('svg.te-effort-map');
+    svg?.toggleAttribute('data-near-level', !!levelNear(event));
+  }, { signal });
   c.top.addEventListener('pointerover', event => {
     const point = chartPoint(event.target);
     if (!point || point === chartPoint(event.relatedTarget) || event.pointerType === 'touch') return;
@@ -766,6 +794,7 @@ export function wireInput(c: TE) {
     const held = drag;
     drag = null;
     held?.hold?.cancel();
+    c.draggingDial = false;
     dial.style.removeProperty('cursor');
     if (held && dial.hasPointerCapture(held.pointer)) dial.releasePointerCapture(held.pointer);
     return held;
@@ -831,7 +860,7 @@ export function wireInput(c: TE) {
     if (event.pointerId !== d.pointer || c.holdingDial || d.subject !== subject()) return;
     const pos = position(event, d), last = d.last;
     if (!d.moved && Math.hypot(pos.x - d.origin.x, pos.y - d.origin.y) < knob.dragStartPt) return;
-    d.moved = true;
+    d.moved = c.draggingDial = true;
     d.hold?.cancel();
     dial.style.cursor = d.rim ? 'grabbing' : 'ns-resize';
     d.last = pos;
@@ -877,7 +906,8 @@ export function wireInput(c: TE) {
     const d = release()!;
     const held = c.holdingDial;
     c.holdingDial = false;
-    if (held) c.refresh();
+    // A drag that ends on the current level leaves nothing to preview: paint the folded view.
+    if (held || d.moved) c.refresh();
     if (d.subject !== subject()) return;
     if (!held && !d.moved && radius(position(event, d)) <= knob.grabOuterPt) c.act('dial');
     settleNeedle(held ? dialAngle(dialModel(c)?.base) : d.angle, dialAngle(c.preview ?? dialModel(c)?.base));

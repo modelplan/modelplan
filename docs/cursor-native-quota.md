@@ -58,8 +58,8 @@ Effective account/source JSON includes `beta:true` on success, stale captures an
 unavailable states. The provider-wide floor spans profiles/processes, Forget,
 reconnect and new grants. A separate non-personal reservation at
 `observed/reader-attempts/cursor.json` holds only the next permitted attempt time;
-purge reading/identity files without deleting that reservation. Unchanged readings stretch to
-10/15/30 minutes; errors back off to 10/20/40/60 minutes and honor longer Retry-After.
+purge reading/identity files without deleting that reservation. Reads follow the shared rhythm
+(claude-native-quota.md); errors back off to 10/20/40/60 minutes and honor longer Retry-After.
 Failures retain the last good capture and its age; reset-past windows are dropped.
 Changed credentials cannot inherit an unverified old binding. Ordinary/JSON
 rendering loads ModelPlan's sanitized cache only: no tool-store stat, SQLite, HTTP

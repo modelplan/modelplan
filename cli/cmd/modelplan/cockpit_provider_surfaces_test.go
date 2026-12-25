@@ -534,7 +534,7 @@ func providerAntigravityWire(t *testing.T, now time.Time) (wire.CockpitData, str
 	display := providerQuotaWire(t, "antigravity", "antigravity", now)
 	view := appserver.View{PublicModels: publication.Models, PublicCheckedAt: now, QuotaReport: quota.Report{Accounts: []quota.Account{{Source: "native:antigravity", Subscription: &quota.Binding{Ref: surfaceSubscription, Status: "verified", ObservedAt: now.Add(-time.Minute)}}}}}
 	fence := consent.Capture().Fence()
-	history, err := (sharedCockpit{cache: cache}).cockpitHistory(t.Context(), view, queries.CockpitAdmission{Stamp: appserver.Stamp{Epoch: fence.StoreEpoch, Generation: fence.Generation}, Scopes: []string{consent.ScopeAntigravityLocalHistory}}, map[string][]wire.CockpitAccount{surfaceSubscription: display.Subscriptions[0].Accounts})
+	history, err := (sharedCockpit{cache: cache}).cockpitHistory(appserver.WithCockpitLocalCountsForTest(t.Context()), view, queries.CockpitAdmission{Stamp: appserver.Stamp{Epoch: fence.StoreEpoch, Generation: fence.Generation}, Scopes: []string{consent.ScopeAntigravityLocalHistory}}, map[string][]wire.CockpitAccount{surfaceSubscription: display.Subscriptions[0].Accounts})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,9 +597,9 @@ func providerComparisonWire(t *testing.T, now time.Time) wire.CockpitData {
 	return display
 }
 
-// The local count adapters do not all feed the cockpit ledger yet. Drive their
-// production read and cache, then ask the cockpit with the same admitted home
-// and cache. Expectations in the surface audit are independent of the wire.
+// Drive the count adapters through their production read and cache, then ask
+// the cockpit with the same admitted home. Surface expectations are independent
+// of the wire; no synthetic performance ledger is needed.
 func providerLocalCountWire(t *testing.T, id, source, model, name, vendor string, now time.Time) wire.CockpitData {
 	t.Helper()
 	testenv.IsolateHome(t)
@@ -688,14 +688,71 @@ func providerLocalCountWire(t *testing.T, id, source, model, name, vendor string
 	}
 	view := appserver.View{PublicModels: publication.Models, PublicCheckedAt: now, QuotaReport: quota.Report{Accounts: accounts}}
 	fence := consent.Capture().Fence()
-	history, err := (sharedCockpit{cache: cache}).cockpitHistory(t.Context(), view, queries.CockpitAdmission{Stamp: appserver.Stamp{Epoch: fence.StoreEpoch, Generation: fence.Generation}, Scopes: []string{scope}}, groups)
+	history, err := (sharedCockpit{cache: cache}).cockpitHistory(appserver.WithCockpitLocalCountsForTest(t.Context()), view, queries.CockpitAdmission{Stamp: appserver.Stamp{Epoch: fence.StoreEpoch, Generation: fence.Generation}, Scopes: []string{scope}}, groups)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if history.Coverage != "local-history" || history.Models.Recent7d.TotalObservedOutputTokens != 300 {
+		t.Fatalf("local count did not reach cockpit history: %+v", history.Models)
+	}
+	if len(history.LocalCounts) != 1 || history.LocalCounts[0].Source != id || history.LocalCounts[0].Today.Tokens == nil || *history.LocalCounts[0].Today.Tokens != 9300 {
+		t.Fatalf("count cache did not reach today's local range: %+v", history.LocalCounts)
+	}
+	if id == "qwen" && history.LocalCounts[0].SubscriptionRef != nil || id != "qwen" && (history.LocalCounts[0].SubscriptionRef == nil || *history.LocalCounts[0].SubscriptionRef != surfaceSubscription) {
+		t.Fatal("invalid current source-wide binding")
+	}
+	old, err := (sharedCockpit{cache: cache}).cockpitHistory(t.Context(), view, queries.CockpitAdmission{Stamp: appserver.Stamp{Epoch: fence.StoreEpoch, Generation: fence.Generation}, Scopes: []string{scope}}, groups)
+	if err != nil || len(old.LocalCounts) != 0 {
+		t.Fatal("older client received count contract")
+	}
+	denied, err := (sharedCockpit{cache: cache}).cockpitHistory(appserver.WithCockpitLocalCountsForTest(t.Context()), view, queries.CockpitAdmission{Stamp: appserver.Stamp{Epoch: fence.StoreEpoch, Generation: fence.Generation}}, groups)
+	if err != nil || len(denied.LocalCounts) != 0 {
+		t.Fatal("count history without its scope")
+	}
+	if len(accounts) > 0 {
+		view.QuotaReport.Accounts = append(view.QuotaReport.Accounts, quota.Account{Source: id, Subscription: &quota.Binding{Ref: "1123456789abcdef", Status: "verified", ObservedAt: at}})
+		ambiguous, err := (sharedCockpit{cache: cache}).cockpitHistory(appserver.WithCockpitLocalCountsForTest(t.Context()), view, queries.CockpitAdmission{Stamp: appserver.Stamp{Epoch: fence.StoreEpoch, Generation: fence.Generation}, Scopes: []string{scope}}, groups)
+		if err != nil || len(ambiguous.LocalCounts) != 1 || ambiguous.LocalCounts[0].SubscriptionRef != nil {
+			t.Fatal("ambiguous source was attributed to an account")
+		}
+	}
+
 	display.History = &history
 	display.Details = providerSurfaceDetails(materializeCockpitPublication(publication, []*digest.Model{m}, false), nil, nil)
 	if id == "qwen" {
 		display.Details.Subscriptions = []wire.CockpitSubscriptionDetails{}
 	}
 	return display
+}
+
+func TestCockpitLocalCountAcrossUTCMidnight(t *testing.T) {
+	now := time.Date(2026, 11, 4, 0, 2, 0, 0, time.UTC)
+	oldLoc, oldNow := time.Local, cockpitHistoryNow
+	time.Local, cockpitHistoryNow = time.FixedZone("fixture", 2*3600), func() time.Time { return now }
+	t.Cleanup(func() { time.Local, cockpitHistoryNow = oldLoc, oldNow })
+	providerLocalCountWire(t, "gemini", "gemini", "gemini-fixture", "Gemini Fixture", "google", now)
+}
+
+func TestCountWindowNativeAccounting(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	row := localusage.HistoryRow{Day: "2026-11-04", Model: "fixture", HistoryCounts: localusage.HistoryCounts{Input: n(100), Output: n(20), CacheRead: n(70), Reasoning: n(10), Total: n(125)}}
+	win := countWindow([]localusage.HistoryRow{row}, row.Day, row.Day, "gemini", nil)
+	if win.Measure != "reader-total" || win.Tokens == nil || *win.Tokens != 125 {
+		t.Fatalf("reported total was reconstructed: %+v", win)
+	}
+	row.Total = nil
+	win = countWindow([]localusage.HistoryRow{row}, row.Day, row.Day, "gemini", nil)
+	if win.Measure != "input-output" || win.Tokens == nil || *win.Tokens != 120 {
+		t.Fatalf("overlapping buckets were added: %+v", win)
+	}
+	row.Input = nil
+	win = countWindow([]localusage.HistoryRow{row}, row.Day, row.Day, "gemini", nil)
+	if win.Measure != "output" || win.Tokens == nil || *win.Tokens != 20 {
+		t.Fatalf("unknown input became zero: %+v", win)
+	}
+	row.Output = nil
+	win = countWindow([]localusage.HistoryRow{row}, row.Day, row.Day, "gemini", nil)
+	if win.Tokens != nil {
+		t.Fatal("absent observations became zero")
+	}
 }

@@ -11,7 +11,10 @@ package localusage
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
@@ -165,6 +168,7 @@ type AntigravitySession struct {
 }
 
 type AntigravityResult struct {
+	localRows []HistoryRow
 	HistoryResult
 	Reason       string               `json:"reason,omitempty"`
 	Sessions     []AntigravitySession `json:"sessions"`
@@ -1280,6 +1284,7 @@ func readAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, 
 	events = agDedupe(events)
 	sort.SliceStable(events, func(i, j int) bool { return events[i].ts < events[j].ts })
 	by := map[string]*HistoryRow{}
+	localBy := map[string]*HistoryRow{}
 	sessions := map[string]*AntigravitySession{}
 	cutoff := now.AddDate(0, 0, -days)
 	for _, e := range events {
@@ -1298,6 +1303,13 @@ func readAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, 
 		} else {
 			by[k] = &HistoryRow{Day: day, Model: e.model, HistoryCounts: counts}
 		}
+		localDay := at.In(time.Local).Format(time.DateOnly)
+		localKey := localDay + "\x00" + e.model
+		if row := localBy[localKey]; row != nil {
+			row.HistoryCounts.add(counts)
+		} else {
+			localBy[localKey] = &HistoryRow{Day: localDay, Model: e.model, HistoryCounts: counts}
+		}
 		ref := historyHash(a.Key, "antigravity/session/"+a.ProfileRef, e.session)
 		if s := sessions[ref]; s != nil {
 			s.HistoryCounts.add(counts)
@@ -1309,9 +1321,18 @@ func readAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, 
 	for _, row := range by {
 		r.Rows = append(r.Rows, *row)
 	}
+	for _, row := range localBy {
+		r.localRows = append(r.localRows, *row)
+	}
 	for _, s := range sessions {
 		r.Sessions = append(r.Sessions, *s)
 	}
+	sort.Slice(r.localRows, func(i, j int) bool {
+		if r.localRows[i].Day != r.localRows[j].Day {
+			return r.localRows[i].Day > r.localRows[j].Day
+		}
+		return r.localRows[i].Model < r.localRows[j].Model
+	})
 	sort.Slice(r.Rows, func(i, j int) bool {
 		if r.Rows[i].Day != r.Rows[j].Day {
 			return r.Rows[i].Day > r.Rows[j].Day
@@ -1364,6 +1385,9 @@ func agCounts(e agEvent) HistoryCounts {
 }
 
 type agCache struct {
+	LocalRows     []HistoryRow          `json:"localRows,omitempty"`
+	LocalZone     string                `json:"localZone,omitempty"`
+	LocalAsOf     *time.Time            `json:"localAsOf,omitempty"`
 	SchemaVersion int                   `json:"schemaVersion"`
 	Admission     *consent.CaptureStamp `json:"admission,omitempty"`
 	Availability  string                `json:"availability"`
@@ -1378,15 +1402,27 @@ type agCache struct {
 // ReadAntigravityCache opens only ModelPlan's sanitised cache: no Antigravity file is
 // touched, no key is created and no gate is advanced.
 func ReadAntigravityCache(cache string, a HistoryAccess, now time.Time) AntigravityResult {
+	return readAntigravityCacheInLocation(cache, a, now, time.UTC)
+}
+
+func readAntigravityCacheInLocation(cache string, a HistoryAccess, now time.Time, loc *time.Location) AntigravityResult {
 	if blocked := historyAdmission(antigravityTool, a); blocked != "" {
 		return agBlank(blocked)
 	}
 	r := agBlank("stale")
+	r.Timezone = loc.String()
 	labels := agLoadPublishedLabels(cache)
 	var s agCache
 	if cache != "" && historyLoad(historyPath(cache, antigravityTool, a), &s, 8<<20) && s.SchemaVersion == 1 && len(s.Rows) <= 20000 && len(s.Sessions) <= agMaxSessions && historyCaptureAllowed(antigravityTool, a, s.Admission) {
 		cutoff := now.AddDate(0, 0, -35).Format("2006-01-02")
-		for _, row := range s.Rows {
+		rows := s.Rows
+		if loc != time.UTC && agLocalZone(now, loc) != agLocalZone(now, time.UTC) {
+			if s.LocalAsOf == nil || len(s.LocalRows) > 20000 || s.LocalZone != agLocalZone(*s.LocalAsOf, loc) {
+				return r
+			}
+			rows = s.LocalRows
+		}
+		for _, row := range rows {
 			if row.Day >= cutoff {
 				row.Model = agSafePublishedModel(row.Model, labels)
 				r.Rows = append(r.Rows, row)
@@ -1420,7 +1456,7 @@ func ReadAntigravityCache(cache string, a HistoryAccess, now time.Time) Antigrav
 	if cache != "" {
 		historyLoad(gatePath, &g, 4096)
 	}
-	r.NextAttemptAt = g.Next
+	r.NextAttemptAt, r.OwnWait = g.Next, g.Own
 	r.NextStep = historyNext(antigravityTool, r.Availability)
 	return r
 }
@@ -1455,13 +1491,15 @@ func refreshAntigravity(ctx context.Context, home, cache string, a HistoryAccess
 		return ReadAntigravityCache(cache, a, now)
 	}
 	attemptKey := cache + "/" + antigravityTool
-	if last, ok := historyAttempts.Load(attemptKey); ok && now.Sub(last.(time.Time)) < 5*time.Minute {
-		return ReadAntigravityCache(cache, a, now)
+	if g.holds(ctx) {
+		if last, ok := historyAttempts.Load(attemptKey); ok && now.Sub(last.(time.Time)) < 5*time.Minute {
+			return ReadAntigravityCache(cache, a, now)
+		}
+		if now.Before(g.Next) || now.Before(g.At.Add(5*time.Minute)) {
+			return ReadAntigravityCache(cache, a, now)
+		}
 	}
-	if now.Before(g.Next) || now.Before(g.At.Add(5*time.Minute)) {
-		return ReadAntigravityCache(cache, a, now)
-	}
-	g.At, g.Next = now.UTC(), now.Add(5*time.Minute).UTC()
+	g.At, g.Next, g.Own = now.UTC(), now.Add(5*time.Minute).UTC(), ownRead(ctx)
 	if !historySave(gatePath, g) {
 		return ReadAntigravityCache(cache, a, now)
 	}
@@ -1486,7 +1524,12 @@ func refreshAntigravity(ctx context.Context, home, cache string, a HistoryAccess
 		state, _ := consent.Current()
 		stamp = state.CaptureStamp(consent.ScopeAntigravityLocalHistory)
 	}
-	s := agCache{SchemaVersion: 1, Admission: stamp, Availability: res.Availability, Reason: res.Reason, ObservedAt: res.ObservedAt, Rows: res.Rows, Sessions: res.Sessions, FilesRead: res.FilesRead, FilesSkipped: res.FilesSkipped}
+	s := agCache{SchemaVersion: 1, Admission: stamp, Availability: res.Availability, Reason: res.Reason, ObservedAt: res.ObservedAt, Rows: res.Rows, LocalRows: res.localRows, LocalZone: agLocalZone(now, time.Local), LocalAsOf: &now, Sessions: res.Sessions, FilesRead: res.FilesRead, FilesSkipped: res.FilesSkipped}
+	// Retain the established cache byte bound. A large optional projection must
+	// never displace the previously supported UTC view.
+	if encoded, err := json.Marshal(s); err != nil || len(encoded) > 8<<20 || len(s.LocalRows) > 20000 {
+		s.LocalRows, s.LocalZone, s.LocalAsOf = nil, "", nil
+	}
 	save := func() error {
 		if !historySave(historyPath(cache, antigravityTool, a), s) || !historySave(gatePath, g) {
 			return errors.New("file_unreadable")
@@ -1499,4 +1542,18 @@ func refreshAntigravity(ctx context.Context, home, cache string, a HistoryAccess
 		_ = save()
 	}
 	return ReadAntigravityCache(cache, a, now)
+}
+
+func agLocalZone(now time.Time, loc *time.Location) string {
+	// The UTC instants of every local day boundary identify the grouping
+	// rules for the captured range, including daylight-saving transitions.
+	// Compare against the original capture time, so normal clock advancement
+	// does not invalidate an otherwise compatible projection.
+	hash := sha256.New()
+	y, m, d := now.In(loc).Date()
+	for back := 36; back >= -1; back-- {
+		boundary := time.Date(y, m, d-back, 0, 0, 0, 0, loc).UTC()
+		hash.Write([]byte(boundary.Format(time.RFC3339) + "\n"))
+	}
+	return hex.EncodeToString(hash.Sum(nil))
 }

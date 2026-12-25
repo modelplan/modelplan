@@ -456,8 +456,10 @@
       },
       "history": {
         "version": 1,
-        "sources": [],
-        "coverage": "unavailable",
+        "sources": [
+          "local-history"
+        ],
+        "coverage": "local-history",
         "recordingSince": null,
         "subscriptions": [],
         "models": {
@@ -469,9 +471,16 @@
             "top": []
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "gemini-4-hydrogen-tiered-high",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "tools": {
@@ -483,9 +492,16 @@
             "top": []
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "antigravity",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "dailyFrom": null,
@@ -495,7 +511,34 @@
           "recent7d": [],
           "recent30d": []
         },
-        "cycles": []
+        "cycles": [],
+        "localCounts": [
+          {
+            "source": "antigravity",
+            "subscriptionRef": "0123456789abcdef",
+            "availability": "ok",
+            "today": {
+              "measure": "",
+              "tokens": null,
+              "models": []
+            },
+            "recent7d": {
+              "measure": "",
+              "tokens": null,
+              "models": []
+            },
+            "recent30d": {
+              "measure": "reader-total",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "gemini-4-hydrogen-tiered-high",
+                  "tokens": 9300
+                }
+              ]
+            }
+          }
+        ]
       },
       "projection": {
         "rowsVersion": 1,
@@ -11586,36 +11629,66 @@
       },
       "history": {
         "version": 1,
-        "sources": [],
-        "coverage": "unavailable",
+        "sources": [
+          "local-history"
+        ],
+        "coverage": "local-history",
         "recordingSince": null,
         "subscriptions": [],
         "models": {
           "measure": "observed-output-tokens",
           "attribution": "unattributed",
           "recent7d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "gpt-6.3-astra",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "gpt-6.3-astra",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "tools": {
           "measure": "observed-output-tokens",
           "attribution": "unattributed",
           "recent7d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "copilot",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "copilot",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "dailyFrom": null,
@@ -11625,7 +11698,44 @@
           "recent7d": [],
           "recent30d": []
         },
-        "cycles": []
+        "cycles": [],
+        "localCounts": [
+          {
+            "source": "copilot",
+            "subscriptionRef": "0123456789abcdef",
+            "availability": "ok",
+            "today": {
+              "measure": "input-output",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "gpt-6.3-astra",
+                  "tokens": 9300
+                }
+              ]
+            },
+            "recent7d": {
+              "measure": "input-output",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "gpt-6.3-astra",
+                  "tokens": 9300
+                }
+              ]
+            },
+            "recent30d": {
+              "measure": "input-output",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "gpt-6.3-astra",
+                  "tokens": 9300
+                }
+              ]
+            }
+          }
+        ]
       },
       "projection": {
         "rowsVersion": 1,
@@ -12453,36 +12563,66 @@
       },
       "history": {
         "version": 1,
-        "sources": [],
-        "coverage": "unavailable",
+        "sources": [
+          "local-history"
+        ],
+        "coverage": "local-history",
         "recordingSince": null,
         "subscriptions": [],
         "models": {
           "measure": "observed-output-tokens",
           "attribution": "unattributed",
           "recent7d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "composer-2",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "composer-2",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "tools": {
           "measure": "observed-output-tokens",
           "attribution": "unattributed",
           "recent7d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "cursor",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "cursor",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "dailyFrom": null,
@@ -12492,7 +12632,44 @@
           "recent7d": [],
           "recent30d": []
         },
-        "cycles": []
+        "cycles": [],
+        "localCounts": [
+          {
+            "source": "cursor",
+            "subscriptionRef": "0123456789abcdef",
+            "availability": "ok",
+            "today": {
+              "measure": "reader-total",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "composer-2",
+                  "tokens": 9300
+                }
+              ]
+            },
+            "recent7d": {
+              "measure": "reader-total",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "composer-2",
+                  "tokens": 9300
+                }
+              ]
+            },
+            "recent30d": {
+              "measure": "reader-total",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "composer-2",
+                  "tokens": 9300
+                }
+              ]
+            }
+          }
+        ]
       },
       "projection": {
         "rowsVersion": 1,
@@ -13616,36 +13793,66 @@
       },
       "history": {
         "version": 1,
-        "sources": [],
-        "coverage": "unavailable",
+        "sources": [
+          "local-history"
+        ],
+        "coverage": "local-history",
         "recordingSince": null,
         "subscriptions": [],
         "models": {
           "measure": "observed-output-tokens",
           "attribution": "unattributed",
           "recent7d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "gemini-3.1-pro",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "gemini-3.1-pro",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "tools": {
           "measure": "observed-output-tokens",
           "attribution": "unattributed",
           "recent7d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "gemini",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "gemini",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "dailyFrom": null,
@@ -13655,7 +13862,44 @@
           "recent7d": [],
           "recent30d": []
         },
-        "cycles": []
+        "cycles": [],
+        "localCounts": [
+          {
+            "source": "gemini",
+            "subscriptionRef": "0123456789abcdef",
+            "availability": "ok",
+            "today": {
+              "measure": "reader-total",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "gemini-3.1-pro",
+                  "tokens": 9300
+                }
+              ]
+            },
+            "recent7d": {
+              "measure": "reader-total",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "gemini-3.1-pro",
+                  "tokens": 9300
+                }
+              ]
+            },
+            "recent30d": {
+              "measure": "reader-total",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "gemini-3.1-pro",
+                  "tokens": 9300
+                }
+              ]
+            }
+          }
+        ]
       },
       "projection": {
         "rowsVersion": 1,
@@ -14471,36 +14715,66 @@
       },
       "history": {
         "version": 1,
-        "sources": [],
-        "coverage": "unavailable",
+        "sources": [
+          "local-history"
+        ],
+        "coverage": "local-history",
         "recordingSince": null,
         "subscriptions": [],
         "models": {
           "measure": "observed-output-tokens",
           "attribution": "unattributed",
           "recent7d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "grok-4.3",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "grok-4.3",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "tools": {
           "measure": "observed-output-tokens",
           "attribution": "unattributed",
           "recent7d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "grok",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "grok",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "dailyFrom": null,
@@ -14510,7 +14784,44 @@
           "recent7d": [],
           "recent30d": []
         },
-        "cycles": []
+        "cycles": [],
+        "localCounts": [
+          {
+            "source": "grok",
+            "subscriptionRef": "0123456789abcdef",
+            "availability": "ok",
+            "today": {
+              "measure": "input-output",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "grok-4.3",
+                  "tokens": 9300
+                }
+              ]
+            },
+            "recent7d": {
+              "measure": "input-output",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "grok-4.3",
+                  "tokens": 9300
+                }
+              ]
+            },
+            "recent30d": {
+              "measure": "input-output",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "grok-4.3",
+                  "tokens": 9300
+                }
+              ]
+            }
+          }
+        ]
       },
       "projection": {
         "rowsVersion": 1,
@@ -15354,36 +15665,66 @@
       },
       "history": {
         "version": 1,
-        "sources": [],
-        "coverage": "unavailable",
+        "sources": [
+          "local-history"
+        ],
+        "coverage": "local-history",
         "recordingSince": null,
         "subscriptions": [],
         "models": {
           "measure": "observed-output-tokens",
           "attribution": "unattributed",
           "recent7d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "kimi-k2.6",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "kimi-k2.6",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "tools": {
           "measure": "observed-output-tokens",
           "attribution": "unattributed",
           "recent7d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "kimi",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "kimi",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "dailyFrom": null,
@@ -15393,7 +15734,44 @@
           "recent7d": [],
           "recent30d": []
         },
-        "cycles": []
+        "cycles": [],
+        "localCounts": [
+          {
+            "source": "kimi",
+            "subscriptionRef": "0123456789abcdef",
+            "availability": "ok",
+            "today": {
+              "measure": "input-output",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "kimi-k2.6",
+                  "tokens": 9300
+                }
+              ]
+            },
+            "recent7d": {
+              "measure": "input-output",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "kimi-k2.6",
+                  "tokens": 9300
+                }
+              ]
+            },
+            "recent30d": {
+              "measure": "input-output",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "kimi-k2.6",
+                  "tokens": 9300
+                }
+              ]
+            }
+          }
+        ]
       },
       "projection": {
         "rowsVersion": 1,
@@ -18698,36 +19076,66 @@
       },
       "history": {
         "version": 1,
-        "sources": [],
-        "coverage": "unavailable",
+        "sources": [
+          "local-history"
+        ],
+        "coverage": "local-history",
         "recordingSince": null,
         "subscriptions": [],
         "models": {
           "measure": "observed-output-tokens",
           "attribution": "unattributed",
           "recent7d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "qwen3.6-plus",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "qwen3.6-plus",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "tools": {
           "measure": "observed-output-tokens",
           "attribution": "unattributed",
           "recent7d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "qwen",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           },
           "recent30d": {
-            "entities": 0,
-            "totalObservedOutputTokens": 0,
-            "top": []
+            "entities": 1,
+            "totalObservedOutputTokens": 300,
+            "top": [
+              {
+                "name": "qwen",
+                "observedRequests": 0,
+                "observedOutputTokens": 300,
+                "share": 1
+              }
+            ]
           }
         },
         "dailyFrom": null,
@@ -18737,7 +19145,44 @@
           "recent7d": [],
           "recent30d": []
         },
-        "cycles": []
+        "cycles": [],
+        "localCounts": [
+          {
+            "source": "qwen",
+            "subscriptionRef": null,
+            "availability": "ok",
+            "today": {
+              "measure": "input-output",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "qwen3.6-plus",
+                  "tokens": 9300
+                }
+              ]
+            },
+            "recent7d": {
+              "measure": "input-output",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "qwen3.6-plus",
+                  "tokens": 9300
+                }
+              ]
+            },
+            "recent30d": {
+              "measure": "input-output",
+              "tokens": 9300,
+              "models": [
+                {
+                  "model": "qwen3.6-plus",
+                  "tokens": 9300
+                }
+              ]
+            }
+          }
+        ]
       },
       "projection": {
         "rowsVersion": 1,

@@ -59,7 +59,7 @@ Refresh behavior: None by ModelPlan. It never launches Kimi, creates a device ID
 
 ### Budget and stop rules
 
-Exactly one selected-region GET, no cross-region/source retry, with the native 20-second/1-MiB bounds. Key route uses 10-minute success/30-minute error cadence; login route uses a five-minute floor, adaptive 10/15/30 success cadence and 10/20/40/60 failures plus Retry-After. Both share provider/source gates; Forget/reconnect must preserve their union.
+Exactly one selected-region GET, no cross-region/source retry, with the native 20-second/1-MiB bounds. Key route uses 10-minute success/30-minute error cadence; login route uses a five-minute floor, the shared read rhythm after success (../claude-native-quota.md) and 10/20/40/60 failures plus Retry-After. Both share provider/source gates; Forget/reconnect must preserve their union.
 
 One guarded client is created for the whole logical read. HTTP 401/403 and every 3xx response terminate further calls through that transport; it is never recreated to retry a rejection. A failed/missing credential or unsupported shape never grants a new source. Expired/absent values stay unknown. The auth stop lasts for this read, so later backoff-based attempts are a known limit, not a claimed durable stop.
 

@@ -202,7 +202,7 @@
 - 不能出现：hint line when no room
 - 放不下时：From x 150 to the glass edge (~180 px; design caps the cause at 160 px with an ellipsis); second line 10 px.
 - 出处：decision (owner 2026-12-24, quota table); D943 (#2990) for the causes with a row
-- 代码与设计不同处：Code Glance has one cause-less "读不到".
+- 代码与设计不同处：The Glance page on main names no cause: it says "读不到" / "Can't read" for every failure, and a network or format failure with no valid reading still has a "?" row.
 
 ## 18. failed-without-last-reading
 
