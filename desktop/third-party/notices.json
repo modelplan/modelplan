@@ -913,6 +913,37 @@
       ]
     },
     {
+      "id": "pulse-refresh-rhythm",
+      "kind": "source-port",
+      "name": "Pulse refresh rhythm",
+      "version": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+      "licenseSpdxId": "Apache-2.0",
+      "copyright": [
+        "Copyright (c) 2026 qunqin24"
+      ],
+      "licenseTextPath": "licenses/pulse/LICENSE.txt",
+      "licenseFiles": [
+        {
+          "path": "licenses/pulse/LICENSE.txt",
+          "sourceFile": "LICENSE",
+          "sha256": "70bb8a2fe5879d148ef66a069beb84929727879c4a0323d1045b3f166ebbab9e"
+        },
+        {
+          "path": "licenses/pulse-7e24822/THIRD_PARTY_NOTICES.md",
+          "sourceFile": "THIRD_PARTY_NOTICES.md",
+          "sha256": "d591f3d9ec86d1736607b7a6e493abd40fec0ea1e1c21a0690173bdf8488ff3d"
+        }
+      ],
+      "source": "https://github.com/qunqin24/Pulse/tree/7e248229aee22cab3c9c4001916b6afa43c53b77",
+      "usedBy": [
+        "Read rhythm of the saved-login readers: Swift-to-Go adaptation of AdaptiveRefresh.swift interval(for:isWatched:now:); ModelPlan modifications are stated above the function",
+        "Upstream third-party notices preserved as provenance; no Pulse icons or other components are included"
+      ],
+      "paths": [
+        "cli/internal/quota/refresh_schedule.go"
+      ]
+    },
+    {
       "id": "pulse-native-shell",
       "kind": "source-port",
       "name": "Pulse native shell",

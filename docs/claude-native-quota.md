@@ -81,7 +81,11 @@ process restarts. The separate non-personal reservation
 time and `releasedAt`; purging personal readings must preserve it. One exception to the
 floor, for every saved-login reader: a reading thrown away because consent changed while it
 ran gives its reservation back, at most once per floor, unless the provider asked for a wait
-or the read failed. Unchanged readings adapt to 10/15/30 minutes; failures back
+or the read failed. After a successful read
+the next is due by the age of the newest signal: a local agent session, a number that moved
+or a look (the Deck or Glance, or a requested refresh): 5 minutes within an hour, 15 within
+four, then 30. A wake or a passed reset makes it due at the floor, and a requested refresh
+waits only for the floor or Retry-After (issue 3166). Failures back
 off to 10/20/40/60 minutes and honor a longer Retry-After. Native readers share the
 existing serialization lock. Failures preserve the last good account and its
 capture time, except that a changed credential cannot inherit an unverified old

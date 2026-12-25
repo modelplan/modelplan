@@ -283,9 +283,9 @@ jobs:
       # (or verified tree-equal reuse). Keep the offline route tests in that required job.
       - name: Reader route contracts
         env:
-          ROUTE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+          ROUTE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request && 'HEAD^1' || github.event.before }}
         run: |
-          if [[ "$ROUTE_BASE" =~ ^[0-9a-f]{40}$ && ! "$ROUTE_BASE" =~ ^0+$ ]]; then
+          if [[ "$ROUTE_BASE" =~ ^(HEAD\^1|[0-9a-f]{40})$ && ! "$ROUTE_BASE" =~ ^0+$ ]]; then
             node scripts/merge-gates/route-contracts.mjs --base "$ROUTE_BASE"
           else
             node scripts/merge-gates/route-contracts.mjs cli/internal/quota/routes.registry.json

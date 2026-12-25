@@ -47,6 +47,8 @@ type scheduleRig struct {
 	during  func()
 	// planned is called once, in the plan of a job that has already left the queue.
 	planned func()
+	// due, when set, is the plan's automatic deadline, from the paths the scheduler handed it.
+	due func(quota.Paths, time.Time) time.Time
 	// result decides the read at this time since start; nil succeeds.
 	result func(time.Duration) error
 	// networkChanged is the scheduler's hook for a wake or a network report.
@@ -81,7 +83,7 @@ func (r *scheduleRig) engine(signals ...wire.SystemSignal) {
 func (r *scheduleRig) boot(signals ...wire.SystemSignal) {
 	r.t.Helper()
 	r.s = NewRefreshScheduler(context.Background(), RefreshConfig{Backend: r.backend, Paths: r.paths, Now: r.clock.read, NetworkChanged: r.networkChanged,
-		Plan: func(_ quota.Paths, _ string, now time.Time) (quota.ScopeRefreshPlan, error) {
+		Plan: func(p quota.Paths, _ string, now time.Time) (quota.ScopeRefreshPlan, error) {
 			r.s.mu.Lock()
 			_, pending := r.s.pending["kimi"]
 			_, queued := r.s.scheduled["kimi"]
@@ -97,7 +99,11 @@ func (r *scheduleRig) boot(signals ...wire.SystemSignal) {
 			}
 			r.mu.Lock()
 			defer r.mu.Unlock()
-			return quota.ScopeRefreshPlan{At: laterOf(now, r.next), ManualAt: &now, Admitted: true, BudgetKnown: true}, nil
+			next := r.next
+			if r.due != nil {
+				next = r.due(p, now)
+			}
+			return quota.ScopeRefreshPlan{At: laterOf(now, next), ManualAt: &now, Admitted: true, BudgetKnown: true}, nil
 		},
 		Run: func(ctx context.Context, _ quota.Paths, scope string, at time.Time) error {
 			r.mu.Lock()

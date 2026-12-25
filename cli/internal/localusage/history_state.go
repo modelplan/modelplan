@@ -43,8 +43,9 @@ func UsageState(cache, tool string, scopes []string, admission consent.Admission
 	}
 	root, access := ProductionHistoryAccessWithAdmission(home, tool, false, admission)
 	result := ReadHistoryCache(cache, tool, access, now)
-	if result.Availability == "privacy_blocked" && len(access.Key) != 32 {
-		// Allowed, but never read: the profile key is made by the first read of a store that exists.
+	if result.Availability == "stale" || result.Availability == "privacy_blocked" && len(access.Key) != 32 {
+		// Allowed, and nothing read yet (the first read of a store that exists makes the profile key).
+		// Only a store gets a read, so without one there is nothing to wait for (#3191).
 		if HistoryToolRootLive(tool, root) {
 			return "stale"
 		}
