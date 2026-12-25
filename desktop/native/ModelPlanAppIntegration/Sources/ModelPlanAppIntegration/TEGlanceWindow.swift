@@ -95,6 +95,7 @@ extension TEGlanceContent {
 /// change that (a click away, Esc, ⌘↩, ⌘W, the tear-off drag) is sent back to it through `environment.route`.
 /// Open and close are interruptible: a new move starts from the current presentation (opacity = progress).
 @MainActor final class TEGlanceWindow: TEGlanceSurface {
+    // Replay for #3053, removed again before review: a changed line of this type.
     struct Environment {
         var reduceMotion: @MainActor () -> Bool = { false }
         var finish: @MainActor () -> TEGlanceFinish = { .silver }
