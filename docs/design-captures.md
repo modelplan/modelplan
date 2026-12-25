@@ -71,6 +71,7 @@ registered ids. An empty line fails too.
 | `2404-te-settings-pages` | the PR's own `TEGeneralSectionTests/testCaptureGeneralWhenRequested`: General in zh-CN and English with its control states, and Appearance, Quota Bar, Models and Data & Privacy in zh-CN; silver and black. Only for a PR that contains #2404 | none |
 | `2404-te-window-frames` | the PR's own `TEWindowFrameTests/testD831CaptureFourWindowFramesWhenRequested` (TE shell package): the window frame in silver and black under light and dark system appearance, and the pressed, keyboard-focus and disabled states. `frontmost.png` is added when the runner lets the window become key | none |
 | `2592-te-widget-timeout` | the TE widget after a ZCode quota timeout that follows a good read: S, M and L, silver and black, en and zh-CN, 2x | none |
+| `3151-te-settings-window` | the PR's own `SettingsWindowCaptureTests/testCaptureSettingsWindowWhenRequested`: the new Settings window, opened through the app, one picture per section and the notifications section in each permission state of the engine scenes; silver and black, en and zh-CN, 2x. Only for a PR that contains #3151 | none |
 
 The `2487-*` and `2400-*` scenarios read `desktop/tests/cockpit/te-edge-fixture.mjs` from the PR, so merge a main that contains it
 before you declare one.
@@ -78,6 +79,7 @@ before you declare one.
 The `2404-*` scenarios run capture tests that live in the PR. The workflow sets only `MODELPLAN_DESIGN_CAPTURE_OUT`, so
 `design-capture-pilot/DesignCapture2404.swift` starts each test in its own process with the variable that test reads,
 and builds the TE shell package for the second one.
+`design-capture-pilot/DesignCapture3151.swift` starts the capture test of `3151-te-settings-window` the same way.
 
 ### Missing declaration
 
