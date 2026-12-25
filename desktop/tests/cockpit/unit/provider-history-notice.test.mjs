@@ -87,8 +87,8 @@ test('TE Where shows the local count notice the way it shows other session notic
 
   assert.match(render(1), new RegExp('<p class="te-muted">' + notice));
   assert.doesNotMatch(render(1), /te-where-foot/);
-  assert.match(render(4), new RegExp('data-role="te-where-more" title="' + notice));
-  assert.equal(render(4).split('<p ').length, 2);
+  // A full list states it on its own line below the projects, never in the floating foot.
+  assert.doesNotMatch(render(4), /te-where-more/);
 });
 
 test('TE Where names local counts beside a history notice, and none without the day they were counted on', () => {
@@ -215,4 +215,22 @@ test('TE All names a waiting tool and the local counts together, neither hiding 
   const usage = usageHTML(data, [], [], undefined, [], now, now, 'today', 'en', blank, blank, blank);
   assert.match(usage.lower, /Allow history: antigravity<\/span> · Observed locally/);
   assert.match(usage.top, /data-reading-value="42"/);
+});
+
+test('incomplete history says so on Quota, and Usage keeps a figure for unreadable model names', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+  const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+  const now = Date.parse('2026-11-04T12:00:00Z'), blank = () => '';
+  const data = engineProviders()['kimi-local-counts'].display;
+  const rows = quotaRows(data, now);
+  const [source] = data.history.localCounts;
+  const column = () => renderHomeUsage({ appearance: { locale: 'en' }, range: 'today', rows, models: [], model: { data }, text: key => key }, true, now).column(rows[0]);
+  assert.match(column(), /te-home-line-two">Observed locally</);
+  source.availability = 'partial';
+  assert.match(column(), /te-home-line-two">Incomplete</);
+  assert.match(column(), /Observed locally · Local history is incomplete"/);
+  source.today.models = [{ model: 'unknown', tokens: 9300 }];
+  assert.match(usageHTML(data, rows, rows, rows[0], [], now, now, 'today', 'en', blank, blank, blank).top, /9\.3<sup>K/);
 });

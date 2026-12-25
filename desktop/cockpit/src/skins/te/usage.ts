@@ -349,15 +349,15 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     // Unreadable names have no row (#2113), but a source without a quota row keeps its total.
     const named = window.models.filter(entry => entry.model !== 'unknown');
     const total = [{model: '', tokens: window.tokens ?? 0}];
-    const entriesToShow = selected ? named : row || !named.length ? total : named;
+    const entriesToShow = selected ? (named.length ? named : total) : row || !named.length ? total : named;
     for (const entry of entriesToShow) {
       const name = entry.model ? names.get(entry.model)?.name ?? entry.model : row ? row.row.name[locale === 'en' ? 'en' : 'zh'] : source.source;
       const key = ref + (selected && entry.model ? ':' + entry.model : '');
       const [digits, suffix] = usageNumber(entry.tokens);
       entries.push(`<div class="te-usage-row" role="row"><div class="te-usage-name" role="rowheader">${nameHTML(name, 'b')}</div>
         <div role="cell"></div><div role="cell"><span class="te-value" data-reading="${html('usage:' + range + ':' + key)}" ${retained ? '' : `data-reading-value="${entry.tokens}"`}>
-        <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span></span>
-        <small class="te-usage-caption">${html(localCountUnit(window.measure, locale))} · ${html(source.availability === 'partial' ? words.historyPartial : words.localObserved)}</small></div><div role="cell"></div></div>`);
+        <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
+        <small class="te-usage-caption te-local-caption">${html(window.measure === 'input-output' ? words.captionInputOutput : localCountUnit(window.measure, locale))} · ${html(source.availability === 'partial' ? words.incomplete : words.localObserved)}</small></span></div><div role="cell"></div></div>`);
     }
   }
 
@@ -432,7 +432,9 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const retainedLabel = retained && (totals.size || hasTotals || single.length || localEntries.length) ? `<span data-role="te-usage-retained" title="${
     asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${asOf({ month: 'short', day: 'numeric' })}</span>` : '';
   const peakLabel = hasPeak && hasTotals && chartScoped ? `<span class="te-usage-peak">${words.peak}</span>` : '';
-  const qualifiers = [retainedLabel, allTotal, estimate, staleLabel, peakLabel];
+  // Local counts are in no total: the line says so, and then claims no "All {n}".
+  const uncountedLocal = hasTotals && localEntries.length ? `<span data-role="te-usage-local-excluded">${html(words.localExcluded)}</span>` : '';
+  const qualifiers = [retainedLabel, uncountedLocal, uncountedLocal ? '' : allTotal, estimate, staleLabel, peakLabel];
   const notice = providerHistoryNotice(data, selected, locale);
   return {
     scopeLabel,

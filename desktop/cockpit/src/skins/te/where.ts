@@ -200,7 +200,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       (omitted === 1 ? words.oneSessionNotListed : words.sessionsNotListed).replace('{n}', String(omitted));
   }
   // #2501: what the 100 wide box at the list's foot can hold; the account sentences need the full line under the projects.
-  let listClause = sessionNotice;
+  const listClause = sessionNotice;
   let accountNotice: { line: string; full: string } | undefined;
   // #2610: with an account selected, only history from its tool's sources concerns it.
   const unbound = usage?.bindings?.filter(binding => binding.subscriptionRef === null &&
@@ -239,7 +239,6 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   // or waiting notice that would otherwise hide it on an empty list.
   if (localCounts && (sessions || historyNotice || waiting)) {
     sessionNotice = [sessionNotice, words.localUnattributed].filter(Boolean).join(' · ');
-    listClause = [listClause, words.localUnattributed].filter(Boolean).join(' · ');
   }
   if (waiting) sessionNotice = [waiting, sessionNotice].filter(Boolean).join(' · ');
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
@@ -255,7 +254,9 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     !(!projectTotal && !otherProjects && !legacyCapped && !historyNotice);
   // Once rows fill the list, the account sentence stands there too.
   const accountLine = listedRows.length >= rowsInView ? accountNotice : undefined;
-  const lines = projectLines - (otherProjects && partial ? 1 : 0) - (accountLine ? 1 : 0) - (waitingLine ? 1 : 0);
+  // The floating foot holds a few words; the local count note is a whole sentence, so a full list moves it below the projects.
+  const localLine = localCounts && listedRows.length >= rowsInView;
+  const lines = projectLines - (otherProjects && partial ? 1 : 0) - (accountLine ? 1 : 0) - (waitingLine ? 1 : 0) - (localLine ? 1 : 0);
   const shownProjects = projectReadings.length > lines || unlistedProjects ? projectReadings.slice(0, lines - 1) : projectReadings;
   const rest = projectReadings.slice(shownProjects.length);
   const projects = shownProjects.map(project =>
@@ -298,6 +299,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const notes = [
     otherProjects && partial ? `<p class="te-muted">${words.moreProjects}</p>` : '',
     accountLine ? `<p class="te-muted" data-role="te-where-account" title="${html(accountLine.full)}">${html(accountLine.line)}</p>` : '',
+    localLine ? `<p class="te-muted" data-role="te-where-local">${html(words.localUnattributed)}</p>` : '',
     waitingLine ? `<p class="te-muted" data-role="te-where-waiting">${waitingHTML}</p>` : '',
   ].join('');
   return {

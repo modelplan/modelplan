@@ -72,10 +72,10 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     const unit = output ? usageWords.outputShort : usageWords.tokens;
     // The column is narrow: an output figure shows "12.3 M output" and keeps the whole text in the title.
     // A local count names its measure there too, and says on the second line that it was observed.
-    const title = usage.localObserved ? ' title="' + html([amount, suffix, localCountUnit(usage.unit === 'total' ? 'reader-total' : usage.unit, locale)].filter(Boolean).join(' ') + ' · ' + usageWords.localObserved) + '"' : output ? ' title="' + html([amount, suffix, usageWords.output].filter(Boolean).join(' ')) + '"' : '';
+    const title = usage.localObserved ? ' title="' + html([amount, suffix, localCountUnit(usage.unit === 'total' ? 'reader-total' : usage.unit, locale)].filter(Boolean).join(' ') + ' · ' + usageWords.localObserved + (usage.partial ? ' · ' + usageWords.historyPartial : '')) + '"' : output ? ' title="' + html([amount, suffix, usageWords.output].filter(Boolean).join(' ')) + '"' : '';
     const estimate = usage.usd === null ? '' : estCostText(usage.usd);
     // A kept figure shows its date on the second line; a local count still says it was observed in the hover text.
-    const observed = usage.localObserved && !asOf ? '<small class="te-home-line-two">' + html(usageWords.localObserved) + '</small>' : '';
+    const observed = usage.localObserved && !asOf ? '<small class="te-home-line-two">' + html(usage.partial ? usageWords.incomplete : usageWords.localObserved) + '</small>' : '';
     return '<b class="te-home-line-one' + (usage.tokens === 0 ? ' te-muted' : '') + '"' + title + '>' + amount +
       (single ? (suffix || output ? '<sup>' + html(suffix + (output ? ' ' + unit : '')) + '</sup>' : '') :
         ' <sup>' + [suffix, unit].filter(Boolean).join(' ') + '</sup>') + '</b>' +

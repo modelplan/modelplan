@@ -198,8 +198,9 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.projection.rows = [];
     data.subscriptions = [];
     withoutLedger(data);
-  } else if (scenario === 'local-counts') {
+  } else if (scenario === 'local-counts' || scenario === 'local-counts-mixed') {
     // Four subscriptions with quota, whose tools give local counts only. The counts name their subscription.
+    const ledgerRow = structuredClone(data.projection.rows[0]), ledgerHistory = structuredClone(data.history.subscriptions[0]);
     for (const [index, { id, name }] of countOnlyTools.entries()) {
       const tool = data.projection.rows[index];
       Object.assign(tool, { id, vendorKey: id, name: { en: name, zh: name } });
@@ -213,6 +214,19 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     withoutLedger(data);
     data.history.localCounts = countOnlyTools.map((tool, index) => countSource(tool, data.subscriptions[index].subscriptionRef));
     data.history.providerHistory = countOnlyTools.map(({ id, availability }) => ({ tool: id, availability }));
+    if (scenario === 'local-counts-mixed') {
+      // A fifth subscription with ledger usage and enough sessions to fill Where, second on the keys.
+      const subscriptionRef = 'fedcba9876543210';
+      ledgerRow.accounts[0].subscriptionRef = subscriptionRef;
+      ledgerRow.accounts[0].windows = ledgerRow.accounts[0].windows.filter((window, at, windows) => windows.findIndex(other => other.role === window.role) === at);
+      data.projection.rows.splice(1, 0, ledgerRow);
+      data.subscriptions.splice(1, 0, { subscriptionRef, accounts: [{ tool: ledgerRow.id, account: structuredClone(ledgerRow.accounts[0]) }] });
+      const measured = { state: 'measured', tokens: 36_000, unit: 'total' };
+      data.history.subscriptions = [{ ...ledgerHistory, subscriptionRef, usage: { today: measured, recent7d: measured, recent30d: measured } }];
+      const { today } = data.history.usage;
+      today.sessions = Array.from({ length: 8 }, (_, index) => makeSession(index, subscriptionRef));
+      Object.assign(today, { sessionCount: 8, tokens: tokens(36_000) });
+    }
   } else if (scenario === 'local-counts-unsubscribed') {
     // Counts of a tool that has no quota reader, so there is no subscription to put them on.
     const model = 'qwen3.6-plus';

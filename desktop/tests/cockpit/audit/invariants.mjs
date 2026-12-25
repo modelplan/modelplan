@@ -86,7 +86,7 @@ export function snapshot() {
     sessions: readings('[data-role=te-where-sessions] [data-reading]').map(el => el.dataset.readingOwner),
     projects: shown('[data-role=te-where-projects] li', screen).filter(el => el.querySelector('strong')?.textContent.trim()).length,
     usageNotice: shown('[data-role=te-usage-unbound]', screen).map(el => el.textContent.trim()),
-    whereNotice: shown('[data-role=te-where-sessions] p', screen).map(el => el.textContent.trim()),
+    whereNotice: shown('[data-role=te-where-sessions] p, [data-role=te-where-local]', screen).map(el => el.textContent.trim()),
     chart: chartPoints.map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
     // A published model nobody used is drawn too, as a ring: it is not evidence of this provider's usage.
     usedChart: chartPoints.filter(el => !el.classList.contains('unused-model')).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),

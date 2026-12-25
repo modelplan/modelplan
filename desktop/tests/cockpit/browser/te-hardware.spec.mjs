@@ -1283,3 +1283,26 @@ test('the count-only design captures wait for each page to show its local counts
   await shown(['glance']);
   await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', 'silver');
 });
+
+test('local counts keep their captions in their own rows, stay out of the total aloud, and keep the Where note whole', async ({ page }) => {
+  const data = teEdgeFixture('local-counts-mixed');
+  const { receive, input, nextGen } = await open(page, { native: true, data });
+  const press = partId => input({ kind: 'commit', partId, pointerGen: nextGen() });
+  await press('key-page-usage');
+  await expect(page.locator('[data-role=te-usage-local-excluded]')).toHaveText('Local counts not included');
+  await expect(page.locator('.te-usage-chart h2')).not.toContainText('All 5');
+  const rows = await page.evaluate(() => [...document.querySelectorAll('[data-role=te-usage-rows] .te-usage-row')].flatMap(row => {
+    const caption = row.querySelector('.te-usage-caption'), figure = row.querySelector('[data-role=reading-number]');
+    if (!caption || !figure) return [];
+    const [outer, under, over] = [row, caption, figure].map(node => node.getBoundingClientRect());
+    return [{ text: caption.textContent, inRow: under.top >= outer.top - 1 && under.bottom <= outer.bottom + 1,
+      clear: under.top >= over.bottom - 2, cut: caption.scrollWidth > caption.clientWidth + 1 }];
+  }));
+  expect(rows.filter(row => / · /.test(row.text)).length).toBeGreaterThan(1);
+  expect(rows.filter(row => !row.inRow || !row.clear || row.cut)).toEqual([]);
+  await press('key-page-where');
+  const note = page.locator('[data-role=te-where-local]');
+  await expect(note).toHaveText('Local counts cannot be linked to an account’s sessions (unattributed).');
+  expect(await note.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
+});

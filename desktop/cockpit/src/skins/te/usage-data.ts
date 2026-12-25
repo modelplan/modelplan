@@ -47,7 +47,7 @@ export function usageNumber(tokens: number) {
 }
 
 /** `used`: use was observed although the figure shown is zero (input without output), so it is not an unused range. */
-export type QuotaUsage = { tokens: number; unit: 'total' | 'output' | 'input-output'; usd: number | null; used?: true; localObserved?: boolean };
+export type QuotaUsage = { tokens: number; unit: 'total' | 'output' | 'input-output'; usd: number | null; used?: true; localObserved?: boolean; partial?: boolean };
 
 // Source-wide count observations use a verified current display binding only.
 // They carry no session ownership or complete-range claim.
@@ -97,7 +97,7 @@ export function addLocalCounts(values: Map<string, QuotaUsage>, data: WireCockpi
     const ref = source.subscriptionRef;
     if (!ref || values.has(ref) || window.tokens === null || windows.filter(entry => entry.source.subscriptionRef === ref).length !== 1) continue;
     const unit = window.measure === 'reader-total' ? 'total' : window.measure === 'input-output' ? 'input-output' : 'output';
-    values.set(ref, { tokens: window.tokens, unit, usd: null, localObserved: true });
+    values.set(ref, { tokens: window.tokens, unit, usd: null, localObserved: true, partial: source.availability === 'partial' });
   }
 }
 
