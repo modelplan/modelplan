@@ -760,6 +760,43 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(early.rows.first?.value, runOut.headline)
     }
 
+    /// #2088 / #2392: the host's adapter rebuilds each row, and the widget reads these facts from the rebuilt one.
+    func testTheRebuiltRowKeepsTheFactsTheWidgetReads() throws {
+        let weekly = DockQuotaWindowInput(id: "weekly", period: .week, label: "Week", remainingPercent: nil,
+                                          resetsAt: nil, durationSeconds: 604_800)
+        var input = DockInstrumentInput(id: "member", name: "Synthetic", windows: [weekly])
+        input.dataState = .unavailable
+        var row = DockContentRow(input: input, reason: "", nextStep: "")
+        row.mayRunOverWindowIDs = ["weekly"]
+        row.lastingWindowIDs = ["weekly", "unproven"]
+        row.widgetRefill = TEWidgetRefillFact(windowID: "weekly", at: base)
+        row.payAsYouGo = true
+        row.paidToday = "$1.00"
+        let subscription = SettingsSubscription(id: "member", name: .init("Synthetic", "合成"), source: .stale)
+        let content = DockContent(snapshot: .init(inputs: [input], subscriptions: [subscription],
+                                                  presentationRows: ["member": row]))
+        let proof = HostVerifiedWindowFact(memberID: "member", windowID: "weekly", remainingPercent: 75,
+            resetsAt: base.addingTimeInterval(1_000), issuedAt: base, until: base.addingTimeInterval(200))
+        func rebuilt(_ proofs: [HostVerifiedWindowFact]) throws -> DockContent {
+            try HostVerifiedWindowAdapter.apply(content, proofs: proofs, now: base, sourceToken: 1,
+                                                sourceIsCurrent: { $0 == 1 })
+        }
+        let proved = try rebuilt([proof])
+        let kept = try XCTUnwrap(proved.snapshot.presentationRows["member"])
+        XCTAssertEqual(kept.mayRunOverWindowIDs, ["weekly"])
+        XCTAssertEqual(kept.lastingWindowIDs, ["weekly"], "a forecast holds for a proven window only")
+        XCTAssertEqual(kept.widgetRefill?.windowID, "weekly")
+        XCTAssertTrue(kept.payAsYouGo)
+        XCTAssertEqual(kept.paidToday, "$1.00")
+        let unproved = try XCTUnwrap(try rebuilt([]).snapshot.presentationRows["member"])
+        XCTAssertTrue(unproved.lastingWindowIDs.isEmpty)
+        XCTAssertNil(unproved.widgetRefill)
+        let held = try XCTUnwrap(HostHeldContent.make(proved, now: base)?.snapshot.presentationRows["member"])
+        XCTAssertTrue(held.payAsYouGo)
+        XCTAssertEqual(held.mayRunOverWindowIDs, ["weekly"])
+        XCTAssertNil(held.widgetRefill)
+    }
+
     /// An old reading comes before "used up": at 0 % it says what it was, never that this is certain.
     func testTECardSaysAnOldReadingAtZeroAsOldNotAsCertain() async throws {
         for language in [SettingsLanguage.english, .chinese] {
