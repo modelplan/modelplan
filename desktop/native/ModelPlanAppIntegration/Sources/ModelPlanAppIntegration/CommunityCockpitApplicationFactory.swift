@@ -162,9 +162,9 @@ import ModelPlanTEWindowLayout
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
             // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
-            // D695 (F01): the Glance panel's content host shows the page's Glance form, fed by this coordinator.
             owner.bindGlance(coordinator)
-            application.teGlanceContent = TEGlancePageContent(owner: owner, coordinator: coordinator)
+            application.mountNativeGlance(reviewConsent: { [weak coordinator] in coordinator?.requestConsentReview($0) },
+                                          addSubscription: { [weak owner] in owner?.settingsSubscriptions?() })
             let openedForGlance = coordinator.onOpened
             coordinator.onOpened = { [weak application] in
                 openedForGlance?()
@@ -222,7 +222,10 @@ import ModelPlanTEWindowLayout
         }
         owner.coordinator?.onTEUpdateAcknowledged = { [weak application] id in application?.acknowledgeTEUpdate(id) }
         owner.teUpdateAlert = { [weak application] in application?.teUpdateAlert }
-        application.onTEReminderChange = { [weak owner] in owner?.publishTEUpdateReminder() }
+        application.onTEReminderChange = { [weak owner, weak application] in
+            owner?.publishTEUpdateReminder()
+            (application?.teGlanceContent as? TEGlanceNativeContent)?.refresh()
+        }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
         owner.deckConsent = { [weak application, weak owner] tool, sources in
@@ -651,8 +654,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     }
 }
 
-/// D695 / F01: the native Glance panel's content: the cockpit page's Glance form (`TEGlancePage`), fed by the Deck's
-/// coordinator. Its entry actions go to the entry state machine; its Alerts keys reach the same app actions as the Deck's.
+/// D695 / F01: the cockpit page's Glance form (`TEGlancePage`) as content of the Glance panel, fed by the Deck's
+/// coordinator. The app shows `TEGlanceNativeContent` instead (#2972); the journeys of the page still use this one. Its entry
+/// actions go to the entry state machine; its Alerts keys reach the same app actions as the Deck's.
 @MainActor final class TEGlancePageContent: TEGlanceContent {
     private weak var owner: CockpitConsoleOwner?
     private weak var coordinator: EngineCockpitCoordinator?

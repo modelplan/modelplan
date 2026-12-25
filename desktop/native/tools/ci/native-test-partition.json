@@ -118,6 +118,7 @@
         "TEDetentGateTests",
         "TEEngineSurfacesTests",
         "TEEntryRouterTests",
+        "TEGlanceAlertsTests",
         "TEGlanceGeometryTests",
         "TEGlanceInteractionTests",
         "TEWidgetLayoutTests",

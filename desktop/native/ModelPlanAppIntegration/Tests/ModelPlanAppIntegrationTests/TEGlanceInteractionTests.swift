@@ -95,12 +95,15 @@ final class TEGlanceInteractionTests: XCTestCase {
 
     func testTabWalksTheControlsRoundAndActivateRunsTheFocusedOneOnce() {
         var value = open()
-        XCTAssertNil(value.key(.activate), "nothing has the focus yet")
+        XCTAssertNil(value.key(.space), "nothing has the focus yet")
+        XCTAssertEqual(value.key(.enter), panel.action, "Enter alone opens the Deck")
+        XCTAssertNil(value.key(.enter, isRepeat: true))
         for control in [first, second, alerts, panel, first] {
             XCTAssertNil(value.key(.tab))
             XCTAssertEqual(value.focused, control.target)
-            XCTAssertEqual(value.key(.activate), control.action)
-            XCTAssertNil(value.key(.activate, isRepeat: true))
+            XCTAssertEqual(value.key(.enter), control.action)
+            XCTAssertEqual(value.key(.space), control.action)
+            XCTAssertNil(value.key(.space, isRepeat: true))
         }
         _ = value.key(.backTab)
         XCTAssertEqual(value.focused, panel.target)
@@ -109,7 +112,7 @@ final class TEGlanceInteractionTests: XCTestCase {
         _ = value.key(.backTab)
         XCTAssertEqual(value.focused, panel.target, "Shift-Tab begins at the end")
         value.down(first.target, at: start)
-        XCTAssertNil(value.key(.activate), "the pointer holds something")
+        XCTAssertNil(value.key(.enter), "the pointer holds something")
     }
 
     func testNewRowsKeepWhatIsStillThere() {

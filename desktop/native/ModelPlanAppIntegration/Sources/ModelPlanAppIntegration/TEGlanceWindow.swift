@@ -28,7 +28,7 @@ import QuartzCore
     }
 }
 
-/// The body plate (spec 5). The cockpit page's Glance form (D680 renderer) is installed above it in `contentHost`.
+/// The body plate (spec 5). The content is installed above it in `contentHost`.
 @MainActor final class TEGlanceBodyView: NSView {
     var finish: TEGlanceFinish = .silver { didSet { if finish != oldValue { needsDisplay = true } } }
     private let plate = TECompactPlate()
@@ -56,7 +56,7 @@ import QuartzCore
     }
 }
 
-/// D695 / F01: the cockpit page's Glance form (#1716) that fills `contentHost`, fed by the Deck's coordinator.
+/// D695 / F01: what fills `contentHost`: the native face (`TEGlanceNativeContent`).
 @MainActor protocol TEGlanceContent: AnyObject {
     /// The page's view (nil while there is none: the plate alone shows).
     var view: NSView? { get }
@@ -73,13 +73,22 @@ import QuartzCore
     func applySettings(_ value: SettingsApplication)
     /// The page's own entry actions (its 展开 / 到完整面板 key, its last Esc, ⌘W) go here: the entry state machine.
     var route: ((TEEntry) -> Void)? { get set }
+    /// The content draws the plate too, so the body under it stays away.
+    var drawsPlate: Bool { get }
     /// The app has a Glance (the TE skin): keep a loaded page for it.
     var enabled: Bool { get set }
+    /// The Glance is fully open: only then do its presses and keys count.
+    func inputDidChange(enabled: Bool)
+    /// A press will not end on the content: the pull took the pointer, or the panel lost the keyboard.
+    func pressCancelled()
 }
 
 extension TEGlanceContent {
     func finishDidChange() {}
     func applySettings(_ value: SettingsApplication) {}
+    var drawsPlate: Bool { false }
+    func inputDidChange(enabled: Bool) {}
+    func pressCancelled() {}
 }
 
 /// Glance (速览): only draws and moves. Whether it shows is decided by `TEEntryCoordinator`; every press that should
@@ -122,22 +131,25 @@ extension TEGlanceContent {
     var environment: Environment
     /// The review recordings' 3x slow motion (D703); 1 in the product.
     var slowFactor: Double = 1
-    /// F01: the page in `contentHost`. Without content (the plate tests) Glance grows at once.
+    /// F01: what stands in `contentHost`. Without content (the plate tests) Glance grows at once.
     var content: TEGlanceContent? {
         didSet {
             content?.onViewChanged = { [weak self] in self?.mountContent() }
             mountContent()
+            content?.inputDidChange(enabled: phase == .open)
         }
     }
     /// F01 (no flash of an empty plate): a fresh open waits this long at most for the page's first draw.
     static let contentWaitSeconds = 0.3
-    private(set) var phase: Phase = .hidden
+    private(set) var phase: Phase = .hidden {
+        didSet { if (phase == .open) != (oldValue == .open) { content?.inputDidChange(enabled: phase == .open) } }
+    }
     private(set) var offersDeck = false
     private(set) var origin: TEEntryOrigin = .mark
     private(set) var placement: TEGlanceGeometry.Placement?
     private(set) var panel: TEGlancePanel?
     let body = TEGlanceBodyView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size))
-    /// Where the cockpit page's Glance form goes (above the plate, same bounds).
+    /// Where the content goes (above the plate, same bounds).
     let contentHost = NSView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size))
     private var generation = 0
     private var monitors: [Any] = []
@@ -196,6 +208,7 @@ extension TEGlanceContent {
 
     /// Installs the content's current view in `contentHost` (above the plate, same bounds).
     func mountContent() {
+        body.isHidden = content?.drawsPlate == true && content?.view != nil
         guard let page = content?.view else {
             for view in contentHost.subviews { view.removeFromSuperview() }
             return
@@ -334,6 +347,8 @@ extension TEGlanceContent {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         // F01: with the page up, Esc goes to it first (it closes Alerts or a preview, then asks for glanceEscape).
         if event.keyCode == 53, flags.isEmpty {
+            // D26 7.2: during a pull it only lets the Glance spring back.
+            if drag?.lifted == true { cancelPull(); return true }
             if content?.takesEscape == true { return false }
             environment.route(.glanceEscape); return true
         }
@@ -355,10 +370,14 @@ extension TEGlanceContent {
         case .leftMouseDragged:
             guard var current = drag else { return false }
             current.dy = max(0, current.start.y - point.y)
+            // From here on the content sees no more of this press, its end included.
+            if !current.lifted, current.dy > Self.tearOffDistance { content?.pressCancelled() }
             current.lifted = current.lifted || current.dy > Self.tearOffDistance
             drag = current
             guard current.lifted, let layer = panel.contentView?.layer else { return false }
             CATransaction.begin(); CATransaction.setDisableActions(true)
+            // A spring from the pull before would draw over the pointer's place.
+            layer.removeAnimation(forKey: "te.glance.spring")
             layer.sublayerTransform = transform(scale: 1, lift: max(0, current.dy - Self.tearOffDistance))
             CATransaction.commit()
             return true
@@ -367,23 +386,34 @@ extension TEGlanceContent {
             drag = nil
             current.dy = max(0, current.start.y - point.y)
             guard current.lifted || current.dy > Self.tearOffDistance else { return false }
+            if !current.lifted { content?.pressCancelled() }
             if current.dy >= Self.tearOffRelease { environment.route(.glanceTearOff) }
-            if phase == .open, let layer = panel.contentView?.layer {
-                let back = CABasicAnimation(keyPath: "sublayerTransform")
-                back.fromValue = NSValue(caTransform3D: (layer.presentation() ?? layer).sublayerTransform)
-                back.toValue = NSValue(caTransform3D: transform(scale: 1))
-                back.duration = Self.springBackSeconds * slowFactor
-                back.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
-                CATransaction.begin(); CATransaction.setDisableActions(true)
-                layer.sublayerTransform = transform(scale: 1)
-                // Reduce Motion: no animation at all. One of 0 seconds would run for Core Animation's default 0.25.
-                if !environment.reduceMotion() { layer.add(back, forKey: "te.glance.spring") }
-                CATransaction.commit()
-            }
+            springBack()
             return true
         default:
             return false
         }
+    }
+
+    /// The panel lost the keyboard or the user pressed Esc: a pull goes back to rest and hands nothing over.
+    private func cancelPull() {
+        let lifted = drag?.lifted == true
+        drag = nil
+        if lifted { springBack() }
+    }
+
+    private func springBack() {
+        guard phase == .open, let layer = panel?.contentView?.layer else { return }
+        let back = CABasicAnimation(keyPath: "sublayerTransform")
+        back.fromValue = NSValue(caTransform3D: (layer.presentation() ?? layer).sublayerTransform)
+        back.toValue = NSValue(caTransform3D: transform(scale: 1))
+        back.duration = Self.springBackSeconds * slowFactor
+        back.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.sublayerTransform = transform(scale: 1)
+        // Reduce Motion: no animation at all. One of 0 seconds would run for Core Animation's default 0.25.
+        if !environment.reduceMotion() { layer.add(back, forKey: "te.glance.spring") }
+        CATransaction.commit()
     }
 
     /// A press anywhere but Glance and the mark closes it (through the state machine).
@@ -414,6 +444,10 @@ extension TEGlanceContent {
             }
             observers.append((center, token))
         }
+        let token = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cancelPull(); self?.content?.pressCancelled() }
+        }
+        observers.append((NotificationCenter.default, token))
     }
     private func stopWatching() {
         for monitor in monitors { NSEvent.removeMonitor(monitor) }

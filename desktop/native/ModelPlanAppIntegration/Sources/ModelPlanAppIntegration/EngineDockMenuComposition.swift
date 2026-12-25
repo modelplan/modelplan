@@ -28,7 +28,7 @@ public struct EngineMenuRefreshResult {
     private let adapter: EngineDockContentProvider
     /// D466: the content provider that owns the shared news clock (the cockpit's news bridge asks it).
     var contentProvider: EngineDockContentProvider { adapter }
-    /// The rows of the native Glance and widget. It asks only while a face wants them; no face is mounted yet.
+    /// The rows of the native Glance and widget. It asks only while a face wants them.
     private(set) lazy var teSurfaces = TEEngineSurfaces(store: store, client: client,
         seen: { [weak self] in self?.seenSubscriptions?.ids }, now: { [clock] in clock.now() })
     private let admittedCache = HostPairedContentCache()

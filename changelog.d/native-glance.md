@@ -1,0 +1,1 @@
+The Glance under the menu-bar mark is now drawn by the app itself instead of a web page. Rows can be clicked or reached with Tab, the Alerts key lists what is unread and marks it as read on the second press, one subscription shows every limit with its pace and reserve, and the seven-day strip says when a limit runs out and when it is back.

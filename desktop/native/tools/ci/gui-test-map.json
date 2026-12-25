@@ -568,7 +568,7 @@
     {
       "area": "te-glance",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry,TEAppearanceRule}.swift",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry,TEAppearanceRule,TEGlanceNativeContent,TEGlanceInteraction,TEGlanceMount}.swift",
         "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift"
       ],
       "classes": {
@@ -576,6 +576,7 @@
           "TEGlanceCloseFocusTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
+          "TEGlanceNativeContentTests",
           "TEGlanceWindowTests"
         ]
       }
@@ -583,11 +584,12 @@
     {
       "area": "te-glance-face",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceFace,TEQuotaInk}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceFace,TEQuotaInk,TEGlanceAlerts}.swift"
       ],
       "classes": {
         "app-integration": [
-          "TEGlanceFaceTests"
+          "TEGlanceFaceTests",
+          "TEGlanceNativeContentTests"
         ]
       }
     }

@@ -28,7 +28,7 @@ struct TEGlanceInteraction: Equatable {
         let target: TEGlanceTarget
         let action: TEGlanceAction
     }
-    enum Key { case tab, backTab, activate }
+    enum Key { case tab, backTab, space, enter }
 
     /// D26 7.2: a press that moved further than this is a drag and no longer opens a row.
     static let slop: CGFloat = 4
@@ -115,10 +115,10 @@ struct TEGlanceInteraction: Equatable {
         guard enabled, press == nil, !controls.isEmpty else { return nil }
         let at = focused.flatMap { target in controls.firstIndex { $0.target == target } }
         switch key {
-        case .activate:
-            // The repeat of a key that is held presses nothing again.
-            guard !isRepeat, let at else { return nil }
-            return controls[at].action
+        case .space, .enter:
+            // The repeat of a key that is held presses nothing again. Enter without a focus is the panel key's.
+            guard !isRepeat else { return nil }
+            return at.map { controls[$0].action } ?? (key == .enter ? control(.panelKey)?.action : nil)
         case .tab:
             focused = controls[at.map { ($0 + 1) % controls.count } ?? 0].target
         case .backTab:
@@ -138,4 +138,5 @@ struct TEGlanceInteraction: Equatable {
 
 extension TEGlanceTarget {
     var isKey: Bool { self == .alertsKey || self == .panelKey }
+    var isAlert: Bool { if case .alert = self { return true } else { return false } }
 }
