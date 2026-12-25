@@ -95,7 +95,7 @@ jobs:
           launchctl managername
           echo "Toolchain: $(xcodebuild -version | tr '\n' ' ')($DEVELOPER_DIR)" >> "$GITHUB_STEP_SUMMARY"
       # #3053: before the build, because the app compiles the pins in. Without them, or without the CLI, tests skip. The
-      # commands of cockpit-spi-tests and u11-native; together about a minute (docs/mac-ci.md).
+      # commands of cockpit-spi-tests and u11-native (docs/mac-ci.md).
       - name: Build the canonical cockpit editions and admission pins for Glance
         timeout-minutes: 5
         run: |
@@ -110,6 +110,9 @@ jobs:
       - name: Build the actual public CLI
         timeout-minutes: 5
         run: go -C cli build -o "$RUNNER_TEMP/u11-cli" ./cmd/modelplan
+      - name: Build the fixture-enabled reader journey engine
+        timeout-minutes: 5
+        run: go -C cli build -tags modelplan_reader_journey -o "$RUNNER_TEMP/modelplan-reader-journey" ./cmd/modelplan
       # One build: every package the change reaches, its test targets and the test-only-SPI configurations.
       - name: Build
         id: build
@@ -137,6 +140,10 @@ jobs:
       - name: App integration tests, headless leg (classes in native-test-partition.json; no window server)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
+        env:
+          MODELPLAN_U11_TEST_CLI: ${{ runner.temp }}/u11-cli
+          MODELPLAN_READER_JOURNEY_CLI: ${{ runner.temp }}/modelplan-reader-journey
+          MODELPLAN_READER_JOURNEY_REGISTRY: ${{ github.workspace }}/cli/internal/quota/routes.registry.json
         run: |
           pkg=desktop/native/ModelPlanAppIntegration
           partition=desktop/native/tools/ci/native_test_partition.py
@@ -145,8 +152,8 @@ jobs:
           selection=()
           while IFS= read -r argument; do selection+=("$argument"); done < "$RUNNER_TEMP/app-integration-args.txt"
           swift test --package-path "$pkg" --scratch-path "$HEADLESS_SCRATCH" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$RUNNER_TEMP/app-integration-headless.log"
-          # Exactly this leg's share ran, nothing else, and every skip is an allowed one.
-          python3 "$partition" verify --static --package app-integration --leg headless --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-headless.log"
+          # Exactly this leg's share ran, nothing else, and every skip is one that gui-left-out.json on main allows (#3053).
+          python3 "$partition" verify --left-out-ref origin/main --static --package app-integration --leg headless --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-headless.log"
       # #3053: directly after the headless leg, on the same products. A failed one is red like every step above. The script
       # ends by itself within 5 minutes and names what did not fit; the limit here is only for a script that does not.
       - name: App integration tests, GUI classes that name a changed type

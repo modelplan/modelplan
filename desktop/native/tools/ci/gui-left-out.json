@@ -1,8 +1,9 @@
 {
   "schemaVersion": 1,
-  "_comment": "#3053: what the pull request Mac job may leave out of the GUI classes it selected; everything else that does not run is red. \"skips\": \"Class/test\": why it may skip there (the machine lacks something, or the test is opt-in or deferred); never a missing build input (cockpit bundles, their pins, the test CLI), which the job builds. \"buildFlags\": why the classes behind a compile flag do not run in this job, and where they run. The job reads main's copy, never the pull request's, so a new entry lands in a pull request of its own first (docs/mac-ci.md).",
+  "_comment": "#3053: what the pull request Mac job may leave out of its headless leg and of the GUI classes it selected; everything else that does not run is red. \"skips\": \"Class/test\": why it may skip there (the machine lacks something, or the test is opt-in or deferred); never a missing build input (cockpit bundles, their pins, the test CLIs), which the job builds. \"buildFlags\": why the classes behind a compile flag do not run in this job, and where they run. The job reads main's copy, never the pull request's, so a new entry lands in a pull request of its own first (docs/mac-ci.md).",
   "skips": {
     "DesignCapture3048/testHostedDesignCapture3048CardSlide": "requires the output directory set by the hosted design-captures workflow",
+    "DesignCapture3051/testHostedDesignCapture3051WidgetStates": "requires the output directory set by the hosted design-captures workflow",
     "G1SettingsJourneys/testG1_SET_9_04_NativeLoginItemOperation": "G1 partial journey; deferred: native SMAppService operations and denial require a separately admitted system test",
     "G1SettingsJourneys/testG1_SET_9_06_RealShortcutOperationAndPersistence": "G1 partial journey; deferred: global shortcut input and resulting host actions require an admitted GUI session",
     "G1SettingsJourneys/testG1_SET_9_10_DockNumbersAndEventPresentation": "G1 partial journey; deferred: actual widget values, event dots, per-member pin and relaunch remain unverified",
@@ -17,6 +18,7 @@
     "NativeDeckDefaultTests/testD695DeckPageDefaultsToNativeRegardlessOfObsoleteShellSettings": "requires a Metal device to mount the native Deck; skips only on runners without one",
     "NativeDeckDefaultTests/testNativeDeckUsesTheCustomShadowForBothFinishes": "requires a Metal device to mount the native Deck in both finishes; skips only on runners without one",
     "NativeDeckMountTests/testMountedOfficialPage": "opt-in native window proof: runs only with TE_DECK_PROOF naming a proof directory, which no CI leg supplies",
+    "S1GalleryTests/testProduceOffscreenGallery": "gallery producer runs only with MODELPLAN_S1_GOLDEN_DIR and MODELPLAN_S1_GALLERY_DIR",
     "SettingsWindowCaptureTests/testCaptureSettingsWindowWhenRequested": "opt-in capture of the Settings window: runs only with TESETTINGS_WINDOW_OUTPUT naming an output directory, which no CI leg supplies",
     "TEApprovedBehaviourTests/testWidgetDrawnOffScreenAtTwoTimesTakesTheTwoTimesPlate": "requires a Metal device to draw the widget plate at 2x; skips only when no device is available",
     "TEGeneralSectionTests/testCaptureGeneralWhenRequested": "opt-in capture of the TE Settings pages: runs only with TEGENERAL_OUTPUT naming an output directory, which no CI leg supplies",

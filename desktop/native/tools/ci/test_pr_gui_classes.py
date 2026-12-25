@@ -234,6 +234,18 @@ class LeftOutListTests(Repo):
             if name not in pkg["headless"] and not selection.tests_with(partition._strip_code(file.read_text()), name, set()):
                 self.assertIsNotNone(selection.cannot_run_here(selection.ROOT, name, file, "HEAD", listed), name)
 
+    def test_a_skip_of_the_headless_leg_is_judged_by_the_same_list(self):
+        # #3351: the reader journey skipped in the pull request's headless leg, and the manifest called that allowed.
+        pkg = partition.package(partition.load_manifest(), "app-integration")
+        case = "D726ReaderRouteJourneys/testD726_ConsentToRealReaderCardByRoute"
+        name, method = case.split("/")
+        log = f"a.swift:1: -[M.{name} {method}] : Test skipped - no app server\nTest Case '-[M.{name} {method}]' skipped (0.1 seconds).\n"
+        pkg = {**pkg, "testModule": "M"}
+        self.assertEqual(partition.verify(pkg, [f"M.{case}"], log, "headless"), [], "the main train's own legs keep their rule")
+        listed = partition.left_out_entries(json.loads((selection.ROOT / partition.LEFT_OUT_PATH).read_text()))
+        self.assertEqual(partition.verify(pkg, [f"M.{case}"], log, "headless", listed["skips"]),
+                         [f"skipped, and a skipped test is not a passed one: M.{case} (no app server)"])
+
     def test_only_the_trusted_ref_counts(self):
         self.write(partition.LEFT_OUT_PATH, json.dumps({"schemaVersion": 1, "skips": {"XTests/testX": "mine"}, "buildFlags": {}}))
         self.assertNotIn("XTests/testX", partition.trusted_left_out(self.root, "origin/main")["skips"])

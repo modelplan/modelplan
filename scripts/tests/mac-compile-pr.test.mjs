@@ -297,6 +297,15 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
   assert.equal(pins.run, train.run, "the same step, no second generator");
   const made = cli.run.match(/-o "([^"]+)"/)[1];
   assert.ok(step.run.includes(`MODELPLAN_U11_TEST_CLI="${made}"`));
+  // #3351: the headless leg gets both CLIs too, and its skips are judged by the same list.
+  const journey = steps[at("Build the fixture-enabled reader journey engine")];
+  const headless = steps.find((s) => s.name?.startsWith("App integration tests, headless leg"));
+  assert.ok(at(journey.name) < at("Build") && journey["continue-on-error"] === undefined && journey.if === undefined);
+  assert.match(journey.run, /-tags modelplan_reader_journey /);
+  const inTemp = (run) => run.match(/-o "\$RUNNER_TEMP([^"]+)"/)[1];
+  assert.equal(headless.env.MODELPLAN_U11_TEST_CLI, "${{ runner.temp }}" + inTemp(cli.run));
+  assert.equal(headless.env.MODELPLAN_READER_JOURNEY_CLI, "${{ runner.temp }}" + inTemp(journey.run));
+  assert.match(headless.run, /verify --left-out-ref origin\/main --static /);
 
   // The merge base: a commit that is read and fetched, or nothing at all (the script then runs the whole share).
   const dir = mkdtempSync(path.join(tmpdir(), "gui-step-"));
