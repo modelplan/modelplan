@@ -1749,7 +1749,16 @@
       "id": "copilot.runtime",
       "journey": {
         "cases": [
-          { "fixture": "copilot-sdk", "remainingPercent": 75 }
+          { "fixture": "copilot-sdk", "remainingPercent": 75, "noAccount": true,
+            "omitted": {
+              "keychain": "No Keychain question: the copilot program holds its own sign-in; ModelPlan reads no Keychain item.",
+              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+            },
+            "steps": [
+              { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 75, "lastFailure": "parse_error", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 61 },
+              { "answer": "signed-out", "state": "failed-no-valid-reading-must-act", "lastFailure": "not_signed_in" }
+            ] }
         ]
       },
       "adapter": "copilot",
