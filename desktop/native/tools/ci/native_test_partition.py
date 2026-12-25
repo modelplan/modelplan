@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 MANIFEST = Path(__file__).with_name("native-test-partition.json")
+MANIFEST_PATH = "desktop/native/tools/ci/native-test-partition.json"
 LEGS = ("gui", "headless", "hosted-gui", "owner-gui", "rocket-report")
 # D62: the GUI share splits further into "hosted-gui" (a hosted Mac's real WindowServer session) and
 # "owner-gui" (the manifest's ownerGui classes, which need the owner's GUI Mac). gui = hosted-gui + owner-gui.
@@ -177,6 +178,15 @@ def trusted_left_out(root: Path, ref: str) -> dict[str, dict[str, str]]:
     except (PartitionError, OSError, ValueError) as error:
         print(f"partition: nothing may be left out: {error}", file=sys.stderr)
         return {"skips": {}, "buildFlags": {}}
+
+
+def trusted_package(root: Path, ref: str, key: str) -> dict:
+    """A package of the manifest at the trusted ref; empty when it cannot be read, so it gives no reason for anything."""
+    shown = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{MANIFEST_PATH}"], capture_output=True, text=True)
+    try:
+        return package(json.loads(shown.stdout), key) if shown.returncode == 0 else {}
+    except (PartitionError, ValueError, KeyError):
+        return {}
 
 
 def left_out_problems(root: Path) -> list[str]:
@@ -725,7 +735,8 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None) 
     return args + ["--skip", selector, "--skip", owner_selector], expected_hosted, summary
 
 
-SKIP_REASON_RE = re.compile(r"-\[(\w+\.\w+) (\w+)\] : Test skipped(?: - (.*))?")
+# "Test skipped - why", and for XCTSkipIf and XCTSkipUnless "Test skipped: required true value but got false - why".
+SKIP_REASON_RE = re.compile(r"-\[(\w+\.\w+) (\w+)\] : Test skipped(?: - |: )?(.*)")
 
 
 def verify(pkg: dict, expected: list[str], log: str, leg: str, skips: dict[str, str] | None = None) -> list[str]:
@@ -838,6 +849,10 @@ def main(argv: list[str] | None = None) -> int:
             print("\n".join(static_ids(ns.root, pkg)))
             return 0
         listed = listed_ids(ns.list.read_text(), pkg["testModule"])
+        if ns.command == "verify" and ns.left_out_ref:
+            # #3053: a test that only the checkout under test leaves out is still expected, in the headless leg as well.
+            known = trusted_package(repo, ns.left_out_ref, ns.package).get("preexistingSkip", [])
+            pkg["preexistingSkip"] = [p for p in pkg.get("preexistingSkip", []) if p in known]
         if ns.static:
             if ns.only not in (None, "full"):
                 raise PartitionError("--static takes the whole headless share; --only narrows a swift test list")

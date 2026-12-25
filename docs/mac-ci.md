@@ -938,9 +938,9 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
 - **No selection possible.** An unreadable merge base or diff, an empty diff or more than 300 changed Swift files asks for the whole
   hosted GUI share, up to the time cap. It never becomes "nothing to run".
 - **What must have run.** Exactly the selected classes, checked by `native_test_partition.py verify` as on the hosted GUI leg. A
-  selected class that is missing from the built suite is an error. A selected class that did not run is refused, unless `main`
-  gives a reason: it is an `ownerGui` class, belongs to the Rocket report (as a class, or with every one of its cases), or sits behind a build flag that `gui-left-out.json`
-  names. The result line shows the class with that reason. A class that did not fit into the time cap is a warning.
+  selected class that is missing from the built suite is an error. A selected class, or a single test of it, that did not run is
+  refused, unless `main` gives a reason: it is in an `ownerGui` class, in the Rocket report, in `preexistingSkip`, or behind a build flag that
+  `gui-left-out.json` names. The result line names up to five per reason, the log all of them, and a refused one always by name. A class that did not fit into the time cap is a warning.
 - **Branches from before this rule.** The workflow comes from the merge with `main`, the scripts from the head. When the head's
   `native_test_partition.py` has no `--left-out-ref`, the job runs as it did before, without the pins and the CLIs, and says
   "merge main to get the rule of #3053".

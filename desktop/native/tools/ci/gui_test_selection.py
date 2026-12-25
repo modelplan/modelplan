@@ -324,17 +324,21 @@ def changed_rows(old: str, new: str) -> set[str]:
 def state_classes(suite: Suite, root: Path, tables: dict[str, tuple[str, str]]) -> dict[str, set[str]]:
     """Per changed row: the test classes that read its table, and those that name the row through a helper that does."""
     def readers(path: str) -> list[str]:
-        tail = "/".join(path.rsplit("/", 2)[-2:])
-        return [rel for rel, info in suite.files.items() if any(literal_matches(tail, l) for l in info["literals"])]
+        # By the end of its path, or by the bare file name that a test appends to a folder.
+        tail, name = "/".join(path.rsplit("/", 2)[-2:]), path.rsplit("/", 1)[-1]
+        return [rel for rel, info in suite.files.items() if any(l == name or literal_matches(tail, l) for l in info["literals"])]
     found: dict[str, set[str]] = {}
     tests = suite.every_class()
-    for path, (old, new) in tables.items():
-        rows = changed_rows(old, new)
-        if path == SCENES:  # a scene stands for the rows it shows
-            for table in sorted((root / "desktop/tests/shared").rglob("*.json")):
-                if STATE_TABLES.match(str(table.relative_to(root))):
-                    listed = json.loads(table.read_text())
-                    rows |= {r["id"] for r in listed if rows & set(r["scene"] if isinstance(r.get("scene"), list) else [r.get("scene")])}
+    changes = [(path, changed_rows(old, new)) for path, (old, new) in tables.items()]
+    scenes = {scene for path, rows in changes if path == SCENES for scene in rows}
+    if scenes:  # a scene stands for the rows it shows, in each table that shows it
+        for table in sorted((root / "desktop/tests/shared").rglob("*.json")):
+            rel = str(table.relative_to(root))
+            if STATE_TABLES.match(rel):
+                shown = {r["id"] for r in json.loads(table.read_text())
+                         if scenes & set(r["scene"] if isinstance(r.get("scene"), list) else [r.get("scene")])}
+                changes += [(rel, shown), (SCENES, shown)]
+    for path, rows in changes:
         files = readers(path)
         direct = {c for rel in files for c in suite.owners(rel)}
         helpers = {n for rel in files for n in suite.files[rel]["names"]} - tests
@@ -454,42 +458,62 @@ def cut(only: str, log: str) -> tuple[list[str], str]:
     return done, "\n".join(lines) + "\n"
 
 
-def tests_with(code: str, name: str, flags: set[str]) -> set[str]:
-    """The tests of the class, by name, when exactly these MODELPLAN_* build flags are set."""
+def tests_with(codes: list[str], name: str, flags: set[str]) -> set[str]:
+    """The tests of the class, by name, when exactly these MODELPLAN_* build flags are set. codes: stripped sources."""
     line = lambda m: re.sub(r"\bMODELPLAN_\w+", lambda f: "true" if f[0] in flags else "false", m[1])
-    code = partition._partition_code(re.sub(r"^([ \t]*#(?:if|elseif)\b.*)$", line, code, flags=re.M))
-    bodies = partition._bodies(code, re.compile(r"\b(?:class|extension)\s+" + name + r"\b[^{;]*\{"))
-    return {m[3] for body in bodies for m in partition.TEST_FUNC_RE.finditer(partition._top_level(body)) if partition._is_test(m)}
+    found = set()
+    for code in codes:
+        code = partition._partition_code(re.sub(r"^([ \t]*#(?:if|elseif)\b.*)$", line, code, flags=re.M))
+        bodies = partition._bodies(code, re.compile(r"\b(?:class|extension)\s+" + name + r"\b[^{;]*\{"))
+        found |= {m[3] for body in bodies for m in partition.TEST_FUNC_RE.finditer(partition._top_level(body)) if partition._is_test(m)}
+    return found
 
 
-def cannot_run_here(root: Path, name: str, file: Path, ref: str, allowed: dict[str, dict[str, str]]) -> str | None:
-    """Why this job cannot run a class, by the lists on the trusted ref; None when they give no reason. "" for a class without a test."""
-    try:
-        pkg = partition.package(json.loads(git(root, "show", f"{ref}:desktop/native/tools/ci/native-test-partition.json")), PACKAGE_KEY)
-    except (partition.PartitionError, ValueError):
-        pkg = {}
-    if name in pkg.get("ownerGui", []):
-        return pkg.get("ownerGuiReasons", {}).get(name)
-    frozen = partition.trusted_frozen(root, ref)
-    if f"{PACKAGE_KEY}:{name}" in frozen.get("nativeGuiClasses", []):
-        return "Rocket report"
-    # The plan leaves single cases of the Rocket report out as well; a class of which nothing is left cannot run here.
-    prefix = f"{PACKAGE_KEY}:{name}/"
-    cases = {case.removeprefix(prefix) for case in frozen.get("nativeGuiCases", {}) if case.startswith(prefix)}
-    code = partition._strip_code(file.read_text())
-    plain = tests_with(code, name, set())
-    if plain:
-        return None if plain - cases else "Rocket report"
-    flags = sorted({f for line in re.findall(r"^[ \t]*#(?:if|elseif)\b.*$", code, flags=re.M) for f in re.findall(r"\bMODELPLAN_\w+", line)})
-    if not tests_with(code, name, set(flags)):
-        return ""
-    needed = [f for f in flags if tests_with(code, name, {f})] or flags
-    return "build flag " + ", ".join(needed) if all(f in allowed["buildFlags"] for f in needed) else None
+def class_codes(root: Path, pkg: dict, names: set[str]) -> dict[str, list[str]]:
+    """The stripped sources that declare or extend each class: XCTest finds the tests of an extension in another file too."""
+    found: dict[str, list[str]] = {name: [] for name in names}
+    for file in sorted((root / pkg["testSources"]).rglob("*.swift")):
+        text = file.read_text()
+        here = names & set(re.findall(r"\b(?:class|extension)\s+(\w+)", text))
+        if here:
+            code = partition._strip_code(text)
+            for name in here:
+                found[name].append(code)
+    return found
+
+
+class LeftOut:
+    """Why this job does not run a test, by the lists on the trusted ref and never by those of the checkout."""
+
+    def __init__(self, root: Path, ref: str):
+        self.pkg = partition.trusted_package(root, ref, PACKAGE_KEY)
+        self.frozen = partition.trusted_frozen(root, ref)
+        self.flags = partition.trusted_left_out(root, ref)["buildFlags"]
+
+    def reasons(self, name: str, codes: list[str]) -> dict[str, str | None]:
+        """Every test of the class with its reason; None: there is none, so the test has to run here."""
+        flags = {f for code in codes for line in re.findall(r"^[ \t]*#(?:if|elseif)\b.*$", code, flags=re.M) for f in re.findall(r"\bMODELPLAN_\w+", line)}
+        plain, with_all = tests_with(codes, name, set()), tests_with(codes, name, flags)
+        single = {f: tests_with(codes, name, {f}) for f in sorted(flags)}
+        found: dict[str, str | None] = {}
+        for test in sorted(plain.union(with_all, *single.values())):
+            if name in self.pkg.get("ownerGui", []):
+                found[test] = self.pkg.get("ownerGuiReasons", {}).get(name)
+            elif f"{PACKAGE_KEY}:{name}" in self.frozen.get("nativeGuiClasses", []) or f"{PACKAGE_KEY}:{name}/{test}" in self.frozen.get("nativeGuiCases", {}):
+                found[test] = "Rocket report"
+            elif any(re.search(p, f"{self.pkg.get('testModule')}.{name}/{test}") for p in self.pkg.get("preexistingSkip", [])):
+                found[test] = "preexistingSkip"
+            elif test in plain:
+                found[test] = None
+            else:
+                needed = [f for f, tests in single.items() if test in tests] or sorted(flags)
+                found[test] = "build flag " + ", ".join(needed) if all(f in self.flags for f in needed) else None
+        return found
 
 
 def report(only: str, log: str, root: Path = ROOT, manifest: dict | None = None, *, late: list[str] = (), unstable: dict | None = None,
            ref: str = partition.DEFAULT_FROZEN_REF) -> tuple[str, list[str]]:
-    """The line, and the refused classes. late: the classes the time cap left out; unstable: the excused classes of unstable_now."""
+    """The line, and the refused classes and tests. late: the classes the time cap left out; unstable: the excused classes of unstable_now."""
     manifest = manifest or partition.load_manifest()
     pkg = partition.package(manifest, PACKAGE_KEY)
     files = partition.source_classes(root, pkg)
@@ -509,18 +533,31 @@ def report(only: str, log: str, root: Path = ROOT, manifest: dict | None = None,
         line += f"; {len(late)} did not fit into the time cap and stay in the train: {', '.join(late)}"
     if excused:
         line += "; unstable on hosted Macs, not run here: " + ", ".join(f"{n} (#{r['issue']}, until {r['until']})" for n, r in sorted(excused.items()))
-    # A class whose every test skipped is judged by its skips (native_test_partition.py verify), not here.
-    skipped = {name for module, name, _, status in cases if module == pkg["testModule"] and status == "skipped"}
-    allowed = partition.trusted_left_out(root, ref)
+    # Test by test, because a class that ran can still lack one. A skipped test did run for this purpose: it is judged by the
+    # list of skips (native_test_partition.py verify).
+    executed = {}
+    for module, name, test, _ in cases:
+        if module == pkg["testModule"]:
+            executed.setdefault(name, set()).add(test)
+    judged = asked - set(late) - set(excused)
+    codes, lists = class_codes(root, pkg, judged), LeftOut(root, ref)
     owed, refused = {}, []
-    for name in sorted(asked - ran - set(late) - set(excused)):
-        why = "its tests skipped" if name in skipped else cannot_run_here(root, name, files[name], ref, allowed)
-        if why:
-            owed.setdefault(why, []).append(name)
-        elif why is None:
-            refused.append(name)
+    for name in sorted(judged):
+        done = executed.get(name, set())
+        if done and name not in ran:
+            owed.setdefault("its tests skipped", []).append(name)
+        missing = {test: why for test, why in lists.reasons(name, codes[name]).items() if test not in done}
+        whole = not done and len(set(missing.values())) == 1
+        for test, why in missing.items():
+            entry = name if whole else f"{name}/{test}"
+            held = refused if why is None else owed.setdefault(why, [])
+            if entry not in held:
+                held.append(entry)
     if owed:
-        line += f"; {sum(map(len, owed.values()))} asked for but not run here: " + "; ".join(f"{', '.join(names)} ({why})" for why, names in sorted(owed.items()))
+        line += f"; {sum(map(len, owed.values()))} asked for but not run here: " + "; ".join(
+            f"{', '.join(names[:5])}{f' and {len(names) - 5} more' if len(names) > 5 else ''} ({why})" for why, names in sorted(owed.items()))
+        for why, names in sorted(owed.items()):
+            print(f"gui-selection: not run here ({why}): {', '.join(names)}", file=sys.stderr)
     if refused:
         line += f"; REFUSED, left out although the change names their subject: {', '.join(refused)}"
     return line, refused
