@@ -1,0 +1,1 @@
+Settings opens its new window in the official app from every entry: the menu, the Glance, the Deck, a notice, first run and "manage subscriptions" each land on their section, Notifications has its page, and the controls of the former window, the keys included, are on the new pages.

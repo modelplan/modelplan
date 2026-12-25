@@ -2,7 +2,7 @@
 import AppKit
 import ModelPlanWire
 
-@MainActor final class ScopeConsentButton: NSButton {
+@MainActor final class ScopeConsentButton: SettingsDressableButton {
     var invoke: (@MainActor () async -> Void)?
     init(title: String, id: String, invoke: @escaping @MainActor () async -> Void) {
         self.invoke = invoke; super.init(frame: .zero)
@@ -42,6 +42,14 @@ import ModelPlanWire
     private var wrappingButtonHeights: [ObjectIdentifier: NSLayoutConstraint] = [:]
     private var wrappingWidthUpdateScheduled = false
     private var keySection: ReaderKeySection?
+    /// #3151: the new window's fonts and faces; nil keeps the former window's look. It changes nothing but the drawing.
+    public var look: (any SettingsHostedLook)? {
+        didSet { if look !== oldValue { keySection?.look = look; render() } }
+    }
+    /// The new window's column.
+    private static let hostedColumn: CGFloat = 424
+    /// The least width a row's text keeps beside its buttons there.
+    private static let hostedRowText: CGFloat = 200
     /// D87 slice 6/7: the Subscriptions rows. Nil context keeps the plain per-tool list (first run, direct drives).
     private var rowsContext: SubscriptionRowsContext?
     private var rowsSignature: String?
@@ -229,12 +237,21 @@ import ModelPlanWire
         if secondary { field.textColor = .secondaryLabelColor }
         field.lineBreakMode = .byWordWrapping; field.maximumNumberOfLines = 0
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        addArrangedSubview(field); wrappingLabels.append(field)
+        wrappingLabels.append(field)
+        if let look {
+            if heading { return look.addHeading(field, to: self) }
+            look.dress(field, secondary ? .note : .name)
+        }
+        addArrangedSubview(field)
         field.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
     }
     /// One horizontal line of related buttons, in reading order.
     private func line(_ views: [NSView]) {
         let row = NSStackView(views: views); row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 8
+        // The window's column does not scroll sideways: buttons that do not fit beside each other go under each other.
+        if look != nil, views.reduce(-row.spacing, { $0 + $1.intrinsicContentSize.width + row.spacing }) > Self.hostedColumn {
+            row.orientation = .vertical; row.alignment = .leading
+        }
         addArrangedSubview(row)
     }
     private func gap() { if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) } }
@@ -260,6 +277,10 @@ import ModelPlanWire
         }
         let controls = NSStackView(views: rowButtons)
         controls.orientation = .horizontal; controls.alignment = .centerY; controls.distribution = .fill; controls.spacing = 8
+        if let look {
+            look.dress(name, .name)
+            for field in notes { look.dress(field, .note) }
+        }
         for button in rowButtons {
             button.setContentHuggingPriority(.required, for: .horizontal)
         }
@@ -268,19 +289,31 @@ import ModelPlanWire
         let row = NSStackView(views: [copy, controls])
         row.orientation = .horizontal; row.alignment = .centerY; row.distribution = .fill; row.spacing = 16
         row.edgeInsets = .init(top: 8, left: 0, bottom: 8, right: 0)
+        if look != nil { row.edgeInsets = .init(top: 4, left: 0, bottom: 4, right: 0) }
         row.setAccessibilityIdentifier(id)
+        // In the window's column wide buttons beside the text would squeeze it into words broken in two: they go under it.
+        let buttonsWidth = rowButtons.reduce(-controls.spacing) { $0 + $1.intrinsicContentSize.width + controls.spacing }
+        let stacked = look != nil && row.spacing + buttonsWidth > Self.hostedColumn - Self.hostedRowText
+        if stacked {
+            row.orientation = .vertical; row.alignment = .leading; row.spacing = 6
+            if buttonsWidth > Self.hostedColumn { controls.orientation = .vertical; controls.alignment = .leading }
+        }
         addArrangedSubview(row); row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        if stacked { copy.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true }
+        guard look == nil else { return }
         let line = SettingsGrid.divider()
         addArrangedSubview(line); line.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
     }
     private func button(_ text: SettingsText, id: String, enabled: Bool = true,
                         action: @escaping @MainActor () async -> Void) -> ScopeConsentButton {
         let value = ScopeConsentButton(title: text.value(language), id: id, invoke: action)
+        if let look { value.dress = .init(look: look, face: .key) }
         value.isEnabled = enabled; buttons.append(value); return value
     }
     private func synchronousButton(_ text: SettingsText, id: String, enabled: Bool = true,
                                    action: @escaping @MainActor () -> Void) -> ConnectionButton {
         let value = ConnectionButton(title: text.value(language), identifier: id, invoke: action)
+        if let look { value.dress = .init(look: look, face: .key) }
         value.isEnabled = enabled; buttons.append(value); return value
     }
     static func scopeTitleName(forTool tool: String) -> String? {
@@ -658,14 +691,16 @@ import ModelPlanWire
     }
     /// The vendor's own mark, drawn in the label colour like the rest of the page; two letters
     /// when no checked mark is available (as on the Quota Gauges, G3-32).
-    private func markView(_ tool: String) -> NSView { Self.markView(tool, image: markImage?(tool)) }
+    private func markView(_ tool: String) -> NSView {
+        Self.markView(tool, image: markImage?(tool), tint: look?.color(.name) ?? .labelColor)
+    }
     /// The mark a row draws: the app's artwork, or two letters where there is none. The paused rows' capture draws it too.
-    static func markView(_ tool: String, image: NSImage?) -> NSView {
+    static func markView(_ tool: String, image: NSImage?, tint: NSColor = .labelColor) -> NSView {
         let view: NSView
         if let image {
             // A template mark follows the label colour; a coloured one keeps its own colours.
             let imageView = NSImageView(image: image); imageView.imageScaling = .scaleProportionallyUpOrDown
-            imageView.contentTintColor = image.isTemplate ? .labelColor : nil
+            imageView.contentTintColor = image.isTemplate ? tint : nil
             view = imageView
         } else {
             let letters = NSTextField(labelWithString: String(toolName(tool).english.prefix(2)))
@@ -987,9 +1022,15 @@ import ModelPlanWire
             // One line per path: the choice, then its saved-permission actions (Settings only).
             if firstRun { line([box]) }
             else {
-                line([box,
-                      synchronousButton(.init("Revoke this path…", "撤销此路径授权…"), id: "scope.revoke." + id, enabled: controller.canMutate) { [weak self] in self?.controller.requestRevoke(id) },
-                      synchronousButton(.init("Forget saved permission…", "忘记已保存权限…"), id: "scope.forget." + id, enabled: controller.canMutate) { [weak self] in self?.controller.requestForget(id) }])
+                let saved = [synchronousButton(.init("Revoke this path…", "撤销此路径授权…"), id: "scope.revoke." + id, enabled: controller.canMutate) { [weak self] in self?.controller.requestRevoke(id) },
+                             synchronousButton(.init("Forget saved permission…", "忘记已保存权限…"), id: "scope.forget." + id, enabled: controller.canMutate) { [weak self] in self?.controller.requestForget(id) }]
+                if let look {
+                    // The window's switch carries no title, so the choice is named beside it.
+                    box.dress = .init(look: look, face: .toggle(language))
+                    let name = NSTextField(labelWithString: box.title); look.dress(name, .name)
+                    line([name, box])
+                    line(saved)
+                } else { line([box] + saved) }
             }
         }
         gap()
@@ -1026,6 +1067,7 @@ import ModelPlanWire
     private func readerKeySection() -> ReaderKeySection? {
         guard let backend = readerKeys else { return nil }
         let section = keySection ?? ReaderKeySection(backend: backend, language: language)
+        section.look = look
         section.onPresenceChange = { [weak self] in self?.render() }
         keySection = section
         return section
@@ -1078,6 +1120,7 @@ import ModelPlanWire
             expandedDetails: expandedDetails,
             keyEntry: { [weak self] row in self?.rowKeyEntry(row) },
             aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) },
+            look: look, keyViewsChanged: { [weak self] in self?.rowActions.keyViewsChanged?() },
             mayRead: { [controller] tool in controller.mayReadTool(tool) }))
         rowsView = view
         addArrangedSubview(view)
@@ -1175,6 +1218,8 @@ public struct SubscriptionRowActions {
     public var resetOrder: (@MainActor () -> Void)?
     /// D371: the editable alias field for a verified subscription's row (the window owns the field).
     public var aliasField: (@MainActor (String) -> NSView?)?
+    /// A row opened or closed its alias field, so the host links its keyboard order again.
+    public var keyViewsChanged: (@MainActor () -> Void)?
     public init() {}
 }
 
