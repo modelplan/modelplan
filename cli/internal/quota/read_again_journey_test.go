@@ -25,6 +25,7 @@ type readAgainRig struct {
 	calls int // provider calls seen so far
 	// started counts the scheduler's runs; settled is its value when the last one gave its slot back.
 	started, settled int
+	readAt           time.Time // the clock when the newest read began
 }
 
 func (r *readAgainRig) idle() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.settled == r.started }
@@ -53,6 +54,9 @@ func newReadAgainRig(t *testing.T, name, answer string) *readAgainRig {
 		Run: func(ctx context.Context, p quota.Paths, scope string, at time.Time) error {
 			r.mu.Lock()
 			r.started++
+			if scope == r.tool.Scope {
+				r.readAt = at
+			}
 			r.mu.Unlock()
 			if scope != r.tool.Scope { // another source of the same tool: not this journey's
 				return nil
@@ -61,14 +65,18 @@ func newReadAgainRig(t *testing.T, name, answer string) *readAgainRig {
 		}})
 	t.Cleanup(r.s.Close)
 	r.s.StartAutomatic()
+	if r.tool.Asked {
+		r.refresh()
+	}
 	r.wantRead("the first read")
 	return r
 }
 
 // at moves the clock and wakes the automatic pass, as its own minute does.
-func (r *readAgainRig) at(minute time.Duration) {
+func (r *readAgainRig) at(minute time.Duration) { r.after(minute * time.Minute) }
+func (r *readAgainRig) after(d time.Duration) {
 	r.mu.Lock()
-	r.now = r.tool.Start.Add(minute * time.Minute)
+	r.now = r.tool.Start.Add(d)
 	r.mu.Unlock()
 	r.signal(wire.SignalUnlock)
 }

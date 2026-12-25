@@ -191,10 +191,12 @@ func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	// G3-103 (#911): a new sign-in or grant ends a failure back-off. The desktop plans the
 	// read at the five-minute floor, any provider Retry-After and the reader-attempt gate,
 	// behind the shared gates, as the locked read admits it (macrev2-942-1).
-	if earlyAt, ok := state.earlyAt(p, definition.Tool, grant); ok && next.After(earlyAt) {
-		early = true
+	if earlyAt, ok := state.earlyAt(p, definition.Tool, grant); ok {
+		// Early also when next is already due sooner: the scheduler holds a longer pace of its own.
 		plan.Early = true
-		next = earlyAt
+		if next.After(earlyAt) {
+			early, next = true, earlyAt
+		}
 	}
 	var budgetKnown bool
 	next, budgetKnown = readerGatesNext(p.Cache, definition.Tool, next, !early)
@@ -230,7 +232,7 @@ func laterRefreshTime(a, b time.Time) time.Time {
 // When a reader reads again after its last attempt: one rule for every tool (#3219).
 //   - A refresh the user asks for waits for the five-minute floor alone.
 //   - A network that returned ends the wait after a network failure or a timeout.
-//   - A new or repeated sign-in, or a new key, ends any wait.
+//   - A new or repeated sign-in, or a new key, ends any wait, after a good read too.
 //   - Every failure, an expired sign-in too, is tried again after its back-off.
 //
 // A signal moves the read up to the floor, never before it, and a Retry-After outlasts all of them.
@@ -265,8 +267,9 @@ func (p Paths) readAgain(next, last time.Time, code string, signInChanged bool, 
 	}
 	floor := last.Add(readerFloor)
 	d.manual = minDeadline(next, floor)
-	if floor.Before(next) && p.endsWait(last, code, signInChanged) {
-		d.auto, d.early = floor, true
+	if p.endsWait(last, code, signInChanged) {
+		// early also when next is already due sooner: the scheduler holds a longer pace of its own.
+		d.auto, d.early = minDeadline(next, floor), true
 	}
 	if server != nil {
 		d.auto, d.manual = laterRefreshTime(d.auto, *server), laterRefreshTime(d.manual, *server)
@@ -327,12 +330,13 @@ func zaiRefreshDeadlines(p Paths, previous codexbarEntry) (readDeadlines, error)
 	if previous.Withheld {
 		last = time.Time{}
 	}
-	changed := pastedKeyChanged(p, zaiVendor, previous) || budget.Route != "" && budget.Route != zaiSelectedSource(p)
+	// A saved key counts only where it is the route: ZCode's sign-in is read without it.
+	changed := pastedGLMKeyRoute(p) && pastedKeyChanged(p, zaiVendor, previous) || budget.Route != "" && budget.Route != zaiSelectedSource(p)
 	if legacyConfigRoute(p, "zai") && !pastedGLMKeyRoute(p) {
 		state := loadZaiConfigState(p.Cache)
 		next = laterRefreshTime(next, state.NextAt)
 		last, code = state.AttemptAt, state.ErrorCode
-		changed = changed || zcodeGenerationMoved(p, state) || zcodeSignedInAgain(p, state)
+		changed = changed || zcodeGenerationMoved(p, state) || zcodeSignedInSince(p, state.AttemptAt)
 		if at, moved := zcodeGenerationRetryAt(p); moved {
 			next = at
 		}
@@ -353,7 +357,8 @@ func (p Paths) explicitReadAgain(next, last time.Time, code string, signInChange
 	if budget.AttemptAt == nil && code == "http_429" {
 		d = readDeadlines{auto: next, manual: next} // older caches combined the server hold and the local deadline
 	}
-	d.manual = budget.deadline(d.manual, last, code, true)
+	// Codex's first retries come sooner than that, and asking must not put one off.
+	d.manual = minDeadline(d.auto, budget.deadline(d.manual, last, code, true))
 	return d
 }
 

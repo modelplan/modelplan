@@ -1958,12 +1958,17 @@ func zcodeGenerationMoved(p Paths, s zaiConfigState) bool {
 // the account alone, so signing in to the same account again does not move it. Only the file's time is
 // looked at, and it decides when to read, never which reading is kept.
 func zcodeSignedInAgain(p Paths, s zaiConfigState) bool {
-	g, ok := p.ReaderAccessGrant("zai")
-	if !ok || g.ConfigSource == nil || g.ConfigSource.Tool != zcodeLoginTool || s.ErrorCode == "" || s.AttemptAt.IsZero() {
+	return s.ErrorCode != "" && zcodeSignedInSince(p, s.AttemptAt)
+}
+
+// zcodeSignedInSince: ZCode wrote its sign-in store after the read at last. The file is not opened.
+func zcodeSignedInSince(p Paths, last time.Time) bool {
+	g, ok := p.ReaderAccessGrant(zaiVendor)
+	if !ok || g.ConfigSource == nil || g.ConfigSource.Tool != zcodeLoginTool || last.IsZero() {
 		return false
 	}
 	info, err := os.Lstat(filepath.Join(g.ConfigSource.SettingsPath, "credentials.json"))
-	return err == nil && info.ModTime().After(s.AttemptAt)
+	return err == nil && info.ModTime().After(last)
 }
 
 // zaiEstablishedRef (b8-owner-61 (1)): the verified reference of GLM's last reading, when it is still

@@ -27,21 +27,22 @@ func TestReadAgainRule(t *testing.T) {
 		signIn       bool
 		server       *time.Time
 		auto, manual time.Time
+		early        bool
 	}{
-		{"nothing happened", next, last, "network", time.Time{}, false, nil, next, floor},
-		{"the network returned", next, last, "network", last.Add(time.Second), false, nil, floor, floor},
-		{"after a timeout", next, last, "timeout", last.Add(time.Second), false, nil, floor, floor},
-		{"the network returned before the attempt", next, last, "network", last, false, nil, next, floor},
-		{"another failure", next, last, "http_5xx", last.Add(time.Second), false, nil, next, floor},
-		{"after a good read", next, last, "", last.Add(time.Second), false, nil, next, floor},
-		{"a new sign-in", next, last, "login_expired", time.Time{}, true, nil, floor, floor},
-		{"a Retry-After outlasts everything", next, last, "network", last.Add(time.Second), true, &hold, hold, hold},
-		{"a wait shorter than the floor", last.Add(time.Minute), last, "network", last.Add(time.Second), true, nil, last.Add(time.Minute), last.Add(time.Minute)},
-		{"an attempt without a time", next, time.Time{}, "network", last.Add(time.Second), true, nil, next, next},
+		{"nothing happened", next, last, "network", time.Time{}, false, nil, next, floor, false},
+		{"the network returned", next, last, "network", last.Add(time.Second), false, nil, floor, floor, true},
+		{"after a timeout", next, last, "timeout", last.Add(time.Second), false, nil, floor, floor, true},
+		{"the network returned before the attempt", next, last, "network", last, false, nil, next, floor, false},
+		{"another failure", next, last, "http_5xx", last.Add(time.Second), false, nil, next, floor, false},
+		{"after a good read", next, last, "", last.Add(time.Second), false, nil, next, floor, false},
+		{"a new sign-in", next, last, "login_expired", time.Time{}, true, nil, floor, floor, true},
+		{"a Retry-After outlasts everything", next, last, "network", last.Add(time.Second), true, &hold, hold, hold, true},
+		{"a wait shorter than the floor", last.Add(time.Minute), last, "network", last.Add(time.Second), true, nil, last.Add(time.Minute), last.Add(time.Minute), true},
+		{"an attempt without a time", next, time.Time{}, "network", last.Add(time.Second), true, nil, next, next, false},
 	} {
 		d := Paths{NetworkReturnedAt: c.returned}.readAgain(c.next, c.last, c.code, c.signIn, c.server)
-		if !d.auto.Equal(c.auto) || !d.manual.Equal(c.manual) {
-			t.Errorf("%s: automatic %v, requested %v after the attempt; want %v, %v", c.name, d.auto.Sub(last), d.manual.Sub(last), c.auto.Sub(last), c.manual.Sub(last))
+		if !d.auto.Equal(c.auto) || !d.manual.Equal(c.manual) || d.early != c.early {
+			t.Errorf("%s: automatic %v, requested %v after the attempt, early %v; want %v, %v", c.name, d.auto.Sub(last), d.manual.Sub(last), d.early, c.auto.Sub(last), c.manual.Sub(last))
 		}
 	}
 }
