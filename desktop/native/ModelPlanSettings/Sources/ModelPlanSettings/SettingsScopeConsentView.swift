@@ -1053,6 +1053,7 @@ import ModelPlanWire
         handlers.addKey = { [weak self] row in self?.openKeyEntry(row) }
         handlers.keyboardMoved = { [weak self] id in self?.keyboardRowID = id; self?.keyboardMoveAt = Date() }
         handlers.add = { [weak self] tool in _ = self?.controller.requestToolChoice(tool, on: true) }
+        handlers.stopReading = { [weak self] tool in _ = self?.controller.requestToolRevoke(tool) }
         handlers.toggleDetails = { [weak self] id in
             guard let self else { return }
             if !self.expandedDetails.insert(id).inserted { self.expandedDetails.remove(id) }
@@ -1073,7 +1074,8 @@ import ModelPlanWire
             notInstalledExpanded: notInstalledExpanded, notices: fixNotices, handlers: handlers, highlightedID: highlightedRowID,
             expandedDetails: expandedDetails,
             keyEntry: { [weak self] row in self?.rowKeyEntry(row) },
-            aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) }))
+            aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) },
+            mayRead: { [controller] tool in controller.mayReadTool(tool) }))
         rowsView = view
         addArrangedSubview(view)
         view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true

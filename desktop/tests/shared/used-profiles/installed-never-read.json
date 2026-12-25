@@ -271,12 +271,6 @@
    "table": "issue:#3001",
    "want": {
     "readsThatStartedIt": "5"
-   },
-   "pending": {
-    "readsThatStartedIt": {
-     "today": "8",
-     "waitsFor": "#3001: automatic reading of a tool never read pauses after five failed reads"
-    }
    }
   }
  ]

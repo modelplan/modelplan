@@ -284,6 +284,10 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 				disable(wire.RefreshCooldown)
 			case plan.PolicyPending || !plan.Admitted || !allowed[scope]:
 				disable(wire.RefreshReadOnly)
+			case automatic && plan.Paused:
+				// Never read, five failures (#3001): only the user's own request starts it again.
+				scheduled.At = now.Add(quota.NativeEvery).UTC()
+				disable(wire.RefreshCooldown)
 			default:
 				key := refreshSource(scope)
 				s.mu.Lock()

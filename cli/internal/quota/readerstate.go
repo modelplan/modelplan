@@ -278,6 +278,9 @@ func managedDue(p Paths, provider string, now time.Time) bool {
 	}
 	g, _ := readerAllowed(p, provider)
 	early := s.retryEarly(p, provider, g, now)
+	if !early && firstReadPaused(p.Cache, provider) && !s.signedInSince(p, provider, g) {
+		return false
+	}
 	return (early || !now.Before(s.deadline(p.Cache)) && readerAttemptDue(p.Cache, provider, now)) && nativeReaders[provider].budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
 }
 
@@ -396,6 +399,17 @@ func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) boo
 			return false
 		}
 	}
+	return s.signInChanged(p, provider, g, signInFailure)
+}
+
+// signedInSince: a new sign-in or grant since the last read, whatever that read failed with. It
+// ends the never-read pause (#3001) only: the read still waits for its deadline and Retry-After.
+func (s *readerState) signedInSince(p Paths, provider string, g ReaderGrant) bool {
+	return s.signInChanged(p, provider, g, func(string) bool { return true })
+}
+
+// signInChanged: another grant, or changed sign-in files of a profile whose failure counts.
+func (s *readerState) signInChanged(p Paths, provider string, g ReaderGrant, counts func(code string) bool) bool {
 	if s.GrantKey != "" && g.Generation != "" && s.GrantKey != readerHash(p.Cache, provider+":grant", g.Generation) {
 		return true
 	}
@@ -411,7 +425,7 @@ func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) boo
 	for _, profile := range profiles {
 		key := readerHash(p.Cache, provider+":profile", profile.Root+"\x00"+profile.AccountFile)
 		for _, e := range s.Entries {
-			if key != "" && e.ProfileKey == key && e.LoginStamp != "" && e.LastFailure != nil && signInFailure(e.LastFailure.Code) && loginStamp(provider, profile) != e.LoginStamp {
+			if key != "" && e.ProfileKey == key && e.LoginStamp != "" && e.LastFailure != nil && counts(e.LastFailure.Code) && loginStamp(provider, profile) != e.LoginStamp {
 				return true
 			}
 		}
@@ -508,6 +522,11 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	origState := cloneReaderState(s)
 	due := !now.Before(s.deadline(p.Cache)) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
+	// #3001: paused automatic reading still runs for the user and for a new sign-in or grant.
+	keepPastReading(p.Cache, provider)
+	if !askedByUser(ctx) && !localBackoffSpent && firstReadPaused(p.Cache, provider) && !s.retryEarly(p, provider, g, now) && !s.signedInSince(p, provider, g) {
+		due, early = false, false
+	}
 	if s.unlockedSince(p) {
 		s.KeychainRetries = 0
 	}
@@ -808,6 +827,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 			return err
 		}
 		round.Commit()
+		if !stop { // #3001: under the publication's fence, as the state is
+			noteFirstRead(p.Cache, provider, firstReadCode(e.Status, readerAttemptCode(e)))
+		}
 		return nil
 	}
 	if g.Publish != nil {

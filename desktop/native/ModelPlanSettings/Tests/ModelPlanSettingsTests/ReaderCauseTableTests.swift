@@ -18,7 +18,7 @@ final class ReaderCauseTableTests: XCTestCase {
             ("http_429", nil, nil, "The provider is receiving too many requests; it will retry on its own", "服务商请求过于频繁，稍后自动重试", "No action needed; it retries on its own", "无需操作，会自动重试", .guidance),
             ("login_expired", "codex", "Codex", "The sign-in has expired", "登录已过期", "Open Codex and sign in again", "打开 Codex 并重新登录", .guidance),
             ("not_signed_in", "codex", "Codex", "Not signed in", "未登录", "Open Codex and sign in", "打开 Codex 并登录", .guidance),
-            ("closed", nil, nil, "The tool's background service closed unexpectedly", "工具后台服务意外退出", "It retries on its own; reopen the tool if it keeps failing", "会自动重试；若持续失败请重新打开该工具", .guidance),
+            ("closed", nil, nil, "The quota could not be read; the reason is unknown", "读不到额度，原因未知", "It retries on its own; reopen the tool if it keeps failing", "会自动重试；若持续失败请重新打开该工具", .guidance),
             ("keychain_unset", "claude", "Claude Code", "Keychain access needed", "需要允许读取钥匙串", "Allow Keychain reading in Settings", "在设置允许读取钥匙串", .openSettings),
             ("key_missing", "zai", "GLM", "No GLM key found on this Mac", "本机没有找到 GLM 密钥", "Sign in to ZCode, or add a key in Settings", "在 ZCode 里登录，或在设置里添加密钥", .openSettings),
             ("region_refused", "zai", "GLM", "This address is a third-party relay, so its quota can't be read", "这个地址是第三方转发服务，查不到额度", "Use the official address to read its quota", "改用官方地址才能读取额度", .guidance),
