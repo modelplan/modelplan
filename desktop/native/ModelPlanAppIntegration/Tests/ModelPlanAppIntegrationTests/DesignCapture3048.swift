@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Issue #3048: pictures of the TE widget's hover card beside the widget as it slides from one cell to another: open at the
-// first cell, on its way to the second one (whose card is taller), and at rest there; the widget docked right, docked
-// left and floating; silver and black, en and zh-CN, 2x. The engine's rows are synthetic, built from the checked-in wire
+// Issue #3048: pictures of the TE widget's hover card beside the widget as it slides from one cell to another: at rest at
+// the first cell, just after the change to the second one (whose card is taller), halfway, and at rest there; the widget
+// docked right, docked left and floating; silver and black, en and zh-CN, 2x. The engine's rows are synthetic, built from the checked-in wire
 // capture. The app's normal entry places and moves the card in its own panel; the widget's and the card's views are drawn
 // at the places of their windows. The card's shadow is a window of its own and is not drawn here
 // (CardMovementStateTableTests measures it). frames.json holds both frames of every picture, in screen points.
@@ -62,7 +62,7 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
 @MainActor final class DesignCapture3048: XCTestCase {
     private static let finishes: [(name: String, appearance: SettingsTheme)] = [("silver", .day), ("black", .night)]
     private static let locales: [(name: String, language: SettingsLanguage)] = [("en-US", .english), ("zh-CN", .chinese)]
-    private static let states = ["1-open", "2-on-the-way", "3-moved"]
+    private static let states = ["1-open", "2-just-changed", "3-halfway", "4-moved"]
 
     private static func file(_ place: CardSlidePlace, _ finish: String, _ locale: String, _ state: String) -> String {
         "card-slide-\(place.rawValue)-\(finish)-\(locale)-\(state).png"
@@ -130,9 +130,10 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
         for place in CardSlidePlace.allCases {
             let taken = try await take(place, .day, .english)
             XCTAssertEqual(taken.map(\.state), Self.states, place.rawValue)
-            XCTAssertNotEqual(taken[0].card, taken[1].card, "\(place.rawValue): on the way")
-            XCTAssertNotEqual(taken[1].card, taken[2].card, "\(place.rawValue): then at rest")
-            XCTAssertGreaterThan(taken[2].card.height, taken[0].card.height, "\(place.rawValue): the second card is taller")
+            XCTAssertEqual(taken[0].card, taken[1].card, "\(place.rawValue): the new words before the card has moved")
+            XCTAssertNotEqual(taken[1].card, taken[2].card, "\(place.rawValue): on the way")
+            XCTAssertNotEqual(taken[2].card, taken[3].card, "\(place.rawValue): then at rest")
+            XCTAssertGreaterThan(taken[3].card.height, taken[0].card.height, "\(place.rawValue): the second card is taller")
             try write(taken, place, "silver", "en-US", to: out)
         }
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: out.path).count,
@@ -195,7 +196,7 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
     }
 
     /// Starts the app on its normal entry, lets the pointer open the first cell's card and go on to the second cell,
-    /// takes the three states and stops the app again.
+    /// takes the four states and stops the app again.
     private func take(_ place: CardSlidePlace, _ appearance: SettingsTheme, _ language: SettingsLanguage) async throws -> [Taken] {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-3048-app-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
@@ -235,15 +236,19 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             try await point(at: ids[0], dock, view, pointer, clock)
             taken.append(try picture(Self.states[0], dock, view))
             try await point(at: ids[1], dock, view, pointer, clock)
-            // A tenth of the time is well on the way with the easing of opening.
-            clock.move += DockWidgetSpec.cardMove / 10
-            dock.stepCardMove()
-            XCTAssertNotNil(dock.cardMoveForChecks, "the card is on its way")
+            let move = try XCTUnwrap(dock.cardMoveForChecks, "the card is on its way")
             taken.append(try picture(Self.states[1], dock, view))
+            // With the easing of opening, half of the way is done after 13 % of the time.
+            clock.move += DockWidgetSpec.cardMove * 0.13
+            dock.stepCardMove()
+            let halfway = try picture(Self.states[2], dock, view)
+            XCTAssertEqual((halfway.card.maxY - move.from.maxY) / (move.to.maxY - move.from.maxY), 0.5, accuracy: 0.1,
+                           "the top edge is halfway")
+            taken.append(halfway)
             clock.move += DockWidgetSpec.cardMove
             dock.stepCardMove()
             XCTAssertNil(dock.cardMoveForChecks, "the card has arrived")
-            taken.append(try picture(Self.states[2], dock, view))
+            taken.append(try picture(Self.states[3], dock, view))
             let widget = taken[0].widget
             XCTAssertEqual(taken[0].card.midX > widget.midX, place == .left, "the card is on the widget's open side")
             if place == .floating {
@@ -291,7 +296,7 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
                      widgetImage: widgetImage, cardImage: cardImage)
     }
 
-    /// The three states of one scene on one plain ground, cut to the same part of the screen so they can be laid over
+    /// The four states of one scene on one plain ground, cut to the same part of the screen so they can be laid over
     /// each other.
     private func write(_ taken: [Taken], _ place: CardSlidePlace, _ finish: String, _ locale: String, to out: URL) throws {
         let area = taken.reduce(CGRect.null) { $0.union($1.widget).union($1.card) }.insetBy(dx: -24, dy: -24).integral
