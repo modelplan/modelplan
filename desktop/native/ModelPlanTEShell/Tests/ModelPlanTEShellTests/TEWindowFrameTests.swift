@@ -22,6 +22,34 @@ final class TEWindowFrameTests: XCTestCase {
     XCTAssertEqual(try face("⌃ ⌥ M", 2, 700), NSFont.systemFont(ofSize: 11, weight: .medium))
   }
 
+  /// #3274: without the reserved bundle the frame draws nothing of its own: no Metal device, plate or drawn control.
+  @MainActor
+  func testWithoutTheReservedBundleTheWindowAndItsControlsAreTheSystems() throws {
+    TEWindowLook.forced = false
+    defer { TEWindowLook.forced = nil }
+    let surface = try Self.surface("settings")
+    let titlebar = try XCTUnwrap(surface.parts.first { $0.id == "titlebar" }?.rect.h)
+    let frame = try TEWindowFrame(surface: surface, finish: .black, device: nil)
+    let window = frame.makeWindow(title: "Settings")
+    defer { window.close() }
+    XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
+    XCTAssertEqual(window.titleVisibility, .visible)
+    XCTAssertTrue(window.isOpaque)
+    XCTAssertEqual(window.appearance?.name, .darkAqua)
+    XCTAssertEqual(frame.headerHeight, 0)
+    XCTAssertEqual(frame.bounds.height, CGFloat(surface.height - titlebar))
+    XCTAssertEqual(frame.navigationKeys.count, 9)
+    XCTAssertTrue(frame.navigationKeys.allSatisfy { type(of: $0) == NSButton.self })
+    frame.layout()
+    XCTAssertEqual(frame.materialRenderCount, 0)
+    XCTAssertNil(frame.materialError)
+    XCTAssertTrue(type(of: TEWindowFrame.makeKey("Done", style: .primary, finish: .black)) == NSButton.self)
+    XCTAssertTrue(type(of: TEWindowFrame.makePopup(["A", "B"], selected: 1, finish: .black)) == NSPopUpButton.self)
+    let rocker = TEWindowRocker(labels: ["Off", "On"], selected: 1, finish: .black)
+    XCTAssertTrue(type(of: rocker.focusView) == NSSegmentedControl.self)
+    XCTAssertEqual(rocker.selectedSegment, 1)
+  }
+
   @MainActor
   func testD831WindowRetainsSystemChromeAndOrdersItsNineNavigationKeys() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal device required") }

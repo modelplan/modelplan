@@ -8,11 +8,24 @@ import AppKit
   }
 }
 
+/// A standard label in the system's font, for the views that otherwise print their own text. The view around it
+/// carries the accessible name.
+@MainActor func systemLabel(_ text: String, size: CGFloat = NSFont.systemFontSize, color: NSColor = .labelColor,
+                            weight: NSFont.Weight = .regular) -> NSTextField {
+  let label = NSTextField(labelWithString: text)
+  label.font = .systemFont(ofSize: size, weight: weight)
+  label.textColor = color
+  label.lineBreakMode = .byTruncatingTail
+  label.setAccessibilityElement(false)
+  return label
+}
+
 /// Read-only value text on the right of a settings row (the prototype's `ro`).
 @MainActor public final class TEWindowValueText: NSView {
   typealias P = WindowDesign.Page
   private let palette: TEWindowPalette
   public private(set) var text: String
+  private var systemField: NSTextField?
 
   public init(_ text: String, finish: TEWindowFrame.Finish) {
     self.text = text
@@ -20,6 +33,12 @@ import AppKit
     super.init(frame: .zero)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel(text)
+    if !TEWindowLook.isDrawn {
+      let field = systemLabel(text, color: .secondaryLabelColor)
+      field.autoresizingMask = [.width, .height]
+      addSubview(field)
+      systemField = field
+    }
   }
 
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
@@ -28,6 +47,7 @@ import AppKit
   public func setText(_ value: String) {
     text = value
     setAccessibilityLabel(value)
+    systemField?.stringValue = value
     invalidateIntrinsicContentSize()
     (superview as? TESettingsPage)?.invalidateRowSizes()
     needsDisplay = true
@@ -40,11 +60,15 @@ import AppKit
 
   public override var isFlipped: Bool { false }
   public override var intrinsicContentSize: NSSize {
-    text.isEmpty ? NSSize(width: 0, height: P.nameHeight) : NSSize(width: ink.size().width, height: P.nameHeight)
+    if let systemField {
+      let size = systemField.intrinsicContentSize
+      return NSSize(width: text.isEmpty ? 0 : ceil(size.width), height: max(CGFloat(P.nameHeight), size.height))
+    }
+    return text.isEmpty ? NSSize(width: 0, height: P.nameHeight) : NSSize(width: ink.size().width, height: P.nameHeight)
   }
 
   public override func draw(_ dirtyRect: NSRect) {
-    guard !text.isEmpty else { return }
+    guard systemField == nil, !text.isEmpty else { return }
     let label = ink
     TEWindowDrawing.text(label, in: bounds, leading: true)
   }
@@ -54,13 +78,24 @@ import AppKit
 @MainActor public final class TEWindowLink: NSButton {
   typealias P = WindowDesign.Page
   private let palette: TEWindowPalette
+  /// The system look: a borderless button in the link colour, drawn and focused by AppKit.
+  private let drawn: Bool
 
   public init(_ title: String, finish: TEWindowFrame.Finish) {
     palette = TEWindowPalette(finish: finish)
+    let drawn = TEWindowLook.isDrawn
+    self.drawn = drawn
     super.init(frame: .zero)
     self.title = title
     isBordered = false
-    focusRingType = .none
+    if drawn {
+      focusRingType = .none
+    } else {
+      attributedTitle = NSAttributedString(string: title, attributes: [
+        .font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.linkColor,
+        .underlineStyle: NSUnderlineStyle.single.rawValue,
+      ])
+    }
     setAccessibilityRole(.link)
   }
 
@@ -68,7 +103,7 @@ import AppKit
   public override var wantsDefaultClipping: Bool { false }
   public override var acceptsFirstResponder: Bool { isEnabled }
   public override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
-  public override var isFlipped: Bool { false }
+  public override var isFlipped: Bool { drawn ? false : super.isFlipped }
   public override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
   public override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
 
@@ -76,9 +111,12 @@ import AppKit
     TEWindowDrawing.text(title, size: P.nameSize, color: palette.ink)
   }
 
-  public override var intrinsicContentSize: NSSize { NSSize(width: ink.size().width, height: P.nameHeight) }
+  public override var intrinsicContentSize: NSSize {
+    drawn ? NSSize(width: ink.size().width, height: P.nameHeight) : super.intrinsicContentSize
+  }
 
   public override func draw(_ dirtyRect: NSRect) {
+    guard drawn else { return super.draw(dirtyRect) }
     let label = ink
     TEWindowDrawing.text(label, in: bounds, leading: true)
     palette.ink3.setFill()

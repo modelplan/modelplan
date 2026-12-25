@@ -17,6 +17,13 @@ import AppKit
     func drawField(in bounds: NSRect)
     /// The line between two groups; `bounds` is two points high.
     func drawGroupLine(in bounds: NSRect)
+    /// #3274: the window uses macOS's own controls (a build from source). The views keep the window's layout, fonts
+    /// and colours and leave their buttons, menus, switches and fields as AppKit draws them.
+    var keepsSystemControls: Bool { get }
+}
+
+extension SettingsHostedLook {
+    public var keepsSystemControls: Bool { false }
 }
 
 public enum SettingsHostedText: Sendable { case name, note, muted, heading }
@@ -96,12 +103,33 @@ public enum SettingsHostedText: Sendable { case name, note, muted, heading }
 @MainActor class SettingsDressableButton: NSButton {
     var dress: SettingsButtonDress? {
         didSet {
-            guard dress != nil else { return }
+            guard let asked = dress else { return }
+            if asked.look.keepsSystemControls {
+                dress = nil
+                return takeSystemFace(asked)
+            }
             isBordered = false
             focusRingType = .none
             invalidateIntrinsicContentSize()
             needsDisplay = true
         }
+    }
+    /// A key and a switch are already system buttons; words that are pressed lose the bezel as links do.
+    private func takeSystemFace(_ asked: SettingsButtonDress) {
+        switch asked.face {
+        case .link, .name:
+            let isLink = if case .link = asked.face { true } else { false }
+            isBordered = false
+            attributedTitle = NSAttributedString(string: title, attributes: [
+                .font: asked.look.font(isLink ? .note : .name), .foregroundColor: isLink ? NSColor.linkColor : .labelColor,
+            ])
+        case .key, .arrow:
+            bezelStyle = .rounded
+            controlSize = .small
+        case .toggle, .popup:
+            break
+        }
+        invalidateIntrinsicContentSize()
     }
     override var isFlipped: Bool { dress == nil ? super.isFlipped : false }
     override var intrinsicContentSize: NSSize { dress?.size(of: self) ?? super.intrinsicContentSize }
@@ -122,7 +150,11 @@ public enum SettingsHostedText: Sendable { case name, note, muted, heading }
 /// The menu button of a hosted view; AppKit keeps the menu, the keyboard and Accessibility.
 @MainActor final class SettingsDressablePopup: NSPopUpButton {
     var dress: SettingsButtonDress? {
-        didSet { guard dress != nil else { return }; isBordered = false; focusRingType = .none; invalidateIntrinsicContentSize() }
+        didSet {
+            guard let asked = dress else { return }
+            if asked.look.keepsSystemControls { dress = nil; return }
+            isBordered = false; focusRingType = .none; invalidateIntrinsicContentSize()
+        }
     }
     override var isFlipped: Bool { dress == nil ? super.isFlipped : false }
     override var intrinsicContentSize: NSSize { dress?.size(of: self) ?? super.intrinsicContentSize }
@@ -146,20 +178,24 @@ public enum SettingsHostedText: Sendable { case name, note, muted, heading }
         self.look = look
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        field.isBezeled = false; field.isBordered = false; field.drawsBackground = false; field.focusRingType = .none
+        // The system's field draws its own bezel and focus ring and fills the well.
+        let inset: CGFloat = look.keepsSystemControls ? 0 : 6
+        if !look.keepsSystemControls {
+            field.isBezeled = false; field.isBordered = false; field.drawsBackground = false; field.focusRingType = .none
+        }
         field.font = look.font(.name); field.textColor = look.color(.name)
         field.translatesAutoresizingMaskIntoConstraints = false
         addSubview(field)
         NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
             field.centerYAnchor.constraint(equalTo: centerYAnchor),
             heightAnchor.constraint(equalToConstant: 24),
         ])
         if let width { widthAnchor.constraint(equalToConstant: width).isActive = true }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
-    override func draw(_ dirtyRect: NSRect) { look.drawField(in: bounds) }
+    override func draw(_ dirtyRect: NSRect) { if !look.keepsSystemControls { look.drawField(in: bounds) } }
 }
 
 /// The group line of the window, inside a hosted view.

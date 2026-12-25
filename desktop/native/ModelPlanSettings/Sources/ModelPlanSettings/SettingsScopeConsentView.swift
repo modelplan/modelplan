@@ -1024,7 +1024,7 @@ import ModelPlanWire
             else {
                 let saved = [synchronousButton(.init("Revoke this path…", "撤销此路径授权…"), id: "scope.revoke." + id, enabled: controller.canMutate) { [weak self] in self?.controller.requestRevoke(id) },
                              synchronousButton(.init("Forget saved permission…", "忘记已保存权限…"), id: "scope.forget." + id, enabled: controller.canMutate) { [weak self] in self?.controller.requestForget(id) }]
-                if let look {
+                if let look, !look.keepsSystemControls {
                     // The window's switch carries no title, so the choice is named beside it.
                     box.dress = .init(look: look, face: .toggle(language))
                     let name = NSTextField(labelWithString: box.title); look.dress(name, .name)

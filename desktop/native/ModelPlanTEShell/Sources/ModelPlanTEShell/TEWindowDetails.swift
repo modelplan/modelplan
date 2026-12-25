@@ -24,22 +24,40 @@ private typealias P = WindowDesign.Page
   private let mark: NSImage?
   private let palette: TEWindowPalette
   private let version, summary: String
+  /// The system look: the same three lines as standard labels, with no mark.
+  private var systemLines: [NSTextField] = []
   public override var isFlipped: Bool { true }
   public init(version: String, summary: String, finish: TEWindowFrame.Finish) {
     self.version = version
     self.summary = summary
     palette = TEWindowPalette(finish: finish)
-    mark = TEShellVisuals.ringMarkURL(finish: finish.rawValue, points: Int(D.mark)).flatMap { NSImage(contentsOf: $0) }
+    mark = TEWindowLook.isDrawn
+      ? TEShellVisuals.ringMarkURL(finish: finish.rawValue, points: Int(D.mark)).flatMap { NSImage(contentsOf: $0) } : nil
     super.init(frame: .zero)
     setAccessibilityElement(true)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel(["ModelPlan", version, summary].joined(separator: ", "))
+    if !TEWindowLook.isDrawn {
+      systemLines = [systemLabel("ModelPlan", size: D.productSize, weight: .semibold),
+                     systemLabel(version, color: .secondaryLabelColor), systemLabel(summary, color: .secondaryLabelColor)]
+      for line in systemLines { addSubview(line) }
+    }
+  }
+  public override func layout() {
+    super.layout()
+    var y: CGFloat = 0
+    for (index, line) in systemLines.enumerated() {
+      let height = CGFloat(index == 0 ? D.productLine : P.nameHeight)
+      line.frame = NSRect(x: 0, y: y, width: bounds.width, height: height)
+      y += height
+    }
   }
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
   public override var intrinsicContentSize: NSSize {
     NSSize(width: NSView.noIntrinsicMetric, height: D.productLine + 2 * P.nameHeight + P.groupMarginTop)
   }
   public override func draw(_ dirtyRect: NSRect) {
+    guard systemLines.isEmpty else { return }
     let height = bounds.height - P.groupMarginTop
     mark?.draw(in: NSRect(x: 0, y: (height - D.mark) / 2, width: D.mark, height: D.mark),
                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
@@ -59,6 +77,7 @@ private typealias P = WindowDesign.Page
   private let text: String
   private let fine: Bool
   private let palette: TEWindowPalette
+  private var systemLine: NSTextField?
   public override var isFlipped: Bool { true }
   public init(_ text: String, fine: Bool = false, finish: TEWindowFrame.Finish) {
     self.text = text
@@ -68,12 +87,22 @@ private typealias P = WindowDesign.Page
     setAccessibilityElement(true)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel(text)
+    if !TEWindowLook.isDrawn {
+      let line = systemLabel(text, size: NSFont.smallSystemFontSize, color: fine ? .tertiaryLabelColor : .secondaryLabelColor)
+      addSubview(line)
+      systemLine = line
+    }
   }
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+  public override func layout() {
+    super.layout()
+    systemLine?.frame = bounds.divided(atDistance: P.groupMarginTop, from: .minYEdge).remainder
+  }
   public override var intrinsicContentSize: NSSize {
     NSSize(width: NSView.noIntrinsicMetric, height: P.groupMarginTop + (fine ? D.fineLine : P.noteHeight))
   }
   public override func draw(_ dirtyRect: NSRect) {
+    guard systemLine == nil else { return }
     printLine(text, in: bounds.divided(atDistance: P.groupMarginTop, from: .minYEdge).remainder,
               size: fine ? P.groupSize : P.noteSize, color: fine ? palette.ink3 : palette.ink2)
   }
@@ -105,6 +134,8 @@ private typealias P = WindowDesign.Page
   private let history: Bool
   private let header = NSView()
   private var lines: [NSView] = []
+  /// The system look: each line's columns as standard labels, in the drawn table's places and with no black glass.
+  private let drawn: Bool
   private var rowHeight: CGFloat { history ? D.historyHeight : D.readerHeight }
   public override var isFlipped: Bool { true }
   public init(heading: String, detail: String = "", rows: [Row], history: Bool, finish: TEWindowFrame.Finish) {
@@ -113,6 +144,7 @@ private typealias P = WindowDesign.Page
     self.rows = rows
     self.history = history
     palette = TEWindowPalette(finish: finish)
+    drawn = TEWindowLook.isDrawn
     super.init(frame: .zero)
     setAccessibilityElement(false)
     func addLine(_ view: NSView, _ text: String) {
@@ -126,6 +158,52 @@ private typealias P = WindowDesign.Page
       let line = NSView()
       addLine(line, [row.name, row.method, row.status, row.time].filter { !$0.isEmpty && $0 != "—" }.joined(separator: ", "))
       lines.append(line)
+    }
+    if !drawn { addSystemText() }
+  }
+  private func addSystemText() {
+    header.addSubview(systemLabel(detail.isEmpty ? heading : heading + "  " + detail, weight: .semibold))
+    for (row, line) in zip(rows, lines) {
+      let color: NSColor = row.muted ? .secondaryLabelColor : .labelColor
+      let status = systemLabel(row.failure ? "? " + row.status : row.status, size: NSFont.smallSystemFontSize, color: color)
+      status.toolTip = row.status
+      let time = systemLabel(row.time, size: NSFont.smallSystemFontSize, color: .secondaryLabelColor)
+      let name = systemLabel(row.name, size: NSFont.smallSystemFontSize, color: color)
+      if history {
+        for view in [time, name, status] { line.addSubview(view) }
+      } else {
+        let icon = NSImageView()
+        row.mark?.isTemplate = true // A white mark, shown in the label colour.
+        icon.image = row.mark
+        icon.imageScaling = .scaleProportionallyDown
+        icon.setAccessibilityElement(false)
+        time.alignment = .right
+        let method = systemLabel(row.method, size: NSFont.smallSystemFontSize, color: .secondaryLabelColor)
+        for view in [icon, name, method, status, time] { line.addSubview(view) }
+      }
+    }
+  }
+  /// The labels of one line take the drawn columns' widths.
+  private func placeSystemText() {
+    header.subviews.first?.frame = header.bounds
+    for line in lines {
+      var x = CGFloat(D.rowPad)
+      let end = line.bounds.width - CGFloat(D.rowPad)
+      let widths = (history ? [D.historyTimeWidth, D.nameWidth] : [D.brandSize, D.nameWidth, D.routeWidth]).map { CGFloat($0) }
+      let height = NSFont.smallSystemFontSize + CGFloat(D.rowPad) / 2
+      let y = (line.bounds.height - height) / 2
+      for (view, width) in zip(line.subviews, widths) {
+        view.frame = NSRect(x: x, y: y, width: width, height: height)
+        x += width + CGFloat(P.controlGap)
+      }
+      let rest = line.subviews.dropFirst(widths.count)
+      if history {
+        rest.first?.frame = NSRect(x: x, y: y, width: max(0, end - x), height: height)
+      } else {
+        let time = CGFloat(D.timeWidth)
+        rest.first?.frame = NSRect(x: x, y: y, width: max(0, end - time - CGFloat(P.controlGap) - x), height: height)
+        rest.last?.frame = NSRect(x: end - time, y: y, width: time, height: height)
+      }
     }
   }
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -145,8 +223,10 @@ private typealias P = WindowDesign.Page
       line.frame = NSRect(x: glass.minX, y: y, width: glass.width, height: rowHeight)
       y += rowHeight
     }
+    if !drawn { placeSystemText() }
   }
   public override func draw(_ dirtyRect: NSRect) {
+    guard drawn else { return }
     TEWindowDrawing.fill(rim.offsetBy(dx: 0, dy: WindowDesign.Key.seam), radius: D.rimRadius, color: palette.lcdLip)
     let hair = WindowDesign.Key.highlight
     TEWindowDrawing.fill(rim.insetBy(dx: -hair, dy: -hair), radius: D.rimRadius + hair, color: .black.withAlphaComponent(D.seamOpacity))
