@@ -677,6 +677,61 @@
         "glance-face-used-up-black-zh.png"
       ],
       "verifier": null
+    },
+    "widget-medium-face": {
+      "filter": "DesignCapture2971/testHostedDesignCapture2971WidgetMediumFace",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2971.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "widget-medium-normal-silver-en.png",
+        "widget-medium-normal-silver-zh.png",
+        "widget-medium-normal-black-en.png",
+        "widget-medium-normal-black-zh.png",
+        "widget-medium-used-up-silver-en.png",
+        "widget-medium-used-up-silver-zh.png",
+        "widget-medium-used-up-black-en.png",
+        "widget-medium-used-up-black-zh.png",
+        "widget-medium-used-up-unknown-silver-en.png",
+        "widget-medium-used-up-unknown-silver-zh.png",
+        "widget-medium-used-up-unknown-black-en.png",
+        "widget-medium-used-up-unknown-black-zh.png",
+        "widget-medium-paid-use-silver-en.png",
+        "widget-medium-paid-use-silver-zh.png",
+        "widget-medium-paid-use-black-en.png",
+        "widget-medium-paid-use-black-zh.png",
+        "widget-medium-unreadable-silver-en.png",
+        "widget-medium-unreadable-silver-zh.png",
+        "widget-medium-unreadable-black-en.png",
+        "widget-medium-unreadable-black-zh.png",
+        "widget-medium-old-silver-en.png",
+        "widget-medium-old-silver-zh.png",
+        "widget-medium-old-black-en.png",
+        "widget-medium-old-black-zh.png",
+        "widget-medium-months-silver-en.png",
+        "widget-medium-months-silver-zh.png",
+        "widget-medium-months-black-en.png",
+        "widget-medium-months-black-zh.png",
+        "widget-medium-twins-silver-en.png",
+        "widget-medium-twins-silver-zh.png",
+        "widget-medium-twins-black-en.png",
+        "widget-medium-twins-black-zh.png",
+        "widget-medium-eight-silver-en.png",
+        "widget-medium-eight-silver-zh.png",
+        "widget-medium-eight-black-en.png",
+        "widget-medium-eight-black-zh.png",
+        "widget-medium-nine-silver-en.png",
+        "widget-medium-nine-silver-zh.png",
+        "widget-medium-nine-black-en.png",
+        "widget-medium-nine-black-zh.png",
+        "widget-medium-empty-silver-en.png",
+        "widget-medium-empty-silver-zh.png",
+        "widget-medium-empty-black-en.png",
+        "widget-medium-empty-black-zh.png"
+      ],
+      "verifier": null
     }
   }
 }
