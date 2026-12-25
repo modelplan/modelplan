@@ -578,12 +578,13 @@ export const connectorReviewScope = (scope, files) =>
 export const CI_FILE = /^\.github\/(workflows|actions)\/|^scripts\/(merge-gates|pr-review|mac-compile)\//;
 const CI_TRUST_LINE = /\bpermissions['"]?\s*:|^\s*['"]?[a-z][a-z-]*['"]?\s*:\s*['"]?(read|write|none)['"]?\s*(#.*)?$|\benvironments?['"]?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on['"]?\s*:[^\n]*\bgroup\b|^\s*['"]?group['"]?\s*:|trusted-mac/i;
 // #2802: the heads Claude reviews, the one answer for the request script, the prepare and post jobs and the gate: a head the
-// connector decides alone (D901, LOCAL_REVIEW_SCOPE off), not sensitive, from the trusted account in this repository into main,
-// without an explicit review label or REVIEW-TIER comment. The provider variable is no part of it, so switching back keeps a given review.
+// connector decides alone (D901, LOCAL_REVIEW_SCOPE off), from the trusted account in this repository into main, without an
+// explicit review label or REVIEW-TIER comment. Sensitive heads included (#3150). A head with no file list, or one that may be
+// cut off, is not Claude's. The provider variable is no part of it, so switching back keeps a given review.
 export function claudeReviews({ pr, files, items, localScope }) {
   const own = pr?.base?.repo?.full_name;
   return localScope === "off" && isTrusted(pr?.user) && !!own && pr.head?.repo?.full_name === own && pr.base.ref === "main" &&
-    !(pr.labels ?? []).some((l) => reviewRouting.labels.includes(l?.name ?? l)) && tierOverride(items) === null && !sensitiveReview({ files }).sensitive;
+    !(pr.labels ?? []).some((l) => reviewRouting.labels.includes(l?.name ?? l)) && tierOverride(items) === null && !!files?.length && !listCapped(files);
 }
 // vars.AUTO_REVIEW_PROVIDER, compared as the workflow's == does (without case). Anything but "claude" is the connector.
 export const claudeSelected = (v) => String(v ?? "").toLowerCase() === "claude";

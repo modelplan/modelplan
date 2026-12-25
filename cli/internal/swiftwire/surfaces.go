@@ -34,9 +34,9 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	strip := wire.SurfaceStripLane{MemberID: row.MemberID, RowID: row.RowID, VendorKey: &vendor, Name: text, Lane: lane}
 	surface := wire.Surface{Single: &single, Lanes: &[]wire.SurfaceStripLane{strip}, LanesRest: &text, State: wire.SurfaceReady, Title: text, Range: text, RangeDays: &days, Columns: &columns, Sentence: text, Note: text, Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}, Days: []wire.SurfaceDay{label}}
 	alias := wire.SurfaceAlias{MemberID: row.MemberID, Alias: "Work"}
-	for _, value := range []any{single, window, reserve, strip, row, cell, columns, surface, band, lane, label, alias, *row.Bar, wire.Surfaces{Glance: surface, Widget: surface, NextChangeAt: &now},
+	for _, value := range []any{single, window, reserve, strip, row, cell, columns, surface, band, lane, label, alias, *row.Bar, wire.Surfaces{Glance: surface, Widget: surface, NextChangeAt: &now, At: &now},
 		wire.SurfacesQueryParams{Order: []string{row.MemberID}, Hidden: []string{}, Seen: &[]string{row.MemberID}, Aliases: []wire.SurfaceAlias{alias},
-			Basis: wire.SurfaceBasisRemaining, TimeZone: "Asia/Shanghai", GlanceSlots: 8}} {
+			Basis: wire.SurfaceBasisRemaining, TimeZone: "Asia/Shanghai", GlanceSlots: 8, At: &now}} {
 		if reflect.TypeOf(value) == t {
 			return reflect.ValueOf(value), true
 		}

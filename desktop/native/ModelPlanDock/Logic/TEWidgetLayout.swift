@@ -9,13 +9,20 @@ public struct TEWidgetLayout: Sendable, Equatable {
     public let dragStrip: CGRect
     public let hidden: Int
 
-    /// The early run-out band inside one tile, in tile-local points with a top-left origin. The approved widget inverts
-    /// only the number row: a full-width light band behind the number, while the mark, the label, the segment bar and
-    /// the time tick stay light on black. Read from the prototype's tile drawing (y = padding + mark side, height =
-    /// numeral cap height + 6): S 17 / 18, M 19 / 20, L 22 / 22.
-    public static func riskBand(side: CGFloat) -> CGRect {
-        let (top, height): (CGFloat, CGFloat) = side <= 48 ? (17, 18) : side <= 56 ? (19, 20) : (22, 22)
-        return CGRect(x: 0, y: top, width: side, height: height)
+    /// The "!" beside the number of a window that runs out before its reset (#2088), in tile-local points with a
+    /// top-left origin. The number is never inverted and has no band behind it. `numberWidth` is the drawn width of the
+    /// number and its unit, which start 4 pt from the tile's left edge; the badge never leaves the tile.
+    public static func warningBadge(side: CGFloat, numberWidth: CGFloat) -> CGRect {
+        let (top, height): (CGFloat, CGFloat) = side <= 48 ? (19, 12) : side <= 56 ? (21, 14) : (24, 16)
+        let width = (height * 0.65).rounded()
+        let left = max(4, min((4 + numberWidth).rounded(.up) + 1, side - width - 1))
+        return CGRect(x: left, y: top, width: width, height: height)
+    }
+
+    /// #2645: at most one cell carries the orange line. It is the subscription an open Deck shows (none while the Deck
+    /// shows all of them), and with the Deck closed the cell whose card is open.
+    public static func markedSubscriptionID(deckShowing: Bool, deckSubscriptionID: String?, cardID: String?) -> String? {
+        deckShowing ? deckSubscriptionID : cardID
     }
 
     public init(side: CGFloat, count: Int, horizontal: Bool = false) {

@@ -75,7 +75,8 @@ func surfacesParams(raw json.RawMessage) (p wire.SurfacesQueryParams, zone *time
 		return p, nil, invalid
 	}
 	var presence map[string]json.RawMessage
-	if json.Unmarshal(raw, &presence) != nil || bytes.Equal(bytes.TrimSpace(presence["seen"]), []byte("null")) {
+	null := func(key string) bool { return bytes.Equal(bytes.TrimSpace(presence[key]), []byte("null")) }
+	if json.Unmarshal(raw, &presence) != nil || null("seen") || null("at") {
 		return p, nil, invalid
 	}
 	lists := [][]string{p.Order, p.Hidden}

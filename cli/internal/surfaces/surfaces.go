@@ -79,7 +79,7 @@ func Build(in Input) wire.Surfaces {
 		b.emptyGlance(&glance)
 		widget.Rows = []wire.SurfaceRow{addRow(rows.Text{}, rows.Text{}, text("接入", "add"))}
 	}
-	return wire.Surfaces{Glance: glance, Widget: widget, NextChangeAt: b.next}
+	return wire.Surfaces{Glance: glance, Widget: widget, NextChangeAt: b.next, At: in.Params.At}
 }
 
 // emptyGlance is the link and its words when no subscription is listed (#3050). Readers that are off, and a Mac on which no
@@ -145,6 +145,43 @@ func (b *builder) base(m member) wire.SurfaceRow {
 		row.Kind, row.MarkDimmed, row.Emphasis = wire.SurfaceRowReading, true, wire.SurfaceEmphasisNone
 	}
 	return row
+}
+
+// instant is what the widget's return times count from: now, or the later instant the Deck's time strip previews (#2850).
+func (b *builder) instant() time.Time {
+	if at := b.in.Params.At; at != nil && at.After(b.in.Now) {
+		return *at
+	}
+	return b.in.Now
+}
+
+// spentAt is "used up" at a previewed instant: the plan's limits that are at 0 % by then, used up now or run out by
+// the trusted forecast, and not reset yet. As now, the one that clears last names the return, and one without a known
+// reset leaves it unknown.
+func (b *builder) spentAt(m member, at time.Time) (blocker *rows.Window, returns *time.Time) {
+	for i := range m.account.Windows {
+		w := &m.account.Windows[i]
+		shown := slices.IndexFunc(m.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID })
+		if shown < 0 || w.Full || w.RemainingPercent == nil || !planWindow(*w) {
+			continue
+		}
+		d := m.Windows[shown]
+		ranOut := d.State == rows.QuotaStateRunsOut && d.RunsOutAt != nil && !d.RunsOutAt.After(at)
+		if *w.RemainingPercent > 0 && !ranOut {
+			continue
+		}
+		reset := w.ResetsAt
+		if reset != nil && !reset.After(b.in.Now) {
+			reset = nil
+		}
+		if reset != nil && !reset.After(at) {
+			continue // back by then
+		}
+		if blocker == nil || returns != nil && (reset == nil || reset.After(*returns)) {
+			blocker, returns = w, reset
+		}
+	}
+	return blocker, returns
 }
 
 // number is the percentage of the chosen basis. A window at its limit that may run over reads 0 %, never "used up" (D507).
@@ -409,6 +446,11 @@ func cause(m member) rows.Text {
 func (b *builder) widgetRow(m member) wire.SurfaceRow {
 	row := b.base(m)
 	caption := func(t rows.Text) { row.Label, row.LabelLong = t, t }
+	blocker, returns, spent := m.blocker, m.returnsAt, m.displayUsedUp()
+	if at := b.instant(); at.After(b.in.Now) {
+		blocker, returns = b.spentAt(m, at)
+		spent = blocker != nil
+	}
 	switch {
 	case m.tool == toolReading:
 		// No caption: the tile says nothing but the dimmed mark; VoiceOver still says "reading".
@@ -424,10 +466,10 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 		row.Value = same(money(*m.account.Credits, true))
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
-	case m.displayUsedUp():
-		short := widgetWords(*m.blocker)
+	case spent:
+		short := widgetWords(*blocker)
 		row.Label, row.LabelLong = text("恢复", "back"), wordf("%s 恢复", "%s back", short)
-		row.Value, row.Unit = b.compact(m.returnsAt)
+		row.Value, row.Unit = b.compact(returns)
 		row.Bar, row.MarkDimmed = b.bar(m.window), true
 	default:
 		short := widgetWords(*m.window)
@@ -440,6 +482,11 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 			row.LabelLong = plus(short, same(" "), value, unit)
 		}
 		row.Value, row.Unit = b.number(m.window)
+		// Paid use goes on past the included quota; the client writes when that quota comes back (#2850).
+		if at := m.window.ResetsAt; m.overage() && at != nil && at.After(b.instant()) {
+			value, unit := b.compact(at)
+			row.Detail = plus(value, unit)
+		}
 		row.Bar = b.bar(m.window)
 		if m.risk() {
 			row.Mark = wire.SurfaceMarkInverted
