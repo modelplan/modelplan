@@ -10,6 +10,8 @@ import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActiv
 import { fitGlance, glanceSingle, glanceVisible, paintExpand } from './glance.js';
 import { emptyState } from './overlays/empty.js';
 import { readersOffMessage } from './pages/quota.js';
+import { fitEntry } from './models-entry.js';
+import { comparisonOf, historyRead, modelUsage } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
@@ -55,16 +57,34 @@ export function refresh(c: TE, deliveredAt: number) {
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
   const includeUnused = c.screenPage === 3 || previousKey?.unused === true || !!c.pickedModelID;
-  c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels) : [];
+  c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels, true) : [];
   c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === (c.pickedModelID || c.modelID));
   // A pressed model is given up only when readings for this scope no longer list it.
   if (c.pickedModelID && c.model && scopedRows.length && !c.models.some(entry => entry.model.id === c.pickedModelID)) c.pickedModelID = '';
+  // With nothing used in the range, the entry view lights the most recently used model, else the strongest. It fills
+  // only an unlit view, or follows the readings of a just opened Deck: a lit model stays lit across a range change, also
+  // into a range that did not use it (#2119). "Nothing used" is a reading: with no local history bound to the scope
+  // (quota only), no key lights and the chart alone marks the strongest.
+  const lit = c.modelID;
   const entering = !c.tapeOffset && performance.now() < c.entryUntil;
+  if (c.screenPage === 3 && !c.pickedModelID) {
+    const nothingUsed = !c.chartModels.some(entry => !entry.unused && !entry.chartExcluded);
+    if (nothingUsed && (entering || !c.chartModels.some(entry => entry.model.id === c.modelID))) {
+      const usage = modelUsage(c.model?.data, scopedRows, !all, c.tapeHome ?? c.range, now);
+      const read = historyRead(c.model?.data, scopedRows);
+      const base = comparisonOf(c.chartModels, undefined, c.showAllModels, usage).base?.modelId;
+      // A capped ranking's left-out models are not put on the keys unasked.
+      const listed = c.chartModels.some(entry => entry.model.id === base && !entry.useUnknown);
+      c.modelID = base && listed && (read || usage.lastUsedAt.has(base)) ? base : '';
+      c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
+    }
+  }
   const wanted = c.pickedModelID || (entering ? '' : c.modelID);
   if (wanted !== c.modelID || !c.models.some(entry => entry.model.id === c.modelID)) {
     const chosen = c.model ? selectedModelID(wanted, c.models, c.model.data, scopedRows, all, now) : '';
     if (chosen !== c.modelID) { c.modelID = chosen; c.preview = null; }
   }
+  if (c.modelID !== lit) c.preview = null;
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
   if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
@@ -105,7 +125,7 @@ export function refresh(c: TE, deliveredAt: number) {
     const hint = `class="te-lock-hint" role="status">${html(teHardwareWords[c.appearance.locale][c.lockHint])}`;
     const heading = /<h2\b[^>]*>[\s\S]*?<\/h2>/;
     if (lowerHTML.startsWith('<h2 class="te-compare-head">')) {
-      lowerHTML = lowerHTML.replace(heading, title => title.replace(/(?:<small>[^<]*<\/small>)?<\/h2>$/, () => `<small ${hint}</small></h2>`));
+      lowerHTML = lowerHTML.replace(heading, title => title.replace(/(?:<small[^>]*>[^<]*<\/small>)?<\/h2>$/, () => `<small ${hint}</small></h2>`));
     } else {
       const line = `<h2 ${hint}</h2>`;
       lowerHTML = heading.test(lowerHTML) ? lowerHTML.replace(heading, () => line) : line + lowerHTML;
@@ -214,6 +234,7 @@ export function refresh(c: TE, deliveredAt: number) {
 
 export function fitQuotaConclusion(c: TE) {
   if (c.glance) { fitGlance(c); return; }
+  if (c.screenPage === 3) fitEntry(c.lower);
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
   const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');

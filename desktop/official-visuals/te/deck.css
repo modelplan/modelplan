@@ -604,6 +604,53 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 .te-deck .te-comparison em .star { color:var(--te-accent) }
 .te-deck .te-comparison > div > small { position:absolute; left:0; top:68.01px; max-width:138px; overflow:hidden; text-overflow:ellipsis; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
+/* #2098 entry view: one verdict in the head (#2600: baseline 253), then up to three answers, each a label, a name, its gain and its
+   price (19/600, 14/700, 11/500), from x 30 to 442. */
+.te-deck .te-compare-head [data-role=te-verdict] { position:relative; top:1px; flex:none; white-space:nowrap }
+.te-deck .te-compare-head [data-role=te-verdict] i.star { color:var(--te-accent); font-style:normal }
+/* The qualifier of the verdict stands under the plate, above the column titles. */
+.te-deck .te-compare-head [data-role=te-verdict-note] { position:absolute; left:0; top:16px; color:var(--te-muted); font:500 11px/12px var(--te-font) }
+.te-deck .te-lower:has([data-role=te-verdict-note]) .te-entry-columns span { top:34px }
+/* #2098: the entry view stands on the Deck's grid: names at 30, columns 150 / 246 / 342, last line 344 (lower area y + 236). */
+/* It never scrolls. Measuring a name widens the head for one layout, and a scroll bar that takes room (macOS) then stays: the room
+   it takes is what keeps the table overflowing. */
+.te-deck .te-lower:has([data-role=te-base]) { overflow:hidden }
+.te-deck .te-lower h2.te-compare-head:has([data-role=te-base]) { position:absolute; left:30px; right:6px; top:5px; height:16px; margin:0; align-items:center; gap:0; line-height:16px; white-space:nowrap }
+.te-deck .te-compare-head .te-entry-plate { flex:0 1 auto; min-width:0; height:16px; margin-right:9px; padding:0 5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:#f0f0ec; color:#000; font:700 11px/16px var(--te-font) }
+.te-deck .te-entry-plate i.star { color:var(--te-accent); font-style:normal }
+.te-deck .te-compare-head small[data-role=te-entry-hint] { flex:none; margin-left:auto; font-size:11px }
+.te-deck :is(.te-verdict-answers, .te-entry-pair) { position:absolute; inset:0; white-space:nowrap }
+.te-deck .te-entry-columns span { position:absolute; top:32px; color:var(--te-muted); font:500 11px/12px var(--te-font) }
+.te-deck .te-entry-columns span:nth-child(1) { left:150px }
+.te-deck .te-entry-columns span:nth-child(2) { left:246px }
+.te-deck .te-entry-columns span:nth-child(3) { left:342px }
+.te-deck .te-entry-columns::after { content:''; position:absolute; left:30px; right:6px; top:48px; height:1px; background:#222221 }
+.te-deck .te-entry-row { position:absolute; left:0; right:0; top:51px; height:16px }
+.te-deck .te-entry-row:nth-child(3) { top:73px }
+.te-deck .te-entry-row:nth-child(4) { top:95px }
+.te-deck .te-entry-row + .te-entry-row::before { content:''; position:absolute; left:30px; right:6px; top:-3px; height:1px; background:#222221 }
+.te-deck .te-entry-row .te-entry-name { position:absolute; left:30px; top:0; width:112px; overflow:hidden; text-overflow:ellipsis; font:700 14px/16px var(--te-font) }
+.te-deck .te-entry-name i, .te-deck .te-entry-figure em { font-style:normal }
+.te-deck .te-entry-name i.star { color:var(--te-accent) }
+.te-deck .te-entry-figure { position:absolute; top:0; width:94px; overflow:hidden; line-height:16px; display:flex; align-items:baseline; gap:5px }
+.te-deck .te-entry-figure:nth-of-type(1) { left:150px }
+.te-deck .te-entry-figure:nth-of-type(2) { left:246px }
+.te-deck .te-entry-figure:nth-of-type(3) { left:342px }
+.te-deck .te-entry-figure strong { color:var(--te-muted); font:600 14px/16px var(--te-font) }
+.te-deck .te-entry-figure[data-deciding] strong { color:var(--te-ink) }
+.te-deck .te-entry-figure em { color:var(--te-muted); font:500 11px/12px var(--te-font) }
+.te-deck .te-entry-pair > [data-role=te-pair-figure] { position:absolute; top:0; width:90px }
+.te-deck .te-entry-pair > [data-role=te-pair-figure]:nth-of-type(2) { left:150px }
+.te-deck .te-entry-pair > [data-role=te-pair-figure]:nth-of-type(3) { left:246px }
+.te-deck .te-entry-pair > [data-role=te-pair-figure]:nth-of-type(4) { left:342px }
+.te-deck [data-role=te-pair-figure] b { position:absolute; left:0; top:48px; font:600 19px/22px var(--te-font) }
+.te-deck [data-role=te-pair-figure] i { position:absolute; left:0; top:73px; height:4px; background:#f0f0ec }
+.te-deck [data-role=te-pair-figure] i.base { top:86px; background:#6a6a67 }
+.te-deck [data-role=te-pair-figure] small { position:absolute; left:0; top:97px; color:var(--te-muted); font:500 11px/12px var(--te-font) }
+.te-deck .te-entry-names :is(b, small) { position:absolute; left:30px; width:112px; overflow:hidden; text-overflow:ellipsis; font:700 11px/12px var(--te-font) }
+.te-deck .te-entry-names b { top:67px }
+.te-deck .te-entry-names small { top:80px; color:var(--te-muted); font-weight:500 }
+.te-deck .te-screen-title small.te-entry-note { margin:0 auto 0 10px; white-space:nowrap; font-size:11px }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar { width:3px }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-track { background:transparent }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-thumb { background:#959592; border-radius:2px }
@@ -1324,9 +1371,25 @@ button.te-first-open { cursor:pointer }
 
 .te-deck .te-effort-map circle.used-model { fill:currentColor }
 .te-deck .te-effort-map circle.unused-model { opacity:.65 }
-.te-deck .te-effort-map :is([data-role=te-model-point], [data-role=te-selected-model-ring]) circle { stroke-width:1 }
+/* #2098: the lit model is the larger solid point, white like its name; its cross splits stronger from cheaper. */
+.te-deck .te-effort-map .lit { color:var(--te-ink) }
+.te-deck .te-effort-map .lit circle.lit-model { fill:currentColor; opacity:1 }
+.te-deck .te-effort-map .lit text.model-name { fill:#f0f0ec }
+/* #2098: the lit model's name is larger than the others, at rest and with the knob turned (models.ts places it so). */
+.te-deck .te-effort-map .lit text.model-name,
+.te-deck .te-effort-map[data-view=ladder] .focus text.model-name { font-size:14px }
+/* #2098: a lit model that was not used is a ring like the other unused ones, only larger. */
+.te-deck .te-effort-map .lit circle.lit-model.unused-model { fill:var(--te-glass); stroke:#f0f0ec; stroke-width:1.6; opacity:1 }
+/* The points the lower half names are white, with their names. */
+.te-deck .te-effort-map g.answer.secondary { color:#f0f0ec; opacity:1 }
+.te-deck .te-effort-map g.answer.secondary circle { opacity:1 }
+.te-deck .te-effort-map g.answer.secondary text.model-name { fill:#f0f0ec }
+.te-deck .te-effort-map :is([data-role=te-model-point], [data-role=te-selected-model-ring], [data-role=te-lit-model], [data-role=te-level-point]) circle { stroke-width:1 }
 .te-deck .te-effort-map [data-role=te-selected-cross] { stroke-width:1; stroke-dasharray:1.5 3 }
 .te-deck .te-compare-head .te-compare-unused { flex:none; color:var(--te-muted); font-weight:500 }
 .te-deck [data-role=te-model-comparison] small { margin-left:auto }
+/* #2887: a level of the lit model that the knob can choose, on the mark or within its press area. */
+.te-deck:not(.te-panel) .te-effort-map :is([data-level], [data-level] *, [data-near-level], [data-near-level] *) { cursor:pointer!important }
+.te-deck:not(.te-panel) .te-effort-map[data-near-level] { cursor:pointer!important }
 .te-deck .te-compare-head:not([data-role=te-model-comparison]) small { flex:none }
 #cockpit.te-deck[data-kbd-nav] .te-effort-map [data-role=te-model-point]:focus circle { stroke:var(--te-ink); stroke-width:2 }

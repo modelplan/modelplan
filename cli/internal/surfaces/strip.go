@@ -23,26 +23,10 @@ func (b *builder) inRange(at *time.Time) bool {
 
 // lane is one subscription on the time strip. It reads the same run-out and return as the row and the sentence.
 func (b *builder) lane(m member) *wire.SurfaceLane {
-	if m.tool != toolNone {
+	if !m.hasQuota() {
 		return nil
 	}
-	out := &wire.SurfaceLane{Bands: []wire.SurfaceBand{}, Resets: []time.Time{}}
-	usable := true
-	for _, o := range b.outages(m) {
-		if o.from != nil {
-			if !b.inRange(o.from) {
-				break
-			}
-			out.Bands = append(out.Bands, wire.SurfaceBand{Usable: true, Until: o.from})
-		}
-		usable = false
-		if !b.inRange(o.until) {
-			break
-		}
-		out.Bands = append(out.Bands, wire.SurfaceBand{Usable: false, Until: o.until})
-		usable = true
-	}
-	out.Bands = append(out.Bands, wire.SurfaceBand{Usable: usable})
+	out := b.bands(m, b.outages(m))
 	for _, w := range m.account.Windows {
 		shown := slices.ContainsFunc(m.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID })
 		long := w.DurationSeconds != nil && *w.DurationSeconds > 86_400
@@ -52,6 +36,65 @@ func (b *builder) lane(m member) *wire.SurfaceLane {
 	}
 	slices.SortFunc(out.Resets, time.Time.Compare)
 	return out
+}
+
+// hasQuota: a subscription with a quota window. A prepaid balance, ZCode's count of MCP calls alone and a tool that was
+// never read have none, and no lane.
+func (m member) hasQuota() bool {
+	return m.tool == toolNone && !m.api() && slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool { return !mcpCount(w) })
+}
+
+// bands draws the outages from now to the end of the strip, with the announced resets of the subscription. A segment
+// says when it ends, and the last one when the quota is back past the strip; an old reading says no time.
+func (b *builder) bands(m member, outages []outage) *wire.SurfaceLane {
+	out := &wire.SurfaceLane{Bands: []wire.SurfaceBand{}, Resets: []time.Time{}}
+	timed := func(band wire.SurfaceBand, at time.Time, forecast bool) wire.SurfaceBand {
+		if !m.old() {
+			band.Time, band.TimeShort = b.laneTime(at, forecast)
+		}
+		return band
+	}
+	usable := true
+	var beyond *time.Time
+	for _, o := range outages {
+		if o.from != nil {
+			if !b.inRange(o.from) {
+				break
+			}
+			// A usable segment ends at a projected run-out.
+			out.Bands = append(out.Bands, timed(wire.SurfaceBand{Usable: true, Until: o.from}, *o.from, true))
+		}
+		usable = false
+		if !b.inRange(o.until) {
+			beyond = o.until
+			break
+		}
+		out.Bands = append(out.Bands, timed(wire.SurfaceBand{Usable: false, Until: o.until}, *o.until, false))
+		usable = true
+	}
+	last := wire.SurfaceBand{Usable: usable}
+	if beyond != nil && beyond.After(b.in.Now) {
+		last = timed(last, *beyond, false)
+	}
+	out.Bands = append(out.Bands, last)
+	for _, a := range b.announcements(m) {
+		out.Announced = append(out.Announced, a.at.UTC())
+	}
+	return out
+}
+
+// laneTime is the end of a segment: the time as the sentence writes it, and shorter the clock alone where the day ticks
+// of seven days say which day, else the date alone. A forecast is rounded down to the quarter hour (D759).
+func (b *builder) laneTime(at time.Time, forecast bool) (full, short *rows.Text) {
+	if forecast {
+		at = at.Truncate(15 * time.Minute)
+	}
+	whole, local := b.when(at, false), at.In(b.in.Zone)
+	brief := same(local.Format("15:04"))
+	if days := -b.daysSince(at); days != 0 && (b.monthly || days > 6) {
+		brief = text(local.Format("1月2日"), local.Format("Jan 2"))
+	}
+	return &whole, &brief
 }
 
 // outages are the times in which the subscription cannot be used, in order and apart from each other: now until the
@@ -101,9 +144,9 @@ func (b *builder) outages(m member) []outage {
 	return apart
 }
 
-// days label the strip: "Now" at its left edge, then each following day at its local noon. Thirty days name their Mondays.
+// days label the strip: "now" at its left edge, then each following day at its local noon. Thirty days name their Mondays.
 func (b *builder) days() []wire.SurfaceDay {
-	out := []wire.SurfaceDay{{Label: text("现在", "Now")}}
+	out := []wire.SurfaceDay{{Label: text("今", "now")}}
 	y, m, d := b.in.Now.In(b.in.Zone).Date()
 	b.wake(time.Date(y, m, d+1, 0, 0, 0, 0, b.in.Zone))
 	for i := 1; i <= int(b.reach()/(24*time.Hour)); i++ {
