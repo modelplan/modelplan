@@ -657,23 +657,25 @@ import ModelPlanWire
     }
     /// The vendor's own mark, drawn in the label colour like the rest of the page; two letters
     /// when no checked mark is available (as on the Quota Gauges, G3-32).
-    private func markView(_ tool: String) -> NSView {
+    private func markView(_ tool: String) -> NSView { Self.markView(tool, image: markImage?(tool)) }
+    /// The mark a row draws: the app's artwork, or two letters where there is none. The paused rows' capture draws it too.
+    static func markView(_ tool: String, image: NSImage?) -> NSView {
         let view: NSView
-        if let image = markImage?(tool) {
+        if let image {
             // A template mark follows the label colour; a coloured one keeps its own colours.
             let imageView = NSImageView(image: image); imageView.imageScaling = .scaleProportionallyUpOrDown
             imageView.contentTintColor = image.isTemplate ? .labelColor : nil
             view = imageView
         } else {
-            let letters = NSTextField(labelWithString: String(Self.toolName(tool).english.prefix(2)))
+            let letters = NSTextField(labelWithString: String(toolName(tool).english.prefix(2)))
             letters.font = .systemFont(ofSize: 10, weight: .semibold); letters.alignment = .center
             letters.textColor = .secondaryLabelColor
             view = letters
         }
         view.setAccessibilityElement(false); view.setAccessibilityIdentifier("scope.mark." + tool)
         view.translatesAutoresizingMaskIntoConstraints = false
-        view.widthAnchor.constraint(equalToConstant: Self.markSize).isActive = true
-        view.heightAnchor.constraint(equalToConstant: Self.markSize).isActive = true
+        view.widthAnchor.constraint(equalToConstant: markSize).isActive = true
+        view.heightAnchor.constraint(equalToConstant: markSize).isActive = true
         return view
     }
     /// Display names follow the engine's row titles. Public for the cockpit's detection list (b8-owner-55).

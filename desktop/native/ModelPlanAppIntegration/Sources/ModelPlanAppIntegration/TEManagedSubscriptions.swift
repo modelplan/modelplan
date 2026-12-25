@@ -148,7 +148,7 @@ import ModelPlanWire
                 let readRoute = found?.readRoute
                 let source = readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
                     tool?.routes.first(where: Self.localQuotaRoutes.contains)
-                if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(cause) { status = "signed-out" }
+                if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(fixCause) { status = "signed-out" }
                 else if tool?.block == .unsupportedLogin || found?.source == .unavailable || found?.source == .readerDisabled ||
                             (!cause.isEmpty && found?.source == .stale) { status = "failed" }
                 else if reading { status = "reading" }

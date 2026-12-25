@@ -112,6 +112,25 @@ import XCTest
         }
     }
 
+    /// #3001: beside its link while the sentence takes at most two lines there, else under it.
+    func testASentenceOfMoreThanTwoLinesHasItsLinkUnderIt() {
+        for (sentence, under) in [("Not signed in.", false),
+                                  (String(repeating: "The reading could not reach the provider. ", count: 6), true)] {
+            let reason = NSTextField(wrappingLabelWithString: sentence)
+            reason.font = .systemFont(ofSize: SettingsGrid.statusFont)
+            let link = NSButton(title: "Try again", target: nil, action: nil)
+            let line = SubscriptionStatusLine(reason: reason, links: [link])
+            line.frame = NSRect(x: 0, y: 0, width: 360, height: 200)
+            line.layout()
+            if under {
+                XCTAssertGreaterThanOrEqual(link.frame.minY, reason.frame.maxY, sentence)
+                XCTAssertEqual(link.frame.minX, 0, accuracy: 0.5)
+            } else {
+                XCTAssertGreaterThanOrEqual(link.frame.minX, reason.frame.maxX, sentence)
+            }
+        }
+    }
+
     func testTheLongestReasonBesideTheLongestLinkMovesTheLinksBelow() throws {
         let rows = tableRows()
         for language in [SettingsLanguage.chinese, .english] {

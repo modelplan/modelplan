@@ -49,10 +49,6 @@ import XCTest
             ("kiro", "Kiro", "not_signed_in",
              .init("Never read successfully; automatic reading is paused. Last try: not signed in.", "从未读取成功，已暂停自动读取。上次尝试：未登录。"),
              .init("Sign in to kiro-cli", "登录 Kiro 命令行工具"), .explain),
-            ("cursor", "Cursor", "network",
-             .init("Never read successfully; automatic reading is paused. Last try: the reading could not reach the provider.",
-                   "从未读取成功，已暂停自动读取。上次尝试：无法连接服务商。"),
-             .init("Check the connection, then retry", "检查连接后重试"), .retry),
         ]
         for item in cases {
             let built = model(paused(item.tool, item.name, lastCause: item.cause))
@@ -76,6 +72,31 @@ import XCTest
                 _ = try button(view, "subscriptions.switchOff." + item.tool)
                 own.invoke?()
                 XCTAssertEqual(pressed, [item.target], "the host gets the cause's own step, not \"Try again\"")
+            }
+        }
+    }
+
+    /// One retry link: where the cause's own button would only read again, the row keeps "Try again" alone.
+    func testACauseWhoseButtonOnlyReadsAgainAddsNoSecondLink() throws {
+        let cases: [(cause: String, line: SettingsText)] = [
+            ("network", .init("Never read successfully; automatic reading is paused. Last try: the reading could not reach the provider.",
+                              "从未读取成功，已暂停自动读取。上次尝试：无法连接服务商。")),
+            ("http_429", .init("Never read successfully; automatic reading is paused. Last try: the provider is receiving too many requests.",
+                               "从未读取成功，已暂停自动读取。上次尝试：服务商请求过于频繁。")),
+        ]
+        for item in cases {
+            let built = model(paused(lastCause: item.cause))
+            let row = try XCTUnwrap(built.added.first)
+            XCTAssertEqual(row.status, item.line)
+            XCTAssertEqual(row.capability?.line, item.line)
+            XCTAssertEqual(row.capability?.diagnosis, "cursor · never_read · \(item.cause)")
+            for language in [SettingsLanguage.english, .chinese] {
+                let view = SubscriptionRowsView(.init(model: built, language: language, mark: { _ in NSView() }, toolName: { _ in .init("", "") },
+                    lockedReason: { _ in nil }, canMutate: true, canSave: true, canResetOrder: false, fixAvailable: { _ in true },
+                    notInstalledExpanded: false, notices: [:], handlers: .init(), highlightedID: nil, mayRead: { _ in true }))
+                XCTAssertNil(find(view, "subscriptions.causeFix.cursor"), item.cause)
+                XCTAssertEqual(try button(view, "subscriptions.fix.cursor").title, language == .english ? "Try again" : "再试一次")
+                _ = try button(view, "subscriptions.switchOff.cursor")
             }
         }
     }

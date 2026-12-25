@@ -459,6 +459,21 @@ import ModelPlanWire
         }
     }
 
+    /// #3001: a connection that closed gave no cause, so Diagnostics does not say the service exited: not on a paused row,
+    /// not on an unpaused one, and not in the recent refreshes, which word their reason the same way.
+    func testDiagnosticsStatesNoCauseItDoesNotKnow() {
+        let paused = SettingsSubscription(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable,
+                                          causeCode: "never_read", tool: "cursor", lastCauseCode: "closed")
+        let unpaused = SettingsSubscription(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable,
+                                            causeCode: "closed", tool: "cursor")
+        for reader in [paused, unpaused] {
+            XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .chinese), "读不到 · 原因未知")
+            XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .english), "Can't read · Unknown reason")
+        }
+        XCTAssertEqual(TEDiagnosticsSection.shortReason("closed", tool: "", text: TESettingsText(english: false)), "原因未知")
+        XCTAssertEqual(TEDiagnosticsSection.shortReason("closed", tool: "", text: TESettingsText(english: true)), "Unknown reason")
+    }
+
     /// Every word the reader table can draw fits its own column in both languages, so no cell is cut with "…".
     func testDiagnosticsReaderWordsFitTheirColumns() {
         let original = TEWindowFrame.latinFont
@@ -907,8 +922,8 @@ import ModelPlanWire
         try capturePausedRows(to: out)
     }
 
-    /// #3001: the Subscriptions rows of paused tools at the smallest window's pane width, in both languages. This test is
-    /// the one opt-in capture a pull request runs from its own head (design-captures id 2404-te-settings-pages).
+    /// #3001: the Subscriptions rows of paused tools at the smallest window's pane width, in both languages, light and
+    /// dark, with the app's maker marks and the reason an unverified row is locked. This test is the one opt-in capture a pull request runs from its own head (design-captures id 2404-te-settings-pages).
     private func capturePausedRows(to out: URL) throws {
         let width = SettingsWindowController.minimumPaneWidth - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
         let paused = [("kiro", "Kiro", "not_signed_in"), ("cursor", "Cursor", "network"), ("copilot", "GitHub Copilot", "closed")]
@@ -918,14 +933,21 @@ import ModelPlanWire
         }
         let model = SubscriptionRowModel.build(subscriptions: subscriptions, orderedIDs: paused.map { $0.0 }, hiddenIDs: [], tools: [],
                                                facts: [:], isReading: { _ in true }, name: { .init($0, $0) })
-        for (language, suffix) in [(SettingsLanguage.english, "en"), (SettingsLanguage.chinese, "zh")] {
-            let view = SubscriptionRowsView(.init(model: model, language: language, mark: { _ in NSView() }, toolName: { _ in .init("", "") },
-                lockedReason: { _ in nil }, canMutate: true, canSave: true, canResetOrder: false, fixAvailable: { _ in true },
-                notInstalledExpanded: false, notices: [:], handlers: .init(), highlightedID: nil, mayRead: { _ in true }))
+        for item in paused { XCTAssertNotNil(ScopeConsentMarks.image(for: item.0), "the picture shows the maker mark of \(item.0)") }
+        let looks: [(language: SettingsLanguage, appearance: NSAppearance.Name, suffix: String)] = [
+            (.english, .aqua, "en-light"), (.english, .darkAqua, "en-dark"),
+            (.chinese, .aqua, "zh-light"), (.chinese, .darkAqua, "zh-dark"),
+        ]
+        for (language, appearance, suffix) in looks {
+            let view = SubscriptionRowsView(.init(model: model, language: language,
+                mark: { SettingsScopeConsentView.markView($0, image: ScopeConsentMarks.image(for: $0)) }, toolName: { _ in .init("", "") },
+                lockedReason: { id in subscriptions.first { $0.id == id }?.persistenceDisabledReason }, canMutate: true, canSave: true,
+                canResetOrder: false, fixAvailable: { _ in true }, notInstalledExpanded: false, notices: [:], handlers: .init(),
+                highlightedID: nil, mayRead: { _ in true }))
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 420), styleMask: [.titled], backing: .buffered,
                                   defer: false)
             window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: .aqua)
+            window.appearance = NSAppearance(named: appearance)
             defer { window.close() }
             let content = try XCTUnwrap(window.contentView)
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -935,6 +957,8 @@ import ModelPlanWire
                                          view.widthAnchor.constraint(equalToConstant: width)])
             // A status line's height follows the width the first pass gives it.
             content.layoutSubtreeIfNeeded(); content.layoutSubtreeIfNeeded()
+            window.setContentSize(NSSize(width: width, height: view.frame.height.rounded(.up)))
+            content.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
             let chrome = try XCTUnwrap(content.superview)
             let bitmap = try XCTUnwrap(chrome.bitmapImageRepForCachingDisplay(in: chrome.bounds))
