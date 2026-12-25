@@ -109,6 +109,15 @@ public struct SettingsCommittedEdit: Sendable {
 
 public enum SettingsEditorError: Error, Equatable { case notLoaded, editInProgress, subscriptionUnavailable, staleContext, actionUnavailable }
 
+extension SettingsEditor {
+    /// What a Settings window says when a save was refused; both windows say it in these words (#3151).
+    public nonisolated static func saveFailure(_ error: any Error) -> SettingsText {
+        (error as? SettingsError) == .staleRevision || (error as? SettingsEditorError) == .staleContext
+            ? .init("Settings changed elsewhere. Review the current value and try again.", "设置已在别处更新，请检查当前值后重试。")
+            : .init("Could not save this change. The saved settings are retained.", "无法保存此次更改，已保留原设置。")
+    }
+}
+
 /// One presenter over the app's existing store. No service calls or second preference file.
 @MainActor public final class SettingsEditor {
     public let store: SettingsStore

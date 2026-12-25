@@ -4,6 +4,7 @@ import XCTest
 @testable import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -120,7 +121,7 @@ private actor G345Engine: EngineClient {
         json["projection"] = projection
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
     }
-    private func launch(locale: String, denied: Set<String> = [], dock: Bool = false, browserOnlyTool: Bool = false, codexReads: Bool = false, openCode: Bool = false, openCodeGoKey: Bool = false) async throws -> (EngineDockMenuApplication, G345Engine) {
+    private func launch(locale: String, denied: Set<String> = [], dock: Bool = false, browserOnlyTool: Bool = false, codexReads: Bool = false, openCode: Bool = false, openCodeGoKey: Bool = false, formerWindow: Bool = true) async throws -> (EngineDockMenuApplication, G345Engine) {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("g345-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
@@ -132,6 +133,7 @@ private actor G345Engine: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]),
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             makeClient: { _, target in let value = G345Engine(store: target, facts: consent, rows: snapshot, rowsAfterAllow: after); holder.engine = value; return value }, activateSettings: {})
+        if formerWindow { app.settingsHost.opensNewWindow = false } // #3151: these journeys read the former window
         await app.prepare(); await app.composition.start()
         let controller = app.scopeConsentEntry.controller
         for _ in 0..<500 where controller.facts == nil || controller.rowsSummary == nil { try await Task.sleep(for: .milliseconds(10)) }
@@ -402,5 +404,30 @@ private actor G345Engine: EngineClient {
             let status = try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == "scope.settings.status.kimi" } as? NSTextField)
             XCTAssertTrue(status.stringValue.contains(reason), locale)
         }
+    }
+
+    /// #3151, #2976: while setup waits, the icon's About opens the new Settings window. A build without the first-run page
+    /// continues in that window's Subscriptions section, where every tool has its own switch.
+    func testSetupEntriesOpenTheNewSettingsWindow() async throws {
+        struct NoStore: Error {}
+        let (app, engine) = try await launch(locale: "en-US", formerWindow: false)
+        app.firstRunConsentGate = .init { _ in throw NoStore() }
+        addTeardownBlock { @MainActor in app.settingsHost.suspend() }
+        func shows(_ key: String) async throws {
+            func section() -> String? { (app.settingsHost.window?.contentView as? TEWindowFrame)?.selectedSection }
+            for _ in 0..<300 where section() != key { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(section(), key)
+        }
+        await app.beginSetupAtLaunch()
+        XCTAssertTrue(app.setupActive)
+        app.renderMenu()
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == "About ModelPlan" }))
+        try await shows("section-about")
+        app.firstRunConsentGate = nil
+        await app.reopenSetup()
+        try await shows("section-subs")
+        let grants = await engine.grants
+        XCTAssertTrue(grants.isEmpty, "opening the page allows nothing")
     }
 }

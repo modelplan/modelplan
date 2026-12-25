@@ -228,6 +228,8 @@
           "S04FirstUseHintJourneyTests",
           "SET905ShortcutRegistrationJourneyTests",
           "SET926SystemFallbackJourneyTests",
+          "SettingsEntryJourneyTests",
+          "SettingsWindowCaptureTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
@@ -319,7 +321,9 @@
           "SET918NotificationKindsJourneyTests",
           "SET926CacheHintsJourneyTests",
           "SET926SystemFallbackJourneyTests",
+          "SettingsEntryJourneyTests",
           "SettingsPluginsRefreshTests",
+          "SettingsWindowCaptureTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
@@ -429,6 +433,7 @@
           "NightOnlyCockpitTests",
           "NormalEntryActivityTests",
           "ReaderKeyNormalEntryTests",
+          "SettingsEntryJourneyTests",
           "SettingsPluginsRefreshTests",
           "TEApprovedBehaviourTests",
           "TEGlanceFinishTests",
@@ -525,7 +530,7 @@
       "area": "settings",
       "paths": [
         "desktop/native/ModelPlanSettings/Sources/**",
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{SettingsApplication,SettingsWindowHost,SettingsNotificationAuthorization}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{SettingsApplication,SettingsWindowHost,SettingsNotificationAuthorization,TENotificationsSection,SettingsFramePreview,TEGeneralSection,TEAboutSection,TESubscriptionsSection,TEPrivacySection}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -539,7 +544,10 @@
           "SET918NotificationKindsJourneyTests",
           "SET926CacheHintsJourneyTests",
           "SET926SystemFallbackJourneyTests",
+          "SettingsEntryJourneyTests",
           "StatusHelpMenuTests",
+          "TEGeneralSectionTests",
+          "TENotificationsSectionTests",
           "WidgetControlsSettingsJourneyTests"
         ],
         "settings": [
@@ -548,6 +556,7 @@
           "PrivacyWindowTests",
           "SettingsB5GridTests",
           "SettingsDiagramReducedMotionTests",
+          "SettingsEmbeddedPanesTests",
           "SettingsLayoutOffscreenTests",
           "SettingsScopeConsentLayoutSettleTests"
         ]
