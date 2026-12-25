@@ -79,6 +79,9 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 - A mark and the row's expected failure in its state spec go together. A mark without one, and an expected failure on a row without
   the key, fail the unit test `desktop/tests/cockpit/unit/state-table-marks.test.mjs`. So a pull request that repairs a difference
   deletes the key and the expected failure, and neither goes alone. `widget.json`, whose checks are native tests, is not judged.
+- A table that goes ahead of the code marks the row, and the tests read the mark: each state spec expects the difference in its
+  own check, and a `code_differs` that ends in `[differs: engine]` or `[differs: native]` makes the engine's or the native table
+  tests expect it and turns them red once the code meets the row.
 - A pull request that changes only these names its decision issue in the body, and the reviewer App compares the two. It needs no Mac
   job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records (a removed decision test still does).
 - The void list above goes when its last reader is gone.
