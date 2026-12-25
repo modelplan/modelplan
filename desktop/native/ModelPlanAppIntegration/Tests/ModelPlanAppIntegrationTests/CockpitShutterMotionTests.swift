@@ -158,9 +158,11 @@ import XCTest
     window.setFrameOrigin(.init(x: window.frame.minX, y: fixture.usable.maxY - 50 - closedHeight))
     let before = window.frame
     let band = ((253 - CockpitShellLayout.closedSlabBand) * (try web(window).pageZoom)).rounded(.down)
-    let opening = try await measureToggle(fixture, window) { samples in
-      samples.contains { $0.frame.minY < before.minY - 1 && $0.frame.minY > window.frame.minY + 1 }
+    func partway(_ samples: [Sample]) -> Bool {
+      let end = window.frame.minY
+      return samples.contains { $0.frame.minY < before.minY - 1 && $0.frame.minY > end + 1 }
     }
+    let opening = try await measureToggle(fixture, window, between: partway)
     XCTAssertEqual(window.frame.maxY, fixture.usable.maxY, accuracy: 0.5, "the porthole opens to the top of the usable area")
     XCTAssertEqual(before.minY - window.frame.minY, band - 50, accuracy: 0.5, "the body came down by the shortfall only")
     XCTAssertTrue(opening.motion.passed, "in one motion: \(opening.motion.report); \(opening.samples.map(\.frame.minY))")
@@ -202,9 +204,10 @@ import XCTest
     try await Task.sleep(for: .milliseconds(400))
     let start = window.frame
     let band = ((253 - CockpitShellLayout.closedSlabBand) * (try web(window).pageZoom)).rounded(.down)
-    let closing = try await measureToggle(fixture, window, holdingMain: { $0 == 1 ? 0.4 : nil }) { samples in
+    func partway(_ samples: [Sample]) -> Bool {
       samples.contains { $0.frame.minY > start.minY + 1 && $0.frame.minY < start.minY + band - 1 }
     }
+    let closing = try await measureToggle(fixture, window, holdingMain: { $0 == 1 ? 0.4 : nil }, between: partway)
     XCTAssertEqual(closing.motion.verdicts.first, .held, closing.motion.report)
     XCTAssertTrue(closing.motion.passed, closing.motion.report)
     XCTAssertEqual(window.frame.minY - start.minY, band, accuracy: 0.5, "the body rose by the porthole band")

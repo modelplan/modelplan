@@ -24,7 +24,7 @@ struct MotionCheck {
   mutating func record(between: Bool, at times: [ContinuousClock.Instant]) {
     let measured = zip(times, times.dropFirst()).map { $0.duration(to: $1) }
     gaps.append(measured)
-    verdicts.append(between ? .moved : measured.allSatisfy { $0 < motion } ? .jumped : .held)
+    verdicts.append(between ? .moved : measured.allSatisfy({ $0 < motion }) ? .jumped : .held)
   }
 
   /// For the failure message: every try's verdict and the gaps between its samples.
