@@ -345,7 +345,11 @@
         "deck-models-no-chart-silver-en-US.png",
         "deck-models-no-chart-silver-zh-CN.png",
         "deck-models-no-chart-black-en-US.png",
-        "deck-models-no-chart-black-zh-CN.png"
+        "deck-models-no-chart-black-zh-CN.png",
+        "deck-models-mixed-history-silver-en-US.png",
+        "deck-models-mixed-history-silver-zh-CN.png",
+        "deck-models-mixed-history-black-en-US.png",
+        "deck-models-mixed-history-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
