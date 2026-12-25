@@ -202,15 +202,18 @@ final class TEDeckAluminiumTests: XCTestCase {
     }
   }
 
-  /// A key is low: its shadow hugs the foot and is gone within two points. The knob cap stands higher and throws a longer one.
+  /// A key is low: its shadow hugs the foot, still shows two points below the key and is gone three points below it. The knob
+  /// cap stands higher and throws a longer one.
   func testKeyShadowIsShortAndTheKnobShadowIsNot() throws {
     let r = try renderer()
     for theme in TEShellScene.themes {
       let image = try r.render(TEShellScene.bundled(theme))
       // The plate between two number keys, from the lower edge of the upper one at y 504 (2x).
-      let foot = mean(image, [188, 505, 72, 2])[1], near = mean(image, [188, 508, 72, 3])[1], open = mean(image, [188, 513, 72, 3])[1]
+      let foot = mean(image, [188, 505, 72, 2])[1], two = mean(image, [188, 508, 72, 1])[1]
+      let three = mean(image, [188, 510, 72, 3])[1], open = mean(image, [188, 513, 72, 3])[1]
       XCTAssertLessThan(foot, 0.8 * open, "\(theme): the foot of the key is dark")
-      XCTAssertEqual(near, open, accuracy: 2, "\(theme): the plate is clear two points below the key")
+      XCTAssertLessThan(two, 0.96 * open, "\(theme): the shadow still shows two points below the key")
+      XCTAssertEqual(three, open, accuracy: 2, "\(theme): the plate is clear three points below the key")
       let ring = mean(image, [1072, 1104, 16, 16])[1], under = mean(image, [1118, 1120, 16, 6])[1]
       XCTAssertLessThan(under, 0.8 * ring, "\(theme): the ring lies in the shadow of the cap")
     }
@@ -246,7 +249,8 @@ final class TEDeckAluminiumTests: XCTestCase {
           cells: (0..<4).map { CGRect(x: 0, y: 26 + 58 * $0, width: 56, height: 56) })
   }
 
-  /// Mean colours of Glance and the edge widget at 2x, as the approved material reference draws them.
+  /// Mean colours of Glance and the edge widget at 2x, as the approved material reference draws them. The one patch in a key's
+  /// cast shadow (394, 90) follows the longer shadow of #3291 instead.
   @MainActor
   func testGlanceAndTheWidgetMatchTheApprovedMaterial() throws {
     let r = try renderer()
@@ -254,7 +258,7 @@ final class TEDeckAluminiumTests: XCTestCase {
     let glance: [Patch] = [
       ([20, 8, 40, 16], [213.32, 214.34, 215.36], [59.64, 60.69, 62.87]),
       ([632, 36, 60, 12], [105.68, 106.56, 107.45], [54.60, 55.43, 58.33]),
-      ([394, 90, 80, 4], [196.20, 197.12, 198.04], [49.77, 50.68, 52.50]),
+      ([394, 90, 80, 4], [182.68, 183.54, 184.40], [45.17, 46.00, 47.65]),
       ([300, 0, 60, 3], [206.33, 207.30, 208.31], [96.22, 97.96, 101.49]),
       ([2, 300, 3, 60], [211.98, 213.01, 214.02], [58.18, 59.23, 61.38]),
       ([729, 300, 3, 60], [193.24, 194.21, 195.13], [37.08, 37.83, 39.13]),

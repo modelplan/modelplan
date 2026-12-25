@@ -216,7 +216,7 @@
    "shadow.key.thumbHeight": -0.3,
    "shadow.key.ringHeight": 3.2,
    "shadow.key.lowHeight": 0.45,
-   "shadow.key.capHeight": 1.6,
+   "shadow.key.capHeight": 2.2,
    "shadow.key.maxTravel": 16.45,
    "shadow.glass.height": 2.4,
    "shadow.glass.gain": 0.19,
@@ -435,7 +435,7 @@
    }
   },
   "surfaces": {
-   "note": "What a surface changes in the params above; there is no other difference. Glance and the edge widget: how far the light falls, its even slope, and on the widget the width of the bright line and the reach of the corner highlight (TECompactPlate). Settings windows: no fall and no slope, because small text is printed all over the plate (TEWindowFrame).",
+   "note": "What a surface changes in the params above; there is no other difference. Glance and the edge widget: how far the light falls, its even slope, and on the widget the width of the bright line and the reach of the corner highlight (TECompactPlate). Settings windows: no fall and no slope, because small text is printed all over the plate, and their keys keep the shorter shadow (TEWindowFrame).",
    "glance": {
     "silver": {
      "fall.across": 0.02,
@@ -464,11 +464,13 @@
    "window": {
     "silver": {
      "fall.across": 0,
-     "fall.depth": 0
+     "fall.depth": 0,
+     "shadow.key.capHeight": 1.6
     },
     "black": {
      "fall.across": 0,
-     "fall.depth": 0
+     "fall.depth": 0,
+     "shadow.key.capHeight": 1.6
     }
    }
   }
