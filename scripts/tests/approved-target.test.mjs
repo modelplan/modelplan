@@ -425,12 +425,28 @@ test("#3052: ISSUE_CHECK=off switches the issue question off and leaves the targ
   const off = run("off");
   assert.equal(off.status, 0, off.log);
   assert.match(off.log, /::notice::The repository variable ISSUE_CHECK is off/);
+  assert.equal(off.log.match(/Approved target of #7/g).length, 1, "the step's look at the rule does not run it");
   assert.equal(requests().length, 0);
   for (const value of ["", "on", "false"]) assert.equal(run(value).status, 1, value);
   f.merge({ [ADR]: "new\n", ...code() });
   const mixed = run("off");
   assert.equal(mixed.status, 1);
   assert.match(mixed.log, /changes the approved target/);
+});
+
+test("#3052: ISSUE_CHECK=off also covers a rule that does not load", (t) => {
+  for (const [why, rule] of [["a syntax error", "const = ;\n"], ["a missing export", 'import { nothing } from "node:fs";\n'], ["a throw at the top", 'throw new Error("broken rule");\n']]) {
+    const f = fixture(t, { rule });
+    const base = f.git("rev-parse", "main");
+    f.git("update-ref", "refs/remotes/origin/main", base);
+    f.merge(code());
+    for (const event of [pullEvent(), { merge_group: { base_sha: base } }]) {
+      const off = f.step(event, { ISSUE_CHECK: "off" });
+      assert.equal(off.status, 0, `${why}: ${off.log}`);
+      assert.match(off.log, /::warning title=approved target \(#3052\)::ISSUE_CHECK is off and the rule does not load/, why);
+      for (const value of ["", "on"]) assert.notEqual(f.step(event, { ISSUE_CHECK: value }).status, 0, `${why}, switch "${value}"`);
+    }
+  }
 });
 
 // ---- pull requests of this repository's own workflows ----
@@ -589,6 +605,47 @@ test("#3052: a lasting outage lets a merge group pass with a warning, and only a
   assert.notEqual(event.status, 0, event.log);
 });
 
+// An error GitHub gives inside one issue, as for a blocker it may not show.
+const refused = (n) => ({ type: "FORBIDDEN", path: ["repository", `i${n}`, "blockedBy", "nodes", 0] });
+const REFUSED = /could not be read from GitHub \(GraphQL error FORBIDDEN\)/;
+
+test("#3052: an error on an issue that is only mentioned costs no other issue its question", (t) => {
+  const f = queued(t);
+  f.git("commit", "-q", "--amend", "-m", "Merge pull request #8 from modelplan/claude/b\n\nIssue #6 (see #9, after #5)");
+  const mentioned = (five) => pair({ issues: [issue(5, five), issue(6), issue(9)], errors: [refused(9)] });
+  const green = f.run(mentioned());
+  assert.equal(green.status, 0, green.log);
+  assert.doesNotMatch(green.log, /::warning/);
+  assert.match(green.log, /Issue of #7: open/);
+  assert.match(green.log, /Issue of #8: open/);
+  const red = f.run(mentioned({ state: "CLOSED" }));
+  assert.equal(red.status, 1, red.log);
+  assert.match(red.log, /::error [^\n]*Pull request #7: Issue #5 is closed/);
+  // On a pull request: the event's body named #9, the current one names #5.
+  const g = onPull(t);
+  g.green("the event's old issue", world({ issues: [issue(5), issue(9)], errors: [refused(9)] }), "Closes #9");
+});
+
+test("#3052: an error on the issue a body names is a failed read of that issue", (t) => {
+  const f = queued(t);
+  const passed = f.run(pair({ errors: [refused(5)] }));
+  assert.equal(passed.status, 0, passed.log);
+  assert.match(passed.log, /::warning [^\n]*GraphQL error FORBIDDEN/);
+  assert.doesNotMatch(passed.log, /Issue of #7/);
+  // The other pull request of the group is still asked.
+  const other = f.run(pair({ issues: [issue(5), issue(6, { state: "CLOSED" })], errors: [refused(5)] }));
+  assert.equal(other.status, 1, other.log);
+  assert.match(other.log, /::warning [^\n]*GraphQL error FORBIDDEN/);
+  assert.match(other.log, /::error [^\n]*Pull request #8: Issue #6 is closed/);
+  const { red } = onPull(t);
+  red("named by event and body", world({ errors: [refused(5)] }), REFUSED);
+  assert.equal(requests().length, 1);
+  red("named since the event", world({ errors: [refused(5)] }), REFUSED, "Closes #9");
+  assert.equal(requests().length, 2);
+  // An error on a pull request, or on nothing in particular, still fails the whole read.
+  for (const error of [{ type: "FORBIDDEN", path: ["repository", "p7", "author"] }, { type: "FORBIDDEN" }]) red(JSON.stringify(error), world({ errors: [error] }), REFUSED);
+});
+
 test("#3052: the start of work asks the same questions of an issue", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "approved-target-start-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -606,6 +663,13 @@ test("#3052: the start of work asks the same questions of an issue", (t) => {
   assert.equal(bad.status, 1);
   assert.equal(bad.log.match(/::error/g).length, 4, bad.log);
   assert.equal(start(world({ status: 500 }), "--issue", "5").status, 1);
+  // An error on the issue is a failed read, also when it takes the whole node: not "is not an issue".
+  for (const state of [world({ errors: [refused(5)] }), world({ issues: [], errors: [{ type: "FORBIDDEN", path: ["repository", "i5"] }] })]) {
+    const run = start(state, "--issue", "5");
+    assert.equal(run.status, 1, run.log);
+    assert.match(run.log, REFUSED);
+    assert.doesNotMatch(run.log, /is not an issue/);
+  }
   for (const args of [["--issue"], ["--issue", "x"], ["--isue", "5"]]) assert.notEqual(start(world(), ...args).status, 0, args.join(" "));
 });
 
