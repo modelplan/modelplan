@@ -1,0 +1,34 @@
+{
+ "widget": {
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/StaticDockPreviewHost.swift": 82,
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEWidgetMediumFace.swift": 3,
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/WidgetEmptyReason.swift": 7,
+  "ModelPlanDock/Native/DockInstrumentView.swift": 14,
+  "ModelPlanDock/Native/DockTEStrip.swift": 5,
+  "ModelPlanDock/Native/TEWidgetFace.swift": 22,
+  "ModelPlanDock/Logic/DockBindingWindow.swift": 3,
+  "ModelPlanDock/Logic/TEWidgetCaption.swift": 19,
+  "ModelPlanDock/Logic/TEWidgetReturnTime.swift": 2
+ },
+ "hoverCard": {
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockContentProvider.swift": 61,
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityUnboundDockRows.swift": 50,
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityDockObservation.swift": 13,
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineResetEventWording.swift": 31,
+  "ModelPlanSettings/Sources/ModelPlanSettings/WidgetCardText.swift": 22,
+  "ModelPlanDock/Logic/DockCardContent.swift": 2,
+  "ModelPlanDock/Logic/DockInstrumentModel.swift": 20,
+  "ModelPlanDock/Logic/DockNextBlock.swift": 24,
+  "ModelPlanDock/Logic/RunOutWording.swift": 3,
+  "ModelPlanDock/Native/DockCardView.swift": 3
+ },
+ "menus": {
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockMenuApplication.swift": 62,
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockMenuComposition.swift": 5,
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityMenuBar.swift": 2,
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineMenuBarTitle.swift": 1,
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/MenuAlertLine.swift": 1,
+  "ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/ProviderDiagnosticSummary.swift": 5,
+  "ModelPlanSettings/Sources/ModelPlanSettings/AlertSentence.swift": 23
+ }
+}
