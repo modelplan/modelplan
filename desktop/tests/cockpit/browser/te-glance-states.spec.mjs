@@ -159,6 +159,7 @@ const state = (id, ...checks) => { STATES[id] = checks; };
 const check = (name, run, differs = {}) => ({ name, run, differs });
 const both = by => ({ en: by, 'zh-CN': by });
 const FOLLOW_UP = 'follow-up of #3020';
+const PACE_FIRST = '#3260';
 
 state('top-key-full-panel',
   check('words', async (page, locale) => {
@@ -734,6 +735,9 @@ state('conclusion-run-out',
     const [line, pace] = fact('conclusion-run-out', locale, 0, named('Kimi')).split(/(?=\(|（)/);
     await says(conclusion(page), line);
     await expect(conclusion(page).locator('[data-role=glance-basis]')).toHaveText(pace);
+  }, both(PACE_FIRST)),
+  check('"!" on the row', async (page, locale) => {
+    await open(page, locale, runOut('Kimi'));
     await expect(rows(page).first().locator('.te-warning')).toHaveCount(1);
   }),
   check('no calm sentence', async (page, locale) => {
