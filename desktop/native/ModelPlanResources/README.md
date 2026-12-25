@@ -30,3 +30,6 @@ a faint cached segment, inner = CPU) and the card onto `DockCardRow`; that wirin
 ```sh
 swift test --package-path desktop/native/ModelPlanResources
 ```
+
+Checks run these tests in the native job, through the test target the `desktop/native` manifest declares for the same
+directory (#3298).
