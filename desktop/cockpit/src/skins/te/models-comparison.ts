@@ -12,6 +12,8 @@ type ComparisonModel = {
   usedEfforts?: ReadonlySet<string>;
   /** Listed only because "show all models" is on: drawn, never what the verdict or an answer is chosen from. */
   extra?: boolean;
+  /** Left out by a capped ranking: compared, and drawn only where an answer names it or it is lit. */
+  useUnknown?: boolean;
 };
 
 type Options = {
@@ -149,7 +151,10 @@ export function buildModelsComparison(models: readonly ComparisonModel[], option
   let points = candidates.map(({ point }) => point);
   if (!single && !showAll) {
     const places = new Set(unusedPlaces(points, named, base));
-    points = points.filter(point => point.used || point === base || places.has(point));
+    // A ring offers a model nobody ran, which cannot be said of one a capped ranking left out.
+    const unknown = new Set(candidates.flatMap(({ point, entry }) => entry.useUnknown ? [point] : []));
+    points = points.filter(point => point.used || point === base ||
+      (unknown.has(point) ? named : places).has(point));
   }
 
   // "Nothing stronger" and "all cost more" speak of the plans: where a drawn extra model says otherwise, the head says so.

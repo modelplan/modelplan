@@ -3964,7 +3964,9 @@ for (const [input, cap] of [['otherModels', comparisons => { for (const scope of
     expect([complete.verdict, complete.answers[0]]).toEqual(['A stronger one costs less', 'comparison-2']);
     await expect(note).toHaveText('○ not used');
     expect(await read(cappedFeed(cap))).toEqual(complete);
+    // Of the models left out, only the one the answers name is drawn.
     await expect(chart.locator('g.answer[data-model-id="comparison-2"] circle.unused-model')).toHaveCount(1);
+    await expect(chart.locator('.unused-model')).toHaveCount(1);
     await expect(note).toHaveCount(0);
     expect(await glassSays(page)).not.toMatch(/not used|unused/i);
     // Pointed at, it is compared without "not used"; pressed, it is lit and still not called that.
