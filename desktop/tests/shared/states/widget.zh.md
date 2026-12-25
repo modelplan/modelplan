@@ -40,7 +40,7 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. S 23 / M 27 / L 31 pt for each of the two words. Two of one provider: the plan tag takes the place of the window word.
 - 出处：design ruling 2026-12-25 (#3331)
 - 引擎场景：counted_used
-- 代码与设计不同处：At S and L main has no word for the counting: the used number stands over the window word alone. At M the engine's one word "周已用 / wk used" stands beside the mark, not two lines.
+- 代码与设计不同处：At S and L main has no word for the counting: the used number stands over the window word alone. At M the engine's one word "周已用 / wk used" stands beside the mark, not two lines. The native table test has no scene yet.
 
 ## 4. tile-run-out
 
@@ -103,7 +103,7 @@
 - 不能出现：Bar, percentage, times
 - 放不下时：Word left under the dash, 8 / 9 / 10 pt in 41 / 48 / 55.
 - 出处：decision (D942, D943); layout design v5; design ruling 2026-12-25 (#3331)
-- 代码与设计不同处：Where main draws this tile it centres "读不到 / No data" across the tile under the dash and the "?" badge (11 pt, smaller only to fit).
+- 代码与设计不同处：Where main draws this tile it centres "读不到 / No data" across the tile under the dash and the "?" badge (11 pt, smaller only to fit). [differs: native]
 
 ## 9. tile-failed-must-act-kept-reading
 
@@ -166,7 +166,7 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 23 / M 27 / L 31 pt. Word under number: 8 / 9 / 10 pt high in S 41 / M 48 / L 55 pt, never below 8 pt.
 - 出处：coordinator 2026-12-24 (D946); design ruling 2026-12-25 (#3331)
 - 引擎场景：paid_use
-- 代码与设计不同处：main writes 0% and two caption lines in place of the bar ("超额 / Overage", then "5.9天后恢复 / in 5.9d"); no "恢复 / back" stands beside the mark.
+- 代码与设计不同处：main writes 0% and two caption lines in place of the bar ("超额 / Overage", then "5.9天后恢复 / in 5.9d"); no "恢复 / back" stands beside the mark. [differs: native]
 
 ## 14. tile-prepaid
 
@@ -179,7 +179,7 @@
 - 放不下时：Amount: S 40 / M 46 / L 52 pt, never cut. Word under the amount, never dropped: S 41 / M 48 / L 55 pt.
 - 出处：coordinator 2026-12-24 (D946); design ruling 2026-12-25 (#3331)
 - 引擎场景：eight
-- 代码与设计不同处：At S and L main writes the whole amount and no word; at M the engine's "余额 / Balance" stands beside the mark, not under the amount.
+- 代码与设计不同处：At S and L main writes the whole amount and no word; at M the engine's "余额 / Balance" stands beside the mark, not under the amount. [differs: native]
 
 ## 15. tile-monthly-only
 
@@ -359,7 +359,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first.
 - 出处：design v5
 - 引擎场景：normal
-- 代码与设计不同处：main: "周额够用到恢复" (without that judgement "当前额度可用"), "时间剩 61%", a 7-day availability band, a "主力型号" row and an open-Deck footer.
+- 代码与设计不同处：main: "周额够用到恢复" (without that judgement "当前额度可用"), "时间剩 61%", a 7-day availability band, a "主力型号" row and an open-Deck footer. [differs: native]
 
 ## 30. card-all-windows
 
@@ -372,7 +372,7 @@
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order. Every window is listed; the card grows 18 pt per row.
 - 出处：design v5
 - 引擎场景：one
-- 代码与设计不同处：main labels windows "5时 / 周" and "5h / Wk".
+- 代码与设计不同处：main labels windows "5时 / 周" and "5h / Wk". [differs: native]
 
 ## 31. card-reserve
 
@@ -409,7 +409,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". The en second line is the longest; cut at the end, so the reset time goes first.
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
 - 引擎场景：normal
-- 代码与设计不同处：main writes "! 周额预计早用完约 2 天" and "周额剩 30%，时间还剩 61%".
+- 代码与设计不同处：main writes "! 周额预计早用完约 2 天" and "周额剩 30%，时间还剩 61%". [differs: native]
 
 ## 34. card-used-up
 
@@ -422,7 +422,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
 - 引擎场景：used_up
-- 代码与设计不同处：main writes "周额已用完，1天2时后恢复" and adds a second line "这是确定的" / "this one is certain".
+- 代码与设计不同处：main writes "周额已用完，1天2时后恢复" and adds a second line "这是确定的" / "this one is certain". [differs: native]
 
 ## 35. card-used-up-unknown
 
@@ -435,7 +435,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
 - 引擎场景：used_up_unknown
-- 代码与设计不同处：main writes "周额已用完".
+- 代码与设计不同处：main writes "周额已用完". [differs: native]
 
 ## 36. card-old
 
@@ -448,7 +448,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5; line 3 wording changed (questions.md 6); coordinator 2026-12-24 (D946)
 - 引擎场景：old
-- 代码与设计不同处：main writes "周额上次剩 34%" (without a figure "上次读数 / Last reading").
+- 代码与设计不同处：main writes "周额上次剩 34%" (without a figure "上次读数 / Last reading"). [differs: native]
 
 ## 37. card-failed-no-action-kept
 
@@ -461,7 +461,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24) for line 3; line 2 design v5
 - 引擎场景：failed_kept
-- 代码与设计不同处：v5: "读不到新的 · 读不到 · 上次成功"; main shows the error reason and "读不到 · 时间". It has no "周额上次剩 34%" sentence.
+- 代码与设计不同处：v5: "读不到新的 · 读不到 · 上次成功"; main shows the error reason and "读不到 · 时间". It has no "周额上次剩 34%" sentence. [differs: native]
 
 ## 38. card-failed-must-act-kept
 
@@ -474,7 +474,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); second line design v5
 - 引擎场景：unreadable
-- 代码与设计不同处：v5 shows "周额上次剩" for a kept failure and no "?"; main: "读不到 · 时间" plus reason · next step and a "重新读取" action.
+- 代码与设计不同处：v5 shows "周额上次剩" for a kept failure and no "?"; main: "读不到 · 时间" plus reason · next step and a "重新读取" action. [differs: native]
 
 ## 39. card-failed-must-act-no-reading
 
@@ -487,7 +487,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); layout design v5
 - 引擎场景：sign_in_lost
-- 代码与设计不同处：main appends engine reason and next step.
+- 代码与设计不同处：main appends engine reason and next step. [differs: native]
 
 ## 40. card-permission-system
 
@@ -535,7 +535,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：overage
-- 代码与设计不同处：main adds "现在能用：X（按量）", which is advice the design excludes.
+- 代码与设计不同处：main adds "现在能用：X（按量）", which is advice the design excludes. [differs: native]
 
 ## 44. card-prepaid
 
@@ -548,6 +548,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：eight
+- 代码与设计不同处：main shows a "余额 / Balance" row with the amount under the plan line "API · 按量付费 / API · Pay as you go"; it writes no "钱包余额 / Wallet balance" and no "没有重置 / No reset". [differs: native]
 
 ## 45. card-monthly-only
 
@@ -560,7 +561,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5
 - 引擎场景：months
-- 代码与设计不同处：main writes "月额够用到恢复".
+- 代码与设计不同处：main writes "月额够用到恢复". [differs: native]
 
 ## 46. card-announced-reset
 
@@ -611,7 +612,7 @@
 - 放不下时：None.
 - 出处：design v5
 - 引擎场景：empty
-- 代码与设计不同处：main shows a reason card on the empty ring.
+- 代码与设计不同处：main shows a reason card on the empty ring. [differs: native]
 
 ## 50. strip-rest
 
@@ -650,7 +651,7 @@
 - 放不下时：No visible text.
 - 出处：design v5
 - 引擎场景：normal
-- 代码与设计不同处：main strip is not focusable as a key (keyboard rules unused, #2848).
+- 代码与设计不同处：main strip is not focusable as a key (keyboard rules unused, #2848). [differs: native]
 
 ## 53. strip-run-out
 
@@ -714,7 +715,7 @@
 - 放不下时：3 pt high.
 - 出处：design v5
 - 引擎场景：normal
-- 代码与设计不同处：main: no unread mark on the strip.
+- 代码与设计不同处：main: no unread mark on the strip. [differs: native]
 
 ## 58. strip-refill
 
@@ -740,7 +741,7 @@
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
 - 引擎场景：months
-- 代码与设计不同处：main: fixed "show quota widget" label; the engine sentence exists (surfaces tucked) but is not mounted, and says "有 2 条未读记录".
+- 代码与设计不同处：main: fixed "show quota widget" label; the engine sentence exists (surfaces tucked) but is not mounted, and says "有 2 条未读记录". [differs: native]
 
 ## 60. a11y-cell
 
@@ -753,7 +754,7 @@
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
 - 引擎场景：normal
-- 代码与设计不同处：main speaks a shorter readout; engine "，按回车打开完整面板并选中" is extra.
+- 代码与设计不同处：main speaks a shorter readout; engine "，按回车打开完整面板并选中" is extra. [differs: native]
 
 ## 61. a11y-cell-states
 
@@ -766,7 +767,7 @@
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
 - 引擎场景：normal,used_up,old,unreadable
-- 代码与设计不同处：main uses "额度用完" and "旧读数 / Stale reading".
+- 代码与设计不同处：main uses "额度用完" and "旧读数 / Stale reading". [differs: native]
 
 ## 62. a11y-key-and-add
 

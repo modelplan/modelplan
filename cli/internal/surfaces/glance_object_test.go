@@ -64,17 +64,15 @@ func TestGlanceTableOneSubscription(t *testing.T) {
 	s := sub{tool: "codex", plan: "pro", reserve: 2, lapses: in(12 * day), windows: []rows.WindowInput{
 		judged(month(20, 9*day+hour)), judged(five(20, 4*hour)), runsOut(week(20, 4*day), friday1530+7*time.Minute)}}
 	glance := at(project(s), now).Glance
-	if glance.Title != want[0] {
-		t.Errorf("title %+v, want %+v", glance.Title, want[0])
-	}
+	row := glanceRow(t, "rows-1")
+	row.holds(glance.Title == want[0], "title %+v, want %+v", glance.Title, want[0])
 	single := glance.Single
 	if single == nil || len(single.Windows) != 3 || single.Reserve == nil {
 		t.Fatalf("single: %+v", single)
 	}
 	for i, w := range single.Windows {
-		if w.Name != choice(want[1], i) || w.Period != choice(want[2], i) {
-			t.Errorf("window %d: %+v / %+v, want %+v / %+v", i, w.Name, w.Period, choice(want[1], i), choice(want[2], i))
-		}
+		row.holds(w.Name == choice(want[1], i) && w.Period == choice(want[2], i),
+			"window %d: %+v / %+v, want %+v / %+v", i, w.Name, w.Period, choice(want[1], i), choice(want[2], i))
 		if w.Value != same("20") || w.Unit != same("%") || w.Bar == nil || w.Bar.Lit != 3 || w.Bar.Needle == nil {
 			t.Errorf("window %d: share %+v%+v, bar %+v", i, w.Value, w.Unit, w.Bar)
 		}
@@ -94,9 +92,8 @@ func TestGlanceTableOneSubscription(t *testing.T) {
 		}
 	}
 	reserve := *single.Reserve
-	if got := joined(" ", reserve.Name, reserve.Value); got != want[3] || reserve.Expiry != want[4] {
-		t.Errorf("reserve: %+v / %+v, want %+v / %+v", got, reserve.Expiry, want[3], want[4])
-	}
+	got := joined(" ", reserve.Name, reserve.Value)
+	row.holds(got == want[3] && reserve.Expiry == want[4], "reserve: %+v / %+v, want %+v / %+v", got, reserve.Expiry, want[3], want[4])
 	if single.Plan == (rows.Text{}) || strings.Contains(single.Plan.EN, "res.") {
 		t.Errorf("plan in the header: %+v", single.Plan)
 	}
@@ -120,8 +117,9 @@ func TestGlanceTableOneSubscription(t *testing.T) {
 		spent.ResetsAt = c.reset
 		got := at(project(sub{tool: "codex", windows: []rows.WindowInput{spent, week(40, 4*day)}}), now).Glance.Single.Windows[1]
 		words := tableFacts(t, c.id, "", "{t}后恢复", "2天2时后恢复", "back in {t}", "back in 2d 2h")
-		if got.Value != words[0] || got.Detail != words[1] || got.Pace != (rows.Text{}) {
-			t.Errorf("%s: %+v / %+v / %+v", c.id, got.Value, got.Detail, got.Pace)
+		glanceRowElsewhere(t, c.id).holds(got.Value == words[0] && got.Detail == words[1], "%s: %+v / %+v", c.id, got.Value, got.Detail)
+		if got.Pace != (rows.Text{}) {
+			t.Errorf("%s: a pace %+v", c.id, got.Pace)
 		}
 	}
 }
@@ -159,9 +157,8 @@ func TestGlanceTableFiveToEightRows(t *testing.T) {
 		subs = append(subs, lasting(tool))
 	}
 	glance := at(project(subs...), now).Glance
-	if glance.Title != title || restLine(glance) != rest {
-		t.Errorf("%+v / %+v, want %+v / %+v", glance.Title, restLine(glance), title, rest)
-	}
+	glanceRow(t, "rows-5-8").holds(glance.Title == title && restLine(glance) == rest,
+		"%+v / %+v, want %+v / %+v", glance.Title, restLine(glance), title, rest)
 	if got := laneNames(t, glance); len(got) != 3 || got[0] != glance.Rows[0].Name.EN || got[2] != glance.Rows[2].Name.EN {
 		t.Errorf("three lanes in the order of the rows: %v", got)
 	}
@@ -185,26 +182,24 @@ func TestGlanceTableLanesRest(t *testing.T) {
 		}
 		return at(project(subs...), now).Glance
 	}
-	if got, want := restLine(six(func(int, *sub) {})), facts(3, 0)[0]; got != want {
-		t.Errorf("all last: %+v, want %+v", got, want)
-	}
+	row := glanceRow(t, "lanes-rest")
+	got, want := restLine(six(func(int, *sub) {})), facts(3, 0)[0]
+	row.holds(got == want, "all last: %+v, want %+v", got, want)
 	unjudged := six(func(i int, s *sub) {
 		if i == 5 {
 			s.windows = []rows.WindowInput{five(62, 3*hour), week(71, 4*day)}
 		}
 	})
-	if got, want := restLine(unjudged), facts(3, 2)[1]; got != want {
-		t.Errorf("some last: %+v, want %+v", got, want)
-	}
+	got, want = restLine(unjudged), facts(3, 2)[1]
+	row.holds(got == want, "some last: %+v, want %+v", got, want)
 	// Five run out: the three earliest have a lane, two more change.
 	changing := six(func(i int, s *sub) {
 		if i > 0 {
 			s.windows = []rows.WindowInput{runsOut(week(20, 5*day), time.Duration(100-i*10)*hour)}
 		}
 	})
-	if got, want := restLine(changing), facts(2, 0)[2]; got != want {
-		t.Errorf("more change: %+v, want %+v", got, want)
-	}
+	got, want = restLine(changing), facts(2, 0)[2]
+	row.holds(got == want, "more change: %+v, want %+v", got, want)
 	lanes := *changing.Lanes
 	if len(lanes) != 3 || lanes[0].RowID != changing.Rows[tableRow(changing, "zai")].RowID || !lanes[0].Lane.Bands[0].Until.Equal(now.Add(50*hour)) ||
 		!lanes[2].Lane.Bands[0].Until.Equal(now.Add(70*hour)) {
@@ -232,9 +227,11 @@ func TestGlanceTableStrip(t *testing.T) {
 	spent := sub{tool: "codex", windows: []rows.WindowInput{five(0, 2*hour), week(60, 4*day)}}
 	out := sub{tool: "claude", windows: []rows.WindowInput{runsOut(week(20, 4*day), friday1530+7*time.Minute)}}
 	glance := at(project(spent, out), now).Glance
-	if d := glance.Days[0]; d.At != nil || d.Label != today {
-		t.Errorf("the line of now: %+v, want %+v", d.Label, today)
+	d := glance.Days[0]
+	if d.At != nil {
+		t.Errorf("the line of now has a time: %v", d.At)
 	}
+	glanceRow(t, "strip").holds(d.Label == today, "the line of now: %+v, want %+v", d.Label, today)
 	want := map[string][]string{
 		"codex":  {"12:30 | 12:30 | 12:30 | 12:30", "-"},
 		"claude": {"五 15:30 | 15:30 | Fri 15:30 | 15:30", "六 10:30 | 10:30 | Sat 10:30 | 10:30", "-"},
@@ -271,8 +268,10 @@ func TestGlanceTableAnnouncedReset(t *testing.T) {
 	p := project(lasting("codex"), lasting("claude"))
 	event := announcedReset("codex", friday2042)
 	glance := at(p, now, told(event)).Glance
-	if got := line(glance); got != want || glance.Note.EN != "(unconfirmed)" {
-		t.Errorf("line: %+v / %+v, want %+v", got, glance.Note, want)
+	got := line(glance)
+	glanceRow(t, "announced-reset").holds(got == want, "line: %+v / %+v, want %+v", got, glance.Note, want)
+	if glance.Note.EN != "(unconfirmed)" {
+		t.Errorf("basis: %+v", glance.Note)
 	}
 	places := func(s wire.Surface, tool string) []time.Time {
 		return s.Rows[tableRow(s, tool)].Lane.Announced
@@ -325,7 +324,6 @@ func TestGlanceTablePrepaidBalanceHasNoLane(t *testing.T) {
 	if got := laneNames(t, glance); !slices.Equal(got, []string{"Codex"}) {
 		t.Errorf("strip: %v", got)
 	}
-	if got := glance.Rows[tableRow(glance, "deepseek")].Detail; got.EN != strings.Fields(row.EN)[1] {
-		t.Errorf("the row stays: %+v", got)
-	}
+	got := glance.Rows[tableRow(glance, "deepseek")].Detail
+	glanceRowElsewhere(t, "prepaid-balance").holds(got.EN == strings.Fields(row.EN)[1], "the row stays: %+v", got)
 }
