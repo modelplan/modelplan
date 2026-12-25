@@ -119,6 +119,7 @@
         "TEEngineSurfacesTests",
         "TEEntryRouterTests",
         "TEGlanceGeometryTests",
+        "TEGlanceInteractionTests",
         "TEWidgetLayoutTests",
         "TEWidgetRefillTests",
         "U8ConsentJourneyTests",
