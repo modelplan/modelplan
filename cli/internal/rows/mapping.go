@@ -124,7 +124,7 @@ func neverReadReason(tool string, cause Code) Reason {
 
 // midSentence lowercases a cause's first word when it is no name ("Not signed in", not "Node.js").
 func midSentence(s string) string {
-	for _, word := range []string{"A ", "Add ", "Allow ", "An ", "No ", "Not ", "Privacy ", "Reader ", "Reading ", "Separate ", "Team ", "The ", "This ", "Update "} {
+	for _, word := range []string{"A ", "Add ", "Allow ", "An ", "Cannot ", "No ", "Not ", "Privacy ", "Reader ", "Reading ", "Separate ", "Team ", "The ", "This ", "Unknown ", "Update "} {
 		if strings.HasPrefix(s, word) {
 			return strings.ToLower(s[:1]) + s[1:]
 		}
