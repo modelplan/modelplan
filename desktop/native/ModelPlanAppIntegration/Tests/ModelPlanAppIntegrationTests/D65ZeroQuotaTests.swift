@@ -45,7 +45,7 @@ private actor D65Engine: EngineClient {
 /// D65 (owner 11-08, option B), re-graded by D667 (owner 2026-12-09): a window at 0 % draws its ring track dimmed
 /// (a faint neutral, no red), shades the nozzle face (no red tint) and dims the vendor mark, and its centre says when it
 /// comes back instead of a red 0 %; the card adds "5-hour quota used up · resets in 3h 18m"
-/// (5时额已用完 · 3 小时 18 分后重置). Reference: handoffs/shared/zero-quota-options-1108.md and
+/// (5 小时额度已用完 · 3 小时 18 分后重置). Reference: handoffs/shared/zero-quota-options-1108.md and
 /// evidence/zero-quota-options @ 7de7acaa (the option B overlay this ports: track #9c3427 .95,
 /// face #df604c .20, mark #0b0f13 .45).
 @MainActor final class D65ZeroQuotaTests: XCTestCase {
