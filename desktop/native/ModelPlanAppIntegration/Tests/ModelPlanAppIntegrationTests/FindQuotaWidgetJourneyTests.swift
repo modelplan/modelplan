@@ -466,7 +466,7 @@ private actor D56SyntheticEngine: EngineClient {
 
     // MARK: First run
 
-    func testD56FirstRunFindsTheWidgetOnce() async throws {
+    func testD56EndOfFirstRunFindsTheWidgetOnce() async throws {
         let root = profile(), surface = D56QuietSurface()
         let app = try await make(root, firstRunDone: false, surface: surface)
         try await start(app)

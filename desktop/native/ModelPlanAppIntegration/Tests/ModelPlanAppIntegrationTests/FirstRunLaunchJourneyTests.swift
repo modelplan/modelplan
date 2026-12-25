@@ -209,6 +209,28 @@ private actor GateProbe {
         XCTAssertTrue(try menuTitles(next.app).contains("Time range"), "the normal menu (MENU-50)")
     }
 
+    /// The gate is part of the shipped entry, not of a test's wiring.
+    func testTheRealEntryAsksItsOwnEngineForThePermissionStore() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-gate-wiring-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let engine = root.appendingPathComponent("engine")
+        try Data("""
+        #!/bin/sh
+        echo "$@" >> "$0.calls"
+        if [ "$2" = reset ]; then echo '{"storeEpoch":"new"}'; else echo '{"storeEpoch":"","mode":"automatic","scopes":[],"tools":[]}'; fi
+        """.utf8).write(to: engine)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: engine, applicationVersion: "synthetic", allowedEnvironment: [:]),
+            settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en-US"]),
+            createsNativePanels: false, cockpitEntryEnabled: false, dockEnvironment: normalEntryTestEnvironment, activateSettings: {})
+        defer { app.composition.dock.close() }
+        let passed = await app.passFirstRunConsentGate()
+        XCTAssertTrue(passed)
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("engine.calls"), encoding: .utf8),
+                       "consent --json\nconsent reset confirmed --json\n")
+    }
+
     /// No confirmed permission store: no page that promises to wait, no engine, and nothing saved. The icon says so and is
     /// the way to try again.
     func testWithoutAConfirmedStoreNoEngineStartsAndTheIconTriesAgain() async throws {

@@ -153,6 +153,7 @@ private struct RecoveringKeychain: ItemMatching {
         XCTAssertTrue(exists(name, in: root), "The synthetic engine never recorded \(name)", line: line)
     }
     private func startLifecycle(_ app: EngineDockMenuApplication, lockEvents: NotificationCenter) async {
+        app.firstRunConsentGate = nil // the stand-in engine keeps no permission store that could be prepared
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: lockEvents,
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
