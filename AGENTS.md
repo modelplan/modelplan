@@ -30,6 +30,8 @@ A draft gets native pictures from the label `pictures`: the author of a change t
 
 When window behaviour changes, the affected test classes run at the head of the pull request with the existing `desktop.yml` dispatch before `hold` comes off, and the run shows that they really ran. An assertion about words or rules only moves to a test that runs without a Mac.
 
+A pull request leaves out the self-tests listed in `scripts/process-tests.json` when it changes nothing they read (#3368). In a listed file, write a test that reads product files as `product.test(…)`; `scripts/process-tests.mjs` says how, and its `--trace` renews the list.
+
 Keep the community build complete without private files, credentials or a sibling private checkout. Run the applicable checks documented in CONTRIBUTING.md, plus `npm ci --prefix reader && npm test --prefix reader` for reader changes. Preserve generated plugin runtime bundles and dependency locks. Hosted runners are the default; owner-only Mac checks may use the pinned reusable workflow under [the Mac CI admission contract](docs/mac-ci.md). Public PR code never uses private publishing runners.
 
 Read the task's current issue/comments before editing and report concrete checks. Preserve existing MIT/CC grants and contributor/third-party notices when changing future licensing. Official visuals live in `desktop/official-visuals/` under their reserved license (`LicenseRef-ModelPlan-Visuals-1.0`, not MIT); put new official visual creations there and nowhere else, with the SPDX header or a listed hash. Unreleased designs (studies and prototypes) stay out of this repository until the owner releases them. Scoring, calibration and operations stay private.
