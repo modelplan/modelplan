@@ -171,13 +171,14 @@ jobs:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node scripts/check-source-policy.mjs
       # #3052: a product pull request may not change the approved target (docs/design-reference.md), and every pull request
-      # belongs to one open, committed issue with a checkable done-when and no open blocker. Issues change while a head does
-      # not, so this runs on every pull request event and again on a merge group, for each pull request in it. The rule is
-      # the base branch's; a merge group takes main's.
+      # belongs to one open issue in an open milestone, with a done-when and no open blocker. Issues change while a head does
+      # not, so this runs on every pull request event and again on a merge group, for each pull request it adds. The rule is
+      # the base branch's; a merge group takes main's. The repository variable ISSUE_CHECK=off switches the issue question off.
       - name: "approved target, and the issue a pull request belongs to (#3052)"
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          ISSUE_CHECK: ${{ vars.ISSUE_CHECK }}
         run: |
           set -euo pipefail
           base=HEAD^1

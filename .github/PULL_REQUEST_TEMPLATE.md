@@ -1,4 +1,4 @@
-<!-- The one open issue this belongs to (checked): "Closes #<n>" when it finishes the issue, or "Part of #<n>, left: ..." -->
+<!-- The one issue this belongs to (checked): "Closes #<n>" when it finishes the issue, or "Part of #<n>, left: ..."; any other issue only with "Refs #<n>" -->
 
 ## What and why
 
