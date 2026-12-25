@@ -90,7 +90,8 @@ function scanSwift(source) {
       if (source.startsWith('//', at)) { while (at < source.length && source[at] !== '\n') at++; continue; }
       if (source.startsWith('/*', at)) { blockComment(); continue; }
       // A regex literal may hold a quote: `#/…/#`, or `/…/` where a value begins.
-      const regex = match(/(#+)\/[\s\S]*?\/\1/y) ?? (/(?:^|[=(,:[{};!&|?]|\breturn)\s*$/.test(code) ? match(/\/(?![\s)])(?:\\.|[^/\\\n])+\//y) : null);
+      const regex = source[at] === '#' ? match(/(#+)\/[\s\S]*?\/\1/y)
+        : source[at] === '/' && /(?:^|[=(,:[{};!&|?]|\breturn)$/.test(code.slice(-200).trimEnd()) ? match(/\/(?![\s)])(?:\\.|[^/\\\n])+\//y) : null;
       if (regex) { at += regex[0].length; code += '""'; continue; }
       const open = match(/(#*)("""|")/y);
       if (open) { readString(open[1], open[2]); code += '""'; continue; }
