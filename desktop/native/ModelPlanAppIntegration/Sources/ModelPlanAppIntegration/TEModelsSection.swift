@@ -4,8 +4,9 @@ import ModelPlanSettings
 import ModelPlanTEShell
 
 /// P2-40 Models (settings table, "模型"): the one switch that lists every tracked model, not only the subscribed ones.
-@MainActor final class TEModelsSection: NSObject, TESettingsSection {
+@MainActor final class TEModelsSection: NSObject, TESettingsSavingSection {
     let page: TESettingsPage
+    var status = TESettingsStatus()
     private let editor: SettingsEditor
     private let finish: TEWindowFrame.Finish
     private var observer: UUID?
@@ -37,7 +38,7 @@ import ModelPlanTEShell
             rocker.onSelection = { [weak self] index in
                 guard let self else { return }
                 Task { @MainActor in
-                    _ = try? await self.editor.commit(SettingsB20Edit.showAllModels(index == 1))
+                    await self.status.save { _ = try await self.editor.commit(SettingsB20Edit.showAllModels(index == 1)) }
                     self.refresh()
                 }
             }
