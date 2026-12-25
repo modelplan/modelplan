@@ -7,6 +7,7 @@ import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons, withFiveEffortSessions, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
+import { edgePageLamps } from '../native-values.mjs';
 import { countTools, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
@@ -1365,13 +1366,11 @@ test('retrying a dropped page turn returns LCD focus to the page key', async ({ 
 });
 
 test('the design captures read the same lamps from the page as the native frame carries (#2487)', async ({ page }) => {
-  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
-  const script = harness.match(/edgePageLamps = """\n([\s\S]*?)\n"""/)[1];
   const { receive, input, nextGen } = await open(page, { native: true, data: teEdgeFixture('alerts-unread') });
   const settled = async expected => {
     const lamps = Object.fromEntries((await lastFrame(page)).lamps.map(lamp => [lamp.partId, lamp.state]));
     expect(lamps).toMatchObject(expected);
-    expect(await page.evaluate(source => new Function(source)(), script)).toEqual(lamps);
+    expect(await page.evaluate(source => new Function(source)(), edgePageLamps)).toEqual(lamps);
   };
   const press = partId => input({ kind: 'commit', partId, pointerGen: nextGen() });
   await settled({ 'key-alert-lamp': 'white', 'key-page-quota-lamp': 'orange' });
@@ -1444,8 +1443,15 @@ test('local counts keep their captions in their own rows, stay out of the total 
     return [{ text: caption.textContent, inRow: under.top >= outer.top - 1 && under.bottom <= outer.bottom + 1,
       clear: under.top >= over.bottom - 2, cut: caption.scrollWidth > caption.clientWidth + 1 }];
   }));
-  expect(rows.filter(row => / · /.test(row.text)).length).toBeGreaterThan(1);
+  expect(rows.filter(row => / · /.test(row.text)).length).toBe(3);
   expect(rows.filter(row => !row.inRow || !row.clear || row.cut)).toEqual([]);
+  // Every listed subscription keeps its mark and plan, in the order of the keys, and no share is drawn beside local counts.
+  const heads = await page.evaluate(() => [...document.querySelectorAll('[data-role=te-usage-rows] .te-usage-row')].map(row => ({
+    name: row.querySelector('.te-usage-name b')?.textContent, mark: !!row.querySelector('.te-usage-name img, .te-usage-name svg'),
+    plan: !!row.querySelector('.te-usage-name small')?.textContent })));
+  expect(heads.map(head => head.name)).toEqual(['Kimi Code', 'Codex', 'Cursor', 'Gemini CLI']);
+  expect(heads.filter(head => !head.mark || !head.plan)).toEqual([]);
+  await expect(page.locator('[data-role=te-usage-rows]')).not.toContainText('Share');
   await press('key-page-where');
   const note = page.locator('[data-role=te-where-local]');
   await expect(note).toHaveText('Local counts cannot be linked to an account’s sessions (unattributed).');
