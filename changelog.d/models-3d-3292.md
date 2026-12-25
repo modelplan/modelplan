@@ -1,0 +1,1 @@
+On the Deck, a second press on Models now opens the 3D view whenever there is something to plot, also when a published speed is missing: a level without one is an open mark at the floor of the speed axis, marked "no speed", and no line runs to it.

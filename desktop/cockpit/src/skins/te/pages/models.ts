@@ -64,7 +64,9 @@ export function createModelsPage(): ModelsPage {
       const rings = unfilled.some(point => !unknown.has(point.modelId));
       const nothingUsed = usage?.mode === 'models' && !usage.usedCount && !unknown.size && (entry !== undefined || rings);
       // While a tool waits for history permission, All does not say that nothing was used (#2709).
-      const note = !rings && !nothingUsed || nothingUsed && read && waiting.tools.size ? undefined : !read ? words.noHistory :
+      // In 3D the same place says what the open mark is.
+      const note = map.speedless ? '○ ' + words.noSpeed :
+        !rings && !nothingUsed || nothingUsed && read && waiting.tools.size ? undefined : !read ? words.noHistory :
         nothingUsed ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.ringNote;
       const lower = comparison ?? (!key ? '' : marker ?
         `<h2>${unlistedNameHTML(key.model.name, marker)}</h2><p>${unlistedHTML(marker)}</p><p>${html(words.noScores)}</p>` :
