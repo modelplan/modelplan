@@ -21,7 +21,7 @@ import { resolveCitations } from "./merge-gates/port-refs.mjs";
 const REF_FORM = "Reference: <app>@<commit-or-tag> <path>[, <path>][; <app>@<ref> <path>]   e.g. Reference: CodexBar@0827f30 Sources/CodexBar/Providers/Codex/CodexUsage.swift";
 const PORTED_FORM = "Ported from:\n- <app>@<sha> <their path>:<function> -> <our path>:<function>   e.g. - CodexBar@0827f30 Sources/CodexBar/Providers/Codex/CodexUsage.swift:fetch -> cli/internal/quota/codex.go:fetch";
 
-const ISSUE_FORM = "'#<issue>' counts when it is the issue this PR closes or is part of, or when the body also gives the address of the comment that holds the decision: https://github.com/<owner>/<repo>/issues/<issue>#issuecomment-<id>";
+const ISSUE_FORM = "'Supersedes: D<n> by #<issue>' is the whole line. '#<issue>' counts when it is the issue this PR closes or is part of, or when the body also gives, on another line, the address of the comment that holds the decision: https://github.com/<owner>/<repo>/issues/<issue>#issuecomment-<id>";
 
 // [pattern on the gate's message, exact fix]. First match wins; the gate's message stays the headline.
 export const FIXES = [

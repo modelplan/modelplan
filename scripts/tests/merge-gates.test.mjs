@@ -5048,6 +5048,7 @@ test("#3355 Supersedes by #<issue>: a wrong issue fails", () => {
     assert.match(r.why, /D337 test removed.*#3292 needs Closes\/Part of it, or its comment address/, body);
   }
   assert.equal(dt([removed337], "Closes #3292\nSupersedes: D12 by #3292").state, R.FAILURE, "must name the same decision");
+  assert.equal(dt([removed337], `Supersedes: D337 by #3292 ${decidedIn(3292)}`).state, R.FAILURE, "the line ends at the issue");
 });
 
 test("#3355 Supersedes by #<issue>: a missing comment address fails", () => {
