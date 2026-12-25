@@ -582,6 +582,25 @@ extension RealBinaryTests {
         XCTAssertNotEqual(decisions[missing]?.hasPrefix("allowed"), true, "a refused choice is never a grant")
     }
 
+    /// The only tool asked for is not on this Mac and nothing is denied, so nothing is saved. The request still completes,
+    /// and the consumer gets the receipt that names the refusal.
+    func testRealPartialGrantWithOnlyARefusedToolDeliversAnUncommittedReceipt() async throws {
+        let home = try zcodeHome(), probe = EventProbe(), agent = SyntheticAgent(.success)
+        let client = try savedLoginClient(home, agent: agent, probe: probe)
+        let initial = try await client.start(), before = try state(home)
+        let params = try WireConsentGrantParams(requestId: UUID().uuidString, expectStoreEpoch: initial.floor.storeEpoch, expectGeneration: initial.floor.generation,
+            consentTextVersion: 2, allow: ["kiro.runtime_usage"], deny: [], partial: true)
+        _ = try await client.grant(params, userAction: EngineUserAction(id: UUID()))
+        let grants = await probe.grants()
+        let answer = try XCTUnwrap(grants.last)
+        XCTAssertEqual(grants.count, 1); XCTAssertEqual(answer.receipt.requestId, params.requestId)
+        XCTAssertFalse(answer.receipt.committed); XCTAssertNil(answer.receipt.committedGeneration); XCTAssertNil(answer.committedAt)
+        XCTAssertEqual(answer.receipt.code, .rejected)
+        XCTAssertEqual(answer.receipt.refused?.map { $0.tool + " " + $0.reason }, ["kiro unknown_tool"])
+        let after = try state(home)
+        XCTAssertEqual(after.storeEpoch, before.storeEpoch); XCTAssertEqual(after.generation, before.generation, "the store is unchanged")
+    }
+
     func testRealClaudeAndZCodeKeychainAllowsTogetherAskOnceEach() async throws {
         let home = try zcodeHome(), probe = EventProbe(), agent = SyntheticAgent(.success), action = EngineUserAction(id: UUID())
         let client = try savedLoginClient(home, agent: agent, probe: probe)

@@ -50,6 +50,8 @@ public struct FirstRunTool: Sendable, Equatable {
 /// Issue #2984: a tool whose first-run choice the engine did not save, with the engine's fixed reason code.
 public struct FirstRunRefusal: Sendable, Equatable {
     public let tool: String, reason: String
+    /// A path of the tool was on by default when Done was pressed. The refusal leaves that as it was.
+    public var onByDefault = false
 }
 /// D61: one quota window of a tool as the first-run page reads it out.
 public enum FirstRunReadingKind: Sendable, Equatable { case fiveHour, weekly }
@@ -98,13 +100,13 @@ public struct FirstRunReading: Sendable, Equatable {
     /// is sent for it before that. A privacy clear keeps it: it comes with every committed grant.
     private var firstRunRefusedTools = Set<String>()
     /// The answers that the first-run Done in flight took: the ticks on the page and what each tool was sent as.
-    private struct FirstRunDraft { var tools: [String: Bool], optIns: [String: Bool], keychainLater: Bool, sent: [String: Bool] }
+    private struct FirstRunDraft { var tools: [String: Bool], optIns: [String: Bool], keychainLater: Bool, sent: [String: Bool], onByDefault: Set<String> }
     private var firstRunSentDraft: FirstRunDraft?
-    /// Set when Done saved some tools and the page stays open for a refused one. From then on a privacy clear, which every
-    /// committed grant brings, keeps the user's answers.
-    private var firstRunPartlySaved = false
-    /// The choices such a Done saved, until the user changes one. The next Done does not send them again and does not undo
-    /// them; a decision made elsewhere since then stands.
+    /// Set when a Done was answered with a refusal, whether or not it saved anything: the page stays open and the next Done
+    /// can finish setup. From then on a privacy clear, which every committed grant brings, keeps the user's answers.
+    private var firstRunAnsweredWithRefusal = false
+    /// The choices saved by a Done that was answered with a refusal, until the user changes one. The next Done does not send
+    /// them again and does not undo them; a decision made elsewhere since then stands.
     private var firstRunSavedChoices: [String: Bool] = [:]
     /// Whether that Done saved the other choices.
     public private(set) var firstRunSavedOthers = false
@@ -139,7 +141,7 @@ public struct FirstRunReading: Sendable, Equatable {
         firstRunExplicitSelection=true;selectedIDs=[];firstRunToolChoices=[:];firstRunOptInChoices=[:];firstRunRefusals=[];firstRunRefusedTools=[];forgetFirstRunSave();firstRunDraftStartedAt = clock();changed();return true
     }
     public func endFirstRunDraft() { firstRunExplicitSelection=false; forgetFirstRunSave() }
-    private func forgetFirstRunSave() { firstRunSentDraft = nil; firstRunPartlySaved = false; firstRunSavedChoices = [:] }
+    private func forgetFirstRunSave() { firstRunSentDraft = nil; firstRunAnsweredWithRefusal = false; firstRunSavedChoices = [:] }
     public var canRequestPlugin: Bool { commands.isReady && pluginToken == nil }
     public func requestPluginInstall(_ tool: WirePluginTool) {
         guard canRequestPlugin, tool.isKnown else { return }
@@ -287,11 +289,12 @@ public struct FirstRunReading: Sendable, Equatable {
         changed()
     }
     private func receiveFirstRunRefusals(_ receipt: WireConsentReceipt) {
-        firstRunRefusals = (receipt.refused ?? []).map { FirstRunRefusal(tool: $0.tool, reason: $0.reason) }
+        let onByDefault = firstRunSentDraft?.onByDefault ?? []
+        firstRunRefusals = (receipt.refused ?? []).map { FirstRunRefusal(tool: $0.tool, reason: $0.reason, onByDefault: onByDefault.contains($0.tool)) }
         firstRunSavedOthers = receipt.committed
         guard !firstRunRefusals.isEmpty else { return }
         firstRunRefusedTools.formUnion(firstRunRefusals.map(\.tool))
-        if receipt.committed { keepFirstRunAnswers() }
+        keepFirstRunAnswers(saved: receipt.committed)
         for refusal in firstRunRefusals {
             firstRunToolChoices[refusal.tool] = nil
             firstRunOptInChoices = firstRunOptInChoices.filter { !$0.key.hasPrefix(refusal.tool + ".") }
@@ -299,16 +302,16 @@ public struct FirstRunReading: Sendable, Equatable {
         }
         changed()
     }
-    /// The page stays open after a partial save, whose privacy clear dropped the user's answers. Puts them back: what was
-    /// saved is remembered as saved, what was not sent (a tool that could not be read) stays the user's answer, and an
-    /// answer given while the grant was in flight wins.
-    private func keepFirstRunAnswers() {
+    /// The page stays open after a refusal, and a privacy clear may have dropped the user's answers. Puts them back: what
+    /// was saved is remembered as saved, what was not saved or not sent (a tool that could not be read) stays the user's
+    /// answer, and an answer given while the grant was in flight wins.
+    private func keepFirstRunAnswers(saved: Bool) {
         guard let draft = firstRunSentDraft else { return }
-        firstRunSentDraft = nil; firstRunPartlySaved = true
+        firstRunSentDraft = nil; firstRunAnsweredWithRefusal = true
         let newer = firstRunToolChoices.filter { draft.tools[$0.key] != $0.value }
         let newerOptIns = firstRunOptInChoices.filter { draft.optIns[$0.key] != $0.value }
-        for (tool, chosen) in draft.sent where !isFirstRunRefused(tool) && newer[tool] == nil { firstRunSavedChoices[tool] = chosen }
-        firstRunToolChoices = draft.tools.filter { draft.sent[$0.key] == nil }.merging(newer) { _, new in new }
+        for (tool, chosen) in draft.sent where saved && !isFirstRunRefused(tool) && newer[tool] == nil { firstRunSavedChoices[tool] = chosen }
+        firstRunToolChoices = draft.tools.filter { !saved || draft.sent[$0.key] == nil }.merging(newer) { _, new in new }
         firstRunOptInChoices = draft.optIns.filter { choice in !firstRunSavedChoices.keys.contains { choice.key.hasPrefix($0 + ".") } }
             .merging(newerOptIns) { _, new in new }
         keychainLater = keychainLater || draft.keychainLater
@@ -372,7 +375,7 @@ public struct FirstRunReading: Sendable, Equatable {
         firstRunEngineReadyAt = nil; firstRunToolRetryAt = [:]
         if facts != nil { factsClearedSinceAccepted = true }
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
-        if !firstRunPartlySaved { firstRunToolChoices = [:]; firstRunOptInChoices = [:]; keychainLater = false }
+        if !firstRunAnsweredWithRefusal { firstRunToolChoices = [:]; firstRunOptInChoices = [:]; keychainLater = false }
         rowCodes = [:]; rowStates = [:]; rowReadings = [:]; rowLocalUsage = [:]; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
@@ -830,9 +833,9 @@ public struct FirstRunReading: Sendable, Equatable {
     /// D61 (3): when any tool can be read, at least one must be ticked before Done.
     public var firstRunChoiceSatisfied: Bool {
         guard !factsClearedSinceAccepted else { return false } // choices were reset with the facts: wait for new ones
-        if firstRunPartlySaved {
-            // The rule held when Done saved the other choices, so nothing ticked is an answer now, unless the user has
-            // just unticked the last tool that is still allowed.
+        if firstRunAnsweredWithRefusal {
+            // The rule held when Done was pressed, and the engine refused what was ticked. So nothing ticked is an answer
+            // now, unless the user has just unticked the last tool that is still allowed.
             let open = firstRunTools.filter { $0.canRead && !isFirstRunRefused($0.tool) }
             return open.contains { isFirstRunToolChosen($0.tool) } || !open.contains { $0.scopes.contains { isAllowed($0) } }
         }
@@ -895,7 +898,8 @@ public struct FirstRunReading: Sendable, Equatable {
         let value = ScopeConsentConfirmation(id: UUID(), intent: intent)
         let sent = firstRunTools.filter { $0.canRead && !isFirstRunRefused($0.tool) && firstRunSavedChoices[$0.tool] == nil }
         firstRunSentDraft = FirstRunDraft(tools: firstRunToolChoices, optIns: firstRunOptInChoices, keychainLater: keychainLater,
-                                          sent: Dictionary(uniqueKeysWithValues: sent.map { ($0.tool, isFirstRunToolChosen($0.tool)) }))
+                                          sent: Dictionary(uniqueKeysWithValues: sent.map { ($0.tool, isFirstRunToolChosen($0.tool)) }),
+                                          onByDefault: Set(sent.filter { $0.scopes.contains { isOnByDefault($0) } }.map(\.tool)))
         firstRunGrantRequestID = intent.requestID; firstRunRefusals = []; firstRunSavedOthers = false
         phase = .confirmation(value); changed()
         let attempt = await confirm(value.id)

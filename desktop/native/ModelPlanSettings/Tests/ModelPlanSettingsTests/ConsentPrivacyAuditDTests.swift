@@ -159,6 +159,52 @@ import ModelPlanWire
         XCTAssertEqual(grants.count, 1, "nothing is left to send, so no tool is allowed")
     }
 
+    /// Issue #2984: the page was closed and opened again. Gemini is denied already, so the Done that the engine refuses for
+    /// Cursor saves nothing at all. Done must still finish setup, without a second request and without allowing anything.
+    func testDoneFinishesAfterARefusalThatSavedNothing() async throws {
+        let engine = ScopeConsentTestClient(), controller = controller(engine), cursor = ScopeConsentFixtures.cursor, gemini = ScopeConsentFixtures.gemini
+        controller.receiveAcceptedFacts(try facts([(cursor, "cursor", .unset), (gemini, "gemini", .denied)]))
+        XCTAssertTrue(controller.beginFirstRunDraft())
+        await engine.holdGrant()
+        let done = Task { await controller.commitFirstRunChoices() }
+        await engine.waitForGrantStart()
+        let sent = await engine.recordedGrants()
+        XCTAssertEqual(sent.last?.allow, [cursor]); XCTAssertEqual(sent.last?.deny, [])
+        controller.receiveAcceptedGrant(try refusedCursor(try XCTUnwrap(sent.last?.requestId), savedOthers: false))
+        await engine.finishGrant()
+        let first = await done.value
+        XCTAssertFalse(first, "the page stays open to name the refused tool")
+        XCTAssertEqual(controller.firstRunRefusals, [.init(tool: "cursor", reason: "reader_unavailable")])
+        XCTAssertTrue(controller.firstRunCanFinish)
+        XCTAssertFalse(controller.isFirstRunToolChosen("cursor")); XCTAssertFalse(controller.isFirstRunToolChosen("gemini"))
+        let second = await controller.commitFirstRunChoices()
+        XCTAssertTrue(second, "the next Done closes")
+        let grants = await engine.recordedGrants()
+        XCTAssertEqual(grants.count, 1, "no second grant, so nothing is allowed that the user did not tick")
+    }
+
+    /// Issue #2984: the message fits several refused tools, and does not say that a tool which stays on is left out.
+    func testTheRefusalTextFitsSeveralToolsAndAToolThatIsOnByDefault() async throws {
+        let cursor = FirstRunRefusal(tool: "cursor", reason: "reader_unavailable"), grok = FirstRunRefusal(tool: "grok", reason: "unknown_tool")
+        let one = FirstRunCopy.refused([cursor], savedOthers: true)
+        XCTAssertTrue(one.english.hasSuffix("Press Done to finish without it, or tick it to try again."), one.english)
+        let two = FirstRunCopy.refused([cursor, grok], savedOthers: true)
+        XCTAssertTrue(two.english.hasSuffix("Press Done to finish without them, or tick them to try again."), two.english)
+        XCTAssertTrue(two.chinese.contains("跳过它们"), two.chinese)
+        for text in [one, two] { XCTAssertFalse(text.english.contains("unchanged")); XCTAssertFalse(text.chinese.contains("设置没有改变")) }
+        // Cursor is on by default on this Mac; the refusal carries that to the text.
+        let engine = ScopeConsentTestClient(), controller = controller(engine)
+        controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts(cursorDefault: true))
+        _ = try await partlySavedDone(controller, engine, refused: ["cursor"], then: try ScopeConsentFixtures.facts(cursorDefault: true))
+        XCTAssertEqual(controller.firstRunRefusals.map(\.onByDefault), [true])
+        for refusals in [controller.firstRunRefusals, controller.firstRunRefusals + [grok]] {
+            let text = FirstRunCopy.refused(refusals, savedOthers: true)
+            XCTAssertTrue(text.english.contains("its setting is unchanged"), text.english); XCTAssertTrue(text.chinese.contains("设置没有改变"), text.chinese)
+            XCTAssertFalse(text.english.contains("finish without"), text.english); XCTAssertFalse(text.chinese.contains("跳过"), text.chinese)
+            XCTAssertTrue(text.english.hasSuffix(refusals.count > 1 ? "or tick them to try again." : "or tick it to try again."), text.english)
+        }
+    }
+
     /// Issue #2984: "Later" on the Keychain question holds after a partial save; the next Done does not turn it into an allow.
     func testKeychainLaterHoldsAfterAPartialSave() async throws {
         let engine = ScopeConsentTestClient(), controller = controller(engine), cursor = ScopeConsentFixtures.cursor, claude = "claude.account_usage.saved_login"

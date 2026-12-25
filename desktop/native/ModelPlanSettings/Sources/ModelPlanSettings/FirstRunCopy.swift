@@ -71,16 +71,27 @@ public enum FirstRunCopy {
     public static let needOne = SettingsText("Tick at least one tool.", "至少勾选一个工具。")
     public static let rejected = SettingsText("Your choices couldn\u{2019}t be saved. Press Done again.", "选择没能保存，请再点一次\u{201C}完成\u{201D}。")
     public static let notSaved = SettingsText("Not saved · tick to try again", "没能保存 · 勾选可重试")
-    /// Issue #2984: names each tool the engine did not save and why; the other choices are saved.
+    /// Issue #2984: names each tool the engine did not save and why; the other choices are saved. A tool that is on by
+    /// default stays on, so its line says that its setting is unchanged and the text does not promise to finish without it.
     @MainActor static func refused(_ refusals: [FirstRunRefusal], savedOthers: Bool) -> SettingsText {
         let lines = refusals.map { refusal -> SettingsText in
             let name = SettingsScopeConsentView.toolName(refusal.tool), why = reason(refusal.reason)
+            if refusal.onByDefault {
+                return .init("\(name.english) wasn\u{2019}t saved: \(why.english); its setting is unchanged.", "\(name.chinese) 没能保存：\(why.chinese)，设置没有改变。")
+            }
             return .init("\(name.english) wasn\u{2019}t saved: \(why.english).", "\(name.chinese) 没能保存：\(why.chinese)。")
         }
+        let next: SettingsText
+        switch (refusals.contains(where: \.onByDefault), refusals.count > 1) {
+        case (true, false): next = .init("Press Done to finish, or tick it to try again.", "点\u{201C}完成\u{201D}可结束设置，或重新勾选再试。")
+        case (true, true): next = .init("Press Done to finish, or tick them to try again.", "点\u{201C}完成\u{201D}可结束设置，或重新勾选再试。")
+        case (false, false): next = .init("Press Done to finish without it, or tick it to try again.", "点\u{201C}完成\u{201D}可先跳过，或重新勾选再试。")
+        case (false, true): next = .init("Press Done to finish without them, or tick them to try again.", "点\u{201C}完成\u{201D}可先跳过它们，或重新勾选再试。")
+        }
         return .init((lines.map(\.english) + (savedOthers ? ["Your other choices are saved."] : [])
-                        + ["Press Done to finish without it, or tick it to try again."]).joined(separator: " "),
+                        + [next.english]).joined(separator: " "),
                      (lines.map(\.chinese) + (savedOthers ? ["其他选择已保存。"] : [])
-                        + ["点\u{201C}完成\u{201D}可先跳过，或重新勾选再试。"]).joined())
+                        + [next.chinese]).joined())
     }
     /// The engine's reason code in words. An unknown code is shown as it is, so that it can be reported.
     static func reason(_ code: String) -> SettingsText {
