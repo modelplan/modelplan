@@ -1318,7 +1318,7 @@ test("D254: merge_group, push, schedule and dispatch are never path-filtered or 
   assert.ok(nonPrFilterProblems("on:\n  push:\n    paths: ['a', '!**/*.md']\n").length > 0);
 });
 
-test("2422: required heavy families skip draft scope (#3080: not U10 and U11 in this repository), rerun on ready, and retain path scope", { skip: !HAVE_YAML }, () => {
+test("2422: required heavy families skip draft scope and rerun on ready (#3198: U10 and U11 run whole on a draft, once), and retain path scope", { skip: !HAVE_YAML }, () => {
   const required = ["desktop", "official-visuals", "transport-fuzz", "u10-candidate", "u11-cockpit",
     "u11a-aggregate", "u14-engine-drive", "u14-harness", "u4-swift-wire", "u4b-engine-client", "u6-engine-store-core"];
   for (const family of required) {
@@ -1327,7 +1327,9 @@ test("2422: required heavy families skip draft scope (#3080: not U10 and U11 in 
     const runTitle = (event_name, draft) => new Function("github", "inputs", "return " + title)({
       event_name, event: { pull_request: { draft } },
     }, {});
-    assert.equal(runTitle("pull_request", true), "Ready-only CI deferred: draft PR (no ready proof)", family);
+    // #3198: U10 and U11 run whole on a draft, result included, so that run is the ready proof and ready starts none.
+    const onDrafts = ["u10-candidate", "u11-cockpit"].includes(family);
+    assert.equal(runTitle("pull_request", true), onDrafts ? "Ready-only CI: ready PR" : "Ready-only CI deferred: draft PR (no ready proof)", family);
     assert.equal(runTitle("pull_request", false), "Ready-only CI: ready PR", family);
     assert.equal(runTitle("merge_group", false), "", family);
     const scope = doc.jobs["queue-scope"];
@@ -1335,21 +1337,19 @@ test("2422: required heavy families skip draft scope (#3080: not U10 and U11 in 
     const enabled = (event_name, draft, inputs = {}, head = "o/r") => new Function("github", "inputs", "return " + condition)({
       event_name, repository: "o/r", event: { pull_request: { draft, head: { repo: { full_name: head } } } },
     }, inputs);
-    // #3080: U10 and U11 run their Linux checks on a draft of this repository; a fork's draft starts nothing.
-    const onDrafts = ["u10-candidate", "u11-cockpit"].includes(family);
     assert.equal(enabled("pull_request", true), onDrafts, family);
-    assert.equal(enabled("pull_request", true, {}, "fork/r"), false, `${family}: fork draft`);
+    assert.equal(enabled("pull_request", true, {}, "fork/r"), onDrafts, `${family}: fork draft`);
     assert.equal(enabled("pull_request", false, {}, "fork/r"), true, `${family}: ready fork PR`);
     assert.equal(enabled("pull_request", false), true, family);
     if (onDrafts) {
-      // The required result stays skipped on a draft: the gate takes only a successful ready run.
+      // A skipped required check would pass GitHub, so the draft run reports the result too.
       const result = new Function("github", "inputs", "always", "return " + doc.jobs.result.if.replace(/^\$\{\{\s*|\s*\}\}$/g, ""));
       const reports = (draft) => result({ event_name: "pull_request", event: { pull_request: { draft } } }, {}, () => true);
-      assert.deepEqual([reports(true), reports(false)], [false, true], `${family}: result`);
+      assert.deepEqual([reports(true), reports(false)], [true, true], `${family}: result`);
     }
     assert.equal(enabled("merge_group", false), true, family);
     for (const queue_run of ["true", "false"]) assert.equal(enabled("merge_group", false, { queue_run }), false, `${family}: the shared decision replaces the local one`);
-    assert.ok(doc.on.pull_request.types.includes("ready_for_review"), family);
+    assert.equal(doc.on.pull_request.types.includes("ready_for_review"), !onDrafts, family);
     assert.ok(doc.on.pull_request.types.includes("synchronize"), family);
     const paths = scope.steps.find((step) => step.id === "scope").env.QUEUE_PATHS;
     const matches = new RegExp(paths);
@@ -2063,16 +2063,16 @@ function releaseWorld(t) {
   // (tested in test_update_publish.py): they record their arguments and answer as told.
   const bin = path.join(dir, "bin"), log = path.join(dir, "calls"), out = path.join(dir, "out");
   fs.mkdirSync(bin);
-  for (const tool of ["node", "python3"]) fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> "${log}"\nexit "$${tool.toUpperCase()}_STATUS"\n`, { mode: 0o755 });
+  for (const tool of ["node", "python3"]) fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> "${log}"\ncase "$1" in scripts/train/candidate-routes.mjs) exit "$ROUTES_STATUS";; esac\nexit "$${tool.toUpperCase()}_STATUS"\n`, { mode: 0o755 });
   const { doc } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8"));
   // The candidate job's run steps in order, with their own env bindings, until one fails, as the runner does.
-  const candidate = (sha, { head = three.merge, proof = 0, higher = 0, ownerTest = false, channel = "beta" } = {}) => {
-    const value = { "${{ inputs.expected_sha }}": sha, "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
+  const candidate = (sha, { head = three.merge, proof = 0, routes = 0, higher = 0, ownerTest = false, channel = "beta" } = {}) => {
+    const value = { "${{ inputs.expected_sha }}": sha, "${{ inputs.version }}": "1.2.3-beta.6", "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
     fs.writeFileSync(log, ""); fs.writeFileSync(out, "");
     let result = null, text = "";
     for (const step of doc.jobs.candidate.steps.filter((s) => s.run)) {
       const bound = Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => { assert.ok(v in value, v); return [k, value[v]]; }));
-      result = spawnSync("bash", ["-e", "-c", step.run], { cwd: dir, encoding: "utf8", env: { ...env, PATH: bin + ":" + env.PATH, NODE_STATUS: String(proof), PYTHON3_STATUS: String(higher), GITHUB_SHA: head, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: path.join(dir, "summary"), ...bound } });
+      result = spawnSync("bash", ["-e", "-c", step.run], { cwd: dir, encoding: "utf8", env: { ...env, PATH: bin + ":" + env.PATH, NODE_STATUS: String(proof), ROUTES_STATUS: String(routes), PYTHON3_STATUS: String(higher), GITHUB_SHA: head, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: path.join(dir, "summary"), ...bound } });
       text += result.stdout + result.stderr;
       if (result.status !== 0) break;
     }
@@ -2092,6 +2092,7 @@ test("#3059: a proven main commit behind the head is accepted and handed on; so 
     assert.equal(r.output, `sha=${merge}\n`);
     // The proof and the build number are those of the accepted commit, not of the head.
     assert.deepEqual(r.calls, [`node scripts/train/train.mjs verify --sha ${merge}`,
+      `node scripts/train/candidate-routes.mjs --sha ${merge} --version 1.2.3-beta.6`,
       `python3 desktop/native/tools/distribution/update_publish.py check-build --build ${git("rev-list", "--count", merge)} --channel beta`]);
   }
   assert.ok(Number(git("rev-list", "--count", one.merge)) < Number(git("rev-list", "--count", three.merge)));
@@ -2125,6 +2126,23 @@ test("#3059: a main commit without full train proof is refused", { skip: !HAVE_Y
     assert.ok(!r.ok);
     assert.match(r.text, new RegExp(`::error::${merge} has no full train proof`));
     assert.deepEqual([r.calls.length, r.output], [1, ""]);
+  }
+});
+
+test("#3147: an unproven required route or an unfinished milestone refuses a candidate on either channel, never an owner test build", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, one, doc } = releaseWorld(t);
+  for (const channel of ["beta", "stable"]) {
+    const r = candidate(one.merge, { routes: 1, channel });
+    assert.ok(!r.ok, channel);
+    assert.match(r.text, new RegExp(`::error::${one.merge} is no release candidate: a required subscription route has no proof or the milestone is not finished`));
+    assert.deepEqual([r.calls.at(-1), r.output], [`node scripts/train/candidate-routes.mjs --sha ${one.merge} --version 1.2.3-beta.6`, ""]);
+  }
+  // The milestone and what is open in it are read with the workflow token.
+  assert.deepEqual([doc.jobs.candidate.permissions.issues, doc.jobs.candidate.permissions["pull-requests"]], ["read", "read"]);
+  for (const routes of [0, 1]) {
+    const owner = candidate(one.merge, { routes, ownerTest: true });
+    assert.ok(owner.ok, owner.text);
+    assert.equal(owner.output, `sha=${one.merge}\n`);
   }
 });
 

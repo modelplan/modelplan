@@ -157,8 +157,8 @@ a cold read, not extra requests. Both calls share the managed read's 20-second
 deadline. No retries or alternate hosts/methods are added.
 
 Admission must reserve the shared vendor/provider budget before credential I/O:
-at least five minutes across CLI/plugins/app and profiles. Unchanged successful
-reads stretch to 10/15/30 minutes; failures back off to 10/20/40/60 minutes, with a
+at least five minutes across CLI/plugins/app and profiles. Successful
+reads follow the shared rhythm (../claude-native-quota.md); failures back off to 10/20/40/60 minutes, with a
 longer valid `Retry-After` honored. Forget/reconnect must not erase the reservation.
 HTTP 401/403 aborts the current logical read before another endpoint is called.
 **Limit:** the reviewed scheduler can retry a later logical read after backoff;
