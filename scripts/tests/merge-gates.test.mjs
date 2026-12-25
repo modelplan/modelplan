@@ -3008,22 +3008,37 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   // D508: the workflows that gained a queue run for their hosted macOS legs may name a Mac; the D112 five stay Linux-only.
   // repo-checks has no path filter at all (it runs in full on every push, so in every group).
   const D112 = new Set(["official-visuals", "transport-fuzz", "u11-cockpit", "u11a-aggregate", "u14-harness"]);
-  // #3336: u11-cockpit has no push trigger any more, so the list its push run watched is kept here.
-  const U11_WATCHED = ["desktop/cockpit/**", "desktop/tests/cockpit/**", "desktop/official-visuals/**", "desktop/shared/te/params/**",
-    "desktop/third-party/fonts/**", "schema/app-cli/**", "source-policy.json", "scripts/check-source-policy.mjs", "scripts/check-visual-pack.mjs",
-    "scripts/workflow-policy.mjs", "scripts/check-porthole-pack.mjs", "scripts/check-font-pack.mjs", "scripts/visual-pack-format.mjs",
-    "scripts/merge-gates/visual.mjs", ".github/workflows/u11-cockpit.yml"];
+  // #3336: these have no push trigger any more, so the lists their push runs watched are kept here.
+  const WATCHED = {
+    "u11-cockpit": ["desktop/cockpit/**", "desktop/tests/cockpit/**", "desktop/official-visuals/**", "desktop/shared/te/params/**",
+      "desktop/third-party/fonts/**", "schema/app-cli/**", "source-policy.json", "scripts/check-source-policy.mjs", "scripts/check-visual-pack.mjs",
+      "scripts/workflow-policy.mjs", "scripts/check-porthole-pack.mjs", "scripts/check-font-pack.mjs", "scripts/visual-pack-format.mjs",
+      "scripts/merge-gates/visual.mjs", ".github/workflows/u11-cockpit.yml"],
+    "official-visuals": ["desktop/official-visuals/**", "desktop/third-party/fonts/**", "source-policy.json", "scripts/check-visual-pack.mjs",
+      "scripts/check-porthole-pack.mjs", "scripts/visual-pack-format.mjs", "scripts/check-font-pack.mjs",
+      "scripts/check-source-policy.mjs", "scripts/tests/visual-pack.test.mjs", "scripts/tests/porthole-pack.test.mjs",
+      "scripts/tests/font-pack.test.mjs", "scripts/workflow-policy.mjs", ".github/workflows/official-visuals.yml"],
+    "transport-fuzz": ["cli/internal/appserver/**", "cli/internal/swiftwire/**", "clients/swift/ModelPlanEngineClient/**",
+      "clients/swift/ModelPlanWire/**", "schema/app-cli/captures/**", "scripts/test-transport-fuzz.sh",
+      "scripts/check-source-policy.mjs", "source-policy.json", "scripts/workflow-policy.mjs", "scripts/check-porthole-pack.mjs",
+      "scripts/check-font-pack.mjs", "scripts/visual-pack-format.mjs", ".github/workflows/transport-fuzz.yml"],
+    "u11a-aggregate": ["scripts/u11a-aggregate.py", "scripts/tests/test_u11a_aggregate.py", "scripts/testdata/u11a/**", "docs/u11a-aggregation.md",
+      ".github/workflows/u11a-aggregate.yml"],
+    "u14-harness": ["tools/u14/**", "cli/internal/u14fixture/**", "cli/internal/readers/**", "cli/internal/consent/**", "cli/internal/quota/**",
+      "cli/internal/appserver/**", "cli/internal/rows/**", "cli/cmd/modelplan/**", "cli/go.mod", "cli/go.sum",
+      "schema/app-cli/app-server.json", ".github/workflows/u14-harness.yml"],
+  };
   for (const path of R.QUEUE_WORKFLOWS.filter((p) => !/\/(ci|desktop|repo-checks)\.yml$/.test(p))) {
     const text = readFileSync(join(root, path), "utf8");
     if (D112.has(/\/([^/]+)\.yml$/.exec(path)[1])) assert.doesNotMatch(text, /macos|trusted-mac\.yml/i, `${path}: no Mac time in the merge queue`);
     // The pull_request section (block or inline paths list; D508 added workflows that write either form, with types: first).
-    // WP3.1: the D112 five have no pull_request paths: filter any more (queue-scope decides on every event), so their list is the push one.
+    // WP3.1: the D112 five have no pull_request paths: filter any more (queue-scope decides on every event); their list is above.
     const prSection = /^  pull_request:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "";
     const section = !/^    paths:/m.test(prSection) ? (/^  push:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "") : prSection;
     const block = /^    paths:\n((?:      - .*\n)+)/m.exec(section) ?? (/^    paths: \[(.*)\]$/m.exec(section) && [null, /^    paths: \[(.*)\]$/m.exec(section)[1].split(",").join("\n")]);
-    const u11 = path.endsWith("/u11-cockpit.yml");
-    assert.ok(u11 || block, `${path}: pull_request paths list`);
-    const list = u11 ? U11_WATCHED : block[1].trim().split("\n").map((l) => l.trim().replace(/^- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));
+    const kept = WATCHED[/\/([^/]+)\.yml$/.exec(path)[1]];
+    assert.ok(kept || block, `${path}: pull_request paths list`);
+    const list = kept ?? block[1].trim().split("\n").map((l) => l.trim().replace(/^- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));
     const re = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(text)[1]);
     for (const p of list) assert.match(p.replace(/\*\*$/, "x"), re, `${path}: queue-scope misses ${p}`);
     assert.doesNotMatch("docs/unrelated.md", re, `${path}: queue-scope is too wide`);
@@ -5008,6 +5023,56 @@ test("D493 round 3: naming convention for IDs; Rule 2 credits only new titles", 
   const asyncEdit = patchFile("a.test.mjs", `@@ -1 +1 @@\n-test("D12 title", () => {\n+test("D12 title", async () => {`);
   assert.equal(dt([asyncEdit], "Decisions: D12").state, R.FAILURE, "an unchanged title is not an addition");
   assert.notEqual(dt([asyncEdit], "x").state, R.FAILURE, "nor a removal");
+});
+
+// ---- #3355: a decision recorded in an issue has no number; Supersedes names it #<issue> ----
+const decidedIn = (n, repo = "modelplan/modelplan") => `https://github.com/${repo}/issues/${n}#issuecomment-8076682573`;
+const removed337 = patchFile("scripts/tests/a.test.mjs", `@@ -1 +0,0 @@\n-test("D337 small card shows the readout", () => {`);
+
+test("#3355 Supersedes by #<issue>: accepted for the issue the PR closes or is part of", () => {
+  for (const own of ["Closes #3292", "Part of #3292, left: #3292", "Fixes: modelplan/modelplan#3292", "Closes https://github.com/modelplan/modelplan/issues/3292"])
+    assert.notEqual(dt([removed337], `${own}\nSupersedes: D337 by #3292`).state, R.FAILURE, own);
+});
+
+test("#3355 Supersedes by #<issue>: accepted for another issue named with the address of its deciding comment", () => {
+  for (const body of [`Closes #12\nThe decision: ${decidedIn(3292)}\n**Supersedes:** D337 by #3292`, `Supersedes: D337 by #3292\n[decided here](${decidedIn(3292)}).`])
+    assert.notEqual(dt([removed337], body).state, R.FAILURE, body);
+});
+
+test("#3355 Supersedes by #<issue>: a wrong issue fails", () => {
+  for (const body of ["Closes #3355", "Closes #32920", "Refs #3292", "Closes #12, fixes nothing in #3292", `Closes #3355\n${decidedIn(3355)}`, `${decidedIn(32920)}`]) {
+    const r = dt([removed337], `${body}\nSupersedes: D337 by #3292`);
+    assert.equal(r.state, R.FAILURE, body);
+    assert.match(r.why, /D337 test removed.*#3292 needs Closes\/Part of or comment address/, body);
+  }
+  assert.equal(dt([removed337], "Closes #3292\nSupersedes: D12 by #3292").state, R.FAILURE, "must name the same decision");
+  assert.equal(dt([removed337], `Supersedes: D337 by #3292 ${decidedIn(3292)}`).state, R.FAILURE, "the line ends at the issue");
+});
+
+test("#3355 Supersedes by #<issue>: a missing comment address fails", () => {
+  const address = decidedIn(3292);
+  for (const named of ["See #3292.", "https://github.com/modelplan/modelplan/issues/3292", "https://github.com/modelplan/modelplan/pull/3292#issuecomment-1",
+    decidedIn(3292, "other/repo"), `<!-- ${address} -->`, "```\n" + address + "\n```"]) {
+    const r = dt([removed337], `Closes #12\n${named}\nSupersedes: D337 by #3292`);
+    assert.equal(r.state, R.FAILURE, named);
+    assert.match(r.why, /#3292 needs Closes\/Part of or comment address/, named);
+  }
+});
+
+test("#3355 the old form is unchanged, and the message names every form", () => {
+  assert.notEqual(dt([removed337], "Supersedes: D337 by D444").state, R.FAILURE, "no issue is asked for");
+  assert.equal(dt([removed337], "Closes #3292\nSupersedes: D337 by D337").state, R.FAILURE);
+  assert.match(dt([removed337], "Closes #3292").why, /; add Supersedes: D337 by D<m>\|#<issue>/);
+});
+
+test("#3355 the hint is whole within the 140 characters of a status, however long the test's words are", () => {
+  const long = patchFile("desktop/tests/cockpit/browser/b6-overview-alert-cap.spec.mjs",
+    "@@ -1,2 +0,0 @@\n" + ["first", "second"].map((n) => `-test("D536: the totals row and the chart baseline do not move, ${n}", () => {`).join("\n"));
+  for (const [body, hint] of [["x", "add Supersedes: D536 by D<m>|#<issue>"], ["Supersedes: D536 by #3292", "#3292 needs Closes/Part of or comment address"]]) {
+    const { why } = dt([long], body);
+    assert.ok(why.includes(hint) && why.indexOf(hint) + hint.length <= 139, why);
+    assert.match(why, /D536 test removed\/retitled: D536: .*… in b6-overview-alert-cap\.spec\.mjs \+1; /);
+  }
 });
 
 // A pending Mac result from a slow evaluator must not overwrite a newer green result.

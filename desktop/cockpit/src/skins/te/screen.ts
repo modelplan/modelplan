@@ -255,10 +255,14 @@ export function fitQuotaConclusion(c: TE) {
   if (more) more.style.display = 'none';
   const previewWord = heading.querySelector<HTMLElement>('[data-role=tape-preview-word]');
   if (previewWord) previewWord.hidden = false;
+  // #3192: what a forecast assumes opens its line and goes with the window name when the line overflows.
+  const pace = heading.querySelector<HTMLElement>('[data-role=pace-lead]');
+  if (pace) pace.hidden = false;
   if (detail) {
     const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
     detail.textContent = detail.title;
     if (cut()) {
+      if (pace) pace.hidden = true;
       detail.textContent = detail.dataset.compact!;
       if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
       // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".

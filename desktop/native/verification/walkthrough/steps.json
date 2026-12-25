@@ -2197,7 +2197,7 @@
     {
       "id": "glance-open",
       "title": "Open Glance from the menu-bar mark",
-      "expected": "The real status-item click opens the Glance window at the size the product states (TEGlanceGeometry.size) and shows its web content.",
+      "expected": "The real status-item click opens the Glance window at the size the product states (TEGlanceGeometry.size) and shows the native face.",
       "actions": [
         {
           "op": "click",
@@ -2207,14 +2207,6 @@
           "op": "await",
           "target": "ax:te.glance",
           "timeout": 25
-        },
-        {
-          "op": "await",
-          "target": {
-            "within": "ax:te.glance",
-            "match": "role:AXWebArea"
-          },
-          "timeout": 20
         },
         {
           "op": "await",

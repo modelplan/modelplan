@@ -32,7 +32,7 @@ func TestPerModelQuotasAreNotSaidToHaveNoReading(t *testing.T) {
 func TestPerModelQuotasAfterAFailedReadSayThatNothingCanBeRead(t *testing.T) {
 	for _, code := range []rows.Code{rows.CodeNetwork, rows.CodeLoginExpired} {
 		s := at(project(sub{tool: "antigravity", plan: "pro", failed: string(code), windows: []rows.WindowInput{model("Flash", 80), model("Pro", 20)}}), now)
-		if s.Glance.Sentence != text("现在都读不到", "Nothing can be read now") || s.Glance.Note != text("点它那一行看原因", "click its row for the reason") {
+		if s.Glance.Sentence != text("现在都读不到", "Nothing can be read now") || s.Glance.Note != (rows.Text{}) {
 			t.Errorf("%s: sentence %+v, note %+v", code, s.Glance.Sentence, s.Glance.Note)
 		}
 		spoken := s.Glance.Rows[0].Spoken

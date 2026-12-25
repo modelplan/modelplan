@@ -1358,10 +1358,12 @@ test("2422: required heavy families skip draft scope and rerun on ready (#3198: 
     if (["desktop", "u10-candidate"].includes(family)) {
       assert.equal(matches.test("desktop/native/Sources/ModelPlanShell/Example.swift"), true, family);
     }
-    // #3336: U11 has no push run; QUEUE_PATHS alone is its path scope (merge-gates.test.mjs holds the watched list).
-    if (family === "u11-cockpit") {
+    // #3336: these have no push run; QUEUE_PATHS alone is their path scope (merge-gates.test.mjs holds the watched lists).
+    const noPush = { "official-visuals": "desktop/official-visuals/x.svg", "transport-fuzz": "cli/internal/appserver/x.go",
+      "u11-cockpit": "desktop/cockpit/src/example.ts", "u11a-aggregate": "scripts/u11a-aggregate.py", "u14-harness": "tools/u14/x.py" }[family];
+    if (noPush) {
       assert.equal(doc.on.push, undefined, family);
-      assert.equal(matches.test("desktop/cockpit/src/example.ts"), true, family);
+      assert.equal(matches.test(noPush), true, family);
     } else assert.ok(doc.on.push.paths.length, family);
     assert.equal(doc.on.merge_group, undefined, family);
     assert.equal(doc.on.workflow_call.inputs.queue_run.type, "string", family);

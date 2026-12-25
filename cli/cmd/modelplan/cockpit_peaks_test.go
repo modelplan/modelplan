@@ -98,3 +98,27 @@ func TestCockpitPeakCalendarCarriesPublishedZCodeAndDeepSeekIntervals(t *testing
 		t.Fatalf("published interval details: %+v", got)
 	}
 }
+
+// The strip of the native Glance hatches seven days, so its windows reach past the next day. A row that the calendar does
+// not have keeps its current or next window.
+func TestSurfacePeaksReachOverTheDaysOfTheStrip(t *testing.T) {
+	at := time.Date(2026, 12, 1, 5, 34, 0, 0, time.UTC)
+	rate := 1.0
+	window := func(provider string, day int) digest.MultiplierWindow {
+		start := time.Date(2026, 12, day, 6, 0, 0, 0, time.UTC)
+		return digest.MultiplierWindow{Provider: provider, Kind: "peak", Status: "CONFIRMED", Multiplier: &rate,
+			StartsAt: start.Format(time.RFC3339), EndsAt: start.Add(4 * time.Hour).Format(time.RFC3339)}
+	}
+	published := &digest.Digest{Source: digest.ComponentClient}
+	for day := 1; day <= 5; day++ {
+		published.CalendarIntervals = append(published.CalendarIntervals, window("zai", day))
+	}
+	view := appserver.View{Projection: rows.Projection{Rows: []rows.Row{{ID: "zai"}}},
+		QuotaReport: quota.Report{Accounts: []quota.Account{{Source: "native:zcode", Plan: "Max"}}}}
+	if got := surfacePeakWindows(published, view, at); len(got) != 5 || got[4].StartsAt.Day() != 5 || got[4].RowID != "zai" {
+		t.Errorf("five days of windows: %+v", got)
+	}
+	if got := surfacePeakWindows(nil, view, at); len(got) != 0 {
+		t.Errorf("without a publication: %+v", got)
+	}
+}

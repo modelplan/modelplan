@@ -39,6 +39,10 @@
       "bar": {
         "lit": 7,
         "needle": 0.5
+      },
+      "tooltip": {
+        "en": "Weekly",
+        "zh": "周"
       }
     }
   ],
