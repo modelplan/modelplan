@@ -1,10 +1,14 @@
 {
   "schema": "modelplan-route-registry/1",
   "decision": "D507",
-  "note": "One entry per native reader route. D702 contracts name the symbol in the first authority file, sample input paths (or Go fixture source for scripted replays), allowed differences and the Go test command components. The existing D507 replay and custom fields carry additional cases and deviations. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. An authority names no app or repository: both come from the tool's primary in scripts/merge-gates/reference-map.json (#3171), except where an entry states its own. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly. D726: each route records its native consent-to-card CI fixture variants or the specific missing coverage. The Claude statusline journey is supplementary local capture coverage.",
+  "note": "One entry per native reader route. D702 contracts name the symbol in the first authority file, sample input paths (or Go fixture source for scripted replays), allowed differences and the Go test command components. The existing D507 replay and custom fields carry additional cases and deviations. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. An authority names no app or repository: both come from the tool's primary in scripts/merge-gates/reference-map.json (#3171), except where an entry states its own. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly. D726: each route records its native consent-to-card CI fixture variants or the specific missing coverage. The Claude statusline journey is supplementary local capture coverage. #3147: candidate says whether a release candidate requires the route's journey case (scripts/train/candidate-routes.mjs); a route that is not required says why, and is printed as unproven while it has no proof.",
   "routes": [
     {
       "id": "zcode.provider_file_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic selected provider_config.json and subscription response for the native first-run grant."
       },
@@ -227,6 +231,9 @@
     },
     {
       "id": "zcode.signin",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           {
@@ -460,6 +467,9 @@
     },
     {
       "id": "antigravity.hub",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           { "fixture": "antigravity-hub", "remainingPercent": 65, "noAccount": true,
@@ -639,6 +649,9 @@
     },
     {
       "id": "antigravity.agy_cli",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           { "fixture": "antigravity-agy", "remainingPercent": 65, "noAccount": true,
@@ -692,6 +705,9 @@
     },
     {
       "id": "antigravity.language_server",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           { "fixture": "antigravity-language-server", "remainingPercent": 65, "noAccount": true,
@@ -854,6 +870,9 @@
     },
     {
       "id": "codex.oauth",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           {
@@ -976,6 +995,9 @@
     },
     {
       "id": "codex.app_server",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           {
@@ -1032,6 +1054,9 @@
     },
     {
       "id": "codex.session_logs",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           {
@@ -1089,6 +1114,10 @@
     },
     {
       "id": "zai.env_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs an isolated environment key and a synthetic Z.ai response through the native key scope."
       },
@@ -1133,6 +1162,10 @@
     },
     {
       "id": "zai.claude_code_settings_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic Claude settings key and a Z.ai response that proves attribution to the configured source."
       },
@@ -1173,6 +1206,10 @@
     },
     {
       "id": "zai.manual_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a native manual-key entry journey and a synthetic response from the selected region."
       },
@@ -1215,6 +1252,9 @@
     },
     {
       "id": "claude.saved_login",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           {
@@ -1303,6 +1343,10 @@
     },
     {
       "id": "gemini.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs synthetic Google credentials and budget metadata through the separate native refresh opt-in."
       },
@@ -1344,6 +1388,10 @@
     },
     {
       "id": "grok.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic saved session with included-wallet response through native consent."
       },
@@ -1384,6 +1432,10 @@
     },
     {
       "id": "kimi.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic saved login and regional budget response through native consent."
       },
@@ -1425,6 +1477,10 @@
     },
     {
       "id": "kimi.api_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a native API-key opt-in and a synthetic regional quota response independent of the saved login."
       },
@@ -1465,6 +1521,10 @@
     },
     {
       "id": "cursor.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs an isolated synthetic Cursor session and account usage response through native consent."
       },
@@ -1506,6 +1566,10 @@
     },
     {
       "id": "minimax.api_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a native key grant and a synthetic response that proves the selected region and account."
       },
@@ -1547,6 +1611,10 @@
     },
     {
       "id": "deepseek.api_key",
+      "candidate": {
+        "required": false,
+        "reason": "The provider sells pay-as-you-go credit, no subscription: the answer holds a money balance and no quota window."
+      },
       "journey": {
         "reason": "The reader reports balance without quota windows. A journey needs a balance-card assertion."
       },
@@ -1590,6 +1658,10 @@
     },
     {
       "id": "opencodego.api_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic environment key and usage-limit response through the native API-key scope."
       },
@@ -1631,6 +1703,10 @@
     },
     {
       "id": "opencodego.opencode_store",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic OpenCode auth store and the separate native stored-key opt-in."
       },
@@ -1673,6 +1749,9 @@
     },
     {
       "id": "kiro.runtime",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           { "fixture": "kiro-acp", "remainingPercent": 70, "noAccount": true,
@@ -1730,6 +1809,9 @@
     },
     {
       "id": "copilot.runtime",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           { "fixture": "copilot-sdk", "remainingPercent": 75, "noAccount": true,
@@ -1783,6 +1865,10 @@
     },
     {
       "id": "antigravity.local_history",
+      "candidate": {
+        "required": false,
+        "reason": "The route reads usage history and supplies no quota window; the other routes of this tool show the quota."
+      },
       "journey": {
         "reason": "No card: the route reads dated conversation records for usage history and supplies no quota window, so there is no quota reading to follow from consent to a card."
       },
