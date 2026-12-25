@@ -31,6 +31,7 @@ const FIELDS = [
   ['hidden_elements', '不能出现'],
   ['space', '放不下时'],
   ['source', '出处'],
+  ['scene', '引擎场景'],
   ['open_question', '待定问题'],
   ['code_differs', '代码与设计不同处'],
 ];

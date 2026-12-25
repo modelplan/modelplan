@@ -1378,6 +1378,9 @@ struct StatusNoticePresentation {
             console?.hide()
             settingsHost.suspend()
             firstRunFlow?.suspend()
+            // #3054: sleep, lock and no display close the Glance as they do the Deck. An engine restart leaves it open.
+            // After the other windows, so that a keyboard none of them needs goes back.
+            if let teGlance { teGlance.closeAtOnce(); teEntry.glanceDidClose() }
         } else {
             // The guide can stay open through reader startup, failure and retry.
             if !(setupActive && firstRunFlow?.isPresentingSetup == true) { firstRunFlow?.suspend() }
