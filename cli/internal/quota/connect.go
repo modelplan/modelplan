@@ -211,7 +211,7 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 		}
 	}
 	// D90: a pasted key makes the provider a selection too. Consent still decides below whether it is read.
-	for _, provider := range []string{"zai", "opencodego"} {
+	for _, provider := range []string{"zai", "opencodego", "deepseek"} {
 		if _, configured := by[provider]; !configured && ManualKeyPresent(p.Cache, provider) {
 			by[provider] = Selection{Provider: provider, Backend: BackendNative, Origin: "manual-key"}
 		}
@@ -267,6 +267,10 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 				x.EndpointNotice = DeepSeekEndpointNotice
 				x.Read = "env:" + x.KeyEnv
 				x.SecretPolicy = "Key is never printed, stored or copied; no credential files, browser sessions or other hosts. Only the sanitized balance (money, no key or account id) is cached."
+				if ManualKeyPresent(p.Cache, x.Provider) {
+					x.Read = "the API key entered in ModelPlan"
+					x.SecretPolicy = "The entered key is kept on this Mac and never printed, logged or copied into a cache; no credential files, browser sessions or other hosts. Only the sanitized balance (money, no key or account id) is cached."
+				}
 			}
 			if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.

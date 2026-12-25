@@ -254,6 +254,7 @@ type ReaderKeyProvider string
 const (
 	ReaderKeyZai        ReaderKeyProvider = "zai"
 	ReaderKeyOpenCodeGo ReaderKeyProvider = "opencodego"
+	ReaderKeyDeepSeek   ReaderKeyProvider = "deepseek"
 )
 
 // ReaderKeyRegion is the site the key belongs to. "none" is for providers without a choice.

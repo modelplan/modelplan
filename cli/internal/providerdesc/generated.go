@@ -1391,7 +1391,7 @@ const catalogueJSON = `{
     },
     {
       "sessionDisplay": false,
-      "firstRunTitle": false,
+      "firstRunTitle": true,
       "firstRunPresence": {
         "order": 10,
         "commands": [],

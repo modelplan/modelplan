@@ -756,6 +756,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 					key, e = "", codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC()}
 				} else if named, hidden := hiddenManualKey(ctx, p, x, held, now); hidden {
 					e, key = named, held.Key
+				} else if n.Balance != nil {
+					e, bal = n.Balance(keyCtx, nativeClient, n.Regions[0], held.Key, now)
+					key = held.Key
 				} else {
 					e, key = fetchManualKey(keyCtx, nativeClient, x.Provider, held, now), held.Key
 				}
@@ -832,7 +835,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// out, expired, consent, runtime missing, ...) clears it (Token Monitor 0afcf6fe: grouped refresh keeps
 		// the last valid reading and its timestamp). The sign-in, provider-file and pasted-key routes keep their
 		// own retained readings; a detected key keeps the reading only when it is still the same subscription.
-		if e.Status != "ok" && x.Provider != "zai" && !stabilityReader(x.Provider) && !hasManual && !legacyConfigRoute(p, x.Provider) {
+		// A pasted key's balance is kept the same way, only while it is the key saved now.
+		pastedBalance := hasManual && n.Balance != nil && pastedKeyReading(p.Cache, x.Provider, previous[x.Provider])
+		if e.Status != "ok" && x.Provider != "zai" && !stabilityReader(x.Provider) && (!hasManual || pastedBalance) && !legacyConfigRoute(p, x.Provider) {
 			if old, ok := previous[x.Provider]; ok && legacyReadingSurvives(p, x, old, e.ErrorCode, key, stampScope, n.Balance != nil && s.Balances[x.Provider] != nil) {
 				retainedBalance = true
 				e.ObservedAt, e.Windows, e.Plan, e.ReportedModels = old.ObservedAt, old.Windows, old.Plan, old.ReportedModels
@@ -862,8 +867,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if x.Provider == "copilot" {
 			e.Source = "runtime"
 		}
-		if x.Provider == "zai" && hasManual {
-			e.ManualKeyGeneration = generations["zai"]
+		if hasManual && (x.Provider == "zai" || n.Balance != nil) {
+			e.ManualKeyGeneration = generations[x.Provider]
 		}
 		if x.Provider == "zai" && !loginRoute && !IdentityOff() {
 			// One row (owner 2026-11-14): Settings says when the entered key differs from a detected one.
@@ -1264,7 +1269,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "missing", "the selected Kimi key or region changed; refresh required"
 		case x.Provider == "cursor" && ok && (e.CursorState == "" || e.CursorState != cursorState()):
 			st.Status, st.Reason = "missing", "Cursor sign-in state changed or is unavailable; refresh required"
-		case x.Provider == "deepseek" && ok && !deepseekCacheMatches(p.Cache, x, e):
+		case x.Provider == "deepseek" && ok && !deepseekCacheMatches(p, x, e):
 			st.Status, st.Reason = "missing", "the DeepSeek key changed; refresh required"
 		case x.Provider == "minimax" && ok && !minimaxCacheMatches(p.Cache, x, e):
 			st.Status, st.Reason = "missing", "MiniMax key, region or identity setting changed; refresh required"
@@ -1581,12 +1586,17 @@ func zaiConfiguredRetryAt(p Paths, provider string, pasted bool, code string, no
 	return s.NextAt, true
 }
 
+// pastedKeyReading: e was read with the pasted key that is saved for provider now.
+func pastedKeyReading(cache, provider string, e codexbarEntry) bool {
+	return e.ManualKeyGeneration != 0 && e.ManualKeyGeneration == manualKeyGenerations(cache)[provider]
+}
+
 // glmEntryOfPastedKey: e is reference-only, or was read with the pasted GLM key saved now.
 func glmEntryOfPastedKey(cache string, e codexbarEntry) bool {
 	if e.ObservedAt.IsZero() && e.Status == "" && len(e.Windows) == 0 {
 		return true
 	}
-	return e.ManualKeyGeneration != 0 && e.ManualKeyGeneration == manualKeyGenerations(cache)["zai"]
+	return pastedKeyReading(cache, "zai", e)
 }
 
 // A throttled sweep still applies current generation/admission to typed caches.

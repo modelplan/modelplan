@@ -12,11 +12,12 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
-// DeepSeek (D543): GET https://api.deepseek.com/user/balance with the key in DEEPSEEK_API_KEY. The route is in
+// DeepSeek (D543): GET https://api.deepseek.com/user/balance with the key pasted in Settings (D90, #3135), else
+// the key in DEEPSEEK_API_KEY. The route is in
 // DeepSeek's published API reference. The reply carries money and nothing else: no allowance, window, reset
 // or spend history, so this reader returns an account with Credits and no windows (an API pay-as-you-go
-// account, D544). The key is read from the environment at the request, sent only to api.deepseek.com, and is
-// never stored, logged or cached (consent.ExplicitKey, like the GLM key).
+// account, D544). The key is sent only to api.deepseek.com and never logged or cached (consent.ExplicitKey,
+// like the GLM key). A pasted key is stored as every pasted key is (manualkey.go); an environment key is not stored.
 //
 // Ported from Pulse fd98328 Sources/Pulse/Providers/DeepSeekUsageService.swift (request, reply parsing,
 // purse choice, "an unparseable figure is absent, not zero") and DeepSeekBalanceBasis.swift (the
@@ -81,7 +82,7 @@ func fetchDeepSeek(ctx context.Context, c *http.Client, region, key string, now 
 		return e, nil
 	}
 	if key = strings.TrimSpace(key); key == "" {
-		e.Error = "no API key in the environment"
+		e.Error = "no API key"
 		e.ErrorCode = "no_key"
 		return e, nil
 	}
@@ -201,15 +202,24 @@ func advanceBalanceMarks(prev *balanceMarks, ref string, c *Credits, now time.Ti
 	return next
 }
 
-// deepseekCacheMatches: the cached DeepSeek reading belongs to the key set now (looked up, never allocated). With
-// identity off there is no binding, so a cached balance is never projected (the MiniMax rule, macrevb-1356-1).
-func deepseekCacheMatches(cache string, x Selection, e codexbarEntry) bool {
+// deepseekCacheMatches: the cached DeepSeek reading belongs to the key set now. A pasted key wins over the
+// variable and its reading is bound by the key's generation, as for GLM (glmEntryOfPastedKey). An environment key
+// is matched by its reference (looked up, never allocated): with identity off there is no binding, so its cached
+// balance is never projected (the MiniMax rule, macrevb-1356-1).
+func deepseekCacheMatches(p Paths, x Selection, e codexbarEntry) bool {
 	if e.Status != "ok" && len(e.Windows) == 0 && e.SubscriptionRef == "" {
 		return true // nothing of an account to show
 	}
-	if IdentityOff() {
-		return false
+	_, pasted, err := p.pastedKey(x.Provider)
+	if err != nil {
+		return false // an unreadable key file fails closed
 	}
-	ref := lookupSubscription(cache, nativeIdentityBasis(x), os.Getenv(x.KeyEnv))
+	if pasted {
+		return pastedKeyReading(p.Cache, x.Provider, e)
+	}
+	if e.ManualKeyGeneration != 0 || IdentityOff() {
+		return false // a removed pasted key's reading is not the variable's
+	}
+	ref := lookupSubscription(p.Cache, nativeIdentityBasis(x), os.Getenv(x.KeyEnv))
 	return ref != "" && ref == e.SubscriptionRef
 }

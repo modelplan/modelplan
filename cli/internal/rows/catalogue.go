@@ -26,7 +26,7 @@ var titles = []title{
 	{"qwen", "Qwen", "Qwen", "", false}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode", true},
 	{"kiro", "Kiro", "Kiro", "", false}, {"amp", "Amp", "Amp", "", false}, {"droid", "Droid", "Droid", "", false},
 	{"antigravity", "Antigravity", "Antigravity", "", false}, {"minimax", "MiniMax", "MiniMax", "", false},
-	{"deepseek", "DeepSeek API", "DeepSeek API", "", false},
+	{"deepseek", "DeepSeek API", "DeepSeek API", "", true},
 }
 
 // apiAccountTools are the prepaid pay-as-you-go API accounts (D543/D544): money only, no quota
