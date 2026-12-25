@@ -78,6 +78,20 @@ test('one more text is red, with the line it is green, and a line with a wrong n
   assert.match(judge(r.root, r.base, read, '')[0], /^menus: 3 texts chosen in Swift, 2 at the base/);
 });
 
+test('a table member that hands back no words is no text, also a yes/no or a number the change declares (#3314)', t => {
+  const table = 'desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Words.swift';
+  const declared = 'enum AlertSentence {\n  static func gone() -> String { "" }\n  static func text() -> String { let open: Bool = true; return "" }\n}\n';
+  const r = repo(t, { ...START, [table]: declared });
+  const asks = r.branch({
+    [table]: declared + 'extension AlertSentence {\n  public static func notOpen(_ code: String?) -> Bool { code == "}" }\n  static var left: Double? { nil }\n}\n',
+    [MENU]: START[MENU] + 'if AlertSentence.notOpen(code) { use(AlertSentence.left, AlertSentence.causeKey(code), RunOutWording.tone) }\n',
+  });
+  assert.deepEqual(judge(r.root, r.base, asks, ''), []);
+  // Words of the same table still count, and a local yes/no inside it hides none.
+  const words = r.branch({ [MENU]: START[MENU] + 'use(AlertSentence.gone(), AlertSentence.text())\n' });
+  assert.match(judge(r.root, r.base, words, '')[0], /^menus: 4 texts chosen in Swift, 2 at the base/);
+});
+
 test('fewer texts in one surface do not pay for more in another (#3314)', t => {
   const r = repo(t);
   const moved = r.branch({ [ROWS]: word('一'), [MENU]: START[MENU] + word('二', 'c') });

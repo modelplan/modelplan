@@ -12,7 +12,8 @@
 //   1. every string literal that holds a Chinese character: a sentence written in Swift, one per Chinese half of a
 //      Chinese/English pair, however the pair is picked (`english ? …`, `both(…)`, `SettingsText(…)`, a `switch`);
 //   2. every read of a member of one of the Swift word tables named in TABLES (`WidgetCardText.usedUp`): a sentence
-//      written elsewhere in Swift and chosen here.
+//      written elsewhere in Swift and chosen here. A member that hands back no words is not one: a static member the
+//      table declares as Bool, Int or Double (found in the declaration), or one of NOT_WORDS.
 // A file also counts its extensions (`Name+Part.swift` beside `Name.swift`). A surface is the sum of its files.
 // NOT counted: English with no Chinese half, a language pick between two texts the engine sent (`value.en`/`value.zh`),
 // and files that SURFACES does not list. A listed file can hold words of the app's own (menu commands, alerts); the rule
@@ -59,9 +60,10 @@ export const SURFACES = {
 };
 const TABLES = ['AlertSentence', 'EngineRowsText', 'ReaderCauseTable', 'ReadingLadder', 'RunOutWording', 'TEWidgetCaption',
   'TEWidgetCardWords', 'TEWidgetOverage', 'TEWidgetTime', 'WidgetCardText'];
-// Members of those tables that map an id and hand back no words.
-const NOT_WORDS = ['canonical', 'outsideSettings'];
-const tableRead = new RegExp(`\\b(?:${TABLES.join('|')})\\.(?!(?:${NOT_WORDS.join('|')})\\b)[a-z]\\w*`, 'g');
+// Members of those tables that hand back an id, a key, a set of codes, a colour or an age, never words.
+const NOT_WORDS = ['AlertSentence.causeKey', 'AlertSentence.notUnreadable', 'ReaderCauseTable.canonical', 'ReaderCauseTable.outsideSettings',
+  'RunOutWording.textHex', 'RunOutWording.textRGB', 'RunOutWording.tone', 'WidgetCardText.age'];
+const tableRead = new RegExp(`\\b(?:${TABLES.join('|')})\\.[a-z]\\w*`, 'g');
 
 /** Splits Swift source into the text of its string literals and the code around them; comments belong to neither. */
 function scanSwift(source) {
@@ -112,14 +114,44 @@ function scanSwift(source) {
   return { literals, code };
 }
 
-export function countChosen(source) {
+// The static members of a table, declared in `source`, that answer yes or no or give a number: `Table.member`.
+function plainMembers(source) {
+  const { code } = scanSwift(source);
+  const found = [];
+  for (const opened of code.matchAll(new RegExp(`\\b(?:enum|struct|class|extension)\\s+(${TABLES.join('|')})\\b[^{]*\\{`, 'g'))) {
+    const from = opened.index + opened[0].length;
+    let at = from;
+    for (let depth = 1; at < code.length && depth; at++) depth += code[at] === '{' ? 1 : code[at] === '}' ? -1 : 0;
+    for (const member of code.slice(from, at).matchAll(/\bstatic\s+(?:func\s+(\w+)[^{}]*?->\s*(?:Bool|Int|Double)\??\s*\{|(?:let|var)\s+(\w+)\s*:\s*(?:Bool|Int|Double)\b)/g)) {
+      found.push(`${opened[1]}.${member[1] ?? member[2]}`);
+    }
+  }
+  return found;
+}
+
+export function countChosen(source, notWords = new Set(NOT_WORDS)) {
   const { literals, code } = scanSwift(source);
-  return literals.filter(text => /\p{Script=Han}/u.test(text)).length + (code.match(tableRead) ?? []).length;
+  return literals.filter(text => /\p{Script=Han}/u.test(text)).length + (code.match(tableRead) ?? []).filter(read => !notWords.has(read)).length;
 }
 
 const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
 const filesAt = (root, rev) => new Set(git(root, 'ls-tree', '-r', '-z', '--name-only', rev, '--', NATIVE_ROOT)
   .split('\0').filter(Boolean).map(path => path.slice(NATIVE_ROOT.length)));
+
+// NOT_WORDS plus what the tables declare at either commit: one set, so that both are counted alike.
+function notWordsAt(root, revs) {
+  const notWords = new Set(NOT_WORDS);
+  for (const rev of revs) {
+    let declaring = '';
+    try {
+      declaring = git(root, 'grep', '-l', '-z', '-E', `(enum|struct|class|extension)[[:space:]]+(${TABLES.join('|')})`, rev, '--', `${NATIVE_ROOT}*.swift`);
+    } catch (error) {
+      if (error.status !== 1) throw error; // 1: no file declares a table
+    }
+    for (const key of declaring.split('\0').filter(Boolean)) for (const member of plainMembers(git(root, 'show', key))) notWords.add(member);
+  }
+  return notWords;
+}
 
 // The files of `present` that a surface counts: its listed files and their extensions.
 function surfaceFiles(listed, present) {
@@ -157,11 +189,12 @@ const signed = number => (number > 0 ? '+' : '') + number;
 export function judge(root, base, head, body) {
   for (const rev of [base, head]) git(root, 'rev-parse', '--verify', `${rev}^{commit}`);
   const before = filesAt(root, base), after = filesAt(root, head), renamed = renames(root, base, head);
+  const notWords = notWordsAt(root, [base, head]);
   const counts = new Map();
   const count = (rev, path) => {
     const key = `${rev}:${NATIVE_ROOT}${path}`;
     if (!counts.has(key)) {
-      try { counts.set(key, countChosen(git(root, 'show', key))); } catch (error) { throw new Error(`${key}: ${error.message}`); }
+      try { counts.set(key, countChosen(git(root, 'show', key), notWords)); } catch (error) { throw new Error(`${key}: ${error.message}`); }
     }
     return counts.get(key);
   };
