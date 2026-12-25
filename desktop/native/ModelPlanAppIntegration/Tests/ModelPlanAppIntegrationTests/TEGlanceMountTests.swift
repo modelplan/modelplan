@@ -511,14 +511,15 @@ import ModelPlanWire
         host.orderFrontRegardless()
         defer { fallback.discard(); host.orderOut(nil) }
         let consentRow = "document.querySelector('[data-act=\"consent-review:zai\"]')"
-        let source = consentRow + "?.closest('.te-first-row')?.querySelector('small')?.textContent.includes('local runtime interface')"
+        // P2-44: a waiting Glance row is one line; the reading place is on the Deck's consent row (te-deck.spec.mjs).
+        let waitingRow = consentRow + "?.closest('.te-first-row')?.textContent.includes('Sign-in found · waiting for consent')"
         fallback.setDetected([detected], idle: true)
         fallback.present(true, offersDeck: false)
-        try await waitForPage(fallbackWeb, source)
+        try await waitForPage(fallbackWeb, waitingRow)
         fallback.present(false, offersDeck: false)
         try await waitForPage(fallbackWeb, "!" + consentRow)
         fallback.present(true, offersDeck: false)
-        try await waitForPage(fallbackWeb, source)
+        try await waitForPage(fallbackWeb, waitingRow)
     }
 }
 
