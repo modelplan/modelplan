@@ -3103,6 +3103,51 @@ test("data-sync: a bot PR from a data-sync.yml run with a trusted exact-head ver
   assert.equal(evalSync({ run: syncRun({ event: "workflow_dispatch" }) }).state, R.SUCCESS);
 });
 
+test("#3183: the evaluator itself compares a mirror's head with the published release, and asks nobody for a review", async () => {
+  const { SOURCE, manifestOf, readme, sha256 } = await import("../merge-gates/open-data.mjs");
+  const content = '{"price":20}\n', old = "# Data\n<!-- files:start -->\n<!-- files:end -->\n";
+  const bundle = { schemaVersion: 1, version: "0.5.21", license: { id: "CC-BY-SA-4.0", url: "https://x" },
+    files: [{ path: "data/plans.json", content, sha256: sha256(content), description: "Plans", license: "CC-BY-SA-4.0" }] };
+  await gateReplay(async ({ replay, statuses, posts, intercept, pulls, setRefs, git, dir, headRun }) => {
+    setRefs([]);
+    const tree = (files) => {
+      for (const [path, text] of Object.entries(files)) {
+        mkdirSync(join(dir, dirname(path)), { recursive: true });
+        writeFileSync(join(dir, path), text);
+        git("add", path);
+      }
+      return git("write-tree");
+    };
+    git("read-tree", "--empty");
+    const parent = git("commit-tree", tree({ "data/README.md": old, "data/LICENSE": "license\n" }), "-m", "main");
+    git("update-ref", "refs/heads/main", parent);
+    git("update-ref", "refs/remotes/origin/main", parent);
+    const mirror = { "data/README.md": readme(old, bundle), "data/manifest.json": manifestOf(bundle), "data/plans.json": content };
+    // The published site, as the evaluator's process sees it; every other request goes to the test server.
+    const site = (answer) => ({ LOCAL_REVIEW_SCOPE: "off", NODE_OPTIONS: "--import=data:text/javascript," + encodeURIComponent(
+      `const real = globalThis.fetch; globalThis.fetch = async (url, o) => String(url) === ${JSON.stringify(SOURCE)} ? ${answer} : real(url, o);`) });
+    const live = site(`Response.json(${JSON.stringify(bundle)})`);
+    for (const [name, files, env, state, why] of [
+      ["equal", mirror, live, "success", /byte for byte release 0\.5\.21/],
+      ["one changed byte", { ...mirror, "data/plans.json": content.replace("20", "21") }, live, "failure", /data\/plans\.json differs from release 0\.5\.21/],
+      ["unreadable release", mirror, site("new Response('', { status: 503 })"), "pending", /release 0\.5\.21 cannot be read/],
+    ]) {
+      const head = git("commit-tree", tree(files), "-m", name, "-p", parent);
+      pulls.splice(0, pulls.length, { ...syncPr({ number: 7, body: "" }), base: { ...pr().base, sha: parent }, head: { ...syncPr().head, sha: head } });
+      intercept((path, query) => {
+        if (path === `/actions/runs/${RUN_ID}`) return syncRun({ head_sha: parent });
+        if (path === `/commits/${head}`) return syncCommit({ sha: head, parents: [{ sha: parent }] });
+        if (path === "/actions/runs" && query.get("head_sha") === head) return { workflow_runs: syncChecks().map((r) => ({ ...r, head_sha: head })) };
+        if (path === `/compare/${parent}...${head}`) return { files: Object.keys(files).map((f) => file(f)) };
+        if (path === "/issues/7/comments") return [];
+      });
+      const result = await replay({ ...headRun, head_sha: head }, "workflow_dispatch", { pr: "7" }, undefined, env);
+      assert.equal(posts.get(head), state, `${name}: ${result.out}`);
+      assert.match(statuses.get(head).description, why, name);
+    }
+  });
+});
+
 test("macrevb-1837-1: labelled data-sync needs both exact-head reviews", () => {
   const p = syncPr({ labels: [{ name: "high-risk" }] });
   const mac = [comment(v("merge", H, "macrevb"))];
