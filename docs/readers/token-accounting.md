@@ -58,6 +58,14 @@ their source; before that they give up only the responses from before the live l
 live scan read again, never the rest of the day. Live usage that no session record explains stays only
 on days without any accounted response, because on the other days it may repeat one.
 
+A Claude Code session is filed under the signed-in account only when all of it is known to have run on
+Claude's own endpoint. The transcript says so itself in newer versions (an `api-request-route` line whose
+`provider` is `anthropic`; a custom `ANTHROPIC_BASE_URL` reads `customEndpoint`; seen in 2.1.358). For a
+transcript without that line, the environment of the status line or hook that reads it counts, and for the
+app the endpoint the status line last saw the session on. When none of them says, the session stays
+unassigned: a model's name is no evidence. Sessions filed by an earlier version are corrected when their
+transcript is next read; the others stay as they were filed.
+
 A Claude Code fork (`--resume --fork-session`) copies the responses of the session it continues, with
 their times. When accounting read the fork and never the older log, the older session's timing usage
 gives up those responses, matched by time, model and tokens. The timing ledger stores no response

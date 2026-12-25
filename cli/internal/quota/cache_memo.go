@@ -96,16 +96,25 @@ func codexAccountBinding(cache string) (codexBinding, bool) {
 	return v.(codexBinding), true
 }
 
-func claudeSnapshotRef(cache string) string {
+// claudeSnapshot is what the memo keeps of the status-line snapshot: the signed-in account, and for
+// each session it names whether that was seen on another endpoint than Claude's own.
+type claudeSnapshot struct {
+	ref       string
+	elsewhere map[string]bool
+}
+
+func claudeSnapshotRef(cache string) string { return readClaudeSnapshot(cache).ref }
+
+func readClaudeSnapshot(cache string) claudeSnapshot {
 	v, ok := memoCacheFile(snapshotPath(cache), 64<<10, func(b []byte) (any, bool) {
 		var s ccSnapshot
 		if json.Unmarshal(b, &s) != nil || s.Identity == nil {
 			return nil, false
 		}
-		return s.Identity.Ref, true
+		return claudeSnapshot{s.Identity.Ref, s.sessionsElsewhere()}, true
 	})
 	if !ok {
-		return ""
+		return claudeSnapshot{}
 	}
-	return v.(string)
+	return v.(claudeSnapshot)
 }

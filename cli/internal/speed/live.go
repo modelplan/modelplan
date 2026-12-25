@@ -16,6 +16,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // LiveWithin is how recently a log must have changed to be tailed, and how long a turn can read as
@@ -42,6 +43,8 @@ type LiveLog struct {
 	// Idle: a log that last changed before LiveWithin but within LiveIdleKeep. It seeds a session the observer
 	// never saw while it was active (the app started after it went quiet); b8-owner-64.
 	Idle bool
+	// Endpoint: where the caller saw this Claude Code session run; used when its log does not say.
+	Endpoint ClaudeEndpoint
 }
 type liveProbe struct {
 	idle        bool // read from an Idle log: recency is LiveIdleKeep and the session never reads as running
@@ -52,6 +55,7 @@ type liveProbe struct {
 	asked       []request // requests that only date the effort: one still open, or one whose turn was cut off
 	cwd         string
 	np          nativeProject
+	endpoint    ClaudeEndpoint // Claude Code: where requests go at the end of the tail
 }
 type liveSample struct {
 	At       time.Time `json:"at"`
@@ -73,10 +77,12 @@ type LiveRecord struct {
 	ProjectRef      string        `json:"projectRef,omitempty"`
 	ProjectLabel    string        `json:"projectLabel,omitempty"` // only while project labels are on
 	SubscriptionRef string        `json:"subscriptionRef,omitempty"`
-	StartedAt       time.Time     `json:"startedAt"`
-	LastAt          time.Time     `json:"lastAt"`
-	Running         bool          `json:"running"`
-	Samples         []liveSample  `json:"samples,omitempty"`
+	// Endpoint is "other" while a Claude Code session runs on another endpoint than Claude's own.
+	Endpoint  ClaudeEndpoint `json:"endpoint,omitempty"`
+	StartedAt time.Time      `json:"startedAt"`
+	LastAt    time.Time      `json:"lastAt"`
+	Running   bool           `json:"running"`
+	Samples   []liveSample   `json:"samples,omitempty"`
 	// LastRequest is the session's newest request of Model, under the effort that request ran at. LastAt also moves
 	// with a turn's completion, so it dates no request (#2288). It is empty when no request is known, and nil in a
 	// record from an engine that did not keep it.
@@ -140,6 +146,7 @@ func (p *claudeParser) liveProbe() liveProbe {
 		turns = append(turns, ccAsTurn(p.cur))
 	}
 	x := probeTurns(turns)
+	x.endpoint = p.endpoint
 	if t := p.cur; t != nil {
 		if len(t.reqs) == 0 {
 			x.cfg = config{}
@@ -427,6 +434,11 @@ func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[st
 				continue
 			}
 			x.idle = log.Idle
+			if log.Source == toolid.ClaudeCodeSource {
+				x.endpoint = l.liveEndpoint(log, x.endpoint)
+			} else {
+				x.endpoint = ClaudeEndpointOwn
+			}
 			changed = l.setLive(fileKey(log.Path), log.Source, x, subscriptions[log.Source], now) || changed
 			if log.Idle {
 				continue
@@ -571,6 +583,9 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 	if x.cfg.model == "" || autoReview(x.cfg.model) || x.last.IsZero() || x.last.Before(start) || !x.last.After(now.Add(-window)) || x.last.After(now) || x.start.IsZero() {
 		return false
 	}
+	if x.endpoint != ClaudeEndpointOwn {
+		subscription = "" // only what ran on Claude's own endpoint is the account's
+	}
 	r := LiveRecord{GrantEpoch: currentEpoch(l.admission, source), Key: key, Ref: newRef(), Source: source, Model: clip(x.cfg.model), Effort: clip(x.cfg.effort), Speed: speedMode(x.cfg.speed), StartedAt: x.start.UTC(), LastAt: x.last.UTC(), Running: x.running, SubscriptionRef: subscription, LastRequest: x.lastRequest(start, now)}
 	recorded := false // the recorded session is the authority on its project, even when it has none
 	unbound := false  // ZC-1b: a session filed under no account for good keeps its live record unbound too
@@ -585,6 +600,9 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 			}
 			break
 		}
+	}
+	if x.endpoint == ClaudeEndpointOther {
+		r.SubscriptionRef, r.Endpoint, unbound = "", x.endpoint, true
 	}
 	at := -1
 	for i, old := range l.Live {

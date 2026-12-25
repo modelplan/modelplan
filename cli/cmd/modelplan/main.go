@@ -868,7 +868,7 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 			// write is done. Do not wrap it in LocalWrite: that takes the reader lock again and the write
 			// is dropped as busy (macrevb-1583-1).
 			_ = history.Observe(st.Dir, quota.Report{Accounts: []quota.Account{a}}, now)
-			_ = speed.ObserveClaude(st.Dir, in.TranscriptPath, true, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir)}, now)
+			_ = speed.ObserveClaude(st.Dir, in.TranscriptPath, true, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir), Endpoint: quota.ClaudeProcessEndpoint()}, now)
 		}
 		quota.Evaluate(&a, now)
 		acct = &a
@@ -1117,7 +1117,7 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 		case harness == "claude-code":
 			if consent.Allowed("claude", consent.Local) {
 				_ = consent.LocalWrite("claude", func() error {
-					return speed.ObserveClaude(st.Dir, in.TranscriptPath, false, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir)}, now)
+					return speed.ObserveClaude(st.Dir, in.TranscriptPath, false, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir), Endpoint: quota.ClaudeProcessEndpoint()}, now)
 				})
 			}
 		default:
@@ -1621,6 +1621,11 @@ func observeLive(st *store.Store, codexHome string, refs func() map[string]strin
 			confined := speed.ConfinedLogs(logs, claude, codexHome)
 			if len(logs) > 0 && len(confined) == 0 {
 				return errNoConfinedLogs
+			}
+			for i := range confined {
+				if confined[i].Source == "claude-code" {
+					confined[i].Endpoint = quota.ClaudeSessionEndpoint(st.Dir, speed.ClaudeSessionLog(confined[i]))
+				}
 			}
 			beforeObserveOpen("live")
 			return speed.ObserveLive(st.Dir, confined, labels, refs(), now)
