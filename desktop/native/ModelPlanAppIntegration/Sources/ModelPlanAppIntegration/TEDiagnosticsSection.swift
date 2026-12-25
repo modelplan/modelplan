@@ -75,7 +75,8 @@ import ModelPlanWire
         case .denied: return t("没有同意读取", "Reading not allowed")
         case .readerDisabled: return t("读取器已关", "Reader is off")
         case .unavailable:
-            if let code = sub.causeCode, let reason = shortReason(code, tool: sub.tool, text: t) {
+            // #3001: a paused tool is named by how its last read ended.
+            if let code = sub.causeCode == "never_read" ? sub.lastCauseCode : sub.causeCode, let reason = shortReason(code, tool: sub.tool, text: t) {
                 return t("读不到 · ", "Can't read · ") + reason
             }
             return t("读不到", "Cannot read")

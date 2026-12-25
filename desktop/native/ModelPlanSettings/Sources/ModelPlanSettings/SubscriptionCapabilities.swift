@@ -70,6 +70,22 @@ public enum SubscriptionCapabilities {
     static let keychain: Set<String> = ["keychain_unset", "keychain_unavailable", "keychain_not_found"]
     static let unparsable: Set<String> = ["schema_changed", "unknown_store_format", "parse_error", "update_required"]
 
+    /// Causes whose own button only reads again, which a paused row's "Try again" already does.
+    private static let readAgainOnly: Set<String> = ["timeout", "rpc_error", "http_5xx", "closed", "other", "keychain_temporarily_unavailable"]
+
+    /// #3001: the button the paused cause had before the pause, to stand beside "Try again" and "Switch off": the capability
+    /// line's own step where it names one (allow reading, check for updates), else the table's row fix. Nil when the cause
+    /// has nothing to press but reading again.
+    static func causeButton(tool: String, toolName: SettingsText, lastCause: String?, keyEntryAvailable: Bool) -> RowFixEntry? {
+        guard let code = lastCause.map({ ReaderCauseTable.canonical($0) }), !code.isEmpty, code != "never_read",
+              !readAgainOnly.contains(code) else { return nil }
+        let own = ReaderCauseTable.rowEntry(code: code, tool: tool, toolName: toolName.english, keyEntryAvailable: keyEntryAvailable)
+        let line = status(tool: tool, toolName: toolName, scopes: [], consent: nil, quotaCode: code, quotaStale: false,
+                          quotaWaiting: false, existingFix: own).fix
+        let button = line.flatMap { $0.target == .retry ? nil : $0 } ?? own
+        return button.flatMap { $0.isInformational ? nil : $0 }
+    }
+
     /// A reading age as two or three characters: "3m ago", "2h ago", "1d ago".
     static func age(_ seconds: Int) -> SettingsText {
         let minutes = max(0, seconds) / 60
@@ -157,7 +173,8 @@ public enum SubscriptionCapabilities {
     /// - extra: facts for usage history or sessions when the host has them (a reader's own state and reading age).
     public static func status(tool: String, toolName: SettingsText, scopes: [String], consent: RowsConsent?,
                               quotaCode: String?, quotaStale: Bool, quotaWaiting: Bool, quotaAgeSeconds: Int? = nil,
-                              quotaOff: Bool = false, existingFix: RowFixEntry?, extra: [ReaderCapability: CapabilityFacts] = [:]) -> CapabilityStatus {
+                              quotaOff: Bool = false, existingFix: RowFixEntry?, extra: [ReaderCapability: CapabilityFacts] = [:],
+                              lastCause: String? = nil) -> CapabilityStatus {
         let id = tool.lowercased()
         var cells: [CapabilityCell] = []
         var line: SettingsText?, fix: RowFixEntry?, diagnosis: String?
@@ -182,8 +199,9 @@ public enum SubscriptionCapabilities {
         cells.append(cell(.quota, quotaKind))
         if canon == "never_read" {
             // #3001: the whole sentence is the line; "Quota: can't read" in front of it would say less.
-            line = ReaderCauseTable.entry(code: "never_read", tool: tool, toolName: toolName.english)?.reason
-            fix = existingFix; diagnosis = "\(id) · never_read"
+            line = ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool, toolName: toolName.english)
+            fix = existingFix
+            diagnosis = [id, canon, lastCause.map { ReaderCauseTable.canonical($0) }].compactMap { $0 }.joined(separator: " · ")
         } else if quotaCode != nil || quotaStale {
             let cause = canon.flatMap { ReaderCauseTable.entry(code: $0, tool: tool, toolName: toolName.english)?.reason }
             switch quotaKind {

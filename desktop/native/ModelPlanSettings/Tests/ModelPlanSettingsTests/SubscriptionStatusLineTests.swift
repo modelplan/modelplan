@@ -34,15 +34,18 @@ import XCTest
         for (tool, name) in tools {
             for code in codes {
                 for source in [SubscriptionSourceState.unavailable, .stale] {
-                    for keyEntry in [false, true] {
+                    // #3001: a paused row's line and its extra link follow the cause the last read ended with.
+                    let lastCauses: [String?] = code == "never_read" && source == .unavailable ? [nil] + codes.filter { $0 != "never_read" } : [nil]
+                    for (keyEntry, lastCause) in [false, true].flatMap({ entry in lastCauses.map { (entry, $0) } }) {
                         let id = "r\(rows.count)"
                         let model = SubscriptionRowModel.build(
-                            subscriptions: [SettingsSubscription(id: id, name: .init(name, name), vendor: tool, source: source, causeCode: code)],
+                            subscriptions: [SettingsSubscription(id: id, name: .init(name, name), vendor: tool, source: source, causeCode: code,
+                                                                 lastCauseCode: lastCause)],
                             orderedIDs: [id], hiddenIDs: [], tools: [], facts: [:], isReading: { _ in false },
                             keyEntryAvailable: keyEntry, name: { .init($0, $0) })
                         guard let row = model.added.first, let line = row.capability?.line else { continue }
                         let fix = row.withCapabilityFix.fix
-                        let key = [line.english, line.chinese, fix?.action.english ?? "", fix?.action.chinese ?? "",
+                        let key = [line.english, line.chinese, fix?.action.english ?? "", fix?.action.chinese ?? "", row.causeFix?.action.english ?? "",
                                    String(fix?.alternateKey == true)].joined(separator: "|")
                         if seen.insert(key).inserted { rows.append(row) }
                     }
@@ -81,7 +84,7 @@ import XCTest
         let bounds = aligned(rowView, in: view).insetBy(dx: -0.5, dy: -0.5)
         let visibility = try XCTUnwrap(find("subscriptions.visible." + row.id), file: file, line: line)
         let toggle = aligned(visibility, in: view)
-        let links = ["subscriptions.fix.", "subscriptions.switchOff.", "subscriptions.fix.key.", "subscriptions.details."].compactMap { find($0 + row.id) as? NSButton }
+        let links = ["subscriptions.causeFix.", "subscriptions.fix.", "subscriptions.switchOff.", "subscriptions.fix.key.", "subscriptions.details."].compactMap { find($0 + row.id) as? NSButton }
         var boxes = [aligned(reason, in: view)]
         for link in links {
             XCTAssertLessThanOrEqual(link.intrinsicContentSize.width, link.bounds.width + 1, "truncated link: \(link.title)", file: file, line: line)

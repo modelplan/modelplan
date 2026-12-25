@@ -190,8 +190,7 @@ extension ReaderCauseTable {
                                        name.map { "\($0) 后台服务出错" } ?? "工具后台服务出错"),
                          action: .init("Retry", "重试"), target: .retry)
         case "never_read":
-            return .init(reason: .init("Never read successfully. No subscription any more? Switch it off.", "从未读取成功。订阅已经停了？可以关掉。"),
-                         action: .init("Try again", "再试一次"), target: .retry)
+            return .init(reason: neverRead(lastCause: nil), action: .init("Try again", "再试一次"), target: .retry)
         case "closed":
             return .init(reason: .init("The quota could not be read; the reason is unknown", "读不到额度，原因未知"),
                          action: .init("Retry", "重试"), target: .retry)

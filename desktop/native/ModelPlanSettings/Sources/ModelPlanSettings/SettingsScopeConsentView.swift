@@ -1144,7 +1144,7 @@ public struct SubscriptionRowsContext {
         let fieldSeparator: String = "\u{1F}", rowSeparator: String = "\u{1E}"
         var rows: [String] = []
         for sub in subscriptions {
-            let cause: String = sub.causeCode ?? ""
+            let cause: String = (sub.causeCode ?? "") + "/" + (sub.lastCauseCode ?? "")
             let stability: String = sub.isUnstable ? "u" : "s"
             let fields: [String] = [sub.id, sub.name.english, sub.plan, sub.vendor, sub.tool, sub.source.rawValue, cause, stability]
             rows.append(fields.joined(separator: fieldSeparator))
