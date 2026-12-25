@@ -328,6 +328,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 					t.Fatalf("%s must begin with %s refused", tc.Fixture, tc.Scope)
 				}
 			}
+			view := subscribeJourneyRows(t, p)
 			credential, needsKeychain := journeyCredentials[tc.Fixture]
 			if needsKeychain {
 				grant.Keychain = map[string]wire.KeychainChoice{tc.Scope: wire.KeychainAllow}
@@ -347,7 +348,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				// sent while that question is open fails, and for ZCode that failure also holds back the
 				// grant's own read. So this journey answers first.
 				for deadline := time.Now().Add(5 * time.Second); len(credentials.answered) == 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-					p.call("consent/get", map[string]any{})
+					view.rows(t)
 					credentials.answer(t, p)
 				}
 			}
@@ -356,13 +357,8 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			deadline := time.Now().Add(8 * time.Second)
 			found := false
 			for !found && time.Now().Before(deadline) {
-				var result wire.Envelope[wire.RowsSnapshot]
-				reply := p.call("rows/subscribe", map[string]any{})
-				if err := json.Unmarshal(reply["result"], &result); err != nil {
-					t.Fatalf("rows unavailable: %s", reply)
-				}
+				lastRows = view.rows(t)
 				credentials.answer(t, p)
-				lastRows = result.Data.Projection.Rows
 				for _, row := range lastRows {
 					if row.ID != tc.Reader {
 						continue
@@ -413,6 +409,62 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			}
 		})
 	}
+}
+
+// journeyView holds the rows as the app does: one subscription before anything starts a read, then every
+// rows/changed. A request for rows sent while the reader saves a read waits one second for the publication
+// lock and is then answered busy (#3227). The server sends its own notification again after that.
+type journeyView struct {
+	p        *queryBinary
+	snapshot wire.RowsSnapshot
+	seen     int
+}
+
+func subscribeJourneyRows(t *testing.T, p *queryBinary) *journeyView {
+	t.Helper()
+	var result wire.Envelope[wire.RowsSnapshot]
+	reply := p.call("rows/subscribe", map[string]any{})
+	if err := json.Unmarshal(reply["result"], &result); err != nil {
+		t.Fatalf("rows unavailable: %s", reply)
+	}
+	return &journeyView{p: p, snapshot: result.Data}
+}
+
+// rows takes in what the server has sent, without sending a request, and returns the newest rows. The
+// frames stay in p.notifications, where the credential requests are read.
+func (v *journeyView) rows(t *testing.T) []rows.Row {
+	t.Helper()
+	for drained := false; !drained; {
+		select {
+		case raw, ok := <-v.p.frames:
+			if !ok {
+				t.Fatal("app-server stdout closed")
+			}
+			v.p.notifications = append(v.p.notifications, raw)
+		default:
+			drained = true
+		}
+	}
+	for ; v.seen < len(v.p.notifications); v.seen++ {
+		var message struct {
+			Method string
+			Params json.RawMessage
+		}
+		if err := json.Unmarshal(v.p.notifications[v.seen], &message); err != nil {
+			t.Fatalf("invalid server frame: %v", err)
+		}
+		if message.Method != "rows/changed" {
+			continue
+		}
+		var update wire.Envelope[wire.RowsSnapshot]
+		if err := json.Unmarshal(message.Params, &update); err != nil {
+			t.Fatalf("rows unavailable: %s", message.Params)
+		}
+		if update.Data.Sequence > v.snapshot.Sequence {
+			v.snapshot = update.Data
+		}
+	}
+	return v.snapshot.Projection.Rows
 }
 
 // journeyCredentialReplies answers each app credential request once, as the app's Keychain read would.
@@ -479,20 +531,17 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, creden
 	// A lost network holds the engine's own account reads and no requested one.
 	p := startQueryBinarySignals(t, 30*time.Second, binary, []string{"rows", "consent", "publication", "diagnostics", "refresh", "credentials"},
 		[]wire.SystemSignal{{Kind: wire.SignalNetworkLost}})
+	view := subscribeJourneyRows(t, p)
 	refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
 	credentials := journeyCredentialReplies{value: credential}
 	kept := step.LastFailure != ""
 	var problem string
 	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
-		var result wire.Envelope[wire.RowsSnapshot]
-		reply := p.call("rows/subscribe", map[string]any{})
-		if err := json.Unmarshal(reply["result"], &result); err != nil {
-			t.Fatalf("rows unavailable: %s", reply)
-		}
+		all := view.rows(t)
 		credentials.answer(t, p)
-		account := journeyReading(t, result.Data.Projection.Rows, tc.Reader)
+		account := journeyReading(t, all, tc.Reader)
 		if step.showsNoNumber() {
-			row := journeyRow(result.Data.Projection.Rows, tc.Reader)
+			row := journeyRow(all, tc.Reader)
 			if account == nil && row != nil && row.State == rows.StateNeedsAction && string(row.Reason.Code) == step.LastFailure &&
 				requests() > before && (fallbacks() > fallbacksBefore) == step.Fallback {
 				p.stop(t)
