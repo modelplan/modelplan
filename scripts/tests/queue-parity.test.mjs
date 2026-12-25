@@ -285,7 +285,8 @@ test("scope steps: watched and producer policy diffs run, unwatched diffs skip, 
   const scopedProducers = new Set(Object.keys(resultNames).filter((path) => ![".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"].includes(path)));
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".yml"))) {
     const text = readFileSync(join(dir, f), "utf8");
-    const qp = queuePaths(text), paths = pushPaths(text);
+    // #3336: u11-cockpit has no push list; one of its watched paths stands in, so its scope step is still run.
+    const qp = queuePaths(text), paths = f === "u11-cockpit.yml" ? ["desktop/cockpit/**"] : pushPaths(text);
     if (!qp || !paths.length) continue;
     const repo = mkdtempSync(join(tmpdir(), "scope-"));
     sh(repo, "git", "init", "-q"); sh(repo, "git", "config", "user.email", "t@example.com"); sh(repo, "git", "config", "user.name", "t");
