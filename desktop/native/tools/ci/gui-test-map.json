@@ -468,6 +468,7 @@
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",
           "SettingsFrameWindowServerTests",
+          "TEGlanceMountTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -541,6 +542,7 @@
           "DialogSheetTests",
           "FirstRunLaunchJourneyTests",
           "SET926CacheHintsJourneyTests",
+          "SettingsFrameWindowServerTests",
           "SettingsRecoveryNoticeTests",
           "TEGeneralSectionTests"
         ],

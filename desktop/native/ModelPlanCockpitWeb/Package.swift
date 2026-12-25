@@ -17,6 +17,7 @@ let package = Package(
       dependencies: [
         .product(name: "ModelPlanDock", package: "ModelPlanNative"),
         .product(name: "ModelPlanShellInterface", package: "ModelPlanTEShell"),
+        .product(name: "ModelPlanTEShell", package: "ModelPlanTEShell"),
         .product(name: "ModelPlanWire", package: "ModelPlanWire"),
         .product(name: "ModelPlanEngineClient", package: "ModelPlanEngineClient"),
       ]),
