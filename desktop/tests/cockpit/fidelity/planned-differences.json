@@ -1,4 +1,4 @@
 {
- "note": "Differences between the approved reference and the build that an open issue will bring (#2640). Filled from comparisons against the approved reference only. Each entry names its issue and the exact values; the form is checked by validatePlanned in classify.mjs. Delete an entry when the nightly says it no longer appears.",
+ "note": "Differences between the pinned prototype and the build that an open issue will bring (#2640). Filled from comparisons against the pinned prototype only. Each entry names its issue and the exact values; the form is checked by validatePlanned in classify.mjs. Delete an entry when the nightly says it no longer appears.",
  "planned": []
 }

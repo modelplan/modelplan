@@ -279,3 +279,38 @@ if [ "$f" = pull ] && [ -f "${dir}/then.json" ]; then mv "${dir}/then.json" "${d
   assert.deepEqual(cancelled({ state: "open", draft: true, labels: [] }), [], "ready again between the first read and the cancel");
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("#3053: the GUI classes run in the one Mac job and block; the result line says how many ran and were left out", { skip: !HAVE_YAML }, () => {
+  const called = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
+  const steps = called.jobs.build.steps;
+  const step = steps.find((s) => s.id === "gui");
+  assert.match(step.run, /bash desktop\/native\/tools\/ci\/pr-gui-classes\.sh$/m);
+  assert.equal(step["continue-on-error"], undefined, "a red GUI class blocks");
+  assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "captures"));
+  assert.equal(called.jobs.build.outputs.gui, "${{ steps.gui.outputs.line }}");
+
+  // The merge base: a commit that is read and fetched, or nothing at all (the script then runs the whole share).
+  const dir = mkdtempSync(path.join(tmpdir(), "gui-step-"));
+  const bin = (name, body) => writeFileSync(path.join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  bin("bash", `echo "BASE=$BASE SCRATCH=$SCRATCH TOKEN=$GH_TOKEN"`);
+  const base = (gh, git) => {
+    bin("gh", gh);
+    bin("git", git);
+    const r = spawnSync("/bin/bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", HEAD: "b", GH_TOKEN: "t", HEADLESS_SCRATCH: "h" } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const sha = "a".repeat(40);
+  assert.equal(base(`echo ${sha}`, "exit 0"), `BASE=${sha} SCRATCH=h TOKEN=`);
+  for (const [gh, git] of [["exit 1", "exit 0"], ["echo null", "exit 0"], [`echo ${sha}`, "exit 1"]])
+    assert.equal(base(gh, git), "BASE= SCRATCH=h TOKEN=");
+
+  const say = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs.result.steps.at(-1);
+  assert.equal(say.env.GUI, "${{ needs.mac.outputs.gui }}");
+  const result = (MAC, GUI) => spawnSync("/bin/bash", ["-eo", "pipefail", "-c", say.run], { encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: path.join(dir, "summary"), MAC, GUI } });
+  assert.match(result("success", "GUI classes: 3 ran, 167 left out").stdout, /::notice title=mac pr result::GUI classes: 3 ran, 167 left out/);
+  assert.equal(result("success", "").status, 1, "green without the line is not a pass");
+  assert.equal(result("failure", "").status, 0, "the verdict step above is already red");
+  assert.match(result("skipped", "").stdout, /no Mac job in this run/);
+  rmSync(dir, { recursive: true, force: true });
+});

@@ -231,7 +231,7 @@ public struct EngineMenuRefreshResult {
     }
     private var returnTimeFeed: TEWidgetReturnTimeFeed?
     private var resetNotifier:EngineResetNotifier?
-    private var desktopNotifier: EngineDesktopNotifier?
+    private(set) var desktopNotifier: EngineDesktopNotifier?
     private var desktopNoticeAttachment: UUID?
     private var resetScratch:URL?
     private var newsPresence: NewsPresenceMonitor?
