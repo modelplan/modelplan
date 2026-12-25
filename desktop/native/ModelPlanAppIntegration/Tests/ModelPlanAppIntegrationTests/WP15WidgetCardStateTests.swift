@@ -290,12 +290,14 @@ actor WP15Engine: EngineClient {
                         sessionResetKnown: Bool = true, sessionForecastKnown: Bool = true,
                         snapshot: WireRowsSnapshot? = nil,
                         finished: WireSurfaces? = nil,
-                        previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)? = nil) async throws
+                        previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)? = nil,
+                        order: [String] = [],
+                        answer: (@Sendable (WireSurfacesQueryParams) throws -> WireSurfaces)? = nil) async throws
         -> (EngineDockMenuApplication, WP15Engine?) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-card-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
-        _ = try await settings.update { $0.language = language }
+        _ = try await settings.update { $0.language = language; $0.subscriptions = .init(order: order) }
         let rows = try snapshot ?? WP15Rows.snapshot(members, base: base, sessionResetKnown: sessionResetKnown,
                                                      sessionForecastKnown: sessionForecastKnown)
         let wall = base
@@ -304,7 +306,7 @@ actor WP15Engine: EngineClient {
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in
-                let value = WP15Engine(store: store, rows: rows, finished: finished, previewed: previewed)
+                let value = WP15Engine(store: store, rows: rows, finished: finished, previewed: previewed, answer: answer)
                 engine = value; return value
             },
             activateSettings: {})
@@ -318,6 +320,58 @@ actor WP15Engine: EngineClient {
     }
     private func card(_ app: EngineDockMenuApplication, _ member: WP15Rows.Member) throws -> DockCardContent {
         try XCTUnwrap(app.composition.dock.cardContent(for: member.ref, at: base), "\(member) has a card")
+    }
+
+    /// #3170, #3158: the engine writes at most eight widget rows (seven and "+N" from the ninth on). Every used-up tile
+    /// the widget shows still gets its own time: after a subscription is moved into view, after one is hidden, and under
+    /// the time strip.
+    func testEveryShownUsedUpTileGetsItsTimeWithNineUsedUpSubscriptions() async throws {
+        let refs = (1...9).map { String(repeating: String($0), count: 16) }
+        let hours = Dictionary(uniqueKeysWithValues: refs.enumerated().map { ($0.element, $0.offset + 1) })
+        let moved = [refs[8]] + refs.dropLast()
+        let rows = try WP15Rows.snapshot([], base: base, sessionForecastKnown: false, sessionRemaining: 0, refs: refs)
+        let (app, _) = try await launch([], snapshot: rows, order: moved,
+                                        answer: { try eightSlotWidget(refs, hours: hours, query: $0) })
+        func expect(_ shown: [String], _ times: @MainActor () -> [String: TEWidgetReturnTime], _ step: String) async throws {
+            for _ in 0..<500 where !shown.allSatisfy({ times()[$0] != nil }) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            for ref in shown {
+                XCTAssertEqual(times()[ref]?.value(chinese: false), hours[ref].map(String.init), "\(step): \(ref)")
+            }
+        }
+        let live = { app.composition.dock.teReturnTimes() }
+        // Nine tiles do not fit: seven of their own and "+2".
+        try await expect(Array(moved.prefix(7)), live, "moved into view")
+
+        // One hidden: eight are left, and each has a tile of its own.
+        for _ in 0..<500 where !app.currentSettingsContext.subscriptions.contains(where: { $0.id == refs[0] }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let coordinator = SettingsApplicationCoordinator(store: app.foundationStore, context: app.currentSettingsContext) {
+            app.composition.applySettings($0)
+        }
+        await coordinator.reload()
+        coordinator.editor.update(context: app.currentSettingsContext)
+        _ = try await coordinator.editor.commit(.visible(refs[0], false))
+        let visible = moved.filter { $0 != refs[0] }
+        try await expect(visible, live, "one hidden")
+
+        // The time strip asks its own question, on a feed no face redraws here: the eight tiles again, one hidden.
+        let store = EngineStore()
+        let engine = WP15Engine(store: store, rows: rows, answer: { try eightSlotWidget(refs, hours: hours, query: $0) })
+        let feed = TEWidgetReturnTimeFeed(store: store, client: engine) {}
+        defer { feed.stop() }
+        _ = try await engine.start()
+        let at = base.addingTimeInterval(1800)
+        for _ in 0..<500 where feed.preview(at: at, members: visible)?.answered != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let previewed = try XCTUnwrap(feed.preview(at: at, members: visible))
+        XCTAssertTrue(previewed.answered)
+        for ref in visible {
+            XCTAssertEqual(previewed.times[ref]?.value(chinese: false), hours[ref].map(String.init), "previewed: \(ref)")
+        }
     }
 
     func testEveryProviderWithAReadingReachesTheWidgetCard() async throws {
@@ -1039,6 +1093,22 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(rows("codex", zai, now: "2026-12-08T21:37:00Z", english: true), ["Next", "Tomorrow 02:20 5h reset"])
         XCTAssertEqual(rows("zai", [try peak("zai", "confirmed")], now: "2026-12-08T21:37:00Z", english: true)[1], "22:00 Peak starts · lasts 4h")
     }
+}
+
+/// The engine's widget rows for a query over used-up subscriptions, as `surfaces.Build` arranges them: the hidden ones
+/// left out, the others in the query's order and then their own, eight slots at most with "+N" in the last.
+private func eightSlotWidget(_ refs: [String], hours: [String: Int], query: WireSurfacesQueryParams) throws -> WireSurfaces {
+    let rank = { (ref: String) in query.order.firstIndex(of: ref) ?? query.order.count }
+    let listed = refs.filter { !query.hidden.contains($0) }.enumerated()
+        .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    let own = listed.count <= 8 ? listed.count : 7
+    let tiles = try listed.prefix(own).map { ref in
+        try XCTUnwrap(try engineUsedUp(ref, hours: hours[ref].map(Double.init)).widget.rows.first)
+    }
+    let empty = try RowsText(en: "", zh: "")
+    let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
+                                 rows: tiles, restRows: [], days: [])
+    return try WireSurfaces(glance: widget, widget: widget, at: query.at)
 }
 
 @MainActor private final class FixedDockContent: DockContentProvider {
