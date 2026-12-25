@@ -37,7 +37,7 @@ test('Q-10, #2990: a selected failure keeps the last valid numbers in grey, as A
   await expect(claude.locator(role('reading-number'))).toHaveCount(2);
   await page.keyboard.press('2');
   await expect(page.locator('.te-lower')).toContainText('没有读取权限');
-  await expect(page.locator('.te-lower')).toContainText('上面是那时读到的数，已经变灰');
+  await expect(page.locator('.te-lower')).toContainText('灰色数字是上次读到的');
   await expect(page.locator('.te-top .te-home-single.stale').locator(role('reading-number'))).toHaveCount(2);
   await expect(page.locator('.te-top [data-reading-value]')).toHaveCount(0);
 });
