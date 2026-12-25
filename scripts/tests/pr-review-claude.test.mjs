@@ -167,6 +167,16 @@ const appReview = (verdict, { head = H, at = "2026-12-23T01:00:00Z", ...over } =
   const q = appReviewRequest({ pr: 7, head, verdict, lane: "ghclaude", comment: "https://github.com/x" });
   return { user: { ...R.REVIEWER_APP }, state: q.event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED", commit_id: head, body: q.body, submitted_at: at, ...over };
 };
+// #3150: one head per kind that sensitiveReview finds.
+const SENSITIVE = [
+  ["credentials", changed("cli/internal/login/flow.go")],
+  ["consent", changed("cli/internal/consent/scopes.go")],
+  ["reader privacy", changed("docs/readers/codex-privacy.md")],
+  ["a merge gate file", changed("scripts/merge-gates/rules.mjs")],
+  ["reader transport", changed("cli/internal/readers/transport.go")],
+  ["trusted-mac.yml", changed(".github/workflows/trusted-mac.yml")],
+];
+const CAPPED = Array.from({ length: R.FILE_LIST_LIMIT }, (_, i) => changed(`src/${i}.mjs`));
 // Which heads are Claude's, as [what, eligible, { files, pr, items, localScope }].
 const HEADS = [
   ["ordinary source", true, {}],
@@ -174,14 +184,13 @@ const HEADS = [
   ["important by area, not sensitive", true, { files: [changed("cli/go.mod")] }],
   ["important by a ledger entry", true, { pr: prOf({ body: "Ledger: G3-138" }) }],
   ["a workflow edit that touches no trust line", true, { files: [changed(".github/workflows/desktop.yml")] }],
-  ["reader transport beside ordinary source", false, { files: [...code1, changed("cli/internal/readers/transport.go")] }],
-  ["a permission change in desktop.yml beside ordinary source", false, { files: [...code1, changed(".github/workflows/desktop.yml", "@@ -1,2 +1,2 @@\n     permissions:\n-      contents: read\n+      contents: write")] }],
-  ["quoted scope keys beside ordinary source", false, { files: [...code1, changed(".github/workflows/desktop.yml", '@@ -1,2 +1,2 @@\n     x:\n-      "issues": read\n+      "issues": write')] }],
-  ["a quoted permissions key beside ordinary source", false, { files: [...code1, changed(".github/workflows/desktop.yml", "@@ -1 +1 @@\n-    'permissions': {}\n+    'permissions': write-all")] }],
-  ["login", false, { files: [changed("cli/internal/login/flow.go")] }],
-  ["privacy", false, { files: [changed("cli/internal/consent/scopes.go")] }],
-  ["the gate itself", false, { files: [changed("scripts/merge-gates/rules.mjs")] }],
+  ["reader transport beside ordinary source", true, { files: [...code1, changed("cli/internal/readers/transport.go")] }],
+  ["a permission change in desktop.yml beside ordinary source", true, { files: [...code1, changed(".github/workflows/desktop.yml", "@@ -1,2 +1,2 @@\n     permissions:\n-      contents: read\n+      contents: write")] }],
+  ["quoted scope keys beside ordinary source", true, { files: [...code1, changed(".github/workflows/desktop.yml", '@@ -1,2 +1,2 @@\n     x:\n-      "issues": read\n+      "issues": write')] }],
+  ["a quoted permissions key beside ordinary source", true, { files: [...code1, changed(".github/workflows/desktop.yml", "@@ -1 +1 @@\n-    'permissions': {}\n+    'permissions': write-all")] }],
+  ...SENSITIVE.map(([what, file]) => [what, true, { files: [file] }]),
   ["no file list", false, { files: [] }],
+  ["a file list at the API cap", false, { files: CAPPED }],
   ["a fork", false, { pr: prOf({ head: { ref: "claude/x", sha: H, repo: FORK } }) }],
   ["another author", false, { pr: prOf({ user: { login: "stranger", id: 1 } }) }],
   ["a look-alike author", false, { pr: prOf({ user: { login: R.TRUSTED.login, id: 1 } }) }],
@@ -208,7 +217,9 @@ test("admission: workflow path, event, conclusion, pull request, branch and head
   ]) assert.equal(decide({ pr }).why, why);
 });
 
-test("admission: one function decides whose heads are Claude's; sensitive heads, forks, other authors, labels and overrides stay with the connector", () => {
+test("admission: one function decides whose heads are Claude's, sensitive ones included; no or a cut file list, forks, other authors, labels and overrides stay with the connector", () => {
+  for (const [what, file] of SENSITIVE) assert.equal(R.sensitiveReview({ files: [file] }).sensitive, true, `${what} is sensitive`);
+  assert.equal(R.claudeReviews({ pr: prOf(), items: [], localScope: "off" }), false, "an unread file list");
   for (const [what, want, over] of HEADS) {
     assert.equal(R.claudeReviews({ pr: prOf(), files: code1, items: [], localScope: "off", ...over }), want, what);
     assert.equal(decide(over).review, want, what);
@@ -275,6 +286,72 @@ test("gate: a Claude merge or a connector pass at the exact head admits; a block
   assert.equal(gate({ ...block, comments: [marker, trusted(`VERDICT: merge @ ${H} (ghglm)`, "2026-12-23T03:00:00Z")] }).state, R.FAILURE);
 });
 
+// #3150: the connector or Claude, one passing is enough; a block or an open finding of either stops; nobody else admits.
+// The body carries the porting lines, which a reader or consent change needs.
+const PORTED = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/a.go:g\nDeviations: none";
+const sensitiveGate = (file, over = {}) => gate({ files: [file], pr: prOf({ body: PORTED }), portRefs: { "CodexBar@0827f30 Sources/a.swift": "ok" }, ...over });
+
+test("gate, sensitive heads: a Claude merge by the reviewer App at the exact head admits", () => {
+  for (const [what, file] of SENSITIVE) {
+    const r = sensitiveGate(file, { reviews: [appReview("merge")] });
+    assert.equal(r.state, R.SUCCESS, `${what}: ${r.all}`);
+    assert.equal(sensitiveGate(file).state, R.PENDING, `${what}: not without a review`);
+    assert.equal(sensitiveGate(file, { reviews: [appReview("merge", { head: OLD })] }).state, R.PENDING, `${what}: an older head`);
+  }
+});
+
+test("gate, sensitive heads: a connector pass still admits", () => {
+  for (const [what, file] of SENSITIVE) {
+    const r = sensitiveGate(file, { codex: connector() });
+    assert.equal(r.state, R.SUCCESS, `${what}: ${r.all}`);
+  }
+});
+
+test("gate, sensitive heads: a block of either, or an open or unreadable connector finding, refuses", () => {
+  const merge = { reviews: [appReview("merge")] };
+  const open = () => connector({ findings: [connectorFinding("[P1]")], unresolved: true });
+  const unreadable = [null, connector({ findings: [connectorFinding("no severity")] }), connector({ unresolved: true }), { state: "unreadable", why: "Codex findings unreadable" }, { state: "incomplete", why: "incomplete" },
+    X.codexReview({ head: H, rule: "any", threads: null, reviewComments: [connectorFinding("[P1]")], comments: [] })];
+  for (const [what, file] of SENSITIVE) {
+    assert.deepEqual([sensitiveGate(file, { reviews: [appReview("block")] }).why], ["VERDICT block (ghclaude)"], what);
+    assert.equal(sensitiveGate(file, { reviews: [appReview("block")], codex: connector() }).state, R.FAILURE, `${what}: a Claude block beside a connector pass`);
+    assert.deepEqual([sensitiveGate(file, { ...merge, codex: open() }).why], ["VERDICT block (codex)"], `${what}: a connector finding beside a Claude merge`);
+    assert.equal(sensitiveGate(file, { codex: open() }).state, R.FAILURE, `${what}: a connector finding alone`);
+    for (const codex of unreadable) assert.equal(sensitiveGate(file, { ...merge, codex }).state, R.PENDING, `${what}: ${codex?.why}`);
+  }
+});
+
+test("gate, sensitive heads: no other lane admits", () => {
+  for (const [what, file] of SENSITIVE) {
+    assert.equal(sensitiveGate(file, { reviews: [appReview("merge")] }).state, R.SUCCESS, `${what}: the control`);
+    for (const lane of R.REVIEW_LANES.concat(R.CLAUDE_LANE)) {
+      const r = sensitiveGate(file, { comments: [trusted(`VERDICT: merge @ ${H} ${lane}`)] });
+      assert.equal(r.state, R.PENDING, `${what}, ${lane}: ${r.all}`);
+    }
+  }
+});
+
+test("model: a sensitive head is reviewed by Opus or not at all", async (t) => {
+  assert.match(P.CLAUDE_MODEL, /^claude-opus-/);
+  assert.equal(P.claudeArgs()[P.claudeArgs().indexOf("--model") + 1], P.CLAUDE_MODEL);
+  const other = "claude-sonnet-5-6";
+  assert.equal((await ask(t, { out: JSON.stringify(reply({ modelUsage: { [other]: {} } })) })).result.code, "MODEL_MISMATCH");
+  const dir = scratch(t), state = { pr: prOf(), posted: [] }, url = await api(t, state), job = join(dir, "pr-review-sol/app-review.json");
+  mkdirSync(join(dir, "claude-answer"));
+  const post = async (model) => {
+    writeFileSync(join(dir, "claude-answer/result.json"), JSON.stringify({ code: "OK", head: H, model, seconds: 1, usage: { input: 1, cached: 0, output: 1 }, answer: answer() }));
+    rmSync(job, { force: true });
+    return (await run([join(root, "scripts/pr-review/claude-post.mjs")], { RUNNER_TEMP: dir, PR: "7", HEAD_SHA: H, TIER: "1", BASE: OLD, RUN_URL: "https://github.com/x", LOCAL_REVIEW_SCOPE: "off", GITHUB_TOKEN: "t", GITHUB_REPOSITORY: repo, GITHUB_API_URL: url, GITHUB_OUTPUT: join(dir, "out") })).log;
+  };
+  for (const [what, file] of SENSITIVE) {
+    state.files = [file];
+    assert.equal(await post(other), "pr-review-claude: RESULT_INVALID\n", what);
+    assert.ok(!existsSync(job), `${what}: no job for the App`);
+    assert.equal(await post(P.CLAUDE_MODEL), "pr-review-claude: POSTED\n", what);
+    assert.ok(existsSync(job), what);
+  }
+});
+
 test("gate: only the App's own native review at the exact head counts; forged comments, first lines and carried heads count for nothing", () => {
   const line = `VERDICT: merge @ ${H} (ghclaude)`, first = `REVIEWER-APP: merge @ ${H} (ghclaude)`;
   for (const [what, over] of Object.entries({
@@ -327,7 +404,9 @@ test("gate: a given review counts under every value of the variable, which only 
     assert.equal(gate({ claudeWait, reviews: [appReview("merge")] }).state, R.SUCCESS);
     assert.equal(gate({ claudeWait, reviews: [appReview("block")] }).state, R.FAILURE);
   }
-  assert.match(gate({ files: [changed("cli/internal/login/flow.go")], claudeWait: "waiting for the Claude review", pr: prOf({ body: "" }) }).why, /clean Codex review/, "a sensitive head waits for the connector");
+  const sensitive = { files: [changed("cli/internal/login/flow.go")], claudeWait: "waiting for the Claude review" };
+  assert.equal(gate({ ...sensitive, pr: prOf({ body: "" }) }).why, "waiting for the Claude review", "a sensitive head waits as any other");
+  assert.match(gate({ ...sensitive, pr: prOf({ body: "", labels: [{ name: "review:codex" }] }) }).why, /clean Codex review/, "a head for the connector waits for it");
 });
 
 // ---- Sweep ----
@@ -358,7 +437,7 @@ test("sweep: a green head without a verdict and without an active run is started
   assert.equal(C.claudeRunTitle(7, H), `claude review #7 @ ${H}`);
 });
 
-test("requests: with claude the connector is never asked for Claude's heads and at once for a sensitive one; otherwise as today", async (t) => {
+test("requests: with claude the connector is never asked for Claude's heads, sensitive ones included; otherwise as today", async (t) => {
   const state = { posted: [] };
   const url = await api(t, state);
   const sweep = async (provider, over = {}, env = {}) => {
@@ -370,12 +449,19 @@ test("requests: with claude the connector is never asked for Claude's heads and 
   };
   const sensitive = { files: [changed("cli/internal/login/flow.go")] }, late = { CODEX_NOW: "2026-12-23T01:30:00Z" };
   const again = [{ inputs: { pr: "7", claude_head: H }, ref: "main" }], ask = [X.requestBody(H)];
-  // Ten minutes after ci: an ordinary head goes to Claude, a sensitive one to the connector without the 30 minutes.
+  // Ten minutes after ci: an ordinary head and a sensitive one go to Claude.
   assert.deepEqual(await sweep("claude"), again);
-  assert.deepEqual(await sweep("claude", sensitive), ask);
+  assert.deepEqual(await sweep("claude", sensitive), again);
+  for (const [what, file] of SENSITIVE) {
+    assert.deepEqual(await sweep("claude", { files: [file] }), again, what);
+    assert.deepEqual(await sweep("claude", { files: [file], runs: [attempt(), attempt(), attempt()] }, late), [], `${what}: attempts used, still no request`);
+    assert.deepEqual(await sweep("codex", { files: [file] }, late), ask, `${what}: the connector under its own provider`);
+  }
+  // A head Claude does not review is asked at once, without the 30 minutes.
+  assert.deepEqual(await sweep("claude", { files: [] }), ask);
   assert.deepEqual(await sweep("claude", { files: [changed("cli/go.mod")] }), again, "important but not sensitive");
   assert.deepEqual(await sweep("claude", { pr: prOf({ labels: [{ name: "review:codex" }] }) }), ask);
-  assert.deepEqual(await sweep("claude", { ...sensitive, comments: [trusted(X.requestBody(H), "2026-12-23T00:29:00Z")] }), [], "once per head");
+  assert.deepEqual(await sweep("claude", { files: [], comments: [trusted(X.requestBody(H), "2026-12-23T00:29:00Z")] }), [], "once per head");
   assert.deepEqual(await sweep("claude", { ...sensitive, run: runOf({ conclusion: "failure" }) }), [], "not before ci is green");
   // The label or the REVIEW-TIER comment is gone when the pull request is read again: the connector is not asked.
   assert.deepEqual(await sweep("claude", { prs: [prOf({ labels: [{ name: "review:codex" }] })] }), []);
@@ -416,7 +502,7 @@ test("a clearance from an older commit: the gate names the finding and the next 
     [read(`${first}\nCODEX-CLEARED-HAED: ${H}\n\ncut`), "names no readable commit"],
   ]) {
     assert.equal(codex.state, "pending");
-    for (const [over, step] of [[{ reviews: merge }, "add label review:codex"], [label, "asked once, then fallback"], [{ ...login, reviews: merge }, "asked once, then fallback"]]) {
+    for (const [over, step] of [[{ reviews: merge }, "add label review:codex"], [label, "asked once, then fallback"], [{ ...login, reviews: merge }, "add label review:codex"], [login, "asked once, then fallback"]]) {
       const r = gate({ codex, ...over });
       assert.equal(r.state, R.PENDING);
       assert.match(r.why, new RegExp(`^tier [12]: needs fresh Codex review \\(clearance of finding ${id} ${what}\\): ${step}$`));
@@ -439,9 +525,9 @@ test("a clearance from an older commit: the gate names the finding and the next 
     assert.equal(r.code, 0, r.log);
     return state.posted.map((p) => p.path.endsWith("/dispatches") ? p.json.inputs.fallback_reason : p.body.split("\n")[0]);
   };
-  assert.deepEqual(await sweep({}, "2026-12-23T03:00:00Z"), [], "Claude's head: only the label moves it");
+  for (const over of [{}, login]) assert.deepEqual(await sweep(over, "2026-12-23T03:00:00Z"), [], "Claude's head: only the label moves it");
   const asked = trusted(X.requestBody(H), "2026-12-23T00:30:00Z");
-  for (const over of [{ pr: label.pr }, login]) {
+  for (const over of [{ pr: label.pr }, { ...login, pr: label.pr }]) {
     assert.deepEqual(await sweep(over, "2026-12-23T00:30:00Z"), ["@codex review"]);
     assert.deepEqual(await sweep({ ...over, comments: [summary, asked] }, "2026-12-23T00:59:00Z"), [], "one request per head");
     assert.deepEqual(await sweep({ ...over, comments: [summary, asked] }, "2026-12-23T01:01:00Z"), ["timeout", `CODEX-FALLBACK: timeout @ ${H}`]);
@@ -575,7 +661,10 @@ test("prepare: the Sol packet plus referenced files at the exact head; symlinks,
   await refused("HEAD_STALE", {}, { TRIGGER_SHA: OLD });
   await refused("PR_FORK", { pr: prOf({ head: { ref: "claude/x", sha: o.head, repo: { full_name: "someone/modelplan" } } }) });
   await refused("PR_BASE", { pr: prOf({ base: { ref: "HOSTILEMARK", repo: full }, head: state.pr.head }) });
-  await refused("NOT_ELIGIBLE", { files: [...code1, changed("cli/internal/readers/transport.go")] });
+  await refused("NOT_ELIGIBLE", { files: [] });
+  state.files = [...code1, changed("cli/internal/readers/transport.go")];
+  assert.equal((await prepare()).outputs.review, "true", "a sensitive head is prepared");
+  state.files = undefined;
   await refused("NOT_ELIGIBLE", {}, { LOCAL_REVIEW_SCOPE: "minimal" });
   await refused("ALREADY_REVIEWED", { reviews: [appReview("merge", { head: o.head })] });
   // Three attempts are used: neither another ci completion nor a dispatch reaches the model. Two leave the third.
@@ -653,7 +742,7 @@ test("post: one inert comment per head and the App's job file; a failure leaves 
   for (const r of [ok, { code: "TIMEOUT", head: H }]) { await post(r); assert.deepEqual(state.posted.map((p) => [p.method, p.path]), [["PATCH", "/issues/comments/55"]]); }
   state.comments = undefined;
   for (const [code, change] of [["HEAD_STALE", { pr: prOf({ head: { ref: "claude/x", sha: OLD, repo: full } }) }], ["PR_CLOSED", { pr: prOf({ state: "closed" }) }], ["PR_FORK", { pr: prOf({ head: { ref: "claude/x", sha: H, repo: FORK } }) }],
-    ["NOT_ELIGIBLE", { files: [changed("cli/internal/login/flow.go")] }], ["NOT_ELIGIBLE", { pr: prOf({ labels: [{ name: "review:codex" }] }) }], ["ALREADY_REVIEWED", { reviews: [appReview("merge")] }], ["POST_FAILED", { fail: true }]]) {
+    ["NOT_ELIGIBLE", { files: [] }], ["NOT_ELIGIBLE", { pr: prOf({ labels: [{ name: "review:codex" }] }) }], ["ALREADY_REVIEWED", { reviews: [appReview("merge")] }], ["POST_FAILED", { fail: true }]]) {
     Object.assign(state, change);
     for (const r of [ok, { code: "QUOTA", head: H }]) { assert.equal(await post(r), code); assert.equal(state.posted.length, 0); }
     Object.assign(state, { pr: prOf(), files: undefined, reviews: undefined, fail: false });
