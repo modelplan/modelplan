@@ -2,7 +2,10 @@
 package quota
 
 import (
+	"context"
+	"os"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/speed"
@@ -12,6 +15,18 @@ import (
 // three signals: a local agent wrote a record, a read found a number moved, the user looked. A wake
 // or a reset that has passed since the last read makes the next one due at the five-minute floor.
 // The floor, Retry-After and the failure back-off are not the rhythm's to shorten.
+
+// RefreshSavedLogins asks the saved-login readers alone, for a refresh the user asked for: each
+// still waits for its five-minute floor and any Retry-After, and reads under its own consent.
+func RefreshSavedLogins(ctx context.Context, p Paths, now time.Time) error {
+	var ids []string
+	for id, n := range nativeReaders {
+		if n.Managed != nil {
+			ids = append(ids, id)
+		}
+	}
+	return RefreshNativeProviders(WithManualRefresh(ctx), p, now, ids)
+}
 
 // storedDeadline is this state's recorded next attempt, zero when the read that recorded it gave
 // its reservation back (readinglease.go). The reader-attempt file is a separate gate.
@@ -73,16 +88,40 @@ func lastReadingChange(cache string) time.Time {
 
 // lastAgentActivity is the newest record of a local agent session, from this engine's own
 // observation of the session logs (speed.ObserveLive, under the local-history grant). It is a time
-// only; no log is opened here.
+// only; no log is opened here. The ledger is decoded again only when its file changed, for every
+// plan of every reader asks.
 func lastAgentActivity(cache string, now time.Time) time.Time {
-	ledger, ok := speed.LoadPerf(cache)
-	var newest time.Time
-	if ok {
-		for _, r := range ledger.Live {
-			if r.LastAt.After(newest) && !r.LastAt.After(now) {
-				newest = r.LastAt
+	info, err := os.Stat(speed.PerfPath(cache))
+	if err != nil {
+		return time.Time{}
+	}
+	activityMemo.Lock()
+	defer activityMemo.Unlock()
+	m := &activityMemo.last
+	if m.cache != cache || !m.modified.Equal(info.ModTime()) || m.size != info.Size() {
+		ledger, ok := speed.LoadPerf(cache)
+		*m = activityRead{cache: cache, modified: info.ModTime(), size: info.Size()}
+		if ok {
+			for _, r := range ledger.Live {
+				if r.LastAt.After(m.newest) {
+					m.newest = r.LastAt
+				}
 			}
 		}
 	}
-	return newest
+	if m.newest.After(now) {
+		return time.Time{}
+	}
+	return m.newest
+}
+
+type activityRead struct {
+	cache            string
+	modified, newest time.Time
+	size             int64
+}
+
+var activityMemo struct {
+	sync.Mutex
+	last activityRead
 }

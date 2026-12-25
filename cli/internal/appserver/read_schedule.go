@@ -64,6 +64,9 @@ func (s *RefreshScheduler) applySignal(signal wire.SystemSignal) {
 	at := s.now().Add(-time.Duration(min(max(signal.AgoMs, 0), maxSignalAge.Milliseconds())) * time.Millisecond)
 	switch signal.Kind {
 	case wire.SignalWake:
+		if last := s.wokeAt.Load(); last == nil || at.After(*last) {
+			s.wokeAt.Store(&at)
+		}
 		if until := at.Add(wakeQuiet); until.After(s.now()) && until.After(s.quietUntil) {
 			s.quietUntil, s.quietEnded, s.woke = until, false, true
 		}

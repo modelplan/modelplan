@@ -105,6 +105,9 @@ type RefreshScheduler struct {
 	// unlockEnds: sources whose pace came from a temporary Keychain failure, so an unlock ends it.
 	unlockEnds map[string]bool
 	unlockedAt atomic.Pointer[time.Time] // the latest reported unlock; read without mu
+	// lookedAt and wokeAt: the latest view or request of the user's and the latest reported wake,
+	// two signals of the read rhythm (#3166, read_rhythm.go); read without mu.
+	lookedAt, wokeAt atomic.Pointer[time.Time]
 }
 
 func (s *RefreshScheduler) now() time.Time {
@@ -249,6 +252,9 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 	}
 	if len(scopes) > wire.MaxRefreshScopes {
 		return nil, stamp, ProtocolError{wire.CodeInvalidParams}
+	}
+	if !automatic {
+		s.looked()
 	}
 	seen := map[string]bool{}
 	for _, scope := range scopes {
@@ -442,6 +448,7 @@ func (s *RefreshScheduler) safePaths(p quota.Paths) quota.Paths {
 	if at := s.unlockedAt.Load(); at != nil {
 		p.UnlockedAt = *at
 	}
+	s.rhythmPaths(&p)
 	return p
 }
 func (s *RefreshScheduler) signal() {
