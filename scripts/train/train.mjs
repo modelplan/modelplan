@@ -601,6 +601,8 @@ async function main() {
     const allowOwed = process.argv.includes("--allow-owed");
     const result = await verify({ gh, git, sha: arg("--sha"), allowOwed });
     say(result);
+    // #3059: macos-release.yml hands the judged run and attempt to its signing jobs, which refuse anything newer.
+    if (result.ok && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "train=" + result.train.train.run + "/" + result.train.train.attempt + "\n");
     if (result.owed.length) {
       const text = (result.ok ? "Owner hardware evidence owed, not run for this private owner build:" : allowOwed ? "Owner hardware evidence owed:" : "A public release needs this owner hardware evidence, which was not run:")
         + "\n" + result.owed.map((item) => "- NOT RUN " + item).join("\n");
