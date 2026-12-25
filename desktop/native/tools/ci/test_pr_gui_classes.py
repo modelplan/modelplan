@@ -89,6 +89,10 @@ class TypesTests(Repo):
         self.edit(f"{LIB}/More.swift", "{ self }", "{ self + self }")
         self.assertEqual(self.pick(), "GammaTests")
 
+    def test_the_entry_file_of_a_program_picks_nothing(self):
+        self.write("desktop/native/Lib/Checks/main.swift", "func makeHelper() {}\n")
+        self.assertEqual(self.pick(), "none")
+
     def test_a_removed_file_and_a_removed_type_still_count(self):
         (self.root / LIB / "Two.swift").unlink()
         self.assertEqual(self.pick(), "AlphaTests,BetaTests")
@@ -200,7 +204,7 @@ class JobStepTests(Repo):
         self.edit(f"{LIB}/OwnerOnly.swift", "{}", "{ }")
         status, line, out = self.run_step([])
         self.assertEqual(status, 0, out)
-        self.assertRegex(line, r"0 ran, 17 left out; 1 asked for but not run here: OwnerTests")
+        self.assertRegex(line, r"0 ran, 17 left out; 1 asked for but not run here \([^)]*\): OwnerTests")
 
     def test_a_hang_is_red(self):
         self.edit(f"{LIB}/Two.swift", "let b = 1", "let b = 2")

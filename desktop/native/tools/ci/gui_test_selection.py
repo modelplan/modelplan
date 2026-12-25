@@ -328,8 +328,8 @@ def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None 
     selected: set[str] = set()
     for path in swift:
         own_target = path.startswith(suite.test_dir + "/")
-        if is_other_test_dir(path) and not own_target:
-            continue
+        if is_other_test_dir(path) and not own_target or path.endswith("/main.swift"):
+            continue  # no test of the app-integration target can name what these declare
         old_lines, new_lines = set(), set()
         diff = git(root, "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--text", "-U0", base, head, "--", path)
         for hunk in HUNK.finditer(diff):
@@ -364,7 +364,7 @@ def report(only: str, log: str, root: Path = ROOT, manifest: dict | None = None)
     elif not chosen:
         line += "; none names a changed type"
     if owed:
-        line += f"; {len(owed)} asked for but not run here: {', '.join(owed[:5])}{', ...' if len(owed) > 5 else ''}"
+        line += f"; {len(owed)} asked for but not run here (another build flag, the owner's Mac or the Rocket report): {', '.join(owed[:5])}{', ...' if len(owed) > 5 else ''}"
     return line
 
 
