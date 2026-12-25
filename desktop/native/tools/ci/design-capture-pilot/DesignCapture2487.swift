@@ -152,7 +152,7 @@ extension G1SettingsJourneys {
             .init(name: .init("Synthetic reader", "合成读取器"), source: .init("Local runtime", "本地运行时"),
                   lastRead: Date(timeIntervalSince1970: 1_797_768_000), nextRefresh: nil, state: .init("OK", "正常")),
             .init(name: .init("Hidden reader", "隐藏读取器"), source: nil, lastRead: nil, nextRefresh: nil,
-                  state: .init("Hidden · not read", "隐藏 · 不读"))
+                  state: .init("Hidden · reading paused", "隐藏 · 不读"))
         ]
         let refreshed = SettingsText("Refresh started: 1", "开始刷新 1 项")
         context.refreshHistory = [.init(at: Date(timeIntervalSince1970: 1_797_768_000), result: refreshed)]

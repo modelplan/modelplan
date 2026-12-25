@@ -7922,6 +7922,10 @@
     "Surfaces": {
       "additionalProperties": false,
       "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
         "glance": {
           "$ref": "#/$defs/Surface"
         },
@@ -7979,6 +7983,10 @@
           },
           "maxItems": 256,
           "type": "array"
+        },
+        "at": {
+          "format": "date-time",
+          "type": "string"
         },
         "basis": {
           "enum": [

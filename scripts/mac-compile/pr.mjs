@@ -5,8 +5,9 @@
 // files are only read as text (git show) and as names.
 //
 //   env GITHUB_TOKEN, GITHUB_REPOSITORY, PR, SHA, EVENT (pull_request | workflow_dispatch), RUN_ID, RUN_ATTEMPT,
-//       RUN_SHA (the dispatched ref's commit), GITHUB_OUTPUT, GITHUB_STEP_SUMMARY
-//   outputs: pr, sha, mac (true|false), captures (true|false), p0 (true|false), plan (run.sh's TSV)
+//       RUN_SHA (the dispatched ref's commit), GITHUB_RUN_NUMBER, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY
+//   outputs: pr, sha, mac (true|false), captures (true|false), p0 (true|false), plan (run.sh's TSV),
+//       lane (the Mac lane the job waits in, #3163; empty without a Mac job and for priority:P0)
 //
 // Whether a head needs the Mac is needsMac (merge-gates/rules.mjs), the merge gate's own answer. A draft gets the job by itself
 // only with the label "pictures" and a native change or a declared capture; a dispatch on the branch gets it for any such head.
@@ -57,6 +58,38 @@ export function decide({ pr, paths, registry, event }) {
 
 // A pull request labelled priority:P0 takes a free Mac directly instead of waiting in its lane.
 export const takesNoLane = (pr) => (pr.labels ?? []).some((l) => l.name === "priority:P0");
+
+// #3163: the lane of each last digit of a pull request number (docs/mac-ci.md), and the four lanes themselves. The digit
+// decides only when GitHub cannot say which lane is free.
+const DIGIT_LANES = ["0-3", "0-3", "2-3", "2-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((range) => `mac-pr-lane-${range}`);
+export const MAC_PR_LANES = Object.freeze([...new Set(DIGIT_LANES)]);
+export const LANE_READ_MS = 5000;
+
+// How many runs and jobs hold or wait for a lane. GitHub answers 404 for a group that nothing holds or waits for.
+async function laneEntries(lane, { api, repo, token, fetch, timeout }) {
+  const r = await fetch(`${api}/repos/${repo}/actions/concurrency_groups/${lane}`, {
+    headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" },
+    signal: AbortSignal.timeout(timeout),
+  });
+  if (r.status === 404) return 0;
+  if (!r.ok) throw new Error(`${lane}: HTTP ${r.status}`);
+  const count = (await r.json())?.total_count;
+  if (!Number.isSafeInteger(count) || count < 0) throw new Error(`${lane}: no total_count`);
+  return count;
+}
+
+// The lane this run waits in: of the lanes with the fewest entries, the run number picks one. When any lane cannot be
+// read, the lane of the last digit. It never throws: the plan does not fail over a lane. -> { lane, why }
+export async function pickLane({ number, runNumber, api = "https://api.github.com", repo, token, fetch = globalThis.fetch, timeout = LANE_READ_MS }) {
+  try {
+    const counts = await Promise.all(MAC_PR_LANES.map((lane) => laneEntries(lane, { api, repo, token, fetch, timeout })));
+    const least = Math.min(...counts);
+    const tied = MAC_PR_LANES.filter((_, i) => counts[i] === least);
+    return { lane: tied[(Number(runNumber) || 0) % tied.length], why: `entries: ${MAC_PR_LANES.map((lane, i) => `${lane} ${counts[i]}`).join(", ")}` };
+  } catch (error) {
+    return { lane: DIGIT_LANES[Number(number) % 10], why: `by the last digit, a lane could not be read: ${String(error?.message).replace(/[\r\n]+/g, " ")}` };
+  }
+}
 
 // The earlier build this start takes over, or null to build. A start by hand builds, and so does a re-run of a run that
 // built. A re-run of a run that never built (refused, or before its Mac job) takes over a green build like a first start.
@@ -132,8 +165,13 @@ async function main() {
       ? JSON.parse(git("show", `${base}:${ROCKET}`)) : {};
     tsv = buildPlan({ changed: paths, files, read: (f) => git("show", `${SHA}:${f}`), rocket });
   }
-  appendFileSync(GITHUB_OUTPUT, `pr=${PR}\nsha=${SHA}\nmac=${mac}\ncaptures=${captures}\np0=${takesNoLane(pr)}\nplan<<MAC_PR_PLAN_EOF\n${tsv}\nMAC_PR_PLAN_EOF\n`);
+  const p0 = takesNoLane(pr);
+  // Read last, so the picture of the lanes is as fresh as it can be when the Mac job joins one (#3163).
+  const { lane = "", why: laneWhy } = mac && !p0
+    ? await pickLane({ number: PR, runNumber: process.env.GITHUB_RUN_NUMBER, api, repo, token }) : {};
+  appendFileSync(GITHUB_OUTPUT, `pr=${PR}\nsha=${SHA}\nmac=${mac}\ncaptures=${captures}\np0=${p0}\nlane=${lane}\nplan<<MAC_PR_PLAN_EOF\n${tsv}\nMAC_PR_PLAN_EOF\n`);
   const lines = [`Mac job for ${SHA.slice(0, 8)}: ${mac ? "yes" : "no"} (${why}); captures: ${captures ? "yes" : "no"}.`];
+  if (lane) lines.push(`Lane: ${lane} (${laneWhy}).`);
   if (tsv) lines.push("```", ...tsv.split("\n").map((row) => row.split("\t").filter((_, i) => i !== 1 && i < 3).join("  ")), "```");
   console.log(lines.join("\n"));
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");

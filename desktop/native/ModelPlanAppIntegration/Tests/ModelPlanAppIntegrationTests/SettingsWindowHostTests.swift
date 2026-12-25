@@ -106,6 +106,55 @@ import ModelPlanWire
         try await app.editor.commit(TESurfaceEdit.dismissSubscription("cursor", true))
         XCTAssertEqual(try visibleRows().last?["dismissed"] as? Bool, true)
         XCTAssertEqual(try visibleRows().last?["actions"] as? [String], ["restore"])
+        XCTAssertEqual(try visibleRows().last?["hidden"] as? Bool, false, "A dismissal flag alone does not pause reading")
+    }
+
+    func testAnOpenedRowGivesTheDayOfAReadingThatIsNotFromToday() async throws {
+        let app = try application()
+        await app.reload()
+        let today = Date()
+        let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -3, to: today))
+        var context = app.editor.context
+        context.subscriptions = [
+            .init(id: "0000000000000011", name: .init("Codex", "Codex"), source: .fresh, tool: "codex", observedAt: today),
+            .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .stale, tool: "claude", observedAt: older),
+        ]
+        app.update(context: context)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
+        let panel = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: nil)
+        let tools = try XCTUnwrap(panel.snapshot()["subscriptionTools"] as? [[String: Any]])
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm"
+        let clock = formatter.string(from: today)
+        formatter.dateFormat = "M/d"
+        XCTAssertEqual(tools.compactMap { $0["last"] as? String }, [clock, formatter.string(from: older)])
+    }
+
+    func testAStableSubscriptionMovesWhileAnotherOneIsUnstable() async throws {
+        let app = try application()
+        await app.reload()
+        var context = app.editor.context
+        context.subscriptions = [
+            .init(id: "0000000000000011", name: .init("Codex", "Codex"), source: .fresh, tool: "codex"),
+            .init(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable, isUnstable: true, tool: "cursor"),
+            .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .fresh, tool: "claude"),
+        ]
+        app.update(context: context)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
+        let panel = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: nil)
+        XCTAssertNil(panel.moveEdit(tool: "cursor", to: "claude"))
+        let edit = try XCTUnwrap(panel.moveEdit(tool: "claude", to: "0000000000000011"))
+        try await app.editor.commit(edit)
+        let saved = try XCTUnwrap(app.editor.snapshot?.preferences)
+        XCTAssertEqual(try saved.presentedSubscriptionIDs(["0000000000000011", "claude"], includingHidden: true),
+                       ["claude", "0000000000000011"])
     }
 
     func testManagementExportsDeclaredPlansAsReadOnlyRowsBesideTools() async throws {
@@ -139,7 +188,7 @@ import ModelPlanWire
         XCTAssertEqual(declared["routes"] as? [String], [])
         XCTAssertEqual(declared["actions"] as? [String], [])
         XCTAssertEqual(tools.last?["tool"] as? String, "codex")
-        XCTAssertEqual(tools.last?["actions"] as? [String], ["retry", "dismiss"])
+        XCTAssertEqual(tools.last?["actions"] as? [String], ["move", "alias", "retry", "dismiss"])
     }
 
     func testD692SubscriptionDisclosuresNameLocalizedReadingLocations() async throws {
@@ -175,6 +224,19 @@ import ModelPlanWire
         XCTAssertEqual(kiro["localLocation"] as? String,
                        "Kiro 本机服务的用量接口（_kiro/account/getUsage） · Kiro 的本机状态栏读数")
         XCTAssertEqual(kiro["actions"] as? [String], ["allow", "paths", "dismiss"])
+
+        // A found, not connected tool can be hidden and shown again.
+        func found() throws -> [String: Any] {
+            try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first { $0["id"] as? String == "kiro" })
+        }
+        XCTAssertEqual(try found()["attached"] as? Bool, false)
+        XCTAssertEqual(try found()["detected"] as? Bool, true)
+        try await app.editor.commit(TESurfaceEdit.dismissSubscription("kiro", true))
+        XCTAssertEqual(try found()["dismissed"] as? Bool, true)
+        XCTAssertEqual(try found()["actions"] as? [String], ["restore"])
+        try await app.editor.commit(TESurfaceEdit.dismissSubscription("kiro", false))
+        XCTAssertEqual(try found()["dismissed"] as? Bool, false)
+        XCTAssertEqual(try found()["actions"] as? [String], ["allow", "paths", "dismiss"])
     }
 
     func testEntryPointsReuseOneEditorAndLazySurface() async throws {

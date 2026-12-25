@@ -423,7 +423,11 @@ the width of the strip: 30 while every plan has monthly quotas only, else 7. Fro
 nine subscriptions on the last row, `rest`, names the others in `plan`;
 `restRows` is always empty. The new fields are optional, for an older engine.
 The time strip is in `days` and in each row's
-`lane`: instants, not positions, so the strip moves without a new query. While
+`lane`: instants, not positions, so the strip moves without a new query. A widget
+tile in paid use keeps its number and carries the included quota's return time,
+rounded up, in `detail`. With `at`, the instant the Deck's time strip previews,
+the widget's return times count from it (a limit the trusted forecast has run out
+by then is used up, a reset one is back) and the reply repeats `at`. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
 Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
 -update-surfaces`.

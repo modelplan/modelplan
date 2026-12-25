@@ -223,7 +223,7 @@ public enum TEWidgetTime {
     public static func cannotRead(lastReadAt: Date?, now: Date, chinese: Bool) -> String {
         let message = chinese ? "读不到" : "Can't read"
         guard let lastReadAt else { return message }
-        return message + " · " + lastRead(lastReadAt, now: now, chinese: chinese)
+        return message + (chinese ? " · 上次成功 " : " · last ok ") + lastRead(lastReadAt, now: now, chinese: chinese)
     }
 
     public static func duration(until reset: Date?, now: Date, chinese: Bool, compact: Bool = false) -> String? {
@@ -261,6 +261,8 @@ public enum TEWidgetTime {
 
 public enum TEWidgetOverage {
     public static func label(chinese: Bool) -> String { chinese ? "超额按量" : "Overage" }
+    /// The widget cell's word; the card's line keeps `label`.
+    public static func tileLabel(chinese: Bool) -> String { chinese ? "超额" : "Overage" }
 
     public static func resetText(until reset: Date?, now: Date, chinese: Bool, compact: Bool = false) -> String? {
         guard let duration = TEWidgetTime.duration(until: reset, now: now, chinese: chinese, compact: compact) else { return nil }
