@@ -631,6 +631,9 @@ actor S4RowsClient: EngineClient {
         var window=(first["windows"] as! [[String:Any]])[0]
         window.removeValue(forKey:"modelScope");window["limitKey"]="five_hour";window["poolKey"]="main"
         window["current"]=true;window["resetsAt"]="2099-01-01T00:00:00Z";window["validUntil"]="2099-01-01T00:00:00Z"
+        // A recent reading: an old one puts its age where the card header names the plan (issue #2088).
+        let read=ISO8601DateFormatter().string(from:Date())
+        window["observedAt"]=read;first["observedAt"]=read
         first["windows"]=[window]
         var second=first
         first["subscriptionRef"]="0123456789abcdef";second["subscriptionRef"]="fedcba9876543210"
