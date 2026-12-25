@@ -4,22 +4,32 @@
 // package that no job names keeps tests that never run: this compares the two sides.
 //
 // A target counts as run when a `swift test --package-path <dir>` in a workflow or a composite action reaches its source
-// directory: the package's own manifest, or another manifest that declares the same directory (the root desktop/native
-// manifest runs most lane packages that way). `swift test list`, a `--filter` run and a `--skip` of the whole target do
-// not count. A run whose arguments come from a shell array counts: the native test partition builds those arrays and
-// verifies that its legs ran the whole package.
+// directory (the package's own manifest, or another manifest that declares the same directory: the root desktop/native
+// manifest runs most lane packages that way) and leaves at least one of its XCTestCase classes in. `swift test list` and
+// a `--filter` run do not count. `--skip` takes classes out, and so does the `preexistingSkip` of
+// native-test-partition.json for a run whose arguments come from a shell array: the native test partition builds those
+// arrays and verifies that its legs ran the rest of the package.
 //
-// A target that only an opt-in or manual workflow runs is listed in OPT_IN with its reason.
+// A target that only an opt-in or manual workflow runs is listed in OPT_IN with its reason. A target that is built and
+// never run on purpose is listed in FROZEN with its reason, and is printed as not run.
 //
 // Limits: it reads this checkout's workflows, so an edit of trusted-mac.yml counts before the callers' pin moves to it,
-// and it judges by workflow triggers, not by each job's `if:`.
+// and it judges by workflow triggers, not by each job's `if:`. It finds classes as the pull request Mac planner does
+// (XCTest only): a target in which it finds none is red.
 import { readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { testClasses } from "./mac-compile/plan.mjs";
 
 export const NATIVE = "desktop/native";
 // "<package dir>#<target>": "why only an opt-in or manual workflow runs it".
 export const OPT_IN = Object.freeze({});
+// "<package dir>#<target>": "why it is built and never run".
+export const FROZEN = Object.freeze({
+  "desktop/native#ModelPlanAppCLIContractTests": "frozen (#315): its only class, GeneratedDecoderTests, is left out by --skip in the native job",
+  "desktop/native/ModelPlanAppIntegration#ModelPlanAppCLIConsentContractTests": "frozen (#315): its only class, GeneratedConsentPortTests, is in preexistingSkip of native-test-partition.json",
+});
+const PARTITION = `${NATIVE}/tools/ci/native-test-partition.json`;
 const AUTOMATIC_TRIGGERS = ["push", "pull_request", "pull_request_target", "merge_group", "schedule"];
 // Its only trigger is workflow_dispatch, but train-cadence.yml dispatches it for main: not a manual workflow.
 export const DISPATCHED_AUTOMATICALLY = [".github/workflows/train.yml"];
@@ -101,7 +111,8 @@ export function swiftTestRuns(text) {
       const values = (flag) => words.flatMap((w, i) => (w === flag ? [words[i + 1] ?? ""] : w.startsWith(`${flag}=`) ? [w.slice(flag.length + 1)] : []));
       const named = values("--package-path")[0]?.replace(/^\$\{?(\w+)\}?$/, (all, variable) => variables[variable] ?? all);
       if (!named) continue;
-      runs.push({ dir: posix.normalize(named).replace(/\/$/, ""), filtered: values("--filter").length > 0, skip: values("--skip") });
+      const array = words.some((w) => /^\$\{\w+\[@\]\}$/.test(w));
+      runs.push({ dir: posix.normalize(named).replace(/\/$/, ""), filtered: values("--filter").length > 0, skip: values("--skip"), array });
     }
   }
   return runs;
@@ -130,8 +141,9 @@ export function automaticFiles(files) {
   return reached;
 }
 
-// files: Map of repository path to text, for the Package.swift files below NATIVE and the workflow and action files.
-export function checkSwiftTestTargets(files, optIn = OPT_IN) {
+// files: Map of repository path to text, for the Swift files and the partition manifest below NATIVE and the workflow and
+// action files.
+export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
   const targets = [];
   for (const [file, text] of files) {
     if (!file.startsWith(`${NATIVE}/`) || posix.basename(file) !== "Package.swift") continue;
@@ -140,28 +152,43 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN) {
     try { declared = testTargets(text); } catch (error) { throw new Error(`${file}: ${error.message}`); }
     for (const { name, path } of declared) targets.push({ id: `${dir}#${name}`, dir, name, sources: posix.join(dir, path) });
   }
+  for (const target of targets) {
+    const inside = [...files].filter(([file]) => file.startsWith(`${target.sources}/`) && file.endsWith(".swift"));
+    target.classes = inside.flatMap(([, text]) => testClasses(text));
+  }
+  const partition = files.has(PARTITION) ? JSON.parse(files.get(PARTITION)).packages : {};
+  const preexisting = new Map(Object.values(partition).map((p) => [p.packagePath, p.preexistingSkip ?? []]));
   const automatic = automaticFiles(files);
   const runners = new Map(); // source directory -> the files that run it
   for (const [file, text] of files) {
     if (!file.startsWith(".github/")) continue;
     for (const run of swiftTestRuns(text)) {
       if (run.filtered) continue;
+      // Both lists are regular expressions that swift test matches against <module>.<class>/<test>.
+      const skips = [...run.skip, ...(run.array ? preexisting.get(run.dir) ?? [] : [])].map((pattern) => new RegExp(pattern));
       for (const target of targets) {
         if (target.dir !== run.dir) continue;
-        if (run.skip.some((s) => s === target.name || s === `^${target.name}\\.`)) continue;
+        if (!target.classes.some((c) => !skips.some((skip) => skip.test(`${target.name}.${c}/`)))) continue;
         if (!runners.has(target.sources)) runners.set(target.sources, new Set());
         runners.get(target.sources).add(file);
       }
     }
   }
-  const problems = [], run = [], manual = [];
+  const problems = [], run = [], manual = [], notRun = [];
   if (!targets.length) problems.push(`no test target found below ${NATIVE}: the check reads nothing`);
   for (const target of targets) {
     const by = [...(runners.get(target.sources) ?? [])].sort();
     const label = `${target.id} (${target.sources})`;
     const reason = Object.hasOwn(optIn, target.id) ? optIn[target.id] : undefined;
-    if (!by.length) {
-      problems.push(`${label}: no workflow runs it; add its package to a job`);
+    const why = Object.hasOwn(frozen, target.id) ? frozen[target.id] : undefined;
+    if (why !== undefined) {
+      if (by.length) problems.push(`${label}: listed in FROZEN, but ${by[0]} runs it; remove the entry`);
+      else if (!why.trim()) problems.push(`${label}: listed in FROZEN without its reason`);
+      else notRun.push({ id: target.id, reason: why });
+    } else if (!target.classes.length) {
+      problems.push(`${label}: no XCTestCase class found in its sources, so nothing shows that it runs`);
+    } else if (!by.length) {
+      problems.push(`${label}: no workflow runs it (no job names its package, or every run skips all its classes); add it to a job, or list it in FROZEN with its reason`);
     } else if (by.some((f) => automatic.has(f))) {
       run.push({ id: target.id, by: by.filter((f) => automatic.has(f)) });
       if (reason !== undefined) problems.push(`${label}: listed in OPT_IN, but ${run.at(-1).by[0]} runs it on its own; remove the entry`);
@@ -174,7 +201,10 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN) {
   for (const id of Object.keys(optIn)) {
     if (!targets.some((t) => t.id === id)) problems.push(`${id}: listed in OPT_IN, but there is no such test target`);
   }
-  return { problems, run, manual };
+  for (const id of Object.keys(frozen)) {
+    if (!targets.some((t) => t.id === id)) problems.push(`${id}: listed in FROZEN, but there is no such test target`);
+  }
+  return { problems, run, manual, notRun };
 }
 
 export function repositoryFiles(root) {
@@ -189,16 +219,17 @@ export function repositoryFiles(root) {
       }
     }
   };
-  walk(NATIVE, (name) => name === "Package.swift");
+  walk(NATIVE, (name) => name.endsWith(".swift") || name === posix.basename(PARTITION));
   walk(".github/workflows", (name) => /\.ya?ml$/.test(name));
   walk(".github/actions", (name) => /^action\.ya?ml$/.test(name));
   return files;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { problems, run, manual } = checkSwiftTestTargets(repositoryFiles(fileURLToPath(new URL("..", import.meta.url))));
+  const { problems, run, manual, notRun } = checkSwiftTestTargets(repositoryFiles(fileURLToPath(new URL("..", import.meta.url))));
   for (const { id, by } of run) console.log(`run: ${id} by ${by.join(", ")}`);
   for (const { id, by, reason } of manual) console.log(`opt-in: ${id} by ${by.join(", ")}: ${reason}`);
+  for (const { id, reason } of notRun) console.log(`not run: ${id}: ${reason}`);
   for (const problem of problems) console.error(`error: ${problem}`);
   if (problems.length) process.exit(1);
 }
