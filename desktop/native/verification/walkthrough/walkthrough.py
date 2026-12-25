@@ -166,6 +166,28 @@ def tile_order(tree):
     return sorted(tiles, key=lambda node: (round(node["frame"][1]), round(node["frame"][0])))
 
 
+def names_tile(name, label):
+    """Whether a card's name is the tile's name. The medium widget's tile says the engine's whole sentence (#3138):
+    "Codex, 5-hour quota 15% left, runs out in 30m". Its name is the part before the first separator that follows it,
+    so "Unknown plan" does not pass for "Unknown plan · 2, 5-hour quota used up"."""
+    return bool(name) and bool(label) and (label == name or label.startswith((name + ", ", name + "，")))
+
+
+def tile_reading(node):
+    """The number a tile reports. A tile that says a whole sentence has no value of its own (#3138); its help keeps the
+    window, the percentage and the state ("5h · 0% · Used up · back in 23m"). An unreadable tile has it in neither."""
+    return str(node.get("value") or node.get("help") or "")
+
+
+# What the Deck prints on its model keys and beside the knob (effortMark in the cockpit's dot.ts).
+EFFORT_MARKS = {"low": "L", "medium": "M", "high": "H", "xhigh": "XH", "max": "MAX"}
+
+
+def model_words(text):
+    """The words of a model name in any of its forms: "gpt-6.2-sol", "GPT-6.2 Sol" and "Sol 6.2" are one model."""
+    return sorted(set(re.split(r"[\s-]+", text.strip().lower())) - {"gpt"})
+
+
 def window_ids(windows):
     return {w["id"] for w in windows if w.get("onScreen")}
 
@@ -281,6 +303,7 @@ class Walkthrough:
         self.crops = {}
         self.measures = {}
         self.expected_card = None
+        self.knob_model = None
         self.hover_tree = None
         self.facts = None
         self.ax_events = []  # slow-read events of the step being walked
@@ -461,25 +484,28 @@ class Walkthrough:
         now = datetime.datetime.fromtimestamp(self.host.now(), datetime.timezone.utc)
         rollouts = dogfood_seed.freshen_sessions(self.home, self.seed, now)
         self.measures["liveSessions"] = len(rollouts)
-        model, effort = action["model"], action["effort"]
-        completed = {dogfood_seed.stamp(now - datetime.timedelta(minutes=s["minutesAgo"]))
-                     for s in dogfood_seed.freshened_seed(self.seed)["sessions"]
-                     if s.get("live") and s["model"] == model and s.get("effort", "medium") == effort}
+        effort = action["effort"]
+        completed = {}
+        for s in dogfood_seed.freshened_seed(self.seed)["sessions"]:
+            if s.get("live") and s.get("effort", "medium") == effort:
+                completed.setdefault(s["model"], set()).add(dogfood_seed.stamp(now - datetime.timedelta(minutes=s["minutesAgo"])))
         if not completed:
-            raise WalkthroughError("no seeded turn for %s at %s" % (model, effort))
-        # The engine's observer runs every 30 seconds. Wait for the written turn to become a
+            raise WalkthroughError("no seeded turn at %s" % effort)
+        # The engine's observer runs every 30 seconds. Wait for each written turn to become a
         # counted session with a matching live effort before opening the Deck's first snapshot.
         deadline = self.host.now() + 40
         while True:
             saved = json.loads(ledger.read_text(encoding="utf-8"))
             counted = {s["key"] for s in saved.get("sessions", []) if s["source"] == "codex"}
-            for record in saved.get("live", []):
-                if (record["source"] == "codex" and record["model"] == model and record["effort"] == effort
-                        and record["lastAt"] in completed and record["key"] in counted):
-                    self.measures["knobSession"] = {"model": model, "effort": effort, "lastAt": record["lastAt"]}
-                    return
+            observed = {record["model"]: record["lastAt"] for record in saved.get("live", [])
+                        if record["source"] == "codex" and record["effort"] == effort and record["key"] in counted
+                        and record["lastAt"] in completed.get(record["model"], ())}
+            if len(observed) == len(completed):
+                self.measures["knobSessions"] = {"effort": effort, "lastAt": observed}
+                return
             if self.host.now() >= deadline:
-                raise WalkthroughError("observer did not count the fresh %s turn with live effort %s" % (model, effort))
+                raise WalkthroughError("observer did not count the fresh %s turn with live effort %s"
+                                       % (", ".join(sorted(set(completed) - set(observed))), effort))
             self.host.sleep(0.5)
 
     def op_park(self, _):
@@ -699,6 +725,43 @@ class Walkthrough:
     def op_key(self, action):
         self.host.helper("key", action["name"])
 
+    def op_pressSeededModel(self, action):
+        """Press the key of a seeded live model that the Deck prints with its observed effort, and remember its name.
+        The public data decides which models still have effort levels, so the key is read from the screen: a seeded model
+        the publication no longer lists has a key without an effort and nothing for the knob to turn."""
+        effort = action["effort"]
+        keys = [n for n in resolve_all(self.full_tree(), {"within": DECK_WINDOW, "match": "ax^:key-model-"}) if visible(n)]
+        for session in self.seed.get("sessions", []):
+            if not session.get("live") or session.get("effort", "medium") != effort:
+                continue
+            words = model_words(session["model"] + " " + EFFORT_MARKS[effort])
+            key = next((n for n in keys if model_words(str(n.get("label") or "")) == words), None)
+            if key is None:
+                continue
+            self.host.helper("click", *centre(key["frame"]))
+            deadline = self.host.now() + 5
+            while True:
+                # The display beside the knob writes the full name; a ★ there would be a recommendation, not an observed effort.
+                for node in resolve_all(self.tree(), {"within": DECK_WINDOW, "match": "label~:" + EFFORT_MARKS[effort]}):
+                    label = str(node.get("label") or node.get("title") or "")
+                    if visible(node) and not str(node.get("id") or "").startswith("key-") and model_words(label) == words:
+                        self.knob_model = label.rsplit(" ", 1)[0]
+                        self.measures["knobModel"] = self.knob_model
+                        return
+                if self.host.now() >= deadline:
+                    raise WalkthroughError("the knob's display does not show %s at %s" % (session["model"], effort))
+                self.host.sleep(0.25)
+        raise WalkthroughError("no model key shows a seeded model at %s: %s" % (effort, [n.get("label") for n in keys]))
+
+    def knob_preview(self):
+        """The knob's display while it previews another effort of the pressed model."""
+        if not self.knob_model:
+            raise WalkthroughError("no model was pressed for the knob")
+        return {"within": DECK_WINDOW, "match": self.localized("label^:Preview ") + self.knob_model + " "}
+
+    def op_awaitKnobPreview(self, action):
+        self.await_target(self.knob_preview(), action.get("timeout", 5))
+
     def op_turnKnob(self, action):
         self.op_hover({"target": action["target"], "seconds": 0})
         self.host.helper("scroll", action["direction"])
@@ -723,7 +786,7 @@ class Walkthrough:
             _, name, frame = self.hover_tile(tile)
             card = name.get("value")
             cards.append({"tile": tile["label"], "frame": frame, "card": card})
-            if card != tile["label"]:
+            if not names_tile(card, tile["label"]):
                 raise WalkthroughError("card at tile %r shows %r" % (tile["label"], card))
         self.op_park(None)
 
@@ -835,7 +898,7 @@ class Walkthrough:
         if kind == "cardNamed":
             node = resolve(tree, CARD_NAME)
             name = node.get("value") if node else None
-            if not name or name != self.expected_card:
+            if not names_tile(name, self.expected_card):
                 raise WalkthroughError("card shows %r, expected %r" % (name, self.expected_card))
         if kind == "collapsed":
             node = resolve(tree, value)
@@ -870,6 +933,12 @@ class Walkthrough:
             node = resolve(tree, value["target"])
             if node is None or node.get("value") != value["value"]:
                 raise WalkthroughError("expected %r at %s, got %r" % (value["value"], value["target"], node and node.get("value")))
+        if kind == "valueMatches":
+            node = resolve(tree, value["target"])
+            if node is None or not re.fullmatch(value["pattern"], str(node.get("value") or "")):
+                raise WalkthroughError("expected a match of %r at %s, got %r" % (value["pattern"], value["target"], node and node.get("value")))
+        if kind == "knobPreview" and resolve(tree, self.knob_preview()) is None:
+            raise WalkthroughError("not on screen: %s" % self.knob_preview())
         if kind == "newWindow" and not window_ids(self.windows()) - self.window_baseline:
             raise WalkthroughError("no new window opened")
         if kind == "noNewWindow" and window_ids(self.windows()) - self.window_baseline:
@@ -1226,7 +1295,7 @@ def readable_tiles(host, walkthrough, seconds=45):
     expected = walkthrough.seed.get("walk", {}).get("readable", [])
     deadline = host.now() + seconds
     while True:
-        readings = sorted(str(n.get("value", "")) for n in resolve_all(walkthrough.tree(), "ax^:dock.subscription."))
+        readings = sorted(tile_reading(n) for n in resolve_all(walkthrough.tree(), "ax^:dock.subscription."))
         shown = [percent for reading in readings for percent in re.findall(r"\d+%", reading)]
         missing = []
         for percent in expected:
@@ -1275,7 +1344,7 @@ def restart_checks(host, walkthrough, exe, env, log, before):
         readings, missing = readable_tiles(host, walkthrough)
         reading_state_matches = bool(readings) and not missing
     else:
-        readings, missing = sorted(n.get("value", "") for n in resolve_all(tree, "ax^:dock.subscription.")), []
+        readings, missing = sorted(tile_reading(n) for n in resolve_all(tree, "ax^:dock.subscription.")), []
         reading_state_matches = walkthrough.is_absent("ax^:dock.subscription.", tree)
     detail = {"readings": readings, "expected": readings_expected, **({"missing": missing} if missing else {})}
     checks.append(outcome("restart-readings", reading_state_matches, detail))

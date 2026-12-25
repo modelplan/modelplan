@@ -114,7 +114,8 @@ for people and is also the job summary.
 `measures`. An `await` with `timed` records `secondsTo:<target>`: compare `cockpit-reopen` with `cockpit-open` for
 the second open (G3-42). `setDisplay` records the display it set and `fits` the frame it measured.
 
-The card name must match the hovered tile. The hover observation supplies the card's saved tree, capture frame and checks.
+The card name must match the hovered tile. A tile of the medium widget says the engine's whole sentence and has no value
+of its own (#3138), so the card must carry the name that sentence begins with. The hover observation supplies the card's saved tree, capture frame and checks.
 The collapse step requires a visible sliver and no expanded tile.
 Auto-Collapse is turned off again after every passed collapse, also when the reveal step failed.
 The reveal step compares the widget window with its earlier frame. The Deck must fit between the menu
@@ -171,9 +172,11 @@ can inspect each evidence gap. The `notch-geometry` job is described below.
   their earlier rollouts, so its live inputs are still within the five-minute activity window. The rewrite is one short
   turn per session. It waits for the app's recording ledger, records its `since` timestamp in the manifest and
   waits until every rewritten turn can start after that boundary and finish before the rewrite. Before opening the
-  Deck, the runner watches for a counted GPT-6.1 Sol session and its matching live medium effort with the completion
-  time of the rewritten turn. The knob step selects that model and sends a scroll event across the Deck's detent
-  threshold. It requires that model's localized Preview label and a changed Deck capture.
+  Deck, the runner watches for a counted session of every seeded live model at medium effort, each with the completion
+  time of its rewritten turn. The knob step presses the key of the first of those models that the Deck prints with that
+  effort, requires the display beside the knob to show it, and sends a scroll event across the Deck's detent threshold.
+  It requires that model's localized Preview label and a changed Deck capture. The step names no model: the live
+  publication decides which models have effort levels, and the Deck selects the running one by itself (#2495).
 - A 30-day Codex history over four models and four project paths, imported before launch with
   `modelplan history --import --first-run --offline` (the first-run import path). The manifest checks that the CLI
   imported Codex turns.
@@ -196,7 +199,7 @@ The synthetic leg also captures a third tile and the exhausted tile. The 13-inch
 sign-in can only be in the Keychain. On its first-run row the `keychain-later` step presses Later: the reader is allowed,
 stays without Keychain access, and nothing reads the Keychain. `walk.readable` lists the readings of the readable
 subscriptions. The `readable-tiles` check (after the walk) and `restart-readings` (after quit and relaunch) require a
-widget tile for each, so the unreadable reader may not hide them. The job does not fail the workflow
+widget tile for each, so the unreadable reader may not hide them. A tile without a value reports its percentage in its help. The job does not fail the workflow
 (`continue-on-error`).
 
 ### Two displays and the notch

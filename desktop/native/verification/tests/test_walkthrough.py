@@ -691,7 +691,8 @@ class DogfoodSeed(unittest.TestCase):
 
     def test_freshen_uses_the_recording_boundary_when_the_ledger_starts_late(self):
         recording_started = self.NOW + datetime.timedelta(seconds=150)
-        model, effort = "gpt-6.1-sol", "medium"
+        models, effort = {"gpt-6.2-sol", "gpt-6.1-sol"}, "medium"
+        late = "gpt-6.1-sol"
 
         class RecordingHost(FakeHost):
             polls = 0
@@ -700,18 +701,20 @@ class DogfoodSeed(unittest.TestCase):
                 super().sleep(seconds)
                 if self.clock < recording_started.timestamp():
                     return
-                saved = {"since": d.stamp(recording_started)}
+                saved = {"since": d.stamp(recording_started), "live": [], "sessions": []}
+                self.polls += any((home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"))
                 for path in (home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"):
                     lines = [json.loads(line) for line in path.read_text().splitlines()]
-                    if lines[2]["payload"]["model"] != model:
+                    model = lines[2]["payload"]["model"]
+                    if model not in models:
                         continue
+                    # One of the two is first seen at an old time, then not yet counted: both must be there.
                     completed = lines[-1]["timestamp"].replace(".000Z", "Z")
-                    self.polls += 1
-                    saved["live"] = [{"source": "codex", "model": model, "effort": effort,
-                                      "key": "knob", "lastAt": completed if self.polls > 1 else saved["since"]}]
-                    if self.polls != 2:
-                        saved["sessions"] = [{"source": "codex", "key": "knob"}]
-                    break
+                    fresh = model != late or self.polls > 1
+                    saved["live"].append({"source": "codex", "model": model, "effort": effort,
+                                          "key": model, "lastAt": completed if fresh else saved["since"]})
+                    if model != late or self.polls != 2:
+                        saved["sessions"].append({"source": "codex", "key": model})
                 ledger.write_text(json.dumps(saved), encoding="utf-8")
 
         with tempfile.TemporaryDirectory() as out:
@@ -722,10 +725,10 @@ class DogfoodSeed(unittest.TestCase):
             host.clock = recording_started.timestamp() - 3
             walk = walker(host, out, [])
             walk.home, walk.seed = home, self.SEED
-            walk.op_freshenSessions({"model": model, "effort": effort})
+            walk.op_freshenSessions({"effort": effort})
             self.assertEqual(walk.measures["recordingSince"], d.stamp(recording_started))
             self.assertEqual(host.polls, 3)
-            self.assertEqual(walk.measures["knobSession"]["model"], model)
+            self.assertEqual(set(walk.measures["knobSessions"]["lastAt"]), models)
             written = list((home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"))
             self.assertEqual(len(written), sum(1 for session in self.SEED["sessions"] if session.get("live")))
             for path in written:
@@ -902,7 +905,7 @@ class Script(unittest.TestCase):
 
     def test_every_check_kind_is_known(self):
         known = {"differsFrom", "matches", "exists", "opened", "absent", "checked", "on", "moved", "changed", "cardNamed",
-                 "collapsed", "allOnScreen", "fits", "frameSize", "sameFrame", "leftEdge", "valueIs", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps",
+                 "collapsed", "allOnScreen", "fits", "frameSize", "sameFrame", "leftEdge", "valueIs", "valueMatches", "knobPreview", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps",
                  "noSelection", "finish", "rows", "anyOf", "emptyBody"}
         for step in self.STEPS:
             for check in step.get("checks", []):
@@ -1683,30 +1686,72 @@ class NewChecks(unittest.TestCase):
         ):
             steps = d.select_steps(DogfoodSeed.STEPS, DogfoodSeed.SEED, language)
             step = next(s for s in steps if s["id"] == "deck-knob")
-            for shown, changed, status in (("GPT-6.1 Sol", 0.1, "pass"), ("GPT-6.2 Sol", 0.1, "fail"),
-                                           ("GPT-6.1 Sol", 0, "fail")):
-                with self.subTest(language=language, finish=finish, shown=shown, changed=changed):
+            # The keys and the display as the runs of 2026-12-24 and 2026-12-25 recorded them: the later publication gives
+            # GPT-6.1 Sol no effort, and the Deck lights the running model by itself.
+            before = (("Sol 6.1 M", "GPT-6.1 Sol"), ("Sol 6.2 M", "GPT-6.2 Sol"), ("Astra 6.2 H", "GPT-6.2 Astra"))
+            after = (("Sol 6.1 ", "GPT-6.1 Sol"), ("Sol 6.2 M", "GPT-6.2 Sol"), ("Astra 6.2 ", "GPT-6.2 Astra"))
+            only_old = (("Sol 6.1 M", "GPT-6.1 Sol"), ("Astra 6.2 H", "GPT-6.2 Astra"))
+            for keys, display, shown, changed, status in (
+                (before, "", "GPT-6.2 Sol", 0.1, "pass"), (after, "", "GPT-6.2 Sol", 0.1, "pass"),
+                (only_old, "", "GPT-6.1 Sol", 0.1, "pass"),
+                (after, "", "GPT-6.1 Sol", 0.1, "fail"),  # a preview of another model
+                (after, "", "GPT-6.2 Sol", 0, "fail"),    # nothing drawn differently
+                (after, "★", "GPT-6.2 Sol", 0.1, "fail"),  # a recommendation, not the observed effort
+                (after[:1] + after[2:], "", "GPT-6.1 Sol", 0.1, "fail"),  # no seeded model has an effort
+            ):
+                with self.subTest(language=language, finish=finish, keys=keys, display=display, shown=shown, changed=changed):
+                    names = [name for _, name in keys]
                     class KnobHost(FakeHost):
                         def helper(self, *args):
+                            display_node = self.tree["windows"][0]["children"][-1]
+                            if args[0] == "click" and args[2] == 510:
+                                display_node["label"] = names[int(args[1] - 120) // 100] + " " + display + "M"
                             if args[0] == "scroll":
-                                self.tree["windows"][0]["children"][-1]["label"] = preview + shown + " H"
+                                display_node["label"] = preview + shown + " L · now M"
                                 self.share = changed
                             return super().helper(*args)
 
                     tree = {"windows": [{"role": "AXWindow", "title": "ModelPlan", "frame": frame, "children": [
                         {"label": model_label, "value": "1", "frame": [150, 450, 80, 40]},
-                        {"title": "GPT-6.1 Sol M", "value": "1", "frame": [80, 490, 80, 40]},
+                        *({"id": "key-model-%d" % (n + 1), "label": key, "value": "0", "frame": [80 + 100 * n, 490, 80, 40]}
+                          for n, (key, _) in enumerate(keys)),
                         {"label": knob_label, "frame": [480, 440, 80, 80]},
-                        {"label": "GPT-6.1 Sol M", "frame": [400, 440, 50, 80]},
+                        {"label": "", "frame": [400, 440, 50, 80]},
                     ]}]}
                     host = KnobHost(tree, windows)
                     walk = walker(host, self.out, [step])
-                    walk.finish = finish
+                    walk.finish, walk.seed = finish, DogfoodSeed.SEED
+                    walk.targets = d.targets_for(DogfoodSeed.SEED, language)
                     walk.statuses["j-page-effort"] = "pass"
                     walk.crops["j-page-effort"] = "models.crop.png"
                     record = walk.run_step(1, step)
                     self.assertEqual(record["status"], status, record["reason"])
-                    self.assertIn(("scroll", "down"), host.calls)
+                    if status == "pass":
+                        self.assertIn(("scroll", "down"), host.calls)
+
+    def test_a_tile_that_says_a_sentence_opens_the_card_of_its_name(self):
+        # Labels of run 51820178963; the used-up card's conclusion is the one #2864 rules.
+        sentence = "Unknown plan · 2, 5-hour quota used up, back in 24m"
+        for label, name, same in (
+            ("Codex", "Codex", True), ("Codex, 5-hour quota 15% left, runs out in 30m", "Codex", True),
+            ("Codex，5时额度剩 15%，预计 30分后用完", "Codex", True), (sentence, "Unknown plan · 2", True),
+            (sentence, "Unknown plan", False), ("Unknown plan, 5-hour quota 12% left", "Unknown plan · 2", False),
+            ("Codex, 5-hour quota 15% left", "Z.ai Coding Max", False), ("Codex, 5-hour quota 15% left", "", False),
+            ("Codex, 5-hour quota 15% left", None, False), ("", "", False)):
+            with self.subTest(label=label, name=name):
+                self.assertEqual(w.names_tile(name, label), same)
+        check = next(s for s in DogfoodSeed.STEPS if s["id"] == "card-empty-quota")["checks"][-1]
+        for value, status in (("5-hour used up, back in 24m", True), ("Used up", False), ("5-hour used up", False),
+                              ("Quota available", False), (None, False)):
+            card = {"windows": [{"frame": [0, 0, 9, 9], "children": [
+                {"id": "dock.card.text.te.conclusion", "value": value, "frame": [1, 1, 5, 5]}]}]}
+            walk = walker(FakeHost(card), self.out, [])
+            with self.subTest(value=value):
+                if status:
+                    walk.check(check, self.out, {})
+                else:
+                    with self.assertRaises(w.WalkthroughError):
+                        walk.check(check, self.out, {})
 
     def test_collapsed_means_gone_or_much_smaller(self):
         big = {"windows": [{"frame": [0, 0, 90, 300], "children": [{"id": "g", "frame": [1, 1, 5, 5]}]}]}
@@ -1812,7 +1857,17 @@ class KeychainLeg(unittest.TestCase):
 
         window = widget()  # its tiles read 50% and 20%
         tree = {"windows": [window], "extras": {"children": [{"role": "AXMenuBarItem", "frame": [700, 0, 60, 24]}]}}
-        for expected, status, missing in ((["20%", "50%"], "pass", None), (["50%", "20%", "41%"], "fail", ["41%"])):
+        spoken = json.loads(json.dumps(window))  # the medium widget: a sentence, no value, the reading in the help
+        for tile, label, tip in zip(spoken["children"][1:], ("A, 5-hour quota 50% left", "B, 5-hour quota used up, back in 23m"),
+                                    ("5h · 50%", "5h · 0% · Used up · back in 23m")):
+            del tile["value"]
+            tile.update(label=label, help=tip)
+        silent = json.loads(json.dumps(spoken))  # an unreadable tile names its window at most
+        silent["children"][2]["help"] = "Can't read"
+        for shown, expected, status, missing in (
+                (window, ["20%", "50%"], "pass", None), (window, ["50%", "20%", "41%"], "fail", ["41%"]),
+                (spoken, ["0%", "50%"], "pass", None), (silent, ["50%", "0%"], "fail", ["0%"])):
+            tree["windows"] = [shown]
             with tempfile.TemporaryDirectory() as out:
                 host = App(tree, windows=[{"id": 7, "onScreen": True, "bounds": window["frame"]}])
                 walk = walker(host, Path(out), [])
