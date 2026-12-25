@@ -266,7 +266,20 @@ func TestRefreshUsesBoundCredentialAgentWithoutSecondOperation(t *testing.T) {
 }
 
 func TestCredentialHoldKeepsAutomaticReadsOffAndDelaysRequestedOnes(t *testing.T) {
-	backend, basePaths, _ := refreshFixture(t, consent.ScopeClaudeAccountUsageSavedLogin)
+	t.Run("claude", func(t *testing.T) {
+		requireCredentialHold(t, "claude", consent.ScopeClaudeAccountUsageSavedLogin, nil)
+	})
+	// #3068: ZCode's saved login asks through the same one operation per provider.
+	t.Run("zai", func(t *testing.T) {
+		requireCredentialHold(t, "zai", consent.ScopeZaiAccountUsageSavedLogin, func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error) {
+			return quota.ScopeRefreshPlan{Provider: "zai", BudgetKnown: true, Admitted: true}, nil
+		})
+	})
+}
+
+func requireCredentialHold(t *testing.T, provider, scope string, plan func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error)) {
+	t.Helper()
+	backend, basePaths, _ := refreshFixture(t, scope)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -283,23 +296,23 @@ func TestCredentialHoldKeepsAutomaticReadsOffAndDelaysRequestedOnes(t *testing.T
 	var active atomic.Bool
 	active.Store(true)
 	ran := make(chan struct{}, 2)
-	scheduler := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths,
-		CredentialHold: func(string) (bool, time.Time) { return active.Load(), time.Time{} },
+	scheduler := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Plan: plan,
+		CredentialHold: func(asked string) (bool, time.Time) { return asked == provider && active.Load(), time.Time{} },
 		Run: func(context.Context, quota.Paths, string, time.Time) error {
 			ran <- struct{}{}
 			return nil
 		},
 	})
 	defer scheduler.Close()
-	params := wire.RefreshRequestParams{Scopes: []string{consent.ScopeClaudeAccountUsageSavedLogin}}
+	params := wire.RefreshRequestParams{Scopes: []string{scope}}
 	if result, _, err := scheduler.request(context.Background(), params, true); err != nil || result[0].DisabledReason != nil {
 		t.Fatal("automatic read was not scheduled", result, err)
 	}
 	deadline := time.Now().Add(time.Second)
 	for {
 		scheduler.mu.Lock()
-		_, pending := scheduler.pending["claude"]
-		until := scheduler.autoNext["claude"]
+		_, pending := scheduler.pending[provider]
+		until := scheduler.autoNext[provider]
 		scheduler.mu.Unlock()
 		if !pending && until.After(time.Now().Add(10*time.Second)) && until.Before(time.Now().Add(time.Minute)) {
 			break

@@ -343,15 +343,19 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			}
 			credentials := journeyCredentialReplies{value: credential}
 			if tc.Fixture == "zcode-signin" {
-				// The grant asks the app for the Keychain value itself and reads with the answer. A refresh
-				// sent while that question is open fails, and for ZCode that failure also holds back the
-				// grant's own read. So this journey answers first.
-				for deadline := time.Now().Add(5 * time.Second); len(credentials.answered) == 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+				// The grant asks the app for the Keychain value and reads with the answer. The refresh below
+				// is sent while that question is open, as when the user takes a moment to answer (#3068).
+				for deadline := time.Now().Add(5 * time.Second); len(credentialRequestsIn(p)) == 0; time.Sleep(5 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("the grant did not ask for the Keychain value")
+					}
 					p.call("consent/get", map[string]any{})
-					credentials.answer(t, p)
 				}
 			}
 			refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
+			if tc.Fixture == "zcode-signin" {
+				requireOpenQuestionIsNoFailure(t, p, tc.Reader)
+			}
 			var lastRows []rows.Row
 			deadline := time.Now().Add(8 * time.Second)
 			found := false
@@ -412,6 +416,26 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// requireOpenQuestionIsNoFailure leaves the grant's Keychain question open for a moment: the refresh must
+// neither ask a second time nor show a failure for access the user is just giving.
+func requireOpenQuestionIsNoFailure(t *testing.T, p *queryBinary, reader string) {
+	t.Helper()
+	for until := time.Now().Add(700 * time.Millisecond); time.Now().Before(until); time.Sleep(25 * time.Millisecond) {
+		var result wire.Envelope[wire.RowsSnapshot]
+		reply := p.call("rows/subscribe", map[string]any{})
+		if err := json.Unmarshal(reply["result"], &result); err != nil {
+			t.Fatalf("rows unavailable: %s", reply)
+		}
+		if row := journeyRow(result.Data.Projection.Rows, reader); row != nil && row.Reason.Code == "keychain_unavailable" {
+			t.Errorf("the open Keychain question is shown as a failure: %+v", *row)
+			return // the reading after the answer is checked too
+		}
+	}
+	if asked := len(credentialRequestsIn(p)); asked != 1 {
+		t.Fatalf("%d Keychain questions while the first is open", asked)
 	}
 }
 

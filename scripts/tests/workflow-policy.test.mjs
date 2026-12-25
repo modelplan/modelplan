@@ -1319,7 +1319,7 @@ test("D254: merge_group, push, schedule and dispatch are never path-filtered or 
   assert.ok(nonPrFilterProblems("on:\n  push:\n    paths: ['a', '!**/*.md']\n").length > 0);
 });
 
-test("2422: required heavy families skip draft scope (#3080: not U10 and U11 in this repository), rerun on ready, and retain path scope", { skip: !HAVE_YAML }, () => {
+test("2422: required heavy families skip draft scope and rerun on ready (#3198: U10 and U11 run whole on a draft, once), and retain path scope", { skip: !HAVE_YAML }, () => {
   const required = ["desktop", "official-visuals", "transport-fuzz", "u10-candidate", "u11-cockpit",
     "u11a-aggregate", "u14-engine-drive", "u14-harness", "u4-swift-wire", "u4b-engine-client", "u6-engine-store-core"];
   for (const family of required) {
@@ -1328,7 +1328,9 @@ test("2422: required heavy families skip draft scope (#3080: not U10 and U11 in 
     const runTitle = (event_name, draft) => new Function("github", "inputs", "return " + title)({
       event_name, event: { pull_request: { draft } },
     }, {});
-    assert.equal(runTitle("pull_request", true), "Ready-only CI deferred: draft PR (no ready proof)", family);
+    // #3198: U10 and U11 run whole on a draft, result included, so that run is the ready proof and ready starts none.
+    const onDrafts = ["u10-candidate", "u11-cockpit"].includes(family);
+    assert.equal(runTitle("pull_request", true), onDrafts ? "Ready-only CI: ready PR" : "Ready-only CI deferred: draft PR (no ready proof)", family);
     assert.equal(runTitle("pull_request", false), "Ready-only CI: ready PR", family);
     assert.equal(runTitle("merge_group", false), "", family);
     const scope = doc.jobs["queue-scope"];
@@ -1336,21 +1338,19 @@ test("2422: required heavy families skip draft scope (#3080: not U10 and U11 in 
     const enabled = (event_name, draft, inputs = {}, head = "o/r") => new Function("github", "inputs", "return " + condition)({
       event_name, repository: "o/r", event: { pull_request: { draft, head: { repo: { full_name: head } } } },
     }, inputs);
-    // #3080: U10 and U11 run their Linux checks on a draft of this repository; a fork's draft starts nothing.
-    const onDrafts = ["u10-candidate", "u11-cockpit"].includes(family);
     assert.equal(enabled("pull_request", true), onDrafts, family);
-    assert.equal(enabled("pull_request", true, {}, "fork/r"), false, `${family}: fork draft`);
+    assert.equal(enabled("pull_request", true, {}, "fork/r"), onDrafts, `${family}: fork draft`);
     assert.equal(enabled("pull_request", false, {}, "fork/r"), true, `${family}: ready fork PR`);
     assert.equal(enabled("pull_request", false), true, family);
     if (onDrafts) {
-      // The required result stays skipped on a draft: the gate takes only a successful ready run.
+      // A skipped required check would pass GitHub, so the draft run reports the result too.
       const result = new Function("github", "inputs", "always", "return " + doc.jobs.result.if.replace(/^\$\{\{\s*|\s*\}\}$/g, ""));
       const reports = (draft) => result({ event_name: "pull_request", event: { pull_request: { draft } } }, {}, () => true);
-      assert.deepEqual([reports(true), reports(false)], [false, true], `${family}: result`);
+      assert.deepEqual([reports(true), reports(false)], [true, true], `${family}: result`);
     }
     assert.equal(enabled("merge_group", false), true, family);
     for (const queue_run of ["true", "false"]) assert.equal(enabled("merge_group", false, { queue_run }), false, `${family}: the shared decision replaces the local one`);
-    assert.ok(doc.on.pull_request.types.includes("ready_for_review"), family);
+    assert.equal(doc.on.pull_request.types.includes("ready_for_review"), !onDrafts, family);
     assert.ok(doc.on.pull_request.types.includes("synchronize"), family);
     const paths = scope.steps.find((step) => step.id === "scope").env.QUEUE_PATHS;
     const matches = new RegExp(paths);
