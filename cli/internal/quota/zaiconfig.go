@@ -80,7 +80,7 @@ func zaiConfigFile(path string) ([]byte, error) {
 			return nil, codeError(code, "configuration unavailable")
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
-			return nil, codeError("file_unreadable", "configuration unavailable")
+			return nil, codeError("file_linked", "configuration unavailable")
 		}
 		if p == filepath.Dir(p) {
 			break

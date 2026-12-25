@@ -1164,7 +1164,31 @@ test("a file that is not listed is never omitted, including look-alikes and rena
   const renamed = "diff --git a/old.mjs b/codex/server.bundle.mjs\nsimilarity index 90%\nrename from old.mjs\nrename to codex/server.bundle.mjs\n";
   assert.equal(S.omitGeneratedDiffs(renamed), renamed);
   assert.equal(S.omitGeneratedDiffs(""), "");
-  assert.deepEqual(Object.keys(S.GENERATED_DIFF_OMITTED), ["codex/server.bundle.mjs"]);
+  assert.deepEqual(Object.keys(S.GENERATED_DIFF_OMITTED), ["codex/server.bundle.mjs", "schema/app-cli/surfaces/scenes.json", "desktop/tests/shared/provider-surfaces.json"]);
+});
+
+// #3190: two files the `cli` job compares with the program's output. Only these exact paths are left out.
+const jsonSection = (p) => `diff --git a/${p} b/${p}\nindex 1..2 100644\n--- a/${p}\n+++ b/${p}\n@@ -1 +1 @@\n-"a": 1\n+"a": 2\n`;
+
+test("#3190: the diff of a surfaces file the cli job proves is replaced by the note with its command and job", () => {
+  for (const [path, command, proof] of [
+    ["schema/app-cli/surfaces/scenes.json", "`go test ./internal/surfaces -args -update-surfaces`", "TestScenesMatchTheGoldenFile"],
+    ["desktop/tests/shared/provider-surfaces.json", "`MODELPLAN_UPDATE_PROVIDER_SURFACES=1 go test ./cmd/modelplan -run '^TestProviderSurfaceWire$'`", "TestProviderSurfaceWire"],
+  ]) {
+    const report = [];
+    assert.equal(S.omitGeneratedDiffs(jsonSection(path), undefined, { report }),
+      `${path}: generated file, 2 lines changed, omitted from review; reproducible with ${command} in cli/ and checked by the ci.yml \`cli\` job (${proof})\n`);
+    assert.equal(report.length, 1);
+    assert.ok(S.diffOmitReason(path), "its full text is left out of the request too");
+  }
+});
+
+test("#3190: a file with a similar name is not left out", () => {
+  const alike = ["schema/app-cli/surfaces/scenes.jsonc", "schema/app-cli/surfaces/scenes-2.json", "schema/app-cli/surfaces/other.json",
+    "x/schema/app-cli/surfaces/scenes.json", "desktop/tests/cockpit/fidelity/provider-surfaces.json", "desktop/tests/shared/provider-surfaces.json.bak"];
+  const d = alike.map(jsonSection).join("");
+  assert.equal(S.omitGeneratedDiffs(d), d);
+  for (const p of alike) assert.equal(S.diffOmitReason(p), null, p);
 });
 
 // Owner D374: a dropped answer is asked for once more; a second invalid answer is recorded for the post step.
