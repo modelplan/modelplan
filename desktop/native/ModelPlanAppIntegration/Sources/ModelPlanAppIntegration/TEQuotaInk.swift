@@ -95,15 +95,52 @@ import ModelPlanWire
     }
 
     /// The subscription's white mark, else the same monogram the card shows, at the size of its visible drawing.
-    func vendor(_ row: WireSurfaceRow, name: String, zaiMarkEnabled: Bool, center: CGPoint, side: CGFloat = 13) {
+    /// `byInk` sizes and centres what the image draws, not its box: some marks carry a margin of their own.
+    func vendor(_ row: WireSurfaceRow, name: String, zaiMarkEnabled: Bool, center: CGPoint, side: CGFloat = 13,
+                byInk: Bool = false, dimmed: Bool? = nil) {
         guard !row.rowId.isEmpty else { return }
         let image = StaticDockPreviewHost.teVendorMark(row.vendorKey ?? row.rowId, zaiMarkEnabled: zaiMarkEnabled)
             ?? StaticDockPreviewHost.cardMonogram(name)
-        let longest = max(image.size.width, image.size.height)
+        let inked = byInk ? Self.inkBounds(image, key: "\(row.vendorKey ?? row.rowId)|\(zaiMarkEnabled)|\(name)")
+                          : CGRect(x: 0, y: 0, width: 1, height: 1)
+        let longest = max(image.size.width * inked.width, image.size.height * inked.height)
         guard longest > 0 else { return }
         let size = CGSize(width: image.size.width * side / longest, height: image.size.height * side / longest)
-        image.draw(in: CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height),
-                   from: .zero, operation: .sourceOver, fraction: row.markDimmed ? 0.45 : 1, respectFlipped: true, hints: nil)
+        image.draw(in: CGRect(x: center.x - size.width * inked.midX, y: center.y - size.height * inked.midY,
+                              width: size.width, height: size.height),
+                   from: .zero, operation: .sourceOver, fraction: dimmed ?? row.markDimmed ? 0.45 : 1, respectFlipped: true, hints: nil)
+    }
+
+    private static var inks: [String: CGRect] = [:]
+
+    /// The part of the image that has ink, as fractions of its size from the top left; the whole image if it cannot be read.
+    private static func inkBounds(_ image: NSImage, key: String) -> CGRect {
+        if let known = inks[key] { return known }
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1), side = 72
+        let longest = max(image.size.width, image.size.height)
+        guard longest > 0, let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
+                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                  bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return whole }
+        let drawn = CGSize(width: image.size.width * CGFloat(side) / longest, height: image.size.height * CGFloat(side) / longest)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.cgContext.clear(CGRect(x: 0, y: 0, width: side, height: side))
+        image.draw(in: CGRect(origin: .zero, size: drawn), from: .zero, operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        var left = side, right = -1, top = side, bottom = -1
+        for y in 0..<side {
+            for x in 0..<side where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 {
+                left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y)
+            }
+        }
+        guard right >= left, bottom >= top else { return whole }
+        // The bitmap's rows run from its top, and the image stands at its bottom.
+        let above = CGFloat(side) - drawn.height
+        let found = CGRect(x: CGFloat(left) / drawn.width, y: (CGFloat(top) - above) / drawn.height,
+                           width: CGFloat(right - left + 1) / drawn.width, height: CGFloat(bottom - top + 1) / drawn.height)
+        inks[key] = found
+        return found
     }
 
     /// Opens the Deck.

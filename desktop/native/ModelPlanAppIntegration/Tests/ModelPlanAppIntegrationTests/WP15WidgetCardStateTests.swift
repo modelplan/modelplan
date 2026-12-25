@@ -772,6 +772,7 @@ actor WP15Engine: EngineClient {
         row.widgetRefill = TEWidgetRefillFact(windowID: "weekly", at: base)
         row.payAsYouGo = true
         row.paidToday = "$1.00"
+        row.walletAmount = "$2.00"
         let subscription = SettingsSubscription(id: "member", name: .init("Synthetic", "合成"), source: .stale)
         let content = DockContent(snapshot: .init(inputs: [input], subscriptions: [subscription],
                                                   presentationRows: ["member": row]))
@@ -788,6 +789,7 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(kept.widgetRefill?.windowID, "weekly")
         XCTAssertTrue(kept.payAsYouGo)
         XCTAssertEqual(kept.paidToday, "$1.00")
+        XCTAssertEqual(kept.walletAmount, "$2.00")
         let unproved = try XCTUnwrap(try rebuilt([]).snapshot.presentationRows["member"])
         XCTAssertTrue(unproved.lastingWindowIDs.isEmpty)
         XCTAssertNil(unproved.widgetRefill)

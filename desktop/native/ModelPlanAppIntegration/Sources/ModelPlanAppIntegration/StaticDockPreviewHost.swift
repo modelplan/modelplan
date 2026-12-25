@@ -1908,7 +1908,8 @@ struct DockHelpInteraction: Equatable {
                 TEWidgetMediumFace(surface: $0, readings: samples, layout: layout, empty: empty, now: displayTime,
                                    chinese: oriented.language == .chinese, zaiMarkEnabled: view.zaiMarkEnabled,
                                    retainedFailureReadAt: keptReadAt, needsUserIDs: needsUserIDs,
-                                   paidToday: paidToday.filter { !failed.contains($0.key) }, planWords: planWords)
+                                   paidToday: paidToday.filter { !failed.contains($0.key) }, planWords: planWords,
+                                   walletAmounts: next.presentationRows.compactMapValues(\.walletAmount))
             }
             try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
                                    marks: marks, topMark: Self.teWidgetTopMark, peakIDs: peakIDs,

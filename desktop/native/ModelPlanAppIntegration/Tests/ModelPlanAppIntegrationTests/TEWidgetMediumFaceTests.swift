@@ -114,6 +114,113 @@ import XCTest
         }
     }
 
+    /// The mark's box, left of the words and over the number.
+    private func inked(_ picture: Picture) -> CGRect {
+        var found = CGRect.null
+        for x in stride(from: CGFloat(0.25), to: 26, by: 0.5) {
+            for y in stride(from: CGFloat(0.25), to: 25, by: 0.5) where picture.red(x, y) > 60 {
+                found = found.union(CGRect(x: x - 0.25, y: y - 0.25, width: 0.5, height: 0.5))
+            }
+        }
+        return found
+    }
+
+    private func brightestMark(_ picture: Picture) -> Int {
+        stride(from: CGFloat(6.25), to: 24, by: 0.5).flatMap { x in
+            stride(from: CGFloat(5.25), to: 23, by: 0.5).map { y in picture.red(x, y) }
+        }.max() ?? 0
+    }
+
+    /// The approved widget at M: marks of 18 pt, the word at 27, the number's baseline at 41 (the bar's centre, 47, is
+    /// held by the tick's test).
+    func testTheMarkAndTheLinesStandWhereTheApprovedWidgetHasThem() throws {
+        let (surface, now) = try Self.widget("normal")
+        let face = try XCTUnwrap(try face(surface, now: now, chinese: false))
+        for row in surface.rows {
+            let picture = try picture(face, .subscription(row.memberId)), mark = inked(picture)
+            XCTAssertEqual(max(mark.width, mark.height), 18, accuracy: 1, "\(row.name.en): \(mark)")
+            let word = try XCTUnwrap(picture.lines.first { $0.text == row.label.en }, row.name.en)
+            XCTAssertEqual(word.frame.minX, 27, accuracy: 0.5, row.name.en)
+            let number = try XCTUnwrap(picture.lines.first { $0.text == row.value.en }, row.name.en)
+            XCTAssertEqual(number.frame.minY + 0.8 * number.size, 41, accuracy: 0.5, row.name.en)
+        }
+    }
+
+    /// `tile-used-up`: the mark is not dimmed.
+    func testAUsedUpTileKeepsItsMarkWhite() throws {
+        let (surface, now) = try Self.widget("used_up")
+        let face = try XCTUnwrap(try face(surface, now: now, chinese: false))
+        for row in surface.rows {
+            XCTAssertGreaterThan(brightestMark(try picture(face, .subscription(row.memberId))), 230, row.name.en)
+        }
+    }
+
+    /// Today's spend is drawn by the host's figure, so VoiceOver names that amount and not "no reading yet".
+    func testATileWithTodaysSpendSaysThatAmount() throws {
+        for chinese in [true, false] {
+            let old = try Self.oldWallet(stale: false)
+            let face = try XCTUnwrap(TEWidgetMediumFace(surface: old.surface, readings: old.readings,
+                layout: TEWidgetLayout(side: 56, count: old.readings.count), empty: .noSubscriptions, now: old.now,
+                chinese: chinese, zaiMarkEnabled: true, paidToday: [old.id: "$1.20"]))
+            let row = try XCTUnwrap(old.surface.rows.first { $0.memberId == old.id })
+            XCTAssertEqual(face.tiles.spoken[.subscription(old.id)],
+                           chinese ? "\(row.name.zh)，按量付费，今天 $1.20" : "\(row.name.en), pay as you go, today $1.20")
+        }
+    }
+
+    /// `tile-old` for a wallet whose last read failed, through the app: the amount stays beside "old", and "?" asks only
+    /// where the user must act.
+    func testAWalletWithAFailedReadKeepsItsAmountThroughTheApp() async throws {
+        for (code, asks) in [("network", false), ("login_expired", true)] {
+            for language in [SettingsLanguage.english, .chinese] {
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent("medium-wallet-" + UUID().uuidString)
+                addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+                let (app, view) = try await Self.launched("eight", root: root, appearance: .day, language: language,
+                                                          edit: Self.failedWallet(code))
+                var failure: Error?
+                let strings = view.teStringsPaintedForChecks { do { _ = try Self.rendered(view) } catch { failure = error } }
+                if let failure { throw failure }
+                XCTAssertTrue(strings.contains { $0.contains("18.46") }, "\(code): \(strings)")
+                XCTAssertTrue(strings.contains(language == .english ? "old" : "旧"), "\(code): \(strings)")
+                XCTAssertEqual(strings.contains("?"), asks, "\(code): \(strings)")
+                XCTAssertFalse(strings.contains(language == .english ? "No data" : "读不到"), "\(code): \(strings)")
+                app.composition.dock.close()
+                await app.composition.stop()
+            }
+        }
+    }
+
+    /// The wallet of a scene as a failed read with `code` leaves it: the rows keep the balance, and the engine's tile
+    /// is "?" with no amount.
+    private static func failedWallet(_ code: String) -> (inout [String: Any]) throws -> Void {
+        { scene in
+            var projection = try XCTUnwrap(scene["projection"] as? [String: Any])
+            var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+            let index = try XCTUnwrap(rows.firstIndex { row in
+                (row["accounts"] as? [[String: Any]])?.contains { $0["credits"] is [String: Any] && $0["kind"] as? String == "api" } == true
+            })
+            var row = rows[index]
+            var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+            let ref = try XCTUnwrap(account["subscriptionRef"] as? String)
+            row["state"] = "stale"
+            row["reason"] = ["code": "stale_reading", "text": ["en": "A retained reading is shown", "zh": "正在显示保留的旧读数"]]
+            row["expiresAt"] = NSNull(); row["stateAfterExpiry"] = NSNull(); row["nextStep"] = NSNull()
+            account["valueState"] = "retained"
+            account["lastFailure"] = ["code": code, "at": try XCTUnwrap(account["observedAt"] as? String)]
+            var credits = try XCTUnwrap(account["credits"] as? [String: Any])
+            credits.removeValue(forKey: "displayUntil")
+            account["credits"] = credits
+            row["accounts"] = [account]; rows[index] = row; projection["rows"] = rows; scene["projection"] = projection
+            var surfaces = try XCTUnwrap(scene["surfaces"] as? [String: Any])
+            var widget = try XCTUnwrap(surfaces["widget"] as? [String: Any])
+            var tiles = try XCTUnwrap(widget["rows"] as? [[String: Any]])
+            let tile = try XCTUnwrap(tiles.firstIndex { $0["memberId"] as? String == ref })
+            tiles[tile]["mark"] = "question"; tiles[tile]["markDimmed"] = true
+            tiles[tile]["value"] = ["en": "", "zh": ""]; tiles[tile]["label"] = ["en": "", "zh": ""]
+            widget["rows"] = tiles; surfaces["widget"] = widget; scene["surfaces"] = surfaces
+        }
+    }
+
     // MARK: The scenes
 
     func testEverySceneDrawsOnlyTheEnginesWordsInsideItsTiles() throws {
@@ -194,12 +301,12 @@ import XCTest
             for cell in 0..<12 {
                 let x = 6 + CGFloat(cell) * 3.75 + 1
                 if abs(x - tick) < 2.5 { continue }
-                let level = picture.red(x, 43)
+                let level = picture.red(x, 47)
                 if cell < bar.lit { XCTAssertGreaterThan(level, 200, "\(row.name.en) cell \(cell)") }
                 else { XCTAssertLessThan(level, 90, "\(row.name.en) cell \(cell)") }
             }
-            for y: CGFloat in [40.75, 43, 45.25] { XCTAssertGreaterThan(picture.red(tick, y), 150, "\(row.name.en) at \(y)") }
-            for side: CGFloat in [-1.25, 1.25] { XCTAssertLessThan(picture.red(tick + side, 43), 60, "\(row.name.en): the gap") }
+            for y: CGFloat in [44.75, 47, 49.25] { XCTAssertGreaterThan(picture.red(tick, y), 150, "\(row.name.en) at \(y)") }
+            for side: CGFloat in [-1.25, 1.25] { XCTAssertLessThan(picture.red(tick + side, 47), 60, "\(row.name.en): the gap") }
         }
     }
 
@@ -211,7 +318,7 @@ import XCTest
         func brightest(_ picture: Picture, cell: Int) -> Int {
             let left = 6 + CGFloat(cell) * 3.75
             return stride(from: left + 0.5, to: left + 2.5, by: 0.5).flatMap { x in
-                stride(from: CGFloat(42), to: 44.5, by: 0.5).map { y in picture.red(x, y) }
+                stride(from: CGFloat(46), to: 48.5, by: 0.5).map { y in picture.red(x, y) }
             }.max() ?? 0
         }
         let hatched = try picture(try XCTUnwrap(try face(peaking, now: now, chinese: false)), .subscription(id))
@@ -221,11 +328,12 @@ import XCTest
             XCTAssertGreaterThan(brightest(hatched, cell: cell), 100, "cell \(cell)")
             XCTAssertLessThan(brightest(plain, cell: cell), 90, "cell \(cell)")
         }
-        for x: CGFloat in [51, 52.5, 54] { XCTAssertLessThan(hatched.red(x, 43), 20, "nothing right of the bar") }
+        for x: CGFloat in [51, 52.5, 54] { XCTAssertLessThan(hatched.red(x, 47), 20, "nothing right of the bar") }
     }
 
     /// The scene "eight" with its wallet read long ago, and the widget's readings for it.
-    private static func oldWallet() throws -> (surface: WireSurface, readings: [DockInstrumentReading], id: String, now: Date) {
+    private static func oldWallet(stale: Bool = true) throws
+        -> (surface: WireSurface, readings: [DockInstrumentReading], id: String, now: Date) {
         let (scene, now) = try widget("eight")
         let surface = try edited(scene) { rows in
             let wallet = try XCTUnwrap(rows.firstIndex { ($0["label"] as? [String: String])?["en"] == "Balance" })
@@ -235,7 +343,7 @@ import XCTest
         let id = try XCTUnwrap(surface.rows.first { $0.label.en == "old" }).memberId
         let readings = try surface.rows.filter { $0.kind == .subscription }.map { row -> DockInstrumentReading in
             var input = DockInstrumentInput(id: row.memberId, name: row.name.en, windows: [])
-            input.dataState = row.memberId == id ? .stale : .fresh
+            input.dataState = row.memberId == id && stale ? .stale : .fresh
             return try DockInstrumentProjection.evaluate(input, now: now)
         }
         return (surface, readings, id, now)
@@ -270,8 +378,8 @@ import XCTest
         let picture = try picture(face, .subscription(id))
         XCTAssertTrue(picture.texts.contains("66"), "34 % left reads 66 % used: \(picture.texts)")
         // 34 % left lights five of the twelve cells.
-        XCTAssertGreaterThan(picture.red(6 + 4 * 3.75 + 1, 43), 100)
-        XCTAssertLessThan(picture.red(6 + 5 * 3.75 + 1, 43), 90)
+        XCTAssertGreaterThan(picture.red(6 + 4 * 3.75 + 1, 47), 100)
+        XCTAssertLessThan(picture.red(6 + 5 * 3.75 + 1, 47), 90)
     }
 
     /// `tile-failed-must-act-kept-reading` and its sibling with nothing to do (desktop/tests/shared/states/widget.json).
@@ -286,7 +394,9 @@ import XCTest
                 assertLaidOut(picture, place)
                 XCTAssertEqual(picture.lines.first { $0.text == "34" }?.white, false, place)
                 XCTAssertEqual(picture.texts.contains("?"), asks, place)
-                XCTAssertTrue(picture.texts.contains(asks ? (chinese ? "旧" : "old") : (chinese ? "昨天" : "yesterday")), place)
+                XCTAssertTrue(picture.texts.contains(chinese ? "旧" : "old"), "\(place): \(picture.texts)")
+                XCTAssertFalse(picture.texts.contains(chinese ? "昨天" : "yesterday"), place)
+                XCTAssertGreaterThan(brightestMark(picture), 230, "\(place): the mark stays white")
                 XCTAssertFalse(picture.texts.contains("!"), place)
             }
         }
@@ -324,7 +434,7 @@ import XCTest
             XCTAssertTrue(second.texts.contains(chinese ? "超额" : "Overage"))
             XCTAssertTrue(second.texts.contains(chinese ? "29.9天后恢复" : "in 29.9d"))
             XCTAssertTrue(second.texts.contains("Pro"), "a twin in paid use keeps its plan word")
-            XCTAssertLessThan(second.red(49, 43), 20, "no bar in paid use")
+            XCTAssertLessThan(second.red(49, 47), 20, "no bar in paid use")
             XCTAssertLessThan(second.red(50, 6), 20, "no lamp without activity")
         }
     }
@@ -334,10 +444,10 @@ import XCTest
         let (surface, now) = try Self.widget("normal")
         let face = try XCTUnwrap(try face(surface, now: now, chinese: false)), tile = tiles(surface)[0]
         let filling = try picture(face, tile, moment: .init(fill: [1, 0.5] + [Double](repeating: 0, count: 10)))
-        XCTAssertGreaterThan(filling.red(7, 43), 200)
-        XCTAssertGreaterThan(filling.red(10.75, 43), 100)
-        XCTAssertLessThan(filling.red(10.75, 43), 200)
-        XCTAssertLessThan(filling.red(14.5, 43), 90)
+        XCTAssertGreaterThan(filling.red(7, 47), 200)
+        XCTAssertGreaterThan(filling.red(10.75, 47), 100)
+        XCTAssertLessThan(filling.red(10.75, 47), 200)
+        XCTAssertLessThan(filling.red(14.5, 47), 90)
     }
 
     /// Rows that describe other tiles are not drawn: the widget keeps its own face until both agree.
@@ -589,7 +699,7 @@ import XCTest
                 XCTAssertTrue(strings.contains("\(Int(left.rounded()))%"), "\(id): \(strings)")
             }
             XCTAssertEqual(strings.filter { $0 == "?" }.count, 1, "\(strings)")
-            XCTAssertEqual(strings.filter { $0 == (language == .english ? "old" : "旧") }.count, 1, "\(strings)")
+            XCTAssertEqual(strings.filter { $0 == (language == .english ? "old" : "旧") }.count, 2, "\(strings)")
             XCTAssertFalse(strings.contains(language == .english ? "No data" : "读不到"), "\(strings)")
             app.composition.dock.close()
             await app.composition.stop()
@@ -616,6 +726,21 @@ import XCTest
                 }
             }
         }
+        for (code, state) in [("network", "wallet-failed"), ("login_expired", "wallet-failed-asks")] {
+            for (finish, appearance) in [("silver", SettingsTheme.day), ("black", .night)] {
+                for (locale, language) in [("en", SettingsLanguage.english), ("zh", .chinese)] {
+                    let root = FileManager.default.temporaryDirectory.appendingPathComponent("medium-capture-" + UUID().uuidString)
+                    defer { try? FileManager.default.removeItem(at: root) }
+                    let (app, view) = try await launched("eight", root: root, appearance: appearance, language: language,
+                                                         edit: failedWallet(code))
+                    let drawn = Result { try rendered(view, scale: 2) }
+                    app.composition.dock.close()
+                    await app.composition.stop()
+                    try XCTUnwrap(try drawn.get().representation(using: .png, properties: [:]))
+                        .write(to: folder.appendingPathComponent("widget-medium-\(state)-\(finish)-\(locale).png"))
+                }
+            }
+        }
         // Today's spend comes from the host's own history, which the app's synthetic entry has none of: this state is drawn
         // by the widget with the face it would get.
         for (finish, dark) in [("silver", false), ("black", true)] {
@@ -634,9 +759,10 @@ import XCTest
     }
 
     /// The app with one scene's readings and its finished rows, once the widget draws them.
-    private static func launched(_ name: String, root: URL, appearance: SettingsTheme, language: SettingsLanguage) async throws
+    private static func launched(_ name: String, root: URL, appearance: SettingsTheme, language: SettingsLanguage,
+                                 edit: ((inout [String: Any]) throws -> Void)? = nil) async throws
         -> (EngineDockMenuApplication, DockInstrumentView) {
-        let (rows, finished) = try live(name), shown = finished.widget.rows.filter { $0.kind == .subscription }.map(\.memberId)
+        let (rows, finished) = try live(name, edit: edit), shown = finished.widget.rows.filter { $0.kind == .subscription }.map(\.memberId)
         let hidden = rows.projection.rows.flatMap(\.accounts).compactMap(\.subscriptionRef).filter { !shown.contains($0) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         _ = try await settings.update { p in
@@ -674,7 +800,8 @@ import XCTest
     }
 
     /// One scene's readings and finished rows, moved in time so that the scene's instant is now.
-    private static func live(_ name: String) throws -> (WireRowsSnapshot, WireSurfaces) {
+    private static func live(_ name: String, edit: ((inout [String: Any]) throws -> Void)? = nil) throws
+        -> (WireRowsSnapshot, WireSurfaces) {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<6 { root.deleteLastPathComponent() }
         func object(_ path: String) throws -> [String: Any] {
@@ -695,7 +822,8 @@ import XCTest
             return value
         }
         let scenes = try XCTUnwrap(all["scenes"] as? [[String: Any]])
-        let scene = try XCTUnwrap(moved(try XCTUnwrap(scenes.first { $0["name"] as? String == name }, name)) as? [String: Any])
+        var scene = try XCTUnwrap(moved(try XCTUnwrap(scenes.first { $0["name"] as? String == name }, name)) as? [String: Any])
+        try edit?(&scene)
         var snapshot = try object("schema/app-cli/captures/WireRowsSnapshot.json")
         var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
         let read = try XCTUnwrap(scene["projection"] as? [String: Any])

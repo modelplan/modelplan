@@ -7,12 +7,13 @@ import ModelPlanWire
 /// keeps the shell, the lit cell, the orange line, the lamp's rule and the fill of a bar.
 ///
 /// The engine's words are drawn as they came. Two states are drawn as decided (#2088) although the row says less or else:
-/// a run-out is a "!" badge and never an inverted band, and a reading kept after a failure keeps its number, which the
-/// engine's failed row leaves out.
+/// a run-out is a "!" badge and never an inverted band, and a reading kept after a failure keeps its number or its wallet
+/// amount beside "old", which the engine's failed row leaves out.
 @MainActor struct TEWidgetMediumFace {
     /// What the host knows of one subscription and the engine's row does not say.
     struct Local: Equatable {
-        struct Kept: Equatable { let percent: Int; let lit: Int; let caption: String }
+        /// A wallet has an amount, no unit and no bar.
+        struct Kept: Equatable { let value: String; let unit: String; let lit: Int? }
         var name = ""
         /// The number from before a failed read.
         var kept: Kept?
@@ -33,7 +34,7 @@ import ModelPlanWire
     /// after the other, and a widget never draws one tile of two states. The face then draws its own tiles.
     init?(surface: WireSurface, readings: [DockInstrumentReading], layout: TEWidgetLayout, empty: TEWidgetEmpty, now: Date,
           chinese: Bool, zaiMarkEnabled: Bool, retainedFailureReadAt: [String: Date] = [:], needsUserIDs: Set<String> = [],
-          paidToday: [String: String] = [:], planWords: [String: String] = [:]) {
+          paidToday: [String: String] = [:], planWords: [String: String] = [:], walletAmounts: [String: String] = [:]) {
         let shown = readings.prefix(layout.tiles.count - (layout.hidden > 0 ? 1 : 0))
         var rows: [TEWidgetTiles.Tile: WireSurfaceRow] = [:]
         for reading in shown {
@@ -59,20 +60,26 @@ import ModelPlanWire
             // An old reading says "old" over its grey number, not what was spent today.
             let old = reading.dataState == .stale || reading.readoutDimmed
             var local = Local(name: reading.alias ?? reading.name, asks: asks, plan: planWords[id], paid: old ? nil : paidToday[id])
-            if let readAt = retainedFailureReadAt[id], let left = reading.remainingPercent {
-                let oldWord = TEWidgetCaption.text(.stale, period: nil, chinese: chinese) ?? ""
-                // With nothing to do the caption says when it was read (#2645).
+            if retainedFailureReadAt[id] != nil, let left = reading.remainingPercent {
                 // The number counts what the setting says; the bar shows what is left, as the engine's does.
                 let percent = reading.clockShowsElapsed ? 100 - left : left
-                local.kept = .init(percent: Int(percent.rounded()), lit: min(12, max(0, Int((left / 100 * 12).rounded(.up)))),
-                                   caption: asks ? oldWord : TEWidgetTime.lastRead(readAt, now: now, chinese: chinese))
+                local.kept = .init(value: "\(Int(percent.rounded()))", unit: "%",
+                                   lit: min(12, max(0, Int((left / 100 * 12).rounded(.up)))))
+            } else if let amount = walletAmounts[id] {
+                local.kept = .init(value: amount, unit: "", lit: nil)
             }
             return (id, local)
         })
     }
 
     var tiles: TEWidgetTiles {
-        TEWidgetTiles(spoken: rows.mapValues { words($0.spoken) }.filter { !$0.value.isEmpty }) { tile, rect, moment in
+        var spoken = rows.mapValues { words($0.spoken) }
+        // Today's spend is the host's own figure, so the sentence that names it is too: the engine's says "no reading yet".
+        for (tile, row) in rows where row.bar == nil && row.mark != .question {
+            guard case .subscription(let id) = tile, let paid = locals[id]?.paid else { continue }
+            spoken[tile] = chinese ? "\(words(row.name))，按量付费，今天 \(paid)" : "\(words(row.name)), pay as you go, today \(paid)"
+        }
+        return TEWidgetTiles(spoken: spoken.filter { !$0.value.isEmpty }) { tile, rect, moment in
             strings(draw(tile, in: rect, moment: moment))
         }
     }
@@ -123,9 +130,10 @@ import ModelPlanWire
                 out.foot = decided(.unreadable)
                 return out
             }
-            out.captions = [local.plan ?? "", kept.caption]
-            out.sign = .number("\(kept.percent)", unit: "%")
-            out.bar = (lit: kept.lit, needle: nil)
+            // The read time stays on the card and in the spoken sentence.
+            out.captions = [local.plan ?? "", decided(.stale)]
+            out.sign = .number(kept.value, unit: kept.unit)
+            out.bar = kept.lit.map { (lit: $0, needle: nil) }
             out.badge = local.asks ? "?" : nil
             return out
         }
@@ -197,7 +205,10 @@ import ModelPlanWire
     private func draw(_ row: WireSurfaceRow, local: Local, in rect: CGRect, moment: TEWidgetTiles.Moment, _ ink: TEQuotaInk) {
         let content = content(row, local), x = rect.minX, y = rect.minY
         let color = content.white ? TEQuotaInk.light : TEQuotaInk.muted
-        ink.vendor(row, name: local.name, zaiMarkEnabled: zaiMarkEnabled, center: CGPoint(x: x + 12.5, y: y + 12.5))
+        // Dimming is for a tile without its number: not for a used-up one, nor for one that keeps a reading (#2088).
+        let dimmed = row.markDimmed && row.bar == nil && !(row.mark == .question && local.kept != nil)
+        ink.vendor(row, name: local.name, zaiMarkEnabled: zaiMarkEnabled, center: CGPoint(x: x + 15, y: y + 14), side: 18,
+                   byInk: true, dimmed: dimmed)
         if let lamp = moment.lamp, let context = NSGraphicsContext.current?.cgContext {
             context.saveGState()
             context.setAlpha(CGFloat(lamp))
@@ -207,13 +218,14 @@ import ModelPlanWire
         let captions = content.captions.filter { !$0.isEmpty }, stacked = captions.count > 1
         if stacked {
             // The upper line stands level with the running lamp and stops before it.
-            ink.fitted(captions[0], x: x + 22, baseline: y + 10.5, width: moment.lamp == nil ? 32 : 25, sizes: [9, 8, 7], color: TEQuotaInk.muted)
-            ink.fitted(captions[1], x: x + 22, baseline: y + 20, width: 32, sizes: [9, 8, 7], color: TEQuotaInk.muted)
+            ink.fitted(captions[0], x: x + 27, baseline: y + 12, width: moment.lamp == nil ? 27 : 21, sizes: [9, 8, 7], color: TEQuotaInk.muted)
+            ink.fitted(captions[1], x: x + 27, baseline: y + 22, width: 27, sizes: [9, 8, 7], color: TEQuotaInk.muted)
         } else if let caption = captions.first {
-            ink.fitted(caption, x: x + 22, baseline: y + 17, width: 32, sizes: [10, 9, 8, 7], color: TEQuotaInk.muted)
+            ink.fitted(caption, x: x + 27, baseline: y + 18, width: 27, sizes: [10, 9, 8, 7], color: TEQuotaInk.muted)
         }
         let inPaidUse = content.back != nil
-        let baseline = y + (inPaidUse ? 32 : stacked ? 38 : 36)
+        // Lines under the number leave it where it was; over a bar, or alone, it stands at the approved height.
+        let baseline = y + (inPaidUse || content.foot != nil ? 36 : 41)
         switch content.sign {
         case .dots:
             for dot in 0..<3 { ink.fill(CGRect(x: x + 6 + CGFloat(dot) * 5, y: y + 32, width: 3, height: 3), TEQuotaInk.muted) }
@@ -223,13 +235,13 @@ import ModelPlanWire
             if let badge = content.badge { ink.badge(badge, x: x + 6 + width + 2, baseline: baseline) }
         }
         if let word = content.word, let back = content.back {
-            ink.fitted(word, x: x + 6, baseline: y + 43, width: 48, sizes: [8, 7], color: TEQuotaInk.muted)
-            ink.fitted(back, x: x + 6, baseline: y + 51.5, width: 48, sizes: [8, 7], color: TEQuotaInk.muted)
+            ink.fitted(word, x: x + 6, baseline: y + 46, width: 48, sizes: [8, 7], color: TEQuotaInk.muted)
+            ink.fitted(back, x: x + 6, baseline: y + 54, width: 48, sizes: [8, 7], color: TEQuotaInk.muted)
         }
         if let word = content.foot { foot(word, in: rect, ink) }
         if let bar = content.bar {
             ink.tileBar(lit: bar.lit, needle: bar.needle, fill: moment.fill, peak: row.peak,
-                        in: CGRect(x: x + 6, y: y + 41.5, width: 44, height: 3), ink: color)
+                        in: CGRect(x: x + 6, y: y + 45.5, width: 44, height: 3), ink: color)
         }
     }
 
