@@ -46,12 +46,16 @@ test('Q-16 Enter opens the detected subscription disclosure', async ({ page }) =
     id, name, detected: true, quotaSources: ['runtime'], quotaLocations: ['saved-login'],
   })) });
   await page.keyboard.press('Enter');
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Codex');
   const actions = await page.evaluate(() => window.sent.filter(item => item.action).map(item => [item.action, item.key]));
-  expect(actions).toContainEqual(['openSettingsRow', 'codex']);
-  expect(actions.map(([action]) => action)).not.toContain('deckConsent');
+  expect(actions).toEqual([]);
+  await page.keyboard.press('Escape');
   await receive('seen', { ids: [] });
   await page.evaluate(() => { window.sent = []; });
   await page.keyboard.press('Enter');
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Codex');
+  expect(await page.evaluate(() => window.sent.filter(item => item.action))).toEqual([]);
+  await page.getByRole('button', { name: '去设置里允许', exact: true }).click();
   expect(await page.evaluate(() => window.sent.filter(item => item.action).map(item => [item.action, item.key])))
     .toEqual([['openSettingsRow', 'codex']]);
 });
@@ -146,12 +150,14 @@ test('S-08 failed subscriptions can be hidden and restored', async ({ page }) =>
   const show = tool => page.evaluate(snapshot => window.modelPlanTEPanel.receive(snapshot),
     { ...settings, subscriptionTools: [tool] });
   expect(await show(cursor)).toBe(true);
-  await page.locator('.te-sub-manage-row button').first().click();
+  const row = page.locator('[data-sub-row="cursor"]');
+  await row.locator('.te-sub-summary').click();
   await page.getByRole('button', { name: '隐藏', exact: true }).click();
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'dismiss' });
   expect(await show({ ...cursor, dismissed: true, actions: ['restore'] })).toBe(true);
-  await page.getByText('已隐藏的订阅').click();
-  await page.getByRole('button', { name: '恢复', exact: true }).click();
+  await expect(row).toHaveAttribute('data-hidden', 'true');
+  await expect(row).toContainText('隐藏 · 不读');
+  await row.getByRole('button', { name: '显示 Cursor' }).click();
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'restore' });
 });
 

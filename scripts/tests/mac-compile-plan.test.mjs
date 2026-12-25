@@ -8,7 +8,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admission, busyReason, guardedBuild, lastSuccesses, manifestsChanged, renewalDue, SEED_SLOTS, SEED_STEP } from "../mac-compile/seed-renew.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
-import { HOSTED_NEVER_RUN, forHosted, SPI_FLAG, withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
+import { buildPlan } from "../mac-compile/pr.mjs";
+import { HOSTED_NEVER_RUN, forHosted, SPI_FLAG, SPI_PACKAGES,withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
 
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 
@@ -157,6 +158,18 @@ test("a Settings-only change builds the wired verification host with the SPI fla
   assert.ok(!rows.some((r) => r.dir === N), "root does not depend on Settings");
 });
 
+test("#3027: CockpitWeb's test targets are also built with the SPI flag, as the merge group compiles them", () => {
+  assert.ok(SPI_PACKAGES.includes(`${N}/ModelPlanCockpitWeb`));
+  const web = `${N}/ModelPlanCockpitWeb`;
+  const f = { [`${web}/Package.swift`]: "", [`${web}/Tests/T.swift`]: "final class CockpitTests: XCTestCase {}" };
+  const changed = [`${web}/Tests/T.swift`];
+  const rows = withTestTargets(plan(changed, Object.keys(f), (p) => f[p]), Object.keys(f), changed, (p) => f[p]);
+  assert.deepEqual(rows.map((r) => [r.scratch, r.mode, r.filter, r.flags ?? ""]), [
+    ["desktop_native_ModelPlanCockpitWeb", "filter", "CockpitTests", ""],
+    ["desktop_native_ModelPlanCockpitWeb_spi", "build-tests", "", SPI_FLAG], // build only, no test run
+  ]);
+});
+
 test("a change outside desktop/native reaches its dependents inside it; an unrelated package builds only itself", () => {
   assert.deepEqual(dirs(["clients/swift/ModelPlanWire/Sources/W.swift"]).sort(), ["ModelPlanAppIntegration", "ModelPlanAppIntegration+SPI", "ModelPlanSettings", "verification+SPI"].sort());
   assert.deepEqual(dirs([`${N}/ModelPlanCredentialAgent/Sources/C.swift`]), ["ModelPlanCredentialAgent"]);
@@ -196,10 +209,10 @@ test("D480: the hosted pool never runs SettingsB5GridTests; the owner pool still
 
 test("D480: the workflow passes --hosted to the plan only when the pool is hosted", () => {
   const yml = readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
-  assert.match(yml, /POOL: \$\{\{ steps\.pick\.outputs\.pool \|\| steps\.pr\.outputs\.pool \}\}/);
-  assert.match(yml, /hosted=; \[ "\$POOL" != hosted \] \|\| hosted=--hosted/);
-  assert.equal((yml.match(/--hosted/g) ?? []).length, 1, "one place, behind the pool test");
-  assert.doesNotMatch(yml, /plan\.mjs --seed[^\n]*--hosted/);
+  assert.doesNotMatch(yml, /--hosted/, "mac-compile.yml compiles on the compile Macs only");
+  const rows = buildPlan({ changed: [`${N}/ModelPlanSettings/Sources/A.swift`], files: gAll, read: gRead, rocket: {} }).split("\n").map((row) => row.split("\t"));
+  assert.ok(rows.length > 2);
+  assert.ok(rows.every((row) => row[4].split("|").includes("SettingsB5GridTests")), "every row of the pull request job leaves the class out");
 });
 
 // D709 / R11 CI-1: the PR head never decides which of its own tests the required Mac leg omits.
@@ -462,7 +475,7 @@ test("slot renewals keep the priority of PR compiles and the main train; a dispa
 
 test("the workflow's seed matrix, step name and per-slot concurrency match the planner", () => {
   const yml = readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
-  const job = yml.slice(yml.indexOf("\n  seed:\n"), yml.indexOf("\n  compile-hosted:\n"));
+  const job = yml.slice(yml.indexOf("\n  seed:\n"), yml.indexOf("\n  report:\n"));
   assert.ok(job.includes(`slot: [${SEED_SLOTS.join(", ")}]`));
   assert.ok(job.includes(`- name: ${SEED_STEP}\n`));
   assert.ok(job.includes("group: mac-compile-seed-${{ matrix.slot }}"));
@@ -494,7 +507,7 @@ test("#2259: the nightly planner reads who holds each slot, only while per-slot 
   assert.equal(reads("schedule", "on"), true);
   assert.equal(reads("schedule", ""), false);
   assert.equal(reads("workflow_dispatch", "on", true), false, "a dispatched seed renews every slot");
-  assert.equal(reads("workflow_dispatch", "on"), true);
+  assert.equal(reads("workflow_dispatch", "on"), false, "#3032: a hand-started compile names the compile Macs; no pool is picked");
 });
 
 test("a running seed stops for new priority work and keeps its API token out of the build", { timeout: 10_000 }, async (t) => {

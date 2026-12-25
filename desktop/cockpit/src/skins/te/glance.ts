@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MIT
 import { nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
+import { dayOffset } from '../../calendar-time.js';
 import { moneyText } from '../../prototype-data-adapter.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
-import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
+import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teMonth, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
 import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
-import { bar, observe, percent, readAt, rowBrand } from './page.js';
+import { bar, keptAfterFailure, nothingReadable, observe, percent, readAt, rowBrand } from './page.js';
 import { quotaPace, value } from './pages/quota.js';
-import { columnRead, hasRetainedQuota, longColumn, monthlyOnly, monthlyQuota, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota, stopsFirst } from './quota.js';
+import { columnRead, hasRetainedQuota, isShort, lapsesAt, longColumn, monthlyOnly, monthlyQuota, PAGE_SIZE, planWide, quotaCells, readingCurrent, returnsWithinQuota, stopsFirst } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, tapeSpan } from './tape.js';
@@ -25,9 +26,11 @@ const MAX_ROWS = 8;
 /** #2607: no page turning. Up to eight subscriptions have a row; with more the first seven, and one line names the others. */
 export const glanceVisible = (rows: readonly QuotaRow[]) => rows.slice(0, rows.length > MAX_ROWS ? MAX_ROWS - 1 : MAX_ROWS);
 
-/** With one subscription the Glance shows its windows, the first rows of its own Deck page. */
+/** With one subscription the Glance shows its windows, the first rows of its own Deck page. #2592: not after a failed
+ * read. The window rows have no place to say so; the subscription's one row does. */
 export const glanceSingle = (rows: readonly QuotaRow[]) =>
-  rows.length === 1 && !rows[0]!.consent && !rows[0]!.failed && rows[0]!.windows.some(window => window.remaining !== null) ? rows[0] : undefined;
+  rows.length === 1 && !rows[0]!.consent && !rows[0]!.failed && !keptAfterFailure(rows[0]!) &&
+    rows[0]!.windows.some(window => window.remaining !== null) ? rows[0] : undefined;
 
 /** Two subscriptions of one tool are told apart by their plan. */
 function twinPlan(c: TE, row: QuotaRow) {
@@ -49,14 +52,19 @@ const titled = [
 ];
 
 /** #2733: from five rows a cell has no line for a window's name, so it holds the window its column title names. Only a
- *  subscription without one keeps another there (`named` false), and `tighter` is a model's or pool's window left out. */
+ *  subscription without one keeps another there (`named` false). `tighter` are the windows left out that stop first: a
+ *  model's or pool's, or one of the subscription's own, such as a daily one. */
 function denseCells(row: QuotaRow) {
   const { fields, tightest } = quotaCells(row);
   const cells = titled.map((titles, index) => {
     const own = fields[index];
     const window = own && own.remaining !== null && titles(own) ? own :
       row.windows.filter(other => other.remaining !== null && titles(other)).sort(stopsFirst)[0] ?? own;
-    const tighter = own && window && own !== window && own.remaining !== null && !planWide(own) && stopsFirst(own, window) < 0 ? own : undefined;
+    // The engine's own choice may be a model's window while the plan's daily one stops first too: both are said.
+    const daily = row.windows.filter(other => planWide(other) && !titles(other) && other.remaining !== null &&
+      lapsesAt(other) === Infinity && isShort(other.wire) === (index === 0)).sort(stopsFirst)[0];
+    const tighter = [...new Set([own, daily])].flatMap(left =>
+      left && window && left !== window && left.remaining !== null && stopsFirst(left, window) < 0 ? [left] : []);
     return { window, named: !!window && titles(window), tighter };
   });
   const shown = cells.flatMap(({ window }) => window && window.remaining !== null ? [window] : []);
@@ -84,8 +92,8 @@ function denseCell(c: TE, row: QuotaRow, cell: ReturnType<typeof denseCells>['ce
   if (!window || window.remaining === null) return '';
   const locale = c.appearance.locale, words = teGlanceWords[locale];
   const prefix = named ? columnPrefix : periodWord(c, window);
-  // The full name of a window the title does not name, and of a tighter one the cell leaves out.
-  const note = [named ? '' : c.local(window.wire.label), tighter ? words.tighterHidden(c.local(tighter.wire.label)) : ''].filter(Boolean).join(' · ');
+  // The full name of a window the title does not name, and of each tighter one the cell leaves out.
+  const note = [named ? '' : c.local(window.wire.label), ...tighter.map(left => words.tighterHidden(c.local(left.wire.label)))].filter(Boolean).join(' · ');
   const stale = row.stale || window.stale, kept = window.stale && !row.stale;
   const until = window.reset - now, depleted = window.remaining === 0 && !window.full && !c.showUsed;
   const amount = c.showUsed ? 100 - window.remaining : window.remaining;
@@ -120,6 +128,14 @@ const teGlanceUsed = (c: TE, prefix: string, until: number) =>
 function denseTagHTML(c: TE, row: QuotaRow, now: number) {
   if (row.consent) return '';
   const twin = twinPlan(c, row), plan = twin ? nameHTML(twin, 'small') : '';
+  // #2708: an expired row says its words behind its name. Only beside grey numbers that leave them no room does
+  // fitGlance fall back to the bare time or date; a screen reader hears the words either way.
+  const expired = expiredStatus(c, row, now);
+  if (expired) {
+    const forms = Number.isFinite(row.observed) ? [expired, readAt(c, row.observed, now)] : [expired];
+    return `${plan}<small class="te-glance-read te-glance-expired" data-expired-forms="${html(JSON.stringify(forms))}" title="${
+      html([twin, expired].filter(Boolean).join(' · '))}" aria-hidden="true">${html(expired)}</small><span class="te-glance-spoken">${html(expired)}</span>`;
+  }
   const kept = row.stale ? [] : denseCells(row).cells.flatMap(({ window }) => window?.stale && window.remaining !== null ? [window] : []);
   const at = row.stale ? row.observed : Math.min(...kept.map(window => Date.parse(window.wire.observedAt ?? '') || row.observed));
   // Never read: the cells say "? Can't read". A wallet row has no such cell, so the words stay here.
@@ -164,10 +180,14 @@ export function glanceRowHTML(c: TE, row: QuotaRow, status: string, now: number,
   }).join(''));
 }
 
+/** The plan's own window of its period, not a further limit that runs over the same period (#2988). */
+const ownWindow = (window: QuotaWindow, key: 'weekly' | 'five_hour') => planWide(window) && ['main', key].includes(window.wire.limitKey);
+const ownWeek = (window: QuotaWindow) => window.wire.role === 'weekly' && ownWindow(window, 'weekly');
+
 /** The column titles' words for the plan's own windows; any other keeps its name. */
 function windowName(c: TE, window: QuotaWindow) {
-  if (planWide(window) && window.wire.role === 'weekly') return teLongColumn[c.appearance.locale].week;
-  return planWide(window) && window.wire.durationSeconds === 18_000 ? teShortWindow(c.appearance.locale, 18_000)! : c.local(window.wire.label);
+  if (ownWeek(window)) return teLongColumn[c.appearance.locale].week;
+  return window.wire.durationSeconds === 18_000 && ownWindow(window, 'five_hour') ? teShortWindow(c.appearance.locale, 18_000)! : c.local(window.wire.label);
 }
 
 /** Its windows in the Deck's order: week, 5 hours, then the tightest of the others. The rest stay on its Deck page. */
@@ -283,6 +303,26 @@ export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
   return { ordered: events.sort((a, b) => a.at - b.at), allBlocked, runOuts: runOuts.sort((a, b) => a.at - b.at) };
 }
 
+/** #2708: the listed subscriptions whose reading the engine withdrew for its age. */
+export const expiredRows = (rows: readonly QuotaRow[]) =>
+  rows.filter(row => !row.consent && row.display.availabilityNotice?.showWithAvailable);
+
+/** #2708: the expiry notice's sentence with the old subscriptions named. */
+export const expiredHeading = (c: TE, old: readonly QuotaRow[]) => teGlanceConclusion[c.appearance.locale]
+  .expired(old.map(row => memberName(c, row)).join(c.text('listSeparator')), old.length);
+
+/** #2708: what an expired row of an All list says where its plan stood, so that it reads as old whatever leads the line:
+ *  when it was last read, else that it is out of date. Empty for any other row. */
+export function expiredStatus(c: TE, row: QuotaRow, now: number): string {
+  if (!expiredRows([row]).length) return '';
+  const words = teGlanceWords[c.appearance.locale];
+  return Number.isFinite(row.observed) ? words.lastRead(readAt(c, row.observed, now)) : words.outOfDate;
+}
+
+/** #2708: what still goes ahead of the expiry notice on the Deck: a run-out or a return in the engine's seven days. */
+export const expiryLead = (ordered: readonly QuotaEvent[], now: number) => firstQuotaEvent(ordered.filter(event =>
+  (event.kind === 'forecast' || event.kind === 'restore' || event.kind === 'overage') && event.at <= now + tapeSpan('7d')));
+
 type Conclusion = { event?: QuotaEvent; text: string };
 const onPace = (window: QuotaWindow) => window.remaining! > 0 && ['on_track', 'surplus', 'full'].includes(window.pace ?? '');
 /** Every quota of the plan is judged by the engine to last to its reset. No judgement is no evidence. */
@@ -304,7 +344,7 @@ function judgedNames(c: TE, row: QuotaRow) {
   const words = teGlanceWords[c.appearance.locale];
   return row.windows.filter(window => planWide(window) && window.remaining !== null)
     .sort((a, b) => (a.wire.durationSeconds ?? Infinity) - (b.wire.durationSeconds ?? Infinity))
-    .map(window => window.wire.role === 'weekly' ? words.week : monthlyQuota(window.wire) ? words.month : windowName(c, window));
+    .map(window => ownWeek(window) ? words.week : monthlyQuota(window.wire) && window.wire.label.en === teMonth.en ? words.month : windowName(c, window));
 }
 
 const newsRank = (event: QuotaEvent) => event.kind === 'forecast' ? 0 : event.kind === 'restore' || event.kind === 'overage' ? 1 : event.kind === 'reset' ? 3 : 2;
@@ -312,6 +352,8 @@ const newsRank = (event: QuotaEvent) => event.kind === 'forecast' ? 0 : event.ki
 function conclusion(c: TE, scope: readonly QuotaRow[], { ordered: events, allBlocked, runOuts }: ReturnType<typeof quotaEvents>, now: number,
   left: readonly QuotaWindow[]): Conclusion & { named?: boolean } {
   const locale = c.appearance.locale, words = teGlanceConclusion[locale], own = teGlanceWords[locale];
+  // #2592: a kept reading after a failed read is no calm state either.
+  if (nothingReadable(scope)) return { text: html(teQuotaWords[locale].unreadNow) };
   // F1: the reference's words, which fit the line.
   if (scope.length && scope.every(row => row.failed)) return { text: html(hasRetainedQuota(scope) ? own.nothingNow : c.text('cannotRead')) };
   if (allBlocked) {
@@ -322,14 +364,28 @@ function conclusion(c: TE, scope: readonly QuotaRow[], { ordered: events, allBlo
       return at === undefined ? [] : [{ row, at }];
     }).sort((a, b) => a.at - b.at)[0];
     if (!restore) return { text: html(words.unavailable) };
-    const forms = words.earliest(memberName(c, restore.row), tapeEventTime(locale, restore.at, now, false, false, teTapeWeekdayWidth[locale]).text);
-    return { text: `<span class="te-name" data-forms="${html(JSON.stringify(forms))}" title="${html(forms[0]!)}">${html(forms[0]!)}</span>` };
+    const name = memberName(c, restore.row);
+    const written = (dateOnly: boolean) => tapeEventTime(locale, restore.at, now, false, dateOnly, teTapeWeekdayWidth[locale]).text;
+    // Beyond a week the time is a date, which can stand without its clock.
+    const forms = words.earliest(written(false), Math.abs(dayOffset(now, restore.at)) > 6 ? written(true) : undefined);
+    const [head, tail] = forms[0]!;
+    return { text: `<span class="te-name te-glance-earliest" data-forms-around="${html(JSON.stringify(forms))}" title="${html(head + name + tail)}"><span>${
+      html(head)}</span><span class="te-glance-earliest-name">${html(name)}</span><span>${html(tail)}</span></span>` };
   }
   // #2067: a run-out before its reset, then what comes back, then a published reset. A quota that is not used up and
   // simply resets is no news. The range limits what the strip draws and what comes after a run-out, never the run-out.
   const range = glanceRange(scope), upcoming = events.filter(item => newsRank(item) < 3 && item.at <= now + tapeSpan(range));
-  const event = runOuts[0] ?? upcoming.find(item => newsRank(item) === 1) ?? firstQuotaEvent(upcoming);
+  // #2708: the expiry notice gives way to a run-out and to a return in the engine's seven days, and goes ahead of the rest.
+  const old = expiredRows(scope);
+  const event = runOuts[0] ?? (old.length ? upcoming.find(item => newsRank(item) === 1 && item.at <= now + tapeSpan('7d')) :
+    upcoming.find(item => newsRank(item) === 1) ?? firstQuotaEvent(upcoming));
   if (event) return { event, text: '' };
+  if (old.length) {
+    const heading = expiredHeading(c, old);
+    // Names too long for the Glance line fall back to the engine's unnamed heading (fitGlance). The span clips nothing
+    // of its own: the line can tell that it overflows, and no descender is cut.
+    return { text: `<span data-compact="${html(c.local(old[0]!.display.availabilityNotice!.heading))}" title="${html(heading)}">${html(heading)}</span>` };
+  }
   if (scope.length && scope.every(lasts)) {
     const sentence = left.length ? own.lastsNamed(judgedNames(c, scope[0]!)) : scope.length === 1 ? own.lastsOne : own.lastsAll;
     return { named: left.length > 0, text: `<span>${html(sentence)}</span><small data-role="glance-basis">${html(own.pace)}</small>` };
@@ -352,7 +408,15 @@ function conclusionLine(c: TE, event: QuotaEvent, selected: QuotaRow | undefined
   const mark = kind === 'forecast' ? '<i class="te-badge te-warning" aria-hidden="true">!</i>' :
     `<i class="te-tape-event-mark" data-mark="${tapeEventMark(kind)}" aria-hidden="true"></i>`;
   const name = selected ? '' : `<button type="button" class="te-glance-event-name" data-act="glance-open" data-member="${html(event.row.id)}" title="${html(memberName(c, event.row))}">${nameHTML(memberName(c, event.row), 'b')}${chevron}</button> `;
-  return `${mark}${name}<span data-estimate="${isTapeEstimate(event)}" data-compact="${html(strip(say('')))}" title="${html(whole)}">${html(strip(whole))}</span>${
+  // #2067: a confirmed reset never gives up its status; only "extra" goes. A pay-as-you-go return gives up its bracket before
+  // the name is cut. #2919: an announced reset drops "(unconfirmed)" when the line overflows; "announced" and its mark say it.
+  const unbracketed = (text: string) => text.replace(/ ?[（(][^（()）]*[）)]$/, '');
+  const status = kind === 'announced' || kind === 'confirmed';
+  const main = status ? unbracketed(whole) : strip(whole);
+  const compact = kind === 'announced' ? words.announcedShort(time) : kind === 'confirmed' ? unbracketed(words.confirmedShort(time)) :
+    kind === 'overage' ? unbracketed(say('')) : strip(say(''));
+  return `${mark}${name}<span data-estimate="${isTapeEstimate(event)}"${kind === 'announced' ? ' data-announced' : ''} data-compact="${html(compact)}" title="${html(whole)}">${html(main)}${
+    status ? `<small data-status="${html(whole.slice(main.length))}">${html(whole.slice(main.length))}</small>` : ''}</span>${
     basis ? ` <small data-role="glance-basis">${html(basis)}</small>` : ''}`;
 }
 
@@ -389,7 +453,8 @@ export function glanceConclusion(c: TE, selected: QuotaRow | undefined, visible:
     (rest ? `<p class="te-glance-lanes-rest" data-role="glance-lanes-rest">${html(rest)}</p>` : '');
 }
 
-/** What does not fit is shortened, never cut: first the basis goes, then the window's name; a row's time loses "后", then the time itself. */
+/** What does not fit is shortened, never cut: first the basis goes, then the window's name; a row's time loses "后", then the time itself.
+ *  The sentence with everything used up loses its opening words, then the clock of a far date; after that only the name gives way. */
 export function fitGlance(c: TE) {
   for (const time of [c.top, c.lower].flatMap(part => [...part.querySelectorAll<HTMLElement>('[data-forms]')])) {
     // A dense row's text shares its box with the number; a line under a bar is its own box.
@@ -403,16 +468,55 @@ export function fitGlance(c: TE) {
   for (const title of c.top.querySelectorAll<HTMLElement>('.te-glance-row strong')) {
     const arrow = title.querySelector<HTMLElement>('.te-glance-chevron');
     if (!arrow) continue;
-    arrow.hidden = false;
-    arrow.hidden = [...title.querySelectorAll<HTMLElement>('.te-reading-name, small')].some(part => part.scrollWidth > part.clientWidth);
+    const cut = () => [...title.querySelectorAll<HTMLElement>('.te-reading-name, small')].some(part => part.scrollWidth > part.clientWidth);
+    const tag = title.querySelector<HTMLElement>('[data-expired-forms]');
+    for (const form of tag ? JSON.parse(tag.dataset.expiredForms!) as string[] : ['']) {
+      if (tag) tag.textContent = form;
+      arrow.hidden = false;
+      arrow.hidden = cut();
+      if (!cut()) break;
+    }
   }
   const line = c.lower.querySelector<HTMLElement>('[data-role=glance-conclusion]');
   const basis = line?.querySelector<HTMLElement>('[data-role=glance-basis]');
-  const detail = line?.querySelector<HTMLElement>('[data-compact]'), name = line?.querySelector<HTMLElement>('b');
+  const detail = line?.querySelector<HTMLElement>('[data-compact]'), name = line?.querySelector<HTMLElement>('b, .te-glance-earliest-name');
   if (!line) return;
-  const cut = () => line.scrollWidth > line.clientWidth || !!name && name.scrollWidth > name.clientWidth;
+  const announced = detail?.hasAttribute('data-announced');
+  const cut = () => {
+    if (!announced) return line.scrollWidth > line.clientWidth || !!name && name.scrollWidth > name.clientWidth;
+    // #2919: measured with the name at its full width and in fractions: a cut of under a point already draws "…", and
+    // scrollWidth, a whole number, can miss it.
+    const member = name?.closest('button');
+    if (member) member.style.flexShrink = '0';
+    const over = detail!.getBoundingClientRect().right > line.getBoundingClientRect().right + .05;
+    if (member) member.style.flexShrink = '';
+    return over;
+  };
+  detail?.removeAttribute('data-tight');
+  for (const around of line.querySelectorAll<HTMLElement>('[data-forms-around]')) {
+    for (const [head, tail] of JSON.parse(around.dataset.formsAround!) as [string, string][]) {
+      [around.firstElementChild!.textContent, around.lastElementChild!.textContent] = [head, tail];
+      if (!cut()) break;
+    }
+  }
   if (basis) basis.hidden = false;
-  if (detail) detail.textContent = basis ? detail.title.replace(basis.textContent!, '').trimEnd() : detail.title;
+  // Where the status bracket has its own element, only the words before it are exchanged.
+  const status = detail?.querySelector('small');
+  const words = status ? detail!.firstChild! : detail;
+  const full = !detail ? '' : status ? detail.title.slice(0, -status.dataset.status!.length) :
+    basis ? detail.title.replace(basis.textContent!, '').trimEnd() : detail.title;
+  if (words) words.textContent = full;
+  if (status) status.textContent = status.dataset.status!;
+  line.removeAttribute('aria-label');
   if (basis && cut()) basis.hidden = true;
-  if (detail && cut()) detail.textContent = detail.dataset.compact!;
+  if (words && cut()) {
+    words.textContent = detail!.dataset.compact!;
+    // #2919: the announced reset's short form stands without its bracket.
+    if (announced) status!.textContent = '';
+  }
+  // #2919: beside a long name such as "Claude Code" the short announced sentence can still be a few points too long.
+  if (announced && cut()) detail!.setAttribute('data-tight', '');
+  // What the line leaves out stays in its accessible name.
+  if (words && (basis?.hidden || words.textContent !== full || announced && !status!.textContent))
+    line.setAttribute('aria-label', [name?.textContent, detail!.title].filter(Boolean).join(' '));
 }

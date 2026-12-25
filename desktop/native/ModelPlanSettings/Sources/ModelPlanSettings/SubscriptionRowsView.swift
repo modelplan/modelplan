@@ -198,7 +198,10 @@ import AppKit
         // The plan sits under the name: beside it, the three reading-part columns left it too little width and it was truncated.
         let title = NSStackView(views: titleViews); title.orientation = .vertical; title.alignment = .leading; title.spacing = 1
         let column = NSStackView(views: [title]); column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
-        // The reason in grey (orange when it needs attention), then the fix as a blue word in the same line.
+        // #2989: the reason, its details, the key entry and the notice sit under the grid line, not in the name column,
+        // which the reading-part columns leave too narrow for a sentence and its links.
+        let below = NSStackView(); below.orientation = .vertical; below.alignment = .leading; below.spacing = 2
+        // The reason in grey (orange when it needs attention), then the fix as a blue word after it, or under it (#2989).
         // b8-owner-56: an added subscription says nothing when every part reads fine; a tool with a problem gets one line naming
         // the part, the state and the cause, with at most one button. No red or amber in Settings (D516): the line is plain ink.
         let capability = row.position == nil ? nil : row.capability
@@ -207,45 +210,60 @@ import AppKit
             let status = NSTextField(wrappingLabelWithString: text(lineText))
             status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? UIToken.warn : (capability?.hasProblem == true ? .labelColor : .secondaryLabelColor)
             status.setAccessibilityIdentifier(prefix + "status." + row.id)
-            status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            status.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            wrappingLabels.append(status)
-            var statusViews: [NSView] = [status]
-            if let fix { SettingsGrid.styleAsLink(fix); statusViews.append(fix) }
+            var links: [NSButton] = []
+            if let fix { SettingsGrid.styleAsLink(fix); links.append(fix) }
             if fix != nil, row.fix?.alternateKey == true {
                 // b8-owner-38: the row's own action comes first (ZCode's sign-in permission); the key entry stays a second choice.
                 let key = button(RowFixEntry.alternateKeyAction, id: prefix + "fix.key." + row.id, enabled: configuration.canMutate) { [handlers = configuration.handlers] in handlers.addKey(row) }
-                SettingsGrid.styleAsLink(key); statusViews.append(key)
+                SettingsGrid.styleAsLink(key); links.append(key)
             }
             if let capability, capability.hasProblem {
                 let open = configuration.expandedDetails.contains(row.id)
                 let toggle = button(open ? .init("Hide details ▾", "收起详情 ▾") : .init("Details ▸", "详情 ▸"), id: prefix + "details." + row.id, enabled: true) {
                     [handlers = configuration.handlers] in handlers.toggleDetails(row.id)
                 }
-                SettingsGrid.styleAsLink(toggle); statusViews.append(toggle)
+                SettingsGrid.styleAsLink(toggle); links.append(toggle)
             }
-            let statusLine = NSStackView(views: statusViews); statusLine.orientation = .horizontal; statusLine.alignment = .firstBaseline; statusLine.spacing = 6
-            column.addArrangedSubview(statusLine)
-            statusLine.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+            let statusLine = SubscriptionStatusLine(reason: status, links: links)
+            below.addArrangedSubview(statusLine)
+            statusLine.widthAnchor.constraint(equalTo: below.widthAnchor).isActive = true
         }
         if let capability, capability.hasProblem, configuration.expandedDetails.contains(row.id) {
             let details = detailsBlock(row, capability: capability, prefix: prefix)
-            column.addArrangedSubview(details); details.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+            below.addArrangedSubview(details); details.widthAnchor.constraint(equalTo: below.widthAnchor).isActive = true
         }
-        if let entry = configuration.keyEntry(row) { column.addArrangedSubview(entry) }
+        if let entry = configuration.keyEntry(row) { below.addArrangedSubview(entry) }
         if let notice = configuration.notices[row.id] {
             let field = NSTextField(wrappingLabelWithString: text(notice))
             field.font = .systemFont(ofSize: 11); field.textColor = UIToken.warn; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
-            column.addArrangedSubview(field); wrappingLabels.append(field)
-            field.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+            below.addArrangedSubview(field); wrappingLabels.append(field)
+            field.widthAnchor.constraint(equalTo: below.widthAnchor).isActive = true
         }
         column.setContentHuggingPriority(.init(1), for: .horizontal)
         column.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let grid = NSStackView(views: [mark, column] + cells)
+        grid.orientation = .horizontal; grid.alignment = .centerY; grid.distribution = .fill; grid.spacing = SettingsGrid.gap
         let line = SubscriptionDropRow(frame: .zero)
-        for view in [mark, column] + cells { line.addArrangedSubview(view) }
         line.rowID = row.id
-        line.orientation = .horizontal; line.alignment = .centerY; line.distribution = .fill; line.spacing = SettingsGrid.gap
+        line.orientation = .vertical; line.alignment = .leading; line.spacing = 2
+        line.addArrangedSubview(grid)
+        grid.widthAnchor.constraint(equalTo: line.widthAnchor).isActive = true
         line.heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsGrid.rowHeight).isActive = true
+        if below.arrangedSubviews.isEmpty {
+            grid.heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsGrid.rowHeight).isActive = true
+        } else {
+            line.edgeInsets = .init(top: 6, left: 0, bottom: 6, right: 0)
+            let indent = NSView(); indent.translatesAutoresizingMaskIntoConstraints = false
+            below.translatesAutoresizingMaskIntoConstraints = false; indent.addSubview(below)
+            line.addArrangedSubview(indent)
+            NSLayoutConstraint.activate([
+                indent.widthAnchor.constraint(equalTo: line.widthAnchor),
+                below.leadingAnchor.constraint(equalTo: indent.leadingAnchor, constant: SettingsGrid.statusLeading),
+                below.trailingAnchor.constraint(equalTo: indent.trailingAnchor, constant: -SettingsGrid.statusTrailing),
+                below.topAnchor.constraint(equalTo: indent.topAnchor),
+                below.bottomAnchor.constraint(equalTo: indent.bottomAnchor),
+            ])
+        }
         line.setAccessibilityIdentifier(prefix + "row." + row.id)
         rowViews[row.id] = line
         if configuration.highlightedID == row.id {
@@ -294,7 +312,8 @@ import AppKit
             stack.widthAnchor.constraint(equalToConstant: SettingsGrid.capability).isActive = true
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
             stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(cell.word))
-            stack.toolTip = text(cell.word)   // the column is narrow; a long word is truncated in the cell but whole here
+            stack.toolTip = text(cell.detail ?? cell.word)   // the column is narrow; a long word is truncated in the cell but whole here
+            if let detail = cell.detail { stack.setAccessibilityHelp(text(detail)) }
             return stack
         }
     }

@@ -57,6 +57,9 @@ type Row struct {
 	StateAfterExpiry *ExpiryState `json:"stateAfterExpiry" null:"coalesced"`
 	// QuotaDisplay (Q2, quotaDisplayV1) is the verdict of a row that has no account, such as one waiting for consent.
 	QuotaDisplay []QuotaDisplay `json:"quotaDisplay,omitempty" null:"forbidden" schema:"maxItems=24"`
+	// LocalUsage (localUsageV1, #2991) is what is known of the tool's local usage records, the same code the cockpit's
+	// provider history carries: not_offered, consent_required, empty, not_counted or the reader's own failure code.
+	LocalUsage string `json:"localUsage,omitempty" null:"forbidden" schema:"maxLength=32"`
 }
 
 // ExpiryState is a conservative, non-fresh latch, never another full row.
@@ -231,7 +234,8 @@ type Window struct {
 	// OneTime: a grant that never refills, with or without a known expiry. It is never the plan's limit.
 	OneTime bool `json:"-"`
 
-	expiredValue bool `json:"-"` // A known percentage was dropped at DisplayUntil.
+	expiredValue bool   `json:"-"` // A known percentage was dropped at DisplayUntil.
+	limitName    string `json:"-"` // The reader's own name for the limit: orders unnamed limits, never leaves the engine.
 }
 
 // WindowForecast is the quota engine's outlook for one window. RunsOutAt is set only

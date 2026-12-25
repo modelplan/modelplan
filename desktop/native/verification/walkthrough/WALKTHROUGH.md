@@ -223,9 +223,28 @@ coordinator, not in this repository, because the approved designs are private.
 
 WebKit exposes no `dom` attribute and no id for unnamed groups, so a page step cannot ask for a body id. The Usage, Models and
 Where steps (`j-page-subscription`, `j-page-effort`, `j-page-breakdown`) pass only on text or structure that is really in the
-recorded trees: Usage on its range heading ("7 days · daily"), Where on its "Projects" heading, Models on its "Compare only,
+recorded trees: Usage on the start of its range heading ("7 days …", never a figure) and no session count in it, Where on a
+session count in its heading or its "No projects recorded" line, Models on its "Compare only,
 nothing changes" line or, with no scored model, on a table whose body holds no rows and no text (`anyOf` + `emptyBody`), and
-Models also needs the other bodies' headings absent. Quota's body under the right key and title fails each of them.
+Models also needs the other bodies' headings absent. Quota's body under the right key and title fails each of them. The
+upper screen is an accessibility table, so its column titles are not in the tree and cannot be witnesses.
 `nonblank` with `orText` lets an empty state count as drawn when its own text is in the tree and has ink of its own
 (recorded: 30 colours, 0.98 dominant for the table on the black desktop, 18 colours for the "No projects recorded" line);
 a really empty render still fails. `tests/fixtures/walk1841` holds the recorded trees (synthetic data) the tests replay.
+The recorded Usage and Where trees predate the #2501 layout and are kept as recorded; the test of the new conclusion lines
+puts a hand-written heading into the synthetic ones, because a tree of the new pages takes a Mac to record.
+
+## Beta.5 acceptance data
+
+Use `--seed desktop/native/verification/walkthrough/seed-acceptance.json` with
+`--acceptance-case CASE` and the applicable `--steps` when running an acceptance
+profile. The browser adapter imports the same seed. The reference clock is
+fixed in the browser and relative to launch in the package. The package
+adapter writes Codex readings and rollouts, local declarations, and the
+synthetic reset announcement and saved visibility. Its declared plans exercise account count and
+ordering. The Where case writes four Codex rollouts for one Workshop project
+from the shared 20K-token ledger. The browser case distributes those same
+observations across four providers. Provider-specific failures and pay-as-you-go,
+live refresh, the forecast with an unknown reset, and multi-provider history
+still require native seeding and evidence before this profile can certify the
+answer sheet.

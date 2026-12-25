@@ -5,8 +5,12 @@ import json
 import os
 from pathlib import Path
 import re
+import select
+import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -14,6 +18,178 @@ ROOT = Path(__file__).resolve().parents[1] / "walkthrough"
 sys.path.insert(0, str(ROOT))
 import walkthrough as w  # noqa: E402
 import dogfood_seed as d  # noqa: E402
+
+
+class AcceptanceSeedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = json.loads((ROOT / "seed-acceptance.json").read_text())
+        cls.now = datetime.datetime.fromisoformat(cls.source["clock"].replace("Z", "+00:00"))
+
+    def reading(self, scenario):
+        seed = w.acceptance_seed.load_scenario(self.source, scenario)
+        return w.codex_reading(seed, self.now, {"storeEpoch": "synthetic", "generation": 1})
+
+    def test_distinct_reset_times_and_scoped_window(self):
+        codex = self.reading("normal")
+        self.assertEqual(codex["subscriptionRef"], "0000000000000030")
+        self.assertEqual([window["resetsAt"] for window in codex["windows"]],
+                         ["2026-11-04T13:00:00Z", "2026-11-08T12:00:00Z", "2026-11-04T18:00:00Z"])
+        self.assertEqual(codex["windows"][2]["windowMinutes"], 1440)
+        self.assertEqual(codex["windows"][2]["modelIds"], ["model-a"])
+        self.assertIsNone(self.reading("unknown-reset")["windows"][0]["resetsAt"])
+        reset = self.reading("extra-reset")["credits"]
+        self.assertEqual(reset["count"], 1)
+        self.assertEqual(reset["items"][0]["expiresAt"], "2026-11-05T12:00:00Z")
+
+    def test_warning_reading_supports_the_shared_run_out_clock(self):
+        five = self.reading("warning")["windows"][0]
+        observed = datetime.datetime.fromisoformat(five["observedAt"].replace("Z", "+00:00"))
+        reset = datetime.datetime.fromisoformat(five["resetsAt"].replace("Z", "+00:00"))
+        elapsed = datetime.timedelta(minutes=five["windowMinutes"]) - (reset - observed)
+        runs_out = observed + elapsed * (100 - five["usedPercent"]) / five["usedPercent"]
+        self.assertEqual(runs_out, self.now + datetime.timedelta(minutes=30))
+
+    def test_gap_and_exhausted_use_distinct_seeds(self):
+        self.assertEqual(self.reading("exhausted")["windows"][0]["resetsAt"], "2026-11-04T13:00:00Z")
+        self.assertEqual(self.reading("gap")["windows"][0]["resetsAt"], "2026-11-04T15:00:00Z")
+        metered = self.reading("pay-as-you-go")["windows"][0]
+        self.assertEqual(metered["usedPercent"], 100)
+        self.assertTrue(metered["overageAllowed"])
+
+    def test_where_rollouts_keep_the_four_observations_and_project_span(self):
+        seed = w.acceptance_seed.load_scenario(self.source, "where")
+        with tempfile.TemporaryDirectory() as home:
+            paths = d.write_sessions(home, seed, self.now)
+            rollouts = [[json.loads(line) for line in path.read_text().splitlines()] for path in paths]
+        self.assertEqual(len(set(paths)), 4)
+        tokens = [next(line["payload"]["info"]["total_token_usage"]["input_tokens"]
+                       for line in rollout if line["payload"].get("type") == "token_count")
+                  for rollout in rollouts]
+        self.assertEqual(tokens, [8000, 6000, 4000, 2000])
+        self.assertEqual(sum(tokens), 20000)
+        self.assertEqual({Path(rollout[0]["payload"]["cwd"]).name for rollout in rollouts}, {"Workshop"})
+        first = min(datetime.datetime.fromisoformat(rollout[0]["timestamp"].replace("Z", "+00:00")) for rollout in rollouts)
+        last = max(datetime.datetime.fromisoformat(rollout[-1]["timestamp"].replace("Z", "+00:00")) for rollout in rollouts)
+        self.assertEqual(last - first, datetime.timedelta(minutes=114))
+        self.assertEqual(last, self.now - datetime.timedelta(minutes=5))
+
+    def test_where_rollouts_stay_on_the_launch_day_after_midnight(self):
+        seed = w.acceptance_seed.load_scenario(self.source, "where")
+        self.addCleanup(time.tzset)
+        with mock.patch.dict(os.environ):
+            for zone in ("UTC", "Asia/Shanghai", "America/Los_Angeles"):
+                os.environ["TZ"] = zone
+                time.tzset()
+                for clock in ("00:03", "00:30", "01:58", "12:00"):
+                    now = datetime.datetime.fromisoformat("2026-11-04T" + clock).astimezone(datetime.timezone.utc)
+                    for row in seed["sessions"]:
+                        start = d.seed_session_start(row, now)
+                        end = start + datetime.timedelta(seconds=d.rollout_seconds(row))
+                        self.assertEqual({start.astimezone().date(), end.astimezone().date()},
+                                         {now.astimezone().date()}, (zone, clock))
+                        self.assertLessEqual(end, now, (zone, clock))
+
+    def test_packaged_profiles_derive_count_and_codex_history_from_shared_source(self):
+        normal = w.acceptance_seed.load_scenario(self.source, "normal")
+        self.assertEqual(len(normal["declared"]), 3)
+        self.assertEqual(len(w.acceptance_seed.load_scenario(self.source, "nine")["declared"]), 8)
+        self.assertEqual(sum(row["inputTokens"] for row in normal["sessions"]), 9_000_000)
+        self.assertEqual(sum(row["inputTokens"] for row in normal["sessions"] if row["localDay"] == 0), 3_000_000)
+        off = w.acceptance_seed.load_scenario(self.source, "readers-off")
+        self.assertTrue(off["readersOff"])
+        self.assertNotIn("codex", off)
+        self.assertFalse(off["walk"]["readingsExpected"])
+        self.assertFalse(w.acceptance_seed.load_scenario(self.source, "empty")["readersOff"])
+        self.addCleanup(time.tzset)
+        with mock.patch.dict(os.environ):
+            for zone in ("UTC", "Asia/Shanghai", "America/Los_Angeles"):
+                os.environ["TZ"] = zone
+                time.tzset()
+                for clock in ("00:20", "06:00", "12:00", "23:50"):
+                    now = datetime.datetime.fromisoformat("2026-11-04T" + clock).astimezone()
+                    totals = {}
+                    for row in normal["sessions"]:
+                        start = d.seed_session_start(row, now)
+                        end = start + datetime.timedelta(seconds=d.rollout_seconds(row))
+                        self.assertLessEqual(end, now)
+                        day = (end.astimezone().date() - now.date()).days
+                        self.assertEqual(start.astimezone().date(), end.astimezone().date())
+                        totals[day] = totals.get(day, 0) + row["inputTokens"]
+                    self.assertEqual(totals, {-5: 4_000_000, -1: 2_000_000, 0: 3_000_000}, (zone, clock))
+        hidden = w.acceptance_seed.load_scenario(self.source, "hidden")
+        self.assertEqual(hidden["files"][0]["json"]["settings"]["subscriptions"]["hiddenIDs"],
+                         [hidden["codex"]["subscriptionRef"]])
+
+    @unittest.skipUnless(shutil.which("go"), "requires Go to build the walkthrough engine")
+    def test_engine_members_follow_manifest_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cli = root / "modelplan"
+            subprocess.run(["go", "build", "-buildvcs=false", "-o", str(cli), "./cmd/modelplan"],
+                           cwd=ROOT.parents[3] / "cli", check=True, timeout=300)
+            for scenario, case in self.source["cases"].items():
+                with self.subTest(scenario=scenario):
+                    home = root / scenario
+                    seed = w.acceptance_seed.load_scenario(self.source, scenario)
+                    host = w.Host(None)
+                    # Linux uses XDG for the cache; the walkthrough writes the macOS layout.
+                    if sys.platform != "darwin":
+                        (home / ".cache").mkdir(parents=True)
+                        (home / ".cache/modelplan").symlink_to(home / "Library/Caches/modelplan", target_is_directory=True)
+                    env = w.seed_profile(host, cli, home, seed, datetime.datetime.now(datetime.timezone.utc))
+                    projection = self.engine_projection(cli, env)
+                    members = {}
+                    for row in projection["rows"]:
+                        if "dock" not in row["surfaces"]:
+                            continue
+                        for account in row["accounts"]:
+                            key = account.get("subscriptionRef") or row["id"] + "#" + account["route"]
+                            self.assertNotIn(key, members)
+                            members[key] = row["name"]["en"]
+
+                    settings_file = home / "Library/Application Support/ModelPlan/settings.json"
+                    saved = json.loads(settings_file.read_text())["settings"] if settings_file.exists() else {}
+                    preferences = saved.get("subscriptions", {})
+                    order = preferences.get("order", [])
+                    # D244: saved member keys come first, followed by unlisted members in engine order.
+                    ordered = sorted(members, key=lambda key: order.index(key) if key in order else len(order))
+                    expected = [] if case.get("pending") else self.source["accounts"][:case["accountCount"]]
+                    self.assertEqual([members[key] for key in ordered], [account["name"] for account in expected])
+                    hidden = set(preferences.get("hiddenIDs", []))
+                    self.assertEqual([members[key] for key in ordered if key not in hidden],
+                                     [account["name"] for index, account in enumerate(expected)
+                                      if index != case.get("hiddenIndex")])
+
+    def engine_projection(self, cli, env):
+        with subprocess.Popen([str(cli), "app-server", "--offline"], env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as server:
+            try:
+                requests = [
+                    ("initialize", {"sessionId": "acceptance-order", "protocolVersion": "1.0",
+                                    "appVersion": "test", "capabilities": ["rows"]}),
+                    ("rows/subscribe", {}),
+                ]
+                for index, (method, params) in enumerate(requests, 1):
+                    body = json.dumps({"jsonrpc": "2.0", "id": index, "method": method, "params": params})
+                    server.stdin.write((body + "\n").encode())
+                    deadline = time.monotonic() + 10
+                    while True:
+                        self.assertTrue(select.select([server.stdout], [], [], max(0, deadline - time.monotonic()))[0],
+                                        method)
+                        line = server.stdout.readline()
+                        self.assertTrue(line, method + " closed stdout")
+                        reply = json.loads(line)
+                        if reply.get("id") == index:
+                            break
+                    self.assertIn("result", reply, reply)
+                return reply["result"]["data"]["projection"]
+            finally:
+                server.stdin.close()
+                try:
+                    server.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server.kill()
 
 
 def widget(x=0.0, y=100.0, side=56.0):
@@ -297,13 +473,16 @@ class DogfoodSeed(unittest.TestCase):
 
     def test_retarget_uses_the_te_page_and_tour_labels(self):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
+        heading = {"within": "window:ModelPlan", "match": "role:AXHeading"}
         self.assertEqual(chosen["j-page-breakdown"]["checks"],
                          [{"on": "label:去向"}, {"opened": "label^:去向 · "},
                           {"nonblank": {"target": "label^:去向 · ",
                                         "orText": {"within": "window:ModelPlan", "match": "value:没有项目记录"}}},
-                          {"opened": {"within": "window:ModelPlan", "match": "title^:项目"}}])
-        self.assertEqual(chosen["j-page-subscription"]["checks"][-1],
-                         {"opened": {"within": "window:ModelPlan", "match": "title^:7天 · 每天"}})
+                          {"anyOf": [{"opened": {"within": heading, "match": "value~:个会话"}},
+                                     {"opened": {"within": "window:ModelPlan", "match": "value:没有项目记录"}}]}])
+        self.assertEqual(chosen["j-page-subscription"]["checks"][-2:],
+                         [{"opened": {"within": heading, "match": "title^:7天"}},
+                          {"absent": {"within": heading, "match": "value~:个会话"}}])
         self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"],
                          {"within": w.DECK_WINDOW, "match": ["ax:key-alert", "label:提醒", "label^:提醒 · "]})
         self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "settings-window"})
@@ -594,8 +773,15 @@ class DogfoodSeed(unittest.TestCase):
                 "skin": "teBlack", "theme": "night", "language": "zh-CN", "followsSystemLanguage": False,
                 "te": {"appearance": "night", "contrast": False, "keySounds": False, "haptics": True, "selfTest": True},
             })
-            with self.assertRaises(FileExistsError):
-                w.seed_capture_preferences(home, "silver", "en")
+            source = json.loads((ROOT / "seed-acceptance.json").read_text())
+            seed = w.acceptance_seed.load_scenario(source, "hidden")
+            d.write_files(home, seed["files"], self.NOW)
+            original = json.loads(path.read_text(encoding="utf-8"))
+            w.seed_capture_preferences(home, "silver", "en")
+            prefs = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(prefs["settings"]["subscriptions"], original["settings"]["subscriptions"])
+            self.assertEqual(prefs["settings"]["skin"], "teSilver")
+            self.assertEqual(prefs["settings"]["te"]["appearance"], "day")
 
     def test_reset_events_readdress_the_publication_or_change_nothing(self):
         import hashlib
@@ -900,6 +1086,33 @@ class RecordedPageTrees(unittest.TestCase):
                 with self.subTest(leg=leg, page=page):
                     self.run_checks(step, recorded(leg, page), self.stats(leg, page))
 
+    @staticmethod
+    def new_page(page, title):
+        """The recorded trees show Usage and Where before the #2501 layout and stay as recorded. No tree of the new pages
+        exists yet (it takes a Mac), so this puts one new conclusion line, written by hand, into the recorded synthetic one."""
+        tree = recorded("syn", page)
+        heading = nodes_of(tree, "AXHeading")[0]
+        heading["title"] = title
+        heading["children"] = [dict(heading["children"][0], value=title)]
+        return tree
+
+    def test_the_new_conclusion_lines_prove_their_own_page(self):
+        stats = self.stats("syn", "usage")
+        for title in ("7 days 20M tokens", "7 days"):
+            usage = self.new_page("usage", title)
+            self.run_checks("j-page-subscription", usage, stats)
+            with self.assertRaises(w.WalkthroughError):
+                self.run_checks("j-page-effort", usage, stats, only=("absent",))
+        where = self.new_page("where", "7 days \u00b7 0 sessions")
+        self.run_checks("j-page-breakdown", where, self.stats("syn", "where"))
+        with self.assertRaises(w.WalkthroughError):
+            self.run_checks("j-page-effort", where, stats, only=("absent",))
+        # Where's line starts with the range too: its session count keeps it from passing for Usage.
+        nodes_of(where, "AXTable")[0]["label"] = nodes_of(recorded("syn", "usage"), "AXTable")[0]["label"]
+        with self.assertRaises(w.WalkthroughError) as raised:
+            self.run_checks("j-page-subscription", where, stats, only=("opened", "absent"))
+        self.assertIn("still on screen", str(raised.exception))
+
     def test_no_recorded_tree_carries_a_dom_value_so_no_step_may_ask_for_one(self):
         for leg in LEGS:
             for page in ("quota", *PAGE_STEPS):
@@ -1010,10 +1223,10 @@ class RecordedPageTrees(unittest.TestCase):
         """No zh leg has run: every zh witness word must be the string table's own text."""
         strings = ROOT.parents[2] / "cockpit/src/strings/te"
         zh = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))["walk"]["targets"]["zh-Hans"]
-        source = {name: (strings / (name + ".ts")).read_text(encoding="utf-8") for name in ("usage", "where", "common")}
-        wanted = {  # witness target: (file, English entry, zh entry, the zh text the target starts or equals)
-            "title^:7 days · daily": ("usage", '"7d": "7 days · daily"', '"7d": "7天 · 每天"', "7天 · 每天"),
-            "title^:Projects": ("where", 'projects: "Projects"', 'projects: "项目"', "项目"),
+        source = {name: (strings / (name + ".ts")).read_text(encoding="utf-8") for name in ("where", "common")}
+        wanted = {  # witness target: (file, English entry, zh entry, the zh text the target starts, contains or equals)
+            "title^:7 days": ("common", "'7d': '7 days'", "'7d': '7天'", "7天"),
+            "value~: session": ("where", 'count: "{n} sessions"', 'count: "{n} 个会话"', "个会话"),
             "value:No projects recorded": ("where", 'noProjects: "No projects recorded"', 'noProjects: "没有项目记录"', "没有项目记录"),
             "value~:Compare only, nothing changes": ("common", 'compare: "Compare only, nothing changes', 'compare: "只是比较，不改任何设置', "只是比较，不改任何设置"),
         }
@@ -1024,7 +1237,7 @@ class RecordedPageTrees(unittest.TestCase):
         # The zh legs ask for Chinese words: no English witness text is left in the retargeted page steps.
         for step_id in PAGE_STEPS.values():
             retargeted = json.dumps(d.retarget(self.STEPS[step_id]["checks"], zh), ensure_ascii=False)
-            for english in ("daily", "Projects", "Compare only", "No projects recorded"):
+            for english in ("7 days", "session", "Compare only", "No projects recorded"):
                 self.assertNotIn(english, retargeted, step_id)
 
 

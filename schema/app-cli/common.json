@@ -184,6 +184,7 @@
         "parse_error",
         "schema_changed",
         "http_401",
+        "saved_key_refused",
         "http_403",
         "http_429",
         "http_5xx",

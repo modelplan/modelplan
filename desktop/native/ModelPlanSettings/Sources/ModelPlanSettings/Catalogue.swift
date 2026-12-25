@@ -84,6 +84,9 @@ public enum SettingsArchitecture: String, Sendable { case appleSilicon, intelUnt
 public enum SettingsDiagnosticCode: String, Sendable { case permissionDenied, unsupported, stale, cliUnavailable, readerUnavailable }
 public struct SettingsAbout: Sendable {
     public var appVersion: String, cliVersion: String
+    /// Local display metadata only. Neither field goes into diagnosticText.
+    public var buildNumber: String?
+    public var cliExecutablePath: String?
     public var macOSVersion = "unknown"
     public var enabledReaders = Set<SettingsReaderID>()
     /// Explicitly enabled runtime reader IDs; never populated from detection or local consent flags.
@@ -114,6 +117,10 @@ public struct SettingsAbout: Sendable {
         let readers = Set(SettingsReaderID.allCases.filter { enabledReaders.contains($0) }.map(\.rawValue))
             .union(enabledConnectionTools.map(\.rawValue)).sorted()
         return "app=\(diagnosticVersion(appVersion))\ncli=\(diagnosticVersion(cliVersion))\nmacOS=\(diagnosticVersion(macOSVersion))\nreaders=\(readers.joined(separator: ","))\nerrors=\(recentErrorCodes.prefix(8).map(\.rawValue).joined(separator: ","))"
+    }
+    public var displayCLIVersion: String? {
+        let value = safeVersion(cliVersion)
+        return value == "unknown" ? nil : value
     }
     public var cliStatus: SettingsText {
         switch cliState {
@@ -209,6 +216,8 @@ public struct SettingsPageContext: Sendable {
         else if v1NormalEntry { unavailableControls[.forecast] = SettingsText("Unavailable until forecasts are available.", "预测可用前不可用。") }
     }
     public var dockPlacementObservation: SettingsDockPlacementObservation?
+    /// #2997: the diagnostics file saved in this run; the export rows say where it is and offer Show in Finder.
+    public var diagnosticsExportFile: URL?
     /// G3-22: the menu-bar icon is covered (full menu bar); Settings shows how to bring it back.
     public var statusItemNotice: SettingsText?
     public var displays: [SettingsDisplayChoice] = []
@@ -229,6 +238,7 @@ public struct SettingsPageContext: Sendable {
     public var licenseNotices: [SettingsLicenseNotice] = []
     public var notificationAuthorization: NotificationAuthorization = .unavailable
     public var updateState: SettingsUpdateState = .unavailable
+    public var lastUpdateCheckDate: Date?
     public var availableUpdateVersion: String?
     public init() {}
 }
@@ -394,6 +404,8 @@ public enum SettingsCatalogue {
                     let rowAvailability = availability(key, c)
                     if let reason = c.unavailableControls[key] {
                         subtitle = reason
+                    } else if [.exportDiagnostics, .exportDiagnosticsAbout].contains(key), let file = c.diagnosticsExportFile {
+                        subtitle = savedDiagnosticsLine(file)
                     } else if rowAvailability == .unavailableWhileFloating {
                         subtitle = SettingsDockPlacementText.unavailableWhileFloating
                     } else if isTE && key == .fullscreen {
@@ -413,6 +425,13 @@ public enum SettingsCatalogue {
                 }
             }
         }
+    }
+    /// One line, in the words Finder uses for the folder.
+    private static func savedDiagnosticsLine(_ file: URL) -> SettingsText {
+        let folder = file.deletingLastPathComponent()
+        let folderName = (try? folder.resourceValues(forKeys: [.localizedNameKey]))?.localizedName ?? folder.lastPathComponent
+        let name = file.lastPathComponent
+        return SettingsText("Diagnostics file saved: \(name), in the “\(folderName)” folder.", "诊断包已存好：“\(folderName)”文件夹里的 \(name)。")
     }
     private static func normalized(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))

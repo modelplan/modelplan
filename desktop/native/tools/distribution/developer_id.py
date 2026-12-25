@@ -546,8 +546,12 @@ def verify_signed(app, record, team, run):
     check_signature(helper, team, run, identifier=HELPER_ID)
 
 
-def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None, owner_test=False, beta_cockpit=False):
+def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, update=None, owner_test=False, beta_cockpit=False,
+                 *, source_commit):
     authorize(env)
+    # #3059: the accepted commit may lie behind the head this run was dispatched at, so GITHUB_SHA does not name the source.
+    if not re.fullmatch(r'[0-9a-f]{40}', source_commit or ''):
+        raise StageError('--source-commit must be the full accepted commit SHA')
     values = validated(env, NOTARY + ('MACOS_TEAM_ID',))
     team = values['MACOS_TEAM_ID']
     state = Path(root) / STATE
@@ -618,7 +622,7 @@ def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, upda
     build = {
         'edition': 'official', 'bundleIdentifier': APP_ID,
         'version': info.get('CFBundleShortVersionString'), 'build': info.get('CFBundleVersion'),
-        'sourceCommit': env.get('GITHUB_SHA'), 'sourceRef': env.get('GITHUB_REF'), 'workflowRun': env.get('GITHUB_RUN_ID'),
+        'sourceCommit': source_commit, 'sourceRef': env.get('GITHUB_REF'), 'workflowRun': env.get('GITHUB_RUN_ID'),
         'signing': 'Developer ID Application', 'teamID': team, 'hardenedRuntime': True, 'secureTimestamp': True,
         'notarized': True, 'notaryRequestID': request, 'stapled': True, 'gatekeeper': 'accepted: Notarized Developer ID',
         # R1393-6 / D625: an owner test package may carry the updater (to show the gear lamp) but is never an update
@@ -645,6 +649,7 @@ def main(argv=None):
     parser.add_argument('--owner-test', action='store_true', help='D617: sign the owner test package (cockpit open), never published')
     parser.add_argument('--beta-cockpit', action='store_true',
                         help='D770: the beta channel release package, which opens the cockpit entry (stable keeps it closed)')
+    parser.add_argument('--source-commit', help='#3059: the accepted main commit this package was built from (notarize)')
     args = parser.parse_args(argv)
     update = update_configuration(args.update_feed_url)
     env = dict(os.environ)
@@ -665,7 +670,7 @@ def main(argv=None):
         if not args.app or not args.output:
             parser.error('--app and --output are required')
         build = notarize_app(args.app, args.output, env, root, run, update=update, owner_test=args.owner_test,
-                             beta_cockpit=args.beta_cockpit)
+                             beta_cockpit=args.beta_cockpit, source_commit=args.source_commit)
         print(json.dumps({k: build[k] for k in ('notarized', 'stapled', 'gatekeeper', 'notaryRequestID', 'archiveSHA256')}, indent=2))
 
 

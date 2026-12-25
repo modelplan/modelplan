@@ -113,6 +113,23 @@ extension RealBinaryTests {
         XCTAssertTrue(observed7)
     }
 
+    /// AUD-05: the hidden subscriptions reach a negotiated engine, which ignores a reference it has not verified.
+    func testRealCockpitCarriesTheHiddenSubscriptions() async throws {
+        let binary = try binary(); let home = try preparedFeatureHome(binary); let probe = EventProbe()
+        let client = ProcessEngineClient(configuration: configuration(binary, home: home), consumer: probe)
+        addTeardownBlock { await client.stop() }
+        _ = try await client.start()
+        _ = try await client.cockpit(hiddenSubscriptions: ["0123456789abcdef"], timeout: nil)
+        let replies = await probe.cockpits()
+        let reply = try XCTUnwrap(replies.last)
+        XCTAssertNil(reply.envelope.data.details?.effortComparisons?.hiddenSubscriptions)
+        // The engine refuses a malformed reference (invalid params), so this passes only when the list was sent.
+        do {
+            _ = try await client.cockpit(hiddenSubscriptions: ["not-a-reference"], timeout: nil)
+            XCTFail("the hidden subscriptions were not sent")
+        } catch EngineClientError.rpc(let code, _) { XCTAssertEqual(code, -32602) }
+    }
+
     func testRealCockpitHigherGenerationWaitsForAcknowledgedClear() async throws {
         let binary = try binary(); let home = try preparedFeatureHome(binary); let probe = EventProbe()
         let client = ProcessEngineClient(configuration: configuration(try proxy(home, binary: binary, mode: "cockpit-higher"), home: home), consumer: probe)

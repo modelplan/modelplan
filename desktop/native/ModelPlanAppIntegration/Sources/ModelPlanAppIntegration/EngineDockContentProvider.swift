@@ -570,6 +570,7 @@ public enum EngineDeadlineFacts {
             let confirmedIDs = Set(memberEvents.filter { $0.status == "confirmed" }.compactMap(\.confirms))
             presentation.officialResets = Self.nextOfficialResets(memberEvents, excluding: confirmedIDs, cardOnly: cardOnlyEventID)
             presentation.hasPeakRules = memberPeaks.hasRules
+            presentation.needsUser = DockCellMustAct.needsUser(codes: ladderCodes, tool: row.id)
             reasons[member.id] = presentation
             if needsKeychain { reasons[member.id]?.actionLabel = english ? "Allow reading" : "允许读取" }
             // DOCK-3.8-53 (WP-15; was D87 slice 9's Settings link): any other named cause offers one more read.
@@ -897,6 +898,7 @@ public enum EngineDeadlineFacts {
     /// Kiro's two monthly pools, Credit and Agent (D507).
     static let namedLimitKeys: Set<String> = ["mcp", "claude_gpt", "gemini_argon", "kiro_credits", "kiro_agentic_requests"]
     static func rowLabel(role:RowsRole, limitKey:String, scoped:Bool, name:String, english:Bool) -> String {
+        if let numbered = numberedShort(name, english: english) { return numbered }
         if scoped, let other = otherModelShort(name) { return other }
         if (scoped || namedLimitKeys.contains(limitKey)) && name.count <= 6 { return name }
         return quotaLabel(role, english: english)
@@ -909,6 +911,16 @@ public enum EngineDeadlineFacts {
         if name == "Other model" { return "Other" }
         if name.hasPrefix("Other model "), let n = Int(name.dropFirst("Other model ".count)) { return "Other\(n)" }
         return nil
+    }
+    /// #2988: the engine numbers a name two windows would share ("Other limit 2", "Weekly 2"); the card's column keeps
+    /// the number, so their rows stay apart.
+    static func numberedShort(_ name: String, english: Bool) -> String? {
+        guard let space = name.lastIndex(of: " "), let number = Int(name[name.index(after: space)...]) else { return nil }
+        // Compared without spaces: the engine and the app's own words space "5 hours" differently.
+        let base = name[..<space].filter { $0 != " " }
+        guard ["Otherlimit", "其他额度", "5hours", "5小时", "Session", "会话", "Daily", "每日",
+               "Weekly", "每周", "Monthly", "每月"].contains(String(base)) else { return nil }
+        return (english ? "Extra " : "额外 ") + String(number)
     }
     private static func quotaLabel(_ role:RowsRole, english:Bool) -> String {
         switch role {
@@ -934,7 +946,7 @@ public enum EngineDeadlineFacts {
             var currentReading = false, keptReading = false
             // D539: the admitted forecast can turn the ring yellow above the fixed threshold.
             let runOuts = runOutTimes(member, forecasts: source.dockContent.forecasts, now: now)
-            for window in account.windows {
+            for (engineOrder, window) in account.windows.enumerated() {
                 let current = accountCurrent && window.current && (date(window.validUntil).map { now < $0 } ?? true)
                 let period:DockQuotaPeriod
                 switch window.role {
@@ -954,6 +966,7 @@ public enum EngineDeadlineFacts {
                     (period == .week && ["main", "weekly"].contains(window.limitKey)) ||
                     (period == .month && ["main", "monthly"].contains(window.limitKey))
                 projected.isGeneral = window.modelScope == nil && window.poolKey == "main" && generalLimit
+                projected.cardOrder = engineOrder
                 if current { projected.runOutAt = runOuts[window.id] }
                 if current { currentReading = currentReading || window.remainingPercent != nil }
                 else if let kept = retainedWindow(member, window, now: now) {
@@ -967,7 +980,7 @@ public enum EngineDeadlineFacts {
         func rank(_ period:DockQuotaPeriod) -> Int {
             switch period { case .fiveHour:return 0;case .week:return 1;case .month:return 2;case .day:return 3;case .other:return 4 }
         }
-        // Canonicalize each role's tightest first for rings and the shared pin consumer.
+        // Canonicalize each role's tightest first for rings and the shared pin consumer; the card lists by `cardOrder`.
         input.windows.sort { left,right in
             if rank(left.period) != rank(right.period) { return rank(left.period) < rank(right.period) }
             let a=left.remainingPercent ?? .infinity,b=right.remainingPercent ?? .infinity

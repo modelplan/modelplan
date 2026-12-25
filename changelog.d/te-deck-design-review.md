@@ -1,0 +1,1 @@
+Fix the TE Deck design review: the Quota usage column names its period, a used-up extra window reads as used up with an empty bar, and the English overage line, unlisted-session notice and "As of" date are no longer cut (#2086).

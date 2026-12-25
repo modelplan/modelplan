@@ -200,7 +200,7 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
     def test_only_the_approved_feed_job_reads_the_key_and_only_after_notarization(self):
         self.assertNotIn('SPARKLE_ED25519_PRIVATE_KEY', self.before)
         self.assertIn('environment: macos-update', self.feed)
-        self.assertIn('needs: [build, sign]', self.feed)
+        self.assertIn('needs: [candidate, build, sign]', self.feed)
         self.assertEqual(self.text.count('secrets.SPARKLE_ED25519_PRIVATE_KEY'), 1)
         self.assertIn('SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}', self.feed)
         self.assertIn('name: modelplan-macos-developer-id', self.feed)

@@ -30,10 +30,11 @@ function aggregate(rows, keyOf) {
 }
 
 function history(accounts, where) {
-  const rows = (where ? seed.whereTokens.map((priced, account) => ({
+  const rows = (where ? where.sessionTokens.map((priced, account) => ({
     day: 0, hour: 11, account, model: 'model-a', priced,
-  })) : seed.usageLedger).filter(row => accounts[row.account]).map(row => ({
+  })) : seed.usageLedger).filter(row => accounts[row.account]).map((row, index) => ({
     ...row, source: accounts[row.account].source, subscriptionRef: accounts[row.account].ref,
+    sessionRef: (100 + index).toString(16).padStart(16, '0'),
     at: dateHour(row.day, row.hour), total: row.priced + (row.unpriced ?? 0),
   }));
   const models = {}, usage = {};
@@ -51,13 +52,13 @@ function history(accounts, where) {
         tokens: own.reduce((sum, row) => sum + row.total, 0),
         estimatedUsd: own.reduce((sum, row) => sum + row.priced, 0) / 1_000_000 };
     }
-    const sessions = entries.map((entry, index) => ({
-      title: entry.source + ' work', sessionRef: (100 + index).toString(16).padStart(16, '0'),
+    const sessions = entries.map(entry => ({
+      title: entry.source + ' work', sessionRef: entry.sessionRef,
       source: entry.source, subscriptionRef: entry.subscriptionRef, projectRef: 'p1', projectKind: 'repo',
       projectState: 'named', projectLabel: 'Workshop', model: entry.model, effort: 'high', modelApprox: false,
       costUsd: entry.priced / 1_000_000, costState: entry.unpriced ? 'partial' : 'priced',
-      firstObservedAt: where ? at(-119) : entry.at,
-      lastObservedAt: where ? at(-5) : entry.at,
+      firstObservedAt: where ? at(-where.firstObservedMinutesAgo) : entry.at,
+      lastObservedAt: where ? at(-where.lastObservedMinutesAgo) : entry.at,
       tokens: tokenCounts(entry.total), share: entry.total / total, running: Boolean(where && entry.account === 1),
     }));
     const projects = sessions.length ? [{
@@ -136,6 +137,8 @@ export function acceptanceFixture(id = 'normal') {
   data.subscriptions = data.projection.rows.flatMap(row => row.accounts.map(account => ({
     subscriptionRef: account.subscriptionRef, accounts: [{ tool: row.id, account }],
   })));
+  // Replace unread records from the capture, whose subscription and window IDs belong to its own readings.
+  data.projection.unread = { records: [] };
   const [codex] = data.projection.rows;
   if (scenario.runsOutMinutes) {
     data.details.forecasts = [{ source: codex.id, subscriptionRef: codex.accounts[0].subscriptionRef, windowId: 'five',
@@ -155,8 +158,15 @@ export function acceptanceFixture(id = 'normal') {
       schedule: { ...schedule, from: resolveTime(schedule.from), through: resolveTime(schedule.through) } }];
     codex.accounts[0].windows = codex.accounts[0].windows.filter(window => window.id === 'week');
   }
+  if (id === 'alerts') {
+    const [account] = codex.accounts;
+    const weekly = account.windows.find(window => window.id === 'week');
+    const expiresAt = Date.parse(weekly.resetsAt) < Date.parse(weekly.validUntil) ? weekly.resetsAt : weekly.validUntil;
+    data.projection.unread.records.push({ id: '1'.repeat(32), source: codex.id, subscriptionRef: account.subscriptionRef,
+      windowId: weekly.id, severity: 'critical', expiresAt });
+  }
   if (!scenario.pending) {
-    data.history = history(accounts, scenario.where);
+    data.history = history(accounts, scenario.where ? seed.where : null);
     data.details.recentSessions = data.history.usage.today.sessions.map(session => ({
       sessionRef: session.sessionRef, subscriptionRef: session.subscriptionRef, source: session.source,
       model: session.model, effort: session.effort, projectLabel: session.projectLabel,

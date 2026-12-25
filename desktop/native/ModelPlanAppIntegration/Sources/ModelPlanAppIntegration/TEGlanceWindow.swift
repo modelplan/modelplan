@@ -32,6 +32,8 @@ import QuartzCore
 @MainActor final class TEGlanceBodyView: NSView {
     var finish: TEGlanceFinish = .silver { didSet { if finish != oldValue { needsDisplay = true } } }
     private let plate = TECompactPlate()
+    /// False stands in for a Mac where the Deck material cannot be drawn (no Metal, or a failed render).
+    var usesMaterial = true
     override var isFlipped: Bool { false }
 
     override func viewDidChangeBackingProperties() {
@@ -47,12 +49,12 @@ import QuartzCore
         ]
         let glass = CGRect(x: 10, y: 50, width: bounds.width - 20, height: bounds.height - 60)
         // The signed Glance body is taller than the square frozen material reference.
-        if let image = plate.image(size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
-                                   scale: window?.backingScaleFactor ?? 1, keys: keys, glass: glass,
-                                   reflectionHeight: 352) {
+        if usesMaterial, let image = plate.image(size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
+                                                 scale: window?.backingScaleFactor ?? 1, keys: keys, glass: glass,
+                                                 reflectionHeight: 352) {
             image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         } else if let context = NSGraphicsContext.current?.cgContext {
-            TEGlancePlate.draw(in: context, size: bounds.size, finish: finish)
+            TEGlancePlate.draw(in: context, size: bounds.size, finish: finish, keys: keys)
         }
     }
 }
@@ -71,6 +73,7 @@ import QuartzCore
     func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void)
     /// Glance went away (closed or handed to the Deck): the page forgets what it showed.
     func didHide()
+    func applySettings(_ value: SettingsApplication)
     /// The page's own entry actions (its 展开 / 到完整面板 key, its last Esc, ⌘W) go here: the entry state machine.
     var route: ((TEEntry) -> Void)? { get set }
     /// The app has a Glance (the TE skin): keep a loaded page for it.
@@ -79,6 +82,7 @@ import QuartzCore
 
 extension TEGlanceContent {
     func finishDidChange() {}
+    func applySettings(_ value: SettingsApplication) {}
 }
 
 /// Glance (速览): only draws and moves. Whether it shows is decided by `TEEntryCoordinator`; every press that should

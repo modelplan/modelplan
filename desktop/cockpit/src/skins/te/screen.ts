@@ -2,6 +2,7 @@
 import { keepWhereScroll, updateWhereIndicator } from './where.js';
 import { teParams } from '../../../generated/te-params.js';
 import { nameHTML } from './label.js';
+import { teConsentWords } from '../../strings/te/consent.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teGlanceWords, tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
@@ -28,14 +29,16 @@ export function refresh(c: TE, deliveredAt: number) {
   c.tapeNow = now;
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
-  if (c.managedSubscriptions && c.model && !selected) {
+  const pending = pendingTools(c);
+  const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
+  if (c.managedSubscriptions && c.model && !selected && !focusedTool) {
     // Only a real scope change ends a held knob gesture; All staying All is not one.
     if (c.scope !== 'all') c.endKnobDrag?.();
     c.scope = 'all'; c.gap = null;
   }
   followMonth(c);
-  const pending = c.managedSubscriptions ? [] : pendingTools(c);
-  const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent);
+  const managedWaiting = !c.glance && !c.engineBusy && !c.readersOffText && c.model?.data.projection.rowsSummary?.state !== 'readers_off';
+  const detectionList = (!c.managedSubscriptions || managedWaiting) && pending.length > 0 && c.rows.every(row => row.consent);
   const glanceList = c.glance && !detectionList, single = glanceList ? glanceSingle(c.rows) : undefined;
   const allQuotaTitle = single ? c.text('quotaPrefix') + c.local(single.row.name) : glanceList && c.rows.length > PAGE_SIZE ?
     teGlanceWords[c.appearance.locale].all(c.rows.length) : !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
@@ -70,7 +73,6 @@ export function refresh(c: TE, deliveredAt: number) {
   if (c.glance) paintExpand(c);
   paintKeys(c, selected, detectionList, visible, visiblePending);
   const showingPreview = paintDot(c, key, displayedEffort);
-  const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   const firstRun = c.scope === 'all' && detectionList;
   const pageContext: PageContext = {
     model: c.model, now, appearance: c.appearance, form: c.form, range: c.range, rows: c.rows, visible, selected, models: c.models, chartModels: c.chartModels,
@@ -81,13 +83,16 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageView = c.screenPage !== 0 && open ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
-  const heading = firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
-    focusedTool ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + focusedTool.name :
-    selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
+  const pageName = tePageNames[c.appearance.locale][c.screenPage];
+  const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
+    pageName + ' · ' + (focusedTool ? teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : c.text('all')) : '';
+  const heading = waitingHeading || (firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun :
+    pageView ? pageView.heading! : focusedTool ? pageName + ' · ' + focusedTool.name :
+    selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle);
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
   const detectedHTML = firstRunHTML(c, firstRun, visiblePending);
   const showingEffortPreview = c.preview && key && !c.holdingDial;
-  let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, pending) :
+  let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, c.managedSubscriptions ? [] : pending) :
     c.more ? moreModelsHTML(c) :
     pageView && (pageView.showsFailed || !selected?.failed) && (!showingEffortPreview || pageView.overridesEffortPreview) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
@@ -116,7 +121,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
   const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
-      ${detectedHTML || rowsHTML || (c.rows.length && !offersHistory ? `<p>${c.text('noReadings')}</p>` : '')}`;
+      ${detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}`;
   // Which button of the screen holds the focus: what it does and for what, and its place among any that do the same.
   const buttonKey = ({ dataset }: HTMLButtonElement) =>
     JSON.stringify([dataset.role, dataset.act, dataset.member, dataset.window, dataset.gapRow, dataset.gapWindow]);
@@ -175,7 +180,7 @@ export function refresh(c: TE, deliveredAt: number) {
     }
     for (const mark of c.lower.querySelectorAll<HTMLElement>('[data-now-left]')) mark.style.setProperty('--te-baseline-position', mark.dataset.nowLeft + 'px');
     for (const column of c.lower.querySelectorAll<HTMLElement>('[data-role=te-usage-bar]')) {
-      column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
+      column.parentElement!.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
     }
     c.lower.dataset.html = shownLower;
     fitQuotaConclusion(c);
@@ -215,10 +220,20 @@ export function fitQuotaConclusion(c: TE) {
   // Text that only runs on after the fact is cut at the end of the line; it takes no room from the name or the window.
   const more = heading.querySelector<HTMLElement>('.te-conclusion-more');
   if (more) more.style.display = 'none';
+  const previewWord = heading.querySelector<HTMLElement>('[data-role=tape-preview-word]');
+  if (previewWord) previewWord.hidden = false;
   if (detail) {
+    const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
     detail.textContent = detail.title;
-    if (heading.scrollWidth > heading.clientWidth || name && name.scrollWidth > name.clientWidth) {
+    if (cut()) {
       detail.textContent = detail.dataset.compact!;
+      if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
+      // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
+      // The plate and "Back to now" already say this is a preview, so the word "Preview" goes last.
+      if (previewWord && detail.hasAttribute('data-announced')) {
+        for (const shorter of [detail.dataset.unpaged!, detail.dataset.brief!]) if (cut()) detail.textContent = shorter;
+        if (cut()) previewWord.hidden = true;
+      }
     }
   }
   const excess = heading.scrollWidth - heading.clientWidth;
@@ -226,7 +241,11 @@ export function fitQuotaConclusion(c: TE) {
   if (name && excess > 0) name.style.maxWidth = `${Math.max(0, name.offsetWidth - excess - 1)}px`;
   if (!more) return;
   more.style.display = '';
-  if (!more.querySelector('.te-tape-note')) return;
+  if (!more.querySelector('.te-tape-note')) {
+    // Design review #2785: a notice's detail is drawn whole or left out with its " · "; the hover title keeps it.
+    if (more.scrollWidth > more.clientWidth) more.style.display = 'none';
+    return;
+  }
   // A block line is cut at its end: without room left after the whole fact, that cut would reach the verb or the time.
   const fact = document.createRange();
   fact.setStart(heading, 0);

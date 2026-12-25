@@ -1,0 +1,1 @@
+The Codex history import no longer loses usage when Codex compresses a log that is being read again during the import. A thread that is in both the sessions and the archived folder now counts once in imported turns and folder names, and an empty compressed log is tried again instead of being taken as read.

@@ -49,7 +49,7 @@ export const teCopy = {
     signedIn: "Sign-in found · waiting for consent",
     waiting: "Waiting for consent",
     runOut: "Estimated to run out early",
-    fiveHours: "5 hours",
+    fiveHours: "5h",
     week: "Week",
     other: "Other",
     noReadings: "No readings yet",
@@ -128,6 +128,7 @@ export const teShellKeyWords = {
   en: { next: 'Page', where: 'Where' },
   'zh-CN': { next: '翻页', where: '去向' },
 } as const;
+
 export const teRangeNames = {
   en: { today: 'Today', '7d': '7 days', '30d': '30 days' },
   'zh-CN': { today: '今天', '7d': '7天', '30d': '30天' },

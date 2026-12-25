@@ -67,6 +67,13 @@ export interface CautionItem {
  readonly kind?:'stale'|'unreadable';
  /** TE reader actions use the same cause as the sentence and the last known successful reading. */
  readonly readFailure?:{cause:ReturnType<typeof unreadableCauseKey>; lastSuccessfulAt:number};
+ /** #2068: the failure behind a grey row, when the reader named one. A retained reading without one has no cause to show. */
+ readonly failure?:{name:Both;code:string;tool:string;/** A kept reading's time: the row's own `at` is the failure's. */lastSuccessfulAt?:number};
+ /** #2068: banked resets expiring soon, only when the producer listed every card; `expiresAt` is the soonest. */
+ readonly reserve?:{name:Both;count:number;expiresAt:number};
+ /** #2068: an announced reset with a published day or time. `relative` is set for a banked or by-deadline one, which keeps
+  *  the shared "in …" sentence `key` with its rounded `middle`. */
+ readonly announced?:{name:Both;schedule:{from:string;through:string;precision:string};relative?:{key:'mfd.alBankedAnn'|'mfd.alResetAnn';middle:number}};
  /** The reset moment of the window cycle. An amber forecast can pause within a cycle. */
  readonly cycle?:number;
  /** Plain facts allow each skin to format durations and occurrence times in its own layout. */
@@ -114,12 +121,16 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
  const addUnreadable=(row:WireCockpitData['projection']['rows'][number],key:string,code:string,account:typeof row.accounts[number]|null)=>{
   const s=alertSentence({kind:'unreadable',subscription:subscription(row),cause:code,tool:row.id});
   const readFailure={cause:unreadableCauseKey(code,row.id),lastSuccessfulAt:Date.parse(account?.observedAt??'')};
-  grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,at:Date.parse(account?.lastFailure?.at??''),settings:true,detail:openSettingsAction(),text:s.text,short:s.short,readFailure});
+  grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,at:Date.parse(account?.lastFailure?.at??''),settings:true,detail:openSettingsAction(),text:s.text,short:s.short,readFailure,failure:{name:subscription(row),code,tool:row.id}});
  };
  for(const {key,row,account,unstable} of members){
   if(account.valueState==='retained'){
    const at=account.observedAt?Date.parse(account.observedAt):NaN,age=Number.isFinite(at)?span((now-at)/60000):null;
-   grey.push({id:JSON.stringify(['stale',key]),stable:JSON.stringify(['stale',key]),level:'grey',topic:'read',kind:'stale',member:key,who:subscription(row),at,settings:true,detail:openSettingsAction(),text:age?both('host.alStaleAge',lang=>({s:nameOf(row,lang),age})):both('host.alStale',lang=>({s:nameOf(row,lang)}))});
+   // #2068: a real failure keeps the row listed, with or without a short cause. The row then reports that failed read, so it
+   // takes the failure's time, and the last good reading is named apart.
+   const code=account.lastFailure?.code,real=code&&isUnreadable(code)?code:null,short=real&&unreadableCauseKey(real,row.id);
+   const failed=real?{at:Date.parse(account.lastFailure!.at),failure:{name:subscription(row),code:real,tool:row.id,lastSuccessfulAt:at},...(short?{readFailure:{cause:short,lastSuccessfulAt:at}}:{})}:{};
+   grey.push({id:JSON.stringify(['stale',key]),stable:JSON.stringify(['stale',key]),level:'grey',topic:'read',kind:'stale',member:key,who:subscription(row),at,settings:true,detail:openSettingsAction(),text:age?both('host.alStaleAge',lang=>({s:nameOf(row,lang),age})):both('host.alStale',lang=>({s:nameOf(row,lang)})),...failed});
    continue;
   }
   if(account.valueState==='none'){
@@ -179,7 +190,11 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
   const from=e.schedule?Date.parse(e.schedule.from):NaN,through=e.schedule?Date.parse(e.schedule.through):NaN;
   const mid=e.schedule&&e.schedule.precision!=='date'&&Number.isFinite(from)?Number.isFinite(through)?(from+through)/2:from:null;
   const exact=exactMoment(e.schedule),at=exact??(mid===null?null:Math.round(mid/(30*60000))*30*60000);
-  list.push({id,stable,level:'blue',topic:'news',dot:'hollow',at:Date.parse(e.publishedAt),news:newsMark(e),member:m.key,text:at===null?both(bank?'mfd.alBankedSoon':'mfd.alResetSoon',lang=>({s:s(lang)})):both(bank?'mfd.alBankedAnn':'mfd.alResetAnn',lang=>({s:s(lang),at:exact===null?relativeMoment(at,{now,lang}):clockMoment(exact,{now,lang})}))});
+  // #2068: the TE list words a direct reset's published time itself. A banked or by-deadline one keeps the shared sentence:
+  // an exact moment already reads there as its clock time (#2702); only an "in …" one is counted again to the published time.
+  const designed=!bank&&e.schedule?.precision!=='deadline';
+  const announced=Number.isFinite(from)&&(designed||exact===null&&at!==null)?{announced:{name:subscription(m.row),schedule:e.schedule!,...(designed?{}:{relative:{key:bank?'mfd.alBankedAnn' as const:'mfd.alResetAnn' as const,middle:at!}})}}:{};
+  list.push({...announced,id,stable,level:'blue',topic:'news',dot:'hollow',at:Date.parse(e.publishedAt),news:newsMark(e),member:m.key,text:at===null?both(bank?'mfd.alBankedSoon':'mfd.alResetSoon',lang=>({s:s(lang)})):both(bank?'mfd.alBankedAnn':'mfd.alResetAnn',lang=>({s:s(lang),at:exact===null?relativeMoment(at,{now,lang}):clockMoment(exact,{now,lang})}))});
  }
  // D474 §3.3 / §5.1 (C7, C41): banked resets that expire within 48 hours (the shared reserveSoon rule), one amber line
  // per subscription. Counted in the list, never lit: no lamp, wash, arrow or ring; no bullet (amber words say it).
@@ -188,9 +203,10 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
  for(const m of members){
   if(m.unstable||!verified.has(m.key))continue;
   const f=cardFacts(m.key,false);if(!f)continue;
-  const n=f.items.filter(c=>reserveSoon(c.expiresAt??null,now)).length;
+  const soon=f.items.filter(c=>reserveSoon(c.expiresAt??null,now)),n=soon.length;
   if(!n)continue;
-  reserve.push({id:JSON.stringify(['cards',m.key,n]),stable:JSON.stringify(['cards',m.key]),level:'amber',topic:'reserve',member:m.key,text:both(f.partial?'host.alCardsSome':n===1?'host.alCardsOne':'host.alCardsMany',lang=>({s:nameOf(m.row,lang),n:String(n)}))});
+  const facts=f.partial?{}:{reserve:{name:subscription(m.row),count:n,expiresAt:Math.min(...soon.map(c=>Date.parse(c.expiresAt!)))}};
+  reserve.push({...facts,id:JSON.stringify(['cards',m.key,n]),stable:JSON.stringify(['cards',m.key]),level:'amber',topic:'reserve',member:m.key,text:both(f.partial?'host.alCardsSome':n===1?'host.alCardsOne':'host.alCardsMany',lang=>({s:nameOf(m.row,lang),n:String(n)}))});
  }
  // D63: a declared plan's published peak-rate window (cockpitPeaksV1), from the same time-of-day windows the CLI's
  // advice reads. Blue and list-only; a peak already over is not listed. Unlike the reset-card loop above, unstable members
