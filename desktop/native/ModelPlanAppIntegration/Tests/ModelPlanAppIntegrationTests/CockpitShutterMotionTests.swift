@@ -43,20 +43,48 @@ import XCTest
     return (Fixture(page: page, session: session, usable: usable), window)
   }
   private func web(_ window: NSWindow) throws -> WKWebView { try XCTUnwrap(window.contentView?.subviews.first as? WKWebView) }
-  private struct Sample { let frame: CGRect, bounds: CGSize, web: CGRect, zoom: CGFloat }
-  /// Samples the window every 5 ms from the toggle until it has held its final frame for 100 ms (at most 2 s).
-  private func toggleAndSample(_ fixture: Fixture, _ window: NSWindow) async throws -> [Sample] {
+  private struct Sample { let at: ContinuousClock.Instant, frame: CGRect, bounds: CGSize, web: CGRect, zoom: CGFloat }
+  /// Samples the window every 5 ms from the toggle until it has held its final frame for 100 ms (at most 2 s). `hold`
+  /// keeps the main thread busy that long once the motion has started (#3376's proof); no sample is taken until after.
+  private func toggleAndSample(_ fixture: Fixture, _ window: NSWindow, holdingMain hold: TimeInterval? = nil) async throws -> [Sample] {
     let content = try XCTUnwrap(window.contentView), view = try web(window)
-    var samples = [Sample(frame: window.frame, bounds: content.bounds.size, web: view.frame, zoom: view.pageZoom)]
+    func sample() -> Sample { .init(at: ContinuousClock.now, frame: window.frame, bounds: content.bounds.size, web: view.frame, zoom: view.pageZoom) }
+    var samples = [sample()]
     fixture.page.toggleShutter()
+    if let hold {
+      try await Task.sleep(for: .milliseconds(5)) // one turn of the run loop: the motion starts
+      blockMainThread(hold)
+      try await Task.sleep(for: .milliseconds(50)) // the motion's next step lands before the next sample
+    }
     let deadline = ContinuousClock.now + .seconds(2)
     var still = 0
     while ContinuousClock.now < deadline, still < 20 {
-      samples.append(.init(frame: window.frame, bounds: content.bounds.size, web: view.frame, zoom: view.pageZoom))
+      samples.append(sample())
       still = samples.count > 1 && samples[samples.count - 2].frame == window.frame && !fixture.page.shutterMoving && !fixture.page.shutterPending ? still + 1 : 0
       try await Task.sleep(for: .milliseconds(5))
     }
     return samples
+  }
+  private func blockMainThread(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
+  /// Back to where the measured toggle starts.
+  private func toggleBack(_ fixture: Fixture, _ window: NSWindow, to start: CGRect) async throws {
+    _ = try await toggleAndSample(fixture, window)
+    if window.frame.origin != start.origin { window.setFrameOrigin(start.origin) }
+    XCTAssertEqual(window.frame, start, "back where the toggle starts")
+  }
+  /// One toggle judged as one motion (#3376): measured again from the same state when the Mac was held. `between` judges
+  /// one try; `samples` are those of every try, so what must hold in each sample is asserted on all of them.
+  private func measureToggle(_ fixture: Fixture, _ window: NSWindow, holdingMain hold: (Int) -> TimeInterval? = { _ in nil },
+                             between: ([Sample]) -> Bool) async throws -> (motion: MotionCheck, samples: [Sample]) {
+    let start = window.frame
+    var motion = MotionCheck(motion: CockpitWindowController.shutterDuration), samples: [Sample] = []
+    while motion.needsATry {
+      if motion.isRepeat { try await toggleBack(fixture, window, to: start) }
+      let seen = try await toggleAndSample(fixture, window, holdingMain: hold(motion.verdicts.count + 1))
+      samples += seen
+      motion.record(between: between(seen), at: seen.map(\.at))
+    }
+    return (motion, samples)
   }
   private func assertNeverRescaled(_ samples: [Sample], file: StaticString = #filePath, line: UInt = #line) {
     for sample in samples {
@@ -76,18 +104,20 @@ import XCTest
     defer { fixture.page.discard() }
     try await Task.sleep(for: .milliseconds(400))
     let start = window.frame
-    let closing = try await toggleAndSample(fixture, window)
     let band = ((253 - CockpitShellLayout.closedSlabBand) * (try web(window).pageZoom)).rounded(.down)
-    for sample in closing { XCTAssertEqual(sample.frame.maxY, start.maxY, accuracy: 0.5, "attached, the top edge never moves") }
+    func partway(_ samples: [Sample]) -> Bool {
+      samples.contains { $0.frame.minY > start.minY + 1 && $0.frame.minY < start.minY + band - 1 }
+    }
+    let closing = try await measureToggle(fixture, window, between: partway)
+    for sample in closing.samples { XCTAssertEqual(sample.frame.maxY, start.maxY, accuracy: 0.5, "attached, the top edge never moves") }
     XCTAssertEqual(window.frame.minY - start.minY, band, accuracy: 0.5, "the body rose by the porthole band")
-    XCTAssertTrue(closing.contains { $0.frame.minY > start.minY + 1 && $0.frame.minY < start.minY + band - 1 },
-                  "one smooth motion, not a jump: \(closing.map(\.frame.minY))")
-    assertNeverRescaled(closing)
-    let opening = try await toggleAndSample(fixture, window)
-    for sample in opening { XCTAssertEqual(sample.frame.maxY, start.maxY, accuracy: 0.5) }
+    XCTAssertTrue(closing.motion.passed, "one smooth motion, not a jump: \(closing.motion.report); \(closing.samples.map(\.frame.minY))")
+    assertNeverRescaled(closing.samples)
+    let opening = try await measureToggle(fixture, window, between: partway)
+    for sample in opening.samples { XCTAssertEqual(sample.frame.maxY, start.maxY, accuracy: 0.5) }
     XCTAssertEqual(window.frame, start, "open again, the frame is the open one")
-    XCTAssertTrue(opening.contains { $0.frame.minY > start.minY + 1 && $0.frame.minY < start.minY + band - 1 })
-    assertNeverRescaled(opening)
+    XCTAssertTrue(opening.motion.passed, "one smooth motion on opening: \(opening.motion.report); \(opening.samples.map(\.frame.minY))")
+    assertNeverRescaled(opening.samples)
     XCTAssertEqual(failures, [])
   }
 
@@ -128,15 +158,84 @@ import XCTest
     window.setFrameOrigin(.init(x: window.frame.minX, y: fixture.usable.maxY - 50 - closedHeight))
     let before = window.frame
     let band = ((253 - CockpitShellLayout.closedSlabBand) * (try web(window).pageZoom)).rounded(.down)
-    let opening = try await toggleAndSample(fixture, window)
+    let opening = try await measureToggle(fixture, window) { samples in
+      samples.contains { $0.frame.minY < before.minY - 1 && $0.frame.minY > window.frame.minY + 1 }
+    }
     XCTAssertEqual(window.frame.maxY, fixture.usable.maxY, accuracy: 0.5, "the porthole opens to the top of the usable area")
     XCTAssertEqual(before.minY - window.frame.minY, band - 50, accuracy: 0.5, "the body came down by the shortfall only")
-    XCTAssertTrue(opening.contains { $0.frame.minY < before.minY - 1 && $0.frame.minY > window.frame.minY + 1 }, "in one motion")
-    assertNeverRescaled(opening)
+    XCTAssertTrue(opening.motion.passed, "in one motion: \(opening.motion.report); \(opening.samples.map(\.frame.minY))")
+    assertNeverRescaled(opening.samples)
     let after = window.frame
     _ = try await toggleAndSample(fixture, window)
     XCTAssertEqual(window.frame.minY, after.minY, accuracy: 0.5, "the next close keeps the body where it is")
     XCTAssertEqual(failures, [])
+  }
+
+  /// #3376, the check still refuses. Reduce Motion is the product's own way to `.immediate`: the frame changes in one
+  /// step. With the Mac held in every try the toggle is measured three times and never passes; unheld, it never passes.
+  func testG3_108ShutterMotionCheckRefusesAnImmediateToggle() async throws {
+    let (fixture, window) = try open(reduceMotion: true)
+    defer { fixture.page.discard() }
+    try await Task.sleep(for: .milliseconds(400))
+    let start = window.frame
+    let band = ((253 - CockpitShellLayout.closedSlabBand) * (try web(window).pageZoom)).rounded(.down)
+    func partway(_ samples: [Sample]) -> Bool {
+      samples.contains { $0.frame.minY > start.minY + 1 && $0.frame.minY < start.minY + band - 1 }
+    }
+    let held = try await measureToggle(fixture, window, holdingMain: { _ in 0.4 }, between: partway)
+    XCTAssertEqual(held.motion.verdicts, [.held, .held, .held], held.motion.report)
+    XCTAssertFalse(held.motion.passed, held.motion.report)
+    XCTAssertEqual(window.frame.minY - start.minY, band, accuracy: 0.5, "the toggle itself happened")
+    for attempt in 1...3 {
+      try await toggleBack(fixture, window, to: start)
+      let quick = try await measureToggle(fixture, window, between: partway)
+      XCTAssertFalse(quick.motion.passed, "toggle \(attempt): \(quick.motion.report)")
+    }
+    XCTAssertEqual(failures, [])
+  }
+
+  /// #3376, a held Mac is not a jump: the main thread held 400 ms in the first try, longer than the motion, so that try
+  /// proves nothing and the same toggle is measured again.
+  func testG3_108ShutterMotionCheckMeasuresAgainAfterAHeldTry() async throws {
+    let (fixture, window) = try open(reduceMotion: false)
+    defer { fixture.page.discard() }
+    try await Task.sleep(for: .milliseconds(400))
+    let start = window.frame
+    let band = ((253 - CockpitShellLayout.closedSlabBand) * (try web(window).pageZoom)).rounded(.down)
+    let closing = try await measureToggle(fixture, window, holdingMain: { $0 == 1 ? 0.4 : nil }) { samples in
+      samples.contains { $0.frame.minY > start.minY + 1 && $0.frame.minY < start.minY + band - 1 }
+    }
+    XCTAssertEqual(closing.motion.verdicts.first, .held, closing.motion.report)
+    XCTAssertTrue(closing.motion.passed, closing.motion.report)
+    XCTAssertEqual(window.frame.minY - start.minY, band, accuracy: 0.5, "the body rose by the porthole band")
+    XCTAssertEqual(failures, [])
+  }
+
+  /// #3376: the judgment itself, on given sample times.
+  func testG3_108MotionCheckJudgesByTheSampleTimes() {
+    let start = ContinuousClock.now
+    func times(_ milliseconds: Int...) -> [ContinuousClock.Instant] { milliseconds.map { start + .milliseconds($0) } }
+    func judged(_ between: Bool, _ at: [ContinuousClock.Instant]) -> MotionCheck {
+      var check = MotionCheck(motion: 0.25)
+      check.record(between: between, at: at)
+      return check
+    }
+    let jump = judged(false, times(0, 5, 254))
+    XCTAssertEqual(jump.verdicts, [.jumped], "every gap shorter than the motion: the product jumped")
+    XCTAssertFalse(jump.needsATry, "a jump is not measured again")
+    XCTAssertFalse(jump.passed)
+    XCTAssertEqual(judged(false, times(0, 5, 255)).verdicts, [.held], "a gap as long as the motion proves nothing")
+    XCTAssertTrue(judged(true, times(0, 5, 405)).passed, "a sample in between is the motion, whatever the gaps")
+    var always = MotionCheck(motion: 0.25)
+    while always.needsATry { always.record(between: false, at: times(0, 400)) }
+    XCTAssertEqual(always.verdicts, [.held, .held, .held], "three tries at most")
+    XCTAssertFalse(always.passed, "held in every try is no pass")
+    XCTAssertTrue(always.report.contains("[400]"), "the message prints the gaps: \(always.report)")
+    var second = judged(false, times(0, 400))
+    XCTAssertTrue(second.needsATry); XCTAssertTrue(second.isRepeat)
+    second.record(between: true, at: times(0, 5))
+    XCTAssertEqual(second.verdicts, [.held, .moved])
+    XCTAssertTrue(second.passed)
   }
 
   /// Reduce Motion: the final frame at once, on both sides.

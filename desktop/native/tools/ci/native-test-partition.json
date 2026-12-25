@@ -181,6 +181,14 @@
           "leg": "gui",
           "reason": "requires a display with more than 700 points of usable height for the full cockpit"
         },
+        "CockpitShutterMotionTests/testG3_108ShutterMotionCheckRefusesAnImmediateToggle": {
+          "leg": "gui",
+          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
+        },
+        "CockpitShutterMotionTests/testG3_108ShutterMotionCheckMeasuresAgainAfterAHeldTry": {
+          "leg": "gui",
+          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
+        },
         "CommunityCockpitEntryTests/testG3_108NormalEntryShutterMovesOnlyWhereTheOwnerAsked": {
           "leg": "gui",
           "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
