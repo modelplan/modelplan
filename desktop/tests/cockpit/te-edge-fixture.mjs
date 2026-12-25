@@ -203,6 +203,8 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     for (const [index, { id, name }] of countOnlyTools.entries()) {
       const tool = data.projection.rows[index];
       Object.assign(tool, { id, vendorKey: id, name: { en: name, zh: name } });
+      // Plan windows only: in All, a used-up model window takes the usage column, and these rows are here to show counts.
+      tool.accounts[0].windows = tool.accounts[0].windows.filter((window, at, windows) => windows.findIndex(other => other.role === window.role) === at);
       for (const window of tool.accounts[0].windows)
         if (window.role === 'weekly') Object.assign(window, { resetsAt: at((3 + index) * 24 * 60), remainingPercent: 64 - index * 12 });
     }
