@@ -749,6 +749,7 @@ hosted macOS slots and nothing merged for two and a half hours. D488's rule for 
 
 ## Affected GUI tests on PRs, full suite in the queue and nightly (D169)
 
+(Since #3053 the pull request's own Mac job also runs the GUI classes that name a changed type: see "Pull request Mac job".)
 Owner decision D169 (2026-11-11). `pull_request` events never start a GUI leg; a ready PR head gets
 `native-headless`, `app-smoke` and the Linux jobs. The coordinator's dispatcher starts the GUI leg
 with a `desktop` dispatch (`gui=true`), one at a time. On an ordinary branch that dispatch runs
@@ -889,13 +890,42 @@ the harness files and the verifier it runs are `main`'s.
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
-   It builds once, runs the headless leg and the `desktop/native` checks and the tests of the touched packages, and then
+   It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
+   and the tests of the touched packages, and then
    makes the [design captures](design-captures.md) when the pull request needs them. Compile, contract checks and tests
    block. Captures are a report: none of their steps fails this job, and they have 35 minutes of their own on top of the
    90 for compile and tests.
 3. **`mac / verdict`** (Linux, the only job with `statuses: write`, runs no repository code) watches the `Build` step
    and posts the commit status `mac-compile` as soon as it ends.
 4. **`design captures (report only)`** shows whether the captures were made. Red there fails nothing else.
+
+**GUI classes in this job (#3053).** Directly after the headless leg, on the same build,
+`desktop/native/tools/ci/pr-gui-classes.sh` runs the window-server classes of the app integration tests that name a type the
+pull request changes. A red one fails the job, and so blocks the merge. A hosted `macos-15` has a window server.
+
+- **Selection.** `gui_test_selection.py types` reads the diff against the merge base. A type counts when a changed or removed line
+  lies in its top-level declaration; a changed private declaration, or an extension of a type from outside the repository, stands
+  for every visible type of its file. The classes of a changed test file run too. Resources, workflows and documents
+  declare no type and pick nothing; the main train still runs every class.
+- **No selection possible.** An unreadable merge base or diff, an empty diff or more than 300 changed Swift files asks for the whole
+  hosted GUI share, up to the time cap. It never becomes "nothing to run".
+- **What must have run.** Exactly the selected classes, checked by `native_test_partition.py verify` as on the hosted GUI leg. A
+  selected class that is missing from the built suite is an error. The two `ownerGui` classes cannot run on a hosted Mac; the
+  result names them when they were selected.
+- **Time cap.** The step ends within 5 minutes (`GUI_SECONDS`, 280, plus the clean-up). The closest classes run first: the changed test
+  classes, then those that name a type few others name. A class that did not finish is named in the result line, does not
+  fail the job and stays in the train. A failure seen before the cap is red, also in a class that did not finish. So is a run without
+  output for 90 seconds when the cap stops it, and a cap reached before one class finished.
+  Measured on hosted Macs (run 51755245200, 2026-12-25): the replay of #2864, the heaviest of the last 61 pull requests with Swift
+  changes, took 281 s; 61 classes ran and 23 were named as not fitting. Half of the 61 need under half a minute by the test
+  times of a hosted run.
+- **Unstable classes.** `desktop/native/tools/ci/gui-unstable.json` lists classes that are unstable on hosted Macs. This job does not run
+  them and names them with their issue and end date. An entry needs `issue`, `until` (YYYY-MM-DD) and `evidence` (the link of
+  a run); `native_test_partition.py check` is red without them. After the end date the class blocks again. The job reads the
+  list from `main`, so a pull request cannot excuse its own failure; an invalid list excuses nothing.
+- **Result line.** `GUI classes: N ran, M left out; ...` stands in the job summary and as a notice of `mac pr result`, which is red when
+  a green Mac job gives no such line.
+- **The train keeps the full GUI leg**, with every class that this job left out.
 
 **What the gate asks for.** For a head that needs the Mac, `modelplan-gates` requires the status `mac-compile` and,
 because that status comes right after the build, the success of the newest `mac / build` job of this pull request and

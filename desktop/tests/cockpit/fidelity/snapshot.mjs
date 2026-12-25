@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// One command to snapshot the approved prototype (D815, #2640): node snapshot.mjs [<directory>]  (default: $TE_PROTO_DIR).
-// snapshot/source.json names the only approved file and its sha256; any other file is refused before it is copied. The prototype is an
+// One command to snapshot the pinned prototype (D815, #2640): node snapshot.mjs [<directory>]  (default: $TE_PROTO_DIR).
+// snapshot/source.json names the only pinned file and its sha256; any other file is refused before it is copied. The prototype is an
 // unreleased design, so the copy is gitignored (AGENTS.md). This tool never writes source.json. Exit 3: no directory or no file there.
 import { chmodSync, copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';

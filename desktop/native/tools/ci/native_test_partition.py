@@ -26,10 +26,13 @@ pair of legs proves the union is the whole suite and nothing ran twice or not at
 D169: `--only` narrows a leg to the classes gui_test_selection.py picked for a branch dispatch. The
 leg still verifies that it ran exactly that narrowed share; trusted-mac.yml passes it only on a branch
 dispatch, so the merge queue and the nightly main run always run and verify the whole share.
+The pull request's own Mac job narrows with `--only` too (#3053, pr-gui-classes.sh) and adds `--require-selected`: a
+selected class that the source declares but the built suite lacks is an error there, not a class to pass over.
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -102,6 +105,44 @@ def trusted_frozen(root: Path, ref: str | None = None) -> dict:
     ref = ref or os.environ.get("ROCKET_FROZEN_BASE_REF") or DEFAULT_FROZEN_REF
     shown = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{FROZEN_PATH}"], capture_output=True, text=True)
     return json.loads(shown.stdout) if shown.returncode == 0 else {}
+
+
+UNSTABLE_PATH = "desktop/native/tools/ci/gui-unstable.json"
+
+
+def unstable_entries(data: object) -> dict[str, dict]:
+    """The GUI classes that are unstable on hosted Macs and so do not block a pull request (#3053). Every entry names an issue,
+    an end date and its evidence; one bad entry makes the whole list invalid. After the end date the class blocks again."""
+    if not isinstance(data, dict) or data.get("schemaVersion") != 1 or not isinstance(data.get("classes"), dict):
+        raise PartitionError(f"{UNSTABLE_PATH}: needs schemaVersion 1 and a classes object")
+    for name, rule in data["classes"].items():
+        rule = rule if isinstance(rule, dict) else {}
+        until, evidence = rule.get("until"), rule.get("evidence")
+        if type(rule.get("issue")) is not int or rule["issue"] < 1:
+            raise PartitionError(f"{UNSTABLE_PATH}: {name} needs an issue number")
+        try:
+            if not re.fullmatch(r"\d{4}-\d\d-\d\d", until):
+                raise ValueError
+            datetime.date.fromisoformat(until)
+        except (TypeError, ValueError):
+            raise PartitionError(f"{UNSTABLE_PATH}: {name} needs an end date, until: YYYY-MM-DD") from None
+        if not isinstance(evidence, str) or not re.search(r"/actions/runs/\d+", evidence):
+            raise PartitionError(f"{UNSTABLE_PATH}: {name} needs evidence, the link of a run where it was unstable")
+        if set(rule) != {"issue", "until", "evidence"}:
+            raise PartitionError(f"{UNSTABLE_PATH}: {name} holds an unknown key")
+    return data["classes"]
+
+
+def unstable_problems(root: Path, manifest: dict) -> list[str]:
+    if not (root / UNSTABLE_PATH).exists():
+        return []  # no list excuses no class
+    try:
+        entries = unstable_entries(json.loads((root / UNSTABLE_PATH).read_text()))
+    except (PartitionError, OSError, ValueError) as error:
+        return [str(error) if isinstance(error, PartitionError) else f"{UNSTABLE_PATH}: unreadable ({type(error).__name__})"]
+    pkg = package(manifest, "app-integration")
+    gui = set(source_classes(root, pkg)) - set(pkg["headless"])
+    return [f"{UNSTABLE_PATH}: {name} is no GUI class of app-integration" for name in sorted(set(entries) - gui)]
 
 
 def load_rocket_report(manifest: dict, frozen: dict, require_reasons: bool = False) -> None:
@@ -711,6 +752,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--list", required=True, type=Path, help="`swift test list` output")
         if name == "plan":
             p.add_argument("--args", required=True, type=Path, help="write swift test arguments, one per line")
+            p.add_argument("--require-selected", action="store_true", help="#3053: fail when a class of --only has tests in the source but none in the built suite")
         else:
             p.add_argument("--log", required=True, type=Path, help="the leg's swift test output")
         p.add_argument("--only", help="D169: full (default), none, or comma-separated classes of the test module")
@@ -729,7 +771,7 @@ def main(argv: list[str] | None = None) -> int:
             proposed_rocket = {key: pkg["rocketReport"] for key, pkg in manifest["packages"].items()}
         load_rocket_report(manifest, trusted_frozen(repo, ns.rocket_frozen_ref))
         if ns.command == "check":
-            errors = check(ns.root, manifest, proposed_rocket=proposed_rocket)
+            errors = check(ns.root, manifest, proposed_rocket=proposed_rocket) + unstable_problems(ns.root, manifest)
             if errors:
                 print("\n".join(errors), file=sys.stderr)
                 return 1
@@ -750,6 +792,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             args, expected, summary = plan(pkg, listed, ns.leg, parse_only(ns.only))
         if ns.command == "plan":
+            only = parse_only(ns.only)
+            if ns.require_selected and only is not None:
+                absent = sorted(set(unlisted_classes(repo, pkg, expected, ns.leg)) & set(only))
+                if absent:
+                    raise PartitionError("selected GUI classes absent from the built suite: " + ", ".join(absent))
             ns.args.write_text("".join(a + "\n" for a in args))
             print(json.dumps({"leg": ns.leg, **summary}))
             return 0

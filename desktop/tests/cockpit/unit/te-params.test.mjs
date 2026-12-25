@@ -289,14 +289,14 @@ test('D833: knob addendum: the tune-on-device values are listed and exist', () =
 
 test('D833: the table records the sha256 of the frozen prototype, which is not in the repository', () => {
   const src = JSON.parse(readFileSync(resolve(here, '../fidelity/snapshot/source.json'), 'utf8'));
-  // #2640: source.json is the approved reference; its parameterTable records what the table was read from (reference.mjs says when it may lag).
+  // #2640: source.json is the pinned prototype; its parameterTable records what the table was read from (reference.mjs says when it may lag).
   assert.deepEqual(recordedHashProblems(table(), src), []);
-  assert.equal(table().source.sha256, src.sha256, 'regenerate the table from the approved reference');
+  assert.equal(table().source.sha256, src.sha256, 'regenerate the table from the pinned prototype');
   assert.match(table().source.sha256, /^[0-9a-f]{64}$/);
   assert.ok(!JSON.stringify(table()).includes('<html'));
 });
 
-// The approved file in TE_PROTO_DIR (hash checked), else the local snapshot. A directory that does not give the approved file fails, never skips.
+// The pinned file in TE_PROTO_DIR (hash checked), else the local snapshot. A directory that does not give the pinned file fails, never skips.
 const prototype = () => {
   if (!process.env[DIR_ENV]) return assertApproved(SNAPSHOT);
   const found = resolvePrototype(readReference(), process.env[DIR_ENV]);
