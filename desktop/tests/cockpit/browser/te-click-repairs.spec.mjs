@@ -5,7 +5,7 @@ import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
 const role = (page, name) => page.locator(`[data-role="${name}"]`);
-const effort = (page, name) => page.locator(`[data-act="effort:${name}"]`);
+const effort = (page, name) => page.locator(`[data-role=te-detent-key][data-act="effort:${name}"]`);
 const title = page => page.locator('.te-screen > .te-top .te-screen-title');
 const guide = page => page.locator('.te-tour');
 

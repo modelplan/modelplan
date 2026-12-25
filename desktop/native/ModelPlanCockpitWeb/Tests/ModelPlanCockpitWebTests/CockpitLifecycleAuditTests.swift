@@ -729,7 +729,8 @@ import ModelPlanWire
     XCTAssertEqual(failures, [])
   }
 
-  /// #2624: the Deck pressed for on another display goes to its attached place there at once and stays open.
+  /// #2624: the Deck pressed for on another display goes to its place there at once and stays open. The detach key made no
+  /// place, so that is the one under the mark.
   func testGoHomePutsADraggedDeckAtItsAttachedPlaceWithoutClosingIt() async throws {
     let rig = try deckRig(reduceMotion: false), page = rig.page
     defer { page.discard() }
@@ -868,7 +869,7 @@ import ModelPlanWire
     rig.drain()
     let usable = try XCTUnwrap(NSScreen.main).visibleFrame
     let glance = CGRect(x: usable.midX - 176, y: usable.maxY - 406, width: 352, height: 396)
-    session.nextGlance = glance // the console sets it around the open only
+    session.nextGlance = .glanceExpand(glance) // the console sets it around the open only
     page.open()
     session.nextGlance = nil
     XCTAssertNil(session.glanceGrown, "the open waits for the clear")

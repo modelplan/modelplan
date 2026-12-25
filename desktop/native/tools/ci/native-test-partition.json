@@ -64,6 +64,8 @@
         "ConsentHostDisplayTests",
         "D380ZCodeKeychainJourneyTests",
         "D726ReaderRouteJourneys",
+        "DesignCapture3051",
+        "DesktopNoticeClickTests",
         "DockCodexRuntimeRealServerTests",
         "DockFaceIdleBudgetTests",
         "DockHoverExplanationTests",
@@ -134,6 +136,10 @@
         "DockAccessibilityFrameTests": "signature, Keychain or a system permission of the signed app"
       },
       "allowedSkips": {
+        "DesignCapture3051/testHostedDesignCapture3051WidgetStates": {
+          "leg": "headless",
+          "reason": "requires the output directory set by the hosted design-captures workflow"
+        },
         "CockpitD88AttachmentTests/testD88AttachedOffersDetachAndAnOutsideClickClosesIt": {
           "leg": "gui",
           "reason": "requires NSScreen.main to place and exercise the attached cockpit window"
@@ -369,6 +375,10 @@
         "DockCodexRuntimeRealServerTests/testSameRuntimeMemberUpdatesTheOpenCard": {
           "leg": "headless",
           "reason": "requires the real synthetic-test CLI supplied and required by the U11 workflow"
+        },
+        "TEApprovedBehaviourTests/testWidgetDrawnOffScreenAtTwoTimesTakesTheTwoTimesPlate": {
+          "leg": "gui",
+          "reason": "requires a Metal device to draw the widget plate at 2x; skips only when no device is available"
         },
         "TEGeneralSectionTests/testCaptureGeneralWhenRequested": {
           "leg": "gui",

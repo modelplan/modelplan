@@ -86,20 +86,20 @@ final class TEWidgetLayoutTests: XCTestCase {
                 if dark { XCTAssertLessThan(body, 0.12, message) }
                 else { XCTAssertGreaterThan(body, 0.50, message) }
                 if hasMetal {
-                    let plate = try XCTUnwrap(unshaded.image(size: view.bounds.size, radius: 9, dark: dark, scale: 1, keys: []))
+                    let plate = try XCTUnwrap(unshaded.image(.widget(dockedTo: .maxXEdge), size: view.bounds.size, radius: 9,
+                                                               dark: dark, scale: 1, keys: []))
                     let reference = try sRGBBytes(XCTUnwrap(plate.cgImage(forProposedRect: nil, context: nil, hints: nil)))
                     XCTAssertEqual(body, luminance(bodyX, bodyY, in: reference), accuracy: 0.005, message)
                     let x = side / 2
-                    XCTAssertLessThan(luminance(x, 23), 0.85 * luminance(x, 23, in: reference), message)
-                    XCTAssertLessThan(luminance(side - 3, 13), 0.85 * luminance(side - 3, 13, in: reference), message)
-                    // Sample the first cell at its outer edge, clear of labels and glyphs.
+                    // The slot around the cap: the first point outside it.
+                    XCTAssertLessThan(luminance(x, 22), 0.5 * luminance(x, 22, in: reference), message)
+                    XCTAssertLessThan(luminance(side - 4, 13), 0.5 * luminance(side - 4, 13, in: reference), message)
+                    // Docked to the right edge: the plate reaches the screen edge at full tone.
+                    XCTAssertEqual(luminance(side - 1, height - 5), luminance(side - 6, height - 5), accuracy: 0.08, message)
+                    // Sample the first cell at its outer edge, clear of labels and glyphs: one lit line, then flat black glass.
                     let bottom = 26 + side
-                    let ribShade = (2..<side - 2).reduce(0.0) { shade, x in
-                        shade + luminance(x, bottom, in: reference) - luminance(x, bottom)
-                    }
-                    XCTAssertGreaterThan(ribShade, 0, message)
                     XCTAssertGreaterThan(luminance(2, 26), luminance(2, 29), message)
-                    XCTAssertGreaterThan(luminance(2, 29), luminance(2, bottom - 4), message)
+                    XCTAssertEqual(luminance(2, 29), luminance(2, bottom - 4), accuracy: 0.003, message)
                 }
                 let keycap = luminance(11, 13)
                 let rocket = (7..<19).flatMap { y in

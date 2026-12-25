@@ -117,8 +117,9 @@ type readerState struct {
 	GrantKey           string                 `json:"grantKey"`
 	AttemptedAt        time.Time              `json:"attemptedAt"`
 	NextAttemptAt      time.Time              `json:"nextAttemptAt"`
-	IntervalMinutes    int                    `json:"intervalMinutes"`
 	Failures           int                    `json:"failures"`
+	// ChangedAt: when a read last found the numbers moved, one of the rhythm's signals.
+	ChangedAt time.Time `json:"changedAt,omitempty"`
 	// LocalBackoff: the latest read stopped at the credential, before any provider request.
 	// A later credential outcome overlays the entry, so this is kept apart from it, and a
 	// cache without it keeps its deadline: only recorded proof waives a back-off.
@@ -127,9 +128,9 @@ type readerState struct {
 	// no provider, so it retries on its own short, bounded schedule and leaves Failures alone; past
 	// the bound it is an ordinary failure. Any other result, or an unlock, starts it again.
 	KeychainRetries int `json:"keychainRetries,omitempty"`
-	// EarlyFloorAt (G3-103): the earliest an early re-read after a new sign-in or grant may go,
-	// recorded with each failure: the five-minute floor and any provider Retry-After. Only the
-	// failure back-off is shortened. A cache without it keeps its deadline.
+	// EarlyFloorAt: the earliest any re-read may go, recorded with each read: the five-minute floor
+	// and any provider Retry-After. An explicit refresh (#3166) and a re-read after a new sign-in or
+	// grant (G3-103) wait for this alone. A cache without it keeps its deadline.
 	EarlyFloorAt time.Time     `json:"earlyFloorAt,omitempty"`
 	NextProfile  int           `json:"nextProfile"`
 	Entries      []readerEntry `json:"entries"`
@@ -145,6 +146,9 @@ type readerContext struct {
 type readerOutcome struct {
 	Entry      readerEntry
 	Invalidate bool
+	// Proven: a failed read whose changed login was proven to be the last reading's own account. The
+	// kept reading is bound to that login from now on.
+	Proven     *readerMetadata
 	RetryAfter time.Time
 	// Hidden: the account is hidden in the app; Entry only names it (hidden_account.go).
 	Hidden bool
@@ -244,15 +248,6 @@ func loadReaderState(cache, provider string) (*readerState, error) {
 	return &s, nil
 }
 
-// deadline is this state's own next attempt, zero when the read that recorded it gave its
-// reservation back (readinglease.go). The reader-attempt file is a separate gate.
-func (s *readerState) deadline(cache string) time.Time {
-	if readingReleased(cache, s.Provider, s.AttemptedAt) {
-		return time.Time{}
-	}
-	return s.NextAttemptAt
-}
-
 func saveReaderState(cache string, s *readerState) error {
 	path := readerPath(cache, s.Provider)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -278,7 +273,7 @@ func managedDue(p Paths, provider string, now time.Time) bool {
 	}
 	g, _ := readerAllowed(p, provider)
 	early := s.retryEarly(p, provider, g, now)
-	return (early || !now.Before(s.deadline(p.Cache)) && readerAttemptDue(p.Cache, provider, now)) && nativeReaders[provider].budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
+	return (early || !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)) && nativeReaders[provider].budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
 }
 
 // retryEarly (G3-103): after failed reads the back-off grows to an hour, and a user who signs in
@@ -372,17 +367,24 @@ func (s *readerState) earlyNext(cache, provider string) (time.Time, bool) {
 	return next.UTC(), true
 }
 
-// manualRetryAt advances a recorded Claude failure to the existing floor
-// and any provider Retry-After.
+// manualRetryAt is when a refresh the user asked for may go (#3166): the five-minute floor, any
+// provider Retry-After and a reservation that is not this reader's own deadline. The rhythm and a
+// failure back-off do not hold it. A read that stopped at the credential keeps its back-off, so
+// that a refresh opens a sign-in or the Keychain no more often than before; Claude's local
+// failures kept their early retry.
 func (s *readerState) manualRetryAt(cache, provider string) (time.Time, bool) {
-	if provider == "claude" && s.Failures > 0 {
-		for _, entry := range s.Entries {
-			if entry.AttemptedAt.Equal(s.AttemptedAt) && entry.LastFailure != nil && localReaderFailure(entry.LastFailure.Code) {
-				return s.earlyNext(cache, provider)
-			}
-		}
+	credential := s.KeychainRetries > 0 || s.LocalBackoff
+	if credential && !(provider == toolid.Claude && s.localFailure()) {
+		return time.Time{}, false
 	}
-	return time.Time{}, false
+	return s.earlyNext(cache, provider)
+}
+
+// localFailure: the newest attempt failed in transport, local data or parsing.
+func (s *readerState) localFailure() bool {
+	return s.Failures > 0 && slices.ContainsFunc(s.Entries, func(e readerEntry) bool {
+		return e.AttemptedAt.Equal(s.AttemptedAt) && e.LastFailure != nil && localReaderFailure(e.LastFailure.Code)
+	})
 }
 
 // earlyEligible is retryEarly without the five-minute floor, so the desktop scheduler can plan
@@ -506,7 +508,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return err
 	}
 	origState := cloneReaderState(s)
-	due := !now.Before(s.deadline(p.Cache)) && readerAttemptDue(p.Cache, provider, now)
+	due := !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
 	if s.unlockedSince(p) {
 		s.KeychainRetries = 0
@@ -722,6 +724,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if e.Status != "ok" {
 		if !out.Invalidate && e.Account == nil && e.ErrorCode != "not_signed_in" {
 			e.Account, e.Metadata, e.Admission = previous.Account, previous.Metadata, previous.Admission
+			if out.Proven != nil && e.Account != nil {
+				e.Metadata = *out.Proven
+			}
 		}
 		if e.CredentialReadState == keychainTemporary {
 			s.KeychainRetries = min(s.KeychainRetries+1, keychainRetryLimit+1)
@@ -745,29 +750,19 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		s.NextAttemptAt = now.Add(wait).UTC()
 	} else {
 		s.Failures, s.KeychainRetries = 0, 0
-		interval := 5
-		if sameReaderValues(previous.Account, e.Account) {
-			switch s.IntervalMinutes {
-			case 5:
-				interval = 10
-			case 10:
-				interval = 15
-			case 15, 30:
-				interval = 30
-			}
+		if !sameReaderValues(previous.Account, e.Account) {
+			s.ChangedAt = now.UTC()
 		}
-		s.IntervalMinutes = interval
-		s.NextAttemptAt = now.Add(time.Duration(interval) * time.Minute).UTC()
+		// The stored deadline, the reservation and a shared budget hold the floor alone; the
+		// rhythm is worked out when asked (deadline).
+		s.NextAttemptAt = now.Add(readerFloor).UTC()
 	}
 	if out.RetryAfter.After(s.NextAttemptAt) {
 		s.NextAttemptAt = out.RetryAfter.UTC()
 	}
-	s.EarlyFloorAt = time.Time{}
-	if e.Status != "ok" {
-		s.EarlyFloorAt = now.Add(5 * time.Minute).UTC()
-		if out.RetryAfter.After(s.EarlyFloorAt) {
-			s.EarlyFloorAt = out.RetryAfter.UTC()
-		}
+	s.EarlyFloorAt = now.Add(readerFloor).UTC()
+	if out.RetryAfter.After(s.EarlyFloorAt) {
+		s.EarlyFloorAt = out.RetryAfter.UTC()
 	}
 	if entryIndex < 0 {
 		s.Entries = append(s.Entries, e)
@@ -933,7 +928,12 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 			in.Sources = append(in.Sources, rows.SourceState{ToolID: provider, Source: "native:" + provider, Status: "unavailable", ErrorCode: "other"})
 			s = &readerState{}
 		}
-		nextAttempt, budgetKnown := managedReaderNext(p.Cache, provider, s.deadline(p.Cache))
+		// The row's cooldown gates the refresh the user asks for, which the rhythm does not hold.
+		held, ok := s.manualRetryAt(p.Cache, provider)
+		if !ok {
+			held = s.storedDeadline(p.Cache)
+		}
+		nextAttempt, budgetKnown := managedReaderNext(p.Cache, provider, held)
 		grantKey := lookupReaderHash(p.Cache, provider+":grant", g.Generation)
 		generationChanged := (s.GrantKey != "" || len(s.Entries) != 0 || len(s.PendingAttempts) != 0) && (grantKey == "" || s.GrantKey != grantKey)
 		for index, profile := range g.Profiles {
@@ -1255,7 +1255,7 @@ func forgetReaderLocked(cache, provider string) error {
 		return err
 	}
 	// Also migrate a reservation written by an older reader before purging it.
-	if err := reserveReaderAttempt(cache, provider, s.deadline(cache)); err != nil {
+	if err := reserveReaderAttempt(cache, provider, s.storedDeadline(cache)); err != nil {
 		return err
 	}
 	if err := os.Remove(readerPath(cache, provider)); err != nil && !os.IsNotExist(err) {

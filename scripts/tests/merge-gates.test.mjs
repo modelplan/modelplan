@@ -2208,6 +2208,37 @@ test("#2802: a rebuilt list of 300 files classifies CI files from their patches,
   }, { firstPaths: [".github/actions/x/action.yml", "scripts/mac-compile/tool.mjs", ...Array.from({ length: 300 }, (_, i) => `docs/${i}.md`)] });
 });
 
+test("#2966: a head that merged main is judged by its own files, not by the older base.sha", async () => {
+  const gate = "scripts/mac-compile/tool.mjs";
+  for (const [restored, state] of [[false, R.SUCCESS], [true, R.PENDING]]) await gateReplay(async ({ replay, git, dir, base, pulls, refs, setRefs, intercept, posts }) => {
+    pulls.splice(1);
+    const commit = (path, text, ...parents) => {
+      mkdirSync(join(dir, dirname(path)), { recursive: true });
+      writeFileSync(join(dir, path), text);
+      git("add", path);
+      return git("commit-tree", git("write-tree"), "-m", path, ...parents.flatMap((p) => ["-p", p]));
+    };
+    git("read-tree", base);
+    const old = pulls[0].base.sha = commit(gate, "old", base);
+    const main = commit(gate, "new", old);
+    git("update-ref", "refs/heads/main", main);
+    let head = commit("docs/a.md", "own", old, main);
+    if (restored) head = commit(gate, "old", head);
+    pulls[0].head.sha = head;
+    const group = git("commit-tree", `${head}^{tree}`, "-m", "group 7", "-p", main, "-p", head);
+    setRefs([{ ...refs[0], object: { sha: group } }]);
+    intercept((path, query) => {
+      if (path === "/issues/7/comments") return [];
+      if (path.startsWith("/compare/")) return { files: git("diff", "--name-only", path.slice(9)).split("\n").filter(Boolean).map((name) => file(name)) };
+      if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: R.QUEUE_WORKFLOWS.map((name, i) => qrun(name, "success", 100 + i, "completed", { head_sha: group, head_branch: refs[0].ref.slice(11) })) };
+    });
+    const r = await replay(undefined, "workflow_dispatch", { wake: "1" });
+    assert.equal(posts.get(head), state, r.out);
+    const queued = await replay(undefined, "workflow_dispatch", { group_sha: group });
+    assert.equal(posts.get(group) === R.SUCCESS, !restored, queued.out);
+  });
+});
+
 test("2311: an unreadable PR head cannot cache a green result that bypasses D493", async () => {
   await gateReplay(async ({ replay, headRun, statuses, posts, pulls, first, setRefs, intercept, evaluationFile, dir }) => {
     setRefs([]);
@@ -2265,6 +2296,7 @@ test("2323: an unreadable carry proof withdraws green and recovery counts the ca
       intercept((path) => {
         if (path === "/issues/7/comments") return comments;
         if (path === "/actions/runs") return { workflow_runs: [anchor] };
+        if (path === `/compare/${main}...${head}`) return { files: [file("scripts/tool.mjs")] };
         if (path === "/pulls/7/comments") return [];
         if (path === "/graphql") return { data: { repository: { pullRequest: { reviewThreads: {
           totalCount: 0, nodes: [], pageInfo: { hasNextPage: false },
@@ -3294,21 +3326,21 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   const wrong = ok(body("ccusage"), kimi);
   assert.equal(wrong.state, R.FAILURE);
   assert.match(wrong.why, /per-tool reference \(D507\): cli\/internal\/quota\/kimi\.go \(kimi\/quota or kimi\/credential\) needs a Ported from line with it as destination, citing CodexBar Sources\/CodexBarCore\/Providers\/Kimi/);
-  // codex quota: Pulse is primary, TokenMonitor the secondary; the secondary needs a deviation naming the primary
+  // codex quota: CodexBar is primary, Pulse the secondary (#3171); the secondary needs a deviation naming the primary
   const codex = ["cli/internal/quota/codexaccount.go"];
-  assert.equal(ok(body("Pulse", "none", codex), codex).state, R.SUCCESS);
-  const second = ok(body("TokenMonitor", "none", codex), codex);
+  assert.equal(ok(body("CodexBar", "none", codex), codex).state, R.SUCCESS);
+  const second = ok(body("Pulse", "none", codex), codex);
   assert.equal(second.state, R.FAILURE);
-  assert.match(second.why, /cites only the secondary: add a Deviations line naming Pulse and why/);
-  assert.equal(ok(body("TokenMonitor", "not Pulse's app-server probe because TokenMonitor retries the binary candidates", codex), codex).state, R.SUCCESS);
-  assert.equal(ok(body("TokenMonitor", "we keep the old retry because the binary may move", codex), codex).state, R.FAILURE, "the deviation must name the primary");
+  assert.match(second.why, /cites only the secondary: add a Deviations line naming CodexBar and why/);
+  assert.equal(ok(body("Pulse", "not CodexBar's sign-in fallback because Pulse treats 403 like 401", codex), codex).state, R.SUCCESS);
+  assert.equal(ok(body("Pulse", "we keep the old retry because the binary may move", codex), codex).state, R.FAILURE, "the deviation must name the primary");
   // Tokei is never a primary or secondary for code
   assert.equal(ok(body("Tokei"), kimi).state, R.FAILURE);
   // the vendor client is the primary for ZCode reset cards
   const reset = ["cli/internal/quota/zcode_reset.go"];
   assert.equal(ok(body("ZCode", "none", reset), reset).state, R.SUCCESS);
   assert.equal(ok(body("CodexBar", "none", reset), reset).state, R.FAILURE);
-  // a path in two aspects passes with either primary (claude credential agent: CodexBar, quota: Pulse)
+  // a path in two aspects passes (claude credential agent: credential and quota, both CodexBar)
   const agent = ["cli/internal/quota/claude_credential_agent.go"];
   assert.equal(ok(body("CodexBar", "none", agent), agent).state, R.SUCCESS);
   // 1410-8: evidence is per changed file: a citation naming another destination does not cover the file
@@ -3317,7 +3349,7 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   assert.match(other.why, /minimax\.go .* needs a Ported from line with it as destination/);
   assert.equal(ok(body("CodexBar", "none", [KIMI, "cli/internal/quota/minimax.go"]), [KIMI, "cli/internal/quota/minimax.go"]).state, R.SUCCESS);
   assert.equal(ok(body("CodexBar", "none", ["cli/internal/quota/unrelated.go"]), kimi).state, R.FAILURE, "the primary cited for an unrelated destination fails");
-  assert.equal(ok(body("CodexBar", "none", [KIMI, "cli/internal/quota/codexaccount.go"]), [KIMI, "cli/internal/quota/codexaccount.go"]).state, R.FAILURE, "codex quota needs Pulse for its own file");
+  assert.equal(ok(body("CodexBar", "none", [KIMI, "cli/internal/quota/kiro.go"]), [KIMI, "cli/internal/quota/kiro.go"]).state, R.FAILURE, "kiro quota needs Pulse for its own file");
   // an unknown tool (a new adapter) fails with the fixed message, even with a valid port block
   const fresh = ok(body("CodexBar", "none", ["cli/internal/quota/newtool.go"]), ["cli/internal/quota/newtool.go"]);
   assert.equal(fresh.state, R.FAILURE);
@@ -3333,6 +3365,8 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   const shared = ["cli/internal/quota/quota.go"];
   assert.equal(ok(body("CodexBar"), [...shared, "cli/internal/quota/newtool_test.go", "cli/internal/quota/AGENTS.md"]).state, R.SUCCESS);
   assert.equal(ok(`${body("CodexBar", "none", shared)}\nTool: kimi/quota`, shared).state, R.SUCCESS);
+  // two declared aspects with different primaries: either one passes
+  assert.equal(ok(`${body("Pulse", "none", shared)}\nTool: kimi/quota, kiro/quota`, shared).state, R.SUCCESS);
   assert.equal(ok(`${body("Pulse", "none", shared)}\nTool: kimi/quota`, shared).state, R.FAILURE, "the declared tool's primary is required");
   assert.equal(ok(`${body("CodexBar")}\nTool: kimi/quota`, shared).state, R.FAILURE, "and the shared file needs its own destination line");
   assert.match(ok(`${body("CodexBar", "none", shared)}\nTool: newtool/quota`, shared).why, /new adapter: add the tool's entry.*names no entry/);
@@ -3343,6 +3377,19 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   for (const tl of map.tools) for (const [name, a] of Object.entries(tl.aspects)) {
     assert.ok(map.repos[a.primary.app] && a.primary.app !== "Tokei", `${tl.tool}/${name} primary`);
     if (a.secondary) assert.ok(map.repos[a.secondary.app] && a.secondary.app !== "Tokei", `${tl.tool}/${name} secondary`);
+  }
+  // #3171: one subscription, one primary and one fixed secondary for the whole chain. Only an aspect that states a
+  // reason (another data source, or a red line) may follow another app.
+  const CHAINS = { codex: ["CodexBar", "Pulse"], claude: ["CodexBar", "Pulse"], zcode: ["TokenMonitor", "Pulse"], antigravity: ["TokenMonitor", "Pulse"], copilot: ["CodexBar", "Pulse"], kiro: ["Pulse", "CodexBar"] };
+  for (const [tool, [primary, secondary]] of Object.entries(CHAINS)) {
+    const tl = map.tools.find((t) => t.tool === tool);
+    assert.equal(tl.selection.app, primary, `${tool} selection`);
+    assert.equal(tl.aspects.quota.reason, undefined, `${tool}/quota is never a split`);
+    for (const [name, a] of Object.entries(tl.aspects)) {
+      if (a.reason !== undefined) { assert.ok(a.reason.length >= map.noneReasonMinLength, `${tool}/${name} reason`); continue; }
+      assert.equal(a.primary.app, primary, `${tool}/${name} primary`);
+      assert.equal(a.secondary?.app, secondary, `${tool}/${name} secondary`);
+    }
   }
   const tracked = execFileSync("git", ["ls-files", "cli/internal/quota", "cli/internal/detect", "cli/internal/localusage", "cli/internal/speed"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
   for (const p of tracked.filter((f) => /\.go$/.test(f) && !/_test\.go$/.test(f))) {

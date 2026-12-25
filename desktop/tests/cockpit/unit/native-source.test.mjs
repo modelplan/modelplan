@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+// #3199: every check that reads native source text lives in this suite, which runs on each pull request (#2933). The
+// browser shards do not run for a change that touches only native files.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { test } from 'node:test';
+import { baseReserve, bellRow, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, openHullEdge } from '../native-values.mjs';
+
+const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
+
+test('the copied CockpitShellLayout numbers match the Swift source', () => {
+  const swift = native('ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitShellLayout.swift');
+  const table = /static let openHullEdge: \[CGPoint\] = \[([^\]]*)\]/.exec(swift)?.[1] ?? '';
+  assert.deepEqual([...table.matchAll(/CGPoint\(x: (\d+(?:\.\d+)?), y: (\d+(?:\.\d+)?)\)/g)].map(m => [Number(m[1]), Number(m[2])]), openHullEdge);
+  const number = name => Number(new RegExp(`static let ${name}: CGFloat = (\\d+(?:\\.\\d+)?)`).exec(swift)?.[1]);
+  assert.equal(number('baseReserve'), baseReserve);
+  assert.equal(number('bellRow'), bellRow);
+});
+
+test('the copied design-capture lamp script matches the Swift source (#2487)', () => {
+  const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
+  assert.equal(/edgePageLamps = """\n([\s\S]*?)\n"""/.exec(harness)?.[1], edgePageLamps);
+});
+
+test('the copied count-only capture wait matches the Swift source (#2400)', () => {
+  const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
+  assert.equal(/edgeCountsShown = """\n([\s\S]*?)\n"""/.exec(harness)?.[1], edgeCountsShown);
+});
+
+test('a changed Deck click fixture reaches the browser spec through its hash', () => {
+  for (const [name, hash] of Object.entries(deckClickFixtureHashes)) {
+    const text = native('ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/Fixtures/' + name);
+    assert.equal(createHash('sha256').update(text).digest('hex'), hash, name + ' changed: update its hash in native-values.mjs');
+  }
+});
+
+test('no browser spec or its helper reads Swift source', () => {
+  const root = new URL('../', import.meta.url);
+  const files = [...readdirSync(root), ...readdirSync(new URL('browser/', root), { recursive: true }).map(name => 'browser/' + name)]
+    .filter(name => name.endsWith('.mjs'));
+  assert.ok(files.includes('browser/te-unproven.spec.mjs'), 'the specs are still where this looks');
+  // A path (`x.swift`) or an extension pattern (`(swift|ts)`); comments may name Swift files.
+  const reading = files.filter(name => readFileSync(new URL(name, root), 'utf8').split('\n')
+    .some(line => !/^\s*(\/\/|\/?\*)/.test(line) && /\\?\.swift\b|[(|]swift[|)]/.test(line)));
+  assert.deepEqual(reading, [], 'put the check in unit/: a native-only change runs no browser shard');
+});
+
+test('#2014 the slow factor for review recordings is off by default and applied once to each Glance timing', () => {
+  // Swift does not run in this suite, so this reads the source: every line that uses the factor, as a whole.
+  const desktop = new URL('../../../', import.meta.url);
+  const sources = directory => readdirSync(new URL(directory, desktop), { recursive: true })
+    .filter(name => /\.(swift|ts)$/.test(name) && !/(^|\/)(Tests|\.build|node_modules)\//.test(name))
+    .map(name => [directory + name, readFileSync(new URL(directory + name, desktop), 'utf8')]);
+  const all = [...sources('native/'), ...sources('cockpit/src/')];
+  const glance = 'native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlance';
+  const using = (pattern, name) => all.find(([file]) => file === name)[1].split('\n').map(line => line.trim())
+    .filter(line => pattern.test(line) && !line.startsWith('//'));
+  assert.deepEqual(all.filter(([, text]) => /\bslowFactor\b|\btok26\.slow\b/.test(text)).map(([name]) => name), [glance + 'Window.swift']);
+  assert.deepEqual(using(/\bslowFactor\b/, glance + 'Window.swift'), [
+    'var slowFactor: Double = 1',
+    'DispatchQueue.main.asyncAfter(deadline: .now() + Self.contentWaitSeconds * slowFactor) { [weak self] in',
+    'let seconds = TEGlanceMotion.duration(opening: opening, from: from, reduceMotion: reduce, slow: slowFactor)',
+    'back.duration = Self.springBackSeconds * slowFactor',
+  ]);
+  // Reduce Motion adds no spring-back: the one line that adds it is gated, as a zero duration would still animate.
+  assert.deepEqual(using(/\.add\(back\b/, glance + 'Window.swift'), [
+    'if !environment.reduceMotion() { layer.add(back, forKey: "te.glance.spring") }',
+  ]);
+  // The open and close duration takes the factor once; progress only passes it on to that duration.
+  const geometry = using(/\bslow\b/, glance + 'Geometry.swift');
+  assert.equal(geometry.length, 4);
+  assert.match(geometry[0], /^static func duration\(.*slow: Double = 1\) -> Double \{$/);
+  assert.equal(geometry[1], 'return full * (opening ? 1 - p : p) * slow');
+  assert.match(geometry[2], /^static func progress\(.*slow: Double = 1\) -> CGFloat \{$/);
+  assert.equal(geometry[3], 'let length = duration(opening: opening, from: from, reduceMotion: reduceMotion, slow: slow)');
+});

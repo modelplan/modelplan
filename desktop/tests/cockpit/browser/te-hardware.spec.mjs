@@ -7,7 +7,8 @@ import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons, withFiveEffortSessions, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
-import { teEdgeFixture } from '../te-edge-fixture.mjs';
+import { edgeCountsShown, edgePageLamps } from '../native-values.mjs';
+import { countTools, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
 test.use({ timezoneId: 'UTC' });
@@ -1365,13 +1366,11 @@ test('retrying a dropped page turn returns LCD focus to the page key', async ({ 
 });
 
 test('the design captures read the same lamps from the page as the native frame carries (#2487)', async ({ page }) => {
-  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
-  const script = harness.match(/edgePageLamps = """\n([\s\S]*?)\n"""/)[1];
   const { receive, input, nextGen } = await open(page, { native: true, data: teEdgeFixture('alerts-unread') });
   const settled = async expected => {
     const lamps = Object.fromEntries((await lastFrame(page)).lamps.map(lamp => [lamp.partId, lamp.state]));
     expect(lamps).toMatchObject(expected);
-    expect(await page.evaluate(source => new Function(source)(), script)).toEqual(lamps);
+    expect(await page.evaluate(source => new Function(source)(), edgePageLamps)).toEqual(lamps);
   };
   const press = partId => input({ kind: 'commit', partId, pointerGen: nextGen() });
   await settled({ 'key-alert-lamp': 'white', 'key-page-quota-lamp': 'orange' });
@@ -1384,4 +1383,77 @@ test('the design captures read the same lamps from the page as the native frame 
   await press('key-sub-1');
   await press('key-page-usage');
   await settled({ 'key-all-lamp': 'off', 'key-sub-1-lamp': 'orange', 'key-page-usage-lamp': 'orange' });
+});
+
+test('the count-only design captures wait for each page to show its local counts, and for the quota on Glance (#2400)', async ({ page }) => {
+  const script = edgeCountsShown;
+  const states = ['glance', 'quota-all', 'quota-single', 'usage', 'where', 'models'];
+  // Exactly the state on screen is shown, so a capture cannot be taken one page too early.
+  const shown = expected => expect.poll(() => page.evaluate(([source, states, names]) =>
+    states.filter(state => new Function('state', 'names', source)(state, names)), [script, states, countTools])).toEqual(expected);
+  const data = teEdgeFixture('local-counts');
+  const { receive, input, nextGen } = await open(page, { native: true, data });
+  const press = partId => input({ kind: 'commit', partId, pointerGen: nextGen() });
+  await shown(['quota-all']);
+  const uncounted = structuredClone(data);
+  uncounted.history.localCounts = [];
+  expect(await receive('display', { data: uncounted })).toBe(true);
+  await shown([]);
+  expect(await receive('display', { data })).toBe(true);
+  await press('key-sub-1');
+  await shown(['quota-single']);
+  await press('key-all');
+  await press('key-page-usage');
+  await shown(['usage']);
+  await press('key-sub-3');
+  await press('key-page-where');
+  await shown(['where']);
+  await press('key-all');
+  await press('key-page-models');
+  await shown([]);
+  expect(await receive('display', { data: teEdgeFixture('local-counts-unsubscribed') })).toBe(true);
+  await shown(['models']);
+
+  // Glance draws the quota of the same data on its own page, and no usage (#2607).
+  await page.setViewportSize({ width: 368, height: 424 });
+  await page.addInitScript(() => { window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } }; });
+  await page.goto('/?skin=te&form=glance&pageId=' + pageId);
+  const send = commands();
+  const glance = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await glance('load', { appearance: { ...appearance, theme: 'day' }, shell })).toBe(true);
+  expect(await glance('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  await shown([]);
+  expect(await glance('display', { data })).toBe(true);
+  await shown(['glance']);
+  await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', 'silver');
+});
+
+test('local counts keep their captions in their own rows, stay out of the total aloud, and keep the Where note whole', async ({ page }) => {
+  const data = teEdgeFixture('local-counts-mixed');
+  const { receive, input, nextGen } = await open(page, { native: true, data });
+  const press = partId => input({ kind: 'commit', partId, pointerGen: nextGen() });
+  await press('key-page-usage');
+  await expect(page.locator('[data-role=te-usage-local-excluded]')).toHaveText('Local counts not included');
+  await expect(page.locator('.te-usage-chart h2')).not.toContainText('All 5');
+  const rows = await page.evaluate(() => [...document.querySelectorAll('[data-role=te-usage-rows] .te-usage-row')].flatMap(row => {
+    const caption = row.querySelector('.te-usage-caption'), figure = row.querySelector('[data-role=reading-number]');
+    if (!caption || !figure) return [];
+    const [outer, under, over] = [row, caption, figure].map(node => node.getBoundingClientRect());
+    return [{ text: caption.textContent, inRow: under.top >= outer.top - 1 && under.bottom <= outer.bottom + 1,
+      clear: under.top >= over.bottom - 2, cut: caption.scrollWidth > caption.clientWidth + 1 }];
+  }));
+  expect(rows.filter(row => / · /.test(row.text)).length).toBe(3);
+  expect(rows.filter(row => !row.inRow || !row.clear || row.cut)).toEqual([]);
+  // Every listed subscription keeps its mark and plan, in the order of the keys, and no share is drawn beside local counts.
+  const heads = await page.evaluate(() => [...document.querySelectorAll('[data-role=te-usage-rows] .te-usage-row')].map(row => ({
+    name: row.querySelector('.te-usage-name b')?.textContent, mark: !!row.querySelector('.te-usage-name img, .te-usage-name svg'),
+    plan: !!row.querySelector('.te-usage-name small')?.textContent })));
+  expect(heads.map(head => head.name)).toEqual(['Kimi Code', 'Codex', 'Cursor', 'Gemini CLI']);
+  expect(heads.filter(head => !head.mark || !head.plan)).toEqual([]);
+  await expect(page.locator('[data-role=te-usage-rows]')).not.toContainText('Share');
+  await press('key-page-where');
+  const note = page.locator('[data-role=te-where-local]');
+  await expect(note).toHaveText('Local counts cannot be linked to an account’s sessions (unattributed).');
+  expect(await note.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
 });

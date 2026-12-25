@@ -267,7 +267,7 @@ import ModelPlanWire
             let early = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 30, resetIn: 366_600)],
                                               runOutIn: 190_200)], language: language)
             XCTAssertNotNil(try reading(early, 0).widgetRunOutAt)
-            check("card-run-out", language, repair: "#3051",
+            check("card-run-out", language, repair: nil,
                   try contains(text(try card(early, 0)), "card-run-out", language))
 
             let monthly = try await launch([Sub(name: "Codex", windows: [.init(.month, left: 60, resetIn: 1_036_800)])],
@@ -284,7 +284,7 @@ import ModelPlanWire
             let usedCard = try card(used, 0)
             // #2088: a window with nothing left says so in a word on its row.
             XCTAssertTrue(usedCard.rows.contains { $0.value == (language == .english ? "used" : "用完") })
-            check("card-used-up", language, repair: "#3051", try contains(text(usedCard), "card-used-up", language))
+            check("card-used-up", language, repair: nil, try contains(text(usedCard), "card-used-up", language))
 
             let unknown = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 0, resetIn: nil)])],
                                            language: language)

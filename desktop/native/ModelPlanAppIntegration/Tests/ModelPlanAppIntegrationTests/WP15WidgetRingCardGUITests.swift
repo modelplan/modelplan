@@ -95,7 +95,8 @@ import ModelPlanWire
         XCTAssertEqual(try sessionValue(), "9%")
         host.setTETapePreview(base.addingTimeInterval(3600))
         XCTAssertEqual(view.presentedReadingsForChecks[tightID]?.remainingPercent, 0)
-        XCTAssertEqual(try sessionValue(), "0%")
+        // A used-up window row says so in words (#2088); the reading above is still 0.
+        XCTAssertEqual(try sessionValue(), "用完")
         let preview = base.addingTimeInterval(6 * 3600)
         host.setTETapePreview(preview)
         XCTAssertEqual(view.teTapeTimeForChecks, preview)
@@ -241,29 +242,38 @@ import ModelPlanWire
     func testWidgetForecastNumberIsNeverInverted() throws {
         var window = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
             remainingPercent: 42, resetsAt: base.addingTimeInterval(7200), durationSeconds: 604_800)
-        window.runOutAt = base.addingTimeInterval(3600)
-        var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [window])
-        input.dataState = .fresh
-        let reading = try DockInstrumentProjection.evaluate(input, now: base)
+        func reading(runsOut: Bool) throws -> DockInstrumentReading {
+            window.runOutAt = runsOut ? base.addingTimeInterval(3600) : nil
+            var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [window])
+            input.dataState = .fresh
+            return try DockInstrumentProjection.evaluate(input, now: base)
+        }
         let view = DockInstrumentView(frame: .zero)
         defer { view.dispose() }
         view.presentationBackingScale = 1
         for side in [48, 56, 64] {
             let layout = TEWidgetLayout(side: CGFloat(side), count: 1)
-            try view.applyTEWidget([reading], layout: layout, dark: true, locale: "en", marks: [:],
-                topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
-            let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
             let tile = layout.tiles[0]
             let row = TEWidgetLayout.warningBadge(side: CGFloat(side), numberWidth: 0)
-            var dark = 0, light = 0
-            for y in Int(tile.minY + row.minY)..<Int(tile.minY + row.maxY) {
-                for x in Int(tile.minX) + 4..<Int(tile.minX) + 30 {
-                    let red = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
-                    if red < 0.2 { dark += 1 } else if red > 0.8 { light += 1 }
+            /// The red channel of the digits' area, row by row.
+            func digits(runsOut: Bool) throws -> [CGFloat] {
+                try view.applyTEWidget([try reading(runsOut: runsOut)], layout: layout, dark: true, locale: "en", marks: [:],
+                    topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false)
+                let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
+                var reds: [CGFloat] = []
+                for y in Int(tile.minY + row.minY)..<Int(tile.minY + row.maxY) {
+                    for x in Int(tile.minX) + 4..<Int(tile.minX) + 30 {
+                        reds.append(try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent)
+                    }
                 }
+                return reds
             }
+            let forecast = try digits(runsOut: true)
+            let dark = forecast.filter { $0 < 0.2 }.count, light = forecast.filter { $0 > 0.8 }.count
             XCTAssertGreaterThan(light, 5, "\(side): light digits are drawn")
-            XCTAssertGreaterThan(dark, light * 2, "\(side): on a dark tile, with no band behind them")
+            // Bold digits fill much of their own area, so dark only has to lead; inverted digits or a band would not.
+            XCTAssertGreaterThan(dark, light, "\(side): on a dark tile, with no band behind them")
+            XCTAssertEqual(forecast, try digits(runsOut: false), "\(side): a forecast leaves the number as it was")
         }
     }
 

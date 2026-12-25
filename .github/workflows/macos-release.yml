@@ -82,6 +82,9 @@ jobs:
       contents: read
       actions: read
       checks: read
+      # The milestone of the version and what is open in it (#3057).
+      issues: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -133,6 +136,18 @@ jobs:
           owed=
           [ "$OWNER_TEST" != true ] || owed=--allow-owed
           node scripts/train/train.mjs verify --sha "$EXPECTED_SHA" ${owed:+"$owed"} || { echo "::error::$EXPECTED_SHA has no full train proof"; exit 1; }
+      - name: Require proof of every required subscription route and a finished milestone for a candidate
+        env:
+          VERSION: ${{ inputs.version }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
+          OWNER_TEST: ${{ inputs.owner_test }}
+        # #3147: routes.registry.json marks the required routes; the milestone of the version has no open issue left. The private owner test build is no candidate.
+        run: |
+          set -euo pipefail
+          [ "$OWNER_TEST" = true ] || node scripts/train/candidate-routes.mjs --sha "$EXPECTED_SHA" --version "$VERSION" \
+            || { echo "::error::$EXPECTED_SHA is no release candidate: a required subscription route has no proof or the milestone is not finished (named above)"; exit 1; }
       - name: Require a higher build number than the published one, then accept the commit
         id: accept
         env:

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { checkOffline, comparePin, extract, fetchRaw, findSymbol, formatReport, loadReferenceMap, loadRegistry, pins, upstreamReport, verifyPins } from "../route-selectors.mjs";
+import { checkOffline, comparePin, extract, fetchRaw, findSymbol, formatReport, loadReferenceMap, loadRegistry, pins, upstreamReport, verifyPins, withPrimaries } from "../route-selectors.mjs";
 
 const swift = `struct A: ProviderFetchStrategy {
     func shouldFallback(on error: Error) -> Bool {
@@ -101,6 +101,24 @@ test("the registry and reference-map agree, and every pin is well formed", () =>
   for (const p of ["antigravity", "claude", "codex", "copilot", "cursor", "gemini", "grok", "kimi", "kiro", "minimax", "opencodego", "zai"]) assert.ok(providers.includes(p), p);
 });
 
+test("#3171: the registry takes each authority's app from the reference map", () => {
+  const reg = loadRegistry(), map = loadReferenceMap();
+  // Only the session-log route names its own app: the primary is declared once, in the map.
+  const own = [...reg.routes, ...reg.selections].filter((x) => x.authority?.app).map((x) => x.id ?? x.provider);
+  assert.deepEqual(own, ["codex.session_logs"]);
+  const full = withPrimaries(reg, map);
+  const app = (id) => full.routes.find((r) => r.id === id).authority.app;
+  assert.equal(app("claude.saved_login"), "CodexBar");
+  assert.equal(app("zcode.signin"), "Token Monitor", "the registry's spelling");
+  assert.equal(app("antigravity.local_history"), "ccusage", "a local-history route takes the local primary");
+  assert.equal(app("codex.session_logs"), "Tokei");
+  assert.equal(full.selections.find((s) => s.provider === "zai").authority.repo, "Javis603/token-monitor");
+  assert.equal(reg.routes.find((r) => r.id === "claude.saved_login").authority.app, undefined, "the source is not changed");
+  // Another primary in the map is another app for the same pins.
+  map.tools.find((t) => t.tool === "claude").aspects.quota.primary.app = "Pulse";
+  assert.equal(withPrimaries(reg, map).routes.find((r) => r.id === "claude.saved_login").authority.repo, "qunqin24/Pulse");
+});
+
 test("offline check catches drift between the files and bad entries", () => {
   const reg = loadRegistry(), map = loadReferenceMap();
   const codex = reg.selections.find((s) => s.provider === "codex");
@@ -116,6 +134,21 @@ test("offline check catches drift between the files and bad entries", () => {
   assert.match(p, /rate_limited is both a fallback and a stop/);
   assert.match(p, /needs behaviour, reason and the decision row/);
   assert.match(p, /noSuchFunction not found/);
+});
+
+test("#3166: the read rhythm is pinned, compared upstream and checked like a selection; each selection states its choice", () => {
+  const reg = loadRegistry(), map = loadReferenceMap();
+  const rhythm = pins(reg).filter((p) => p.provider === "rhythm");
+  assert.ok(rhythm.some((p) => p.app === "Pulse" && p.path.endsWith("AdaptiveRefresh.swift") && p.symbol === "AdaptiveRefresh.interval"));
+  reg.rhythm.ours = { ...reg.rhythm.ours, symbol: "noSuchInterval" };
+  reg.rhythm.authority.functions[0].bodyHash = "sha256:short";
+  delete reg.selections.find((s) => s.provider === "claude").choice;
+  const p = checkOffline(reg, map).join("\n");
+  assert.match(p, /rhythm: ours .*noSuchInterval not found/);
+  assert.match(p, /rhythm: Pulse function .* needs path, symbol, lines and a sha256 bodyHash/);
+  assert.match(p, /selection claude: no choice between two readings/);
+  delete reg.rhythm;
+  assert.match(checkOffline(reg, map).join("\n"), /has no rhythm/);
 });
 
 const reply = (status, body = "") => ({ status, ok: status >= 200 && status < 300, text: async () => body });
