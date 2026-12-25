@@ -133,6 +133,13 @@
           "ours": "cli/internal/quota/quota_native.go:1233"
         }
       ],
+      "openDeviations": [
+        {
+          "behaviour": "not a reference difference: a key refused in the body of a 200 answer (codes 401, 403, 1000, 1001, 1003, 1005, 1220) reads upstream_changed, not expired_login, and is sent again on the failure back-off",
+          "where": "cli/internal/quota/zaiconfig.go:271",
+          "decide": "#3348 (P2, beta.6)"
+        }
+      ],
       "replay": {
         "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/zcode.provider_file_key/' -count=1 && go test ./internal/quota -run 'TestB8Owner61EstablishedSubscriptionStaysVisible/0|TestReview1413GenerationRetryReachesTheExecutor/provider_file' -count=1",
         "cases": [
@@ -217,7 +224,13 @@
           "cli/internal/quota/testdata/replay/zcode.provider_file_key/g3-21-zcode-provider-key.json"
         ],
         "allowedDifferences": [
-          "ModelPlan chooses the active provider file rule under its own consent scope."
+          "ModelPlan chooses the active provider file rule under its own consent scope.",
+          "After a failure the wait is 10 to 60 minutes, where Token Monitor waits 5 seconds to 5 minutes and Pulse the next tick. Kept: the failure back-off stays and does not hold a requested refresh, except after a 429 without a Retry-After; an answer without usable limits is retried at the normal cadence (#3166, #3219, #3171 K6).",
+          "An HTTP 401 or 403 stops automatic reads until the file is rewritten, where both references ask again. Kept: the same key would be refused again; a manual refresh reads (#3171 K7).",
+          "A refusal keeps the numbers, as Pulse does; Token Monitor removes them. Kept: our retained-reading rule (#3171 K8).",
+          "A kept reading ends after 24 hours, as in Pulse; no age limit was found in Token Monitor. Kept: a day-old number must not look current (#3171 K9).",
+          "No renewal date stands in for a missing MCP reset, as it does in Token Monitor. Kept: it needs a second request; an answer without the field was not observed (#3171 K10).",
+          "A 5 hour reset more than about 5 hours ahead is discarded; neither reference does. Kept: no impossible countdown is shown (#3171 K11)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -364,9 +377,9 @@
       ],
       "openDeviations": [
         {
-          "behaviour": "ZCODE_DATA_BASE_DIR not honoured (Token Monitor zcodeDiscovery.js:218-231 honours it); two docs contradict",
+          "behaviour": "ZCODE_DATA_BASE_DIR not honoured (Token Monitor zcodeDiscovery.js:218-231 honours it)",
           "where": "cli/internal/quota/zcode_login.go:52",
-          "decide": "docs fix or port, owner of #295"
+          "decide": "#3346 (P3, beta.7)"
         }
       ],
       "replay": {
@@ -453,7 +466,12 @@
           "cli/internal/quota/testdata/replay/zcode.signin/b8-owner-6-zcode-flap.json"
         ],
         "allowedDifferences": [
-          "Saved sign-in requires scoped consent and the app's Keychain agent; no credential renewal."
+          "Saved sign-in requires scoped consent and the app's Keychain agent; no credential renewal.",
+          "An expired login stops automatic reads until ZCode's files change, where Token Monitor asks again at the next interval. Kept: a new sign-in rewrites the files and releases the hold; a manual refresh reads (#3219, #3171 S6).",
+          "After a failure the wait is 10 to 60 minutes, not seconds to 5 minutes as in Token Monitor. Kept: the failure back-off stays; an answer without usable limits is retried at the normal cadence (#3166, #3171 S7).",
+          "A refused sign-in keeps the numbers; Token Monitor removes them. Kept: our retained-reading rule (#3171 S8).",
+          "A kept reading ends after 24 hours, as in Pulse; no age limit was found in Token Monitor. Kept: a day-old number must not look current (#3171 S9).",
+          "A 5 hour reset more than about 5 hours ahead is discarded; neither reference does. Kept: no impossible countdown is shown (#3171 S10)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -588,14 +606,9 @@
       ],
       "openDeviations": [
         {
-          "behaviour": "more than one candidate language server is unsupported_login; references try each (Pulse: a 401 from the IDE's second server means keep looking)",
-          "where": "cli/internal/quota/antigravity.go:193",
-          "decide": "port the candidate loop (parity audit risk 4)"
-        },
-        {
-          "behaviour": "first failure waits 10 min (references retry in seconds to minutes; CodexBar hides the first failure)",
+          "behaviour": "first failure waits 10 min (references retry in seconds to minutes)",
           "where": "cli/internal/quota/antigravity_state.go:318",
-          "decide": "D507 step 4"
+          "decide": "#3222 (H3)"
         }
       ],
       "replay": {
@@ -635,7 +648,11 @@
           "cli/internal/quota/testdata/replay/antigravity.hub/b8-owner-1-antigravity-weekly-groups.json"
         ],
         "allowedDifferences": [
-          "The request is admitted only after the loopback listener owner is checked."
+          "The request is admitted only after the loopback listener owner is checked.",
+          "The last reading stays while the app is closed, where Token Monitor shows none. Kept: closing a desktop app should not blank the row; the reset and 24 hours still end it (#3171 H6).",
+          "A kept grouped reading is refreshed from a running Hub only. Kept: the row does not flip to the IDE's per-model figures (#3171 H7).",
+          "An older Hub without a usable summary is read by GetUserStatus per model; Token Monitor has no such fallback for local servers at the pin. Kept: older Hub builds still show figures (#3171 H8).",
+          "A fixed 10 minutes between reads, where Token Monitor reads every 5. Kept for beta.6: a reading older than ten minutes already carries the old mark, so nothing false is shown, only older figures for up to ten minutes after sleep; the shared rhythm is #3345, beta.7 (#3171 H4)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -693,7 +710,14 @@
         ],
         "allowedDifferences": [
           "The CLI is a fallback only after the runtime reader is unavailable; interactive turns are forbidden.",
-          "Order: the language server is asked first and the CLI only when it gives no figures, which is Pulse's order (D563), not a CLI-only read as in the primary reference; a CLI reading carries no plan name (#3172 G1)."
+          "Order: the language server is asked first and the CLI only when it gives no figures, which is Pulse's order (D563), not a CLI-only read as in the primary reference; a CLI reading carries no plan name (#3172 G1).",
+          "agy is also looked for in ~/.gemini/bin and inside Gemini.app. Kept: Pulse searches them too and more people get figures (D634, #3171 G2).",
+          "Beyond Token Monitor: a private working directory, and a binary that answered with a model turn is not run again until it changes. Kept: consent and safety (D628, #3171 G4).",
+          "No quick retry after an agy failure, where Token Monitor retries from 5 seconds. Kept: the reader's own back-off decides for this route (#3171 G6).",
+          "A kept reading ends at its window's reset or after 24 hours; no age limit was found in Token Monitor. Kept: a passed or day-old window must not look current (#3171 G10).",
+          "A report with only disabled buckets counts as a reading, rows without a figure; Token Monitor treats it as a failure. Kept: disabled is an observation (#3171 G12).",
+          "No added Google accounts over OAuth, which Token Monitor offers on opt-in. Kept: a separate source that would need its own route and consent (D563, #3171 G13).",
+          "A fixed 10 minutes between reads, where Token Monitor reads every 5. Kept for beta.6: a reading older than ten minutes already carries the old mark, so nothing false is shown, only older figures for up to ten minutes after sleep; the shared rhythm is #3345, beta.7 (#3171 G7)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -806,14 +830,9 @@
       ],
       "openDeviations": [
         {
-          "behaviour": "per-model windows keep the raw model id as their limit (D99) where references collapse to pools/families; on the row each is labelled by its reviewed model slug (A22), not Other limit",
-          "where": "cli/internal/quota/antigravity.go:475",
-          "decide": "D99 review against Token Monitor collapsePools (two rows labelled Other limit remain after #1348 and #1352)"
-        },
-        {
           "behaviour": "non-hub servers never ask RetrieveUserQuotaSummary, so one account shows pools or 5h/weekly depending on the app version",
           "where": "cli/internal/quota/antigravity.go:311",
-          "decide": "port groupedQuotaFromCandidates for every candidate (parity audit risk 7)"
+          "decide": "#3221 (S2)"
         }
       ],
       "replay": {
@@ -857,7 +876,11 @@
           "cli/internal/quota/testdata/replay/antigravity.language_server/g8-antigravity-flash-labels-order-b.json"
         ],
         "allowedDifferences": [
-          "ModelPlan requires a verified loopback listener and retains per-model limits."
+          "ModelPlan requires a verified loopback listener and retains per-model limits.",
+          "Language servers started by the agy CLI are not discovered. Kept: the agy_cli route covers that case by command (#3171 S3).",
+          "--app_data_dir is required; Token Monitor also accepts an Antigravity path. Kept: stricter before a token is sent (#3171 S4).",
+          "Per-model windows keep the raw model id as their limit where Token Monitor's collapsePools pools families; each row is labelled by its reviewed model slug. Kept: D99; the D99 review of the two rows labelled Other limit is still to do (#3171 S6).",
+          "A fixed 10 minutes between reads, where Token Monitor reads every 5. Kept for beta.6: a reading older than ten minutes already carries the old mark, so nothing false is shown, only older figures for up to ten minutes after sleep; the shared rhythm is #3345, beta.7 (#3171 H4)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -936,6 +959,13 @@
           ]
         }
       ],
+      "openDeviations": [
+        {
+          "behaviour": "limit_reached and allowed of the saved sign-in's reply are not read (Pulse reads them); whether a refused account can show windows below 100 % used is not decided",
+          "where": "cli/internal/quota/codexaccount.go:2206",
+          "decide": "#3347 (P2, beta.6)"
+        }
+      ],
       "replay": {
         "command": "cd cli && go test ./internal/quota -run 'TestD507RouteReplays/codex.oauth/' -count=1",
         "cases": [
@@ -985,7 +1015,11 @@
         ],
         "allowedDifferences": [
           "Only the saved-login OAuth quota scope is consulted; no token renewal.",
-          "#3180: spend_control.reached or a known rate_limit_reached_type shows the fullest window as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent); unlike Pulse limit_reached and allowed are not read. TestIssue3180CodexSavedSignInShowsASpentLimitAsSpent."
+          "#3180: spend_control.reached or a known rate_limit_reached_type shows the fullest window as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent); unlike Pulse limit_reached and allowed are not read, which is open (#3347). TestIssue3180CodexSavedSignInShowsASpentLimitAsSpent.",
+          "A fixed 5 minutes between reads instead of CodexBar's adaptive 2 to 30, and after repeated failures the numbers stay, marked, where CodexBar removes them. Kept: we are slower only than its 2 minute tier; our retained-reading rule (#3171 A7, A8).",
+          "A 429 or server error's Retry-After is honoured; no such handling was found on this route in CodexBar. Kept: the provider's own wait is respected (#3171 O2).",
+          "The usage read has the Codex account limit of 15 seconds (25 for a first read), not CodexBar's 30. Kept: one limit for both Codex routes (#3171 O3).",
+          "A stale sign-in file is not read a second time, as CodexBar does. Kept: the hand-off to the app-server covers it (#3171 O4)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1048,7 +1082,13 @@
         ],
         "allowedDifferences": [
           "The runtime is admitted only for the fixed quota RPCs, and identity projection follows the local identity setting.",
-          "#3180: spendControlReached, a known rateLimitReachedType or ordinaryUsageAllowed false shows the fullest window of a group as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent). TestIssue3180CodexAppServerShowsASpentLimitAsSpent."
+          "#3180: spendControlReached, a known rateLimitReachedType or ordinaryUsageAllowed false shows the fullest window of a group as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent). TestIssue3180CodexAppServerShowsASpentLimitAsSpent.",
+          "A fixed 5 minutes between reads instead of CodexBar's adaptive 2 to 30. Kept: we are slower only than its 2 minute tier (#3171 A7).",
+          "After repeated failures the numbers stay, marked, until their reset or 24 hours, where CodexBar removes them. Kept: our retained-reading rule (#3171 A8).",
+          "One app-server process per read, where Pulse keeps one running and reads again on account/rateLimits/updated. Kept: CodexBar, the primary, starts one per read; numbers can be 5 minutes behind (#3171 A9).",
+          "The app-server is started without -s read-only -a never. Kept: ModelPlan starts no turn (#3171 A10).",
+          "Start and request time limits, retry steps and the pause after a failed launch differ from CodexBar's. Kept: comparable protection (#3171 A11).",
+          "Only ours: model/list, one retry without the plugins flag, another installed CLI on protocol errors, a custom model provider refused, hidden accounts. Kept: model names (D98), older CLIs, no ChatGPT quota shown for another provider, and the user's own hiding (#3171 A12)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1108,7 +1148,13 @@
           "cli/internal/quota/g3_158_codex_older_logs_test.go"
         ],
         "allowedDifferences": [
-          "Tokei is a behaviour reference only; ModelPlan gives retained runtime readings precedence over older logs."
+          "Tokei is a behaviour reference only; ModelPlan gives retained runtime readings precedence over older logs.",
+          "A passed window has no value, where Tokei shows 0 % used when this machine used nothing since. Kept: other devices and the web share the quota, so local silence proves nothing (#3171 L1).",
+          "The 8 newest rollouts and the current thread are read, not every file. Kept: bounded cost; a meter last seen in an older file is missing (#3171 L4).",
+          "The newest value per limit and window is merged across threads of one plan, where Tokei takes one record. Kept: every thread reports the same account meters (#3171 L5).",
+          "A newer log does not replace a usable account reading. Kept: logs do not say which login wrote them (D35, #3171 L6).",
+          "Logs older than a login change are dropped; Tokei does not filter by login. Kept: account isolation (#3171 L7).",
+          "Logs are read at a local scan after they change, not on Tokei's 10 or 30 second timer. Kept: no work when nothing changed; change detection itself was not checked in the comparison (#3171 L8)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1340,7 +1386,17 @@
           "The app's own credential agent handles Keychain consent without writing or renewing tokens.",
           "No token cache, refresh or CLI delegation: CodexBar's own copy of the token is not taken.",
           "After a good read, a window of the same subscription that the answer no longer lists stays, marked old, until its reset or 24 hours; Pulse replaces the whole set. A partial answer should not blank a limit, so a withdrawn window is visible for that long (#3171 C13).",
-          "#3180: a limit with locked_reason or severity critical shows as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent); unlike Pulse no other severity counts. TestIssue3180ClaudeSavedLoginShowsALockedLimitAsSpent."
+          "#3180: a limit with locked_reason or severity critical shows as used up (Pulse@8f56b6fc, the secondary; CodexBar shows no such limit as spent); unlike Pulse no other severity counts. TestIssue3180ClaudeSavedLoginShowsALockedLimitAsSpent.",
+          "The profile request binds a reading to its account: it runs after a token change or 24 hours and its failure fails the read, where neither CodexBar nor Pulse lets it block usage. Kept: no reading is shown under an unproven account (#3171 C7, B10).",
+          "No retry inside a read, where Pulse retries a network error twice. Kept: the transport sends one request per admitted read (#3171 C8).",
+          "A background Keychain read waits 2 seconds and a refused or unanswered one waits for Allow in Settings, where Pulse waits 60 seconds and pauses 30 minutes. Kept: no repeated prompts (D41, #3171 C11).",
+          "After sign-out the kept reading is dropped, where Pulse still shows it as stale. Kept: account isolation (#3171 C12).",
+          "extra_usage and flat seven_day_* buckets are read as windows of their own, and there is no weekly split by product as in Pulse. Kept: ours reports them; the split would be a new feature (#3171 C14).",
+          "API-key, cloud and auth-helper logins are refused and CLAUDE_CONFIG_DIR is honoured; Pulse does neither. Kept: another login's numbers must not be shown (#3171 C15).",
+          "The User-Agent is modelplan, not Pulse's claude-cli string. Kept: we name ourselves; whether the provider treats the two differently is not verified (#3171 C16).",
+          "A reading is dropped when the login changed during the read, and after a token change unless the profile proved the same account and organization, where CodexBar drops it on any credential change. Kept: the proven account is the same subscription (#3220, #3171 B5). TestClaudeRenewedTokenOfTheProvenAccountKeepsItsReading.",
+          "No environment token and no admin API key route, both of which CodexBar has. Kept: they are not the saved-login route (#3171 B8).",
+          "Each weekly window is shown under its own name; CodexBar shows one Sonnet-or-Opus lane and takes oauth_apps as the weekly window when seven_day is missing. Kept: a scoped window is never shown as plan-wide (#3171 B11)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1806,7 +1862,15 @@
           "cli/internal/quota/kiro_test.go"
         ],
         "allowedDifferences": [
-          "Only the admitted Kiro CLI ACP capability is invoked; no login or renewal."
+          "Only the admitted Kiro CLI ACP capability is invoked; no login or renewal.",
+          "No kiro-cli inside an app bundle, where Pulse also looks in Kiro CLI.app and Kiro.app. Kept: ModelPlan never runs a program from another app's bundle (#3171 K1).",
+          "One retry with a bare acp when the options are rejected; Pulse has none. Kept: more CLI versions read, and CodexBar retries too (#3171 K2).",
+          "Sign-out drops the figures, where Pulse keeps showing them as cached. Kept: ACP names no account, so old figures cannot be tied to the next sign-in (#3171 K7).",
+          "Overage, bonus grants, per-pool resets and more reset formats and payload shapes are read. Kept: ported from CodexBar (#3171 K8).",
+          "A pool without a type reads as Usage, not as its display name as in Pulse. Kept: free vendor text is not an identity (#3171 K9).",
+          "An expired subscription is named as such, where Pulse reports an unreadable reply. Kept: it tells the user what to act on (#3171 K10).",
+          "The CLI is found on the process PATH, in the usual folders or by MODELPLAN_KIRO, not on the login shell's PATH as in CodexBar. Kept: the user's shell start files are not run (#3171 CodexBar C9).",
+          "A fixed 10 minutes between reads and no extra read after a wake, a network return or a look, where Pulse reads then. Kept for beta.6: a reading older than ten minutes already carries the old mark, so nothing false is shown, only older figures for up to ten minutes after sleep; the shared rhythm is #3345, beta.7 (#3171 K6)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1815,7 +1879,14 @@
         "paths": [
           "^cli/internal/quota/(?:kiro|kiro_state)\\.go$"
         ]
-      }
+      },
+      "openDeviations": [
+        {
+          "behaviour": "against CodexBar, the secondary: no sooner retry at start after a network failure, no read after a reset, no retry on menu open, a plan without a limit filed as a failure, no account on the figures, no overage cost",
+          "where": "cli/internal/quota/kiro.go:71",
+          "decide": "#3222 (CodexBar C2 to C7; C2 with K4, C4 with K6)"
+        }
+      ]
     },
     {
       "id": "copilot.runtime",
@@ -1862,7 +1933,12 @@
           "cli/internal/quota/copilot_test.go"
         ],
         "allowedDifferences": [
-          "CodexBar is the field-semantics reference; the GitHub SDK remains the transport authority."
+          "CodexBar is the field-semantics reference; the GitHub SDK remains the transport authority.",
+          "A window's length is unknown, where Pulse labels the lanes monthly and CodexBar infers a month. Kept: a reset date does not state a length (#3171 P11).",
+          "env, gh-cli and token sign-ins are refused and there is no enterprise host setting; CodexBar takes a token and has one. Kept: no token import; the runtime owns its host (#3171 P13).",
+          "The numbers stay, marked, unless the failure is definite; CodexBar removes them after repeated failures and Pulse shows signed out on 401 or 403. Kept: our retained-reading rule (#3171 P14).",
+          "Unlimited lanes show as unlimited, where both references hide them, and completions is shown as Pulse shows it. Kept: unlimited is information (#3171 P15).",
+          "No credits used, budgets or subscription-ended state, which CodexBar shows. Kept: budgets need a browser cookie; the others have no field in the quota reply we parse (#3171 P16)."
         ],
         "test": {
           "package": "./internal/quota",
