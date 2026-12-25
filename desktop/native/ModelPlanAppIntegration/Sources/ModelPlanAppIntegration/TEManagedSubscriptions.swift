@@ -97,7 +97,8 @@ import ModelPlanWire
                         "macOS 钥匙串中的 Claude 登录，或 Claude 配置目录中的 .credentials.json")
         case ("gemini", .savedLoginApi): return "~/.gemini/oauth_creds.json"
         // #3081: said only of tools whose reader opens that tool's saved sign-in. OpenCode Go reads a saved API key.
-        case ("cursor", .savedLoginApi), ("grok", .savedLoginApi), ("kimi", .savedLoginApi):
+        case (SettingsConnectionTool.cursor.rawValue, .savedLoginApi), (SettingsConnectionTool.grok.rawValue, .savedLoginApi),
+             (SettingsConnectionTool.kimi.rawValue, .savedLoginApi):
             return text("The sign-in on this Mac, to ask for the quota. Places: Reading paths and Forget…",
                         "本机的登录信息，用来查额度；位置见「读取路径与忘记权限…」")
         case (_, .runtimeRpc): return quotaSourceLabel("runtime", for: tool)

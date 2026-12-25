@@ -17,6 +17,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/profile"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // ProductionPaths is the single CLI/App/hooks constructor for quota route selection.
@@ -192,11 +193,11 @@ func zaiSourceLinked(home string, state consent.State, mode string) bool {
 	if home == "" || mode != consent.Automatic {
 		return false
 	}
-	record, decided := state.Tools["zai"]
+	record, decided := state.Tools[zaiVendor]
 	if decided && !record.Allowed {
 		return false
 	}
-	if decided && len(record.Profiles) == 1 && record.Profiles[0] == "claude-code" {
+	if decided && len(record.Profiles) == 1 && record.Profiles[0] == toolid.ClaudeCodeSource {
 		profiles := claudeProfiles()
 		return len(profiles) == 1 && pathThroughLink(filepath.Join(profiles[0].Root, "settings.json"))
 	}
