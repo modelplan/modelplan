@@ -994,6 +994,32 @@ actor WP15Engine: EngineClient {
         }
     }
 
+    /// #3143: a subscription whose last read failed keeps its number and its hatched bar, so its card has the Peak line.
+    /// Without a kept number there is no bar to hatch, and no line.
+    func testTECardNamesARunningPeakBesideAKeptReadingOfAFailedRead() async throws {
+        let end = base.addingTimeInterval(3600), reset = base.addingTimeInterval(2 * 86_400)
+        let time = Calendar.current.dateComponents([.hour, .minute], from: end)
+        let clock = String(format: "%02d:%02d", try XCTUnwrap(time.hour), try XCTUnwrap(time.minute))
+        for language in [SettingsLanguage.english, .chinese] {
+            func peakLine(_ state: DockCardReadingState) async throws -> DockCardRow? {
+                var week = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
+                                                remainingPercent: state == .errorLastGood ? 34 : nil,
+                                                resetsAt: reset, durationSeconds: 604_800)
+                if state == .errorLastGood { week.validity = .retained(observedAt: base.addingTimeInterval(-1800), until: reset) }
+                var input = DockInstrumentInput(id: "failed", name: "Failed", windows: [week])
+                input.dataState = state == .errorLastGood ? .stale : .unavailable
+                var row = DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro", cardReadingState: state)
+                row.peaks = [DockPeakWindow(from: base.addingTimeInterval(-3600), to: end)]
+                return try await suppliedCard(row, language: language).rows.first { $0.id == "te.peak" }
+            }
+            let kept = try await peakLine(.errorLastGood)
+            XCTAssertEqual(kept?.label, language == .english ? "Peak" : "高峰")
+            XCTAssertEqual(kept?.value, language == .english ? "now, until \(clock)" : "现在，到 \(clock)")
+            let unread = try await peakLine(.error)
+            XCTAssertNil(unread, "no reading, no bar, no peak line")
+        }
+    }
+
     /// #2645: a card that is open for the subscription the Deck starts to show goes away; another one stays.
     func testOpenCardGoesWhenTheDeckShowsItsSubscription() async throws {
         let (app, _) = try await launch([.tight])

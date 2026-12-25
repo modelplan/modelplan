@@ -452,6 +452,28 @@ actor EntrySyntheticClient: EngineClient {
         await app.composition.stop()
     }
 
+    /// A cockpit reply with one published peak of the `codex` row, then `rows`, as the engine sends them.
+    private func deliverPeak(_ status: String, from: Date, to: Date, then rows: WireRowsSnapshot,
+                             to app: EngineDockMenuApplication) async throws {
+        let store = app.composition.store, stamp = ISO8601DateFormatter()
+        let delivery = try XCTUnwrap(store.snapshot.delivery)
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireCockpitData.json").standardizedFileURL
+        var value = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+        var details = try XCTUnwrap(value["details"] as? [String: Any])
+        details["peaks"] = [["rowId": "codex", "startsAt": stamp.string(from: from), "endsAt": stamp.string(from: to),
+                             "status": status]]
+        value["details"] = details
+        let cockpit = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: value))
+        await store.consume(.response(requestID: .string("synthetic-peaks"), .cockpit(try EngineReply(
+            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                consentGeneration: delivery.floor.generation, data: cockpit), delivery: delivery))))
+        await store.consume(.rowsChanged(try EngineReply(
+            envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                consentGeneration: delivery.floor.generation, data: rows), delivery: delivery),
+            invalidRowCount: rows.projection.invalidRowCount))
+    }
+
     /// #3143: the peaks of a cockpit reply reach the widget's bar and the hover card through the normal entry (store,
     /// provider, paired projection, adapter, host). The rows after the reply are unchanged, so only the peak differs.
     func testNormalEntryKeepsPublishedPeaksOnTheWidgetAndItsCard() async throws {
@@ -469,24 +491,8 @@ actor EntrySyntheticClient: EngineClient {
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let id = "aaaaaaaaaaaaaaaa"
         let composition = app.composition, dock = composition.dock
-        let delivery = try XCTUnwrap(composition.store.snapshot.delivery)
-        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../schema/app-cli/captures/WireCockpitData.json").standardizedFileURL
         func deliver(_ status: String, from: Date, to: Date, sequence: Int) async throws {
-            var value = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
-            var details = try XCTUnwrap(value["details"] as? [String: Any])
-            details["peaks"] = [["rowId": "codex", "startsAt": stamp.string(from: from), "endsAt": stamp.string(from: to),
-                                 "status": status]]
-            value["details"] = details
-            let cockpit = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: value))
-            await composition.store.consume(.response(requestID: .string("synthetic-peaks"), .cockpit(try EngineReply(
-                envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
-                    consentGeneration: delivery.floor.generation, data: cockpit), delivery: delivery))))
-            let rows = try Self.rows(weekly: 75, sequence: sequence)
-            await composition.store.consume(.rowsChanged(try EngineReply(
-                envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
-                    consentGeneration: delivery.floor.generation, data: rows), delivery: delivery),
-                invalidRowCount: rows.projection.invalidRowCount))
+            try await deliverPeak(status, from: from, to: to, then: Self.rows(weekly: 75, sequence: sequence), to: app)
         }
         func row() throws -> DockContentRow { try XCTUnwrap(composition.presentedContent.snapshot.presentationRows[id]) }
         func peakLine() throws -> String? {
@@ -509,6 +515,86 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertTrue(try row().hasPeakRules)
         XCTAssertEqual(dock.dockView.tePeakIDsForChecks, [], "the hatch leaves with the peak")
         XCTAssertNil(try peakLine())
+    }
+
+    /// `tile-peak` of the state table: a running peak at 34 % left hatches the eight empty cells of the bar and nothing
+    /// else, through the normal entry at S, M and L in both finishes. The same tile before the peak is the comparison.
+    func testNormalEntryHatchesOnlyTheEmptyCellsDuringAPeak() async throws {
+        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
+        func rows(_ sequence: Int) throws -> WireRowsSnapshot {
+            try Self.rows(weekly: 34, sequence: sequence, weeklyDeadline: "2026-12-06T00:00:00Z", includeSession: false,
+                          weeklyObservedAt: "2026-12-01T23:59:00Z")
+        }
+        let id = "aaaaaaaaaaaaaaaa", scale = 4
+        let sizes: [(SettingsSize, CGFloat)] = [(.small, 48), (.medium, 56), (.large, 64)]
+        for (size, side) in sizes {
+            for finish in [SettingsTheme.day, .night] {
+                let name = "\(size) \(finish)"
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent("peak-hatch-" + UUID().uuidString)
+                addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+                let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+                _ = try await settings.update {
+                    $0.showDock = true; $0.dockEdge = .right; $0.size = size; $0.te.appearance = finish; $0.showPercentages = true
+                }
+                let first = try rows(7)
+                let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+                    applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+                    dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
+                    makeClient: { _, store in EntrySyntheticClient(store: store, rows: first) }, activateSettings: {})
+                addTeardownBlock { @MainActor in await app.composition.stop() }
+                await app.prepare(); app.allowDockPresentation(); await app.composition.start()
+                let view = app.composition.dock.dockView
+                XCTAssertEqual(view.presentedReadingsForChecks[id]?.remainingPercent, 34, name)
+                XCTAssertFalse(view.teDrawsFinishedTilesForChecks, name)
+                XCTAssertEqual(view.tePeakIDsForChecks, [], name)
+                let before = try Self.pixels(view, scale: scale)
+                try await deliverPeak("confirmed", from: wall.addingTimeInterval(-3600), to: wall.addingTimeInterval(7200),
+                                      then: rows(8), to: app)
+                XCTAssertEqual(view.tePeakIDsForChecks, [id], name)
+                let after = try Self.pixels(view, scale: scale)
+                XCTAssertEqual(before.width, after.width, name)
+                XCTAssertEqual(before.bytes.count, after.bytes.count, name)
+                guard before.bytes.count == after.bytes.count else { return }
+
+                let tile = try XCTUnwrap(TEWidgetLayout(side: side, count: 1).tiles.first)
+                let step = (side - 8) / 12, top = tile.maxY - (side > 56 ? 12 : 7)
+                let cells = (0..<12).map { CGRect(x: tile.minX + 4 + step * CGFloat($0), y: top, width: step - 1, height: 3) }
+                var hatched = Set<Int>(), stray = 0
+                for y in 0..<(before.bytes.count / 4 / before.width) {
+                    for x in 0..<before.width {
+                        let at = (y * before.width + x) * 4
+                        guard before.bytes[at..<(at + 4)] != after.bytes[at..<(at + 4)] else { continue }
+                        // A cell's edge may cut a pixel, so a cell reaches one pixel further; the gap beside it is four wide.
+                        let point = CGPoint(x: (CGFloat(x) + 0.5) / CGFloat(scale), y: (CGFloat(y) + 0.5) / CGFloat(scale))
+                        let reach = 1 / CGFloat(scale)
+                        if let cell = cells.firstIndex(where: { $0.insetBy(dx: -reach, dy: -reach).contains(point) }) {
+                            hatched.insert(cell)
+                        } else { stray += 1 }
+                    }
+                }
+                XCTAssertEqual(hatched.sorted(), Array(4..<12), "\(name): four lit cells stay solid, eight empty ones are hatched")
+                XCTAssertEqual(stray, 0, "\(name): the peak changes nothing between the cells or beside the bar")
+                app.composition.dock.close()
+            }
+        }
+    }
+
+    /// The view's pixels, four bytes each, from the top row down.
+    private static func pixels(_ view: DockInstrumentView, scale: Int) throws -> (bytes: [UInt8], width: Int) {
+        let width = Int(view.bounds.width) * scale, height = Int(view.bounds.height) * scale
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+            view.draw(view.bounds)
+        }
+        return (bytes, width)
     }
 
     func testNormalEntryPreservesTwoStableAccountsAndClearsBothOnRevocation() async throws {

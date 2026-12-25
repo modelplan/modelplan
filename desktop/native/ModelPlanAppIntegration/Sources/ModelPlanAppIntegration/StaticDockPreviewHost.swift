@@ -3244,7 +3244,8 @@ struct DockHelpInteraction: Equatable {
             // The provider admits public reset events independently of the private quota read.
             ($0.kind == .notice && $0.id.hasPrefix("reset-event:")) || (!loading && !failed && $0.kind == .reserve)
         }
-        if !loading, !failed, let peak = row.peaks.first(where: {
+        // A kept reading of a failed read still has a hatched bar, so its card names the peak too.
+        if !loading, row.cardReadingState != .error, let peak = row.peaks.first(where: {
             !$0.tentative && $0.from <= at && ($0.to.map { at < $0 } ?? true)
         }) {
             footer.append(.init(id: "te.peak", kind: .reserve, label: english ? "Peak" : "高峰",
