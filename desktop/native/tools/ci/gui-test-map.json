@@ -597,7 +597,8 @@
           "TEGlanceFaceTests",
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
-          "TEWidgetTileLayoutTests"
+          "TEWidgetTileLayoutTests",
+          "WP15WidgetRingCardGUITests"
         ]
       }
     }
