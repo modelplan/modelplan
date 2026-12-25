@@ -14,7 +14,7 @@ extension SettingsDiagnosticCode {
         case .staleReading:
             self = .stale
         case .runtimeMissing, .toolNotFound, .keyMissing, .noReader, .keychainNotFound, .keychainUnavailable, .keychainTemporarilyUnavailable, .fileMissing,
-             .fileUnreadable, .parseError, .notAdmitted:
+             .fileUnreadable, .fileLinked, .parseError, .notAdmitted:
             self = .readerUnavailable
         default:
             return nil

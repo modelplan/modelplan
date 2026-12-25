@@ -210,6 +210,7 @@ The closed set of codes, with the state and next-step action each one gives:
 | policy_pending | off | open_settings_consent |
 | no_reader | unsupported | none |
 | cleanup_pending | off (Settings surface only) | open_settings_consent |
+| file_linked | needs_action (the sign-in or settings file is reached through a link and is refused; retrying cannot change that) | open_settings_consent |
 | file_missing, file_unreadable, parse_error, schema_changed, http_403, http_429, http_5xx, network, timeout, rpc_error, closed | failed (row 6, when there is no value; with a retained value the row is stale and the code lives in `lastFailure`) | refresh |
 | other | failed | refresh |
 
