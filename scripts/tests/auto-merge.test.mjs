@@ -1715,12 +1715,12 @@ test("#2480 a delayed queue retry is not carried past its end", async () => {
 
 test("#2480 malformed, foreign or future evidence is ignored and the file is consumed by the read", () => {
   const entry = { number: 8, mark: "a".repeat(64), by: 8, stack: null, gate: null, at: NOW, until: NOW + EVIDENCE_TTL, why: "label hold" };
-  const parse = over => parseEvidence(JSON.stringify({ version: 5, entries: [{ ...entry, ...over }] }), NOW).size;
+  const parse = over => parseEvidence(JSON.stringify({ version: 6, entries: [{ ...entry, ...over }] }), NOW).size;
   assert.equal(parse({}), 1);
   for (const over of [{ number: "8" }, { number: 0 }, { mark: "x" }, { at: NOW + 1 }, { until: NOW }, { until: NOW + EVIDENCE_TTL + 1 }, { at: null }, { why: 1 },
     { by: undefined }, { by: 0 }, { by: 7 }, { stack: "x" }, { stack: undefined }, { gate: "x" }, { gate: undefined }])
     assert.equal(parse(over), 0, JSON.stringify(over));
-  for (const raw of ["", "null", "[]", JSON.stringify({ version: 4, entries: [entry] }), '{"version":5}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
+  for (const raw of ["", "null", "[]", JSON.stringify({ version: 5, entries: [entry] }), '{"version":6}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lander-readiness-"));
   try {
     const file = path.join(dir, "evidence.json");

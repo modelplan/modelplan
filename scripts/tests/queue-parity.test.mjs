@@ -29,8 +29,6 @@ export const ALLOW = Object.freeze({
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
   "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
-  "train.yml:gui-inventory": "Reads the live runner list for gui-pool in the post-merge train; no merge-queue gate depends on it",
-  "train.yml:gui-pool": "Selects the GUI runner for the post-merge train; no merge-queue gate depends on it",
   "train.yml:perf": TRAIN_WHY,
   "train.yml:perf-hosted": TRAIN_WHY,
   "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
@@ -401,15 +399,15 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
-test("#2540: the full main train graph requests four hosted Macs with no headless owner slot", () => {
+test("#2540, #3250: a normal main train requests six hosted Macs with no headless owner slot, an owner_gui train four", () => {
   const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
-  const count = (inventory) => {
+  const count = (inventory, ownerGui = false) => {
   const starts = [];
   const visit = (graph, prefix = "") => {
     for (const [key, job] of graph) {
       const name = prefix + key;
       if (key === "fallback") continue; // only after a confirmed acquisition miss
-      const condition = (job.ifExpr ?? "true").replaceAll("vars.MAIN_TRAIN", "'on'").replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`).replaceAll("github.workflow_ref", `'${TRAIN_REF}'`);
+      const condition = (job.ifExpr ?? "true").replaceAll("vars.MAIN_TRAIN", "'on'").replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`).replaceAll("github.workflow_ref", `'${TRAIN_REF}'`).replaceAll("inputs.owner_gui", `'${ownerGui ? "yes" : ""}' == 'yes'`);
       if (evalIf(condition, "push") === false) continue;
       if (/^    runs-on: macos-/m.test(job.text)) starts.push(name);
       const called = /^    uses: \.\/(\.github\/workflows\/[^\n]+)$/m.exec(job.text);
@@ -418,8 +416,11 @@ test("#2540: the full main train graph requests four hosted Macs with no headles
       // macos-latest for native-headless when its owner reservation is absent.
       if (/^    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/m.test(job.text) &&
           /^      task: (?:native-headless|u11-native)$/m.test(job.text)) starts.push(name);
-      // #2507: both GUI legs use the owner GUI Mac unless the switch is on and that pool is unavailable.
-      if (/ 'native' \|\| 'native-hosted-gui' \}\}$/m.test(job.text) && evalIf(/^      os: (.+) && 'macos-latest' \|\| 'macos-15' \}\}$/m.exec(job.text)[1].replaceAll("vars.MAC_POOL_INVENTORY", `'${inventory}'`), "push") !== true) starts.push(name);
+      // #3250: the native leg takes a hosted Mac unless the run was dispatched with owner_gui.
+      if (/ 'native' \|\| 'native-hosted-gui' \}\}$/m.test(job.text)) {
+        assert.match(job.text, /^      os: \$\{\{ inputs\.owner_gui && 'macos-latest' \|\| 'macos-15' \}\}$/m);
+        if (!ownerGui) starts.push(name);
+      }
     }
   };
   visit(train);
@@ -427,8 +428,10 @@ test("#2540: the full main train graph requests four hosted Macs with no headles
   };
   const four = ["hosted-mac-checks-v2", "hosted-mac-evidence-v3",
     "hosted-u11-native / native", "native-headless"].sort();
-  assert.deepEqual(count("off"), four, "the switch is off: the owner GUI Mac runs native and perf");
-  assert.deepEqual(count("on"), [...four, "native", "perf-hosted"].sort(), "at most two more, while the switch is on and the GUI pool is unavailable");
+  for (const inventory of ["", "off", "on"]) {
+    assert.deepEqual(count(inventory), [...four, "native", "perf-hosted"].sort(), "a normal train never asks for the owner GUI Mac: " + inventory);
+    assert.deepEqual(count(inventory, true), four, "owner_gui: the owner GUI Mac runs native and perf: " + inventory);
+  }
 });
 
 test("#1477: the legs that keep their push are named, and only the helper producer does", () => {

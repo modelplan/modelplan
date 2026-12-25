@@ -367,7 +367,10 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		home, _ := os.UserHomeDir()
 		_, mode := consent.Current()
 		file := ZCodeProviderConfig(home)
-		if _, err := os.Lstat(file); err == nil && home != "" && !loadZaiRefusedKeys(p.Cache).providerFile(file) && state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode) &&
+		// #2986: only a provider file that may be the route is scanned: beside another chosen source (a refused
+		// Claude Code or environment key) it is never opened, and the sign-in would otherwise never be read.
+		_, eligible := defaultZCodeGrantBeside(home, state, mode, glmSourceConfigured(p), zaiRefusedPastedBesideDefault(p, state))
+		if eligible && !loadZaiRefusedKeys(p.Cache).providerFile(file) &&
 			zcodeProviderFileKeylessKept(p.Cache, file, func(write func() error) error { return consent.Publish(state.Fence(), write) }) == zcodeProviderKeyed {
 			noteZaiDispatchDeferred(ctx, p, "zai", now)
 			blackboxSkip(ctx, p.Cache, "zai", "saved-login", "route_moved")

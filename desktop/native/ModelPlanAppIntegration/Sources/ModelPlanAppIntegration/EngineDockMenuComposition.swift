@@ -28,9 +28,25 @@ public struct EngineMenuRefreshResult {
     private let adapter: EngineDockContentProvider
     /// D466: the content provider that owns the shared news clock (the cockpit's news bridge asks it).
     var contentProvider: EngineDockContentProvider { adapter }
-    /// The rows of the native Glance and widget. It asks only while a face wants them; no face is mounted yet.
+    /// The rows of the native Glance and widget. It asks only while a face wants them: the medium widget does (#2971).
     private(set) lazy var teSurfaces = TEEngineSurfaces(store: store, client: client,
         seen: { [weak self] in self?.seenSubscriptions?.ids }, now: { [clock] in clock.now() })
+    /// The rows for the widget; nil while the engine has not answered, cannot answer or may not be shown.
+    private var teWidgetSurface: WireSurface? {
+        let widget = teSurfaces.display.surfaces.widget
+        return widget.rows.contains { !$0.memberId.isEmpty || $0.kind == .add } ? widget : nil
+    }
+    private var teWidgetKey: Data?
+    private static let teWidgetKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
+    /// Repaints the widget when its rows changed. An engine without the query changes nothing, so it costs no pass.
+    private func teSurfacesChanged() {
+        let key = teWidgetSurface.flatMap { try? Self.teWidgetKeyEncoder.encode($0) }
+        guard key != teWidgetKey else { return }
+        teWidgetKey = key
+        // Between a withdrawal and the next install, and while suspended, the next install reads the rows.
+        guard !deadlineLifecycleSuspended, admittedCache.isAdmissible(at: deadlineWall()) else { return }
+        dock.refreshDockContent()
+    }
     private let admittedCache = HostPairedContentCache()
     private var deadlineLifecycleSuspended = false
     private var pendingProjectionReplacement = false
@@ -230,7 +246,9 @@ public struct EngineMenuRefreshResult {
         latestSettings = value
         updateReadExclusions(value.snapshot.preferences.subscriptions.hiddenIDs)
         setLanguage(value.snapshot.preferences.language.rawValue)
-        teSurfaces.configure(value.snapshot.preferences)
+        let preferences = value.snapshot.preferences
+        teSurfaces.configure(preferences)
+        teSurfaces.setWidget(wanted: preferences.showDock && preferences.size == .medium && preferences.showPercentages)
         returnTimeFeed?.configure(value.snapshot.preferences)
         dock.apply(value)
         desktopNotifier?.update(value.snapshot.preferences)
@@ -291,6 +309,8 @@ public struct EngineMenuRefreshResult {
         }
         self.returnTimeFeed = returnTimeFeed
         dock.teReturnTimes = { [weak returnTimeFeed] in returnTimeFeed?.returnTimes ?? [:] }
+        dock.teSurface = { [weak self] in self?.teWidgetSurface }
+        teSurfaces.onChange = { [weak self] in self?.teSurfacesChanged() }
         dock.tePreviewReturnTimes = { [weak returnTimeFeed] at, members in returnTimeFeed?.preview(at: at, members: members) }
         // G3-136: the empty ring's one line comes from the same admitted rows as the menu.
         dock.emptyStationReason = { [weak self] in
@@ -602,7 +622,7 @@ public struct EngineMenuRefreshResult {
         }
         catch { onResult?(.failure(error)) /* No automatic retry or optimistic value. */ }
     }
-    func suspendDeadlines() { teSurfaces.setSuspended(true); deadlineLifecycleSuspended = true; activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
+    func suspendDeadlines() { deadlineLifecycleSuspended = true; teSurfaces.setSuspended(true); activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
     func resumeDeadlines() { teSurfaces.setSuspended(false); deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
     private func stopDesktopNotices() {
         desktopNotifier?.clear()

@@ -1184,6 +1184,9 @@ type rlSnapshot struct {
 	Secondary *rlWindow  `json:"secondary"`
 	PlanType  *string    `json:"planType"`
 	Credits   *rlCredits `json:"credits"`
+	// The provider's spent markers (markFullestSpent), raw: a value this reader does not know changes nothing.
+	SpendControlReached  json.RawMessage `json:"spendControlReached"`
+	RateLimitReachedType json.RawMessage `json:"rateLimitReachedType"`
 }
 
 // rlCredits is a snapshot's usage-credit wallet; the flag is camelCase on the app-server and snake_case on wham/usage.
@@ -1202,6 +1205,7 @@ type rlResponse struct {
 	withheld             bool                   // the account is hidden: no usage was asked for
 	models               []string               // model/list: model ids only; empty when unanswered
 	RateLimitResetCredit *rlResetCredits        `json:"rateLimitResetCredits"`
+	OrdinaryUsageAllowed json.RawMessage        `json:"ordinaryUsageAllowed"`
 }
 
 type rlResetCredits struct {
@@ -1536,6 +1540,7 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 		if c := x.Credits; c != nil && !s.UsageRead {
 			s.Usage, s.UsageRead = creditsFrom(c.HasCredits || c.HasSnake, c.Unlimited, c.Balance, now), true
 		}
+		first := len(s.Windows)
 		for _, w := range []*rlWindow{x.Primary, x.Secondary} {
 			if w == nil || w.UsedPercent == nil || w.WindowDurationMins == nil || *w.WindowDurationMins <= 0 {
 				continue
@@ -1546,6 +1551,10 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 				win.ResetsAt = &t
 			}
 			s.Windows = append(s.Windows, win)
+		}
+		// The refusal of ordinary usage is the account's; the other two marks are the group's.
+		if markerIs(r.OrdinaryUsageAllowed, false) || markerIs(x.SpendControlReached, true) || codexReached(x.RateLimitReachedType) {
+			markFullestSpent(s.Windows[first:])
 		}
 	}
 	if c := r.RateLimitResetCredit; c != nil && c.AvailableCount != nil && *c.AvailableCount >= 0 && *c.AvailableCount < 10000 {
@@ -1570,6 +1579,50 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 		}
 	}
 	return s
+}
+
+// The spent markers of Codex's two answers (#3180; claudeaccount.go has the rule they share).
+//
+// Matched (behaviour, no code): Pulse 8f56b6fc (Apache-2.0) Sources/Pulse/Providers/
+// CodexUsageService.swift parseUsageResponse, parseAppServerResponse and markingSpent. The
+// differences are recorded in routes.registry.json.
+
+// codexReached: rate_limit_reached_type names one of Codex's own RateLimitReachedType words (the
+// app-server's schema, codex-cli 0.180.0). The app-server sends the word, wham/usage may wrap it in
+// {"type": ...}.
+func codexReached(raw json.RawMessage) bool {
+	var wrapped struct {
+		Type json.RawMessage `json:"type"`
+	}
+	if json.Unmarshal(raw, &wrapped) == nil {
+		raw = wrapped.Type
+	}
+	switch markerWord(raw) {
+	case "rate_limit_reached", "workspace_owner_credits_depleted", "workspace_member_credits_depleted",
+		"workspace_owner_usage_limit_reached", "workspace_member_usage_limit_reached":
+		return true
+	}
+	return false
+}
+
+// markerIs: the marker is the boolean want; null and other shapes are neither.
+func markerIs(raw json.RawMessage, want bool) bool {
+	var b *bool
+	return json.Unmarshal(raw, &b) == nil && b != nil && *b == want
+}
+
+// markFullestSpent: Codex marks a whole group, which can hold a 5-hour and a weekly window of which
+// only one is the reason; the most used one, the first of equals, is shown as spent (Pulse).
+func markFullestSpent(ws []Window) {
+	var fullest *Window
+	for i := range ws {
+		if w := &ws[i]; w.UsedPercent != nil && (fullest == nil || *w.UsedPercent > *fullest.UsedPercent) {
+			fullest = w
+		}
+	}
+	if fullest != nil {
+		markSpent(fullest)
+	}
 }
 
 // maxCardUnix: the last second a snapshot timestamp can hold (9999-12-31T23:59:59Z).
@@ -2056,6 +2109,8 @@ func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot
 			Unlimited  bool            `json:"unlimited"`
 			Balance    json.RawMessage `json:"balance"`
 		} `json:"credits"`
+		SpendControl json.RawMessage `json:"spend_control"`
+		ReachedType  json.RawMessage `json:"rate_limit_reached_type"`
 	}
 	if json.Unmarshal(body, &b) != nil {
 		return nil
@@ -2069,6 +2124,12 @@ func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot
 		snap = &rlSnapshot{LimitID: &limit}
 	}
 	snap.PlanType = b.PlanType
+	// The account's spent markers sit beside rate_limit; they mark its group.
+	var spend struct {
+		Reached json.RawMessage `json:"reached"`
+	}
+	_ = json.Unmarshal(b.SpendControl, &spend) // another shape marks nothing
+	snap.SpendControlReached, snap.RateLimitReachedType = spend.Reached, b.ReachedType
 	if c := b.Credits; c != nil {
 		snap.Credits = &rlCredits{HasCredits: c.HasCredits, Unlimited: c.Unlimited, Balance: c.Balance}
 	}

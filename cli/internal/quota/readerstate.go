@@ -1198,6 +1198,15 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 			newest[key] = e.Account.ObservedAt
 		}
 	}
+	// Claude's status-line reading, held before a login reading takes its place below.
+	var line *Account
+	if provider == toolid.Claude {
+		for _, a := range r.Accounts {
+			if a.Source == toolid.ClaudeCodeSource && a.Via == "" {
+				line = &a
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, e := range s.Entries {
 		st := SourceStatus{Beta: true, Source: "native:" + provider, Status: e.Status, Reason: e.Notice}
@@ -1235,9 +1244,12 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 			if !seen[key] && !a.ObservedAt.Before(newest[key]) {
 				seen[key] = true
 				if provider == "claude" {
+					if stand, ok := claudeStandIn(a, e, line, now); ok {
+						a = stand
+					}
 					kept := r.Accounts[:0]
 					for _, old := range r.Accounts {
-						if old.Source != "claude-code" || old.Via == "native" {
+						if old.Source != "claude-code" || old.Via == "native" || old.standsFor != "" {
 							kept = append(kept, old)
 						}
 					}
