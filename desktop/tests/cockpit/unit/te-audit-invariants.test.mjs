@@ -194,8 +194,10 @@ test('provider comparison keeps cache-inclusive ranking and the ninth selected m
     const chart = modelMap(keys, keys[8], null, false, 'en').html;
     const violations = [];
     const finding = detail => violations.push({ invariant: 'provider-field-regression', detail, scenario: 'provider-codex-comparison', view: { kind: 'deck', page: 3, scope: 'all' } });
-    if ((chart.match(/class="used-model"/g) ?? []).length !== 8) finding('Comparison eight used positions');
-    if ((chart.match(/<g class="focus">/g) ?? []).length !== 1 || !chart.includes('data-role="te-selected-cross"')) finding('Comparison selected model beyond cap');
+    // Every used model has its point, the lit one among them; no model has a line at rest.
+    if ((chart.match(/class="used-model( lit-model)?"/g) ?? []).length !== 10) finding('Comparison used positions');
+    if ((chart.match(/<g class="lit"/g) ?? []).length !== 1 || chart.includes('<g class="focus">') ||
+        !chart.includes('data-role="te-selected-cross"')) finding('Comparison selected model beyond name cap');
     const result = classify(violations, new Set(['provider-codex-comparison']), { full: true });
     assert.deepEqual(result.unexpected, []);
     assert.deepEqual(result.flipped, [], 'remove retired comparison defects');
@@ -580,7 +582,9 @@ test('comparison roster preserves missing and provisional recommendations', asyn
   const originalDocument = globalThis.document;
   globalThis.document = { createElement: () => ({ getContext: () => null }) };
   try {
-    assert.ok(!modelMap(keys, missing, null, false, 'en').html.includes('data-role="te-recommended-point"'));
-    assert.ok(modelMap([provisional], provisional, null, false, 'en').html.includes('data-role="te-recommended-point"'));
+    // The tier marks are the unfolded ladder's (#2098): the entry view shows one point a model.
+    const unfolded = (all, chosen) => modelMap(all, chosen, null, false, 'en', undefined, false, { unfolded: true }).html;
+    assert.ok(!unfolded(keys, missing).includes('data-role="te-recommended-point"'));
+    assert.ok(unfolded([provisional], provisional).includes('data-role="te-recommended-point"'));
   } finally { globalThis.document = originalDocument; }
 });
