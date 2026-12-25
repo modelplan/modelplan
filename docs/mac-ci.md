@@ -916,6 +916,9 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
   classes, then those that name a type few others name. A class that did not finish is named in the result line, does not
   fail the job and stays in the train. A failure seen before the cap is red, also in a class that did not finish. So is a run without
   output for 90 seconds when the cap stops it, and a cap reached before one class finished.
+  Measured on hosted Macs (run 51755245200, 2026-12-25): the replay of #2864, the heaviest of the last 61 pull requests with Swift
+  changes, took 281 s; 61 classes ran and 23 were named as not fitting. Half of the 61 need under half a minute by the test
+  times of a hosted run.
 - **Unstable classes.** `desktop/native/tools/ci/gui-unstable.json` lists classes that are unstable on hosted Macs. This job does not run
   them and names them with their issue and end date. An entry needs `issue`, `until` (YYYY-MM-DD) and `evidence` (the link of
   a run); `native_test_partition.py check` is red without them. After the end date the class blocks again. The job reads the
