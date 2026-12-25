@@ -436,6 +436,8 @@ Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
 engine still lacks there, is in `desktop/tests/shared/glance-scenes.json`;
 `go test ./internal/surfaces` holds the two together.
 
+Clients that also declare `cockpitLocalCountsV1` receive optional `history.localCounts` from existing admitted local count caches. Each entry has an exact source identity, reader availability and observed counts for today, seven and thirty local calendar days. Each range specifies its measure (`reader-total`, `input-output`, or `output`) and has nullable tokens. A range without usable observations is unknown. A current verified source-wide display binding may provide a subscription reference, but carries no historical session ownership. These observations do not establish complete range coverage, billed usage, cost, generation speed, or quota. Older clients continue to receive their existing history contract. Antigravity's UTC cache view remains available to existing readers; local-day rows are computed from the admitted deduplicated events during refresh.
+
 ### Desktop notices (P2-41)
 
 Clients opt in with `desktopNoticesV1` and send the complete policy with

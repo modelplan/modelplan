@@ -105,7 +105,7 @@ extension CockpitWindowController {
 
   func updateDeckShadow() {
     guard let panel = window as? CockpitPanel, let hull = deck?.shadowHull else { return }
-    panel.updateDeckShadow(hull: hull.frame, radius: hull.radius, detached: shellSession.detached)
+    panel.updateDeckShadow(hull: hull.frame, radius: hull.radius, dark: appearance.theme == .night)
   }
 
   func applyLayout(animated: Bool = false, shutter: Bool = false) {

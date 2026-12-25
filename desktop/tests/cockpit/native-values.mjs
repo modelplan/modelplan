@@ -34,3 +34,19 @@ export const deckClickFixtureHashes = {
   'deck-click-list.json': '1b7139363b76d22e739b917757a782ee2e1f62f73b33bc22f0c034c3095b6585',
   'deck-lcd-probe.js': 'e71a35915328a3744cdc5f12813a908738649bf0f732ee4f7ea07a0fbdb59dbe',
 };
+
+/** `edgeCountsShown` of DesignCapture2487.swift, the script the count-only design captures wait with. */
+export const edgeCountsShown = `const all = selector => [...document.querySelectorAll(selector)];
+const text = selector => document.querySelector(selector)?.textContent ?? '';
+switch (state) {
+  case 'glance': return all('[data-role=glance-row-open]').filter(row => /[0-9]/.test(row.querySelector('[data-role=reading-number]')?.textContent ?? '')).length === 4;
+  case 'quota-all': return all('[data-role=quota-home-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
+  case 'quota-single': return text('.te-screen-title').includes(names.first)
+    && /[0-9]/.test(text('[data-role=quota-home-single-usage] .te-home-usage-value b'));
+  case 'usage': return text('[data-role=te-usage-rows]').includes(names.first);
+  case 'where': return text('.te-screen-title').includes(names.noticed)
+    && text('[data-role=te-where-sessions] .te-muted').includes(' · ');
+  case 'models': return all('[data-role=te-model-key]').some(key => key.title === names.model)
+    && all('[data-role=te-subscription]').every(key => key.disabled);
+  default: return false;
+}`;

@@ -406,7 +406,8 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const at = row.stale ? now : now + readingOffset(c, now);
     const readings = usage && !row.consent && !api ? row.windows.flatMap(window => {
       const remaining = projectedRemaining(window, window.stale ? now : at, now);
-      return remaining === null ? [] : [{ window, remaining }];
+      // #3104: value() draws nothing for a grant lapsed at the shown instant, so such a grant takes no column.
+      return remaining === null || lapsesAt(window) <= now + readingOffset(c, now) ? [] : [{ window, remaining }];
     }) : [];
     const extra = readings.filter(({ window, remaining }) => !planWide(window) &&
       ((remaining === 0 && !window.full) || readings.every(other => other.window === window || remaining < other.remaining)))
