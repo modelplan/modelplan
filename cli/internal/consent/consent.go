@@ -69,6 +69,9 @@ type State struct {
 	// RetainedGeneration pins the key of the readers' retained readings (RetainedReadingKey)
 	// across commits that only add permission (#3191). Nil until a commit records it.
 	RetainedGeneration *uint64 `json:"retainedGeneration,omitempty"`
+	// AllowedGenerations is, per scope, the generation of the last commit that allowed it or its
+	// Keychain read: the reading key of a newly allowed path moves, those of the others stay.
+	AllowedGenerations map[string]uint64 `json:"allowedGenerations,omitempty"`
 	// extensionOnly marks the pending commit as touching only extension scopes; never stored.
 	extensionOnly bool
 	// Cleanup IDs are copied into immutable admission views without exposing receipts.
@@ -289,6 +292,14 @@ func transaction(file string, change, finalize func(*State) error, wait bool) er
 		retained = s.Generation
 	}
 	s.RetainedGeneration = &retained
+	for scope, record := range s.Scopes {
+		if newlyAllowed(before.Scopes[scope], record) {
+			if s.AllowedGenerations == nil {
+				s.AllowedGenerations = map[string]uint64{}
+			}
+			s.AllowedGenerations[scope] = s.Generation
+		}
+	}
 	s.extensionOnly = false
 	if err = save(file, s); err != nil {
 		return err
@@ -431,11 +442,31 @@ func (s State) retainedGeneration() uint64 {
 	return s.readingGeneration()
 }
 
-// RetainedReadingKey is the key the readers keep their readings under (#3191): a commit that
-// only adds permission keeps it, so allowing one path never blanks the reading of another. A
-// commit that takes anything away (takesAway) moves it, as it does ReadingKey.
-func (s State) RetainedReadingKey() string {
-	return s.StoreEpoch + ":" + strconv.FormatUint(s.retainedGeneration(), 10)
+// RetainedReadingKey is the key the reader of scope keeps its readings under (#3191): a commit
+// that only allows other paths keeps it, so allowing one path never blanks the reading of
+// another. Allowing this scope or its Keychain read moves it, as does a commit that takes
+// anything away (takesAway).
+func (s State) RetainedReadingKey(scope string) string {
+	generation := s.retainedGeneration()
+	if allowed := s.AllowedGenerations[scope]; allowed > generation && allowed <= s.Generation {
+		generation = allowed
+	}
+	return s.StoreEpoch + ":" + strconv.FormatUint(generation, 10)
+}
+
+// newlyAllowed reports that the scope record is allowed now and was not before, or may now use
+// the Keychain and could not before.
+func newlyAllowed(was, is Record) bool {
+	if !is.Allowed {
+		return false
+	}
+	if !was.Allowed {
+		return true
+	}
+	was, is = cloneRecord(was), cloneRecord(is)
+	was.restoreKeychain()
+	is.restoreKeychain()
+	return is.Keychain == "allowed" && was.Keychain != "allowed"
 }
 
 // takesAway reports that the commit from before to after did more than add permission: a

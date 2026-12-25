@@ -27,7 +27,7 @@ func defaultClaudeGrant(state consent.State, mode, version string, routes map[st
 	}
 	fence := state.Fence()
 	g := ReaderGrant{Admission: state.CaptureStamp(scope), CaptureAllowed: func(stamp *consent.CaptureStamp) bool { return state.CaptureAllowed(stamp, scope) },
-		Generation: state.RetainedReadingKey(),
+		Generation: state.RetainedReadingKey(scope),
 		Publish:    func(write func() error) error { return consent.Publish(fence, write) },
 		StillValid: func() bool {
 			current, effective := consent.Current()

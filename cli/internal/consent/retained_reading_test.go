@@ -43,28 +43,29 @@ func decide(tool string, allowed bool, edit func(*Record)) func(*State) error {
 	}
 }
 
-// #3191: the readers' retained key stays while permissions are only added.
-func TestRetainedReadingKeyStaysWhilePermissionIsOnlyAdded(t *testing.T) {
+// #3191: a reader's retained key stays while only other paths are allowed.
+func TestRetainedReadingKeyStaysWhileOtherPathsAreAllowed(t *testing.T) {
 	load, change := retainedStore(t)
-	// A store at generation 0: the first grant must not move the key.
-	key := load().RetainedReadingKey()
+	const scope = ScopeAntigravityRuntimeUsage
+	// A store at generation 0: an earlier reading keeps this key through the grants of others.
+	key := load().RetainedReadingKey(scope)
 	for _, c := range []struct {
 		name   string
 		change func(*State) error
 		same   bool
 	}{
-		{"first tool", decide("antigravity", true, nil), true},
 		{"another tool", decide("claude", true, nil), true},
+		{"this path itself", decide("antigravity", true, nil), false},
 		{"the same again, only its time", decide("antigravity", true, nil), true},
-		{"a Keychain allow", func(s *State) error {
+		{"another path's Keychain", func(s *State) error {
 			r := s.Scopes[ScopeClaudeAccountUsageSavedLogin]
 			SetKeychain(&r, "allow")
 			s.Scopes[ScopeClaudeAccountUsageSavedLogin] = r
 			return nil
 		}, true},
 		{"another route", decide("antigravity", true, func(r *Record) { r.Region = "cn" }), false},
-		{"refused", decide("claude", false, nil), false},
-		{"allowed after a refusal", decide("claude", true, nil), true},
+		{"another tool refused", decide("claude", false, nil), false},
+		{"that tool allowed again", decide("claude", true, nil), true},
 		{"privacy mode", func(s *State) error { s.Privacy = Passive; return nil }, false},
 	} {
 		before := load()
@@ -72,23 +73,34 @@ func TestRetainedReadingKeyStaysWhilePermissionIsOnlyAdded(t *testing.T) {
 		if after.Fence() == before.Fence() {
 			t.Fatal(c.name, "commit did not move the write fence")
 		}
-		if got := after.RetainedReadingKey(); (got == key) != c.same {
+		if got := after.RetainedReadingKey(scope); (got == key) != c.same {
 			t.Fatalf("%s: key kept = %v, want %v", c.name, got == key, c.same)
 		} else {
 			key = got
 		}
-		if NewAdmission(after, Automatic).State().RetainedReadingKey() != key {
+		if NewAdmission(after, Automatic).State().RetainedReadingKey(scope) != key {
 			t.Fatal(c.name, "the admission copy lost the retained key")
 		}
 	}
-	// A Keychain Deny moves it, also when only the tool records it.
+	// The Keychain of the path itself gives its reader another source: its key moves.
 	change(decide("claude", true, nil))
+	before := load().RetainedReadingKey(ScopeClaudeAccountUsageSavedLogin)
+	change(func(s *State) error {
+		r := s.Scopes[ScopeClaudeAccountUsageSavedLogin]
+		SetKeychain(&r, "allow")
+		s.Scopes[ScopeClaudeAccountUsageSavedLogin] = r
+		return nil
+	})
+	if load().RetainedReadingKey(ScopeClaudeAccountUsageSavedLogin) == before {
+		t.Fatal("a new Keychain read kept the key of its own path")
+	}
+	// A Keychain Deny moves it, also when only the tool records it.
 	change(func(s *State) error { delete(s.Scopes, ScopeClaudeAccountUsageSavedLogin); return nil })
-	before := load().RetainedReadingKey()
+	before = load().RetainedReadingKey(scope)
 	if err := Deny(Path(), "claude", "keychain"); err != nil {
 		t.Fatal(err)
 	}
-	if load().RetainedReadingKey() == before {
+	if load().RetainedReadingKey(scope) == before {
 		t.Fatal("a Keychain Deny kept the key")
 	}
 }
@@ -118,17 +130,17 @@ func TestRetainedReadingKeyAcrossTheUpgrade(t *testing.T) {
 	}
 	old := drop()
 	before := old.ReadingKey()
-	if old.RetainedReadingKey() != before {
+	if old.RetainedReadingKey(ScopeAntigravityRuntimeUsage) != before {
 		t.Fatal("an upgraded store moved the reading key")
 	}
-	if change(decide("claude", true, nil)).RetainedReadingKey() != before {
+	if change(decide("claude", true, nil)).RetainedReadingKey(ScopeAntigravityRuntimeUsage) != before {
 		t.Fatal("the first grant after the upgrade blanked the reading")
 	}
-	refused := change(decide("antigravity", false, nil)).RetainedReadingKey()
+	refused := change(decide("antigravity", false, nil)).RetainedReadingKey(ScopeAntigravityRuntimeUsage)
 	if refused == before {
 		t.Fatal("a refusal kept the reading key")
 	}
-	if drop().RetainedReadingKey() == before {
+	if drop().RetainedReadingKey(ScopeAntigravityRuntimeUsage) == before {
 		t.Fatal("an older writer brought the refused reading's key back")
 	}
 }
