@@ -797,7 +797,7 @@ const EXAMPLES = [
   ['five hours 90% left, 45 minutes to go', 'en', () => scene([sub('codex', { windows: [win('five', { left: 90, reset: after(45) }), win('week')] })]),
     ['Codex', '90%', 'In 45m']],
   ['a week that resets in 3 days 5 hours', 'zh-CN', () => scene([sub('codex', { windows: [win('five'), win('week', { reset: after(3 * 1440 + 300) })] })]),
-    ['3天5时后']],
+    ['3 天 5 小时后']],
   ['a reading 12 minutes old', 'en', () => scene([sub('codex', { observed: after(-12) })]), ['12m ago']],
   ['the same reading in Chinese', 'zh-CN', () => scene([sub('codex', { observed: after(-12) })]), ['12 分钟前']],
   ['a read that failed at 08:05', 'en', () => scene([sub('codex', { observed: '2026-12-23T08:05:00Z', failure: 'network' })]),

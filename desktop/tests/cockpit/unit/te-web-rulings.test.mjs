@@ -203,7 +203,7 @@ test('#2017: a window that resets before the gap starts cannot rule a subscripti
 test('Q23: the used-up first line keeps the fact and the gap length; no recommendation words', () => {
   const html = gapPage('zh-CN', [exhausted(), other('claude', 'Claude Code', { pace: 'on_track' })]);
   assert.match(html, /Codex 5 小时额度已用完 · 15:00 恢复/);
-  assert.match(html, /<small>空档 3 小时<\/small>/);
+  assert.match(html, /<small>空档 3时<\/small>/);
   assert.doesNotMatch(html, /先用|first|then /);
 });
 
@@ -220,15 +220,15 @@ test('Q23: a projected gap writes its length: hours under 36, days from 36 hours
 });
 
 test('Q12: time still to wait never reads earlier than the truth', () => {
-  assert.equal(teCountdown('zh-CN', 59 + 10 / 60), '1 小时');
+  assert.equal(teCountdown('zh-CN', 59 + 10 / 60), '1时');
   assert.equal(teCountdown('en', 59 + 10 / 60), '1h');
-  assert.equal(teCountdown('zh-CN', 140 * 60 + 1), '5 天 21 小时');
+  assert.equal(teCountdown('zh-CN', 140 * 60 + 1), '5天21时');
   assert.equal(teCountdown('en', 140 * 60 + 1), '5d 21h');
-  assert.equal(teCountdown('zh-CN', 2 * 1440 + 5 * 60 + 1), '2 天 6 小时');
-  assert.equal(teCountdown('zh-CN', 3 * 1440 - 1), '3 天');
+  assert.equal(teCountdown('zh-CN', 2 * 1440 + 5 * 60 + 1), '2天6时');
+  assert.equal(teCountdown('zh-CN', 3 * 1440 - 1), '3天');
   assert.equal(teCountdown('en', 3 * 1440 - 1), '3d');
   assert.equal(teCountdown('zh-CN', 45), '45 分钟');
-  assert.equal(teCountdown('zh-CN', 3 * 60 + 12), '3 小时 12 分');
+  assert.equal(teCountdown('zh-CN', 3 * 60 + 12), '3时12分');
   assert.equal(teCountdown('en', 2 * 1440 + 5 * 60), '2d 5h');
 });
 

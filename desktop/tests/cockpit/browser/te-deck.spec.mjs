@@ -674,7 +674,7 @@ const monthOf = (window, remainingPercent, resetsAt) => ({ ...window, id: 'month
 
 for (const [locale, words] of Object.entries({
   en: { both: 'Week / Month', month: 'Month', week: 'Week', short: '5h', small: 'mo · in 11d 20h', alone: 'In 11d 20h', unknown: 'mo · unknown' },
-  'zh-CN': { both: '周 / 月', month: '月', week: '周', short: '5时', small: '月 · 11天20时后', alone: '11天20时后', unknown: '月 · 时间未知' },
+  'zh-CN': { both: '周 / 月', month: '月', week: '周', short: '5时', small: '月 · 11天20时后', alone: '11 天 20 小时后', unknown: '月 · 时间未知' },
 })) {
   test(`#2644: a monthly quota shares the second Deck column with the week (${locale})`, async ({ page }, testInfo) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
@@ -1173,7 +1173,7 @@ test('D712: quota shows the complete overage reset beneath 0% on one line when t
   }
   await expectCompleteLine('Overage · resets in 1h');
   expect(await receive('appearance', { ...appearance, theme: 'night', locale: 'zh-CN', reduceMotion: true })).toBe(true);
-  await expectCompleteLine('超额按量 · 1时后恢复');
+  await expectCompleteLine('超额按量 · 1 小时后恢复');
 });
 
 test('D712: shared keys show dim unlit lamps and the inverted-square reminders mark', async ({ page }) => {
@@ -2173,7 +2173,7 @@ test('D771 b14-owner-39: Deck and Glance show the widget’s seen subscriptions 
 for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
   test(`#1849 (${theme}, ${locale}): a labelled window writes its reset time whole and only the label gives way`, async ({ page }) => {
     const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
-    for (const [ms, en, zh] of [[(4 * 60 + 59) * 60_000, '4h 59m', '4时59分'], [(6 * 24 + 23) * 3_600_000, '6d 23h', '6天23时']]) {
+    for (const [ms, en, zh] of [[(4 * 60 + 59) * 60_000, '4h 59m', '4 小时 59 分'], [(6 * 24 + 23) * 3_600_000, '6d 23h', '6 天 23 小时']]) {
       const data = quotaHomeDesignFixture();
       const account = data.projection.rows[0].accounts[0];
       const extra = account.windows.find(window => window.id === 'extra');
@@ -2444,7 +2444,7 @@ test.describe('P2-58 Deck forecasts', () => {
     }
   }
 
-  for (const [locale, badge, runsOut, left] of [['en', 'Preview', 'runs out', 'Resets in 2h 22m'], ['zh-CN', '预演', '用完', '2时22分后恢复']]) {
+  for (const [locale, badge, runsOut, left] of [['en', 'Preview', 'runs out', 'Resets in 2h 22m'], ['zh-CN', '预演', '用完', '2 小时 22 分后恢复']]) {
   test(`D759 #2629: a preview on a forecast reads it down to the quarter hour; an exact reset keeps its minutes (${locale})`, async ({ page }) => {
     const data = runOutReadings();
     data.details.forecasts[0].runsOutAt = '2026-11-04T14:52:00Z';
@@ -2460,7 +2460,7 @@ test.describe('P2-58 Deck forecasts', () => {
     const addsUpToReset = async () => {
       await expect.soft(codex).toContainText(left);
       const [, hour, minute] = (await plate.textContent()).match(/^(\d\d):(\d\d)$/);
-      const [, hours, minutes] = (await codex.textContent()).match(/(\d+)(?:h |时)(\d+)(?:m|分后恢复)/);
+      const [, hours, minutes] = (await codex.textContent()).match(/(\d+)(?:h | 小时 )(\d+)(?:m| 分后恢复)/);
       expect.soft((+hour + +hours) * 60 + +minute + +minutes).toBe(17 * 60 + 7);
     };
     for (let count = 0; count < 8 && !(await conclusion.textContent()).includes(badge); count++) await step('next');
@@ -2492,7 +2492,7 @@ test.describe('P2-58 Deck forecasts', () => {
   });
   }
 
-  for (const [locale, badge, left] of [['en', 'Preview', 'Resets in 3h 8m'], ['zh-CN', '预演', '3时8分后恢复']]) {
+  for (const [locale, badge, left] of [['en', 'Preview', 'Resets in 3h 8m'], ['zh-CN', '预演', '3 小时 8 分后恢复']]) {
     test(`D759 #2629: a forecast less than a quarter hour ahead keeps its own minute in the preview (${locale})`, async ({ page }) => {
       // The fixture's readings, moved so that they are still current at 14:50.
       const data = JSON.parse(JSON.stringify(runOutReadings())
@@ -2599,12 +2599,12 @@ test.describe('P2-58 Deck forecasts', () => {
     if (captureDir) await captureDeck(page, `${captureDir}/q05-silver-en@2x.png`);
 
     expect(await receive('appearance', { ...shown, locale: 'zh-CN' })).toBe(true);
-    await expect(value.getByText('时间未知', { exact: true })).toBeVisible();
+    await expect(value.getByText('恢复时间未知', { exact: true })).toBeVisible();
     if (captureDir) await captureDeck(page, `${captureDir}/q05-silver-zh@2x.png`);
     await page.getByRole('button', { name: '1 · Codex', exact: true }).click();
     const single = page.getByRole('row').filter({ hasText: '5 小时' }).first();
-    await expect(single.getByText('时间未知', { exact: true })).toBeVisible();
-    await expect(single).not.toContainText(/0分后|恢复|用完/);
+    await expect(single.getByText('恢复时间未知', { exact: true })).toBeVisible();
+    await expect(single).not.toContainText(/0分后|恢复(?!时间)|用完/);
   });
 });
 
@@ -2844,7 +2844,7 @@ test.describe('#2086 Deck Quota layout', () => {
     await expect(fourth('ZCode').locator('[data-role=reading-number]')).toHaveText('用完');
     await expect(fourth('ZCode').locator('.te-bar i')).toHaveCount(12);
     await expect(fourth('ZCode').locator('.te-bar i.lit')).toHaveCount(0);
-    await expect(fourth('ZCode')).toContainText('MCP · 3天20时后');
+    await expect(fourth('ZCode')).toContainText('MCP · 3 天 20 小时后');
     await expect(fourth('Codex')).toHaveAttribute('data-role', 'quota-home-usage');
     const extra = zcode.accounts[0].windows[2];
     extra.remainingPercent = main.remainingPercent;

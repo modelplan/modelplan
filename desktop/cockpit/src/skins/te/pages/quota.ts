@@ -4,7 +4,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun } from '../../../strings/te/quota.js';
+import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
 import { expiredHeading, expiredRows, expiredStatus, expiryLead, glanceCells, glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
@@ -41,14 +41,16 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const until = window.reset - now - readingOffset(c, now);
   // A window that has reset by the preview's instant has no countdown, whatever time the plate shows.
   const left = window.reset - now - countdownOffset(c, now);
-  const reset = !keptWindow && until > 0 && left > 0 ? c.since(left / 60_000) : '';
+  const waiting = !keptWindow && until > 0 && left > 0 ? c.since(left / 60_000) : '';
+  const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
+  // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
+  const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
+  // The longer units do not fit after that prefix, nor in a billed line that shares its row with another reading.
+  const reset = c.glance || monthPrefix || narrow && window.full && remaining <= 0 ? waiting : teSpelledDuration(waiting);
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
   const overage = window.full && remaining <= 0;
-  const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
-  // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
-  const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
   const sentence = !reset ? '' : overage ? teOverageReset(c.appearance.locale, reset, narrow) :
     teResetText(c.appearance.locale, reset, remaining === 0 && !showLabel);
   const description = monthPrefix ? sentence.replace(/^In /, 'in ') : sentence;

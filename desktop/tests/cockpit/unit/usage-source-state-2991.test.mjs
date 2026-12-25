@@ -24,7 +24,7 @@ const lines = markup => [...markup.matchAll(/<small[^>]*>([^<]*)<\/small>/g)].ma
 const rowWord = markup => /<span class="te-muted"[^>]*>([^<]*)</.exec(markup.top)[1].replaceAll('&#39;', "'");
 
 const states = {
-  en: { consent_required: ['Not allowed yet', 'Allow in Settings'], empty: ['No record', 'No records in 30 days'],
+  en: { consent_required: ['Not allowed yet', 'Allow in Settings'], empty: ['No record', 'None in 30 days'],
     not_counted: ['Not counted', 'Has records'], not_offered: ['Not provided', 'Not reported'],
     partial: ['Incomplete'], off: ['Off'], privacy_blocked: ['Off'], denied: ["Can't read"] },
   'zh-CN': { consent_required: ['还没允许', '在设置里允许'], empty: ['没有记录', '近 30 天没有记录'],

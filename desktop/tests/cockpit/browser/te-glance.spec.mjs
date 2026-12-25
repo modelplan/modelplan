@@ -506,7 +506,7 @@ test('D895 x51: Glance names the local day of a forecast and reset', async ({ br
     // Used up, the same reset is what comes back.
     week.remainingPercent = 0;
     expect(await receive('display', { data })).toBe(true);
-    await expect(conclusion).toHaveText('现在都用不了 · 最早 Codex 五 04:08 恢复');
+    await expect(conclusion).toHaveText('现在都用不了 · 最早 Codex 周五 04:08 恢复');
   } finally {
     await page.close();
   }

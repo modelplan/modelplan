@@ -99,7 +99,11 @@ export function teBackIn(locale: keyof typeof teCopy, milliseconds: number, long
 }
 
 /** A duration of days and hours without its hours, for a column too narrow for both: "20d 20h" reads "20d". */
-export const teWithoutHours = (duration: string) => duration.replace(/(\d+(?:d| ?天)) ?\d+(?:h| ?小时)/, '$1');
+export const teWithoutHours = (duration: string) => duration.replace(/(\d+(?:d| ?天)) ?\d+(?:h| ?小?时)/, '$1');
+
+/** #3192: the Deck's cell has room for 小时 and spaced units; the Glance columns and the sentences keep the short form. */
+export const teSpelledDuration = (duration: string) =>
+  duration.replace(/(\d+)(天|时|分)(?!钟)/g, (_, count, unit) => ` ${count} ${unit === '时' ? '小时' : unit}`).trim();
 
 /** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. A further limit over
  *  the same period keeps its own name (#2988). */
@@ -321,7 +325,7 @@ export const teHomeQuotaWords = {
   en: {
     noUsageSource: 'Not reported', unusedRange: 'None on this Mac', unusedRangeTitle: 'No use on this Mac in this range',
     unassignedHistory: 'Unassigned history',
-    allowInSettings: 'Allow in Settings', readEmpty: 'No records in 30 days', recordsExist: 'Has records', historyNotFound: 'No history found', formatUnknown: 'Unknown format',
+    allowInSettings: 'Allow in Settings', readEmpty: 'None in 30 days', recordsExist: 'Has records', historyNotFound: 'No history found', formatUnknown: 'Unknown format',
     mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
     seeUsage: 'See {page}',
     reserve: 'Spare resets', reserveUnit: '×', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
