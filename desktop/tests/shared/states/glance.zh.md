@@ -194,15 +194,15 @@
 
 ## 17. failed-cause-texts
 
-- 中文字样：连不上服务 / 登录过期 / 没有读取权限 / 需要钥匙串访问权限
-- 英文字样：Can't reach the service / Sign-in expired / No permission to read / Keychain access needed
+- 中文字样：登录过期 / 没有读取权限 / 需要钥匙串访问权限
+- 英文字样：Sign-in expired / No permission to read / Keychain access needed
 - 情形：Cause shown in a "?" row
-- 要看到：Cause by type: network, sign-in, permission, Keychain, format
+- 要看到：Cause by type: sign-in, permission, Keychain. A failure the user has nothing to do about, such as a network or format failure, has no "?" row (D943)
 - 操作：Fixing is done on the Deck or Subscriptions
 - 不能出现：hint line when no room
 - 放不下时：From x 150 to the glass edge (~180 px; design caps the cause at 160 px with an ellipsis); second line 10 px.
-- 出处：decision (owner 2026-12-24, quota table)
-- 代码与设计不同处：Code Glance has one cause-less "读不到".
+- 出处：decision (owner 2026-12-24, quota table); D943 (#2990) for the causes with a row
+- 代码与设计不同处：The Glance page on main names no cause: it says "读不到" / "Can't read" for every failure, and a network or format failure with no valid reading still has a "?" row.
 
 ## 18. failed-without-last-reading
 
