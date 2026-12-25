@@ -72,7 +72,8 @@ import ModelPlanTEShell
         let checked = Self.checkedText(c.lastUpdateCheckDate, language: p.language, automatic: p.automaticUpdates)
         let key = [p.language.rawValue, checked, String(describing: update), p.updateChannel.rawValue, c.about.version,
                    c.about.buildNumber ?? "", c.about.cliExecutablePath ?? "", c.about.cliStatus.value(p.language),
-                   String(c.capabilities.diagnosticsExportAvailable), String(c.licenseNotices.count)].joined(separator: "|")
+                   String(c.capabilities.diagnosticsExportAvailable), String(c.licenseNotices.count),
+                   c.about.architecture == .intelUntested ? "intel" : "", c.diagnosticsExportFile?.path ?? ""].joined(separator: "|")
         guard key != structure else { return }
         structure = key
         build(p, update: update, checked: checked)
@@ -158,8 +159,22 @@ import ModelPlanTEShell
         notices.action = #selector(showNotices)
         notices.isEnabled = !c.licenseNotices.isEmpty
         rows.append(.init(id: "licenses", title: t("许可与商标", "Licences and trademarks"), controls: [notices], enabled: !c.licenseNotices.isEmpty))
+        // #2997: after an export the row says where the file is and offers to show it.
+        let saved = c.diagnosticsExportFile == nil ? nil
+            : (try? SettingsCatalogue.rows(preferences: p, context: c, paneID: "about", structure: .te))?
+                .first { $0.key == .exportDiagnosticsAbout }?.subtitle.value(p.language)
+        var exportKeys: [NSView] = [key(t("导出诊断…", "Export Diagnostics…"), label: t("导出诊断", "Export diagnostics"),
+                                        enabled: c.capabilities.diagnosticsExportAvailable, action: #selector(exportDiagnostics))]
+        if c.diagnosticsExportFile != nil {
+            exportKeys.insert(key(t("在访达中显示", "Show in Finder"), label: t("在访达中显示", "Show in Finder"),
+                                  action: #selector(showExport)), at: 0)
+        }
+        let chip = c.about.architecture == .intelUntested ? SettingsAbout.intelNote.value(p.language) : t("Apple 芯片", "Apple silicon")
         page.setGroups([
             .init(id: "identity", content: identity),
+            .init(id: "machine", title: "", rows: [
+                .init(id: "architecture", title: t("架构", "Architecture"), controls: [TEWindowValueText(chip, finish: finish)]),
+            ]),
             .init(id: "update", title: t("更新", "UPDATES"), rows: [
                 .init(id: "update", title: t("更新", "Updates"), note: updateNote, controls: updateKeys,
                       enabled: update != .checking && update != .unavailable,
@@ -174,10 +189,9 @@ import ModelPlanTEShell
                               "Shows what goes into the public form first; the browser opens only after you confirm"),
                       controls: [key(t("发送反馈…", "Send Feedback…"), label: t("发送反馈", "Send feedback"), action: #selector(sendFeedback))]),
                 .init(id: "export", title: t("导出诊断", "Export diagnostics"),
-                      note: t("存成文件，只在本机；不含密钥、令牌、账户名、项目名",
-                              "Saved as a file on this Mac only; no keys, tokens, account names or project names"),
-                      controls: [key(t("导出诊断…", "Export Diagnostics…"), label: t("导出诊断", "Export diagnostics"),
-                                     enabled: c.capabilities.diagnosticsExportAvailable, action: #selector(exportDiagnostics))],
+                      note: saved ?? t("存成文件，只在本机；不含密钥、令牌、账户名、项目名",
+                                       "Saved as a file on this Mac only; no keys, tokens, account names or project names"),
+                      controls: exportKeys,
                       enabled: c.capabilities.diagnosticsExportAvailable),
             ]),
             // Font and licence names read the same in both languages, so they sit outside the translated pair.
@@ -193,6 +207,7 @@ import ModelPlanTEShell
     @objc private func checkForUpdates() { try? editor.request(.checkForUpdates) }
     @objc private func sendFeedback() { try? editor.request(.openLink(.feedback)) }
     @objc private func exportDiagnostics() { try? editor.request(.exportDiagnostics) }
+    @objc private func showExport() { try? editor.request(.showExportedDiagnostics) }
     @objc private func openLink(_ sender: NSControl) {
         guard let raw = sender.identifier?.rawValue, let link = SettingsPublicLink(rawValue: raw) else { return }
         try? editor.request(.openLink(link))

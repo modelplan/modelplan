@@ -17,7 +17,10 @@ import ModelPlanTEWindowLayout
     private let surface: TELayout.Surface
     private let editor: SettingsEditor
     private let titleHeight: CGFloat
-    private let scopeConsent: ScopeConsentController?
+    private let consentEntry: ScopeConsentEntry?
+    /// Kept for the window's life: the consent view's rows hold this pane's alias fields.
+    private var subscriptionsPane: SettingsSubscriptionsPane?
+    private var cockpitPlugins: CockpitPluginSettingsModel?
     private(set) var section: TESettingsSection?
     private let measureCache: @Sendable () -> Int64?
     private var restoreObserver: NSObjectProtocol?
@@ -68,7 +71,8 @@ import ModelPlanTEWindowLayout
     /// Where the window is now; a rebuilt preview takes over this place.
     var windowFrame: CGRect { window.frame }
 
-    init(editor: SettingsEditor, presence: PulseDockPresence, scopeConsent: ScopeConsentController? = nil,
+    init(editor: SettingsEditor, presence: PulseDockPresence, consentEntry: ScopeConsentEntry? = nil,
+         cockpitPlugins: CockpitPluginSettingsModel? = nil,
          replacing previousFrame: CGRect? = nil,
          measureCache: @escaping @Sendable () -> Int64? = { EngineAppCache.currentAppSize() }) throws {
         guard let url = TEWindowLayoutResource.url,
@@ -85,7 +89,8 @@ import ModelPlanTEWindowLayout
         self.editor = editor
         self.english = english
         self.presence = presence
-        self.scopeConsent = scopeConsent
+        self.consentEntry = consentEntry
+        self.cockpitPlugins = cockpitPlugins
         self.measureCache = measureCache
         frame.onSelectSection = { [weak self] id in self?.select(id) }
         select("section-general")
@@ -143,7 +148,8 @@ import ModelPlanTEWindowLayout
             page = TENotificationsSection(editor: editor, finish: frame.finish,
                                           openSystemSettings: { [weak self] pane in try? self?.editor.request(.openSystemSettings(pane)) })
         case "section-subs":
-            page = TESubscriptionsSection(editor: editor, finish: frame.finish, consent: scopeConsent,
+            page = TESubscriptionsSection(editor: editor, finish: frame.finish, consent: consentEntry?.controller,
+                                          content: subscriptionsContent(),
                                           manage: { [weak self] focus in self?.onManageSubscriptions?(focus) })
         case "section-models":
             page = TEModelsSection(editor: editor, finish: frame.finish)
@@ -152,7 +158,8 @@ import ModelPlanTEWindowLayout
         case "section-about":
             page = TEAboutSection(editor: editor, finish: frame.finish)
         case "section-privacy":
-            page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: measureCache)
+            page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: measureCache,
+                                    historyImport: historyImportContent())
         default:
             return
         }
@@ -167,6 +174,44 @@ import ModelPlanTEWindowLayout
         view.linkKeyViews(after: frame.navigationKeys.last, before: frame.navigationKeys.first)
         section = page
         view.layoutSubtreeIfNeeded()
+    }
+
+    /// The pane takes the finish's light or dark system look, like the chassis around it.
+    private func dressed(_ pane: SettingsScrollingPane) -> SettingsScrollingPane {
+        pane.appearance = NSAppearance(named: frame.finish == .black ? .darkAqua : .aqua)
+        pane.onKeyViewsChanged = { [weak self] in self?.section?.page.relinkKeyViews() }
+        return pane
+    }
+
+    private func subscriptionsContent() -> SettingsScrollingPane? {
+        guard let consentEntry else { return nil }
+        let pane = subscriptionsPane ?? SettingsSubscriptionsPane(editor: editor, entry: consentEntry)
+        subscriptionsPane = pane
+        if let cockpitPlugins { pane.attachCockpitPlugins(cockpitPlugins) }
+        pane.refresh()
+        return dressed(pane)
+    }
+
+    private func historyImportContent() -> SettingsScrollingPane? {
+        guard let model = consentEntry?.historyImport else { return nil }
+        let language = (editor.snapshot?.preferences ?? SettingsPreferences()).language
+        let pane = SettingsHistoryImportPane(model: model, language: language)
+        pane.refresh(language: language)
+        return dressed(pane)
+    }
+
+    /// A link to one tool or list on the Subscriptions page.
+    func reveal(_ key: String) {
+        frame.layoutSubtreeIfNeeded()
+        subscriptionsPane?.reveal(key)
+    }
+
+    /// The plugin choices changed, or the app attached its plugin store after the window was built.
+    func refreshPlugins(_ model: CockpitPluginSettingsModel?) {
+        cockpitPlugins = model
+        guard let pane = subscriptionsPane else { return }
+        if let model { pane.attachCockpitPlugins(model) }
+        pane.refreshPlugins()
     }
 
     deinit {

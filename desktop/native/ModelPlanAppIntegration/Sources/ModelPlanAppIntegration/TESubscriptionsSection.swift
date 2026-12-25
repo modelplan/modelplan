@@ -12,8 +12,12 @@ import ModelPlanTEShell
     private var editorObserver: UUID?
     private var consentObserver: UUID?
     private var language: SettingsLanguage?
+    /// The consent view and plugin rows (reading permissions, keys, aliases), under the summary rows.
+    private let content: SettingsScrollingPane?
 
-    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, consent: ScopeConsentController?, manage: @escaping (String?) -> Void) {
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, consent: ScopeConsentController?, content: SettingsScrollingPane? = nil,
+         manage: @escaping (String?) -> Void) {
+        self.content = content
         self.editor = editor
         self.finish = finish
         self.consent = consent
@@ -67,7 +71,7 @@ import ModelPlanTEShell
                       note: t("在订阅管理里单独授权读取本机历史", "Authorize local history separately in subscription management"),
                       controls: [history]),
             ]),
-        ])
+        ] + (content.map { pane in [TESettingsGroup(id: "permissions", content: pane, keyViews: { [weak pane] in pane?.keyViews ?? [] })] } ?? []))
     }
 
     @objc private func openManager() { manage(nil) }

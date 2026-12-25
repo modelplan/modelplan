@@ -69,6 +69,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     /// Settings › Plugins (switch, interval, pin to page 1) edits this model.
     public var cockpitPlugins: CockpitPluginSettingsModel? { didSet { attachPlugins() } }
     private func attachPlugins() {
+        framePreview?.refreshPlugins(cockpitPlugins)
         guard let cockpitPlugins, let native = surface as? NativeSettingsWindowSurface else { return }
         native.attachCockpitPlugins(cockpitPlugins)
     }
@@ -79,7 +80,10 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         cockpitPlugins = bridge.model
         bridge.observeChoices { [weak self] _ in Task { @MainActor [weak self] in self?.refreshPlugins() } }
     }
-    func refreshPlugins() { (surface as? SettingsPluginsRefreshing)?.refreshPlugins() }
+    func refreshPlugins() {
+        framePreview?.refreshPlugins(cockpitPlugins)
+        (surface as? SettingsPluginsRefreshing)?.refreshPlugins()
+    }
     private let presence: PulseDockPresence
     /// The Settings window on screen: the calling window of what its buttons start.
     var window: NSWindow? {
@@ -239,7 +243,8 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             }
             if framePreview == nil {
                 framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence,
-                                                         scopeConsent: scopeConsentEntry?.controller, replacing: previousFrame)
+                                                         consentEntry: scopeConsentEntry, cockpitPlugins: cockpitPlugins,
+                                                         replacing: previousFrame)
                 framePreview?.onManageSubscriptions = { [weak self] focus in
                     Task { await self?.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: focus) }
                 }
@@ -249,6 +254,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 guard current == request, canPresent() else { return }
                 surface?.hide()
                 framePreview.show(paneID: paneID)
+                if let subscriptionFocus { framePreview.reveal(subscriptionFocus) }
                 if case .userInitiated = origin { await Task.yield(); guard current == request else { return }; activate() }
                 return
             }

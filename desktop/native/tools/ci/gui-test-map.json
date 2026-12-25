@@ -499,7 +499,7 @@
       "area": "settings",
       "paths": [
         "desktop/native/ModelPlanSettings/Sources/**",
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{SettingsApplication,SettingsWindowHost,SettingsNotificationAuthorization,TENotificationsSection}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{SettingsApplication,SettingsWindowHost,SettingsNotificationAuthorization,TENotificationsSection,SettingsFramePreview,TEGeneralSection,TEAboutSection,TESubscriptionsSection,TEPrivacySection}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -514,6 +514,7 @@
           "SET926CacheHintsJourneyTests",
           "SET926SystemFallbackJourneyTests",
           "StatusHelpMenuTests",
+          "TEGeneralSectionTests",
           "TENotificationsSectionTests",
           "WidgetControlsSettingsJourneyTests"
         ],
@@ -523,6 +524,7 @@
           "PrivacyWindowTests",
           "SettingsB5GridTests",
           "SettingsDiagramReducedMotionTests",
+          "SettingsEmbeddedPanesTests",
           "SettingsLayoutOffscreenTests",
           "SettingsScopeConsentLayoutSettleTests"
         ]

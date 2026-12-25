@@ -175,6 +175,26 @@ import ModelPlanWire
 }
 
 extension SettingsFrameWindowServerTests {
+    /// #3151: the consent view (permissions and keys), the plugin rows and the history import of the former window
+    /// are on the new pages: the same view instances, also after another page was open.
+    func testSubscriptionsHostsTheConsentViewThroughPageChanges() async throws {
+        let app = try application()
+        await app.reload()
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
+        let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+        let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: entry)
+        defer { preview.hide() }
+        preview.show(paneID: "subscriptions")
+        XCTAssertTrue(entry.view.window === preview.hostWindow)
+        preview.show(paneID: "general")
+        XCTAssertNil(entry.view.window)
+        preview.show(paneID: "subscriptions")
+        XCTAssertTrue(entry.view.window === preview.hostWindow)
+    }
+
     /// #3151: every pane a menu, Glance, Deck, notice or first-run link names opens that section of the new window.
     func testEveryPaneLinkLandsOnItsSection() async throws {
         let name = "P3151Entries-" + UUID().uuidString

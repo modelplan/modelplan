@@ -40,6 +40,54 @@ import ModelPlanWire
         XCTAssertGreaterThan(section.page.contentHeight, 200)
     }
 
+    /// #3151: the former window's "First run…" button and hidden-icon notice.
+    func testGeneralKeepsFirstRunAndTheHiddenIconNotice() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        var intents = [SettingsHostIntent]()
+        editor.onHostRequest = { intents.append($0.intent) }
+        var context = editor.context
+        context.capabilities.firstRunPreviewAvailable = true
+        context.statusItemNotice = SettingsText("The menu bar icon may be hidden.", "菜单栏图标可能被挡住。")
+        editor.update(context: context)
+        let section = TEGeneralSection(editor: editor, finish: .silver)
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        section.page.layoutSubtreeIfNeeded()
+        func button(_ label: String) -> NSButton? {
+            section.page.controls.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == label }
+        }
+        let firstRun = try XCTUnwrap(button("First run…"))
+        XCTAssertTrue(firstRun.isEnabled)
+        _ = firstRun.sendAction(firstRun.action, to: firstRun.target)
+        XCTAssertEqual(intents, [.previewFirstRun])
+        let dismiss = try XCTUnwrap(button("Dismiss"))
+        _ = dismiss.sendAction(dismiss.action, to: dismiss.target)
+        XCTAssertTrue(editor.statusItemNoticeDismissed)
+        XCTAssertNil(button("Dismiss"), "the notice leaves the page")
+    }
+
+    /// #3151: after an export the About row offers the file, as the former window did (#2997).
+    func testAboutOffersToShowTheExportedDiagnostics() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        var intents = [SettingsHostIntent]()
+        editor.onHostRequest = { intents.append($0.intent) }
+        var context = editor.context
+        context.capabilities.diagnosticsExportAvailable = true
+        editor.update(context: context)
+        let section = TEAboutSection(editor: editor, finish: .silver)
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        func show() -> NSButton? {
+            section.page.controls.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "Show in Finder" }
+        }
+        XCTAssertNil(show())
+        context.diagnosticsExportFile = URL(fileURLWithPath: "/synthetic/Exports/ModelPlan-diagnostics.zip")
+        editor.update(context: context)
+        let key = try XCTUnwrap(show())
+        _ = key.sendAction(key.action, to: key.target)
+        XCTAssertEqual(intents, [.showExportedDiagnostics])
+    }
+
     func testRockerAndLanguageChangesAreSavedAtOnce() async throws {
         let editor = try await editor()
         let section = TEGeneralSection(editor: editor, finish: .silver)

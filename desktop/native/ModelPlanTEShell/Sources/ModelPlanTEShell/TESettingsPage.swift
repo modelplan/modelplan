@@ -33,6 +33,8 @@ public struct TESettingsGroup {
   public var title: String
   public var rows: [TESettingsRow]
   let content: NSView?
+  /// The focusable views of a content block that has its own: they join the key loop after the page's rows.
+  let keyViews: (() -> [NSView])?
   let compact: Bool
 
   public init(id: String, title: String, rows: [TESettingsRow], compact: Bool = false) {
@@ -41,13 +43,15 @@ public struct TESettingsGroup {
     self.rows = rows
     self.compact = compact
     content = nil
+    keyViews = nil
   }
 
   /// A full-width block such as the About identity or a diagnostics display.
-  public init(id: String, title: String = "", content: NSView) {
+  public init(id: String, title: String = "", content: NSView, keyViews: (() -> [NSView])? = nil) {
     self.id = id
     self.title = title
     self.content = content
+    self.keyViews = keyViews
     compact = false
     rows = []
   }
@@ -273,11 +277,15 @@ public struct TESettingsGroup {
     entryView = entry
     exitView = exit
     var previous = entry
-    for control in controls {
+    let blocks = groups.flatMap { $0.keyViews?() ?? [] }
+    for control in controls + blocks {
       previous?.nextKeyView = control
       previous = control
     }
     previous?.nextKeyView = exit
   }
+
+  /// Links again between the same neighbours, after a block redrew its controls.
+  public func relinkKeyViews() { linkKeyViews(after: entryView, before: exitView) }
 }
 #endif

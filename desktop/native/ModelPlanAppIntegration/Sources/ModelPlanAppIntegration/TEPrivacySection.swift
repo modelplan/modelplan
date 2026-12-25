@@ -17,8 +17,12 @@ import ModelPlanTEShell
     private var clearKey: NSButton?
     private var measurement = 0
     private var sheetObserver: NSObjectProtocol?
+    /// The local usage history import, under the page's rows; absent where the app has none.
+    private let historyImport: SettingsScrollingPane?
 
-    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, measureCache: @escaping @Sendable () -> Int64? = { nil }) {
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, measureCache: @escaping @Sendable () -> Int64? = { nil },
+         historyImport: SettingsScrollingPane? = nil) {
+        self.historyImport = historyImport
         self.editor = editor
         self.finish = finish
         self.measureCache = measureCache
@@ -112,7 +116,7 @@ import ModelPlanTEShell
                 .init(id: "privacyStatement", title: t("隐私说明", "Privacy statement"),
                       note: t("读什么、存在哪、不做什么", "What is read, where it is kept, what is never done"), controls: [link]),
             ]),
-        ])
+        ] + (historyImport.map { pane in [TESettingsGroup(id: "historyImport", content: pane, keyViews: { [weak pane] in pane?.keyViews ?? [] })] } ?? []))
     }
 
     /// The host asks for confirmation and clears on "Clear". Without a window the answer is in before the request returns;

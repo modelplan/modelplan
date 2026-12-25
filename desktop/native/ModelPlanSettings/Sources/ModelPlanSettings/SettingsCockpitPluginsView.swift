@@ -60,6 +60,13 @@ import AppKit
         heading.isHidden = query.isEmpty
         rebuild()
     }
+    /// Under another page's rows (the new Settings window) the section is always shown, with its own heading.
+    public func applyEmbedded(language: SettingsLanguage) {
+        self.language = language
+        isHidden = false
+        heading.isHidden = false
+        rebuild()
+    }
     private func text(_ en: String, _ zh: String) -> String { SettingsWords.text(en, zh, language) }
     public override func layout() {
         super.layout()
