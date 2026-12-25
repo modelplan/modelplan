@@ -30,7 +30,7 @@ A draft gets native pictures from the label `pictures`: the author of a change t
 
 When window behaviour changes, the affected test classes run at the head of the pull request with the existing `desktop.yml` dispatch before `hold` comes off, and the run shows that they really ran. An assertion about words or rules only moves to a test that runs without a Mac.
 
-A pull request leaves out the self-tests listed in `scripts/process-tests.json` when it changes nothing they read (#3368). In a listed file, write a test that reads product files as `product.test(…)`; `scripts/process-tests.mjs` says how, and its `--trace` renews the list.
+A pull request that changes nothing under `scripts/`, `.github/`, `desktop/native/tools/ci/` or `desktop/native/verification/` leaves out the self-test steps of `repo-checks.yml` that ask for `process-tests` (#3368). In a test file of such a step, write a test that reads product files as `product.test(…)`, so it still runs.
 
 Keep the community build complete without private files, credentials or a sibling private checkout. Run the applicable checks documented in CONTRIBUTING.md, plus `npm ci --prefix reader && npm test --prefix reader` for reader changes. Preserve generated plugin runtime bundles and dependency locks. Hosted runners are the default; owner-only Mac checks may use the pinned reusable workflow under [the Mac CI admission contract](docs/mac-ci.md). Public PR code never uses private publishing runners.
 

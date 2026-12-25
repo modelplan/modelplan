@@ -18,10 +18,9 @@ import { spawnSync } from "node:child_process";
 import { FALLBACK_LEGS } from "../train/fallback.mjs";
 import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 import { WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
-import { marked } from "../process-tests.mjs";
 
-// #3368: these run also when a pull request leaves the rest of this file out.
-const product = marked(test);
+// #3368: a test that reads product files. These run also when a pull request leaves the rest of this file out.
+const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.

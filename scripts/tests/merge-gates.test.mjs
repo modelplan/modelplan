@@ -16,10 +16,9 @@ import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "..
 import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { parseWakeNote, PR_HANDOFF_NOTICE, QUEUE_WAKE_NOTICE, RATE_WAKE_NOTICE, wakeNote } from "../merge-gates/budget.mjs";
 import { parseWorkflowYaml, workflowProblems } from "../workflow-policy.mjs";
-import { marked } from "../process-tests.mjs";
 
-// #3368: these run also when a pull request leaves the rest of this file out.
-const product = marked(test);
+// #3368: a test that reads product files. These run also when a pull request leaves the rest of this file out.
+const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
 
 const root = new URL("../..", import.meta.url).pathname;
 const conf = R.parseDesignConf(readFileSync(join(root, "scripts/merge-gates/design-paths.conf"), "utf8"));

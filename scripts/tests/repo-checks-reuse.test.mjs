@@ -3,10 +3,10 @@
 // scratch merge commit and a local API, and read the step conditions of the shipped workflow.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { SUCCESS, ciState, prRunScope } from "../merge-gates/rules.mjs";
 
@@ -267,6 +267,8 @@ test("#3368: a new commit waits for no older one, and the proof and the notices-
 });
 
 const GUARD = "steps.proof.outputs.reuse != 'true'";
+// #3368: a step a product change leaves out, and the one that then runs instead.
+const [LEFT_OUT, INSTEAD] = ["!=", "=="].map((is) => `\${{ !cancelled() && ${GUARD} && steps.scope.outputs.process-tests ${is} 'false' }}`);
 const EVERY_EVENT = "${{ !cancelled() && github.event_name == 'pull_request' }}";
 test("#2740: only the expensive steps carry the guard; everything else runs on every PR event", () => {
   const unguarded = steps.filter((s) => !s.if.includes(GUARD)).map((s) => [s.name, s.if]);
@@ -290,14 +292,70 @@ test("#2740: only the expensive steps carry the guard; everything else runs on e
   // The guard is only ever false when a pull_request step said so: every other event has no proof output and runs in full.
   const notices = "steps.scope.outputs.notices == 'true'", pr = "github.event_name == 'pull_request'";
   const allowed = [GUARD, `!cancelled() && ${GUARD}`, `!cancelled() && ${notices} && ${GUARD}`, `!cancelled() && ${pr} && ${GUARD}`].map((c) => `\${{ ${c} }}`);
-  // #3368: scripts/tests/process-tests.test.mjs says which steps carry these two.
-  allowed.push(...["!=", "=="].map((is) => `\${{ !cancelled() && ${GUARD} && steps.scope.outputs.process-tests ${is} 'false' }}`));
+  allowed.push(LEFT_OUT, INSTEAD);
   const guarded = steps.filter((s) => s.if.includes(GUARD) && s !== markerStep());
   for (const s of guarded) assert.ok(allowed.includes(s.if), `${s.name}: ${s.if}`);
   assert.ok(guarded.length > 40);
   assert.deepEqual(guarded.filter((s) => s.if.includes(notices)).map((s) => s.name.split(":")[0]), ["third-party notices", "third-party notices"]);
   assert.equal(step(PROOF).id, "proof");
   assert.equal(steps.filter((s) => s.id === "proof").length, 1);
+});
+
+test("#3368: only a pull request whose change was read and names no process file leaves the process tests out", async (t) => {
+  const SCOPE = "Scope (which inputs changed)";
+  // The merge commit of a change to `paths`; a pair moves a file.
+  const change = (...paths) => {
+    const f = fixture(t);
+    const put = (path) => { mkdirSync(dirname(join(f.dir, path)), { recursive: true }); writeFileSync(join(f.dir, path), "x\n".repeat(40)); };
+    f.git("checkout", "-q", "--detach", f.base);
+    for (const [from] of paths.filter(Array.isArray)) put(from);
+    f.git("add", "-A");
+    f.git("commit", "-q", "--allow-empty", "-m", "files");
+    const base = f.git("rev-parse", "HEAD");
+    for (const path of paths) {
+      if (Array.isArray(path)) { mkdirSync(dirname(join(f.dir, path[1])), { recursive: true }); f.git("mv", ...path); } else put(path);
+    }
+    f.git("add", "-A");
+    f.git("commit", "-q", "--allow-empty", "-m", "change");
+    const head = f.git("rev-parse", "HEAD");
+    f.git("checkout", "-q", "--detach", base);
+    f.git("merge", "-q", "--no-ff", "--no-edit", head);
+    return f;
+  };
+  const answer = async (f, env = {}) => {
+    const result = await runStep(f, SCOPE, { env: { GITHUB_EVENT_NAME: "pull_request", ...env } });
+    assert.equal(result.status, 0, result.log);
+    return result.outputs["process-tests"];
+  };
+  const app = change("desktop/a.swift", "cli/main.go", "desktop/scripts/x.mjs", "scripts-old/x.mjs", "desktop/native/tools/other/x.py", "docs/a.md");
+  assert.equal(await answer(app), "false");
+  for (const path of ["scripts/x.mjs", "scripts/tests/fixtures/a.json", ".github/workflows/ci.yml", ".github/\u00fc.yml", "desktop/native/tools/ci/new.pl", "desktop/native/verification/a/b.tsv",
+    ["scripts/moved.mjs", "desktop/moved.mjs"]]) assert.equal(await answer(change("desktop/a.swift", path)), "true", String(path));
+  assert.equal(await answer(change()), "true", "a change that names no file");
+  // The same product change with a tool that fails: no clean answer, so everything runs.
+  const bin = mkdtempSync(join(tmpdir(), "repo-checks-bin-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  for (const [tool, body] of [["git", "echo desktop/a.swift; exit 128"], ["git", "exit 0"], ["grep", "exit 2"]]) {
+    writeFileSync(join(bin, tool), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    assert.equal(await answer(app, { PATH: `${bin}:${process.env.PATH}` }), "true", `${tool}: ${body}`);
+    rmSync(join(bin, tool));
+  }
+  // A called workflow sees the event of its caller: the train's push, dispatch or schedule. No answer runs every step.
+  for (const event of ["merge_group", "push", "workflow_dispatch", "schedule"]) assert.equal(await answer(app, { GITHUB_EVENT_NAME: event }), undefined, event);
+});
+
+test("#3368: only self-tests are left out, and the tests in them that read product files run instead", () => {
+  const files = (s) => s.run.match(/scripts\/tests\/[\w.-]+\.test\.mjs/g) ?? [];
+  const out = steps.filter((s) => s.if === LEFT_OUT), instead = steps.filter((s) => s.if === INSTEAD);
+  assert.ok(out.length > 15);
+  for (const s of out) assert.match(s.run, /^node --test(?: scripts\/tests\/[\w.-]+\.test\.mjs)+$/, s.name);
+  assert.equal(instead.length, 1);
+  assert.match(instead[0].run, /^"node --test --test-name-pattern='\^reads product files: '(?: scripts\/tests\/[\w.-]+\.test\.mjs)+"$/);
+  const source = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const marked = out.flatMap(files).filter((path) => /^product\.test\(/m.test(source(path)));
+  assert.deepEqual(files(instead[0]).sort(), marked.sort());
+  assert.ok(marked.length > 0);
+  for (const path of marked) assert.ok(source(path).includes("const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };"), path);
 });
 
 test("#2740: the marker follows all expensive work, names PR, head and base, and needs a full success", () => {
