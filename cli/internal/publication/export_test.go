@@ -14,7 +14,6 @@ func CalendarCount(raw json.RawMessage) (int, error) {
 	if err := json.Unmarshal(raw, &table); err != nil {
 		return 0, err
 	}
-	t := calendarTable{shapes: table.Shapes, texts: table.Texts, records: table.Records, measured: map[int]expandedCost{}}
-	cost, err := t.measure(table.Data, 0)
+	cost, err := newCalendarTable(table.Shapes, table.Texts, table.Records).measure(table.Data, 0)
 	return cost.count, err
 }

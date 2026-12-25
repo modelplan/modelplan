@@ -8,9 +8,10 @@ import (
 
 // The expanded table is bounded separately from the downloaded file, because one table entry can be
 // referenced many times. A first pass measures the whole expansion and writes nothing, so a table over
-// any limit is refused before memory is taken for its output (#3371). The expanded JSON is then read by
-// digest.CalendarIntervals, which allocates for each entry however short it is, so entries and values
-// are bounded too.
+// any limit is refused before memory is taken for its output (#3371). That pass encodes each text and key
+// once: what it allocates grows with the table, not with how often an entry is referenced. The expanded
+// JSON is then read by digest.CalendarIntervals, which allocates for each entry however short it is, so
+// entries and values are bounded too.
 const (
 	// calendarExpandLimit bounds both the count (16 per value, 6 per byte of a text or object key) and
 	// the bytes of expanded JSON. At the published calendar's mix of rows (about 23 counted per downloaded
@@ -52,10 +53,54 @@ type calendarTable struct {
 	shapes   [][]string
 	texts    []string
 	records  []any
-	measured map[int]expandedCost // each record is measured once
-	spans    map[int][2]int       // where each record was first written, to copy it from there
-	encoded  map[int][]byte       // referenced texts as JSON
+	measured map[int]expandedCost   // each record is measured once
+	spans    map[int][2]int         // where each record was first written, to copy it from there
+	encoded  map[int][]byte         // referenced texts as JSON
+	keys     map[int]*calendarShape // used shapes
 	out      []byte
+}
+
+// calendarShape is a shape's keys as every object of that shape writes them.
+type calendarShape struct {
+	keys         [][]byte // as JSON, each with its colon
+	count, bytes int
+}
+
+func newCalendarTable(shapes [][]string, texts []string, records []any) *calendarTable {
+	return &calendarTable{shapes: shapes, texts: texts, records: records, measured: map[int]expandedCost{},
+		spans: map[int][2]int{}, encoded: map[int][]byte{}, keys: map[int]*calendarShape{}}
+}
+
+// text encodes a referenced text once, however often it is referenced.
+func (t *calendarTable) text(i int) []byte {
+	b, ok := t.encoded[i]
+	if !ok {
+		b = jsonValue(t.texts[i])
+		t.encoded[i] = b
+	}
+	return b
+}
+
+// shape encodes a shape's keys once. It returns nil for a shape that repeats a key.
+func (t *calendarTable) shape(i int) *calendarShape {
+	if s, ok := t.keys[i]; ok {
+		return s
+	}
+	s := &calendarShape{keys: make([][]byte, 0, len(t.shapes[i]))}
+	seen := make(map[string]bool, len(t.shapes[i]))
+	for _, key := range t.shapes[i] {
+		if seen[key] {
+			s = nil
+			break
+		}
+		seen[key] = true
+		b := append(jsonValue(key), ':')
+		s.keys = append(s.keys, b)
+		s.count += 6 * len(key)
+		s.bytes += len(b)
+	}
+	t.keys[i] = s
+	return s
 }
 
 func jsonValue(v any) []byte {
@@ -127,7 +172,10 @@ func (t *calendarTable) measure(value any, depth int) (expandedCost, error) {
 			return cost, cost.add(child)
 		}
 		if i, ok := reference(node, "s", len(t.texts)); ok {
-			return cost, addChild(t.texts[i])
+			if depth+1 > calendarDepthLimit {
+				return cost, errCalendarTable
+			}
+			return cost, cost.add(expandedCost{count: 16 + 6*len(t.texts[i]), values: 1, bytes: len(t.text(i))})
 		}
 		fields, ok := node["o"].([]any)
 		if !ok || len(fields) == 0 {
@@ -137,16 +185,14 @@ func (t *calendarTable) measure(value any, depth int) (expandedCost, error) {
 		if !ok || len(t.shapes[shape]) != len(fields)-1 {
 			return cost, errCalendarTable
 		}
-		cost.entries, cost.bytes = 1, 2+max(len(fields)-2, 0)
-		seen := make(map[string]bool, len(fields)-1)
-		for i, key := range t.shapes[shape] {
-			if seen[key] {
-				return cost, errCalendarTable
-			}
-			seen[key] = true
-			cost.count += 6 * len(key)
-			cost.bytes += len(jsonValue(key)) + 1
-			if err := addChild(fields[i+1]); err != nil {
+		keys := t.shape(shape)
+		if keys == nil {
+			return cost, errCalendarTable
+		}
+		cost.count += keys.count
+		cost.entries, cost.bytes = 1, 2+max(len(fields)-2, 0)+keys.bytes
+		for _, field := range fields[1:] {
+			if err := addChild(field); err != nil {
 				return cost, err
 			}
 		}
@@ -202,21 +248,17 @@ func (t *calendarTable) write(value any) {
 			return
 		}
 		if i, ok := reference(node, "s", len(t.texts)); ok {
-			if _, ok := t.encoded[i]; !ok {
-				t.encoded[i] = jsonValue(t.texts[i])
-			}
-			t.out = append(t.out, t.encoded[i]...)
+			t.out = append(t.out, t.text(i)...)
 			return
 		}
 		fields := node["o"].([]any)
 		shape, _ := calendarIndex(fields[0], len(t.shapes))
 		t.out = append(t.out, '{')
-		for i, key := range t.shapes[shape] {
+		for i, key := range t.shape(shape).keys {
 			if i > 0 {
 				t.out = append(t.out, ',')
 			}
-			t.out = append(t.out, jsonValue(key)...)
-			t.out = append(t.out, ':')
+			t.out = append(t.out, key...)
 			t.write(fields[i+1])
 		}
 		t.out = append(t.out, '}')
@@ -235,8 +277,7 @@ func expandCalendarTable(raw json.RawMessage) (json.RawMessage, error) {
 	if json.Unmarshal(raw, &table) != nil || table.Format != "record-table-v1" {
 		return nil, errCalendarTable
 	}
-	t := calendarTable{shapes: table.Shapes, texts: table.Texts, records: table.Records,
-		measured: map[int]expandedCost{}, spans: map[int][2]int{}, encoded: map[int][]byte{}}
+	t := newCalendarTable(table.Shapes, table.Texts, table.Records)
 	cost, err := t.measure(table.Data, 0)
 	if err != nil {
 		return nil, err

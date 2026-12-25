@@ -78,19 +78,40 @@ func TestCalendarTableRefusesUnboundedExpansionWithoutTakingItsMemory(t *testing
 		"many short values":  recordTableJSON(`[]`, `[]`, `[`+repeated(`null`, 1<<12)+`]`, repeated(`{"r":0}`, 1<<11)),
 		"a list with itself": recordTableJSON(`[]`, `[]`, `[`+repeated(`{"r":1}`, 1<<16)+`,`+repeated(`0`, 1<<10)+`]`, `{"r":0}`),
 	} {
-		var before, after runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&before)
-		out, err := expandCalendarTable(raw)
-		runtime.ReadMemStats(&after)
+		// What reading the table alone allocates, which the Go version and the table's own size set.
+		decoding := allocatedBy(func() {
+			var table struct {
+				Format  string
+				Shapes  [][]string
+				Texts   []string
+				Records []any
+				Data    any
+			}
+			if err := json.Unmarshal(raw, &table); err != nil {
+				t.Fatal(err)
+			}
+		})
+		var out json.RawMessage
+		var err error
+		taken := allocatedBy(func() { out, err = expandCalendarTable(raw) })
 		if !errors.Is(err, errCalendarExpanded) || out != nil {
 			t.Errorf("%s: %v", name, err)
 		}
-		// Refused on the measuring pass: what is allocated is the decoded table, not its expansion.
-		if taken := after.TotalAlloc - before.TotalAlloc; taken > uint64(32<<20+4*len(raw)) {
-			t.Errorf("%s: %d bytes allocated for a %d byte table", name, taken, len(raw))
+		// Refused on the measuring pass: what is allocated is the decoded table, not its expansion. That
+		// pass encodes each text and key once (at most 1 MiB here), however often it is referenced.
+		if taken > uint64(32<<20+4*len(raw)) || taken > decoding+8<<20 {
+			t.Errorf("%s: %d bytes allocated for a %d byte table that takes %d to read", name, taken, len(raw), decoding)
 		}
 	}
+}
+
+func allocatedBy(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
 }
 
 func TestCalendarTableLimits(t *testing.T) {
