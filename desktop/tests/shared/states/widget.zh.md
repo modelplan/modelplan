@@ -382,8 +382,8 @@
 
 ## 32. card-run-out
 
-- 中文字样：! 周额约 五 15:30 用完；2天1时后才恢复，早了约 2 天
-- 英文字样：! Weekly runs out ~Fri 15:30; about 2 days before its reset (in 2d 1h)
+- 中文字样：! 按当前速度，每周额度约 五 15:30 用完；2天1时后才恢复，早了约 2 天
+- 英文字样：! At this pace, weekly runs out ~Fri 15:30; about 2 days before its reset (in 2d 1h)
 - 情形：Fresh window runs out early
 - 要看到："!" and estimated time; how much earlier than the reset
 - 操作：Click: Deck on it

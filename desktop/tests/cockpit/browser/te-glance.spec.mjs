@@ -468,7 +468,7 @@ test('P2-28: Glance announces a run-out only before a known reset', async ({ pag
   }), runsOutAt);
   const conclusion = page.locator('[data-role=glance-conclusion]');
   await expect(conclusion.locator('[data-estimate=true]')).toContainText(`weekly runs out ~${clock}`);
-  await expect(conclusion.locator('small')).toHaveText('(at current pace)');
+  await expect(conclusion.locator('[data-role=pace-lead]')).toHaveText('At this pace,');
   week.resetsAt = null;
   expect(await receive('display', { data })).toBe(true);
   // The row's other window still names a reset, so the sentence does not say that nothing changes.
@@ -493,7 +493,7 @@ test('D895 x51: Glance names the local day of a forecast and reset', async ({ br
       runsOutAt: '2026-11-05T04:07:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
     expect(await receive('display', { data })).toBe(true);
     const conclusion = page.locator('[data-role=glance-conclusion]');
-    await expect(conclusion.locator('[data-estimate=true]')).toContainText('周额约 四 04:00 用完');
+    await expect(conclusion.locator('[data-estimate=true]')).toContainText('每周额度约 四 04:00 用完');
     // An ordinary reset, with quota left: the strip still marks it on its local day, and it is not the conclusion (D926).
     data.details.forecasts = [];
     expect(week.remainingPercent).toBeGreaterThan(0);
@@ -780,7 +780,7 @@ for (const locale of ['en', 'zh-CN']) {
     expect((await boxes(page, '.te-glance-row .te-bar')).map(({ x, right }) => [x, right])).toEqual([[246, 326], [150, 230], [246, 326], [246, 326]]);
     await expect(page.locator('[data-role=glance-usage], [data-role=page-index]')).toHaveCount(0);
     await expect(page.locator('.te-glance-row').nth(1)).not.toContainText('MCP');
-    await expect(line(page)).toContainText(zh ? '周额约 五 02:00 用完' : 'weekly runs out ~Fri 02:00');
+    await expect(line(page)).toContainText(zh ? '每周额度约 五 02:00 用完' : 'weekly runs out ~Fri 02:00');
     expect(await line(page).evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     expect((await boxes(page, '[data-role=tape-lane] .te-tape-track')).map(({ x, right }) => [x, right])).toEqual([[104, 330], [104, 330], [104, 330]]);
     await expect(page.locator('[data-role=tape-day]').first()).toHaveText(zh ? '7天' : '7d');
@@ -1368,7 +1368,7 @@ test.describe('#2067 Glance conclusion and row states', () => {
         runsOutAt: '2026-11-04T14:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
       expect(await receive('display', { data })).toBe(true);
       await expect(line.locator('b')).toHaveText('Codex');
-      await expect(line.locator('[data-estimate=true]')).toHaveAttribute('title', zh ? /^5 小时额约 14:00 用完/ : /^5-hour runs out ~14:00/);
+      await expect(line.locator('[data-estimate=true]')).toHaveAttribute('title', zh ? /^5 小时额度约 14:00 用完/ : /^5-hour runs out ~14:00/);
       data = pair();
       week = data.projection.rows[0].accounts[0].windows[1];
       Object.assign(week, { remainingPercent: 0, resetsAt: '2026-11-05T15:00:00Z' });
@@ -1379,8 +1379,8 @@ test.describe('#2067 Glance conclusion and row states', () => {
 
     test(`#2067: the line says the weekly quota runs out, not only its title (${locale})`, async ({ page }) => {
       const { receive } = await open(page, 'day', locale);
-      for (const [runsOutAt, words] of [['2026-11-04T14:00:00Z', zh ? '周额约 14:00 用完' : 'weekly runs out ~14:00'],
-        ['2026-11-05T14:00:00Z', zh ? '周额约 四 14:00 用完' : 'weekly runs out ~Thu 14:00']]) {
+      for (const [runsOutAt, words] of [['2026-11-04T14:00:00Z', zh ? '每周额度约 14:00 用完' : 'weekly runs out ~14:00'],
+        ['2026-11-05T14:00:00Z', zh ? '每周额度约 四 14:00 用完' : 'weekly runs out ~Thu 14:00']]) {
         const data = pair();
         const [row] = data.projection.rows, [account] = row.accounts, [session, week] = account.windows;
         session.resetsAt = week.resetsAt = '2026-11-06T15:00:00Z';

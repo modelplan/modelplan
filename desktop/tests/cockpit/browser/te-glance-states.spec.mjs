@@ -723,17 +723,17 @@ const eventName = page => conclusion(page).locator('[data-act=glance-open]');
 /** A long name is cut at 140 px, the pace goes first and the time stays. */
 async function longEvent(page, time) {
   await ellipsized(eventName(page).locator('b'), 140);
-  await expect(conclusion(page).locator('[data-role=glance-basis]:visible')).toHaveCount(0);
+  await expect(conclusion(page).locator('[data-role=glance-basis]:visible, [data-role=pace-lead]:visible')).toHaveCount(0);
   await says(conclusion(page), time);
   await uncut(page, '[data-role=glance-conclusion] [data-estimate]');
 }
 state('conclusion-run-out',
   check('words', async (page, locale) => {
     await open(page, locale, runOut('Kimi'));
-    // The pace is the first thing to give way, so it is read from the line's full sentence, not from what is painted.
-    const [line, pace] = fact('conclusion-run-out', locale, 0, named('Kimi')).split(/(?=\(|（)/);
+    // The pace opens the line in its own element, so that it can give way first.
+    const [pace, line] = fact('conclusion-run-out', locale, 0, named('Kimi')).split(/(?<=, |，)/);
     await says(conclusion(page), line);
-    await expect(conclusion(page).locator('[data-role=glance-basis]')).toHaveText(pace);
+    await expect(conclusion(page).locator('[data-role=pace-lead]')).toHaveText(pace.trim());
     await expect(rows(page).first().locator('.te-warning')).toHaveCount(1);
   }),
   check('no calm sentence', async (page, locale) => {

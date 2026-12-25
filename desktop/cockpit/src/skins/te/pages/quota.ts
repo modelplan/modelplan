@@ -4,7 +4,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teExpiryText, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teTapeWeekdayWidth, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun } from '../../../strings/te/quota.js';
+import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceReserveText, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teTapeWeekdayWidth, teWindowPeriod, teWindowWord, teWithoutHours, teQuotaNoun } from '../../../strings/te/quota.js';
 import { expiredHeading, expiredRows, expiredStatus, expiryLead, glanceCells, glanceConclusion, glanceLabels, glanceRestHTML, glanceRowHTML, glanceSingle, glanceSingleHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
@@ -265,18 +265,18 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const weekday = teTapeWeekdayWidth[locale];
   const when = (week = false) => c.tapeOffset ? '' : tapeEventTime(locale, event!.at, now, week, event!.dateOnly, weekday).text;
   // #3050: with one subscription selected no name leads the line, so an English event starts it with a capital.
-  const lead = (text: string) => selected && !c.tapeOffset && locale === 'en' ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+  // #3192: a forecast opens with what it assumes, so that sentence starts there and keeps its lower case.
+  const pace = event?.kind === 'forecast' ? teForecastLead[locale] : '';
+  const lead = (text: string) => selected && !pace && !c.tapeOffset && locale === 'en' ? text.charAt(0).toUpperCase() + text.slice(1) : text;
   const eventText = event && (() => {
     const time = when(event.kind === 'forecast');
-    const window = event.window ? teWindowWord(locale, event.window.wire) : '';
+    const window = event.window ? (event.kind === 'forecast' ? teForecastWindow : teWindowWord)(locale, event.window.wire) : '';
     const detail = event.kind === 'forecast' || event.kind === 'reset' ? events[event.kind](window, time) : events[event.kind](time);
     return lead(detail + pageNote);
   })();
-  const basisAt = event?.kind === 'forecast' ? eventText?.search(/ ?[（(]/) ?? -1 : -1;
-  const eventCopy = basisAt < 0 ? eventText : eventText?.slice(0, basisAt);
   // Spec section 5: the shorter form leaves out the window name, or an announced reset's "(unconfirmed)";
   // fitQuotaConclusion takes it when the line overflows.
-  const compact = event?.kind === 'forecast' ? events.forecast('', when(true)).split(/ ?[（(]/)[0] :
+  const compact = event?.kind === 'forecast' ? events.forecast('', when(true)) :
     event?.kind === 'reset' && event.window ? events.reset('', when()) + pageNote :
     event?.kind === 'overage' ? events.overageShort(when()) + pageNote :
     event?.kind === 'announced' ? events.announcedShort(when()) + pageNote : '';
@@ -286,15 +286,15 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const announced = event?.kind !== 'announced' ? '' : ' data-announced' + (c.tapeOffset ?
     ` data-unpaged="${html(events.announcedShort(''))}" data-brief="${html(events.announcedBrief)}"` : '');
   const eventHTML = event && eventText ? `<i class="te-tape-event-mark" data-mark="${tapeEventMark(event.kind)}" aria-hidden="true"></i>${
+    pace ? `<small data-role="pace-lead">${html(pace)}</small>` : ''}${
     selected ? '' : `<button type="button" class="te-tape-event-name" data-act="tape-member" data-member="${html(event.row.id)}" title="${html(eventName)}">${html(eventName)}</button> `
-  }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(lead(compact))}"${tight ? ` data-tight="${html(lead(tight))}"` : ''} title="${html(eventCopy)}"` : ''}${announced} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
-    basisAt < 0 ? '' : `<small>${html(eventText.slice(basisAt))}</small>`}` : '';
+  }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(lead(compact))}"${tight ? ` data-tight="${html(lead(tight))}"` : ''} title="${html(eventText)}"` : ''}${announced} data-estimate="${isTapeEstimate(event)}">${html(eventText)}</span>` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
   // #2702: previewing a date-only announcement itself, the plate says its day without a clock.
   const stamp = !previewAt ? '' : current?.dateOnly ? tapeEventTime(locale, current.at, now, false, true).text :
     tapePlateTime(locale, previewAt.getTime(), now, c.shortTime(previewAt.getTime()));
   const preview = teCommonWords[locale].previewBadge.trimEnd();
-  const fullEvent = eventText ? [selected ? '' : eventName, eventText].filter(Boolean).join(' ') : '';
+  const fullEvent = eventText ? pace + [selected ? '' : eventName, eventText].filter(Boolean).join(' ') : '';
   const heading = previewAt ? [preview + ' ' + stamp, fullEvent].filter(Boolean).join(' · ') : fullEvent || fallback;
   // The conclusion is one line (spec section 5, D756): an announced reset's reason or a notice's detail runs on at its end,
   // and beside an event the notice stays in the line's full text. Nothing is drawn below it, across the divider.

@@ -987,8 +987,8 @@ function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
   const place = (heading: HTMLElement) => {
     // Keep right-aligned totals and notes in place, even if the hint must truncate.
     if (hint.parentElement !== heading) heading.append(hint);
-    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small');
-    hint.style.right = right ? (heading.offsetWidth - right.offsetLeft + 5) + 'px' : '0';
+    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small:not([data-role=pace-lead])');
+    hint.style.right = right ? (heading.offsetWidth - (right as HTMLElement).offsetLeft + 5) + 'px' : '0';
     hint.style.top = (7 - heading.offsetTop) + 'px';
   };
   c.syncKnobHint = () => {

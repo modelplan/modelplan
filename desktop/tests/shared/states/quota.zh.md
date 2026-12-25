@@ -37,8 +37,8 @@
 
 ## 4. conclusion-run-out
 
-- 中文字样：{名称} 周额约 五 15:30 用完（按当前速度）
-- 英文字样：{name} weekly runs out ~Fri 15:30 (at current pace)
+- 中文字样：按当前速度，{名称} 每周额度约 五 15:30 用完
+- 英文字样：At this pace, {name} weekly runs out ~Fri 15:30
 - 情形：A fresh window will run out before its reset
 - 要看到："!" on the window; line with window, estimated time, basis
 - 操作：Name opens that subscription

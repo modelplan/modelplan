@@ -236,7 +236,7 @@
 - 要看到：Grey rows; one line
 - 操作：Row opens the Deck on that subscription (D935)
 - 不能出现：run-out and reset conclusions
-- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
+- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey lead "At this pace," drops first; then the window name (code); the time is never cut.
 - 出处：design v5
 - 代码与设计不同处：Web main: same zh, en "Nothing can be read now" in the Glance but "Nothing can be read right now" on the Deck; Go adds "点它那一行看原因".
 
@@ -252,7 +252,7 @@
 - 要看到：Count of those that can be read
 - 操作：Row opens the Deck on that subscription (D935)
 - 不能出现：basis when no room
-- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
+- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey lead "At this pace," drops first; then the window name (code); the time is never cut.
 - 出处：design v5; coordinator 2026-12-24 (D946)
 - 代码与设计不同处：Code says "没有已知的提前用完 / No early run-out known" or "没有当前读数 / No current reading" when the engine made no judgement.
 
@@ -264,19 +264,19 @@
 - 要看到：Readings last to the reset
 - 操作：none
 - 不能出现：subscription name
-- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
+- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey lead "At this pace," drops first; then the window name (code); the time is never cut.
 - 出处：design v5
 - 代码与设计不同处：Code adds named forms ("周、5时够用到恢复") for a single subscription and "{range}内没有已知变化"; Go says "7天内没有已知变化".
 
 ## 23. conclusion-run-out
 
-- 中文字样：{名称} 周额约 五 15:30 用完（按当前速度）
-- 英文字样：{name} weekly runs out ~Fri 15:30 (at current pace)
+- 中文字样：按当前速度，{名称} 每周额度约 五 15:30 用完
+- 英文字样：At this pace, {name} weekly runs out ~Fri 15:30
 - 情形：A fresh window runs out before its reset
 - 要看到："!" on the cell; line with name, window, time, basis; comes first (D926)
 - 操作：Name opens the Deck on it
 - 不能出现：calm sentence
-- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
+- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey lead "At this pace," drops first; then the window name (code); the time is never cut.
 - 出处：design v5
 - 代码与设计不同处：Go surface words give a duration ("约 X后用完"), not a clock time.
 
@@ -312,7 +312,7 @@
 - 要看到：All cells used up; line names the first to return
 - 操作：Name opens the Deck on it
 - 不能出现：percentages
-- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
+- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey lead "At this pace," drops first; then the window name (code); the time is never cut.
 - 出处：design v5
 - 代码与设计不同处：Code says "现在都用不了 · 最早 {名称} {时间} 恢复 / None available · {name} back {time}" (English shorter form fixed on unmerged branch for #2932).
 
@@ -324,7 +324,7 @@
 - 要看到：All used up; one line
 - 操作：Row opens the Deck on that subscription (D935)
 - 不能出现：name, times
-- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
+- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey lead "At this pace," drops first; then the window name (code); the time is never cut.
 - 出处：coordinator 2026-12-24 (D946)
 - 代码与设计不同处：Design has no such sentence (it would fall to the "lasts" sentence).
 
@@ -376,7 +376,7 @@
 - 要看到：Diamond on the lane; line with name and time
 - 操作：Name opens the Deck on it
 - 不能出现：calm sentence
-- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
+- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey lead "At this pace," drops first; then the window name (code); the time is never cut.
 - 出处：design v5
 - 代码与设计不同处：On main the English line is cut and can drop the name (#2919); a compact form is on an unmerged branch.
 
@@ -388,7 +388,7 @@
 - 要看到：Line with time
 - 操作：Name opens the Deck on it
 - 不能出现："unconfirmed"
-- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
+- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey lead "At this pace," drops first; then the window name (code); the time is never cut.
 - 出处：decision (owner 2026-12-24, quota table)
 
 ## 33. strip
@@ -514,7 +514,7 @@
 - 要看到：No rows; one line
 - 操作：row link 订阅管理 / Subscriptions above the sentence, in the place of design v5's 接入一个工具
 - 不能出现：rows, strip
-- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
+- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey lead "At this pace," drops first; then the window name (code); the time is never cut.
 - 出处：design v5; coordinator 2026-12-24 (D946)
 - 代码与设计不同处：Code keeps "?" rows and says "读不到 / Can't read".
 
@@ -561,7 +561,7 @@
 - 要看到：Tool rows waiting; one line
 - 操作：Row opens that tool's consent on the Deck
 - 不能出现：numbers, strip
-- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
+- 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey lead "At this pace," drops first; then the window name (code); the time is never cut.
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 代码与设计不同处：Design line is "找到 3 个工具，都还没读 / Found 3 tools, none read yet"; code shows a detection list.
 
