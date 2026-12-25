@@ -22,7 +22,8 @@
 // WHAT IS RED: a surface with more texts than at the base. A surface that needs more for a short time says so in one line
 // of the pull request body, and then has to grow by exactly that number:
 //   Swift-texts: +<n> <widget|hover card|menus>, <reason>
-// A listed file renamed to a name that is not listed is red too: its texts would leave the count without leaving the app.
+// A listed file renamed to a name that is not listed is still counted in its surface for that change, so its texts do not
+// leave the count without leaving the app; a warning asks to list the new name.
 //
 // MERGE GROUP: the queue builds one merge commit per entry on top of the entry ahead, so base_sha..HEAD is the change of
 // the one pull request the group's ref names (pr-<n>-…), and the current body of that pull request is the one read. The
@@ -197,8 +198,9 @@ export function declared(body) {
 
 const signed = number => (number > 0 ? '+' : '') + number;
 
-/** Empty when the change is allowed; else one line per refusal. Throws when a commit cannot be read. */
-export function judge(root, base, head, body) {
+/** Empty when the change is allowed; else one line per refusal. Throws when a commit cannot be read. `warnings` collects
+ *  what is worth a look but refuses nothing. */
+export function judge(root, base, head, body, warnings = []) {
   for (const rev of [base, head]) git(root, 'rev-parse', '--verify', `${rev}^{commit}`);
   const before = filesAt(root, base), after = filesAt(root, head), renamed = renames(root, base, head);
   const notWords = notWordsAt(root, [base, head]);
@@ -211,13 +213,13 @@ export function judge(root, base, head, body) {
   const listed = Object.values(SURFACES).flat();
   const { allowed, unreadable } = declared(body);
   const found = unreadable.map(line => `unreadable or repeated line in the pull request body: ${JSON.stringify(line)}. Write it as: Swift-texts: +<n> <${Object.keys(SURFACES).join('|')}>, <reason>`);
-  for (const [to, from] of renamed) {
-    if (surfaceFiles(listed, [from]).length && !surfaceFiles(listed, [to]).length && to.endsWith('.swift') && count(head, to) > 0) {
-      found.push(`${from} was renamed to ${to}, which is not counted: list the new name in SURFACES (scripts/swift-texts.mjs).`);
-    }
+  // Renames of a listed file to a name no surface lists.
+  const unlisted = [...renamed].filter(([to, from]) => to.endsWith('.swift') && !surfaceFiles(listed, [to]).length && surfaceFiles(listed, [from]).length);
+  for (const [to, from] of unlisted) {
+    if (count(head, to) > 0) warnings.push(`${from} was renamed to ${to}: list the new name in SURFACES (scripts/swift-texts.mjs), or its texts are not counted from the next change on.`);
   }
   for (const [surface, files] of Object.entries(SURFACES)) {
-    const now = surfaceFiles(files, after);
+    const now = [...surfaceFiles(files, after), ...unlisted.filter(([, from]) => surfaceFiles(files, [from]).length).map(([to]) => to)];
     // A file that was renamed into a listed name is counted at the base under its old name, unless a surface counts that already.
     const followed = now.map(path => renamed.get(path)).filter(path => path && before.has(path) && !surfaceFiles(listed, [path]).length);
     const was = [...new Set([...surfaceFiles(files, before), ...followed])];
@@ -268,13 +270,15 @@ async function bodyOf(root, base, eventFile, env) {
 async function main() {
   const root = process.cwd();
   const base = process.env.SWIFT_TEXTS_BASE || git(root, 'merge-base', 'origin/main', 'HEAD').trim();
-  const found = judge(root, base, 'HEAD', await bodyOf(root, base, process.argv[2], process.env));
+  // %, CR and LF would end or alter a workflow command.
+  const data = value => value.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+  const warnings = [];
+  const found = judge(root, base, 'HEAD', await bodyOf(root, base, process.argv[2], process.env), warnings);
+  for (const line of warnings) console.log(`::warning title=Swift-chosen texts (#3314)::${data(line)}`);
   if (!found.length) {
     console.log(`Swift-chosen texts: no surface grew against ${base} beyond what the body declares.`);
     return;
   }
-  // %, CR and LF would end or alter a workflow command.
-  const data = value => value.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
   for (const line of found) console.log(`::error title=Swift-chosen texts (#3314)::${data(line)}`);
   process.exitCode = 1;
 }

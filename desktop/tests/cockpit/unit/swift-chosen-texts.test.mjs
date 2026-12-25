@@ -106,14 +106,18 @@ test('extensions count with their file, and a renamed listed file keeps its text
   assert.match(judge(r.root, r.base, extension, '')[0], /CommunityUnboundDockRows\+Words\.swift \+1/);
   const split = r.branch({ [ROWS]: word('一'), [ROWS.replace('.swift', '+Words.swift')]: word('二') });
   assert.deepEqual(judge(r.root, r.base, split, ''), []);
-  const away = r.branch({ [ROWS]: null, [APP + 'Elsewhere.swift']: START[ROWS] });
-  assert.match(judge(r.root, r.base, away, '')[0], /CommunityUnboundDockRows\.swift was renamed to .*Elsewhere\.swift, which is not counted/);
   const removed = r.branch({ [ROWS]: null });
   assert.deepEqual(judge(r.root, r.base, removed, ''), []);
-  // A rename that takes no text along is no way out of the count.
+  // Renamed to a name no surface lists: still counted for this change, so only a growth is red, and the name is asked for.
   const code = Array.from({ length: 20 }, (_, i) => `let value${i} = ${i}\n`).join('');
   const long = repo(t, { ...START, [ROWS]: code + START[ROWS] });
-  assert.deepEqual(judge(long.root, long.base, long.branch({ [ROWS]: null, [APP + 'Elsewhere.swift']: code }), ''), []);
+  const away = (source, warnings = []) => [judge(long.root, long.base, long.branch({ [ROWS]: null, [APP + 'Elsewhere.swift']: source }), '', warnings), warnings];
+  const [same, asked] = away(code + START[ROWS]);
+  assert.deepEqual(same, []);
+  assert.match(asked.join(), /CommunityUnboundDockRows\.swift was renamed to .*Elsewhere\.swift: list the new name/);
+  assert.deepEqual(away(code + word('一'))[0], []);
+  assert.deepEqual(away(code), [[], []]);
+  assert.match(away(code + START[ROWS] + word('多', 'c'))[0][0], /^hover card: 5 texts chosen in Swift, 4 at the base \(.*Elsewhere\.swift \+1\)/);
 });
 
 test('only a whole line declares, and an unreadable or repeated line is red (#3314)', t => {
