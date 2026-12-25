@@ -6,8 +6,9 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
-const { modelUsage, comparisonOf, entryLower, historyRead, unscoredCount } = await import(src + 'skins/te/models-entry.js');
+const { modelUsage, comparisonOf, entryLower, historyRead, unreadUnknown, unscoredCount } = await import(src + 'skins/te/models-entry.js');
 const { modelKeys } = await import(src + 'skins/te/quota.js');
+const { createModelsPage } = await import(src + 'skins/te/pages/models.js');
 const { setHiddenMembers } = await import(src + 'members.js');
 const { allowsAction } = await import(src + 'skins/te/input.js');
 
@@ -202,3 +203,68 @@ for (const [input, cap] of [['otherModels', { otherModels: 1 }], ['truncated', {
     assert.doesNotMatch(capped.lower, /Unused/);
   });
 }
+
+// #3217: All, with Codex history read and one Codex model used, and Claude Code waiting for permission.
+const mixed = () => {
+  const made = (id, developerId, ability, cost) => ({ ...offeredModel(id, ability, cost), developerId });
+  const published = [made('CodexUsed', 'openai', 20, 2), made('ClaudeBetter', 'anthropic', 40, 1),
+    made('ClaudeCheaper', 'anthropic', 10, 0.5)];
+  const refs = [['codex', first, ['CodexUsed']], ['claude-code', second, ['ClaudeBetter', 'ClaudeCheaper']]];
+  const data = {
+    subscriptions: refs.map(([, ref]) => ({ subscriptionRef: ref })), projection: { rows: [] },
+    history: { coverage: 'local-history', subscriptions: [{ subscriptionRef: first }],
+      providerHistory: [{ tool: 'claude-code', availability: 'consent_required' }] },
+    details: { publication: { publicationId: 'p', models: published }, publishedModels: [],
+      subscriptions: refs.map(([, ref, reportedModels]) => ({ subscriptionRef: ref, reportedModels })),
+      recentSessions: [{ ...session('CodexUsed', first, 'medium', '2026-11-04T12:00:00Z'), source: 'codex', sessionRef: 'a',
+        totalTokens: 10 }] },
+  };
+  const rows = refs.map(([id, ref]) => ({ id: ref, row: { id, name: { en: id, zh: id } },
+    account: { subscriptionRef: ref, plan: { id: 'plus' } } }));
+  return { data, rows };
+};
+const rendered = comparing => {
+  // Names are measured on a canvas; without one the chart estimates their width.
+  globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
+  const { data, rows } = mixed();
+  const chartModels = modelKeys(data, rows, '30d', now, true, true, true, false, true);
+  const c = { preview: null, holdingDial: false, draggingDial: false, tapeHome: null, range: '30d', showAllModels: false,
+    detected: [], modelComparison: comparing, chartModels, models: chartModels.filter(entry => !entry.unused),
+    appearance: { locale: 'en' }, text: id => id };
+  const page = createModelsPage().render(c, { model: { data }, rows, selected: undefined, models: c.models, chartModels,
+    modelKey: c.models[0], preview: null, appearance: c.appearance, now, form: 'deck', range: '30d' });
+  return { ...page, header: page.header('') };
+};
+
+test('#3217: the header says nothing is unused when the only other models are of a tool whose history is not read', () => {
+  assert.doesNotMatch(rendered('').header, /not used/);
+});
+
+test('#3217: no point tooltip of a tool whose history is not read says Unused', () => {
+  const { top } = rendered('');
+  assert.match(top, /<title>ClaudeBetter /);
+  assert.doesNotMatch(top, /Unused/);
+});
+
+test('#3217: no row label of a tool whose history is not read says Unused', () => {
+  const { lower } = rendered('');
+  assert.match(lower, /data-model-id="ClaudeBetter"/);
+  assert.doesNotMatch(lower, /Unused/);
+});
+
+test('#3217: the hover comparison does not say a model of a tool whose history is not read was not used', () => {
+  const { lower } = rendered('ClaudeBetter');
+  assert.match(lower, /te-model-comparison/);
+  assert.doesNotMatch(lower, /not used/);
+});
+
+test('#3217: a read tool keeps its unused models, and one an unread tool offers too is unknown', () => {
+  const { data, rows } = mixed();
+  const [own, shared] = [offeredModel('CodexIdle', 30, 2), offeredModel('Shared', 35, 2)];
+  data.details.publication.models.push(own, shared);
+  data.details.subscriptions[0].reportedModels.push('CodexIdle', 'Shared');
+  data.details.subscriptions[1].reportedModels.push('Shared');
+  const marked = unreadUnknown(modelKeys(data, rows, '30d', now, true, true, true, false, true), data, rows, new Set());
+  const unknown = Object.fromEntries(marked.filter(entry => entry.unused).map(entry => [entry.model.id, !!entry.useUnknown]));
+  assert.deepEqual(unknown, { CodexIdle: false, Shared: true, ClaudeBetter: true, ClaudeCheaper: true });
+});

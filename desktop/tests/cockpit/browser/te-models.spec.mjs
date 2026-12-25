@@ -2272,8 +2272,10 @@ function comparisonFixture(used, close = false) {
   });
   data.details.publication.models = catalog.slice(0, 3);
   data.details.publishedModels = catalog;
-  // The engine read the first subscription's local history: only then is a model with no record "not used".
+  // The engine read both tools' local history: only then is a model of either with no record "not used" (#3217).
   data.history.coverage = 'local-history';
+  data.history.subscriptions = [first.subscriptionRef, secondRef].map(subscriptionRef =>
+    ({ ...data.history.subscriptions[0], subscriptionRef }));
   data.details.subscriptions = [first.subscriptionRef, secondRef].map((subscriptionRef, parity) => ({
     subscriptionRef, credits: null, today: [], resetCounts: [],
     reportedModels: catalog.filter((_, index) => index % 2 === parity).map(model => model.id),
@@ -2285,6 +2287,22 @@ function comparisonFixture(used, close = false) {
   }));
   return withEffortComparisons(data);
 }
+
+test('#3217: in All, a tool whose history is not read has no model called unused', async ({ page }) => {
+  // One used model, of the tool whose history was read; every other model of the second tool is of unknown use.
+  const data = comparisonFixture(1);
+  data.history.subscriptions.pop();
+  await openOwnerModels(page, data, 'day');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const chart = page.locator('[data-role=te-effort-map]');
+  const unread = data.details.subscriptions[1].reportedModels.map(id => data.details.publishedModels.find(model => model.id === id).name);
+  await expect(chart.locator('.unused-model').first()).toBeAttached();
+  const titles = await chart.locator('g.secondary title').allTextContents();
+  const theirs = titles.filter(title => unread.includes(title.split(' · ')[0]));
+  expect(theirs.length).toBeGreaterThan(0);
+  expect(theirs.filter(title => title.includes('Unused'))).toEqual([]);
+  expect(titles.some(title => title.includes('Unused'))).toBe(true);
+});
 
 test('model comparison: nine used and six unused cap the reference points and keep the ninth selectable', async ({ page }) => {
   const data = comparisonFixture(9);

@@ -6,7 +6,7 @@ import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
 import { historySettingsOffer, historyWaiting, providerHistoryNotice } from '../usage-data.js';
 import { modelMap } from '../models.js';
-import { comparisonOf, entryLower, historyRead, modelUsage, unscoredCount } from '../models-entry.js';
+import { comparisonOf, entryLower, historyRead, modelUsage, unreadUnknown, unscoredCount } from '../models-entry.js';
 import type { ModelsPage } from '../page.js';
 import { pageHeading } from '../page.js';
 import { escapeHTML as html } from '../tape.js';
@@ -34,9 +34,9 @@ export function createModelsPage(): ModelsPage {
       const read = historyRead(v.model?.data, scoped);
       const facts = { subscription: !!v.selected, unfolded, read,
         ...modelUsage(v.model?.data, scoped, !!v.selected, c.tapeHome ?? c.range, v.now) };
-      const keys = [...(v.chartModels ?? v.models)];
       // With nothing to draw, say why: the selected tool's history, or in All the tools still waiting for permission.
       const waiting = historyWaiting(v.selected ? undefined : v.model?.data, v.rows, v.appearance.locale, v.selected ? [] : c.detected);
+      const keys = [...unreadUnknown(v.chartModels ?? v.models, v.model?.data, scoped, waiting.tools)];
       const notice = v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale) ??
         (keys.length ? undefined : waiting.notice || undefined);
       // The offer to allow history stands in the chart's place; a plain sentence gives way to the chart of what is offered.
@@ -45,10 +45,10 @@ export function createModelsPage(): ModelsPage {
       const beside = waiting.notice && !notice ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting">${waiting.markup}</p>` : '';
       // With no key at all the flat chart still marks the model it compares from; pressing its point lights its key.
       const strongest = !v.modelKey && !wireframe && !settingsOffer ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
-      const key = v.modelKey ?? keys.find(entry => entry.model.id === strongest);
+      const key = keys.find(entry => entry.model.id === (v.modelKey?.model.id ?? strongest)) ?? v.modelKey;
       const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, key ? undefined : notice, c.showAllModels, { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts });
       const unscored = !!key && key.model.efforts.length === 0;
-      const other = !map.wireframe && (v.chartModels ?? v.models).find(entry => entry.model.id === c.modelComparison && entry !== key);
+      const other = !map.wireframe && keys.find(entry => entry.model.id === c.modelComparison && entry !== key);
       const comparison = key && other && !unscored ? compareModels(c, key, other, read) : undefined;
       const marker = key?.unlisted ? teWhereWords[v.appearance.locale].unlistedModel : '';
       const entry = key && !map.wireframe && !facts.unfolded ?
