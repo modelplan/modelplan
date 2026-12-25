@@ -98,7 +98,7 @@ enum TEGlanceMotion {
 /// The TE body finish (spec 5): silver by day, black by night.
 enum TEGlanceFinish: String, Equatable { case silver, black }
 
-/// The Glance body plate (spec 5 机身 values). Screen, keys and text are drawn by the cockpit page in the Glance form
+/// The Glance body plate (spec 5 机身 values). Screen and text are drawn by the cockpit page in the Glance form
 /// (D680 renderer); this plate is the native body behind it.
 enum TEGlancePlate {
     /// `keys` are the page's function keys in top-left panel points; the plate casts their shadows.
@@ -125,7 +125,7 @@ enum TEGlancePlate {
             let face = CGPath(roundedRect: CGRect(x: key.minX, y: size.height - key.maxY, width: key.width, height: key.height),
                               cornerWidth: 4, cornerHeight: 4, transform: nil)
             context.saveGState()
-            // Only the shadow outside the key: the page draws the key itself.
+            // Only the shadow outside the key: `TEGlanceBodyView` draws the face over it.
             context.addRect(rect)
             context.addPath(face)
             context.clip(using: .evenOdd)

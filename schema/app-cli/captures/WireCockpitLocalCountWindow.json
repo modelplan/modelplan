@@ -1,0 +1,10 @@
+{
+  "measure": "synthetic",
+  "tokens": 1,
+  "models": [
+    {
+      "model": "synthetic",
+      "tokens": 1
+    }
+  ]
+}
