@@ -199,8 +199,11 @@ The synthetic leg also captures a third tile and the exhausted tile. The 13-inch
 sign-in can only be in the Keychain. On its first-run row the `keychain-later` step presses Later: the reader is allowed,
 stays without Keychain access, and nothing reads the Keychain. `walk.readable` lists the readings of the readable
 subscriptions. The `readable-tiles` check (after the walk) and `restart-readings` (after quit and relaunch) require a
-widget tile for each, so the unreadable reader may not hide them. A tile without a value reports its percentage in its help. The job does not fail the workflow
-(`continue-on-error`).
+widget tile for each, so the unreadable reader may not hide them. A tile without a value reports its percentage in its
+help. The job does not fail the workflow (`continue-on-error`).
+
+A run whose conclusion is `success` can therefore hold red dogfood or keychain jobs: read the conclusion of each job
+before calling a run green.
 
 ### Two displays and the notch
 
