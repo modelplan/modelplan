@@ -239,7 +239,12 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var freezeInProgress = false
   var reopenAfterFreeze = false
   /// P2-50: Glance's frame of the open waiting for that clear (`shellSession.nextGlance` then).
-  var reopenGlance: CGRect?
+  var reopenGlance: CockpitDeckPlacement.Entry?
+  /// The display the open panel was last laid out on, to see that it is gone.
+  var standsOn: CockpitScreen?
+  /// #2624: the app's target follows the panel onto the display its drag ended on or its put back starts from, so the
+  /// place under the mark is that display's.
+  public var onDisplayTaken: ((CGRect) -> Void)?
   /// Once per open, when the page is first confirmed visible. It replaces the hidden-display refresh then.
   public var onShown: (() -> Void)?
   var shown = false, awaitingShown = false

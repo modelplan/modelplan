@@ -36,21 +36,25 @@ import ModelPlanShellInterface
     return CockpitScreenSelection.openScreen(point: openPoint(), anchor: anchor(), screens: displays)
   }
   /// P2-50: the record key of a display, and of the display that holds most of a placed frame.
-  func recordKey(of display: CockpitScreen) -> String { CockpitDeckPlacement.key(for: display.frame) }
-  func recordKey(placed frame: CGRect) -> String? {
-    CockpitScreenSelection.overlapping(frame, in: screens()).map { recordKey(of: $0) }
-  }
-  /// P2-50: the key of the record a detached layout reads: the display of the open being laid out, else the display the
+  func recordKey(of display: CockpitScreen) -> String { CockpitDeckPlacement.key(for: display) }
+  func recordKey(placed frame: CGRect) -> String? { display(holding: frame).map { recordKey(of: $0) } }
+  func display(holding frame: CGRect) -> CockpitScreen? { CockpitScreenSelection.overlapping(frame, in: screens()) }
+  /// P2-50: the display whose record a detached layout reads: the display of the open being laid out, else the display the
   /// window is on, else the clicked one. (Before P2-50 one origin was kept per whole display arrangement.)
-  func recordKey() -> String? {
+  func recordDisplay() -> CockpitScreen? {
     let displays = screens()
-    if let opening = shellSession.openingDisplay, let screen = displays.first(where: { $0.frame == opening }) { return recordKey(of: screen) }
-    if let frame = windowFrame(), !frame.isEmpty, let key = recordKey(placed: frame) { return key }
-    return clickDisplay().map { recordKey(of: $0) }
+    if let opening = shellSession.openingDisplay, let screen = displays.first(where: { $0.frame == opening }) { return screen }
+    if let frame = windowFrame(), !frame.isEmpty, let screen = display(holding: frame) { return screen }
+    return clickDisplay()
   }
-  /// Where a detached cockpit was: the origin remembered for its display, else the laid-out window's own.
+  func recordKey() -> String? { recordDisplay().map { recordKey(of: $0) } }
+  /// Where a detached cockpit was: where a command put it, else the origin remembered for its display, else the laid-out
+  /// window's own.
   private var detachedOrigin: CGPoint? {
-    if let key = recordKey(), let remembered = shellSession.origin(for: key) { return remembered }
+    if let placed = shellSession.placed {
+      return CockpitShellSession.translate(placed.origin, from: placed.display, to: screens().first { recordKey(of: $0) == placed.key }?.frame)
+    }
+    if let screen = recordDisplay(), let remembered = shellSession.origin(for: recordKey(of: screen), on: screen.frame) { return remembered }
     guard let frame = windowFrame(), !frame.isEmpty else { return nil }
     return frame.origin
   }

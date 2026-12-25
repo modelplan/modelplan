@@ -61,7 +61,7 @@ final class CockpitDeckPlacementTests: XCTestCase {
     XCTAssertEqual(only.source, .underMark); XCTAssertEqual(only.display, b.frame)
   }
 
-  /// Rule 6, unplugged display: a record of a display that is gone is neither used nor lost; the display coming back uses it again.
+  /// Rule 8, unplugged display: a record of a display that is gone is neither used nor lost; the display coming back uses it again.
   func testARecordOfAnUnpluggedDisplayIsNotUsedAndComesBack() throws {
     let records = [record(b, 2000, 300)]
     let without = try XCTUnwrap(resolve(on: a, displays: [a], records: records))
@@ -78,7 +78,7 @@ final class CockpitDeckPlacementTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(resolve(on: moved, displays: [a, moved], records: records)).source, .underMark)
   }
 
-  /// Rule 6, off-screen record: mostly off every display, it is pulled back into the clicked display (D635); half on screen is kept.
+  /// Rule 8, off-screen record: mostly off every display, it is pulled back into the clicked display (D635); half on screen is kept.
   func testAnOffScreenRecordIsPulledIntoTheClickedDisplay() throws {
     let far = try XCTUnwrap(resolve(on: a, displays: [a, b], records: [record(a, -9000, 9000)]))
     XCTAssertEqual(far.source, .pulledBack)
@@ -96,7 +96,7 @@ final class CockpitDeckPlacementTests: XCTestCase {
     XCTAssertEqual(seam.source, .record); XCTAssertEqual(seam.frame.origin, CGPoint(x: 1300, y: 100))
   }
 
-  /// Rule 4, and every entry: the widget tile and top key, the menu, the shortcut and the mark all open a closed panel with the
+  /// Rule 6, and every entry: the widget tile and top key, the menu, the shortcut and the mark all open a closed panel with the
   /// same rule (the entry router, `TEEntryRouterTests`, sends them all to one effect); an open panel is returned unchanged.
   func testAnOpenPanelIsOnlyBroughtForwardAndEveryOpeningEntryUsesTheSameRule() throws {
     let records = [record(a, 200, 60), record(b, 2000, 300)]
@@ -110,23 +110,23 @@ final class CockpitDeckPlacementTests: XCTestCase {
     for entry in ["widget tile", "widget top key", "menu", "shortcut", "mark"] {
       XCTAssertEqual(try XCTUnwrap(resolve(.open, on: b, displays: [a, b], records: records)), widgetTile, entry)
     }
-    // The record is a value: nothing in a decision can write it (rule 5 is the callers' drag, put back and Glance rules below).
+    // The record is a value: nothing in a decision can write it (rule 7 is the callers' drag, put back and Glance rules below).
     XCTAssertEqual(records, [record(a, 200, 60), record(b, 2000, 300)])
   }
 
-  /// Rule 3: Glance grows into the panel in place, top edge fixed, middle fixed, tucked into the display; it is never the record
-  /// even when one exists, and nothing is stored from it.
+  /// Rules 2 and 3: a press in Glance opens the panel at its remembered place on Glance's display. Never dragged there, Glance
+  /// grows into it in place, top edge fixed, middle fixed, tucked into the display, and nothing is stored from it.
   func testGlanceGrowsInPlaceAndIsNotARecord() throws {
     // Glance under the mark on A: top 6 below the visible top.
     let glance = CGRect(x: 938, y: 547, width: 352, height: 396)
-    let records = [record(a, 200, 60)]
-    let grown = try XCTUnwrap(resolve(.glanceExpand(glance), on: a, displays: [a, b], records: records))
+    let remembered = try XCTUnwrap(resolve(.glanceExpand(glance), on: b, displays: [a, b], records: [record(a, 200, 60), record(b, 2000, 300)]))
+    XCTAssertEqual(remembered.source, .record); XCTAssertEqual(remembered.frame.origin, CGPoint(x: 200, y: 60), "the place on Glance's display")
+    let grown = try XCTUnwrap(resolve(.glanceExpand(glance), on: a, displays: [a, b], records: [record(b, 2000, 300)]))
     XCTAssertEqual(grown.source, .glance)
     XCTAssertEqual(grown.frame.maxY, glance.maxY, "the top edge does not move")
     XCTAssertEqual(grown.frame.midX, glance.midX, accuracy: 1, "it grows from the middle")
     XCTAssertEqual(grown.frame.size, size)
     XCTAssertEqual(grown.display, a.frame)
-    XCTAssertNotEqual(grown.frame.origin, CGPoint(x: 200, y: 60), "not the dragged place")
     // Glance near A's right edge: tucked in, top edge still fixed.
     let edge = CGRect(x: 1152, y: 547, width: 352, height: 396)
     let tucked = try XCTUnwrap(resolve(.glanceExpand(edge), on: a, displays: [a, b]))
@@ -144,6 +144,64 @@ final class CockpitDeckPlacementTests: XCTestCase {
     XCTAssertEqual(lost.source, .underMark)
     XCTAssertEqual(CockpitDeckPlacement.grownFrame(from: edge, size: size, displays: [a, b]), tucked.frame)
     XCTAssertNil(CockpitDeckPlacement.grownFrame(from: CGRect(x: CGFloat.nan, y: 0, width: 352, height: 396), size: size, displays: [a, b]))
+  }
+
+  /// Rules 4 and 5 (#2624, "pull the Glance down"): the panel stands where Glance was let go, on that display, whatever was
+  /// remembered there; let go so that it lands near the place under the mark, it goes there.
+  func testAPulledGlanceBecomesThePanelWhereItWasLetGo() throws {
+    let glance = CGRect(x: 938, y: 519, width: 368, height: 424)
+    let released = glance.offsetBy(dx: 0, dy: -100)
+    for records in [[], [record(a, 200, 60)]] {
+      let result = try XCTUnwrap(resolve(.glanceReleased(released), on: b, displays: [a, b], records: records))
+      XCTAssertEqual(result.source, .released); XCTAssertEqual(result.display, a.frame)
+      XCTAssertEqual(result.frame, CockpitDeckPlacement.grownFrame(from: released, size: size, displays: [a, b]))
+    }
+    // The panel's own middle over Glance's: 20 pt under the place of the mark.
+    let home = try XCTUnwrap(underMark(a, markOnA))
+    let near = CGRect(x: home.midX - 184, y: home.maxY - 20 - 424, width: 368, height: 424)
+    let snapped = try XCTUnwrap(resolve(.glanceReleased(near), on: a, displays: [a, b], records: [record(a, 200, 60)]))
+    XCTAssertEqual(snapped.source, .underMark); XCTAssertEqual(snapped.frame, home)
+    XCTAssertEqual(try XCTUnwrap(resolve(.glanceReleased(CGRect(x: -9000, y: 0, width: 368, height: 424)), on: a, displays: [a, b])).source, .underMark)
+  }
+
+  /// Rule 5: 32 pt from the place under the mark, in any direction, and not one point more.
+  func testTheSnapReachesThirtyTwoPoints() throws {
+    let home = try XCTUnwrap(underMark(a, markOnA))
+    for (dx, dy, snaps) in [(0, 0, true), (32, 0, true), (-32, 0, true), (0, -32, true), (0, 32, true), (22, -22, true),
+                            (33, 0, false), (0, -33, false), (23, -23, false), (-300, -40, false)] as [(CGFloat, CGFloat, Bool)] {
+      XCTAssertEqual(CockpitDeckPlacement.snaps(home.offsetBy(dx: dx, dy: dy), to: home), snaps, "\(dx), \(dy)")
+    }
+  }
+
+  /// #2624: never dragged, the TE Deck stands under the mark on top of Glance: the frame Glance grows into is the same place
+  /// every other entry opens it at.
+  func testTheTEPlaceUnderTheMarkIsWhereGlanceGrows() throws {
+    for midX: CGFloat in [30, 700, 1114, 1330, 1490] {
+      let mark = CGRect(x: midX - 14, y: 949, width: 28, height: 24)
+      let home = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: mark, shutterClosed: false, usesTE: true)).frame
+      // Glance: centred under the mark, 6 below the menu bar, kept 8 from the display's sides (TEGlanceGeometry.place).
+      let x = min(max((mark.midX - 184).rounded(), 8), a.visibleFrame.maxX - 8 - 368)
+      let glance = CGRect(x: x, y: a.visibleFrame.maxY - 6 - 424, width: 368, height: 424)
+      XCTAssertEqual(CockpitDeckPlacement.grownFrame(from: glance, size: home.size, displays: [a, b]), home, "mark at \(midX)")
+    }
+  }
+
+  /// #2634: a place belongs to the display, not to where the display stands: moved in the arrangement or with another
+  /// resolution it keeps its distance from the display's top-left corner. A display that only takes over a frame is another one.
+  @MainActor func testAPlaceFollowsItsDisplay() {
+    func screen(_ frame: CGRect, _ identity: String) -> CockpitScreen {
+      .init(frame: frame, visibleFrame: CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height - 25), identity: identity)
+    }
+    let session = CockpitShellSession()
+    let before = screen(b.frame, "B")
+    session.remember(CGPoint(x: 2000, y: 300), arrangement: CockpitDeckPlacement.key(for: before), on: before.frame)
+    // A was unplugged, so B is the main display at the origin now.
+    let alone = screen(CGRect(x: 0, y: 0, width: 2560, height: 1440), "B")
+    XCTAssertEqual(session.records(on: [alone]), [.init(display: alone.frame, origin: CGPoint(x: 488, y: 300))])
+    let smaller = screen(CGRect(x: 1512, y: 0, width: 1920, height: 1080), "B")
+    XCTAssertEqual(session.records(on: [smaller]), [.init(display: smaller.frame, origin: CGPoint(x: 2000, y: -60))])
+    XCTAssertEqual(session.records(on: [screen(b.frame, "C")]), [], "another display in B's place")
+    XCTAssertEqual(session.records(on: [before]), [.init(display: b.frame, origin: CGPoint(x: 2000, y: 300))])
   }
 
   /// The session store behind it: per display, put back clears one display, and the eight-place limit still holds.

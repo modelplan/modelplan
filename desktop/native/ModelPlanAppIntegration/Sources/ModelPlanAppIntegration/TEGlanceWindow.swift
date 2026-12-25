@@ -153,6 +153,8 @@ extension TEGlanceContent {
     private var monitors: [Any] = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var drag: (start: CGPoint, dy: CGFloat, lifted: Bool)?
+    /// #2624: Glance's frame where it was let go, only while the tear-off is routed: the Deck stands there and remembers it.
+    private(set) var releasedFrame: CGRect?
     private var appearanceWatch: Any?
     /// #3054: brings back the app that had the keyboard when the Glance opened.
     private var giveKeyboardBack: (@MainActor () -> Void)?
@@ -402,7 +404,11 @@ extension TEGlanceContent {
             drag = nil
             current.dy = max(0, current.start.y - point.y)
             guard current.lifted || current.dy > Self.tearOffDistance else { return false }
-            if current.dy >= Self.tearOffRelease { environment.route(.glanceTearOff) }
+            if current.dy >= Self.tearOffRelease {
+                releasedFrame = placement?.frame.offsetBy(dx: 0, dy: Self.tearOffDistance - current.dy)
+                environment.route(.glanceTearOff)
+                releasedFrame = nil
+            }
             if phase == .open {
                 CATransaction.begin(); CATransaction.setDisableActions(true)
                 for (layer, about) in movingLayers() {
