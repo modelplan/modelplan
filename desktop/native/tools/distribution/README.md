@@ -43,8 +43,10 @@ trees and unreadable helpers fail closed; nothing is tagged or published.
 starts only from a manual dispatch on the protected `main` branch; tags are refused,
 because a tag would select the very workflow code that is meant to check it. The commit it
 builds (`expected_sha`) may lie behind the head: the `candidate` job, without a secret,
-accepts only a proven commit of main's first-parent history, and `build`, `sign` and `feed`
-check out exactly that commit (#3059, `releaseCommitProblems`). Except for an owner test
+accepts only a proven commit of main's first-parent history at or after the release boundary,
+and `build`, `sign` and `feed` check out exactly that commit (#3059, `releaseCommitProblems`).
+`sign` and `feed` can wait for their approval, so right before their first key they require that
+the train run and attempt `candidate` accepted is still the newest at that commit. Except for an owner test
 build, it also refuses a commit where a route marked `candidate.required` in
 `cli/internal/quota/routes.registry.json` has no journey case, or where the journeys did
 not run green in the commit's train, and names each such route (#3147,

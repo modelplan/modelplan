@@ -17,6 +17,7 @@ type classification struct {
 	Busy                            bool
 	Estimated                       bool
 	UsageNotReported                bool
+	NeverRead                       bool
 }
 
 // classify is the first matching row of the approved table. Missing/retired
@@ -56,6 +57,10 @@ func classify(f classification) Outcome {
 		if f.Current == 0 && f.Keychain != "" {
 			return Describe(f.Keychain)
 		} // 5
+		refusedKey := f.Latest == AttemptResultFailed && f.Failure == CodeSavedKeyRefused // the user can replace it
+		if f.NeverRead && !refusedKey && f.Current == 0 && f.Retained == 0 {              // 5a: paused, whatever else the last try said
+			return Describe(CodeNeverRead)
+		}
 		if f.Current == 0 && f.Retained == 0 && f.Latest == AttemptResultFailed { // 6
 			return Describe(f.Failure)
 		}

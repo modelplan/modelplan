@@ -2,8 +2,9 @@
 import AppKit
 
 /// #2989: the reason a subscription cannot be read, with its links. The links sit beside the reason while it keeps at
-/// least `minimumReasonWidth` (or all of a shorter text), else below it. It places its views itself and takes the height
-/// the reason needs at the width it really has, so a wrapped sentence is never cut off.
+/// least `minimumReasonWidth` (or all of a shorter text) and wraps to no more than two lines there, else below it. It
+/// places its views itself and takes the height the reason needs at the width it really has, so a wrapped sentence is
+/// never cut off.
 @MainActor final class SubscriptionStatusLine: NSView {
     static let spacing: CGFloat = 6
     static let lineSpacing: CGFloat = 2
@@ -50,7 +51,8 @@ import AppKit
 
     /// Where everything goes in a line this wide. Before the first layout (no width yet) it is one line.
     private func arrangement(width: CGFloat) -> (reason: NSRect, links: [NSRect], height: CGFloat) {
-        let natural = reasonSize(width: 10_000).width
+        let single = reasonSize(width: 10_000)
+        let natural = single.width
         let sizes = links.map { link -> NSSize in
             let size = link.intrinsicContentSize
             return NSSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
@@ -58,7 +60,9 @@ import AppKit
         let linksWidth = sizes.reduce(0) { $0 + $1.width } + CGFloat(max(0, sizes.count - 1)) * Self.spacing
         let limit = width > 0 ? width : natural + Self.spacing + linksWidth
         let room = sizes.isEmpty ? limit : limit - linksWidth - Self.spacing
+        // #3001: a sentence that would take more than two lines beside its links gets the whole width, links under it.
         let beside = sizes.isEmpty || room >= min(natural, Self.minimumReasonWidth)
+            && reasonSize(width: min(natural, room)).height <= single.height * 2 + 1
         let reasonWidth = min(natural, beside ? room : limit)
         let reasonFrame = NSRect(x: 0, y: 0, width: reasonWidth, height: reasonSize(width: reasonWidth).height)
         var x = beside ? reasonWidth + Self.spacing : 0

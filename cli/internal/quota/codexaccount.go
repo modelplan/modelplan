@@ -9,6 +9,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
@@ -339,6 +340,16 @@ func CodexLoginGeneration(home string) string {
 		return codexLoginAbsent
 	}
 	return readerGenerationID(path + ":" + fileStamp(path))
+}
+
+// codexSignedInAgain: Codex's sign-in file is there and changed since the newest recorded read.
+func codexSignedInAgain(cache, home string) bool {
+	s := loadAccount(cache)
+	if s == nil || s.LoginGeneration == "" {
+		return false
+	}
+	generation := CodexLoginGeneration(home)
+	return generation != codexLoginAbsent && generation != s.LoginGeneration
 }
 
 func (s *accountSnap) loginChanged(generation string) bool {
@@ -776,6 +787,81 @@ func RefreshCodexAccount(ctx context.Context, cache, codex string, now time.Time
 	return refreshCodexAccount(ctx, ProductionWatchPaths(cache), func(context.Context) string { return codex }, now)
 }
 
+// The two Codex account routes (D825): one vendor, one row, one read budget. Ids are those of
+// routes.registry.json and the order is its selection order. The session logs are local history the
+// host owns, so they are no route of this adapter.
+const (
+	routeCodexOAuth     = "codex.oauth"
+	routeCodexAppServer = "codex.app_server"
+)
+
+type codexAdapter struct{}
+
+func init() { registerReaderAdapter(codexAdapter{}) }
+
+func (codexAdapter) Vendor() string { return toolid.Codex }
+
+func (codexAdapter) Routes() []contract.Route {
+	route := func(priority int, id string, extra ...string) contract.Route {
+		return contract.Route{Owner: toolid.Codex, ID: id, Permission: consent.ScopeCodexRuntimeUsage, AdditionalPermissions: extra,
+			Priority: priority, BudgetGroup: "codex.account", FallbackOn: []string{"missing_credential", "needs_refresh", "unauthorized", "forbidden"}}
+	}
+	return []contract.Route{
+		route(1, routeCodexOAuth, consent.ScopeCodexAccountUsageSavedLogin),
+		route(2, routeCodexAppServer),
+	}
+}
+
+// Detect finds nothing by itself: the sign-in is opened and the CLI looked for only at read time, once
+// the read is admitted and due.
+func (codexAdapter) Detect(context.Context) adapterTarget { return adapterTarget{} }
+func (codexAdapter) DiagnosticRoute() string              { return "app-server" }
+
+// Read is nil: Codex keeps its own snapshot, lock and budget (CollectAccount), not the native cache.
+func (codexAdapter) Read() *nativeReader { return nil }
+
+func (codexAdapter) CollectAccount(ctx context.Context, p Paths, now time.Time) error {
+	home, _ := os.UserHomeDir()
+	return refreshCodexAccount(ctx, p, codexDiscover(p.Cache, home), now)
+}
+
+// SelectedRoute names the route a read opens first under the caller's consent. Nothing is opened.
+func (codexAdapter) SelectedRoute(p Paths) string {
+	admission := admissionFor(p)
+	return codexFirstRoute(admission.State(), admission.Mode())
+}
+
+// codexFirstRoute is the first declared route whose own grants all stand, "" when none does.
+func codexFirstRoute(state consent.State, mode string) string {
+	for _, route := range providers.Routes(toolid.Codex) {
+		if routePermitted(route.ID, state, mode) {
+			return route.ID
+		}
+	}
+	return ""
+}
+
+// ParseWindows reads the answer of either route, the app-server's account/rateLimits/read result or the
+// wham/usage body, with the parsers of the live read. Every pool, the balance and the reset cards stay.
+func (codexAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	failed := codexbarEntry{Provider: toolid.Codex, Status: "error", ErrorCode: "schema_changed", Error: "schema_changed", ObservedAt: now.UTC()}
+	var r rlResponse
+	if json.Unmarshal(raw, &r) != nil {
+		return failed
+	}
+	if r.RateLimits == nil && len(r.RateLimitsByLimitID) == 0 {
+		if r.RateLimitsByLimitID = codexUsageLimits(raw, now); r.RateLimitsByLimitID == nil {
+			return failed
+		}
+	}
+	s := snapFrom(&r, now)
+	e := codexbarEntry{Provider: toolid.Codex, Status: s.Status, Plan: s.Plan, Windows: s.Windows, Balance: s.Usage, ObservedAt: s.ObservedAt}
+	if s.Credits != nil && s.Credits.Count > 0 {
+		e.Cards = creditCards(s.Credits.Count, s.Credits.Expiries)
+	}
+	return e
+}
+
 // refreshCodexAccount resolves the Codex CLI (resolve) only after the off switch, the consent
 // admission, the lock, the budget and the fence have all let the read go ahead.
 func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.Context) string, now time.Time) error {
@@ -793,7 +879,8 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	}
 	defer admission()
 	state, mode := consent.Current()
-	if !state.Allows("codex", consent.Runtime, mode) {
+	first := codexFirstRoute(state, mode)
+	if first == "" {
 		blackboxSkip(ctx, cache, "codex", "none", "consent")
 		return errors.New("Codex reader not permitted")
 	}
@@ -848,6 +935,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 					return err
 				}
 				published = true
+				noteFirstRead(cache, toolid.Codex, firstReadCode(s.Status, s.ErrorCode)) // #3001: under the fence
 				return nil
 			})
 		}
@@ -947,6 +1035,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 				return err
 			}
 			published = true
+			noteFirstRead(cache, toolid.Codex, firstReadCode(s.Status, s.ErrorCode)) // #3001: under the fence
 			if bb != nil {
 				if s.Route != "" {
 					bb.Route(s.Route)
@@ -988,6 +1077,11 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		bb.Skip("not_due")
 		return nil
 	}
+	keepPastReading(cache, toolid.Codex)
+	if !askedByUser(ctx) && firstReadPaused(cache, toolid.Codex) && !codexSignedInAgain(cache, loginHome) {
+		bb.Skip("not_due")
+		return nil
+	}
 	previous = loadCurrentAccount(cache, state)
 	// A read killed before it records anything must not cost a first read the full interval.
 	reserve, timeout := AccountEvery, accountTimeout
@@ -1023,7 +1117,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	// macrev2-1493-1: only its own grant (codex.account_usage.saved_login, an extension of the
 	// runtime scope, never inherited from an older runtime-only allow) opens this route; the passive
 	// mode never allows a credential scope.
-	if routePermitted("codex.oauth", state, mode) {
+	if first == routeCodexOAuth {
 		octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, func() bool {
 			if !consent.CurrentFence(state.Fence()) {
 				return false
@@ -1183,6 +1277,9 @@ type rlSnapshot struct {
 	Secondary *rlWindow  `json:"secondary"`
 	PlanType  *string    `json:"planType"`
 	Credits   *rlCredits `json:"credits"`
+	// The provider's spent markers (markFullestSpent), raw: a value this reader does not know changes nothing.
+	SpendControlReached  json.RawMessage `json:"spendControlReached"`
+	RateLimitReachedType json.RawMessage `json:"rateLimitReachedType"`
 }
 
 // rlCredits is a snapshot's usage-credit wallet; the flag is camelCase on the app-server and snake_case on wham/usage.
@@ -1201,6 +1298,7 @@ type rlResponse struct {
 	withheld             bool                   // the account is hidden: no usage was asked for
 	models               []string               // model/list: model ids only; empty when unanswered
 	RateLimitResetCredit *rlResetCredits        `json:"rateLimitResetCredits"`
+	OrdinaryUsageAllowed json.RawMessage        `json:"ordinaryUsageAllowed"`
 }
 
 type rlResetCredits struct {
@@ -1535,6 +1633,7 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 		if c := x.Credits; c != nil && !s.UsageRead {
 			s.Usage, s.UsageRead = creditsFrom(c.HasCredits || c.HasSnake, c.Unlimited, c.Balance, now), true
 		}
+		first := len(s.Windows)
 		for _, w := range []*rlWindow{x.Primary, x.Secondary} {
 			if w == nil || w.UsedPercent == nil || w.WindowDurationMins == nil || *w.WindowDurationMins <= 0 {
 				continue
@@ -1545,6 +1644,10 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 				win.ResetsAt = &t
 			}
 			s.Windows = append(s.Windows, win)
+		}
+		// The refusal of ordinary usage is the account's; the other two marks are the group's.
+		if markerIs(r.OrdinaryUsageAllowed, false) || markerIs(x.SpendControlReached, true) || codexReached(x.RateLimitReachedType) {
+			markFullestSpent(s.Windows[first:])
 		}
 	}
 	if c := r.RateLimitResetCredit; c != nil && c.AvailableCount != nil && *c.AvailableCount >= 0 && *c.AvailableCount < 10000 {
@@ -1569,6 +1672,50 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 		}
 	}
 	return s
+}
+
+// The spent markers of Codex's two answers (#3180; claudeaccount.go has the rule they share).
+//
+// Matched (behaviour, no code): Pulse 8f56b6fc (Apache-2.0) Sources/Pulse/Providers/
+// CodexUsageService.swift parseUsageResponse, parseAppServerResponse and markingSpent. The
+// differences are recorded in routes.registry.json.
+
+// codexReached: rate_limit_reached_type names one of Codex's own RateLimitReachedType words (the
+// app-server's schema, codex-cli 0.180.0). The app-server sends the word, wham/usage may wrap it in
+// {"type": ...}.
+func codexReached(raw json.RawMessage) bool {
+	var wrapped struct {
+		Type json.RawMessage `json:"type"`
+	}
+	if json.Unmarshal(raw, &wrapped) == nil {
+		raw = wrapped.Type
+	}
+	switch markerWord(raw) {
+	case "rate_limit_reached", "workspace_owner_credits_depleted", "workspace_member_credits_depleted",
+		"workspace_owner_usage_limit_reached", "workspace_member_usage_limit_reached":
+		return true
+	}
+	return false
+}
+
+// markerIs: the marker is the boolean want; null and other shapes are neither.
+func markerIs(raw json.RawMessage, want bool) bool {
+	var b *bool
+	return json.Unmarshal(raw, &b) == nil && b != nil && *b == want
+}
+
+// markFullestSpent: Codex marks a whole group, which can hold a 5-hour and a weekly window of which
+// only one is the reason; the most used one, the first of equals, is shown as spent (Pulse).
+func markFullestSpent(ws []Window) {
+	var fullest *Window
+	for i := range ws {
+		if w := &ws[i]; w.UsedPercent != nil && (fullest == nil || *w.UsedPercent > *fullest.UsedPercent) {
+			fullest = w
+		}
+	}
+	if fullest != nil {
+		markSpent(fullest)
+	}
 }
 
 // maxCardUnix: the last second a snapshot timestamp can hold (9999-12-31T23:59:59Z).
@@ -2055,6 +2202,8 @@ func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot
 			Unlimited  bool            `json:"unlimited"`
 			Balance    json.RawMessage `json:"balance"`
 		} `json:"credits"`
+		SpendControl json.RawMessage `json:"spend_control"`
+		ReachedType  json.RawMessage `json:"rate_limit_reached_type"`
 	}
 	if json.Unmarshal(body, &b) != nil {
 		return nil
@@ -2068,6 +2217,12 @@ func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot
 		snap = &rlSnapshot{LimitID: &limit}
 	}
 	snap.PlanType = b.PlanType
+	// The account's spent markers sit beside rate_limit; they mark its group.
+	var spend struct {
+		Reached json.RawMessage `json:"reached"`
+	}
+	_ = json.Unmarshal(b.SpendControl, &spend) // another shape marks nothing
+	snap.SpendControlReached, snap.RateLimitReachedType = spend.Reached, b.ReachedType
 	if c := b.Credits; c != nil {
 		snap.Credits = &rlCredits{HasCredits: c.HasCredits, Unlimited: c.Unlimited, Balance: c.Balance}
 	}

@@ -25,6 +25,7 @@ func TestCodexBarIdentityOffNeverCarriesWindowsAcrossAnAccountSwitch(t *testing.
 			t.Setenv("MODELPLAN_READERS", "")
 			t.Setenv("MODELPLAN_HISTORY", "off")
 			t.Setenv("MODELPLAN_IDENTITY", "off")
+			standaloneKiroCLI(t)
 			p := cbPaths(t, "kiro")
 			if err := consent.Change(consent.Path(), func(s *consent.State) error {
 				return consent.Set(s, "kiro", true, "codexbar:kiro", BackendCodexBar, time.Now())
