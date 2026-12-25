@@ -438,8 +438,9 @@ jobs:
           fi
 
       # #3314: a change adds no text that Swift chooses by itself, counted at its base and at its head. It reads the current
-      # body for a `Swift-texts:` line, so it runs on every event, reused full checks included. A merge group reads the body
-      # of the entry its ref names. A base or a body that cannot be read is red.
+      # body for a `Swift-texts:` line, so it runs on every event, reused full checks included. A base that cannot be read is
+      # red. A merge group reads the body of the entry its ref names only when a surface grew; after three failed reads it
+      # passes with a warning, as the same change was judged on the pull request.
       - name: "source-policy: Swift-chosen texts do not grow (#3314)"
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         env:

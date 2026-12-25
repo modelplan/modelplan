@@ -78,17 +78,12 @@ test('one more text is red, with the line it is green, and a line with a wrong n
   assert.match(judge(r.root, r.base, read, '')[0], /^menus: 3 texts chosen in Swift, 2 at the base/);
 });
 
-test('a table member that hands back no words is no text, also a yes/no or a number the change declares (#3314)', t => {
-  const table = 'desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Words.swift';
-  const declared = 'enum AlertSentence {\n  static func gone() -> String { "" }\n  static func text() -> String { let gone: Bool = true; return "" }\n}\n';
-  const r = repo(t, { ...START, [table]: declared });
-  const asks = r.branch({
-    [table]: declared + 'extension AlertSentence {\n  public static func notOpen(_ code: String?) -> Bool { code == "}" }\n  static var left: Double? { nil }\n  static let gap: CGFloat = 4\n  static let limit = 3\n}\n',
-    [MENU]: START[MENU] + 'if AlertSentence.notOpen(code) { use(AlertSentence.left, AlertSentence.gap, AlertSentence.limit, AlertSentence.self, AlertSentence.causeKey(code), RunOutWording.tone) }\n',
-  });
+test('a table member that hands back no words is no text (#3314)', t => {
+  const r = repo(t);
+  const asks = r.branch({ [MENU]: START[MENU] + 'if AlertSentence.notOpen(code) { use(AlertSentence.self, AlertSentence.causeKey(code), RunOutWording.tone, TEWidgetCardWords.timeLeft(resetsAt: at)) }\n' });
   assert.deepEqual(judge(r.root, r.base, asks, ''), []);
-  // Words of the same table still count, and a local yes/no inside it hides none.
-  const words = r.branch({ [MENU]: START[MENU] + 'use(AlertSentence.gone(), AlertSentence.text())\n' });
+  // Words of the same tables still count.
+  const words = r.branch({ [MENU]: START[MENU] + 'use(AlertSentence.unreadableMany(2), TEWidgetCardWords.peakNow(until: at))\n' });
   assert.match(judge(r.root, r.base, words, '')[0], /^menus: 4 texts chosen in Swift, 2 at the base/);
 });
 
@@ -120,6 +115,26 @@ test('extensions count with their file, and a renamed listed file keeps its text
   assert.match(away(code + START[ROWS] + word('多', 'c'))[0][0], /^hover card: 5 texts chosen in Swift, 4 at the base \(.*Elsewhere\.swift \+1\)/);
 });
 
+test('a file that cannot be scanned is left out on both sides with a warning, so its repair is green (#3314)', t => {
+  const open = 'let a = "开着\n';
+  const r = repo(t, { ...START, [ROWS]: open });
+  const judged = changes => { const warnings = []; return [judge(r.root, r.base, r.branch(changes), '', warnings), warnings]; };
+  // Broken at the base and the head: every other file is still judged.
+  const [found, warned] = judged({ [MENU]: START[MENU] + word('多', 'c') });
+  assert.match(found[0], /^menus: 3 texts chosen in Swift, 2 at the base/);
+  assert.equal(found.length, 1);
+  assert.equal(warned.length, 2);
+  assert.match(warned[0], /CommunityUnboundDockRows\.swift cannot be scanned \(unterminated string literal/);
+  // The repair, also under a new name, brings texts the base could not show.
+  assert.deepEqual(judged({ [ROWS]: START[ROWS] })[0], []);
+  assert.deepEqual(judged({ [ROWS]: null })[0], []);
+  // Broken by the change itself: left out of the base too, so it pays for no growth elsewhere.
+  const [hidden, warnings] = judged({ [CARD]: open });
+  assert.deepEqual(hidden, []);
+  assert.match(warnings.join('\n'), /EngineDockContentProvider\.swift cannot be scanned/);
+  assert.match(judged({ [CARD]: open, [ROWS]: null, [APP + 'CommunityDockObservation.swift']: word('多') })[0][0], /^hover card: 1 texts chosen in Swift, 0 at the base/);
+});
+
 test('only a whole line declares, and an unreadable or repeated line is red (#3314)', t => {
   assert.deepEqual([...declared('Swift-texts: +2 widget, why\nSwift-texts: +1 menus, why, more').allowed], [['widget', 2], ['menus', 1]]);
   for (const body of ['Write `Swift-texts: +1 menus, why` to declare it.', '<!--\nSwift-texts: +1 menus, why\n-->', '```\nSwift-texts: +1 menus, why\n```']) {
@@ -134,11 +149,16 @@ test('only a whole line declares, and an unreadable or repeated line is red (#33
 });
 
 /** Runs the script as the workflow does, in `root`. `bodies` is what the fake GitHub holds, by pull request number. */
-async function run(root, { event, env = {}, bodies = {}, failures = 0 } = {}) {
+async function run(root, { event, env = {}, bodies = {}, failures = 0, fault = 502 } = {}) {
   const requests = [];
   const server = createServer((req, res) => {
     requests.push(req.url);
-    if (requests.length <= failures) { res.writeHead(502); res.end(); return; }
+    if (requests.length <= failures) {
+      if (fault !== 'cut') { res.writeHead(fault); res.end(); return; }
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': 100 });
+      res.write('{"body":', () => res.socket.destroy());
+      return;
+    }
     const body = bodies[/\/pulls\/(\d+)$/.exec(req.url)?.[1]];
     res.writeHead(body === undefined ? 404 : 200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ body }));
@@ -173,6 +193,7 @@ test('a pull request run reads the body of its event; a base that cannot be read
     const unread = await run(r.root, { event: event(''), env: { SWIFT_TEXTS_BASE: base } });
     assert.equal(unread.status, 1, unread.log);
   }
+  assert.match((await run(r.root, { event: event(''), env: { SWIFT_TEXTS_BASE: 'no%0Asuch' } })).log, /::error title=Swift-chosen texts \(#3314\)::.*no%250Asuch/);
   // No base named and no origin/main: red as well.
   assert.equal((await run(r.root)).status, 1);
   r.git('update-ref', 'refs/remotes/origin/main', r.base);
@@ -197,16 +218,27 @@ test('a merge group is judged against merge_group.base_sha with the body of the 
   assert.equal(red.status, 1);
   assert.match(red.log, /::menus: 3 texts chosen in Swift, 2 at the base/);
   assert.doesNotMatch(red.log, /hover card:/);
-  const unread = await run(r.root, { event, env, bodies: {} });
-  assert.equal(unread.status, 1);
-  assert.match(unread.log, /cannot read the body of #12: GitHub answered 404/);
   assert.equal(r.git('rev-parse', 'HEAD'), group);
-  // A moment's failure is asked again; a change without Swift sources asks nothing.
+  // A moment's failure is asked again.
   const again = await run(r.root, { event, env, bodies, failures: 1 });
   assert.deepEqual([again.status, again.requests.length], [0, 2], again.log);
-  r.merge(group, r.branch({ 'README.md': 'words\n' }));
-  const without = await run(r.root, { event: { merge_group: { ...event.merge_group, base_sha: group } }, env: { SWIFT_TEXTS_BASE: group } });
-  assert.deepEqual([without.status, without.requests], [0, []], without.log);
+  // After three failed reads the change that was judged on its pull request passes, with one warning.
+  for (const fault of [502, 403, 'cut']) {
+    const unread = await run(r.root, { event, env, bodies, failures: Infinity, fault });
+    assert.deepEqual([unread.status, unread.requests.length], [0, 3], `${fault}: ${unread.log}`);
+    assert.equal(unread.log.match(/::warning /g)?.length, 1, unread.log);
+    assert.match(unread.log, /::warning title=Swift-chosen texts \(#3314\)::cannot read the body of #12 /);
+    assert.doesNotMatch(unread.log, /::error|no surface grew/);
+  }
+  // An unreadable base stays red, and a ref that names no pull request cannot pass a growth.
+  const lost = await run(r.root, { event, env: { SWIFT_TEXTS_BASE: '0'.repeat(40) }, failures: Infinity });
+  assert.deepEqual([lost.status, lost.requests], [1, []], lost.log);
+  const unnamed = await run(r.root, { event: { merge_group: { base_sha: ahead, head_ref: 'refs/heads/other' } }, env, failures: Infinity });
+  assert.deepEqual([unnamed.status, unnamed.requests], [1, []], unnamed.log);
+  // No surface grew, though Swift changed: GitHub is asked nothing.
+  r.merge(group, r.branch({ [CARD]: START[CARD] + '// kept\n' }));
+  const kept = await run(r.root, { event: { merge_group: { ...event.merge_group, base_sha: group } }, env: { SWIFT_TEXTS_BASE: group }, failures: Infinity });
+  assert.deepEqual([kept.status, kept.requests], [0, []], kept.log);
 });
 
 test('repo checks runs it for pull requests and merge groups, against their base, also when it reuses full checks (#3314)', () => {
@@ -229,6 +261,10 @@ test('the counter reads Swift as Swift: comments are no texts, interpolations ar
   assert.equal(countChosen('let a = "quote \\" // 不是注释"'), 1);
   assert.equal(countChosen('let a = "\\(english ? "used" : "用完") of \\(WidgetCardText.today.value(language))"'), 2);
   assert.equal(countChosen('let a = """\n第一行 "引号"\n第二行\n"""\nlet b = #"原样 "引号" \\(不是代码)"#'), 2);
+  // A raw string that holds one quote opens no multiline string.
+  assert.equal(countChosen('let q = #"""#; let zh = "中"'), 1);
+  assert.equal(countChosen('let e = ##"""##; let zh = "中"'), 1);
+  assert.equal(countChosen('let m = #"""\n引号 """\n"""#; let zh = "中"'), 2);
   assert.equal(countChosen('let id = ReaderCauseTable.canonical(tool); let w: WidgetCardText.Age; let t = row.name.zh'), 0);
   // Regex literals may hold one quote; a division or an operator is none.
   assert.equal(countChosen('let q = /"/; let zh = "中"'), 1);

@@ -12,12 +12,12 @@
 //   1. every string literal that holds a Chinese character: a sentence written in Swift, one per Chinese half of a
 //      Chinese/English pair, however the pair is picked (`english ? …`, `both(…)`, `SettingsText(…)`, a `switch`);
 //   2. every read of a member of one of the Swift word tables named in TABLES (`WidgetCardText.usedUp`): a sentence
-//      written elsewhere in Swift and chosen here. A member that hands back no words is not one: a static member the
-//      table declares as a yes/no, a number, a date or a colour (found in the declaration), or one of NOT_WORDS.
+//      written elsewhere in Swift and chosen here. The members in NOT_WORDS hand back no words and are not counted.
 // A file also counts its extensions (`Name+Part.swift` beside `Name.swift`). A surface is the sum of its files.
 // NOT counted: English with no Chinese half, a language pick between two texts the engine sent (`value.en`/`value.zh`),
 // and files that SURFACES does not list. A listed file can hold words of the app's own (menu commands, alerts); the rule
-// cannot tell them apart, so they are in the count.
+// cannot tell them apart, so they are in the count. A file that cannot be scanned, at the base or at the head, is left out
+// of both counts with a warning: else it would redden every pull request, also the one that repairs it.
 //
 // WHAT IS RED: a surface with more texts than at the base. A surface that needs more for a short time says so in one line
 // of the pull request body, and then has to grow by exactly that number:
@@ -26,9 +26,9 @@
 // leave the count without leaving the app; a warning asks to list the new name.
 //
 // MERGE GROUP: the queue builds one merge commit per entry on top of the entry ahead, so base_sha..HEAD is the change of
-// the one pull request the group's ref names (pr-<n>-…), and the current body of that pull request is the one read. The
-// entries ahead are part of the base; each was judged in its own group, with its own body. A change without Swift sources
-// cannot grow a surface, so its group asks GitHub nothing.
+// the one pull request the group's ref names (pr-<n>-…). The entries ahead are part of the base; each was judged in its
+// own group. The change is counted first, and the current body of that pull request is read only when a surface grew.
+// After three failed reads the group passes with a warning: the same change was judged on its pull request.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -63,11 +63,12 @@ export const SURFACES = {
 };
 const TABLES = ['AlertSentence', 'EngineRowsText', 'ReaderCauseTable', 'ReadingLadder', 'RunOutWording', 'TEWidgetCaption',
   'TEWidgetCardWords', 'TEWidgetOverage', 'TEWidgetTime', 'WidgetCardText'];
-// Members of those tables that hand back an id, a key, a set of codes, a colour or an age, never words.
-const NOT_WORDS = ['AlertSentence.causeKey', 'AlertSentence.notUnreadable', 'ReaderCauseTable.canonical', 'ReaderCauseTable.outsideSettings',
-  'RunOutWording.textHex', 'RunOutWording.textRGB', 'RunOutWording.tone', 'WidgetCardText.age'];
+// Members of those tables that hand back a yes/no, a number, an id, a key, a set of codes, a colour or an age, never words.
+const NOT_WORDS = new Set(['AlertSentence.causeKey', 'AlertSentence.isUnreadable', 'AlertSentence.notOpen', 'AlertSentence.notUnreadable',
+  'ReaderCauseTable.canonical', 'ReaderCauseTable.isGLM', 'ReaderCauseTable.outsideSettings', 'ReaderCauseTable.rowIsGLM',
+  'ReaderCauseTable.rowIsKeyProvider', 'ReaderCauseTable.rowIsKiro', 'RunOutWording.textHex', 'RunOutWording.textRGB',
+  'RunOutWording.tone', 'TEWidgetCardWords.timeLeft', 'WidgetCardText.age']);
 const tableRead = new RegExp(`\\b(?:${TABLES.join('|')})\\.(?!self\\b)[a-z]\\w*`, 'g');
-const PLAIN = 'Bool|Int|Double|Float|CGFloat|TimeInterval|Date|Color|NSColor';
 
 /** Splits Swift source into the text of its string literals and the code around them; comments belong to neither. */
 function scanSwift(source) {
@@ -94,7 +95,8 @@ function scanSwift(source) {
       const regex = source[at] === '#' ? match(/(#+)\/[\s\S]*?\/\1/y)
         : source[at] === '/' && /(?:^|[=(,:[{};!&|?]|\breturn)$/.test(code.slice(-200).trimEnd()) ? match(/\/(?![\s)])(?:\\.|[^/\\\n])+\//y) : null;
       if (regex) { at += regex[0].length; code += '""'; continue; }
-      const open = match(/(#*)("""|")/y);
+      // `"""` opens a multiline string only before a line break: `#"""#` is a raw string that holds one quote.
+      const open = match(/(#*)("""(?=[ \t]*\r?\n)|")/y);
       if (open) { readString(open[1], open[2]); code += '""'; continue; }
       const char = source[at++];
       if (interpolation && char === '(') depth++;
@@ -122,49 +124,14 @@ function scanSwift(source) {
   return { literals, code };
 }
 
-// The static members of a table, declared in `source`, that hold or return a PLAIN type: `Table.member`.
-function plainMembers(source) {
-  const { code } = scanSwift(source);
-  const found = [];
-  for (const opened of code.matchAll(new RegExp(`\\b(?:enum|struct|class|extension)\\s+(${TABLES.join('|')})\\b[^{]*\\{`, 'g'))) {
-    const from = opened.index + opened[0].length;
-    let at = from;
-    for (let depth = 1; at < code.length && depth; at++) depth += code[at] === '{' ? 1 : code[at] === '}' ? -1 : 0;
-    const plain = new RegExp(`\\bstatic\\s+(?:func\\s+(\\w+)[^{}]*?->\\s*(?:${PLAIN})\\??\\s*\\{|(?:let|var)\\s+(\\w+)\\s*(?::\\s*(?:${PLAIN})\\b|=\\s*(?:-?\\d|true\\b|false\\b)))`, 'g');
-    for (const member of code.slice(from, at).matchAll(plain)) found.push(`${opened[1]}.${member[1] ?? member[2]}`);
-  }
-  return found;
-}
-
-export function countChosen(source, notWords = new Set(NOT_WORDS)) {
+export function countChosen(source) {
   const { literals, code } = scanSwift(source);
-  return literals.filter(text => /\p{Script=Han}/u.test(text)).length + (code.match(tableRead) ?? []).filter(read => !notWords.has(read)).length;
+  return literals.filter(text => /\p{Script=Han}/u.test(text)).length + (code.match(tableRead) ?? []).filter(read => !NOT_WORDS.has(read)).length;
 }
 
 const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
 const filesAt = (root, rev) => new Set(git(root, 'ls-tree', '-r', '-z', '--name-only', rev, '--', NATIVE_ROOT)
   .split('\0').filter(Boolean).map(path => path.slice(NATIVE_ROOT.length)));
-
-// `parse` of one committed file; a misread names the file.
-function read(root, key, parse) {
-  const source = git(root, 'show', key);
-  try { return parse(source); } catch (error) { throw new Error(`${key}: ${error.message}`); }
-}
-
-// NOT_WORDS plus what the tables declare at either commit: one set, so that both are counted alike.
-function notWordsAt(root, revs) {
-  const notWords = new Set(NOT_WORDS);
-  for (const rev of revs) {
-    let declaring = '';
-    try {
-      declaring = git(root, 'grep', '-l', '-z', '-E', `(enum|struct|class|extension)[[:space:]]+(${TABLES.join('|')})`, rev, '--', `${NATIVE_ROOT}*.swift`);
-    } catch (error) {
-      if (error.status !== 1) throw error; // 1: no file declares a table
-    }
-    for (const key of declaring.split('\0').filter(Boolean)) for (const member of read(root, key, plainMembers)) notWords.add(member);
-  }
-  return notWords;
-}
 
 // The files of `present` that a surface counts: its listed files and their extensions.
 function surfaceFiles(listed, present) {
@@ -203,11 +170,17 @@ const signed = number => (number > 0 ? '+' : '') + number;
 export function judge(root, base, head, body, warnings = []) {
   for (const rev of [base, head]) git(root, 'rev-parse', '--verify', `${rev}^{commit}`);
   const before = filesAt(root, base), after = filesAt(root, head), renamed = renames(root, base, head);
-  const notWords = notWordsAt(root, [base, head]);
   const counts = new Map();
+  // null: the file cannot be scanned. A git failure still throws.
   const count = (rev, path) => {
     const key = `${rev}:${NATIVE_ROOT}${path}`;
-    if (!counts.has(key)) counts.set(key, read(root, key, source => countChosen(source, notWords)));
+    if (!counts.has(key)) {
+      const source = git(root, 'show', key);
+      try { counts.set(key, countChosen(source)); } catch (error) {
+        counts.set(key, null);
+        warnings.push(`${key} cannot be scanned (${error.message}); it is left out of the count, at the base and at the head.`);
+      }
+    }
     return counts.get(key);
   };
   const listed = Object.values(SURFACES).flat();
@@ -219,10 +192,15 @@ export function judge(root, base, head, body, warnings = []) {
     if (count(head, to) > 0) warnings.push(`${from} was renamed to ${to}: list the new name in SURFACES (scripts/swift-texts.mjs), or its texts are not counted from the next change on.`);
   }
   for (const [surface, files] of Object.entries(SURFACES)) {
-    const now = [...surfaceFiles(files, after), ...unlisted.filter(([, from]) => surfaceFiles(files, [from]).length).map(([to]) => to)];
+    const present = [...surfaceFiles(files, after), ...unlisted.filter(([, from]) => surfaceFiles(files, [from]).length).map(([to]) => to)];
     // A file that was renamed into a listed name is counted at the base under its old name, unless a surface counts that already.
-    const followed = now.map(path => renamed.get(path)).filter(path => path && before.has(path) && !surfaceFiles(listed, [path]).length);
-    const was = [...new Set([...surfaceFiles(files, before), ...followed])];
+    const followed = present.map(path => renamed.get(path)).filter(path => path && before.has(path) && !surfaceFiles(listed, [path]).length);
+    const atBaseFiles = [...new Set([...surfaceFiles(files, before), ...followed])];
+    // A file that cannot be scanned on either side leaves both, under its old and its new name.
+    const oldName = path => renamed.get(path) ?? path;
+    const broken = new Set([...present.filter(path => count(head, path) === null).map(oldName), ...atBaseFiles.filter(path => count(base, path) === null)]);
+    const now = present.filter(path => !broken.has(oldName(path)));
+    const was = atBaseFiles.filter(path => !broken.has(path));
     const total = now.reduce((sum, path) => sum + count(head, path), 0);
     const atBase = was.reduce((sum, path) => sum + count(base, path), 0);
     const delta = total - atBase, n = allowed.get(surface);
@@ -239,12 +217,14 @@ export function judge(root, base, head, body, warnings = []) {
   return found;
 }
 
-// One read of the API, tried again when GitHub or the network fails for a moment.
-async function get(url, token) {
+// The body of a pull request, read up to three times: every failure of GitHub or the network counts, a 403 too.
+async function readBody(number, env) {
   for (let attempt = 1; ; attempt++) {
     try {
-      const response = await fetch(url, { headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
-      if (attempt === 3 || (response.status < 500 && response.status !== 429)) return response;
+      const response = await fetch(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/pulls/${number}`, {
+        headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${env.GITHUB_TOKEN}` }, signal: AbortSignal.timeout(10_000) });
+      if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+      return (await response.json()).body ?? '';
     } catch (error) {
       if (attempt === 3) throw error;
     }
@@ -252,29 +232,37 @@ async function get(url, token) {
   }
 }
 
-// The body that speaks for this change. A merge group event carries none, so the one of the entry its ref names is read now.
-async function bodyOf(root, base, eventFile, env) {
-  if (!eventFile) return env.SWIFT_TEXTS_BODY_FILE ? readFileSync(env.SWIFT_TEXTS_BODY_FILE, 'utf8') : '';
+// The refusals of this change; null when a merge group passes because its body cannot be read.
+async function verdict(root, base, eventFile, env, warnings) {
+  const judged = body => { warnings.length = 0; return judge(root, base, 'HEAD', body, warnings); };
+  if (!eventFile) return judged(env.SWIFT_TEXTS_BODY_FILE ? readFileSync(env.SWIFT_TEXTS_BODY_FILE, 'utf8') : '');
   const event = JSON.parse(readFileSync(eventFile, 'utf8'));
   if (!event.merge_group) {
     if (!event.pull_request) throw new Error('the event names no pull request');
-    return event.pull_request.body ?? '';
+    return judged(event.pull_request.body ?? '');
   }
-  if (!git(root, 'diff', '--name-only', base, 'HEAD', '--', `${NATIVE_ROOT}*.swift`)) return '';
+  // A merge group event carries no body. Without a surface that grew none is needed.
+  const unasked = judged('');
+  if (!unasked.length) return unasked;
   const [number] = ownNumbers(event);
-  const response = await get(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/pulls/${number}`, env.GITHUB_TOKEN);
-  if (!response.ok) throw new Error(`cannot read the body of #${number}: GitHub answered ${response.status}`);
-  return (await response.json()).body ?? '';
+  let body;
+  try { body = await readBody(number, env); } catch (error) {
+    warnings.push(`cannot read the body of #${number} (${error.message}). The same change was judged on its pull request, so this merge group passes.`);
+    return null;
+  }
+  return judged(body);
 }
+
+// %, CR and LF would end or alter a workflow command.
+const data = value => value.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
 
 async function main() {
   const root = process.cwd();
   const base = process.env.SWIFT_TEXTS_BASE || git(root, 'merge-base', 'origin/main', 'HEAD').trim();
-  // %, CR and LF would end or alter a workflow command.
-  const data = value => value.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
   const warnings = [];
-  const found = judge(root, base, 'HEAD', await bodyOf(root, base, process.argv[2], process.env), warnings);
+  const found = await verdict(root, base, process.argv[2], process.env, warnings);
   for (const line of warnings) console.log(`::warning title=Swift-chosen texts (#3314)::${data(line)}`);
+  if (!found) return;
   if (!found.length) {
     console.log(`Swift-chosen texts: no surface grew against ${base} beyond what the body declares.`);
     return;
@@ -285,7 +273,7 @@ async function main() {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   main().catch(error => {
-    console.log(`::error title=Swift-chosen texts (#3314)::${String(error.message).replace(/[\r\n]+/g, ' ')}`);
+    console.log(`::error title=Swift-chosen texts (#3314)::${data(String(error.message))}`);
     process.exitCode = 1;
   });
 }
