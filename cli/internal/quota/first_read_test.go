@@ -560,3 +560,30 @@ func TestResetAfterThePublicationLeavesNoRecord(t *testing.T) {
 		t.Fatalf("hits=%d, the record came back after the reset: %v", hits, err)
 	}
 }
+
+// An upgraded install may hold only quota history of a tool it read: that too keeps it from pausing.
+func TestQuotaHistoryOfAReadingNamesItsTool(t *testing.T) {
+	for _, c := range []struct {
+		source, tool string
+		read         bool
+	}{
+		{"native:kiro", "kiro", true},
+		{"codexbar:kiro", "kiro", true},
+		{"claude-code", "claude", true},
+		{"codex", "codex", true},
+		{"native:grok", "kiro", false},
+	} {
+		cache := t.TempDir()
+		ledger := filepath.Join(cache, "observed", "cycles.json")
+		if err := os.MkdirAll(filepath.Dir(ledger), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(ledger, []byte(`{"cycles":[{"source":"`+c.source+`"}]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		keepPastReading(cache, c.tool)
+		if got := loadFirstRead(cache, c.tool).Read; got != c.read {
+			t.Fatalf("history of %s: %s read = %v", c.source, c.tool, got)
+		}
+	}
+}
