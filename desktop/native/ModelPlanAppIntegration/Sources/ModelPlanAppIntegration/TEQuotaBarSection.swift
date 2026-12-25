@@ -6,8 +6,9 @@ import ModelPlanTEShell
 /// P2-40 Quota Bar (settings table, "额度条"): show, size, position (left, right or free float), display, full-screen
 /// hiding, auto-collapse with its reveal delay, and the subscription order. The percentage rows, magnification,
 /// captureHiding and sliverAlert are retired; their stored values stay on disk.
-@MainActor final class TEQuotaBarSection: NSObject, TESettingsSection {
+@MainActor final class TEQuotaBarSection: NSObject, TESettingsSavingSection {
     let page: TESettingsPage
+    var status = TESettingsStatus()
     private let editor: SettingsEditor
     private let finish: TEWindowFrame.Finish
     private let manageSubscriptions: () -> Void
@@ -161,7 +162,7 @@ import ModelPlanTEShell
     private func commit(_ perform: @escaping (SettingsEditor) async throws -> Void) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            try? await perform(editor)
+            await status.save { try await perform(self.editor) }
             refresh()
         }
     }

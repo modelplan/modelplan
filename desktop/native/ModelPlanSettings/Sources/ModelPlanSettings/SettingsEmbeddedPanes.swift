@@ -85,7 +85,8 @@ import AppKit
     private let consent: SettingsScopeConsentView
     private let controller: ScopeConsentController
     public private(set) var plugins: SettingsCockpitPluginsView?
-    private let status = NSTextField(wrappingLabelWithString: "")
+    /// Why a row's change was not saved, or nil when a new one starts; the window's one status line says it.
+    public var onStatus: ((SettingsText?) -> Void)?
     private var aliases: [String: SettingsAliasControl] = [:]
     private var editorObserver: UUID?
     private var consentObserver: UUID?
@@ -101,7 +102,6 @@ import AppKit
             guard look !== oldValue else { return }
             consent.look = look
             plugins?.look = look
-            dressStatus()
             for field in aliases.values { dress(field) }
         }
     }
@@ -113,12 +113,6 @@ import AppKit
         super.init(width: 432)
         self.look = look
         consent.look = look
-        status.font = .systemFont(ofSize: 12)
-        status.textColor = UIToken.critText
-        status.setAccessibilityIdentifier("settings.status")
-        status.isHidden = true
-        dressStatus()
-        add(status)
         add(consent)
         // Another presentation may have drawn the rows with alias fields of its own; draw them again with these.
         consent.setSubscriptionRows(nil)
@@ -219,23 +213,15 @@ import AppKit
     private func dress(_ field: SettingsAliasControl) {
         if let look { look.dress(field, .name) }
     }
-    private func dressStatus() {
-        // In ink, not red: Settings has no red or amber (D516).
-        if let look { look.dress(status, .name) }
-    }
 
-    private func showError(_ message: String?) {
-        status.stringValue = message ?? ""
-        status.isHidden = message == nil
-        if message != nil { NSAccessibility.post(element: status, notification: .valueChanged) }
-    }
+    private func showError(_ message: SettingsText?) { onStatus?(message) }
 
     /// One change at a time, as in the former window; a refused one says so and keeps the saved value.
     private func submit(alias: SettingsAliasControl? = nil, text: String = "",
                         operation: @escaping @MainActor () async throws -> SettingsSnapshot) {
         guard !pending else {
             alias?.resolveSave(submittedText: text, saved: false)
-            showError(SettingsWords.text("Another change is still saving. This edit is not saved; try again after saving finishes.", "另一项更改仍在保存。此次更改尚未保存，请在保存完成后重试。", language))
+            showError(.init("Another change is still saving. This edit is not saved; try again after saving finishes.", "另一项更改仍在保存。此次更改尚未保存，请在保存完成后重试。"))
             return
         }
         pending = true
@@ -249,8 +235,8 @@ import AppKit
             } catch {
                 alias?.resolveSave(submittedText: text, saved: false)
                 self.showError(alias != nil
-                    ? SettingsWords.text("This alias is not saved. Check the text and finish editing again to retry, or press Escape to cancel.", "此别名尚未保存。请检查文本并重新结束编辑以重试，或按 Escape 取消。", self.language)
-                    : SettingsWords.text("Could not save this change. The saved settings are retained.", "无法保存此次更改，已保留原设置。", self.language))
+                    ? .init("This alias is not saved. Check the text and finish editing again to retry, or press Escape to cancel.", "此别名尚未保存。请检查文本并重新结束编辑以重试，或按 Escape 取消。")
+                    : SettingsEditor.saveFailure(error))
             }
         }
     }

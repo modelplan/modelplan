@@ -6,8 +6,9 @@ import ModelPlanTEShell
 /// The notifications page (#3151): the app's opt-in with the state of the macOS permission, the way to System
 /// Settings when macOS refuses, and the kinds v1 delivers (#1886, ALR-52). Rows and words come from the Settings
 /// catalogue, so what this copy of the app cannot do reads the same as in the former window.
-@MainActor final class TENotificationsSection: NSObject, TESettingsSection {
+@MainActor final class TENotificationsSection: NSObject, TESettingsSavingSection {
     let page: TESettingsPage
+    var status = TESettingsStatus()
     private let editor: SettingsEditor
     private let finish: TEWindowFrame.Finish
     private let openSystemSettings: (SettingsSystemPane) -> Void
@@ -86,7 +87,7 @@ import ModelPlanTEShell
     private func set(_ key: SettingKey, _ on: Bool) {
         Task { @MainActor [weak self] in
             guard let self, let edit = try? SettingsB22Edit(key: key, value: String(on)) else { return }
-            _ = try? await editor.commit(edit)
+            await status.save { _ = try await self.editor.commit(edit) }
             refresh()
         }
     }

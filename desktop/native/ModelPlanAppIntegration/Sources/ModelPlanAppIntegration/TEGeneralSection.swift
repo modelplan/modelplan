@@ -5,8 +5,9 @@ import ModelPlanTEShell
 
 /// P2-40 General: start at login, language, the two shortcuts, updates and the one-time hints (settings table, "通用").
 /// Deleted by the table and no longer shown here: opening, countdown and menuDisplay (their keys leave the catalogue).
-@MainActor final class TEGeneralSection: NSObject, TESettingsSection {
+@MainActor final class TEGeneralSection: NSObject, TESettingsSavingSection {
     let page: TESettingsPage
+    var status = TESettingsStatus()
     private let editor: SettingsEditor
     private let finish: TEWindowFrame.Finish
     private let openSystemSettings: (SettingsSystemPane) -> Void
@@ -236,7 +237,7 @@ import ModelPlanTEShell
     private func commit(_ edit: SettingsB21Edit) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            _ = try? await editor.commit(edit)
+            await status.save { _ = try await self.editor.commit(edit) }
             refresh()
         }
     }

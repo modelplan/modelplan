@@ -36,6 +36,8 @@ import ModelPlanTEWindowLayout
     private var restoreObserver: NSObjectProtocol?
     private var closeObserver: NSObjectProtocol?
     private var editorObserver: UUID?
+    /// Why the last change was not saved; it outlives the page and the chassis it happened on.
+    private let status = TESettingsStatus()
     private var english: Bool
     /// Opens subscription management; wired by the host (the Quota Bar order row leaves ordering there).
     var onManageSubscriptions: ((String?) -> Void)?
@@ -103,6 +105,7 @@ import ModelPlanTEWindowLayout
         self.cockpitPlugins = cockpitPlugins
         self.measureCache = measureCache
         frame.onSelectSection = { [weak self] id in self?.select(id) }
+        status.onChange = { [weak self] in self?.showStatus() }
         select("section-general")
         window.center()
         // Restore the previous place only when its title bar can still be reached.
@@ -116,7 +119,10 @@ import ModelPlanTEWindowLayout
             // A change made while the window was in the Dock was not applied then.
             MainActor.assumeIsolated { self?.reskinIfNeeded(); self?.section?.shown() }
         }
-        editorObserver = editor.observeChanges { [weak self] in self?.reskinIfNeeded() }
+        editorObserver = editor.observeChanges { [weak self] in
+            self?.reskinIfNeeded()
+            self?.showStatus()
+        }
         appearanceObservation = NSApplication.shared.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor in self?.onSystemChange?() }
         }
@@ -160,6 +166,7 @@ import ModelPlanTEWindowLayout
         revealsPlugins = false
         for view in frame.bodyView.subviews { view.removeFromSuperview() }
         frame.scrollBodyToTop()
+        showStatus()
         let page: TESettingsSection
         switch id {
         case "section-general":
@@ -188,6 +195,7 @@ import ModelPlanTEWindowLayout
         default:
             return
         }
+        (page as? TESettingsSavingSection)?.status = status
         let view = page.page
         view.frame = frame.bodyView.bounds
         view.autoresizingMask = [.width, .height]
@@ -202,10 +210,13 @@ import ModelPlanTEWindowLayout
         view.layoutSubtreeIfNeeded()
     }
 
+    private func showStatus() { frame.setStatus(status.text(for: editor)) }
+
     /// The pane takes the finish's light or dark system look and the window's faces, like the chassis around it.
     private func dressed(_ pane: SettingsSubscriptionsPane) -> SettingsSubscriptionsPane {
         pane.appearance = NSAppearance(named: frame.finish == .black ? .darkAqua : .aqua)
         pane.onKeyViewsChanged = { [weak self] in self?.section?.page.relinkKeyViews() }
+        pane.onStatus = { [weak self] message in self?.status.report(message) }
         if hostedLook?.finish != frame.finish { hostedLook = TEHostedLook(finish: frame.finish) }
         pane.look = hostedLook
         return pane

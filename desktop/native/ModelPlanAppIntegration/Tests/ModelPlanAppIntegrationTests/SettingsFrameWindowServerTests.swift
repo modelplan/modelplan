@@ -9,13 +9,163 @@ import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
+/// A view of the app that does not take a saved change in time.
+@MainActor private final class StuckView {
+    private var continuation: CheckedContinuation<Void, Never>?
+    func wait() async { await withCheckedContinuation { continuation = $0 } }
+    func release() { let old = continuation; continuation = nil; old?.resume() }
+}
+
 /// Real AppKit windows in WindowServer order, so this class runs on the GUI leg (not in the headless list).
 @MainActor final class SettingsFrameWindowServerTests: XCTestCase {
-    private func application() throws -> SettingsApplicationCoordinator {
+    /// The file the last `application()` saves to.
+    private var storeFile: URL?
+
+    private func newDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("settings-frame-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        return SettingsApplicationCoordinator(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json"))) { _ in }
+        return directory
+    }
+
+    /// From here on a save is refused: a folder stands where the store puts its file. With `false` it can save again.
+    private func refuseWrites(_ refuse: Bool = true) throws {
+        let file = try XCTUnwrap(storeFile)
+        if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        if refuse { try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false) }
+    }
+
+    /// The switch or menu with this spoken name.
+    private func control(_ name: String, in view: NSView) -> NSControl? {
+        if let found = view as? NSControl, found.accessibilityLabel() == name,
+           found is NSSegmentedControl || found is NSPopUpButton { return found }
+        for child in view.subviews { if let found = control(name, in: child) { return found } }
+        return nil
+    }
+
+    private func position(_ control: NSControl?) -> Int {
+        (control as? NSSegmentedControl)?.selectedSegment ?? (control as? NSPopUpButton)?.indexOfSelectedItem ?? -1
+    }
+
+    private func press(_ control: NSControl) {
+        let next = position(control) == 0 ? 1 : 0
+        if let menu = control as? NSPopUpButton { menu.selectItem(at: next) }
+        else { (control as? NSSegmentedControl)?.selectedSegment = next }
+        _ = control.sendAction(control.action, to: control.target)
+    }
+
+    /// #3151: every page that saves says a refused save in the window's one status line, and its control goes back.
+    func testARefusedSaveIsSaidInTheStatusLineAndTheControlShowsTheSavedValue() async throws {
+        let sentences: [(SettingsLanguage, String)] = [
+            (.english, "Could not save this change. The saved settings are retained."),
+            (.chinese, "无法保存此次更改，已保留原设置。"),
+        ]
+        for (language, sentence) in sentences {
+            let app = try application()
+            await app.reload()
+            try await app.editor.commit(SettingsB21Edit.language(language))
+            var context = app.editor.context
+            context.configureV1NormalEntry()
+            context.notificationAuthorization = .authorized
+            context.notificationServiceObserved = true
+            context.unavailableControls.removeValue(forKey: .notificationConsent)
+            context.observeNotificationDelivery(true)
+            app.editor.update(context: context)
+            let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+            try refuseWrites()
+            let english = language == .english
+            let notifications = try XCTUnwrap(SettingsCatalogue.rows(preferences: app.editor.snapshot?.preferences ?? .init(),
+                context: app.editor.context, paneID: "notifications", structure: .te).first { $0.key == .notificationConsent })
+            let models = english ? "Show all models" : "显示全部模型"
+            // One control of every page that saves, each in a window that has had nothing to say yet.
+            let pages = [("general", english ? "Language" : "语言"),
+                         ("appearance", english ? "Contrast" : "对比度"),
+                         ("dock", english ? "Show the Quota Bar" : "显示额度条"),
+                         ("notifications", notifications.title.value(language)),
+                         ("models", models),
+                         ("privacy", english ? "Show project names" : "显示项目名")]
+            for (pane, name) in pages {
+                let what = "\(language.rawValue) \(pane)"
+                let preview = try SettingsFramePreview(editor: app.editor, presence: presence)
+                defer { preview.hide() }
+                preview.show(paneID: pane)
+                let frame = try XCTUnwrap(preview.hostWindow.contentView as? TEWindowFrame)
+                frame.layoutSubtreeIfNeeded()
+                XCTAssertNil(frame.statusText, what)
+                let pressed = try XCTUnwrap(control(name, in: frame.bodyView), what)
+                let saved = position(pressed)
+                press(pressed)
+                try await wait(what + ": the sentence appears") { frame.statusText == sentence }
+                try await wait(what + ": the control shows the saved value") {
+                    self.position(self.control(name, in: frame.bodyView)) == saved
+                }
+                preview.show(paneID: "about")
+                XCTAssertEqual(frame.statusText, sentence, what + ": the line is the window's, on every page")
+                if pane == "models" {
+                    // The next change that is saved takes the sentence away.
+                    try refuseWrites(false)
+                    preview.show(paneID: pane)
+                    press(try XCTUnwrap(control(name, in: frame.bodyView), what))
+                    try await wait(what + ": the sentence is gone") { frame.statusText == nil }
+                    try refuseWrites()
+                }
+            }
+        }
+    }
+
+    /// #3151: a change that is saved but that an app view missed warns in the same line.
+    func testASavedChangeThatAViewMissedWarnsInTheStatusLine() async throws {
+        let warnings: [(SettingsLanguage, String)] = [
+            (.english, "Settings saved, but some app views could not update. Reopen the app to retry."),
+            (.chinese, "设置已保存，但部分应用视图未能更新。请重新打开应用后重试。"),
+        ]
+        for (language, warning) in warnings {
+            let file = try newDirectory().appendingPathComponent("preferences.json")
+            let store = try SettingsStore(url: file)
+            try await store.update { $0.language = language; $0.followsSystemLanguage = false }
+            let editor = SettingsEditor(store: store, commitObserverLimit: .milliseconds(30))
+            await editor.reload()
+            let view = StuckView()
+            defer { view.release() }
+            _ = editor.observeCommittedEdits { _ in await view.wait() }
+            let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+            let preview = try SettingsFramePreview(editor: editor, presence: presence)
+            defer { preview.hide() }
+            preview.show(paneID: "privacy")
+            let frame = try XCTUnwrap(preview.hostWindow.contentView as? TEWindowFrame)
+            frame.layoutSubtreeIfNeeded()
+            XCTAssertNil(frame.statusText, language.rawValue)
+            let name = language == .english ? "Show project names" : "显示项目名"
+            let pressed = try XCTUnwrap(control(name, in: frame.bodyView))
+            let before = position(pressed)
+            press(pressed)
+            try await wait("the warning appears") { frame.statusText == warning }
+            try await wait("the change is saved and shown") {
+                !editor.isSaving && self.position(self.control(name, in: frame.bodyView)) != before
+            }
+        }
+    }
+
+    /// The Subscriptions rows use the same line, and the page has none of its own.
+    func testARefusedRowChangeOnSubscriptionsIsSaidInTheSameLine() async throws {
+        let (app, _, frame, ids) = try await subscriptions(maximumHeight: 600)
+        try refuseWrites()
+        let toggle = try XCTUnwrap(find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSButton)
+        toggle.performClick(nil)
+        try await wait("the window says so") {
+            frame.statusText == "Could not save this change. The saved settings are retained."
+        }
+        XCTAssertNil(find("settings.status", in: frame.bodyView), "no second line inside the page")
+        try await wait("the switch shows the saved value") {
+            (self.find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSButton)?.state == .on
+        }
+        XCTAssertEqual(app.editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(ids[0]), false)
+    }
+
+    private func application() throws -> SettingsApplicationCoordinator {
+        let file = try newDirectory().appendingPathComponent("preferences.json")
+        storeFile = file
+        return SettingsApplicationCoordinator(store: try SettingsStore(url: file)) { _ in }
     }
 
     func testOfficialEditionOpensTheNewWindowAndRaisesItOverTheWidget() async throws {

@@ -271,6 +271,37 @@ extension TEWindowFrameTests {
 
   /// #3151: a key the page's owner disabled (nothing to remove yet) stays disabled when the page places its rows.
   @MainActor
+  func testTheStatusLineTakesRoomUnderThePageOnlyWhileItSaysSomething() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal device required") }
+    let frame = try TEWindowFrame(surface: try Self.surface("settings"), finish: .silver, device: device)
+    let window = frame.makeWindow(title: "Settings")
+    defer { window.close() }
+    frame.maximumContentHeight = 900
+    frame.setBodyHeight(500, reduceMotion: true)
+    frame.layoutSubtreeIfNeeded()
+    let quiet = window.frame.height
+    let line = try XCTUnwrap(frame.subviews.first { $0.accessibilityIdentifier() == "settings.status" } as? NSTextField)
+    XCTAssertTrue(line.isHidden)
+
+    let sentence = "Could not save this change. The saved settings are retained."
+    frame.setStatus(sentence)
+    frame.layoutSubtreeIfNeeded()
+    XCTAssertEqual(frame.statusText, sentence)
+    XCTAssertEqual(line.stringValue, sentence)
+    XCTAssertFalse(line.isHidden)
+    XCTAssertGreaterThan(window.frame.height, quiet)
+    let scroll = try XCTUnwrap(frame.bodyView.enclosingScrollView)
+    XCTAssertEqual(scroll.frame.height, 500, accuracy: 0.5, "the page keeps its height")
+    XCTAssertGreaterThanOrEqual(line.frame.minY, scroll.frame.maxY - 0.5)
+    XCTAssertLessThanOrEqual(line.frame.maxY, frame.bounds.height)
+
+    frame.setStatus(nil)
+    frame.layoutSubtreeIfNeeded()
+    XCTAssertTrue(line.isHidden)
+    XCTAssertEqual(window.frame.height, quiet, accuracy: 0.5)
+  }
+
+  @MainActor
   func testARowLeavesTheHostsOwnEnabledStateAlone() {
     let page = TESettingsPage(finish: .silver)
     let own = TEWindowFrame.makeKey("Remove", style: .grey, finish: .silver)

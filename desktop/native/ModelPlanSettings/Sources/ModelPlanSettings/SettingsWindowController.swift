@@ -645,9 +645,7 @@ enum SettingsWords {
                     self.errorMessage = SettingsWords.text("This alias is not saved. Check the text and finish editing again to retry, or press Escape to cancel.", "此别名尚未保存。请检查文本并重新结束编辑以重试，或按 Escape 取消。", self.language)
                 } else {
                     self.errorSource = .persistence
-                    self.errorMessage = (error as? SettingsError) == .staleRevision || (error as? SettingsEditorError) == .staleContext
-                        ? SettingsWords.text("Settings changed elsewhere. Review the current value and try again.", "设置已在别处更新，请检查当前值后重试。", self.language)
-                        : SettingsWords.text("Could not save this change. The saved settings are retained.", "无法保存此次更改，已保留原设置。", self.language)
+                    self.errorMessage = SettingsEditor.saveFailure(error).value(self.language)
                 }
                 self.refresh(); NSAccessibility.post(element: self.status, notification: .valueChanged)
             }

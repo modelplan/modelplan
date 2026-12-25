@@ -5,8 +5,9 @@ import ModelPlanTEShell
 
 /// P2-40 Data and Privacy (settings table, "数据与隐私"): project names, the CLI-owned retention text, the app cache
 /// (size measured whenever the page is shown and after a clear; clearing asks first in the host) and the privacy statement.
-@MainActor final class TEPrivacySection: NSObject, TESettingsSection {
+@MainActor final class TEPrivacySection: NSObject, TESettingsSavingSection {
     let page: TESettingsPage
+    var status = TESettingsStatus()
     private let editor: SettingsEditor
     private let finish: TEWindowFrame.Finish
     private let measureCache: @Sendable () -> Int64?
@@ -96,7 +97,7 @@ import ModelPlanTEShell
         rocker.onSelection = { [weak self] index in
             guard let self else { return }
             Task { @MainActor in
-                _ = try? await self.editor.commit(SettingsB22Edit.projectNames(index == 1))
+                await self.status.save { _ = try await self.editor.commit(SettingsB22Edit.projectNames(index == 1)) }
                 self.refresh()
             }
         }

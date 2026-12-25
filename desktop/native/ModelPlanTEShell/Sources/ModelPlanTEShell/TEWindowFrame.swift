@@ -27,6 +27,9 @@ import ModelPlanShellInterface
   private let template: TEShellScene
   private let plate = NSImageView()
   private let windowTitle = TEWindowLabel(labelWithString: "")
+  /// The one status line, under the page and outside what scrolls; there only while it says something (#3151).
+  private let statusLine = NSTextField(wrappingLabelWithString: "")
+  public private(set) var statusText: String?
   private let navigation: [TELayout.Part]
   public private(set) var navigationKeys: [NSButton] = []
   private(set) var materialRenderCount = 0
@@ -70,6 +73,9 @@ import ModelPlanShellInterface
     windowTitle.textColor = palette.title
     windowTitle.setAccessibilityElement(false) // The window itself exposes the title.
     addSubview(windowTitle)
+    statusLine.isHidden = true
+    statusLine.setAccessibilityIdentifier("settings.status")
+    addSubview(statusLine)
     for part in navigation {
       let button = TEWindowSectionKey(title: navigationTitles[part.id] ?? part.id, palette: palette,
                                      target: self, action: #selector(selectKey(_:)))
@@ -149,13 +155,37 @@ import ModelPlanShellInterface
     DispatchQueue.main.async { [weak self] in self?.fitWindow(animate: false) }
   }
 
+  /// Says `text` in ink under the page, in the page's column, and gives it room; nil takes the line away.
+  public func setStatus(_ text: String?) {
+    guard text != statusText else { return }
+    statusText = text
+    statusLine.attributedStringValue = TEWindowDrawing.text(text ?? "", size: WindowDesign.Page.noteSize, color: palette.ink)
+    statusLine.isHidden = text == nil
+    needsLayout = true
+    fitWindow(animate: false)
+    DispatchQueue.main.async { [weak self] in self?.fitWindow(animate: false) }
+    if text != nil { NSAccessibility.post(element: statusLine, notification: .valueChanged) }
+  }
+
+  private var navigationWidth: CGFloat { navigation.compactMap { $0.rect.x + $0.rect.w }.max().map { $0 + 16 } ?? 0 }
+
+  private var statusSize: NSSize {
+    typealias P = WindowDesign.Page
+    let width = max(1, CGFloat(surface.width) - navigationWidth - P.padLeft - P.padRight)
+    let height = statusLine.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000)).height ?? 0
+    return NSSize(width: width, height: ceil(height))
+  }
+
+  /// What the line takes off the bottom of the window, its margin included.
+  private var statusRoom: CGFloat { statusText == nil ? 0 : statusSize.height + CGFloat(WindowDesign.Page.padBottom) }
+
   private func fitWindow(animate: Bool) {
     guard let window, window.contentView === self, let requestedBodyHeight else { return }
     let header = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
     let display = (window.screen ?? NSScreen.main)?.visibleFrame
     let tallest = maximumContentHeight
       ?? display.map { window.contentRect(forFrameRect: $0).height } ?? .greatestFiniteMagnitude
-    let wholeHeight = max(CGFloat(surface.height), min(requestedBodyHeight + CGFloat(header), tallest))
+    let wholeHeight = max(CGFloat(surface.height), min(requestedBodyHeight + CGFloat(header) + statusRoom, tallest))
     let shown = window.contentRect(forFrameRect: window.frame).height
     guard abs(bounds.height - wholeHeight) > 0.5 || abs(shown - wholeHeight) > 0.5 else { return }
     let content = NSRect(x: 0, y: 0, width: surface.width, height: wholeHeight)
@@ -201,8 +231,13 @@ import ModelPlanShellInterface
     windowTitle.frame = NSRect(x: T.titleInset, y: T.titleTop, width: max(0, bounds.width - 2 * T.titleInset),
                                height: T.titleHeight)
     positionTrafficLights()
-    let navWidth = navigation.compactMap { $0.rect.x + $0.rect.w }.max().map { $0 + 16 } ?? 0
-    bodyScroll.frame = NSRect(x: navWidth, y: top, width: max(0, bounds.width - navWidth), height: max(0, bounds.height - top))
+    let navWidth = navigationWidth
+    let room = statusRoom
+    bodyScroll.frame = NSRect(x: navWidth, y: top, width: max(0, bounds.width - navWidth), height: max(0, bounds.height - top - room))
+    if room > 0 {
+      statusLine.frame = NSRect(x: navWidth + CGFloat(WindowDesign.Page.padLeft), y: bounds.height - room,
+                                width: statusSize.width, height: statusSize.height)
+    }
     let body = NSSize(width: bodyScroll.frame.width, height: max(bodyScroll.frame.height, requestedBodyHeight ?? 0))
     if bodyView.frame.size != body || bodyView.frame.origin != .zero { bodyView.frame = NSRect(origin: .zero, size: body) }
     for (key, part) in zip(navigationKeys, navigation) {
