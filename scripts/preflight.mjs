@@ -340,7 +340,7 @@ export function prFormatReport(body, paths) {
   if (missingDeclaration("", paths, captures)) needs.push("Design-captures: <id>[, <id>...] (docs/design-captures.md), or Visual-change: none");
   const undeclared = body === null ? null : missingDeclaration(body, paths, captures);
   if (undeclared) fails.push(undeclared);
-  needs.push("Decisions: D<n> or #<issue> ... (if you cite decisions): each needs an added test whose title names it as a delimited token (in a Go or Swift name: TestIssue<issue>, testIssue<issue>), or write '(no-build)' after it");
+  needs.push("Decisions: D<n> ... (if you cite decisions): each D<n> needs an added test whose title names it as a delimited token, or write 'D<n> (no-build)'");
   return { fails, needs };
 }
 

@@ -44,8 +44,7 @@ export const FIXES = [
   [/reference citations not verified/, "The gate could not resolve the citations (GitHub unreachable?). Re-run with --online and a GITHUB_TOKEN."],
   [/Scenarios line must be/, "Write 'Scenarios: none' or spec scenario IDs such as 'Scenarios: G3-12, S1-04' (letters, a dash, two or three digits); a free-text note goes in brackets after an ID."],
   [/D493: .* test removed\/retitled/, `Add 'Supersedes: D<n> by D<m>' (a numbered decision) or 'Supersedes: D<n> by #<issue>' (the issue that holds the new decision) to the body for the removed decision test, or put the test title back. ${ISSUE_FORM}`],
-  [/D493: Decisions names #/, ISSUE_FORM],
-  [/D493: Decisions claims/, "Add a test whose title names the decision (D<n> as a delimited token; for an issue, #<issue> in a JS or t.Run title, TestIssue<issue> or testIssue<issue> in a Go or Swift name), or mark it '(no-build)' on the Decisions: line, as in 'D<n> (no-build)' or '#<issue> (no-build)'."],
+  [/D493: Decisions claims/, "Add a test whose title names the decision (D<n> as a delimited token), or mark it 'D<n> (no-build)' on the Decisions: line."],
 ];
 export const fixFor = (problem) => FIXES.find(([re]) => re.test(problem))?.[1] ?? "See docs/readers/integration-standard.md section 3 and .github/PULL_REQUEST_TEMPLATE.md.";
 

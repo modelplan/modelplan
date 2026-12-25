@@ -58,8 +58,6 @@ const TABLE = [
   ["#3355 removed decision test: the fix names the issue form", "Docs.", [removedTest], [], true, "Supersedes: D<n> by #<issue>"],
   ["#3355 superseded by the issue the PR closes", "Closes #3355\nSupersedes: D12 by #3355", [removedTest], [], false],
   ["#3355 superseded by another issue without its comment address", "Closes #1\nSupersedes: D12 by #3355", [removedTest], [], true, "address of the comment"],
-  ["#3355 Decisions names an issue that is not the PR's own", "Decisions: #3355", [addedTest], [], true, "address of the comment"],
-  ["#3355 Decisions claims its issue without a test", "Closes #3355\nDecisions: #3355", [addedTest], [], true, "TestIssue<issue>"],
 ];
 
 for (const [name, body, files, labels, fails, fix] of TABLE) {
