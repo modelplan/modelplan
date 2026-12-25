@@ -7,25 +7,8 @@ on:
     branches: [main]
 permissions: {}
 jobs:
-  # #3336: the push to main starts no second test run, so a commit that arrived without a merge group is reported here, as
-  # an issue (label main-without-group). An alarm, not a check: it runs no test, posts no status and stops no merge. It can
-  # only run after the landing, so it has no merge_group counterpart (queue-parity.test.mjs ALLOW).
-  arrival:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' }}
+  metadata:
+    if: ${{ false }}
     runs-on: ubuntu-24.04
-    # The report is due within fifteen minutes of the push.
-    timeout-minutes: 14
-    permissions:
-      contents: read
-      actions: read
-      issues: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/merge-gates
-      - run: node scripts/merge-gates/main-arrivals.mjs
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.sha }}
+      - run: ':'

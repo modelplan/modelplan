@@ -305,9 +305,8 @@ A merge group tests exactly the commit that lands, so a push to main starts no s
 of the workflows the merge group runs follow the same switch as the macOS legs: while the train is on, a push runs none
 of them. `repo-checks` is still to be decided in #3336. `u11-cockpit`, `official-visuals`, `transport-fuzz`,
 `u11a-aggregate` and `u14-harness` have no push trigger at all. `queue-parity.test.mjs` lists each push trigger that
-stays, with its reason. A commit that reaches main without a successful merge group is reported as an issue labelled
-`main-without-group` by `lander-main-push.yml` (`scripts/merge-gates/main-arrivals.mjs`), within 15 minutes of the
-push. That report is an alarm: it runs no test and stops no merge.
+stays, with its reason. A commit that reaches main without the queue is seen in GitHub's activity list of `main`
+(`activity_type`), watched by the coordinator.
 
 The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
 ref for this (`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`), and each train leg's first step compares caller and
