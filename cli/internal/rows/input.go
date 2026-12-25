@@ -64,6 +64,8 @@ type CatalogueEntry struct {
 	Status       string
 	// InstalledLater: detected now, and absent when this Mac's engine first looked (D238).
 	InstalledLater bool
+	// NeverRead: no read of this tool ever succeeded and its automatic reading is paused (#3001).
+	NeverRead bool
 }
 
 // ConsentRecord includes persisted allow/deny decisions and computed implicit

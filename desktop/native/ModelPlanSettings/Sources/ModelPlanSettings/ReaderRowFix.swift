@@ -189,8 +189,10 @@ extension ReaderCauseTable {
             return .init(reason: .init(name.map { "\($0)'s background service returned an error" } ?? "The tool's background service returned an error",
                                        name.map { "\($0) 后台服务出错" } ?? "工具后台服务出错"),
                          action: .init("Retry", "重试"), target: .retry)
+        case "never_read":
+            return .init(reason: neverRead(lastCause: nil), action: .init("Try again", "再试一次"), target: .retry)
         case "closed":
-            return .init(reason: .init("The tool's background service closed unexpectedly", "工具后台服务意外退出"),
+            return .init(reason: .init("The quota could not be read; the reason is unknown", "读不到额度，原因未知"),
                          action: .init("Retry", "重试"), target: .retry)
         case "not_signed_in":
             return .init(reason: .init("Not signed in", "未登录"),

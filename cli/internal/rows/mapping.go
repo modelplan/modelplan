@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 package rows
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // Outcome is one entry in the closed normative reason table. Every code has a class; a test fails on one without.
 type Outcome struct {
@@ -38,6 +41,7 @@ var outcomes = map[Code]Outcome{
 	CodeStaleReading:                   {State: StateStale, Class: ClassReading, Code: CodeStaleReading, Action: ActionRefresh, Text: Text{EN: "A retained reading is shown", ZH: "正在显示保留的旧读数"}},
 	CodeObservationTimeUnknown:         {State: StateStale, Class: ClassReading, Code: CodeObservationTimeUnknown, Action: ActionRefresh, Text: Text{EN: "The reading time is unknown", ZH: "读取时间未知"}},
 	CodeNotReadYet:                     {State: StatePending, Class: ClassNothingToDo, Code: CodeNotReadYet, Action: ActionNone, Text: Text{EN: "Waiting for the first reading", ZH: "等待首次读取"}},
+	CodeNeverRead:                      {State: StateOff, Class: ClassNotApplicable, Code: CodeNeverRead, Action: ActionRefresh, Text: Text{EN: "Never read successfully; automatic reading is paused. No subscription any more?", ZH: "从未读取成功，已暂停自动读取。订阅已经停了？"}},
 	CodeReaderBusy:                     {State: StatePending, Class: ClassNothingToDo, Code: CodeReaderBusy, Action: ActionNone, Text: Text{EN: "A reading is already in progress", ZH: "读取正在进行"}},
 	CodeConsentChanged:                 {State: StatePending, Class: ClassNothingToDo, Code: CodeConsentChanged, Action: ActionNone, Text: Text{EN: "Consent changed during the read", ZH: "读取期间授权已更改"}},
 	CodeNoManualReading:                {State: StatePending, Class: ClassNotApplicable, Code: CodeNoManualReading, Action: ActionNone, Text: Text{EN: "No manual reading has been entered", ZH: "尚未填写手动读数"}},
@@ -85,7 +89,7 @@ var outcomes = map[Code]Outcome{
 	CodeTimeout:                        {State: StateFailed, Class: ClassNothingToDo, Code: CodeTimeout, Action: ActionRefresh, Text: Text{EN: "The reader timed out", ZH: "读取器超时"}},
 	CodeNotFound:                       {State: StateNeedsAction, Class: ClassNotApplicable, Code: CodeNotFound, Action: ActionOpenSettingsConsent, Text: Text{EN: "The tool command was not found", ZH: "找不到工具命令"}},
 	CodeRPCError:                       {State: StateFailed, Class: ClassNothingToDo, Code: CodeRPCError, Action: ActionRefresh, Text: Text{EN: "The tool background service returned an error", ZH: "工具后台服务返回错误"}},
-	CodeClosed:                         {State: StateFailed, Class: ClassNothingToDo, Code: CodeClosed, Action: ActionRefresh, Text: Text{EN: "The tool background service closed unexpectedly", ZH: "工具后台服务意外退出"}},
+	CodeClosed:                         {State: StateFailed, Class: ClassNothingToDo, Code: CodeClosed, Action: ActionRefresh, Text: Text{EN: "The quota could not be read; the reason is unknown", ZH: "读不到额度，原因未知"}},
 	CodeRegionRefused:                  {State: StateNeedsAction, Class: ClassNotApplicable, Code: CodeRegionRefused, Action: ActionNone, Text: Text{EN: "This address is a third-party relay; its quota cannot be read", ZH: "这个地址是第三方转发服务，查不到额度"}},
 	CodeCodexCustomProvider:            {State: StateNeedsAction, Class: ClassNotApplicable, Code: CodeCodexCustomProvider, Action: ActionNone, Text: Text{EN: "Codex uses another model provider, so there are no ChatGPT plan limits to read", ZH: "Codex 使用的是其他模型服务商，没有 ChatGPT 套餐额度可读"}},
 	CodeTeamUnsupported:                {State: StateNeedsAction, Class: ClassNotApplicable, Code: CodeTeamUnsupported, Action: ActionNone, Text: Text{EN: "Team and enterprise usage cannot be read from this tool", ZH: "团队版和企业版的用量无法从这个工具读取"}},
@@ -124,6 +128,38 @@ func reasonForTool(tool string, outcome Outcome) Reason {
 		text = Text{EN: "Keychain access needed", ZH: "需要允许读取钥匙串"}
 	}
 	return Reason{Code: outcome.Code, Text: text}
+}
+
+// unexplainedCauses do not say why the read failed, so only they leave room to ask whether the
+// subscription has ended (#3001). "" is a paused row with no failed read to name.
+var unexplainedCauses = map[Code]bool{"": true, CodeOther: true, CodeClosed: true, CodeRPCError: true,
+	CodeHTTP403: true, CodeParseError: true, CodeNoUsageWindows: true}
+
+// neverReadReason is the line of a paused row: that reading has stopped, and how the last try ended in
+// the words that cause has on any other row.
+func neverReadReason(tool string, cause Code) Reason {
+	en, zh := "Never read successfully; automatic reading is paused.", "从未读取成功，已暂停自动读取。"
+	if cause != "" {
+		said := reasonForTool(tool, Describe(cause)).Text
+		// A paused tool does not retry, so a cause that promises it drops the promise.
+		en += " Last try: " + midSentence(strings.TrimSuffix(said.EN, "; it will retry on its own")) + "."
+		zh += "上次尝试：" + strings.TrimSuffix(said.ZH, "，稍后自动重试") + "。"
+	}
+	if unexplainedCauses[cause] {
+		en += " No subscription any more?"
+		zh += "订阅已经停了？"
+	}
+	return Reason{Code: CodeNeverRead, Text: Text{EN: en, ZH: zh}, LastCause: cause}
+}
+
+// midSentence lowercases a cause's first word when it is no name ("Not signed in", not "Node.js").
+func midSentence(s string) string {
+	for _, word := range []string{"A ", "Add ", "Allow ", "An ", "No ", "Not ", "Privacy ", "Reader ", "Reading ", "Separate ", "Team ", "The ", "This ", "Update "} {
+		if strings.HasPrefix(s, word) {
+			return strings.ToLower(s[:1]) + s[1:]
+		}
+	}
+	return s
 }
 
 // SignalChannel separates identical strings with different meanings. In

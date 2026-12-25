@@ -304,10 +304,10 @@
 - 要看到：One cell with "+"
 - 操作：Open add-a-subscription
 - 不能出现：All other cells
-- 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. "接入" is dropped at S.
+- 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. "接入 / Add" stays at S.
 - 出处：design v5; decision (D943)
 - 引擎场景：empty
-- 代码与设计不同处：main shows an empty ring or "—" cell with a reason card ("还没有订阅 / No subscriptions yet").
+- 代码与设计不同处：At S main draws "+" over "接入 / Add" when the engine lists no row, and "—" with no word when it lists rows but no tile and is not still reading (no consent, unreadable, no good reading); a card gives the reason ("还没有订阅 / No subscriptions yet" and others).
 
 ## 26. widget-all-hidden
 
@@ -329,10 +329,10 @@
 - 要看到：One cell, dimmed mark, three small squares
 - 操作：none
 - 不能出现：Number, bar
-- 放不下时：Foot word under number: S 40 / M 46 / L 52 pt. Word dropped at S.
+- 放不下时：Foot word under number: S 40 / M 46 / L 52 pt. "读取中 / Reading" stays at S.
 - 出处：design v5
 - 引擎场景：loading
-- 代码与设计不同处：main shows "—" with no word. Issue #2088 says dots.
+- 代码与设计不同处：At S main draws three round dots over "读取中 / Reading", with no mark.
 
 ## 28. card-current
 

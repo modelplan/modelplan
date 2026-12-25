@@ -408,10 +408,10 @@ test("canary: seeded GUI regression -> one incident naming the culprit and one r
 
 test("macrevb-1544-1 end to end: different legs, a setup failure or a partial flake on the rerun plan no revert", async () => {
   for (const [why, o] of [
-    ["different legs", { fail1: { perf: "Measure cold start" }, fail2: { native: STEP } }],
+    ["different legs", { fail1: { transport: "Measure cold start" }, fail2: { native: STEP } }],
     ["same leg, different step", { fail1: { native: "Window/input native contracts" }, fail2: { native: STEP } }],
     ["setup failure on an admitted owner Mac, twice", { fail1: { native: "Select Xcode (26.6 17F113 on our Macs, fail loudly; image Xcode on hosted)" }, fail2: { native: "Select Xcode (26.6 17F113 on our Macs, fail loudly; image Xcode on hosted)" } }],
-    ["partial flake", { fail1: { native: STEP, perf: "Measure cold start" }, fail2: { native: STEP } }],
+    ["partial flake", { fail1: { native: STEP, transport: "Measure cold start" }, fail2: { native: STEP } }],
   ]) {
     const { w, range } = seeded(o);
     const out = await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: true, readRange: () => range });
@@ -561,7 +561,7 @@ test("macrevb-1544-6: incident title, body, embedded state, comments and the rev
   try {
     const plan = await withIncident(x);
     assert.ok((await write(x, plan)).opened);
-    const mixed = seeded({ fail1: { native: STEP, perf: "Select Xcode (26.6)" }, fail2: { native: STEP, perf: "Select Xcode (26.6)" }, skip2: LEG_JOBS.map((l) => l.key).filter((k) => !["native", "perf", "sequences"].includes(k)) });
+    const mixed = seeded({ fail1: { native: STEP, transport: "Select Xcode (26.6)" }, fail2: { native: STEP, transport: "Select Xcode (26.6)" }, skip2: LEG_JOBS.map((l) => l.key).filter((k) => !["native", "transport", "sequences"].includes(k)) });
     for (const j of [...mixed.w.jobs["41#1"], ...mixed.w.jobs["41#2"]]) if (j.name.startsWith("train-sequences")) Object.assign(j, { conclusion: "cancelled", runner_name: "SECRET-RUNNER-hosted-x", runner_group_name: "SECRET-GROUP-hosted" });
     await runRed({ gh: mixed.w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: true, readRange: () => mixed.range });
     for (const w of [x.w, mixed.w]) {
@@ -575,7 +575,7 @@ test("macrevb-1544-6: incident title, body, embedded state, comments and the rev
       }
     }
     const st = parseState(Object.values(mixed.w.issues)[0].body);
-    assert.deepEqual(st.failed.map((f) => [f.key, f.cls]).sort(), [["native", "product"], ["perf", "infrastructure"], ["sequences", "infrastructure"]]);
+    assert.deepEqual(st.failed.map((f) => [f.key, f.cls]).sort(), [["native", "product"], ["sequences", "infrastructure"], ["transport", "infrastructure"]]);
   } finally { x.done(); }
   // A tampered issue state with a runner name is not echoed back by the writer's record.
   assert.doesNotMatch(renderIncident({ green: G, red: R1, latest: R1, run: 1, attempt: 2, failed: [{ key: "native", cls: "product", step: "s", why: "failure on SECRET-RUNNER [SECRET-GROUP]", runner: "SECRET-RUNNER" }], range: [], attribution: { kind: "none", why: "" } }, "modelplan/modelplan"), SECRET);
@@ -732,8 +732,8 @@ test("macrevb-1544-8: a newer run at the same SHA that appeared after the first 
 // replay, since the incident switch has never been enabled. No logs are used.
 for (const [fixture, kind, keys] of [
   // The recorded step installs dependencies too, so a repeated connection reset would look the same (#2282).
-  ["perf-build", "infrastructure", ["perf"]],
-  ["perf-measure", "culprit", ["perf"]],
+  ["perf-build", "report", ["perf"]],
+  ["perf-measure", "report", ["perf"]],
   ["shared-engine-drive", "infrastructure", ["u14-engine-drive:engine-drive"]],
   ["shared-interrupted", "infrastructure", [...sharedMacMembers("hosted-mac-checks"), ...sharedMacMembers("hosted-mac-evidence")].map(([key]) => key)],
 ]) {
@@ -784,6 +784,16 @@ for (const [fixture, kind, keys] of [
     const messages = [];
     const pass = (revertOn) => runRed({ gh: w.gh, incidentOn: true, revertOn, dryRun: true, tools: tools([R1, G]),
       readRange: () => range, say: (message) => messages.push(message) });
+    if (kind === "report") { // #3250: the recorded failure of the measurement is no red train, on either attempt
+      for (const attempt of [1, 2]) {
+        w.runs = [trainRun(run, R1, attempt)];
+        assert.equal(await pass(true), null);
+      }
+      assert.deepEqual(messages.filter((m) => m.wouldRerun || m.wouldWriteIncident), []);
+      assert.deepEqual(messages.map((m) => m.reds).filter(Boolean), [[], []]);
+      assert.deepEqual(w.writes, []);
+      return;
+    }
     w.runs = [trainRun(run, R1, 1)];
     assert.equal(await pass(true), null);
     const reruns = messages.filter((m) => m.wouldRerun);
@@ -845,7 +855,7 @@ test("#2282: a step that also installs the cockpit dependencies never blames a m
 
   const step = "Build the official cockpit and its pins";
   const replay = async (name) => {
-    const { w, range } = seeded({ fail1: { perf: name }, fail2: { perf: name } });
+    const { w, range } = seeded({ fail1: { native: name }, fail2: { native: name } });
     const out = await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: true, readRange: () => range });
     return { out, state: parseState(Object.values(w.issues)[0].body) };
   };
@@ -853,7 +863,7 @@ test("#2282: a step that also installs the cockpit dependencies never blames a m
   assert.equal(install.out, null, "no revert plan");
   assert.equal(install.state.attribution.kind, "infrastructure");
   assert.equal(install.state.attribution.culprit, null);
-  assert.deepEqual(install.state.failed.map((f) => [f.key, f.cls, f.step]), [["perf", "infrastructure", step]], "the incident still names the step");
+  assert.deepEqual(install.state.failed.map((f) => [f.key, f.cls, f.step]), [["native", "infrastructure", step]], "the incident still names the step");
   const product = await replay("Measure the cockpit (cold start, attached and detached open/close, idle CPU)");
   assert.equal(product.out?.pr, 12, "positive control: a reproduced product step is still attributed");
 });
@@ -900,7 +910,7 @@ test("first unattended red: off and unset gate every dry-run and write path", as
 
 test("first unattended red: named runner isolation cannot authorize a revert", async () => {
   const setup = "Isolate home, caches and temporary files in this job's runner temp";
-  const { w, range } = seeded({ fail1: { perf: setup }, fail2: { perf: setup } });
+  const { w, range } = seeded({ fail1: { native: setup }, fail2: { native: setup } });
   const messages = [];
   await runRed({ gh: w.gh, incidentOn: true, revertOn: true, dryRun: true, tools: tools([R1, G]), readRange: () => range, say: (m) => messages.push(m) });
   const incident = messages.find((m) => m.wouldWriteIncident);
