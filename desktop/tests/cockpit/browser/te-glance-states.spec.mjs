@@ -160,6 +160,8 @@ const check = (name, run, differs = {}) => ({ name, run, differs });
 const both = by => ({ en: by, 'zh-CN': by });
 const FOLLOW_UP = 'follow-up of #3020';
 const PACE_FIRST = '#3260';
+/** The ruled words of the table, which went ahead of the code (#3357). */
+const WORDS = '#3280';
 
 state('top-key-full-panel',
   check('words', async (page, locale) => {
@@ -293,7 +295,7 @@ state('rows-2-4',
     await expect(rows(page)).toHaveCount(4);
     await expect(cells(page)).toHaveCount(8);
     await expect(lanes(page)).toHaveCount(4);
-  }),
+  }, { 'zh-CN': WORDS }),
   check('hidden', async (page, locale) => {
     await open(page, locale, four());
     await expect(page.locator('[data-role=quota-home-usage]')).toHaveCount(0);
@@ -326,7 +328,7 @@ state('rows-5-8',
     await says(title(page), fact('rows-5-8', locale, 0, { n: '6' }));
     await says(laneRest(page), fact('rows-5-8', locale, 1, { n: '3' }));
     await expect(rows(page)).toHaveCount(6);
-  }),
+  }, { 'zh-CN': WORDS }),
   check('hidden', async (page, locale) => {
     await open(page, locale, scene(many(6)));
     await expect(page.locator('.te-glance-plan')).toHaveCount(0);
@@ -397,7 +399,7 @@ state('lanes-rest',
     await says(laneRest(page), fact('lanes-rest', locale, 1, { n: '3', m: '2' }));
     await open(page, locale, changing());
     await says(laneRest(page), fact('lanes-rest', locale, 2, { n: '1' }));
-  }),
+  }, { 'zh-CN': WORDS }),
   check('no action, no other lanes', async (page, locale) => {
     await open(page, locale, allLast());
     await expect(lanes(page)).toHaveCount(3);
@@ -583,7 +585,7 @@ state('failed-reading-no-action',
   check('words', async (page, locale) => {
     await open(page, locale, failedKept());
     await says(rows(page).first().locator('.te-glance-plan'), fact('failed-reading-no-action', locale, 0));
-  }),
+  }, both(WORDS)),
   check('the full sentence on pointing', async (page, locale) => {
     await open(page, locale, failedKept());
     const titles = await rows(page).first().evaluate(node => [node, ...node.querySelectorAll('[title]')]
@@ -731,7 +733,7 @@ state('conclusion-calm',
     await open(page, locale, four());
     // The pace in brackets belongs to both sentences.
     await says(conclusion(page), all);
-  }),
+  }, { 'zh-CN': WORDS }),
   check('no name, no action', async (page, locale) => {
     await open(page, locale, four());
     await expect(conclusion(page).locator('button, .te-name, b')).toHaveCount(0);
@@ -802,7 +804,7 @@ state('used-up',
   }, both(FOLLOW_UP)),
   check('the return in the line', async (page, locale) => {
     await namedLine(page, locale, usedUp(), 'used-up', 2);
-  }),
+  }, { 'zh-CN': WORDS }),
   check('empty bar, no percentage, no warning', async (page, locale) => {
     await open(page, locale, usedUp());
     const cell = rows(page).first().locator('[data-column=short]');
@@ -826,7 +828,7 @@ state('used-up-unknown-return',
     const [word, unknown] = facts('used-up-unknown-return', locale);
     await says(cell, word);
     await expect(cell.locator('small')).toHaveText(new RegExp(`^${unknown}$`, 'i'));
-  }, { en: FOLLOW_UP }),
+  }, { en: FOLLOW_UP, 'zh-CN': WORDS }),
   check('no countdown, no needle', async (page, locale) => {
     await open(page, locale, unknownReturn());
     const cell = rows(page).first().locator('[data-column=short]');
@@ -959,7 +961,7 @@ state('announced-reset',
   check('words', async (page, locale) => {
     await open(page, locale, announced());
     await says(conclusion(page), fact('announced-reset', locale));
-  }, { en: FOLLOW_UP }),
+  }, { en: FOLLOW_UP, 'zh-CN': WORDS }),
   check('diamond on the lane, no calm sentence', async (page, locale) => {
     await open(page, locale, announced());
     await expect(lanes(page).first().locator('.te-tape-glance-announced')).toHaveCount(1);
@@ -1183,7 +1185,7 @@ state('readers-off',
   check('a 280 px row link', async (page, locale) => linkRow(page, locale, off(), facts('readers-off', locale)[0]), both(FOLLOW_UP)));
 
 state('reading',
-  check('words', async (page, locale) => emptyScreen(page, locale, noTool({ busy: true }), 'reading')),
+  check('words', async (page, locale) => emptyScreen(page, locale, noTool({ busy: true }), 'reading'), both(WORDS)),
   check('no rows, no strip, no action', async (page, locale) => {
     await noRowsOrStrip(page, locale, noTool({ busy: true }));
     await expect(rowLink(page)).toHaveCount(0);

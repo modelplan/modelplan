@@ -130,6 +130,8 @@ const CHANGE = 'the change after #2501 (issue #3016)';
 const HIDDEN = 'an open question on #3007: what the window hides is still read, so "reading paused" would be untrue';
 const UNREADABLE = 'nobody yet: since #3007 the engine sends no such place, and the page shows what it is sent';
 const PACE_FIRST = '#3260';
+/** The ruled words of the table, which went ahead of the code (#3357). */
+const WORDS = '#3280';
 const both = pr => ({ en: pr, 'zh-CN': pr });
 const en = pr => ({ en: pr });
 const zh = pr => ({ 'zh-CN': pr });
@@ -145,7 +147,7 @@ const STATES = {
       await d.reads(COLUMNS, week);
       await d.reads(COLUMNS, usage);
       await d.reads(RESETS, reset);
-    }),
+    }, zh(WORDS)),
     check('the five-hour heading', async d => {
       await d.open(two());
       await d.reads(COLUMNS, words('current-all', d.locale)[1].split(' / ')[0]);
@@ -176,7 +178,7 @@ const STATES = {
     check('the pace notes', async d => {
       await d.open(one());
       for (const pace of words('current-one', d.locale)[2].split(' / ')) await d.says(pace);
-    }, en(CHANGE)),
+    }, { en: CHANGE, 'zh-CN': WORDS }),
     check('windows, remaining, reserve and time strip', async d => {
       await d.open(one());
       await d.count('.te-home-window-row.te-window-row', 2);
@@ -260,7 +262,7 @@ const STATES = {
     check('what the greyed numbers are', async d => {
       await d.open(opened(failed('login_expired')));
       for (const sentence of words('failed-reading-user-must-act', d.locale).slice(1)) await d.says(sentence);
-    }),
+    }, zh(WORDS)),
     check('the grey numbers', async d => {
       await d.open(opened(failed('login_expired')));
       expect(await d.texts('.stale [data-role=reading-number]')).toEqual(['75%', '75%']);
@@ -445,7 +447,7 @@ const STATES = {
     check('the Subscriptions window says it is hidden', async d => {
       const row = await hiddenInWindow(d);
       expect(flat(await row.innerText())).toMatch(pattern(words('hidden-one', d.locale)[0]));
-    }),
+    }, zh(WORDS)),
     check('it can be restored in the Subscriptions window', async d => {
       const row = await hiddenInWindow(d);
       await row.locator('.te-sub-row-action button').click();
@@ -512,7 +514,7 @@ const STATES = {
       for (const sentence of words('reading', d.locale)) await d.says(sentence);
       await d.count(BUTTONS, 0);
       await d.noRowsOrStrip();
-    }),
+    }, both(WORDS)),
   ],
   'used-up': [
     check('"used", an empty bar, no percentage or warning', async d => {
@@ -526,7 +528,7 @@ const STATES = {
     check('the time until it returns', async d => {
       await d.open(scene([usedUp()]));
       await d.reads(RESETS, words('used-up', d.locale)[1]);
-    }, en(CHANGE)),
+    }, { en: CHANGE, 'zh-CN': WORDS }),
     check('wait for the reset', async d => {
       await d.open(opened(usedUp()));
       await d.says(words('used-up', d.locale)[2]);
@@ -552,7 +554,7 @@ const STATES = {
     check('the unknown time', async d => {
       await d.open(unknownReturn());
       await d.reads(`${ROWS} [data-reading$=":five"] small`, words('used-up-unknown-return', d.locale)[1]);
-    }, en(CHANGE)),
+    }, { en: CHANGE, 'zh-CN': WORDS }),
   ],
   'paid-use-api': [
     check('today\'s spend', async d => {
@@ -588,7 +590,7 @@ const STATES = {
       await d.open(scene([overage()]));
       await d.reads(VALUES, '0%');
       await d.never(words('used-up', d.locale)[0]);
-    }),
+    }, zh(WORDS)),
   ],
   'prepaid-balance': [
     check('wallet balance, pay as you go, no reset', async d => {
@@ -598,7 +600,7 @@ const STATES = {
       for (const sentence of rest) await d.says(sentence);
       await d.count(`${ROWS} .te-bar, ${CELLS}`, 0);
       expect(await d.glass()).not.toMatch(/\$\d/);
-    }),
+    }, both(WORDS)),
     check('the amount', async d => {
       await d.open(scene([sub('gemini', wallet)], { history: true }));
       await d.reads(`${ROWS} .te-payg-value b`, words('prepaid-balance', d.locale)[0].split(' ')[0]);
@@ -640,7 +642,7 @@ const STATES = {
     check('the line with the time', async d => {
       await d.open(nextReset('announced'));
       await d.says(words('announced-reset', d.locale)[0]);
-    }),
+    }, zh(WORDS)),
     check('a mark on the lane, previous and next event', async d => {
       await d.open(nextReset('announced'));
       await d.count('.te-tape-announced', 1);
