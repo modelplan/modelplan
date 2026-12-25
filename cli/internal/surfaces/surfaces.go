@@ -420,10 +420,15 @@ func planLine(m member) rows.Text {
 }
 
 func cause(m member) rows.Text {
+	code, words := m.row.Reason.Code, m.row.Reason.Text
 	if failure := m.account.LastFailure; failure != nil {
-		return rows.Describe(failure.Code).Text
+		code, words = failure.Code, rows.Describe(failure.Code).Text
 	}
-	return m.row.Reason.Text
+	// The short words of the state table: the cell area of the Glance has no room for the whole sentence.
+	if code == rows.CodeLoginExpired {
+		return text("登录过期", "Sign-in expired")
+	}
+	return words
 }
 
 // widgetRow is one tile. It has no room for words: the caption says which number it is.
@@ -441,6 +446,9 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 	case m.State == rows.QuotaStateFailed:
 		// D26 7.3: a failed tile is the inverted "?" alone, without the kept number.
 		row.Mark, row.MarkDimmed = wire.SurfaceMarkQuestion, true
+		if m.account.ValueState == rows.ValueStateNone { // the state table: a dash where no reading still holds
+			row.Value = same("—")
+		}
 		return row
 	case m.api() && m.balance():
 		caption(text("余额", "left")) // a real Credits.Balance only; the widget never writes "balance"

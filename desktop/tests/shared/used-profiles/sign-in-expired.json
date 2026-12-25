@@ -265,16 +265,6 @@
    "want": {
     "shown": "yes",
     "state": "failed"
-   },
-   "pending": {
-    "shown": {
-     "today": "no",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    },
-    "state": {
-     "today": "",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    }
    }
   },
   {
@@ -285,20 +275,6 @@
     "shown": "yes",
     "mark": "question",
     "value": "Sign-in expired"
-   },
-   "pending": {
-    "shown": {
-     "today": "no",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    },
-    "mark": {
-     "today": "",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    },
-    "value": {
-     "today": "",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    }
    }
   },
   {
@@ -309,20 +285,6 @@
     "shown": "yes",
     "mark": "question",
     "value": "—"
-   },
-   "pending": {
-    "shown": {
-     "today": "no",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    },
-    "mark": {
-     "today": "",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    },
-    "value": {
-     "today": "",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    }
    }
   },
   {

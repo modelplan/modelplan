@@ -13,6 +13,7 @@ const {quotaRows}=await import(compiled+'skins/te/quota.js');
 const {quotaRowsHTML,conclusions}=await import(compiled+'skins/te/pages/quota.js');
 const {subscriptionPanel}=await import(compiled+'skins/te/subscriptions.js');
 const {teCopy,teCountdown}=await import(compiled+'strings/te/common.js');
+const {USER_MUST_ACT}=await import('../quota-display-fixture.mjs');
 
 const fixture=JSON.parse(readFileSync(new URL('../../shared/reading-places.json',import.meta.url),'utf8'));
 const now=Date.parse(fixture.now),old=Date.parse('2026-12-15T00:30:00Z');
@@ -110,4 +111,17 @@ test('the Subscriptions window: signed out and an ended sign-in are two texts, a
  assert.equal(status('zh-CN',failed('schema_changed')),'·|接口变了');
  assert.equal(status('en',failed('file_unreadable')),'?|No permission to read');
  assert.equal(status('en',failed('network','')),'?|Can’t reach the service');
+});
+
+test('every cause the user must act on has its own words, never those of a lost network',()=>{
+ const network={en:/Can't reach|connection/,'zh-CN':/连不上|网络/};
+ const own={http_403:{en:/The provider denied the request/,'zh-CN':/服务商拒绝了请求/},file_linked:{en:/behind a link/,'zh-CN':/位置是链接/}};
+ for(const locale of locales)for(const code of USER_MUST_ACT){
+  const seen=scene('read before, login_expired');
+  seen.data.projection.rows[0].accounts[0].lastFailure.code=code;
+  const rows=quotaRows(seen.data,now,true),lower=page({...seen,rows},locale,{selected:rows[0]}).lower;
+  assert.match(lower,/te-badge">\?/,code);
+  assert.doesNotMatch(lower,network[locale],code+' '+locale);
+  if(own[code])assert.match(lower,own[code][locale],code+' '+locale);
+ }
 });

@@ -207,6 +207,43 @@ func TestD943AKeptReadingStaysAnOldNumber(t *testing.T) {
 	}
 }
 
+// A reading whose last window has reset leaves no number. A cause the user must act on still keeps the place with "?";
+// after any other failure there is none.
+func TestD943AnExpiredReadingKeepsThePlaceOnlyWhenTheUserMustAct(t *testing.T) {
+	ref, at := "00000000000000a1", ptr(testNow.Add(-288*time.Hour))
+	for _, tc := range []struct {
+		name, code string
+		ref        *string
+		before     []string
+		place      bool
+	}{
+		{"expired sign-in", "login_expired", &ref, []string{ref}, true},
+		{"expired sign-in, no account proven", "login_expired", nil, []string{}, true},
+		{"no network", "network", &ref, []string{ref}, false},
+		{"no network, no account proven", "network", nil, []string{}, false},
+	} {
+		in := Input{Now: testNow, ConsentGeneration: 7,
+			Catalogue:   []CatalogueEntry{{ToolID: "claude", Detected: true, ReaderExists: true}},
+			Consents:    []ConsentRecord{{ToolID: "claude", Generation: 7, State: ConsentAllowed}},
+			Established: map[string]Established{"claude": {SubscriptionRefs: tc.before}},
+			Profiles: []ProfileState{{ToolID: "claude", ProfileKey: "p", LatestAttempt: AttemptResultFailed, AttemptedAt: ptr(testNow), ObservedAt: at,
+				LastFailure: &FailureInput{Code: tc.code, At: ptr(testNow)}}},
+			Accounts: []AccountInput{{ToolID: "claude", ProfileKey: "p", Route: RouteSavedLoginAPI, SubscriptionRef: tc.ref, ExpiredQuotaReading: true}}}
+		out := Build(in)
+		if err := Validate(in, out); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		row := rowByID(t, out, "claude")
+		if hasSurface(row, SurfaceDock) != tc.place {
+			t.Errorf("%s: surfaces %v, want a place: %t", tc.name, row.Surfaces, tc.place)
+			continue
+		}
+		if tc.place && (len(row.Accounts) != 1 || !row.Accounts[0].keepsPlace || row.Accounts[0].QuotaDisplay[0].State != QuotaStateFailed) {
+			t.Errorf("%s: want one placeholder: %+v", tc.name, row.Accounts)
+		}
+	}
+}
+
 // A tool that is only not open says so, asks for no action and is not in the summary of tools that wait for the user.
 func TestD943AToolThatIsNotOpenIsNoError(t *testing.T) {
 	apps := 0

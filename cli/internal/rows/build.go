@@ -394,7 +394,7 @@ func keepPlaces(in Input, before Established, row Row) (out []Account, kept bool
 			code = a.LastFailure.Code
 		}
 		switch {
-		case a.ValueState != ValueStateNone || a.expiredQuotaReading || !needsUser(code) || a.SubscriptionRef != nil && !known:
+		case a.ValueState != ValueStateNone || !needsUser(code) || a.SubscriptionRef != nil && !known:
 			out = append(out, a)
 		case known:
 			out, kept = append(out, placeholder(in, row.ID, a.SubscriptionRef, code, before.ReadAt[*a.SubscriptionRef], a.ObservedAt)), true
