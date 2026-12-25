@@ -72,6 +72,9 @@ final class AlertSentenceTableTests: XCTestCase {
     /// G3-218: Antigravity installed but not running says "not running", matching its card; other tools keep "not installed".
     func testAntigravityRuntimeMissingIsNotRunningNotNotInstalled() {
         XCTAssertEqual(AlertSentence.cause("runtime_missing", tool: "antigravity"), SettingsText("not running", "未运行"))
+        // D943: a tool that is not open is no unreadable alert; the same code of another tool is one.
+        XCTAssertFalse(AlertSentence.isUnreadable("runtime_missing", tool: "antigravity"))
+        XCTAssertTrue(AlertSentence.isUnreadable("runtime_missing", tool: "codex"))
         XCTAssertEqual(AlertSentence.cause("runtime_missing", tool: "codex"), SettingsText("not installed", "未安装"))
         XCTAssertEqual(AlertSentence.cause("runtime_missing"), SettingsText("not installed", "未安装"))
         XCTAssertEqual(AlertSentence.cause("not_signed_in", tool: "antigravity"), SettingsText("not signed in", "未登录"))

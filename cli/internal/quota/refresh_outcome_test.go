@@ -2,6 +2,8 @@
 package quota
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -139,5 +141,23 @@ func TestStaleRuntimeYieldsToUnboundFreshLocalFallback(t *testing.T) {
 	Evaluate(local, now)
 	if local.Stale || !local.ObservedAt.Equal(now) || len(local.Windows) != 1 || *local.Windows[0].UsedPercent != usedLocal {
 		t.Fatal("fresh local reading was lost or overwritten by the stale runtime")
+	}
+}
+
+// D943: a tool that is not open is no failed read, so it adds no failure count. A read that went wrong still does.
+func TestRefreshOutcomeOfAToolThatIsNotOpen(t *testing.T) {
+	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
+	for state, want := range map[string]string{"not_detected": "not_attempted", "unavailable": "failed"} {
+		p := Paths{Cache: t.TempDir()}
+		b := []byte(`{"schemaVersion":1,"availability":"` + state + `","attemptAt":"` + now.Format(time.RFC3339) + `"}`)
+		if err := os.MkdirAll(filepath.Join(p.Cache, "observed"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(antigravityStatePath(p.Cache), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := ScopeRefreshOutcome(p, consent.ScopeAntigravityRuntimeUsage, now); got != want {
+			t.Errorf("%s: %s, want %s", state, got, want)
+		}
 	}
 }

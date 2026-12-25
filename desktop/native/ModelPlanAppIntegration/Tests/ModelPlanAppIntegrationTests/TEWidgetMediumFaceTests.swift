@@ -260,7 +260,8 @@ import XCTest
 
     /// #2088: the engine's own words are the decided ones, so the face has none to replace.
     func testTheEngineSendsTheDecidedWords() throws {
-        for (scene, state, period) in [("waiting", .consent, nil), ("empty", .empty, nil), ("used_up", .usedUp, nil),
+        // A tool that waits for permission has no tile (D943), so the waiting scene holds the add tile alone.
+        for (scene, state, period) in [("waiting", .empty, nil), ("empty", .empty, nil), ("used_up", .usedUp, nil),
                                        ("months", .ready, .month)] as [(String, TEWidgetCaption.State, DockQuotaPeriod?)] {
             let row = try XCTUnwrap(try Self.widget(scene).0.rows.first)
             XCTAssertEqual(row.label.zh, TEWidgetCaption.text(state, period: period, chinese: true), scene)
@@ -370,7 +371,8 @@ import XCTest
 
     /// Counted as used, the kept number turns and its bar still shows what is left (#2971).
     func testCountedAsUsedAKeptNumberTurnsAndItsBarDoesNot() throws {
-        let (surface, now) = try Self.widget("unreadable"), id = surface.rows[0].memberId
+        let (surface, now) = try Self.widget("unreadable")
+        let id = try XCTUnwrap(surface.rows.first { $0.mark == .question }).memberId
         let readings = try readings(surface, now: now).map { try reading($0.subscriptionID, usedPercent: true, now: now) }
         let face = try XCTUnwrap(TEWidgetMediumFace(surface: surface, readings: readings, layout: layout(readings),
             empty: .noSubscriptions, now: now, chinese: false, zaiMarkEnabled: true,
@@ -385,7 +387,7 @@ import XCTest
     /// `tile-failed-must-act-kept-reading` and its sibling with nothing to do (desktop/tests/shared/states/widget.json).
     func testAKeptReadingIsGreyAndAsksOnlyWhereTheUserMustAct() throws {
         let (surface, now) = try Self.widget("unreadable")
-        let id = surface.rows[0].memberId
+        let id = try XCTUnwrap(surface.rows.first { $0.mark == .question }).memberId
         for chinese in [true, false] {
             for asks in [true, false] {
                 let face = try XCTUnwrap(try face(surface, now: now, chinese: chinese, needsUserIDs: asks ? [id] : [],
@@ -684,8 +686,8 @@ import XCTest
         try await until("the engine's tiles leave") { !view.teDrawsFinishedTilesForChecks }
     }
 
-    /// The path through the app for the scene "unreadable": both rows are stale with a kept reading, and the engine marks
-    /// both "?". Only the sign-in that expired asks the user.
+    /// The path through the app for the scene "unreadable": both rows are stale with a kept reading. The engine marks "?"
+    /// on the one whose sign-in expired, which asks the user; the network failure has none (D943).
     func testAKeptReadingReachesTheWidgetThroughTheApp() async throws {
         for language in [SettingsLanguage.english, .chinese] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("medium-kept-" + UUID().uuidString)

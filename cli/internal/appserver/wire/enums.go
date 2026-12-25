@@ -389,7 +389,7 @@ const (
 	SurfaceReady      SurfaceState = "ready"
 	SurfaceLoading    SurfaceState = "loading"    // the first read is still running
 	SurfaceUnreadable SurfaceState = "unreadable" // nothing can be read right now
-	SurfaceConsent    SurfaceState = "consent"    // every subscription waits for consent
+	SurfaceConsent    SurfaceState = "consent"    // not sent since D943: a tool without permission is only in Settings
 	SurfaceEmpty      SurfaceState = "empty"      // nothing connected
 )
 
