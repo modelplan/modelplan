@@ -638,9 +638,14 @@ extension DecodeTests {
         let scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes
         XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine", "months", "week_and_month", "paid_use", "used_up_unknown", "twins", "mcp"])
         for scene in scenes {
-            for surface in [scene.surfaces.glance, scene.surfaces.widget] {
+            for (surface, isGlance) in [(scene.surfaces.glance, true), (scene.surfaces.widget, false)] {
                 XCTAssertTrue(surface.state.isKnown, scene.name)
-                XCTAssertTrue((1...8).contains(surface.rows.count), scene.name)
+                // #3050: while the first reads run the Glance draws its waiting line and no row. Every other surface has rows.
+                if isGlance && surface.state == .loading {
+                    XCTAssertTrue(surface.rows.isEmpty, scene.name)
+                } else {
+                    XCTAssertTrue((1...8).contains(surface.rows.count), scene.name)
+                }
                 XCTAssertTrue(surface.restRows.isEmpty, scene.name)
                 for row in surface.rows + surface.restRows {
                     XCTAssertFalse(row.spoken.en.isEmpty || row.spoken.zh.isEmpty, scene.name)

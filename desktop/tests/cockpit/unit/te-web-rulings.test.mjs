@@ -372,7 +372,7 @@ test('#2233: a retained overage window on a fresh row does not replace a current
   assert.match(all, /Claude 5-hour runs out ~14:00/);
   assert.doesNotMatch(all, /back within quota/);
   const selected = conclusions(stub('en', rows, { scope: 'cursor' }), metered, rows, now, false);
-  assert.doesNotMatch(selected, /back within quota/);
+  assert.doesNotMatch(selected, /back within quota/i);
 });
 
 test('#2233: the next return within quota stays visible alongside an expired-reading notice', () => {
@@ -405,6 +405,18 @@ test('#2013: returning within quota requires every exhausted plan window to rese
   metered.windows[1].reset = now + 3 * HOUR;
   metered.windows[1].stale = true;
   assert.doesNotMatch(render(), /back within quota/);
+});
+
+test('#3050: the English line of one selected subscription opens with a capital', () => {
+  const claude = row('claude', 'Claude', [win(week, { reset: now + HOUR })]);
+  const line = (locale, scope) => conclusions(stub(locale, [claude], scope ? { scope } : {}), scope ? claude : undefined, [claude], now, false);
+  assert.match(line('en', 'claude'), /title="Weekly resets 13:00"/);
+  assert.match(line('en', 'claude'), />Weekly resets 13:00<\/span>/);
+  assert.match(line('en', 'claude'), /data-compact="Resets 13:00"/);
+  // Behind the subscription's name the sentence goes on as before, and Chinese is not touched.
+  assert.match(line('en'), /title="Claude weekly resets 13:00"/);
+  assert.match(line('en'), />weekly resets 13:00<\/span>/);
+  assert.match(line('zh-CN', 'claude'), /title="周额 13:00 重置"/);
 });
 
 test('spec section 5: without a time every event kind reads as the preview text after the plate', () => {
