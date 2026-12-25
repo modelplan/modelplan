@@ -907,7 +907,7 @@ actor WP15Engine: EngineClient {
         let surfaces = try [("empty", teWidgetScene("empty")), ("all_hidden", teWidgetScene("all_hidden")),
                             ("reading", WireOfflineSurfaces.loading.widget), ("unreadable", WireOfflineSurfaces.unreadable.widget)]
         for (name, surface) in surfaces {
-            host.teStatedRowsForChecks = { _, _ in surface }
+            host.teStatedRowsForChecks = { _, _, _ in surface }
             host.refreshDockContent()
             let row = try XCTUnwrap(surface.rows.first, name)
             XCTAssertEqual(host.dockView.teTilesForChecks.map(\.tile), [.empty], name)

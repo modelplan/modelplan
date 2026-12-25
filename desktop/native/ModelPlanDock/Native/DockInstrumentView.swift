@@ -1258,9 +1258,15 @@ enum DockGripInk {
             if oldValue != value {NSAccessibility.post(element:node,notification:.valueChanged)}
         }
         for id in orderedIDs {
-            // A tile brings its whole sentence, number included, so its node has no value of its own.
+            // A tile brings its whole sentence, number included, so its node has no value of its own. Without a sentence it
+            // is spoken by its name, and the number is the node's value.
             if let teFace, let rect = stationRect(id) {
                 let fact = teFace.tiles.fact(id)
+                if let fact, fact.spoken.isEmpty, !teFace.endedIDs.contains(id) {
+                    append("subscription." + id, fact.name, fact.number, [fact.word, fact.number ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
+                           rect, .subscription(id))
+                    continue
+                }
                 append("subscription." + id, (teFace.endedIDs.contains(id) ? fact?.name : fact?.spoken) ?? "", nil, "", rect, .subscription(id))
                 continue
             }
@@ -1298,8 +1304,11 @@ enum DockGripInk {
             nodes[key] = node; children.append(node); used.insert(key)
         }
         if let teFace, let rect = teOverflowRect {
+            // The engine's sentence has the number of the rest. Without a sentence the tile keeps its own words and the count.
             let label = locale.hasPrefix("zh") ? "更多订阅" : "More subscriptions"
-            append("overflow", teFace.tiles.facts.first { $0.tile == .rest }?.spoken ?? label, nil, label, rect, .overflow)
+            let sentence = teFace.tiles.facts.first { $0.tile == .rest }?.spoken ?? ""
+            append("overflow", sentence.isEmpty ? label : sentence, sentence.isEmpty ? String(teFace.overflowIDs.count) : nil,
+                   label, rect, .overflow)
         } else if !community,let more=skin?.stations.first(where:{$0.overflowCount != nil}) {
             let origin = layoutOrigin
             let label=locale.hasPrefix("zh") ? "更多订阅":"More subscriptions"

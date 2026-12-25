@@ -39,11 +39,6 @@ func teWidgetScene(_ name: String) throws -> WireSurface {
                           steadyLamp: steadyLamp, tapeTime: tapeTime, hoveredID: hoveredID,
                           font: StaticDockPreviewHost.teWidgetFont, refills: refills, playsRefills: playsRefills)
     }
-
-    /// What VoiceOver says of one subscription's tile.
-    func teSpokenForChecks(_ id: String) -> String? {
-        teTilesForChecks.first { $0.tile == .subscription(id) }?.spoken
-    }
 }
 
 /// Compare the normal widget's mark area with the approved asset and with an actual fallback render.

@@ -35,6 +35,7 @@ import ModelPlanWire
         let tile: TEWidgetTiles.Tile = row.kind == .rest ? .rest : row.memberId.isEmpty ? .empty : .subscription(row.memberId)
         // Numbers of the moment: not a kept one, and none while the tile waits or cannot be read.
         let current = row.tile == .normal || row.tile == .usedUp || row.tile == .paidUse || row.tile == .amount
+        let shows = current && row.tile != .usedUp || row.tile == .kept
         let strip: DockTEStrip.Kind?
         switch row.tile {
         case .usedUp: strip = .usedUp
@@ -43,7 +44,7 @@ import ModelPlanWire
         default: strip = nil
         }
         return .init(tile: tile, spoken: words(showsNumbers ? row.spoken : row.spokenPlain ?? row.spoken), name: words(row.name),
-                     isCurrent: current, cells: current && row.tile != .amount ? row.bar?.lit ?? 0 : nil, strip: strip)
+                     word: words(row.label), number: showsNumbers && shows ? words(row.value) + words(row.unit) : nil, isCurrent: current, cells: current && row.tile != .amount ? row.bar?.lit ?? 0 : nil, strip: strip)
     }
 
     /// What was painted, one entry for each string as read: a number and its unit are one.

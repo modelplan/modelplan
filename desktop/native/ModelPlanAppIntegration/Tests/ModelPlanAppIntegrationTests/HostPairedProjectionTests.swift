@@ -61,6 +61,8 @@ actor EntrySyntheticClient: EngineClient {
     }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+        // The app asks for finished rows only under a consent of this delivery.
+        if finished != nil { try await publishLifecycleConsent(store, for: context) }
         let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
             consentGeneration: 1, data: rows), delivery: context)
         await store.consume(.rowsChanged(reply, invalidRowCount: rows.projection.invalidRowCount))
@@ -546,8 +548,8 @@ actor EntrySyntheticClient: EngineClient {
                 XCTAssertEqual(view.teTilesForChecks.first?.cells, 4, name)
                 let before = try Self.pixels(view, scale: scale)
                 // The same rows as the engine states them during the peak.
-                app.composition.dock.teStatedRowsForChecks = { surface, readings in
-                    TEWidgetRowsForChecks.standIn(surface, readings).flatMap { stated in
+                app.composition.dock.teStatedRowsForChecks = { surface, readings, model in
+                    TEWidgetRowsForChecks.standIn(surface, readings, model).flatMap { stated in
                         try? editedTEWidget(stated) { rows in for index in rows.indices { rows[index]["peak"] = true } }
                     }
                 }

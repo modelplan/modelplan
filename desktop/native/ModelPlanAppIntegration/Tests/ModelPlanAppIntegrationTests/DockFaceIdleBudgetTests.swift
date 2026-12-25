@@ -189,8 +189,8 @@ import ModelPlanWire
                 }
                 let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
                 let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + id })
-                XCTAssertNil(node.accessibilityValue(), "the sentence has the number")
-                XCTAssertTrue(try XCTUnwrap(node.accessibilityLabel()).contains(percent))
+                XCTAssertEqual(node.accessibilityValue() as? String, percent)
+                XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).contains(percent))
                 let now = wall.addingTimeInterval(Double(40 - minutes) * 60)
                 XCTAssertEqual(view.presentedReadingsForChecks[id]?.widgetRunOutAt, now.addingTimeInterval(Double(minutes) * 60))
                 let card = try XCTUnwrap(dock.cardContent(for: id))
@@ -328,10 +328,10 @@ import ModelPlanWire
                 consentGeneration: 1, data: data), delivery: context)
             await app.composition.store.consume(.rowsChanged(reply, invalidRowCount: 0))
         }
-        func spoken() throws -> String {
+        func help() throws -> String {
             let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + id })
-            return try XCTUnwrap(node.accessibilityLabel())
+            return try XCTUnwrap(node.accessibilityHelp())
         }
         func readoutPixels() throws -> [[CGFloat]] {
             let tile = try XCTUnwrap(view.interactionAnchor(id))
@@ -347,7 +347,7 @@ import ModelPlanWire
         try await deliver("pending", sequence: 8)
         XCTAssertEqual(app.composition.presentedContent.snapshot.presentationRows[id]?.cardReadingState, .loading)
         XCTAssertEqual(try dock.cardContent(for: id)?.sourceAndAge, WidgetCardText.reading.value(.english))
-        XCTAssertTrue(try spoken().contains("Reading"))
+        XCTAssertTrue(try help().contains("Reading"))
         XCTAssertNil(view.presentedReadingsForChecks[id]?.remainingPercent)
         let pending = try readoutPixels()
         XCTAssertTrue(pending.contains { row in row.filter { (0.35...0.75).contains($0) }.count >= 4 },

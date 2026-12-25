@@ -297,12 +297,19 @@ import XCTest
                     stride(from: at.middle - 1, to: at.middle + 1.5, by: 0.5).map { y in picture.red(x, y) }
                 }
             }
+            /// The pixels that lie wholly inside the cell: at M a cell is 2.75 pt wide and its last half point is a blend.
+            func inside(_ picture: Picture, cell: Int) -> [Int] {
+                let left = at.left + CGFloat(cell) * at.pitch, right = left + at.pitch - 1
+                return stride(from: (left * 2).rounded(.up) / 2, through: right - 0.5, by: 0.5).flatMap { x in
+                    stride(from: at.middle - 1, to: at.middle + 1.5, by: 0.5).map { y in picture.red(x, y) }
+                }
+            }
             let hatched = try picture(face(surface), surface.rows[0], side: at.side), plain = try picture(face(calm), calm.rows[0], side: at.side)
             for cell in 0..<12 {
                 let peak = levels(hatched, cell: cell), rest = levels(plain, cell: cell), place = "\(at.side), cell \(cell)"
                 if cell < 4 {
                     XCTAssertEqual(peak, rest, "\(place): a lit cell is solid")
-                    XCTAssertGreaterThan(try XCTUnwrap(peak.min()), 200, place)
+                    XCTAssertGreaterThan(try XCTUnwrap(inside(hatched, cell: cell).min()), 200, place)
                 } else {
                     XCTAssertGreaterThan(try XCTUnwrap(peak.max()), 100, place)
                     XCTAssertLessThan(try XCTUnwrap(rest.max()), 90, place)
@@ -353,7 +360,10 @@ import XCTest
     func testTheLampStandsBesideTheWordsAndPaidUseHasNoBar() throws {
         let (scene, _) = try Self.widget("normal")
         let surface = try editedTEWidget(scene) { rows in rows[0]["plan"] = ["en": "Max 20x", "zh": "Max 20x"] }
-        let (paid, _) = try Self.widget("paid_use"), last = try XCTUnwrap(paid.rows.first { $0.tile == .paidUse })
+        let (paid, _) = try Self.widget("paid_use"), index = try XCTUnwrap(paid.rows.firstIndex { $0.tile == .paidUse })
+        let last = paid.rows[index]
+        let barless = try editedTEWidget(paid) { rows in rows[index].removeValue(forKey: "bar") }.rows[index]
+        XCTAssertNotNil(last.bar); XCTAssertNil(barless.bar)
         for (side, x, y) in [(48, 43, 5), (56, 50, 6), (64, 57, 7)] as [(CGFloat, CGFloat, CGFloat)] {
             for chinese in [true, false] {
                 let first = try picture(face(surface, chinese: chinese), surface.rows[0], side: side, moment: .init(lamp: 1))
@@ -365,7 +375,20 @@ import XCTest
                 if side == 48 { XCTAssertLessThanOrEqual(word.frame.maxX, 41.5, "the only caption stops before the lamp") }
                 let second = try picture(face(paid, chinese: chinese), last, side: side)
                 let bar = try XCTUnwrap(Self.bars.first { $0.side == side })
-                XCTAssertLessThan(second.red(bar.left + bar.width - 1, bar.middle), 20, "no bar in paid use")
+                // `tile-overage`: two caption lines stand in place of the bar. The Chinese one is painted where a bar would
+                // end, so the row without its bar is the comparison there.
+                let place = "paid use \(side) zh \(chinese)"
+                let without = try picture(face(paid, chinese: chinese), barless, side: side)
+                XCTAssertFalse(TEWidgetTileLayout.parts(last, size: TEWidgetTileLayout.of(side: side).size, showsNumbers: true).contains(.bar), place)
+                XCTAssertEqual(second.texts, without.texts, place)
+                XCTAssertTrue(second.texts.contains(chinese ? last.label.zh : last.label.en), "\(place): \(second.texts)")
+                XCTAssertTrue(second.texts.contains(try XCTUnwrap(chinese ? last.reset?.zh : last.reset?.en)), "\(place): \(second.texts)")
+                for y in stride(from: 0, to: side, by: 0.5) {
+                    for x in stride(from: 0, to: side, by: 0.5) where second.red(x, y) != without.red(x, y) {
+                        return XCTFail("\(place): the bar changes the tile at \(x), \(y)")
+                    }
+                }
+                if !chinese { XCTAssertLessThan(second.red(bar.left + bar.width - 1, bar.middle), 20, "no bar in paid use") }
                 XCTAssertLessThan(second.red(x, y), 20, "no lamp without activity")
             }
         }
@@ -584,12 +607,12 @@ import XCTest
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         _ = try await settings.update { $0.size = .medium; $0.showDock = true; $0.dockEdge = .right }
         let (rows, ids) = try nineAccounts()
-        // A row for each account, so the test does not depend on which two of them are behind "+2".
+        // `widget-overflow` of the state table: seven tiles and one "+N", as the engine sends them.
         let scene = try Self.fixture().scenes
         let nine = try XCTUnwrap(scene.first { $0.name == "nine" }).surfaces
         let widget = try editedTEWidget(nine.widget) { rows in
             let template = rows[0], rest = try XCTUnwrap(rows.last)
-            rows = ids.map { id in template.merging(["memberId": id]) { _, new in new } } + [rest]
+            rows = ids.prefix(7).map { id in template.merging(["memberId": id]) { _, new in new } } + [rest]
         }
         let finished = try WireSurfaces(glance: nine.glance, widget: widget), desk = Desk()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
@@ -655,6 +678,8 @@ import XCTest
             XCTAssertEqual(strings.filter { $0 == "?" }.count, 1, "\(strings)")
             XCTAssertEqual(strings.filter { $0 == (language == .english ? "old" : "旧") }.count, 2, "\(strings)")
             XCTAssertFalse(strings.contains(language == .english ? "No data" : "读不到"), "\(strings)")
+            // `strip-failed`: the collapsed strip marks the same one tile.
+            XCTAssertEqual(view.teStripMarks().map(\.kind), [.unreadable])
             app.composition.dock.close()
             await app.composition.stop()
         }

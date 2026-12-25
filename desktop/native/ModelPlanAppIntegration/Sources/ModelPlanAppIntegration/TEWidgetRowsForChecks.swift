@@ -2,30 +2,38 @@
 #if DEBUG
 import Foundation
 import ModelPlanDock
+import ModelPlanSettings
 import ModelPlanWire
 
 /// Checks only, and in no release build: many checks drive the widget with readings and an engine that does not answer
 /// `surfaces/query`. Under XCTest this states plain rows for those readings, so that such a check still has its tiles to
 /// point at, press and drag. It is no second drawing: the tiles go through `TEWidgetTileFace`, and what a tile says is
-/// tested with the engine's own rows.
+/// tested with the engine's own rows. They state no sentence: only the engine writes those.
 @MainActor enum TEWidgetRowsForChecks {
     private static let underTest = NSClassFromString("XCTestCase") != nil
 
     /// Nil where the engine has answered or nothing has been read yet, and outside a check.
-    static func standIn(_ surface: WireSurface, _ readings: [DockInstrumentReading]) -> WireSurface? {
+    static func standIn(_ surface: WireSurface, _ readings: [DockInstrumentReading], _ model: CommunityDockSnapshot) -> WireSurface? {
         guard underTest, surface.rows.allSatisfy({ $0.memberId.isEmpty && $0.kind != .add }) else { return nil }
         let shown = readings.filter { $0.pluginRing == nil }
-        return shown.isEmpty && surface.state == .loading ? nil : try? self.surface(shown)
+        let waiting = Set(model.presentationRows.values.filter { $0.cardReadingState == .loading }.map { $0.input.id })
+        // A failure the user must act on has a step of its own; the others only read again.
+        let mustAct = Set(model.subscriptions.filter { item in
+            guard let code = item.causeCode, let fix = ReaderCauseTable.rowEntry(code: code, tool: item.tool) else { return false }
+            return fix.target != .retry && !fix.isInformational
+        }.map(\.id))
+        return shown.isEmpty && surface.state == .loading ? nil : try? self.surface(shown, waiting: waiting, mustAct: mustAct)
     }
 
-    static func surface(_ readings: [DockInstrumentReading]) throws -> WireSurface {
+    static func surface(_ readings: [DockInstrumentReading], waiting: Set<String> = [], mustAct: Set<String> = []) throws -> WireSurface {
         let shown = readings.count > 8 ? readings.prefix(7) : readings.prefix(8)
-        var rows = try shown.map(row)
+        var rows = try shown.map { try row($0, waiting: waiting.contains($0.subscriptionID), mustAct: mustAct.contains($0.subscriptionID)) }
         if readings.isEmpty {
             rows = [try bare(.add, tile: .add, value: "+", label: ("接入", "Add"), spoken: ("接入订阅", "Add a subscription"))]
         } else if readings.count > shown.count {
             let count = readings.count - shown.count
-            rows.append(try bare(.rest, tile: .rest, value: "+\(count)", label: ("其余", "more"), spoken: ("还有 \(count) 个", "\(count) more")))
+            // It states no sentence, so the widget says its own words for the tile and the count.
+            rows.append(try bare(.rest, tile: .rest, value: "+\(count)", label: ("其余", "more"), spoken: ("", "")))
         }
         let empty = try RowsText(en: "", zh: "")
         return try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty, rows: rows, restRows: [], days: [])
@@ -39,13 +47,14 @@ import ModelPlanWire
                                   emphasis: .value, tile: tile, peak: false, spoken: RowsText(en: spoken.1, zh: spoken.0))
     }
 
-    private static func row(_ reading: DockInstrumentReading) throws -> WireSurfaceRow {
+    private static func row(_ reading: DockInstrumentReading, waiting: Bool, mustAct: Bool) throws -> WireSurfaceRow {
         let name = reading.alias ?? reading.name, left = reading.remainingPercent
         let old = reading.dataState == .stale || reading.readoutDimmed
-        let tile: WireSurfaceTile = reading.dataState == .loading ? .reading
+        let tile: WireSurfaceTile = reading.dataState == .loading || waiting && left == nil ? .reading
             : reading.dataState == .unavailable || left == nil ? .unreadable
             : old ? .kept : reading.atOverageLimit ? .paidUse : left == 0 ? .usedUp : .normal
-        let number = left.map { "\(Int((reading.clockShowsElapsed ? 100 - $0 : $0).rounded()))" } ?? "—"
+        // Paid use states its included quota, of which nothing is left, also where the numbers count what is used.
+        let number = tile == .paidUse ? "0" : left.map { "\(Int((reading.clockShowsElapsed ? 100 - $0 : $0).rounded()))" } ?? "—"
         let counts = tile == .normal || tile == .kept || tile == .paidUse, value = counts ? number : tile == .reading ? "" : "—"
         let window: (String, String)
         switch reading.selectedWindowPeriod {
@@ -65,7 +74,7 @@ import ModelPlanWire
         default: word = window
         }
         let empty = try RowsText(en: "", zh: ""), label = try RowsText(en: word.1, zh: word.0)
-        let unit = try RowsText(en: counts ? "%" : "", zh: counts ? "%" : ""), said = value + (counts ? "%" : "")
+        let unit = try RowsText(en: counts ? "%" : "", zh: counts ? "%" : "")
         let bar = tile == .unreadable || tile == .reading ? nil
             : try WireSurfaceBar(lit: min(12, max(0, Int(((left ?? 0) / 100 * 12).rounded(.up)))), needle: reading.timeLeftFraction)
         return try WireSurfaceRow(kind: .subscription, memberId: reading.subscriptionID, rowId: reading.subscriptionID,
@@ -73,8 +82,7 @@ import ModelPlanWire
             plan: empty, label: label, labelLong: label, value: RowsText(en: value, zh: value), unit: unit, detail: empty,
             mark: tile == .unreadable ? .question : reading.widgetRunOutAt != nil && tile == .normal ? .inverted : .none,
             emphasis: tile == .kept || tile == .unreadable || tile == .reading ? .none : .value, bar: bar, tile: tile,
-            needsUser: nil, spokenPlain: label.zh.isEmpty ? nil : RowsText(en: name + ", " + word.1, zh: name + "，" + word.0), peak: false,
-            spoken: RowsText(en: name + ", " + word.1 + " " + said, zh: name + "，" + word.0 + " " + said))
+            needsUser: tile == .unreadable && mustAct ? true : nil, peak: false, spoken: empty)
     }
 }
 #endif

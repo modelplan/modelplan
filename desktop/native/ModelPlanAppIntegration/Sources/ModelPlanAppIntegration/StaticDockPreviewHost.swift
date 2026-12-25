@@ -1725,18 +1725,20 @@ struct DockHelpInteraction: Equatable {
             rebuildPass(inputGeneration)
         }
     }
-    /// The rows the widget draws. No subscription is drawn while the presentation is withdrawn or suspended.
-    private func teWidgetSurface(_ rows: [DockInstrumentReading]) -> WireSurface {
-        guard permitted, !lifecycleSuspended else { return WireOfflineSurfaces.loading.widget }
+    /// The rows the widget draws. No subscription is drawn while the presentation is suspended. The engine's feed drops
+    /// its rows itself when the consent or the delivery behind them is gone.
+    private func teWidgetSurface(_ rows: [DockInstrumentReading], _ model: CommunityDockSnapshot) -> WireSurface {
+        guard !lifecycleSuspended else { return WireOfflineSurfaces.loading.widget }
         let surface = teSurface(teTapePreview)
         #if DEBUG
-        if let stated = teStatedRowsForChecks?(surface, rows) { return stated }
+        if let stated = teStatedRowsForChecks?(surface, rows, model) { return stated }
         #endif
         return surface
     }
     #if DEBUG
     /// Checks only: what an engine would state for the host's own readings, where the check runs without one.
-    var teStatedRowsForChecks: (@MainActor (WireSurface, [DockInstrumentReading]) -> WireSurface?)? = TEWidgetRowsForChecks.standIn
+    var teStatedRowsForChecks: (@MainActor (WireSurface, [DockInstrumentReading], CommunityDockSnapshot) -> WireSurface?)? =
+        TEWidgetRowsForChecks.standIn
     #endif
     private var teTapePreview: Date?
     func setTETapePreview(_ date: Date?) {
@@ -1816,7 +1818,7 @@ struct DockHelpInteraction: Equatable {
             passKey = PassKey(rows: rows, refills: refills, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText,
                               notices: presentationNotices, display: display, backingScale: backingScale,
                               preferences: try? Self.passKeyEncoder.encode(passPreferences),
-                              surface: usesTEWidget ? try? Self.passKeyEncoder.encode(teWidgetSurface(rows)) : nil)
+                              surface: usesTEWidget ? try? Self.passKeyEncoder.encode(teWidgetSurface(rows, next)) : nil)
             let keep = replacementRetained && !rows.isEmpty && lastAppearanceError == nil && passKey == lastPassKey
             replacementRetained = false
             if keep {
@@ -1843,8 +1845,23 @@ struct DockHelpInteraction: Equatable {
         func applyTE(_ view: DockInstrumentView, _ oriented: SettingsPreferences) throws -> StaticDockGeometry {
             let side: CGFloat = oriented.size == .small ? 48 : oriented.size == .large ? 64 : 56
             let horizontal = oriented.dockEdge == .top || oriented.dockEdge == .bottom
-            let samples = rows.filter { $0.pluginRing == nil }
-            let surface = teWidgetSurface(rows)
+            // The native readings follow the tiles: at the previewed instant, and dimmed after ten minutes. An old reading
+            // keeps showing now, as its card does.
+            let samples = rows.filter { $0.pluginRing == nil }.map { row -> DockInstrumentReading in
+                var result = row
+                let observed = next.presentationRows[row.subscriptionID]?.cardObservedAt(selectedWindowID: row.selectedWindowID)
+                let stale = observed.map { now.timeIntervalSince($0) >= 600 } ?? false
+                if let tape = teTapePreview, tape > now, !stale, let input = byID[row.subscriptionID], input.dataState == .fresh {
+                    var admitted = passPreferences.applying(to: input).forWidgetDial()
+                    admitted.working = workingSignals[input.id] ?? input.working
+                    let preview = TEWidgetTimeline.preview(admitted, now: now, at: tape)
+                    if let projected = try? DockInstrumentProjection.evaluate(preview, now: tape,
+                        redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) { result = projected }
+                }
+                if stale { result.readoutDimmed = true }
+                return result
+            }
+            let surface = teWidgetSurface(samples, next)
             let layout = TEWidgetLayout(side: side, count: surface.rows.count, horizontal: horizontal)
             let tiles = TEWidgetTileFace(surface, chinese: oriented.language == .chinese, zaiMarkEnabled: view.zaiMarkEnabled,
                                          showsPercentages: oriented.showPercentages).tiles

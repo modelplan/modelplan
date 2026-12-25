@@ -10,18 +10,22 @@ import AppKit
     /// What the shell needs to know of one tile.
     public struct Fact: Equatable, Sendable {
         public let tile: Tile
-        /// The whole sentence VoiceOver says, with or without its number as the tile is drawn.
+        /// The whole sentence VoiceOver says, with or without its number as the tile is drawn. A tile without a sentence
+        /// (empty) is spoken by its name, its number and its word.
         public let spoken: String
         public let name: String
+        /// The word and the number as drawn; no number where the tile shows none.
+        public let word: String
+        public let number: String?
         /// The tile shows a reading of now, so its running lamp may light.
         public let isCurrent: Bool
         /// The lit cells of a current bar, the count at which a fill ends too; nil without one.
         public let cells: Int?
         /// The mark of this tile on the collapsed strip.
         public let strip: DockTEStrip.Kind?
-        public init(tile: Tile, spoken: String, name: String = "", isCurrent: Bool = false, cells: Int? = nil,
-                    strip: DockTEStrip.Kind? = nil) {
-            self.tile = tile; self.spoken = spoken; self.name = name; self.isCurrent = isCurrent
+        public init(tile: Tile, spoken: String, name: String = "", word: String = "", number: String? = nil, isCurrent: Bool = false,
+                    cells: Int? = nil, strip: DockTEStrip.Kind? = nil) {
+            self.tile = tile; self.spoken = spoken; self.name = name; self.word = word; self.number = number; self.isCurrent = isCurrent
             self.cells = cells; self.strip = strip
         }
     }

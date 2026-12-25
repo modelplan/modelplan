@@ -165,7 +165,7 @@ import ModelPlanWire
             }, language: language)
             let children = (crowd.view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             let more = try XCTUnwrap(children.first { $0.accessibilityIdentifier() == "dock.overflow" })
-            XCTAssertEqual(more.accessibilityLabel()?.contains("2"), true)
+            XCTAssertEqual(more.accessibilityValue() as? String, "2")
             check("widget-overflow", language, repair: nil,
                   try contains(try painted(crowd).joined(separator: "\n"), "widget-overflow", language))
         }
@@ -658,8 +658,8 @@ import ModelPlanWire
             }, activateSettings: {})
         addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
         if !needsUser.isEmpty {
-            app.composition.dock.teStatedRowsForChecks = { surface, readings in
-                TEWidgetRowsForChecks.standIn(surface, readings).flatMap { stated in
+            app.composition.dock.teStatedRowsForChecks = { surface, readings, model in
+                TEWidgetRowsForChecks.standIn(surface, readings, model).flatMap { stated in
                     try? editedTEWidget(stated) { rows in
                         for index in rows.indices where needsUser.contains(rows[index]["memberId"] as? String ?? "") {
                             rows[index]["needsUser"] = true
