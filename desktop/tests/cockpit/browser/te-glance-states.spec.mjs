@@ -160,8 +160,6 @@ const check = (name, run, differs = {}) => ({ name, run, differs });
 const both = by => ({ en: by, 'zh-CN': by });
 const FOLLOW_UP = 'follow-up of #3020';
 const PACE_FIRST = '#3260';
-/** #3052: the app writes words its row does not have, and whether the row or the app changes is not decided. */
-const MORE_WORDS = 'an open question on #3052: the app says more than the row';
 
 state('top-key-full-panel',
   check('words', async (page, locale) => {
@@ -386,6 +384,8 @@ state('rows-9-plus',
 const allLast = () => scene(many(6));
 const someLast = () => scene(many(6, index => index === 5 ? { windows: [win('five', { judged: false }), win('week', { judged: false })] } : {}));
 const changing = () => scene(many(5, index => index < 4 ? { windows: [win('week', { left: 20, reset: after(99), runOut: FRI_1530 })] } : {}));
+/** #3052: the app writes words its row does not have, and whether the row or the app changes is not decided. */
+const MORE_WORDS = 'an open question on #3052: the app says more than the row';
 /** Eight subscriptions, five of them without a judgement: none of the row's three sentences is true of the other five. */
 const unjudgedRest = () => scene(many(8, index => index < 3 ? {} :
   { windows: [win('five', { judged: false }), win('week', { judged: false })] }));
