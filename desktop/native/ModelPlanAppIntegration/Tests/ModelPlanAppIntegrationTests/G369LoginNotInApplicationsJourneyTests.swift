@@ -24,6 +24,7 @@ import ModelPlanShell
         let app = EngineRowsEntry.make(configuration: config,
             settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en-US"]),
             createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment, activateSettings: {})
+        app.settingsHost.opensNewWindow = false // #3151: this journey reads the former window
         app.loginServiceAdapter = CommunityLoginServiceAdapter(item: .init(isAppBundle: true, service: service, location: .elsewhere))
         return app
     }

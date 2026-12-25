@@ -18,17 +18,14 @@ import ModelPlanWire
         return SettingsApplicationCoordinator(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json"))) { _ in }
     }
 
-    func testP239SettingsSwitchDefaultsToTheExistingWindowAndRaisesTheFrameOverTheWidget() async throws {
-        let name = "P239Settings-" + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-
+    func testOfficialEditionOpensTheNewWindowAndRaisesItOverTheWidget() async throws {
         let widget = ProductionDockFactory.community()
         let app = try application()
-        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() },
-                                      internalDefaults: defaults)
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
         defer { host.suspend(); widget.close() }
+        XCTAssertTrue(host.opensNewWindow, "no switch is needed: an official app opens the new window")
 
+        host.opensNewWindow = false
         await host.present(origin: .userInitiated)
         let classic = try XCTUnwrap((host.surface as? NativeSettingsWindowSurface)?.controller.window)
         let classicContent = try XCTUnwrap(classic.contentView)
@@ -41,7 +38,7 @@ import ModelPlanWire
         widget.setPresentationAllowed(true)
         widget.revealForUser(highlight: false)
         let widgetWindow = try XCTUnwrap(widget.nativePanel)
-        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
+        host.opensNewWindow = true
         let existingWindows = Set(NSApp.windows.map(\.windowNumber))
         await host.present(origin: .userInitiated)
         let framed = try XCTUnwrap(NSApp.windows.first { !existingWindows.contains($0.windowNumber) && $0.isVisible })
@@ -66,7 +63,7 @@ import ModelPlanWire
         let widgetIndex = try XCTUnwrap(order.firstIndex(of: widgetWindow.windowNumber), "The overlapping widget is on screen")
         XCTAssertLessThan(settingsIndex, widgetIndex)
 
-        defaults.removeObject(forKey: "ModelPlanInternalTEWindowFrame")
+        host.opensNewWindow = false
         await host.present(origin: .userInitiated)
         XCTAssertFalse(framed.isVisible)
         XCTAssertTrue(classic.isVisible)
@@ -76,10 +73,6 @@ import ModelPlanWire
     /// A change submitted before the first snapshot is refused (never half-applied), and the window cannot offer one:
     /// `present` loads first, so the controls only exist once a snapshot does.
     func testP239ChangeBeforeTheFirstSnapshotIsRefusedAndPresentLoadsFirst() async throws {
-        let name = "P239Unloaded-" + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
         let app = try application()
         XCTAssertNil(app.editor.snapshot)
         let storedBefore = await app.editor.store.snapshot()
@@ -91,7 +84,7 @@ import ModelPlanWire
         XCTAssertEqual(stored.revision, storedBefore.revision, "nothing was written")
         XCTAssertEqual(stored.preferences.language, storedBefore.preferences.language)
 
-        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
         defer { host.suspend() }
         await host.present(origin: .userInitiated)
         XCTAssertNotNil(app.editor.snapshot, "the window is only shown after the snapshot is loaded")
@@ -101,12 +94,8 @@ import ModelPlanWire
 
     /// Review finding on #1860: the cached frame kept the language and finish it was built with.
     func testP239ReopeningRebuildsTheFrameAfterLanguageOrAppearanceChanges() async throws {
-        let name = "P239Reopen-" + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
         let app = try application()
-        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
         defer { host.suspend() }
         // The app loads the editor at launch and `host.present` reloads before it shows anything; a user never
         // edits an unloaded editor. Load it the same way before the first edit.
@@ -130,12 +119,8 @@ import ModelPlanWire
 
     /// #2007: rebuilding the frame for new inputs keeps the place the user moved it to.
     func testRebuiltFrameKeepsThePlaceTheUserMovedItTo() async throws {
-        let name = "P239Placement-" + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
         let app = try application()
-        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
         defer { host.suspend() }
         await app.reload()
         try await app.editor.commit(SettingsB21Edit.language(.chinese))
@@ -237,13 +222,9 @@ extension SettingsFrameWindowServerTests {
 
     /// #3151: every pane a menu, Glance, Deck, notice or first-run link names opens that section of the new window.
     func testEveryPaneLinkLandsOnItsSection() async throws {
-        let name = "P3151Entries-" + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
         let app = try application()
         await app.reload()
-        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
         defer { host.suspend() }
         let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         await host.present(origin: .userInitiated)
@@ -296,10 +277,6 @@ extension SettingsFrameWindowServerTests {
     }
 
     func testPageSelectionFitsTheContentAndLinksKeyboardFocus() async throws {
-        let name = "P240Pages-" + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
         let app = try application()
         await app.reload()
         try await app.editor.commit(SettingsB21Edit.language(.chinese))
@@ -307,7 +284,7 @@ extension SettingsFrameWindowServerTests {
             var environment = SettingsEnvironment()
             environment.reduceMotion = true
             return environment
-        }, internalDefaults: defaults)
+        })
         defer { host.suspend() }
         let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         await host.present(origin: .userInitiated)

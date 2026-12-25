@@ -41,6 +41,7 @@ import ModelPlanTEShell
         }
     }
 
+    private var loginHowShown = false
     private var firstRunAvailable: Bool { editor.context.capabilities.firstRunPreviewAvailable && editor.canPresentFirstRun }
     /// G3-71: the "your menu bar icon may be hidden" notice, until it is dismissed.
     private var statusNotice: SettingsText? { editor.statusItemNoticeDismissed ? nil : editor.context.statusItemNotice }
@@ -57,7 +58,7 @@ import ModelPlanTEShell
                    String(capabilities.loginTranslocated), capabilities.loginFailureReason ?? "",
                    String(capabilities.updateServiceAvailable), String(p.openShortcut.isUnassigned), String(p.dockShortcut.isUnassigned),
                    String(describing: policy.openRegistration), String(describing: policy.dockRegistration),
-                   String(firstRunAvailable), statusNotice?.value(p.language) ?? ""].joined(separator: "|")
+                   String(firstRunAvailable), statusNotice?.value(p.language) ?? "", String(loginHowShown)].joined(separator: "|")
         if key != structure {
             structure = key
             build(p, capabilities: capabilities, policy: policy)
@@ -84,7 +85,8 @@ import ModelPlanTEShell
         if let failure {
             loginNote = t("无法开启开机时启动：\(failure)", "Couldn't turn on Open at login: \(failure)")
         } else if outsideApplications {
-            loginNote = t("先把 ModelPlan 放进“应用程序”文件夹", "Move ModelPlan to the Applications folder first")
+            loginNote = loginHowShown ? SettingsLoginGuidance.howTo.value(p.language)
+                : t("先把 ModelPlan 放进“应用程序”文件夹", "Move ModelPlan to the Applications folder first")
         } else if needsSystemSettings {
             loginNote = t("需要在 系统设置 › 登录项 里允许", "Allow it in System Settings › Login Items")
         }
@@ -95,6 +97,15 @@ import ModelPlanTEShell
             open.setAccessibilityLabel(t("打开系统设置", "Open System Settings"))
             loginControls.insert(open, at: 0)
             loginKeys = [open]
+        }
+        if outsideApplications {
+            // G3-69: the former row's "Show how".
+            let how = TEWindowFrame.makeKey(t("显示操作步骤", "Show how"), style: .grey, finish: finish)
+            how.target = self
+            how.action = #selector(toggleLoginHow)
+            how.setAccessibilityLabel(t("显示操作步骤", "Show how"))
+            loginControls.insert(how, at: 0)
+            loginKeys = [how]
         }
 
         let popup = TEWindowFrame.makePopup([t("跟随系统", "Follow System"), "中文", "English"], selected: languageIndex(p), finish: finish)
@@ -241,6 +252,7 @@ import ModelPlanTEShell
     @objc private func previewFirstRun() { try? editor.request(.previewFirstRun) }
     @objc private func dismissNotice() { editor.dismissStatusItemNotice() }
     @objc private func openLoginItems() { openSystemSettings(.loginItems) }
+    @objc private func toggleLoginHow() { loginHowShown.toggle(); refresh() }
     @objc private func recordOpen() { beginRecording(.openCockpit) }
     @objc private func recordFind() { beginRecording(.toggleDock) }
 

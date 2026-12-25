@@ -88,6 +88,29 @@ import ModelPlanWire
         XCTAssertEqual(intents, [.showExportedDiagnostics])
     }
 
+    /// #3151 (G3-69): outside the Applications folder the page still offers the former row's "Show how".
+    func testLoginOutsideApplicationsShowsHow() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        var context = editor.context
+        context.capabilities.login = .unavailable
+        context.capabilities.loginNotInApplications = true
+        editor.update(context: context)
+        let section = TEGeneralSection(editor: editor, finish: .silver)
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        func show() -> NSButton? {
+            section.page.controls.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "Show how" }
+        }
+        func words(in view: NSView) -> [String] {
+            (view as? NSTextField).map { [$0.stringValue] } ?? view.subviews.flatMap(words)
+        }
+        let key = try XCTUnwrap(show())
+        XCTAssertTrue(key.isEnabled)
+        _ = key.sendAction(key.action, to: key.target)
+        section.page.layoutSubtreeIfNeeded()
+        XCTAssertTrue(words(in: section.page).contains(SettingsLoginGuidance.howTo.english), "\(words(in: section.page))")
+    }
+
     func testRockerAndLanguageChangesAreSavedAtOnce() async throws {
         let editor = try await editor()
         let section = TEGeneralSection(editor: editor, finish: .silver)

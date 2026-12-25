@@ -158,6 +158,7 @@ private actor G345Engine: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]),
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             makeClient: { _, target in let value = G345Engine(store: target, facts: consent, rows: snapshot, rowsAfterAllow: after); holder.engine = value; return value }, activateSettings: {})
+        app.settingsHost.opensNewWindow = false // #3151: this journey reads the former window
         await app.prepare(); await app.composition.start()
         let controller = app.scopeConsentEntry.controller
         if loadFacts {

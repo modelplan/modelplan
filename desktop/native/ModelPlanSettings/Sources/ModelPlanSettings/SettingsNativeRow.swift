@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 
+/// What a login item macOS cannot find tells its owner to do, in both Settings windows.
+public enum SettingsLoginGuidance {
+    public static let howTo = SettingsText("Drag ModelPlan into the Applications folder, then reopen it from there.",
+                                           "把 ModelPlan 拖到“应用程序”文件夹，然后从那里重新打开。")
+}
+
 @MainActor final class SettingsNativeRow: NSStackView {
     let key: SettingKey
     let titleLabel = NSTextField(labelWithString: "")
@@ -449,10 +455,7 @@ import AppKit
     private var loginHowShown = false
     @objc private func toggleLoginHow() { loginHowShown.toggle(); loginHowLabel.isHidden = !loginHowShown }
     /// G3-69 / D87: no self-move (signing risk); the app only says what to do.
-    static func loginHowTo(language: SettingsLanguage) -> String {
-        SettingsWords.text("Drag ModelPlan into the Applications folder, then reopen it from there.",
-                           "把 ModelPlan 拖到“应用程序”文件夹，然后从那里重新打开。", language)
-    }
+    static func loginHowTo(language: SettingsLanguage) -> String { SettingsLoginGuidance.howTo.value(language) }
     static func loginStatus(_ state: LoginServiceState, notInApplications: Bool = false, translocated: Bool = false, failureReason: String? = nil, language: SettingsLanguage) -> String {
         if let failureReason, state != .enabled {
             return SettingsWords.text("Couldn't turn on Open at login: \(failureReason) Use Open Login Items below.",

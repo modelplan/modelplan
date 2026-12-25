@@ -18,6 +18,11 @@ import ModelPlanTEWindowLayout
     private let editor: SettingsEditor
     private let titleHeight: CGFloat
     private let consentEntry: ScopeConsentEntry?
+    /// macOS changed its appearance or accessibility display options: the host reads the environment again, so a
+    /// window that follows the system changes finish while it is open.
+    var onSystemChange: (() -> Void)?
+    private var appearanceObservation: NSKeyValueObservation?
+    private var displayObserver: NSObjectProtocol?
     /// Kept for the window's life: the consent view's rows hold this pane's alias fields.
     private var subscriptionsPane: SettingsSubscriptionsPane?
     private var cockpitPlugins: CockpitPluginSettingsModel?
@@ -107,6 +112,13 @@ import ModelPlanTEWindowLayout
             MainActor.assumeIsolated { self?.reskinIfNeeded(); self?.section?.shown() }
         }
         editorObserver = editor.observeChanges { [weak self] in self?.reskinIfNeeded() }
+        appearanceObservation = NSApplication.shared.observe(\.effectiveAppearance) { [weak self] _, _ in
+            Task { @MainActor in self?.onSystemChange?() }
+        }
+        displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.onSystemChange?() }
+        }
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated { self?.presence.apply(closing: window) }
@@ -217,6 +229,7 @@ import ModelPlanTEWindowLayout
 
     deinit {
         MainActor.assumeIsolated {
+            if let displayObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayObserver) }
             if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
             if let restoreObserver { NotificationCenter.default.removeObserver(restoreObserver) }
             if let editorObserver { editor.removeChangeObserver(editorObserver) }
