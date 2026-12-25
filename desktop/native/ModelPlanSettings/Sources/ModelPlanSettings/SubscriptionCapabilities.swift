@@ -180,7 +180,11 @@ public enum SubscriptionCapabilities {
             ? (quotaWaiting ? .waiting : .ok(quotaAgeSeconds.map(age) ?? .init("Synced", "已同步")))
             : kind(code: quotaCode, stale: quotaStale)
         cells.append(cell(.quota, quotaKind))
-        if quotaCode != nil || quotaStale {
+        if canon == "never_read" {
+            // #3001: the whole sentence is the line; "Quota: can't read" in front of it would say less.
+            line = ReaderCauseTable.entry(code: "never_read", tool: tool, toolName: toolName.english)?.reason
+            fix = existingFix; diagnosis = "\(id) · never_read"
+        } else if quotaCode != nil || quotaStale {
             let cause = canon.flatMap { ReaderCauseTable.entry(code: $0, tool: tool, toolName: toolName.english)?.reason }
             switch quotaKind {
             case .transient:

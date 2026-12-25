@@ -80,8 +80,11 @@ public enum ReaderCauseTable {
         case "http_429":
             return .init(reason: .init("The provider is receiving too many requests; it will retry on its own", "服务商请求过于频繁，稍后自动重试"),
                          action: .init("No action needed; it retries on its own", "无需操作，会自动重试"), target: .guidance)
+        case "never_read":
+            return .init(reason: .init("Never read successfully. No subscription any more? Switch it off.", "从未读取成功。订阅已经停了？可以关掉。"),
+                         action: .init("Try again, or switch it off", "再试一次，或关掉"), target: .guidance)
         case "closed":
-            return .init(reason: .init("The tool's background service closed unexpectedly", "工具后台服务意外退出"),
+            return .init(reason: .init("The quota could not be read; the reason is unknown", "读不到额度，原因未知"),
                          action: .init("It retries on its own; reopen the tool if it keeps failing", "会自动重试；若持续失败请重新打开该工具"), target: .guidance)
         case "unsupported_login" where (tool ?? "").lowercased() == "copilot":
             // G8: Copilot reports a signed-out tool as unsupported_login. It has no app of its own: sign in where it runs.

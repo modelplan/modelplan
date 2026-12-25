@@ -523,6 +523,11 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		if err := eraseReadSchedule(p.Cache, tool); err != nil {
 			return err
 		}
+		if identity {
+			if err := resetFirstRead(p.Cache, tool, true); err != nil {
+				return err
+			}
+		}
 		if tool == "codex" {
 			forgetCodexRollouts()
 		}
@@ -585,6 +590,11 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	}
 	if err := eraseReadSchedule(p.Cache, tool); err != nil {
 		return err
+	}
+	if identity {
+		if err := resetFirstRead(p.Cache, tool, true); err != nil {
+			return err
+		}
 	}
 	if tool == "codex" {
 		// Sampling 11-20 S1 follow-up: disconnecting Codex or erasing any of its scopes leaves

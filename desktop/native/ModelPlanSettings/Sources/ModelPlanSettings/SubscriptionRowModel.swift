@@ -50,6 +50,8 @@ public struct SubscriptionRow: Equatable, Sendable, Identifiable {
     }
     /// A row for a tool that is reading but has no subscription yet: no visibility switch or order controls.
     public var isPending: Bool { section == .added && position == nil }
+    /// #3001: never read once, and automatic reading is paused until the user asks again.
+    public var isNeverRead: Bool { causeCode == "never_read" }
     public var canMoveUp: Bool { section == .added && (position.map { $0 > 0 } ?? false) }
     public var canMoveDown: Bool { section == .added && (position.map { $0 < addedCount - 1 } ?? false) }
 }
@@ -176,7 +178,8 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             return SubscriptionRow(id: id, tool: tool, name: displayName, plan: sub.plan, section: .added,
                                    consent: toolFacts?.consent, state: toolFacts?.state, causeCode: code,
                                    visible: !hiddenIDs.contains(id), position: index, addedCount: ordered.count,
-                                   status: status, needsAttention: fix.map { !$0.isInformational } ?? false, fix: fix, canAdd: false,
+                                   // #3001: a paused tool is no reminder, so it is not drawn as one.
+                                   status: status, needsAttention: code != "never_read" && fix.map { !$0.isInformational } ?? false, fix: fix, canAdd: false,
                                    capability: capability)
         }
 
@@ -186,8 +189,8 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             let displayName = name(tool.tool)
             if tool.detected {
                 if tool.canRead && isReading(tool.tool) {
-                    // b8-owner-25: no subscription exists yet, so nothing is shown in the widget or cockpit: the switch reads off
-                    // (it used to read on while disabled, and could not be unticked). It appears on once the account exists.
+                    // b8-owner-25: no subscription exists yet, so nothing is shown in the widget or cockpit: `visible` is false.
+                    // The row's switch is then the tool's reading (#3001), on while it reads, and it can be switched off.
                     // Reading by default but no engine row yet: it belongs under "My subscriptions", without order controls.
                     // D322: a reader that failed before any account exists says why, with the table's cause and next step.
                     // b7-owner-11g: a missing opt-in (ZCode's saved-login scope) is not "still reading"; the first-run list
@@ -198,7 +201,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                                                    consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failFix == nil ? nil : failCode, visible: false,
                                                    position: nil, addedCount: ordered.count,
                                                    status: failFix?.reason ?? SettingsText("Reading…", "正在读取…"),
-                                                   needsAttention: failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false))
+                                                   needsAttention: failCode != "never_read" && failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false))
                     continue
                 }
                 let pre = prerequisite(tool: tool, name: displayName.english, facts: toolFacts, keyEntryAvailable: keyEntryAvailable)

@@ -16,7 +16,7 @@ import XCTest
                          "file_missing", "file_unreadable", "unsupported_login", "team_unsupported", "codex_custom_provider",
                          "unsupported_client", "option_rejected", "not_signed_in", "login_expired", "keychain_unset",
                          "keychain_unavailable", "keychain_not_found", "keychain_denied", "keychain_temporarily_unavailable",
-                         "key_missing", "region_refused", "no_plan", "usage_not_reported", "consent_required", "consent_denied"]
+                         "key_missing", "region_refused", "no_plan", "usage_not_reported", "consent_required", "consent_denied", "never_read"]
 
     /// The window's smallest pane, with a scroll bar that takes room ("Show scroll bars: Always").
     private var narrowest: CGFloat {
@@ -81,7 +81,7 @@ import XCTest
         let bounds = aligned(rowView, in: view).insetBy(dx: -0.5, dy: -0.5)
         let visibility = try XCTUnwrap(find("subscriptions.visible." + row.id), file: file, line: line)
         let toggle = aligned(visibility, in: view)
-        let links = ["subscriptions.fix.", "subscriptions.fix.key.", "subscriptions.details."].compactMap { find($0 + row.id) as? NSButton }
+        let links = ["subscriptions.fix.", "subscriptions.switchOff.", "subscriptions.fix.key.", "subscriptions.details."].compactMap { find($0 + row.id) as? NSButton }
         var boxes = [aligned(reason, in: view)]
         for link in links {
             XCTAssertLessThanOrEqual(link.intrinsicContentSize.width, link.bounds.width + 1, "truncated link: \(link.title)", file: file, line: line)

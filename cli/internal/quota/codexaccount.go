@@ -341,6 +341,16 @@ func CodexLoginGeneration(home string) string {
 	return readerGenerationID(path + ":" + fileStamp(path))
 }
 
+// codexSignedInAgain: Codex's sign-in file is there and changed since the newest recorded read.
+func codexSignedInAgain(cache, home string) bool {
+	s := loadAccount(cache)
+	if s == nil || s.LoginGeneration == "" {
+		return false
+	}
+	generation := CodexLoginGeneration(home)
+	return generation != codexLoginAbsent && generation != s.LoginGeneration
+}
+
 func (s *accountSnap) loginChanged(generation string) bool {
 	if s == nil {
 		return false
@@ -814,6 +824,11 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	var lease *readingLease
 	published := false
 	commit := func(s *accountSnap) error {
+		defer func() {
+			if published {
+				noteFirstRead(cache, toolid.Codex, firstReadCode(s.Status, s.ErrorCode))
+			}
+		}()
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		s.LoginGeneration = loginGeneration
 		// macrev2-1493-6: a saved-sign-in reading belongs to its own scope, so revoking or
@@ -985,6 +1000,11 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return err
 	}
 	if now.Before(next) {
+		bb.Skip("not_due")
+		return nil
+	}
+	keepPastReading(cache, toolid.Codex)
+	if !askedByUser(ctx) && firstReadPaused(cache, toolid.Codex) && !codexSignedInAgain(cache, loginHome) {
 		bb.Skip("not_due")
 		return nil
 	}

@@ -610,6 +610,9 @@ public enum EngineDeadlineFacts {
                 causeCode = retainedFailure
             } else if failing {
                 causeCode = message(member.row, now: context.now).0.code.rawValue
+            } else if member.row.reason.code == .neverRead {
+                // #3001: a paused tool is no failure, but its Settings line says why and offers the two ways out.
+                causeCode = member.row.reason.code.rawValue
             } else if settingsOnlyIDs.contains(member.id), member.row.reason.code == .usageNotReported {
                 // The Settings line is the one place it is shown, so it says why (no usage percentage).
                 causeCode = member.row.reason.code.rawValue
@@ -634,7 +637,8 @@ public enum EngineDeadlineFacts {
         // still owns a Settings row carrying the cause. Build those rows from the Settings surface, not the Dock.
         let accountless: [SettingsSubscription] = value.settingsRows.compactMap { row in
             guard row.accounts.isEmpty, !memberRows.contains(row.id),
-                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported else { return nil }
+                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported ||
+                    row.reason.code == .neverRead else { return nil }
             let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
             return SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), vendor: row.vendorKey ?? row.id,
                 source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue)
@@ -779,7 +783,7 @@ public enum EngineDeadlineFacts {
     private func sourceState(_ member:EngineAccountMember,now:Date) -> SubscriptionSourceState {
         let row=member.row, account=member.account
         guard row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired else { return .denied }
-        if row.state == .off { return .readerDisabled }
+        if row.state == .off && row.reason.code != .neverRead { return .readerDisabled }
         if row.state == .stale || account.valueState == .retained { return .stale }
         if row.state == .fresh && account.valueState == .current {
             if (date(row.expiresAt).map { now >= $0 } ?? false) ||
