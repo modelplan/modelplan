@@ -254,6 +254,8 @@ export interface ModelKey {
   chartExcluded?: boolean;
   /** No subscription in scope offers it: listed only because "show all models" is on. */
   extra?: boolean;
+  /** Left out by a capped ranking, so it may have been used: compared as `unused`, but never said to be. */
+  useUnknown?: boolean;
   unlisted?: boolean;
 }
 
@@ -304,8 +306,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const rosterKnown = carriers.length > 0 && carriers.every(carrier => carrier.models !== null);
     const listed = used.map(key => !rosterKnown || !byID.has(key.model.id) || carried(byID.get(key.model.id)!) ? key :
       offered(byID.get(key.model.id)!) ? { ...key, extra: true } : { ...key, chartExcluded: true });
-    // An omitted catalogue model may have used or live evidence that did not fit on the wire.
-    if (!usageComplete) return listed;
     const usedIDs = new Set(used.map(key => key.model.id));
     const ability = (model: ModelKey['model']) => displayEffort(model.efforts, model.recommended).effort?.ability ?? -Infinity;
     const ordered = [...byID.values()].filter(offered).sort((a, b) => ability(b) - ability(a));
@@ -315,7 +315,9 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }));
     const unused = ordered.filter(model => !usedIDs.has(model.id))
       .sort((a, b) => Number(strongest.has(b.id)) - Number(strongest.has(a.id)))
-      .map(model => ({ ...fallbackKey(model), unused: true, ...(carried(model) ? {} : { extra: true }) }));
+      // An omitted model may have used or live evidence that did not fit on the wire. It is still compared.
+      .map(model => ({ ...fallbackKey(model), unused: true, ...(usageComplete ? {} : { useUnknown: true }),
+        ...(carried(model) ? {} : { extra: true }) }));
     return [...listed, ...unused];
   };
   const unlistedModel = (display?: string) => {

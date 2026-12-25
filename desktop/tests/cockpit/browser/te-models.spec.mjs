@@ -3932,3 +3932,59 @@ for (const locale of ['en', 'zh-CN']) {
     }
   });
 }
+
+// The formal review of #2855: a capped ranking leaves offered models off its list. They are still compared, and a ring
+// of one never says it was not used.
+// Two used. Model 3, which neither subscription ran, is stronger than the lit one and costs less.
+const cappedFeed = cap => {
+  const data = comparisonFixture(2);
+  data.details.publishedModels[2].efforts[1].cost = .5;
+  withEffortComparisons(data);
+  cap?.(data.details.effortComparisons);
+  return data;
+};
+// Everything the glass says, also to a tooltip or a screen reader, but the count of unused points shown.
+const glassSays = async page => (await page.locator('[data-role=te-screen]').evaluate(node => [node.textContent,
+  ...[...node.querySelectorAll('[aria-label], [title], title')].flatMap(item =>
+    [item.getAttribute('aria-label'), item.getAttribute('title'), item.localName === 'title' ? item.textContent : ''])]
+  .join('\n'))).replaceAll('0 unused shown', '');
+
+for (const [input, cap] of [['otherModels', comparisons => { for (const scope of comparisons.recent30d) scope.otherModels = 1; }],
+  ['truncated', comparisons => { comparisons.truncated = true; }]]) {
+  test(`#2855 formal review: a ranking with ${input} compares every offered model and calls none of them unused`, async ({ page }) => {
+    const chart = page.locator('[data-role=te-effort-map]'), note = page.locator('[data-role=te-entry-note]');
+    const verdict = page.locator('[data-role=te-verdict]');
+    const read = async data => {
+      await openEntry(page, entryNamed('all-subscriptions'), 'en', data);
+      return { verdict: await verdict.textContent(),
+        answers: await page.locator('[data-role=te-answer]').evaluateAll(nodes => nodes.map(node => node.dataset.modelId)),
+        keys: await page.locator('[data-role=te-model-key]').evaluateAll(nodes => nodes.map(node => node.title)) };
+    };
+    const complete = await read(cappedFeed());
+    expect([complete.verdict, complete.answers[0]]).toEqual(['A stronger one costs less', 'comparison-2']);
+    await expect(note).toHaveText('○ not used');
+    expect(await read(cappedFeed(cap))).toEqual(complete);
+    await expect(chart.locator('g.answer[data-model-id="comparison-2"] circle.unused-model')).toHaveCount(1);
+    await expect(note).toHaveCount(0);
+    expect(await glassSays(page)).not.toMatch(/not used|unused/i);
+    // Pointed at, it is compared without "not used"; pressed, it is lit and still not called that.
+    await chart.locator('[data-role=te-model-point][data-model-id="comparison-2"]').focus();
+    await expect(page.locator('[data-role=te-model-comparison]')).toBeVisible();
+    expect(await glassSays(page)).not.toMatch(/not used|unused/i);
+    await chooseModel(page, 2);
+    await expect(chart.locator('g.lit .model-name')).toHaveText('Model 3');
+    await expect(note).toHaveCount(0);
+    expect(await glassSays(page)).not.toMatch(/not used|unused/i);
+  });
+}
+
+test('#2855 formal review: with nothing ranked in a truncated answer, no key appears for a model left out', async ({ page }) => {
+  await openEntry(page, entryNamed('all-subscriptions'), 'en', cappedFeed(comparisons => {
+    comparisons.truncated = true;
+    for (const scope of comparisons.recent30d) scope.models = [];
+  }));
+  await expect(page.locator('[data-role=te-verdict]')).toBeVisible();
+  await expect(page.locator('[data-role=te-model-key][title^="Model "]')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-entry-note]')).toHaveCount(0);
+  expect(await glassSays(page)).not.toMatch(/not used|unused/i);
+});

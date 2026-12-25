@@ -67,7 +67,9 @@ export function refresh(c: TE, deliveredAt: number) {
       const usage = modelUsage(c.model?.data, scopedRows, !all, c.tapeHome ?? c.range, now);
       const read = historyRead(c.model?.data, scopedRows);
       const base = comparisonOf(c.chartModels, undefined, c.showAllModels, usage).base?.modelId;
-      c.modelID = base && (read || usage.lastUsedAt.has(base)) ? base : '';
+      // A capped ranking's left-out models are not put on the keys unasked.
+      const listed = c.chartModels.some(entry => entry.model.id === base && !entry.useUnknown);
+      c.modelID = base && listed && (read || usage.lastUsedAt.has(base)) ? base : '';
     }
     if (c.modelID !== lit) c.preview = null;
   }

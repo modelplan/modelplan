@@ -535,7 +535,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       (isLit && named.caption !== full ? `<title>${html(full)}</title>` : ''),
       'class="model-name" aria-label="' + html(full) + '" ' + (named.layout.forced ? 'data-forced="true" ' : '') + anchorHTML(named.layout)) : '';
     const detail = (level ? key.model.name + ' · ' + tierCaption(marker) : full) +
-      (used ? ' · ' + words.used : facts?.read === false ? '' : ' · ' + words.unused) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60) + ' ' + words.speedUnit);
+      (used ? ' · ' + words.used : facts?.read === false || key.useUnknown ? '' : ' · ' + words.unused) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60) + ' ' + words.speedUnit);
     // Only another model's point can be chosen; the lit one and the levels of one model are read, not pressed.
     const role = (isLit || key === chosen && !levels) && !used ? 'te-selected-model-ring' : isLit ? 'te-lit-model' : 'te-level-point';
     const press = level ? levelPress(point.effort, detail) : '';
@@ -557,5 +557,6 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       wireframe ? words.wireframe : !entry ? words.ladder : levels ? words.levelComparison : words.modelComparison,
       chosen?.model.name ?? '', entry ? '' : preview ?? chosen?.current ?? unusedEffort(chosen) ?? '', chosen?.model.recommended ?? '') +
       (wireframe || facts?.read === false && comparison.rings.length ? '' :
-        ' · ' + words.pointSummary(levels ? comparison.used.length : comparison.count, comparison.rings.length)))}">${grid}${axes}${corner}${cross}${frontier}${markers}${series}</svg>` };
+        ' · ' + words.pointSummary(levels ? comparison.used.length : comparison.count,
+          comparison.rings.filter(ring => !ring.key.useUnknown).length)))}">${grid}${axes}${corner}${cross}${frontier}${markers}${series}</svg>` };
 }

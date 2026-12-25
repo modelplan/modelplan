@@ -189,7 +189,7 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
     const who = levels ? `<i class="te-answer-tier">${tier(modelId, effort)}</i>` : `<span class="te-name" data-name="${html(shortModelName(name, peers))}">${html(shortModelName(name, peers))}</span>`;
     const values = figures(row);
     const spoken = [words.answers[index], full, ...values.map((value, column) => columns[column] + ' ' + value),
-      ...used ? [words.used] : facts.read === false ? [] : [words.unused]].join(' · ');
+      ...used ? [words.used] : facts.read === false || keys.find(key => key.model.id === modelId)!.useUnknown ? [] : [words.unused]].join(' · ');
     return [`<div class="te-entry-row" data-role="te-answer" data-answer="${id}" data-model-id="${html(modelId)}"${row.nearest ? ' data-nearest="true"' : ''} role="group" aria-label="${html(spoken)}">
       <b class="te-entry-name" title="${html(full)}">${who}</b>${values.map((value, column) => column === index ?
         `<span class="te-entry-figure" data-deciding="true"><strong data-role="te-answer-gain">${value}</strong><em data-role="te-answer-why">${why}</em></span>` :

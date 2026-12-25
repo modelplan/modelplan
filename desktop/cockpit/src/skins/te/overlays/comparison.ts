@@ -97,7 +97,7 @@ export function compareModels(c: TE, selected: ModelKey, other: ModelKey, read =
   const star = comparison.isStar ? '<i class="star">★</i>' : '';
   const title = modelNameHTML(other.model.name, peers, 'span', 'te-compare-name');
   // "Not used" is said only of a scope whose history was read.
-  const unused = other.unused && read ? `<span class="te-compare-unused">${words.notUsed}</span>` : '';
+  const unused = other.unused && !other.useUnknown && read ? `<span class="te-compare-unused">${words.notUsed}</span>` : '';
   const provisional = comparableAcrossModels(baseline) ? '' : words.provisional;
   const note = words.vs + shortModelName(selected.model.name, peers) + ' ' + baseTier + provisional + ' · ' + words.comparisonOnly;
   return `<h2 class="te-compare-head" data-role="te-model-comparison"><span class="te-badge">${star}${effortMark(target.effort)}</span> ${title}${unused}<small>${html(note)}</small></h2>

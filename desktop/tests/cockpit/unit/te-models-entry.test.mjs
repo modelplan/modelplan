@@ -7,6 +7,7 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
 const { modelUsage, comparisonOf, entryLower, historyRead, unscoredCount } = await import(src + 'skins/te/models-entry.js');
+const { modelKeys } = await import(src + 'skins/te/quota.js');
 const { setHiddenMembers } = await import(src + 'members.js');
 const { allowsAction } = await import(src + 'skins/te/input.js');
 
@@ -164,3 +165,38 @@ test('#2887: a knob action asked without a pressed control means the button, not
   const onlyMark = selector => selector.startsWith('button') ? null : detent;
   assert.equal(allowsAction(during(onlyMark), 'chart-model:1'), true);
 });
+
+// The formal review of #2855: a capped ranking lists fewer models than the subscription offers.
+const offeredModel = (id, ability, cost) => ({ id, name: id, developerId: 'openai', recommended: 'medium',
+  efforts: [level('medium', ability, cost)] });
+const offered = [offeredModel('Used', 20, 2), offeredModel('Better', 40, 1), offeredModel('Cheaper', 10, 0.5)];
+const cappedFeed = ({ otherModels = 0, truncated = false, dropped = false }) => ({
+  subscriptions: [{ subscriptionRef: first }], projection: { rows: [] },
+  details: { publication: { publicationId: 'p', models: offered }, publishedModels: [],
+    subscriptions: [{ subscriptionRef: first, reportedModels: offered.map(model => model.id) }],
+    recentSessions: [{ ...session('Used', first, 'medium', '2026-11-04T12:00:00Z'), source: 'codex', sessionRef: 'a',
+      totalTokens: 10 }],
+    effortComparisons: { publicationId: 'p', ladders: [], fallbackLadders: [], truncated, today: [], recent7d: [],
+      recent30d: dropped ? [] : [{ scope: 'all', models: [{ model: 'Used', tokens: 10 }], otherModels }] } },
+});
+const cappedRows = [{ id: first, row: { id: 'codex' }, account: { subscriptionRef: first, plan: { id: 'plus' } } }];
+const compared = cap => {
+  const keys = modelKeys(cappedFeed(cap), cappedRows, '30d', now, true, true, true);
+  const comparison = comparisonOf(keys, 'Used', false);
+  return { listed: keys.filter(entry => !entry.unused).map(entry => entry.model.id), verdict: comparison.verdict,
+    stronger: comparison.answers.cheapestStronger?.point.modelId,
+    lower: entryLower(keys, keys.find(entry => entry.model.id === 'Used'), false, {}, 'en') };
+};
+// The ranking is capped, its scope is kept but another was dropped, or its own scope was dropped.
+for (const [input, cap] of [['otherModels', { otherModels: 1 }], ['truncated', { truncated: true }],
+  ['truncated with the scope dropped', { truncated: true, dropped: true }]]) {
+  test(`a ranking with ${input} compares every offered model, lists no more of them and calls none unused`, () => {
+    const complete = compared({});
+    assert.equal(complete.stronger, 'Better');
+    assert.match(complete.lower, /Unused/);
+    const capped = compared(cap);
+    assert.deepEqual([capped.listed, capped.verdict, capped.stronger], [['Used'], complete.verdict, 'Better']);
+    assert.match(capped.lower, /data-model-id="Better"/);
+    assert.doesNotMatch(capped.lower, /Unused/);
+  });
+}

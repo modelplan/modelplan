@@ -57,9 +57,11 @@ export function createModelsPage(): ModelsPage {
       // turned. With no local history, whether a model was used is not known.
       const usage = key && !map.wireframe ? comparisonOf(keys, key.model.id, c.showAllModels, facts) : undefined;
       // Unfolded, the levels of one model are a line, not rings.
-      const rings = usage?.points.some(point => !point.used &&
+      // Where history was read, a ring whose use a capped ranking hides does not stand for "not used".
+      const unknown = new Set(read ? keys.filter(entry => entry.useUnknown).map(entry => entry.model.id) : []);
+      const rings = usage?.points.some(point => !point.used && !unknown.has(point.modelId) &&
         (entry !== undefined || usage.mode !== 'levels' || point.modelId !== key!.model.id));
-      const nothingUsed = usage?.mode === 'models' && !usage.usedCount && (entry !== undefined || rings);
+      const nothingUsed = usage?.mode === 'models' && !usage.usedCount && !unknown.size && (entry !== undefined || rings);
       // While a tool waits for history permission, All does not say that nothing was used (#2709).
       const note = !rings && !nothingUsed || nothingUsed && read && waiting.tools.size ? undefined : !read ? words.noHistory :
         nothingUsed ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.ringNote;
@@ -68,7 +70,7 @@ export function createModelsPage(): ModelsPage {
         entry ?? compare(c, key, true, unscored ? words.noScores : map.hint));
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
       // The number counts used models: with an unused one drawn as a ring it says so, as the points no longer add up to it.
-      const ringed = map.wireframe ? !!key?.unused : rings;
+      const ringed = map.wireframe ? !!key?.unused && !unknown.has(key.model.id) : rings;
       // A used model with no published score has no point, so the count says how many the chart cannot draw.
       const unplotted = unscoredCount(v.models);
       const counted = unplotted ? words.usedCount(count - unplotted) + ' · ' + words.notScored(unplotted) :
