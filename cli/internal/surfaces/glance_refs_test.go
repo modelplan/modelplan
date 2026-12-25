@@ -381,7 +381,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 		},
 		"failed-cause-texts": {
 			fact("a \"?\" row for each cause", func(s scene) bool {
-				return len(listed(s)) == 3 && !slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Mark != wire.SurfaceMarkQuestion })
+				return len(listed(s)) == 4 && !slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Mark != wire.SurfaceMarkQuestion })
 			}),
 			networkGone(),
 			said("the sign-in cause", choice(causes, 0)),

@@ -104,7 +104,7 @@ func TestGlanceTableOneSubscription(t *testing.T) {
 		t.Errorf("lanes per window: %v", got)
 	}
 	lanes := *glance.Lanes
-	if got := bandTimes(lanes[0].Lane); !slices.Equal(got, []string{"五 15:30 | 15:30 | Fri 15:30 | 15:30", "六 10:30 | 10:30 | Sat 10:30 | 10:30", "-"}) {
+	if got := bandTimes(lanes[0].Lane); !slices.Equal(got, []string{"五 15:30 | 五 15:30 | Fri 15:30 | Fri 15:30", "六 10:30 | 六 10:30 | Sat 10:30 | Sat 10:30", "-"}) {
 		t.Errorf("week lane: %q", got)
 	}
 	if got := drawn(&lanes[1].Lane); got != "+ | 4" {
@@ -210,13 +210,14 @@ func TestGlanceTableLanesRest(t *testing.T) {
 		!lanes[2].Lane.Bands[0].Until.Equal(now.Add(70*hour)) {
 		t.Errorf("the earliest first: %v", laneNames(t, changing))
 	}
-	// None of the rest is judged, or nothing is current: the table has no line for it.
+	// None of the rest is judged, or nothing is current: the lines of the code beside the table's (its code_differs).
 	none := six(func(i int, s *sub) { s.windows = []rows.WindowInput{week(71, 4*day)} })
 	stale := six(func(i int, s *sub) { s.age = 45 * time.Minute })
-	for name, s := range map[string]wire.Surface{"none judged": none, "nothing current": stale} {
-		if s.LanesRest != nil || s.Lanes == nil {
-			t.Errorf("%s: %+v", name, s.LanesRest)
-		}
+	if got, want := restLine(none), text("其余 3 个没有已知的提前用完", "No early run-out known for the other 3"); got != want {
+		t.Errorf("none judged: %+v, want %+v", got, want)
+	}
+	if got, want := restLine(stale), text("6 个都没有当前读数", "None of the 6 has a current reading"); got != want || stale.Lanes == nil {
+		t.Errorf("nothing current: %+v, want %+v", got, want)
 	}
 	if len(*stale.Lanes) != 0 {
 		t.Errorf("an old reading has no lane among three: %v", laneNames(t, stale))
@@ -237,7 +238,7 @@ func TestGlanceTableStrip(t *testing.T) {
 	}
 	want := map[string][]string{
 		"codex":  {"12:30 | 12:30 | 12:30 | 12:30", "-"},
-		"claude": {"五 15:30 | 15:30 | Fri 15:30 | 15:30", "六 10:30 | 10:30 | Sat 10:30 | 10:30", "-"},
+		"claude": {"五 15:30 | 五 15:30 | Fri 15:30 | Fri 15:30", "六 10:30 | 六 10:30 | Sat 10:30 | Sat 10:30", "-"},
 	}
 	for _, lane := range *glance.Lanes {
 		if got := bandTimes(lane.Lane); !slices.Equal(got, want[lane.RowID]) {
