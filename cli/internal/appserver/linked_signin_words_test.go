@@ -20,7 +20,7 @@ import (
 // the refresh that refuses it. A key that is really missing keeps its own sentence.
 func TestLinkedSignInFileSaysSoNotKeyMissing(t *testing.T) {
 	linked := rows.Reason{Code: rows.CodeFileLinked, Text: rows.Text{EN: "The sign-in file is behind a link; not read, for safety", ZH: "登录文件的位置是链接，出于安全没有读取"}}
-	missing := rows.Reason{Code: rows.CodeKeyMissing, Text: rows.Text{EN: "A configured key is required", ZH: "需要配置密钥"}}
+	missing := rows.Reason{Code: rows.CodeKeyMissing, Text: rows.Text{EN: "Add a key first", ZH: "需要先填密钥"}}
 	const config = `{"schemaVersion":1,"config":{}}`
 	login := []string{"setting.json", "config.json", "credentials.json"}
 	for _, c := range []struct {

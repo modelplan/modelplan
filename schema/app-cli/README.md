@@ -444,9 +444,10 @@ rounded up, in `detail`. With `at`, the instant the Deck's time strip previews,
 the widget's return times count from it (a limit the trusted forecast has run out
 by then is used up, a reset one is back) and the reply repeats `at`. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
-A conclusion about one subscription carries it in `subject`: `sentence` is its `name`
-and `rest`, so the client may shorten the name and make it a control. `noteDrops`
-says that `note` is only the basis of a forecast and may go when there is no room;
+A conclusion about one subscription carries it in `subject`: `sentence` ends with its
+`name` and `rest`, so the client may shorten the name and make it a control. Before
+them a run-out says what it assumes, which goes first when there is no room.
+`noteDrops` says that `note` is only the basis of a forecast and may go when there is no room;
 any other note is always written. `lanesRest` is there whenever a subscription has no
 lane; the number in it and the lanes add up to the title's. `peaks` of a lane are the
 official peak hours in the strip's range and `peakLegend` the line that names them for

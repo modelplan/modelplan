@@ -5,7 +5,7 @@ import { dayOffset } from '../../calendar-time.js';
 import { moneyText } from '../../prototype-data-adapter.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
-import { teBackIn, teGlanceConclusion, teGlanceWords, teLongColumn, teMonth, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
+import { teBackIn, teForecastLead, teForecastWindow, teGlanceConclusion, teGlanceWords, teLongColumn, teMonth, teShortWindow, teQuotaWords, teResetText, teTapeWeekdayWidth, teTapeWords, teWindowPeriod, teWindowWord, teWithoutHours } from '../../strings/te/quota.js';
 import { icon, writeKey } from './controls.js';
 import { consentLocationsHTML } from './overlays/consent.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, readAt, rowBrand } from './page.js';
@@ -401,11 +401,10 @@ function conclusion(c: TE, scope: readonly QuotaRow[], { ordered: events, allBlo
 function conclusionLine(c: TE, event: QuotaEvent, selected: QuotaRow | undefined, now: number) {
   const locale = c.appearance.locale, words = teGlanceConclusion[locale], { kind } = event;
   const time = tapeEventTime(locale, event.at, now, kind === 'forecast', event.dateOnly, teTapeWeekdayWidth[locale]).text;
-  const window = event.window ? teWindowWord(locale, event.window.wire) : '';
+  const window = event.window ? (kind === 'forecast' ? teForecastWindow : teWindowWord)(locale, event.window.wire) : '';
   const say = (name: string) => kind === 'forecast' || kind === 'reset' ? words[kind](name, time) : words[kind](time);
-  // The sentence and, smaller and first to go, what it assumes.
-  const [whole, basis] = [say(window), kind === 'forecast' ? teGlanceWords[locale].pace : ''];
-  const strip = (text: string) => basis ? text.replace(basis, '').trimEnd() : text;
+  // What the sentence assumes opens the line, and is first to go when it overflows.
+  const [whole, pace] = [say(window), kind === 'forecast' ? teForecastLead[locale] : ''];
   const mark = kind === 'forecast' ? '<i class="te-badge te-warning" aria-hidden="true">!</i>' :
     `<i class="te-tape-event-mark" data-mark="${tapeEventMark(kind)}" aria-hidden="true"></i>`;
   const name = selected ? '' : `<button type="button" class="te-glance-event-name" data-act="glance-open" data-member="${html(event.row.id)}" title="${html(memberName(c, event.row))}">${nameHTML(memberName(c, event.row), 'b')}${chevron}</button> `;
@@ -413,12 +412,11 @@ function conclusionLine(c: TE, event: QuotaEvent, selected: QuotaRow | undefined
   // the name is cut. #2919: an announced reset drops "(unconfirmed)" when the line overflows; "announced" and its mark say it.
   const unbracketed = (text: string) => text.replace(/ ?[（(][^（()）]*[）)]$/, '');
   const status = kind === 'announced' || kind === 'confirmed';
-  const main = status ? unbracketed(whole) : strip(whole);
+  const main = status ? unbracketed(whole) : whole;
   const compact = kind === 'announced' ? words.announcedShort(time) : kind === 'confirmed' ? unbracketed(words.confirmedShort(time)) :
-    kind === 'overage' ? unbracketed(say('')) : strip(say(''));
-  return `${mark}${name}<span data-estimate="${isTapeEstimate(event)}"${kind === 'announced' ? ' data-announced' : ''} data-compact="${html(compact)}" title="${html(whole)}">${html(main)}${
-    status ? `<small data-status="${html(whole.slice(main.length))}">${html(whole.slice(main.length))}</small>` : ''}</span>${
-    basis ? ` <small data-role="glance-basis">${html(basis)}</small>` : ''}`;
+    kind === 'overage' ? unbracketed(say('')) : say('');
+  return `${mark}${pace ? `<small data-role="pace-lead">${html(pace)}</small>` : ''}${name}<span data-estimate="${isTapeEstimate(event)}"${kind === 'announced' ? ' data-announced' : ''} data-compact="${html(compact)}" title="${html(whole)}">${html(main)}${
+    status ? `<small data-status="${html(whole.slice(main.length))}">${html(whole.slice(main.length))}</small>` : ''}</span>`;
 }
 
 /** More subscriptions than lanes: those with something happening first, then one honest line about the others. */
@@ -479,7 +477,7 @@ export function fitGlance(c: TE) {
     }
   }
   const line = c.lower.querySelector<HTMLElement>('[data-role=glance-conclusion]');
-  const basis = line?.querySelector<HTMLElement>('[data-role=glance-basis]');
+  const basis = line?.querySelector<HTMLElement>('[data-role=glance-basis], [data-role=pace-lead]');
   const detail = line?.querySelector<HTMLElement>('[data-compact]'), name = line?.querySelector<HTMLElement>('b, .te-glance-earliest-name');
   if (!line) return;
   const announced = detail?.hasAttribute('data-announced');
@@ -504,8 +502,7 @@ export function fitGlance(c: TE) {
   // Where the status bracket has its own element, only the words before it are exchanged.
   const status = detail?.querySelector('small');
   const words = status ? detail!.firstChild! : detail;
-  const full = !detail ? '' : status ? detail.title.slice(0, -status.dataset.status!.length) :
-    basis ? detail.title.replace(basis.textContent!, '').trimEnd() : detail.title;
+  const full = !detail ? '' : status ? detail.title.slice(0, -status.dataset.status!.length) : detail.title;
   if (words) words.textContent = full;
   if (status) status.textContent = status.dataset.status!;
   line.removeAttribute('aria-label');
@@ -519,5 +516,5 @@ export function fitGlance(c: TE) {
   if (announced && cut()) detail!.setAttribute('data-tight', '');
   // What the line leaves out stays in its accessible name.
   if (words && (basis?.hidden || words.textContent !== full || announced && !status!.textContent))
-    line.setAttribute('aria-label', [name?.textContent, detail!.title].filter(Boolean).join(' '));
+    line.setAttribute('aria-label', (line.querySelector('[data-role=pace-lead]')?.textContent ?? '') + [name?.textContent, detail!.title].filter(Boolean).join(' '));
 }

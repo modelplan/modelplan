@@ -200,7 +200,9 @@ import XCTest
             all += [row.name, row.plan, row.label, row.value, row.unit, row.detail]
             for cell in [row.short, row.long].compactMap({ $0 }) { all += [cell.value, cell.unit, cell.detail, cell.detailShort] }
         }
-        return Set(all.map { chinese ? $0.zh : $0.en } + [surface.subject.map { Self.said($0, chinese) }].compactMap { $0 })
+        // #3192: what a forecast assumes stands before the name where the line has room for it.
+        let said = surface.subject.map { [Self.said($0, chinese), chinese ? "按当前速度，" : "At this pace, "] } ?? []
+        return Set(all.map { chinese ? $0.zh : $0.en } + said)
     }
 
     /// What is said of a subscription stands behind its name and arrow, without the space of the sentence.
@@ -277,6 +279,11 @@ import XCTest
             }
         }
         XCTAssertEqual(texts(drawn).filter { $0 == "!" }.count, surface.rows.filter { $0.mark == .warning }.count + 1, "and one before the conclusion")
+        // The English forecast is wider than the line, so it is drawn without what it assumes (#3192).
+        let subject = try XCTUnwrap(surface.subject)
+        XCTAssertTrue(surface.sentence.en.hasPrefix("At this pace, "))
+        XCTAssertFalse(texts(drawn).contains { $0.hasPrefix("At this pace") })
+        XCTAssertTrue(texts(drawn).contains(subject.name.en) && texts(drawn).contains(Self.said(subject, false)))
         for day in surface.days { XCTAssertTrue(texts(drawn).contains(day.label.en), day.label.en) }
         // The first segment of a white number's bar is lit, the last one is not.
         XCTAssertGreaterThan(red(drawn, 151, 67), 200)
@@ -760,7 +767,8 @@ import XCTest
         XCTAssertEqual(try Self.glance("announced_claude").0.note.en, "(unconfirmed)")
         XCTAssertNil(try Self.glance("announced_claude").0.noteDrops)
         XCTAssertNil(try Self.glance("dense_old").0.noteDrops)
-        XCTAssertEqual(try Self.glance("normal").0.noteDrops, true)
+        XCTAssertNil(try Self.glance("normal").0.noteDrops, "a forecast says its pace in the sentence")
+        XCTAssertEqual(try Self.glance("calm").0.noteDrops, true)
     }
 
     func testALongNameIsCutAtItsEndBeforeTheWindowAndTheTime() throws {
@@ -768,7 +776,7 @@ import XCTest
         for chinese in [true, false] {
             let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "run-out-long-name")
             let name = try XCTUnwrap(drawn.lines.first { isName($0, of: subject, chinese) })
-            let rest = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? "周额约 四 15:30 用完" : "weekly runs out ~Thu 15:30") })
+            let rest = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? "每周额度约 四 15:30 用完" : "weekly runs out ~Thu 15:30") })
             XCTAssertTrue(name.cut)
             XCTAssertFalse(rest.cut)
             XCTAssertGreaterThan(name.frame.width, 50)

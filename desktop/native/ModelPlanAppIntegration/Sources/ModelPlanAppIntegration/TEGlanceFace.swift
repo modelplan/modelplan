@@ -479,6 +479,10 @@ import ModelPlanWire
     @MainActor private struct Conclusion {
         var size: CGFloat = 14
         var baseline: CGFloat = lower + 19.75
+        /// What a forecast assumes, where the line has room for it, and where it stands.
+        var lead = ""
+        var leadLeft: CGFloat = left
+        var leadWidth: CGFloat = 0
         /// The room of the name, and where its arrow stands. Without a subject there are none.
         var name: CGFloat = 0
         var chevron: CGFloat = left
@@ -488,7 +492,8 @@ import ModelPlanWire
     private static let longestName: CGFloat = 140
     private static let shortestName: CGFloat = 60
 
-    /// One line: "!" before a run-out, the name, its arrow, what is said of it, and the grey note. The name gives way first and
+    /// One line: "!" before a run-out, what a forecast assumes, the name, its arrow, what is said of it, and the grey note. The
+    /// lead goes first, as on the Deck (#3192), where the line with the whole name is too long. Then the name gives way and
     /// the rest is never cut; only where that is not enough the type gets smaller. Of the notes only the basis of a forecast
     /// may go (`noteDrops`): any other one takes room from the name, else a line of its own.
     private func conclusion(_ ink: TEQuotaInk) -> Conclusion {
@@ -497,7 +502,16 @@ import ModelPlanWire
         var out = Conclusion()
         /// The line without its name, and the least and the most the name takes.
         var fixed: CGFloat = 0, least: CGFloat = 0, most: CGFloat = 0
-        let start = Self.left + (surface.subject?.mark == .warning ? 15 : 0), arrow: CGFloat = 13
+        var start = Self.left + (surface.subject?.mark == .warning ? 15 : 0)
+        let arrow: CGFloat = 13
+        if let subject = surface.subject {
+            let said = lead(subject), width14 = ink.width(said, size: 14, bold: true)
+            let name = min(Self.longestName, ink.width(local(subject.name), size: 14, bold: true) + 0.1)
+            if start - Self.left + width14 + name + arrow + ink.width(rest(subject), size: 14, bold: true) <= width {
+                (out.lead, out.leadLeft, out.leadWidth) = (said, start, width14)
+                start += width14
+            }
+        }
         for size: CGFloat in [14, 13, 12, 11] {
             out.size = size
             if let subject = surface.subject {
@@ -532,11 +546,19 @@ import ModelPlanWire
 
     private func rest(_ subject: WireSurfaceSubject) -> String { local(subject.rest).trimmingCharacters(in: .whitespaces) }
 
+    /// What the sentence says before the name: the pace that a forecast assumes (#3192).
+    private func lead(_ subject: WireSurfaceSubject) -> String {
+        let sentence = local(surface.sentence), said = local(subject.name) + local(subject.rest)
+        return sentence.hasSuffix(said) ? String(sentence.dropLast(said.count)) : ""
+    }
+
     private func drawConclusion(_ ink: TEQuotaInk) {
         rule(Self.lower, ink)
         let line = conclusion(ink)
         if let subject = surface.subject {
             if subject.mark == .warning { ink.badge("!", x: Self.left, baseline: line.baseline) }
+            ink.text(line.lead, x: line.leadLeft, baseline: line.baseline, width: line.leadWidth + 0.1, size: line.size,
+                     color: TEQuotaInk.light, bold: true)
             // A shortened name is a little narrower than its room; what follows it moves up.
             let slack = line.name - ink.text(local(subject.name), x: line.chevron - 4 - line.name, baseline: line.baseline, width: line.name,
                                              size: line.size, color: TEQuotaInk.light, bold: true)

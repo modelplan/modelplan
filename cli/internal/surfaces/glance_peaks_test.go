@@ -164,7 +164,7 @@ func TestARowTheUserMustActOnOpensItsSubscription(t *testing.T) {
 	}
 }
 
-// A sentence about one subscription carries it, and joined they are the sentence.
+// A sentence about one subscription carries it. Name and rest end the sentence; only a run-out says its pace before them.
 func TestTheConclusionCarriesItsSubscription(t *testing.T) {
 	about := 0
 	for name, s := range goldenScenes(t) {
@@ -176,7 +176,11 @@ func TestTheConclusionCarriesItsSubscription(t *testing.T) {
 			continue
 		}
 		about++
-		if plus(g.Subject.Name, g.Subject.Rest) != g.Sentence || (g.Subject.Mark == wire.SurfaceMarkWarning) != strings.Contains(g.Sentence.EN, " runs out ") {
+		lead := rows.Text{}
+		if g.Subject.Mark == wire.SurfaceMarkWarning {
+			lead = paceLead
+		}
+		if plus(lead, g.Subject.Name, g.Subject.Rest) != g.Sentence || (g.Subject.Mark == wire.SurfaceMarkWarning) != strings.Contains(g.Sentence.EN, " runs out ") {
 			t.Errorf("%s: %+v / %+v", name, g.Subject, g.Sentence)
 		}
 		if !slices.ContainsFunc(slices.Concat(g.Rows, g.RestRows), func(r wire.SurfaceRow) bool { return r.MemberID == g.Subject.MemberID }) {

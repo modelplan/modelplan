@@ -60,7 +60,7 @@ type Surface struct {
 	// NoteDrops: the Glance's note is only what a forecast assumes and goes first when there is no room. Any other note is
 	// always written.
 	NoteDrops bool `json:"noteDrops,omitempty" null:"forbidden"`
-	// Subject is the subscription the Glance's sentence begins with. Absent when the sentence names none, or several.
+	// Subject is the one subscription the Glance's sentence is about. Absent when the sentence names none, or several.
 	Subject *SurfaceSubject `json:"subject,omitempty" null:"forbidden"`
 	// Rows is all there is to draw. The Glance has no page turning (D925), so RestRows is always empty; it stays for clients
 	// of surfacesV1 that expect it.
@@ -83,7 +83,8 @@ type Surface struct {
 	PeakLegend *rows.Text `json:"peakLegend,omitempty" null:"forbidden"`
 }
 
-// SurfaceSubject is whose sentence it is. Sentence is Name followed by Rest, so a client can cut the name alone.
+// SurfaceSubject is whose sentence it is. Sentence is Name followed by Rest, after what a forecast assumes, so a client
+// can cut the name alone and leave that lead out first.
 type SurfaceSubject struct {
 	// MemberID opens the Deck on this subscription.
 	MemberID string    `json:"memberId"`

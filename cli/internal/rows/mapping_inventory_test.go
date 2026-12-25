@@ -151,7 +151,7 @@ func TestPolicyPendingIsAnAdmissionVeto(t *testing.T) {
 			if !known || out.Code != Code("policy_pending") || out.State != StateOff || out.Action != ActionOpenSettingsConsent {
 				t.Fatalf("policy approval must disable the path without refresh: %+v, known=%v", out, known)
 			}
-			if !strings.Contains(out.Text.EN, "awaiting approval") || !strings.Contains(out.Text.ZH, "等待批准") {
+			if !strings.Contains(out.Text.EN, "not available yet") || !strings.Contains(out.Text.ZH, "还没开放") {
 				t.Fatalf("missing bounded approval guidance: %+v", out.Text)
 			}
 		})
