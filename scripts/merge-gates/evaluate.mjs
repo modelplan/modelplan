@@ -560,7 +560,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   // kept: the release is not among the recorded reads, so the next sweep has to look again.
   const sync = await readDataSyncEvidence(gh, pr);
   if (sync && !dataSyncProblem({ pr, files, sync, requireVerdict: false })) {
-    sync.mirror = await readMirror({ cwd, head, parent: sync.commit.parents[0].sha, version: mirrorVersion(pr) });
+    sync.mirror = await readMirror({ cwd, gh, head, parent: sync.commit.parents[0].sha, version: mirrorVersion(pr) });
     log({ pr: number, head, mirror: sync.mirror });
     if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
   }

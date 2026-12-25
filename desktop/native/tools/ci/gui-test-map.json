@@ -24,6 +24,7 @@
           "D544APIAccountTests",
           "D65ZeroQuotaTests",
           "D661BindingWindowTests",
+          "DesignCapture3048",
           "DockAccessibilityFrameTests",
           "DockBehaviourTests",
           "DockCarryKeepsWidgetTests",
@@ -114,6 +115,7 @@
           "CardPointerEvidenceTests",
           "CommunityPlacementSaveTests",
           "D65ZeroQuotaTests",
+          "DesignCapture3048",
           "DockBehaviourTests",
           "DockCarryKeepsWidgetTests",
           "DockHelpAnchorSearchTests",
@@ -227,6 +229,8 @@
           "S04FirstUseHintJourneyTests",
           "SET905ShortcutRegistrationJourneyTests",
           "SET926SystemFallbackJourneyTests",
+          "SettingsEntryJourneyTests",
+          "SettingsWindowCaptureTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
@@ -275,6 +279,7 @@
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
+          "DesignCapture3048",
           "DialogSheetTests",
           "DockCardDismissalJourneyTests",
           "DockCarryKeepsWidgetTests",
@@ -318,7 +323,9 @@
           "SET918NotificationKindsJourneyTests",
           "SET926CacheHintsJourneyTests",
           "SET926SystemFallbackJourneyTests",
+          "SettingsEntryJourneyTests",
           "SettingsPluginsRefreshTests",
+          "SettingsWindowCaptureTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
@@ -367,6 +374,7 @@
           "CardPointerEvidenceTests",
           "CommunityDockSnapshotTests",
           "D65ZeroQuotaTests",
+          "DesignCapture3048",
           "DockBehaviourTests",
           "DockCardCockpitEntryTests",
           "DockCarryKeepsWidgetTests",
@@ -426,6 +434,8 @@
           "NativeShellBatchTests",
           "NightOnlyCockpitTests",
           "NormalEntryActivityTests",
+          "ReaderKeyNormalEntryTests",
+          "SettingsEntryJourneyTests",
           "SettingsPluginsRefreshTests",
           "TEApprovedBehaviourTests",
           "TEGlanceFinishTests",
@@ -444,6 +454,7 @@
           "CardPointerEvidenceTests",
           "CommunityDockSnapshotTests",
           "D65ZeroQuotaTests",
+          "DesignCapture3048",
           "DockBehaviourTests",
           "DockCarryKeepsWidgetTests",
           "DockContentProviderTests",
@@ -485,6 +496,7 @@
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",
+          "ReaderKeyNormalEntryTests",
           "SettingsFrameWindowServerTests",
           "TEGlanceMountTests",
           "ZaiMarkSwitchTests"
@@ -502,6 +514,7 @@
           "CardMovementStateTableTests",
           "D238LaterInstalledToolTests",
           "D65ZeroQuotaTests",
+          "DesignCapture3048",
           "DockCarryKeepsWidgetTests",
           "DockPulsePlacementNormalEntryTests",
           "EngineLifecycleNormalEntryTests",
@@ -518,7 +531,7 @@
       "area": "settings",
       "paths": [
         "desktop/native/ModelPlanSettings/Sources/**",
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{SettingsApplication,SettingsWindowHost,SettingsNotificationAuthorization}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{SettingsApplication,SettingsWindowHost,SettingsNotificationAuthorization,TENotificationsSection,SettingsFramePreview,TEGeneralSection,TEAboutSection,TESubscriptionsSection,TEPrivacySection}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -532,7 +545,10 @@
           "SET918NotificationKindsJourneyTests",
           "SET926CacheHintsJourneyTests",
           "SET926SystemFallbackJourneyTests",
+          "SettingsEntryJourneyTests",
           "StatusHelpMenuTests",
+          "TEGeneralSectionTests",
+          "TENotificationsSectionTests",
           "WidgetControlsSettingsJourneyTests"
         ],
         "settings": [
@@ -541,6 +557,7 @@
           "PrivacyWindowTests",
           "SettingsB5GridTests",
           "SettingsDiagramReducedMotionTests",
+          "SettingsEmbeddedPanesTests",
           "SettingsLayoutOffscreenTests",
           "SettingsScopeConsentLayoutSettleTests"
         ]
@@ -569,6 +586,20 @@
           "AppDialogTests",
           "CockpitPluginCloseTests",
           "DiagnosticsSavedLineTests"
+        ]
+      }
+    },
+    {
+      "area": "deck-window-drag",
+      "paths": [
+        "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowInput.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "CockpitDetachedDeckTests",
+          "CockpitMetalDragTests",
+          "CommunityCockpitEntryTests",
+          "NativeDeckMountTests"
         ]
       }
     },

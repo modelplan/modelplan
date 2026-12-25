@@ -8,13 +8,15 @@ import XCTest
 /// itself runs only when asked for, so a change of where the Deck opens left it counting nothing (#3089). Both move the
 /// Deck with `dragOffTheMark`. The page is synthetic, so this needs no CLI and no official cockpit and never skips.
 @MainActor final class CockpitDetachedDeckTests: XCTestCase {
-  /// The user's way off the mark: press the title strip, pull towards the middle of the display, let go. #2624: only this
+  /// The user's way off the mark: press the free metal beside the logo, pull towards the middle of the display, let go. #2624: only this
   /// is remembered; the detach key, Center and Move to display last until the Deck closes.
   static func dragOffTheMark(_ page: CockpitWindowController) throws {
     let window = try XCTUnwrap(page.window), content = try XCTUnwrap(window.contentView)
-    let strip = try XCTUnwrap(content.subviews.compactMap { $0 as? CockpitTitleDrag }.first, "the Deck has its title strip")
-    let grab = strip.convert(CGPoint(x: strip.bounds.midX, y: strip.bounds.midY), to: nil)
-    XCTAssertIdentical(content.hitTest(try XCTUnwrap(content.superview).convert(grab, from: nil)), strip, "a press reaches the strip")
+    let area = try XCTUnwrap(content.subviews.compactMap { $0 as? CockpitWindowDragArea }.first, "the Deck has its drag area")
+    // Between the logo and the range control: free on the native Deck and on a page that draws its own shell.
+    let free = try XCTUnwrap(page.layout).scaledTitleDragFrame
+    let grab = content.convert(CGPoint(x: free.midX, y: free.midY), to: nil)
+    XCTAssertIdentical(content.hitTest(try XCTUnwrap(content.superview).convert(grab, from: nil)), area, "a press reaches the drag area")
     let start = window.convertPoint(toScreen: grab)
     let inward: CGFloat = window.frame.midX > (window.screen?.visibleFrame.midX ?? window.frame.midX) ? -180 : 180
     let end = CGPoint(x: start.x + inward, y: start.y - 120)
@@ -23,9 +25,9 @@ import XCTest
       try XCTUnwrap(NSEvent.mouseEvent(with: type, location: window.convertPoint(fromScreen: point), modifierFlags: [], timestamp: 0,
                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
-    strip.mouseDown(with: try event(.leftMouseDown, at: start))
-    strip.mouseDragged(with: try event(.leftMouseDragged, at: end))
-    strip.mouseUp(with: try event(.leftMouseUp, at: end))
+    area.mouseDown(with: try event(.leftMouseDown, at: start))
+    area.mouseDragged(with: try event(.leftMouseDragged, at: end))
+    area.mouseUp(with: try event(.leftMouseUp, at: end))
   }
 
   /// One TE Deck window on the real display, on the app's shared session. Each open after a close builds a new one.

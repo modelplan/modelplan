@@ -38,7 +38,7 @@
         "stateAfterExpiry": null,
         "quotaDisplay": [
           {
-            "state": "failed",
+            "state": "none",
             "available": false,
             "payAsYouGo": false,
             "readingUsable": false,

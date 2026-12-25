@@ -11,7 +11,7 @@ const confirmations = { history: 'confirmHistory', revoke: 'confirmRevoke',
   'key-consent': 'confirmKeyConsent', 'store-consent': 'confirmStoreConsent', 'store-decline': 'confirmStoreDecline' } as const;
 const confirmAction = (action: keyof typeof confirmations) => action === 'revoke' ? 'confirm' : 'confirm-' + action;
 const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove', 'paths', 'dismiss', 'restore', 'key-consent', 'store-consent', 'store-decline', 'move', 'alias'] as const;
-const states = ['reading', 'waiting', 'failed', 'signed-out', 'not-found'] as const;
+const states = ['reading', 'waiting', 'failed', 'signed-out', 'not-found', 'not-open'] as const;
 type Route = typeof routes[number];
 type Action = typeof actions[number];
 type Tool = {
@@ -109,13 +109,16 @@ export function subscriptionPanel(post: (message: string) => void) {
       if (['schema_changed', 'parse_error', 'update_required'].includes(tool.reason ?? '')) return words.changed;
       return tool.reasonLabel || words.failed;
     };
+    // D943: "?" asks for something. After a failure the user can do nothing about, a subscription that was read before has none.
+    const nothingToDo = (tool: Tool) => tool.status === 'failed' && !!tool.last && [words.network, words.changed].some(text => text === failure(tool));
     const actionFor = (tool: Tool) => {
       if (tool.status === 'signed-out') return tool.actions.includes('retry') ? 'retry' : undefined;
       if (tool.reason === 'saved_key_refused') return tool.actions.includes('key') ? 'key' : undefined;
       if (tool.status === 'failed') return tool.actions.find(action => action === 'retry' || action === 'permissions' || action === 'update');
-      if (tool.status === 'reading') return undefined;
+      if (tool.status === 'reading' || tool.status === 'not-open') return undefined;
       return tool.actions.find(action => action === 'allow' || action === 'key');
     };
+    const stateWord = (tool: Tool) => tool.status === 'signed-out' && tool.reason === 'not_signed_in' ? words.signedOut : words[tool.status];
     const empty = (message: string, tip = '') => `<div class="te-sub-empty"><b>${message}</b><small>${tip}</small></div>`;
     const choice = tool && adding ? heading(words.connect.replace('{name}', () => tool.name), words.chooseRoute) + `
       <div class="te-sub-route">${tool.routes.map(mode => `<button type="button" class="${mode === route ? 'te-sub-primary' : 'te-sub-outline'}"
@@ -150,7 +153,10 @@ export function subscriptionPanel(post: (message: string) => void) {
     // A row of a tool that is not connected names the route in short words; the Add step shows the full reading location.
     const foundName = (tool: Tool) => `<span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name">${nameHTML(tool.name, 'b')}
       ${nameHTML(tool.routes[0] ? routeName(tool.routes[0]) : words.noRoute, 'small')}</span>`;
-    const list = heading((attached.length === 1 ? words.countOne : words.countMany).replace('{n}', String(attached.length)), attached.length ? words.details : '') +
+    // ADR 0002: with every connected entry hidden, the page says so; the rows and their Show keys stay listed.
+    const allHidden = !!attached.length && attached.every(entry => entry.dismissed === true && !isDeclared(entry));
+    const list = (allHidden ? heading(words.allHidden, words.allHiddenHint) :
+      heading((attached.length === 1 ? words.countOne : words.countMany).replace('{n}', String(attached.length)), attached.length ? words.details : '')) +
       (attached.length ? attached.map(tool => {
         const primary = tool.dismissed ? undefined : actionFor(tool);
         const replaces = !!tool.keyRefused;
@@ -159,9 +165,10 @@ export function subscriptionPanel(post: (message: string) => void) {
         const declared = isDeclared(tool);
         const hidden = tool.dismissed === true && !declared;
         const status = hidden ? tool.hidden === false ? words.hiddenOnly : words.hiddenNotRead : declared ? (tool.status === 'reading' ? tool.age || tool.last || words.dash : words.noManualReading) :
-          tool.status === 'failed' ? failure(tool) : tool.status !== 'reading' ? words[tool.status] :
+          tool.status === 'failed' ? failure(tool) : tool.status === 'not-open' ? tool.reasonLabel || words['not-open'] :
+            tool.status !== 'reading' ? stateWord(tool) :
             [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
-        const plate = hidden || tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' ? '·' : '?'}</i>`;
+        const plate = hidden || tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
         const currentRoute = tool.activeRoute ?? tool.routes[0];
         const routeLabel = declared ? tool.location : currentRoute ? routeName(currentRoute) : words.noRoute;
         // Prototype row: grip, display checkbox, brand mark and name on one line.
@@ -188,7 +195,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         return `<div class="te-sub-manage-row" data-expanded="${selected}" data-hidden="false" data-sub-row="${html(tool.id)}"><span></span><span></span>
           <button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
             aria-expanded="${selected}"${selected ? ` aria-controls="te-sub-${html(tool.id)}"` : ''}>${foundName(tool)}</button>
-          <span class="te-sub-status" data-state="${tool.status}">${html(words[tool.status])}</span>
+          <span class="te-sub-status" data-state="${tool.status}">${html(stateWord(tool))}</span>
           <div class="te-sub-row-action">${button(words.add, 'pick', tool.id, 'te-sub-outline', words.connect.replace('{name}', () => tool.name))}</div></div>${
           selected ? opened(tool, tool.routes[0], actionFor(tool)) : ''}`;
       }).join('') : '') +

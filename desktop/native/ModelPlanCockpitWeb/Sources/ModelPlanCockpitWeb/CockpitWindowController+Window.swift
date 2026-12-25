@@ -333,7 +333,10 @@ extension CockpitWindowController {
     } else {
       root.addSubview(view)
     }
-    let drag = CockpitTitleDrag(frame: .zero)
+    let drag = CockpitWindowDragArea(frame: .zero)
+    drag.deck = deck as? NSView
+    drag.systemMoves = { [weak self] in self?.usesTE == true && self?.dragStart?.detached == true }
+    panel.onDragEscape = { [weak drag] in drag?.escape() ?? false }
     drag.inputOwned = { [weak self] in self?.deckInputOwned == true }
     drag.event = { [weak self] phase, point in self?.titleDrag(phase, point: point) }
     drag.contextMenu = { [weak view] event in view?.rightMouseDown(with: event) }

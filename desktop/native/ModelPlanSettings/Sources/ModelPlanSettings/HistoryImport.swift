@@ -21,6 +21,8 @@ import ModelPlanWire
     public private(set) var status: WireHistoryImportStatus?
     public var days = HistoryImportModel.defaultDays
     public private(set) var failed = false
+    /// A start, cancel or removal failed. A status read that failed changes nothing, so the page says nothing about it.
+    public private(set) var actionFailed = false
     private let commands: any HistoryImportCommands
     private var observers: [UUID: @MainActor () -> Void] = [:]
     /// The first status request went out and the engine took it; reset by a failure or an invalidation.
@@ -53,7 +55,7 @@ import ModelPlanWire
 
     /// Only call from the owner's accepted-event fanout, on the main actor.
     public func receive(_ value: WireHistoryImportStatus) {
-        status = value; failed = false
+        status = value; failed = false; actionFailed = false
         if value.phase == .running { schedulePoll() } else { poll?.cancel(); poll = nil }
         changed()
     }
@@ -87,27 +89,28 @@ import ModelPlanWire
     /// coverage and errors go, polling stops, and the status is asked again once the engine is ready.
     public func invalidate() {
         poll?.cancel(); poll = nil
-        status = nil; failed = false; asked = false; wasReady = nil
+        status = nil; failed = false; actionFailed = false; asked = false; wasReady = nil
         changed()
     }
     public func start() async {
         guard canStart else { return }
-        do { try await commands.start(days: days, firstRun: false) } catch { failed = true; changed() }
+        do { try await commands.start(days: days, firstRun: false) } catch { actionDidFail() }
     }
     public func cancel() async {
         guard isRunning else { return }
-        do { try await commands.cancel() } catch { failed = true; changed() }
+        do { try await commands.cancel() } catch { actionDidFail() }
     }
     public func remove() async {
         guard canRemove else { return }
-        do { try await commands.remove() } catch { failed = true; changed() }
+        do { try await commands.remove() } catch { actionDidFail() }
     }
     /// HIST-IMP-03: after the first-run consent is committed, the import runs once without another
     /// dialog. The engine answers a repeat with nothing to do, so asking again is harmless.
     public func runAfterFirstRunConsent() async {
         guard commands.ready, !isRunning else { return }
-        do { try await commands.start(days: Self.defaultDays, firstRun: true) } catch { failed = true; changed() }
+        do { try await commands.start(days: Self.defaultDays, firstRun: true) } catch { actionDidFail() }
     }
+    private func actionDidFail() { failed = true; actionFailed = true; changed() }
     private func schedulePoll() {
         guard poll == nil else { return }
         let interval = pollInterval
@@ -137,7 +140,7 @@ public enum HistoryImportText {
     public static let unavailable = SettingsText("Not available until the engine is ready.", "引擎就绪前不可用。")
     public static let failed = SettingsText("The import could not run. Nothing was changed.", "导入未能运行，未做任何改动。")
     @MainActor public static func line(_ model: HistoryImportModel) -> SettingsText {
-        if model.failed { return failed }
+        if model.actionFailed { return failed }
         guard let s = model.status else { return model.canStart ? .init("", "") : unavailable }
         switch s.phase {
         case .running: return running(days: s.days)

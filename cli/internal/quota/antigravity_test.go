@@ -202,13 +202,9 @@ func TestAntigravityNativeFailureGenerationAndLegacyRecovery(t *testing.T) {
 	if !loadAntigravityState(p.Cache).Good.ObservedAt.Equal(now) {
 		t.Fatal("backoff bypass")
 	}
-	// Native dispatch also preserves the shared thirty-minute failure backoff.
-	_ = RefreshNative(ctx, p, now.Add(39*time.Minute))
-	if !loadAntigravityState(p.Cache).Good.ObservedAt.Equal(now) {
-		t.Fatal("shared native backoff bypassed")
-	}
-	_ = RefreshNative(ctx, p, now.Add(40*time.Minute))
-	if !loadAntigravityState(p.Cache).Good.ObservedAt.Equal(now.Add(40 * time.Minute)) {
+	// #3219: native dispatch waits the reader's own ten minutes, not a fixed thirty.
+	_ = RefreshNative(ctx, p, now.Add(20*time.Minute))
+	if !loadAntigravityState(p.Cache).Good.ObservedAt.Equal(now.Add(20 * time.Minute)) {
 		t.Fatal("legacy recovery blocked")
 	}
 	// Explicit generations isolate both cache-only, throttled and failed reads.

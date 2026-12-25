@@ -50,7 +50,7 @@ extension ReaderCauseTable {
         }
         // WP-16 / SET-9-51: the cause sentence is the card's (`entry`); only the action and target are the row's own.
         guard let card else { return fix }
-        return .init(reason: card.reason, action: fix.action, target: fix.target, appTool: fix.appTool, alternateKey: fix.alternateKey)
+        return .init(reason: card.reason, action: fix.action, target: fix.target, isInformational: fix.isInformational, appTool: fix.appTool, alternateKey: fix.alternateKey)
     }
 
     private static func rowFix(code rawCode: String, tool: String?, toolName: String?, keyEntryAvailable: Bool) -> RowFixEntry? {
@@ -119,9 +119,9 @@ extension ReaderCauseTable {
             else { reason = .init("Install the tool, or make sure it runs from a terminal", "安装这个工具，或确认它在命令行里能运行") }
             return .init(reason: reason, action: .init("Open install page", "打开安装页面"), target: .installTool)
         case "runtime_missing" where (tool ?? "").lowercased() == "antigravity":
-            // The app is not open (no Node.js involved): the row's button opens Antigravity.
-            return .init(reason: .init("Antigravity is not running, or its local service was not found", "没有检测到运行中的 Antigravity"),
-                         action: .init("Open Antigravity", "打开 Antigravity"), target: .openTool)
+            // The app is not open (no Node.js involved): a plain fact, no error and no attention flag (D943).
+            return .init(reason: .init("Open Antigravity to read the quota", "打开 Antigravity 后读取额度"),
+                         action: .init("Open Antigravity", "打开 Antigravity"), target: .openTool, isInformational: true)
         case "runtime_missing":
             return .init(reason: .init("Node.js is required", "需要运行环境"),
                          action: .init("Install Node.js", "安装运行环境"), target: .installNode)

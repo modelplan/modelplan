@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 
+/// What a login item macOS cannot find tells its owner to do, in both Settings windows.
+public enum SettingsLoginGuidance {
+    public static let howTo = SettingsText("Drag ModelPlan into the Applications folder, then reopen it from there.",
+                                           "把 ModelPlan 拖到“应用程序”文件夹，然后从那里重新打开。")
+}
+
 @MainActor final class SettingsNativeRow: NSStackView {
     let key: SettingKey
     let titleLabel = NSTextField(labelWithString: "")
@@ -343,14 +349,7 @@ import AppKit
             ? SettingsWords.text("Update service available", "更新服务可用", language)
             : SettingsWords.text("Update service unavailable", "更新服务不可用", language)
         case .opening, .countdown: status = holdAvailable ? "" : SettingsWords.text("Currently opens quickly", "当前使用快速打开", language)
-        case .notificationConsent:
-            switch context.notificationAuthorization {
-            case .notDetermined: status = SettingsWords.text("System permission not requested", "尚未请求系统权限", language)
-            case .authorized: status = SettingsWords.text("System permission authorized", "系统权限已允许", language)
-            case .provisional: status = SettingsWords.text("System permission provisional", "系统为临时授权", language)
-            case .denied: status = SettingsWords.text("System permission denied", "系统权限被拒绝", language)
-            case .unavailable: status = SettingsWords.text("System notifications unavailable", "系统通知不可用", language)
-            }
+        case .notificationConsent: status = context.notificationAuthorization.settingsStatus.value(language)
         default: status = ""
         }
         if !status.isEmpty {
@@ -456,10 +455,7 @@ import AppKit
     private var loginHowShown = false
     @objc private func toggleLoginHow() { loginHowShown.toggle(); loginHowLabel.isHidden = !loginHowShown }
     /// G3-69 / D87: no self-move (signing risk); the app only says what to do.
-    static func loginHowTo(language: SettingsLanguage) -> String {
-        SettingsWords.text("Drag ModelPlan into the Applications folder, then reopen it from there.",
-                           "把 ModelPlan 拖到“应用程序”文件夹，然后从那里重新打开。", language)
-    }
+    static func loginHowTo(language: SettingsLanguage) -> String { SettingsLoginGuidance.howTo.value(language) }
     static func loginStatus(_ state: LoginServiceState, notInApplications: Bool = false, translocated: Bool = false, failureReason: String? = nil, language: SettingsLanguage) -> String {
         if let failureReason, state != .enabled {
             return SettingsWords.text("Couldn't turn on Open at login: \(failureReason) Use Open Login Items below.",

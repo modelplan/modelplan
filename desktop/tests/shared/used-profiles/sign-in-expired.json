@@ -229,7 +229,7 @@
    "pending": {
     "mark": {
      "today": "none",
-     "waitsFor": "the #3020 Glance table is not implemented: a kept reading after a failure the user must fix shows its read time and no \"?\", also on the #2990 branch"
+     "waitsFor": "#3320: a kept reading after a failure the user must fix shows its read time and no \"?\""
     }
    }
   },
@@ -245,7 +245,7 @@
    "pending": {
     "value": {
      "today": "",
-     "waitsFor": "the #3020 widget table is not implemented: the kept number should stand beside \"?\", and the widget draws \"?\" alone, also on the #2990 branch"
+     "waitsFor": "#3051: the kept number should stand beside \"?\", and the widget draws \"?\" alone"
     }
    }
   },
@@ -265,16 +265,6 @@
    "want": {
     "shown": "yes",
     "state": "failed"
-   },
-   "pending": {
-    "shown": {
-     "today": "no",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    },
-    "state": {
-     "today": "",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    }
    }
   },
   {
@@ -285,20 +275,6 @@
     "shown": "yes",
     "mark": "question",
     "value": "Sign-in expired"
-   },
-   "pending": {
-    "shown": {
-     "today": "no",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    },
-    "mark": {
-     "today": "",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    },
-    "value": {
-     "today": "",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    }
    }
   },
   {
@@ -309,20 +285,6 @@
     "shown": "yes",
     "mark": "question",
     "value": "—"
-   },
-   "pending": {
-    "shown": {
-     "today": "no",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    },
-    "mark": {
-     "today": "",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    },
-    "value": {
-     "today": "",
-     "waitsFor": "no open repair: #2990 (D943) keeps such a place, but its branch still drops it once the last window has reset"
-    }
    }
   },
   {
@@ -342,16 +304,6 @@
    "want": {
     "shown": "yes",
     "state": "failed"
-   },
-   "pending": {
-    "shown": {
-     "today": "no",
-     "waitsFor": "#2990: D943 keeps the place of a subscription that was read before and needs the user"
-    },
-    "state": {
-     "today": "",
-     "waitsFor": "#2990: D943 keeps the place of a subscription that was read before and needs the user"
-    }
    }
   },
   {
@@ -361,16 +313,6 @@
    "want": {
     "shown": "yes",
     "mark": "question"
-   },
-   "pending": {
-    "shown": {
-     "today": "no",
-     "waitsFor": "#2990: D943 keeps the place of a subscription that was read before and needs the user"
-    },
-    "mark": {
-     "today": "",
-     "waitsFor": "#2990: D943 keeps the place of a subscription that was read before and needs the user"
-    }
    }
   },
   {
@@ -380,16 +322,6 @@
    "want": {
     "shown": "yes",
     "mark": "question"
-   },
-   "pending": {
-    "shown": {
-     "today": "no",
-     "waitsFor": "#2990: D943 keeps the place of a subscription that was read before and needs the user"
-    },
-    "mark": {
-     "today": "",
-     "waitsFor": "#2990: D943 keeps the place of a subscription that was read before and needs the user"
-    }
    }
   }
  ],

@@ -90,7 +90,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     didSet { if shutterTask == nil { (window as? CockpitPanel)?.pendingTopDrop = 0 } }
   }
   var dragStart: (point: CGPoint, frame: CGRect, detached: Bool)?
-  var dragRegion: CockpitTitleDrag?
+  var dragRegion: CockpitWindowDragArea?
   /// CKP-SHELL-33: the drag has been outside the catch zone since it tore off, and the rack is now reaching for it.
   var dragArmed = false, dragCatching = false
   /// CKP-SHELL-33: this open came from the menu bar icon, so an attached close reverses the rack-first open.
