@@ -92,6 +92,7 @@ type Server struct {
 	unreadTimer                                     *time.Timer
 	unreadAcknowledged                              bool  // the user's own change: sent even while updates are held
 	viewBeforeQuery                                 *View // last refreshed view, for control notifications and quiet time
+	replied                                         Stamp // newest consent state a reply announced; no older view is adopted after it
 	viewToken                                       any   // what view was built from, for a ViewReuse backend (WP-17)
 	noticeSettings                                  *wire.DesktopNoticeSettings
 	notices                                         noticeState
@@ -335,6 +336,21 @@ func (s *Server) errorMessage(id wire.ID, code int) wire.Failure {
 		id = wire.ID(`null`)
 	}
 	return wire.Failure{JSONRPC: wire.JSONRPC, ID: id, Error: wire.RPCError{Code: code, Message: wire.ErrorName(code), Data: info}}
+}
+
+// olderThan compares generations of one store. Epochs have no order.
+func (a Stamp) olderThan(b Stamp) bool { return a.Epoch == b.Epoch && a.Generation < b.Generation }
+
+// reply queues a control reply. A grant's reply can announce a generation the view has not reached;
+// recording it in the same step keeps an older view, still being read, from being announced after it.
+func (s *Server) reply(value any, stamp Stamp) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A replayed receipt can carry an earlier generation or store: it never lowers the mark.
+	if stamp.Epoch == s.view.Stamp.Epoch && (s.replied.Epoch != stamp.Epoch || s.replied.olderThan(stamp)) {
+		s.replied = stamp
+	}
+	s.out.controlMessage(value)
 }
 func (s *Server) sendError(id wire.ID, code int) { s.out.controlMessage(s.errorMessage(id, code)) }
 func envelope[T any](session string, stamp Stamp, scopes []string, data T) wire.Envelope[T] {
@@ -679,7 +695,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 					message.Error.Data.ConsentGeneration = &authoritative.stamp.Generation
 				}
 			}
-			s.out.controlMessage(message)
+			s.reply(message, authoritative.stamp)
 			return
 		}
 
@@ -725,7 +741,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 				s.sendError(r.ID, errorCode(err))
 			}
 		} else {
-			s.out.controlMessage(success(session, r.ID, reply.Stamp, reply.Scopes, reply.Data))
+			s.reply(success(session, r.ID, reply.Stamp, reply.Scopes, reply.Data), reply.Stamp)
 		}
 
 	}()
@@ -800,8 +816,12 @@ func (s *Server) initialize(r wire.Request) {
 			s.config.Exclude(*p.DoNotRead)
 		}
 		caps := s.capabilities()
+		// A refresh may have announced a newer view since the read above.
+		s.mu.Lock()
+		v = s.view
 		s.out.controlMessage(success(p.SessionID, r.ID, v.Stamp, nil, wire.InitializeResult{ProtocolVersion: wire.ProtocolVersion, ServerVersion: s.config.Version, Capabilities: caps}))
 		s.out.controlMessage(notification(p.SessionID, "engine/health", v.Stamp, nil, v.Health))
+		s.mu.Unlock()
 		if s.config.SessionStarted != nil {
 			s.config.SessionStarted()
 		}
@@ -987,7 +1007,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 		return nil
 	}
 	current := s.view
-	if v.Stamp.Epoch == current.Stamp.Epoch && v.Stamp.Generation < current.Stamp.Generation {
+	if v.Stamp.olderThan(current.Stamp) || v.Stamp.olderThan(s.replied) {
 		s.mu.Unlock()
 		return ProtocolError{wire.CodeConsentChanged}
 	}
@@ -1044,13 +1064,16 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			delete(s.credentials, key)
 		}
 	}
-	s.mu.Unlock()
+	// Queued before mu is released, so no reply with a newer generation gets between.
 	if consentChanged {
 		s.out.controlMessage(notification(session, "consent/changed", v.Stamp, nil, v.Consent))
-		s.resumeDeferredCredentials()
 	}
 	if healthChanged {
 		s.out.controlMessage(notification(session, "engine/health", v.Stamp, nil, v.Health))
+	}
+	s.mu.Unlock()
+	if consentChanged {
+		s.resumeDeferredCredentials()
 	}
 	if held && !showAtOnce(old, v) {
 		return nil // rowsPending sends it when the wait ends
