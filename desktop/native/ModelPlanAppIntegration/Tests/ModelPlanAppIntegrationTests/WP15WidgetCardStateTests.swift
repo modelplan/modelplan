@@ -768,7 +768,9 @@ actor WP15Engine: EngineClient {
             var week = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 0,
                                             resetsAt: reset, durationSeconds: 604_800)
             week.validity = .retained(observedAt: base.addingTimeInterval(-1800), until: reset)
-            let input = DockInstrumentInput(id: "kept", name: "Kept", windows: [week])
+            var input = DockInstrumentInput(id: "kept", name: "Kept", windows: [week])
+            // A kept value is admitted only on a stale source.
+            input.dataState = .stale
             let row = DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro", cardReadingState: .stale)
             let content = try await suppliedCard(row, language: language)
             XCTAssertEqual(content.rows.first?.value, en ? "Weekly was 0%" : "周额上次剩 0%")

@@ -37,6 +37,36 @@ import ModelPlanSettings
         XCTAssertNil(try DockInstrumentProjection.evaluate(input, now: now.addingTimeInterval(200)).remainingPercent,
                      "The value remains time-fenced even before a new row is delivered")
     }
+    /// #2088 / #2392: the adapter rebuilds each row, and the widget reads these facts from the rebuilt one.
+    func testTheRebuiltRowKeepsTheFactsTheWidgetReads() throws {
+        let base = fixture()
+        var row = try XCTUnwrap(base.snapshot.presentationRows["member"])
+        row.mayRunOverWindowIDs = ["weekly"]
+        row.lastingWindowIDs = ["weekly", "session"]
+        row.widgetRefill = TEWidgetRefillFact(windowID: "weekly", at: now)
+        row.payAsYouGo = true
+        row.paidToday = "$1.00"
+        let content = DockContent(snapshot: .init(inputs: base.snapshot.inputs, subscriptions: base.snapshot.subscriptions,
+                                                  presentationRows: ["member": row]))
+        func rebuilt(_ proofs: [HostVerifiedWindowFact]) throws -> DockContent {
+            try HostVerifiedWindowAdapter.apply(content, proofs: proofs, now: now, sourceToken: 1, sourceIsCurrent: { $0 == 1 })
+        }
+        let proved = try rebuilt([proof()])
+        let kept = try XCTUnwrap(proved.snapshot.presentationRows["member"])
+        XCTAssertEqual(kept.mayRunOverWindowIDs, ["weekly"])
+        XCTAssertEqual(kept.lastingWindowIDs, ["weekly"], "a forecast holds for a proven window only")
+        XCTAssertEqual(kept.widgetRefill?.windowID, "weekly")
+        XCTAssertTrue(kept.payAsYouGo)
+        XCTAssertEqual(kept.paidToday, "$1.00")
+        let unproved = try XCTUnwrap(try rebuilt([]).snapshot.presentationRows["member"])
+        XCTAssertTrue(unproved.lastingWindowIDs.isEmpty)
+        XCTAssertNil(unproved.widgetRefill)
+        let held = try XCTUnwrap(HostHeldContent.make(proved, now: now)?.snapshot.presentationRows["member"])
+        XCTAssertTrue(held.payAsYouGo)
+        XCTAssertEqual(held.mayRunOverWindowIDs, ["weekly"])
+        XCTAssertNil(held.widgetRefill)
+    }
+
     func testAtDeadlineCannotReviveTheWindow() throws {
         XCTAssertThrowsError(try HostVerifiedWindowAdapter.apply(fixture(), proofs: [proof(until: now)], now: now, sourceToken: 1, sourceIsCurrent: { $0 == 1 }))
         let original = fixture(source: .fresh)
