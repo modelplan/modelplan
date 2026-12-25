@@ -92,8 +92,23 @@ function resolve(pr, repo, stacks, pulls) {
   return known({ id: stack.id, number: stack.number, trunk: stack.base.ref, members, landed });
 }
 
+// Which head owns the commits two heads share (#3342). A merge's first parent is the branch that merged, so the owner has
+// the newest shared commits on its own first-parent line, and the follower has no shared commit on its line: all of them
+// came in through a merge. Anything else, such as a branch cut from the other, proves no direction.
+function owns(shared, ownerSha, followerSha, commits) {
+  const firstParents = (head) => {
+    const parents = commits.parents(head), line = new Set();
+    for (let sha = head; parents.has(sha); sha = parents.get(sha)[0]) line.add(sha);
+    return { parents, line };
+  };
+  const owner = firstParents(ownerSha), follower = firstParents(followerSha);
+  const older = new Set(shared.flatMap((sha) => owner.parents.get(sha)));
+  return shared.every((sha) => !follower.line.has(sha) && (older.has(sha) || owner.line.has(sha)));
+}
+
 // Look for shared history even when the other PR has moved past the copied commits. A strict
 // descendant is downstream. A recorded successor also stays downstream while it catches up.
+// The proven owner of shared commits passes; the head that took them is refused until the owner is on main.
 function dependencies(pr, stack, pulls, commits) {
   const index = stack?.members.findIndex((m) => m.number === pr.number) ?? -1;
   const parent = index > 0 ? stack.members[index - 1] : null;
@@ -103,25 +118,40 @@ function dependencies(pr, stack, pulls, commits) {
   const inherited = parent ? commits(parent.sha) : new Set();
   const own = [...head].filter((sha) => !inherited.has(sha));
   if (!own.length) return null;
+  let undirected = null;
   for (const other of pulls) {
     if (other.number === pr.number || other.number === parent?.number || successors.has(other.number)) continue;
     const foreign = commits(other.head.sha);
     if (other.head.sha !== pr.head.sha && foreign.has(pr.head.sha)) continue;
-    if (own.some((sha) => foreign.has(sha))) {
-      return fail(`undeclared dependency #${other.number}; retarget as a native stack layer or drop its commits`);
+    const shared = own.filter((sha) => foreign.has(sha));
+    if (!shared.length || owns(shared, pr.head.sha, other.head.sha, commits)) continue;
+    // Name the owner even when another follower of it, which shares the same commits, is listed first.
+    if (owns(shared, other.head.sha, pr.head.sha, commits)) {
+      return fail(`undeclared dependency #${other.number}: waits for it, this head merged its commits; land it first or drop them`);
     }
+    undirected ??= fail(`undeclared dependency #${other.number}; retarget as a native stack layer or drop its commits`);
   }
-  return null;
+  return undirected;
 }
 
 // Git results are immutable for the same main and head commits. API membership is read live.
 export function commitReader(cwd, main, cache = new Map()) {
   if (G.git(cwd, ["rev-parse", "--is-shallow-repository"]).trim() !== "false") throw new Error("full Git history required");
-  return (head) => {
+  const read = (head) => {
     const key = `${main}:${head}`;
     if (!cache.has(key)) cache.set(key, G.commitsOnlyIn(cwd, head, main));
     return cache.get(key);
   };
+  // The same commits with their parents, in order. Only heads that share commits are asked.
+  read.parents = (head) => {
+    const key = `parents:${main}:${head}`;
+    if (!cache.has(key)) {
+      const lines = G.git(cwd, ["rev-list", "--parents", head, `^${main}`]).split("\n").filter(Boolean);
+      cache.set(key, new Map(lines.map((line) => line.split(" ")).map(([sha, ...parents]) => [sha, parents])));
+    }
+    return cache.get(key);
+  };
+  return read;
 }
 
 async function membership(gh, repo, pr, pulls) {

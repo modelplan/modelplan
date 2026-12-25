@@ -264,6 +264,132 @@ test("undeclared history fails at the gate and repo-checks even after the foreig
     /undeclared dependency #10/);
 });
 
+// #3342: no stack, every PR on main. Branches start from main, so only the merges made here share commits.
+async function unstacked(t) {
+  const f = await fixture(t);
+  f.stacks.length = 0;
+  f.child.base = ref("main", f.main);
+  const start = (pr, name, from = f.main) => {
+    f.branch(name, from);
+    pr.head = ref(name, f.commit(`${name} work`));
+    return pr;
+  };
+  // A merge made on the PR's own branch, so its own work stays the first parent.
+  const take = (pr, from) => {
+    f.git("switch", pr.head.ref);
+    f.git("merge", "--no-ff", "--no-edit", from);
+    pr.head = ref(pr.head.ref, f.git("rev-parse", "HEAD"));
+  };
+  const advance = (pr) => {
+    f.git("switch", pr.head.ref);
+    pr.head = ref(pr.head.ref, f.commit(`${pr.head.ref} moves on`));
+  };
+  const moveMain = (from) => {
+    f.git("switch", "main");
+    if (from) f.git("merge", "--no-ff", "--no-edit", from);
+    else f.commit("main moves on");
+    f.git("update-ref", "refs/remotes/origin/main", "main");
+  };
+  const verdict = async (pr) => {
+    try {
+      await run(process.execPath, [script("native-stacks"), String(pr.number), pr.head.sha], { cwd: f.cwd, env: f.env });
+      return "pass";
+    } catch (e) {
+      return e.stderr.trim();
+    }
+  };
+  return { ...f, start, take, advance, moveMain, verdict };
+}
+
+const waits = (pr, owner) => `PR #${pr.number}: undeclared dependency #${owner.number}: waits for it, this head merged its commits; land it first or drop them`;
+const both = (pr, other) => `PR #${pr.number}: undeclared dependency #${other.number}; retarget as a native stack layer or drop its commits`;
+
+for (const [name, pick] of [["lower", (f) => [f.parent, f.child]], ["higher", (f) => [f.child, f.parent]]]) {
+  test(`the owner of merged commits passes and the follower waits for it (owner has the ${name} number)`, async (t) => {
+    const f = await unstacked(t);
+    const [owner, follower] = pick(f);
+    f.start(owner, "owner");
+    f.start(follower, "follower");
+    f.take(follower, "owner");
+    assert.equal(await f.verdict(owner), "pass");
+    assert.equal(await f.verdict(follower), waits(follower, owner));
+    // A merge of main is enough to move the owner past the copied commits.
+    f.moveMain();
+    f.take(owner, "main");
+    assert.equal(await f.verdict(owner), "pass");
+    assert.equal(await f.verdict(follower), waits(follower, owner));
+    assert.deepEqual(states(await f.evaluate("--pr", owner.number)), ["success"]);
+    const refused = await f.evaluate("--pr", follower.number);
+    assert.deepEqual(states(refused), ["failure"]);
+    assert.match(refused[0].description, new RegExp(`#${owner.number}: waits for it`));
+    assert.ok(refused[0].description.endsWith("drop them"), "the status description is not cut");
+    f.moveMain("owner");
+    assert.equal(await f.verdict(follower), "pass");
+  });
+}
+
+test("two followers of one owner both wait for the owner, not for each other", async (t) => {
+  const f = await unstacked(t);
+  const owner = pull(12, ref("owner", f.main), ref("main", f.main));
+  f.prs.push(owner);
+  f.start(owner, "owner");
+  for (const [pr, name] of [[f.parent, "first"], [f.child, "second"]]) {
+    f.start(pr, name);
+    f.take(pr, "owner");
+  }
+  f.advance(owner);
+  assert.equal(await f.verdict(owner), "pass");
+  assert.equal(await f.verdict(f.parent), waits(f.parent, owner));
+  assert.equal(await f.verdict(f.child), waits(f.child, owner));
+  // Without the owner nothing tells the two apart.
+  f.prs.pop();
+  assert.equal(await f.verdict(f.parent), both(f.parent, f.child));
+  assert.equal(await f.verdict(f.child), both(f.child, f.parent));
+});
+
+test("shared commits with no clear direction refuse both", async (t) => {
+  const shapes = {
+    "one branch cut from the other, which moved on": (f, a, b) => {
+      f.start(b, "b", a.head.sha);
+      f.advance(a);
+    },
+    "cut from the other, then merged its newer commits": (f, a, b) => {
+      f.start(b, "b", a.head.sha);
+      f.advance(a);
+      f.take(b, "a");
+      f.advance(a);
+    },
+    "each merged the other": (f, a, b) => {
+      f.start(b, "b");
+      f.take(a, "b");
+      f.take(b, a.head.sha);
+      f.advance(a);
+    },
+  };
+  for (const [name, shape] of Object.entries(shapes)) {
+    await t.test(name, async (t) => {
+      const f = await unstacked(t);
+      const a = f.start(f.parent, "a");
+      shape(f, a, f.child);
+      assert.equal(await f.verdict(a), both(a, f.child));
+      assert.equal(await f.verdict(f.child), both(f.child, a));
+    });
+  }
+});
+
+test("two layers of a native stack are judged as before", async (t) => {
+  const f = await unstacked(t);
+  f.stacks.push(f.parent, f.child);
+  f.child.base = f.parent.head;
+  f.child.head = ref("upper", f.git("rev-parse", "upper"));
+  assert.equal(await f.verdict(f.parent), "pass");
+  assert.equal(await f.verdict(f.child), "pass");
+  f.advance(f.parent);
+  f.child.base = f.parent.head;
+  assert.equal(await f.verdict(f.parent), "pass");
+  assert.equal(await f.verdict(f.child), "PR #11: #11 does not contain current parent #10; update the stack");
+});
+
 test("an otherwise native child cannot also contain a second open branch", async (t) => {
   const f = await fixture(t);
   // An already-open independent PR can be imported with a merge even if the native parent is correct.
