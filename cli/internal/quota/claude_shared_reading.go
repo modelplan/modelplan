@@ -220,6 +220,24 @@ func (s ccSnapshot) binding(p ccPool) *Binding {
 	return &Binding{Ref: id.Ref, Status: "verified", Basis: "claude-config", ObservedAt: id.ObservedAt}
 }
 
+// claudeAccountKeys name a Claude account as the saved-login reader's metadata does.
+type claudeAccountKeys struct{ account, organization string }
+
+// claudeStandIn: after a failed login read, the status line's reading of the same account stands in
+// for the retained login reading it is newer than (#3232; Pulse ClaudeCodeUsageService.fetch(source:)
+// shows what its status line captured when the usage request failed). The whole reading is replaced,
+// never merged with the retained one; the subscription and plan stay, as they name the same account.
+func claudeStandIn(login Account, e readerEntry, line *Account, now time.Time) (Account, bool) {
+	if line == nil || e.Status == "ok" || e.Status == "busy" || !line.ObservedAt.After(e.Account.ObservedAt) ||
+		line.signedInAs != (claudeAccountKeys{e.Metadata.AccountKey, e.Metadata.OrganizationKey}) || e.Metadata.AccountKey == "" ||
+		!slices.ContainsFunc(line.Windows, func(w Window) bool { return displayWindowCurrent(w, line.ObservedAt, now) }) {
+		return login, false
+	}
+	a := *line
+	a.Subscription, a.Plan, a.ReportedModels, a.standsFor = login.Subscription, login.Plan, login.ReportedModels, e.ProfileKey
+	return a, true
+}
+
 // endpointOf is the endpoint of a session whose harness entry is gone, from its newest reading. ok is
 // false when it was on an endpoint that has no windows here: the latest writer's are not its own. A
 // session whose reading was dropped after it ran on a custom endpoint is not answered either, nor is
