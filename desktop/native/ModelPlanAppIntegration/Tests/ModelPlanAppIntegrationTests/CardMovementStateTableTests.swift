@@ -11,6 +11,7 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanShell
+import ModelPlanShellInterface
 @_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
 
 private actor CardMovementEngine: EngineClient {
@@ -64,8 +65,9 @@ private enum CardMovementPlace { case right, left, floating }
         let pointer: CardMovementPointer, clock: CardMovementClock, ids: [String]
     }
 
-    /// Three subscriptions, or with `removed` the later view in which none is left.
-    private func rows(removed: Bool = false) throws -> WireRowsSnapshot {
+    /// Three subscriptions, or with `removed` the later view in which none is left. With `twoQuotas` the second one has
+    /// a five-hour quota beside the weekly one, so its card is taller than the others.
+    private func rows(removed: Bool = false, twoQuotas: Bool = false) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
@@ -90,7 +92,16 @@ private enum CardMovementPlace { case right, left, floating }
                 windows[0]["current"] = true; windows[0]["observedAt"] = observed
                 windows[0]["resetsAt"] = reset; windows[0]["validUntil"] = reset
                 windows[0].removeValue(forKey: "modelScope")
-                copy["windows"] = [windows[0]]; copy["route"] = "runtime_rpc"; copy["observedAt"] = observed
+                var quotas = [windows[0]]
+                if twoQuotas, order == 1 {
+                    var short = windows[0]
+                    short["id"] = "short"; short["role"] = "session"; short["durationSeconds"] = 18_000
+                    short["limitKey"] = "five_hour"; short["remainingPercent"] = 80
+                    let soon = ISO8601DateFormatter().string(from: Date().addingTimeInterval(2 * 3600))
+                    short["resetsAt"] = soon; short["validUntil"] = soon
+                    quotas.append(short)
+                }
+                copy["windows"] = quotas; copy["route"] = "runtime_rpc"; copy["observedAt"] = observed
             }
             row["accounts"] = [copy]
             return row
@@ -114,7 +125,7 @@ private enum CardMovementPlace { case right, left, floating }
     }
 
     /// The TE widget, on the right edge unless `place` says else, with three cells and no card.
-    private func widget(reduceMotion: Bool, place: CardMovementPlace = .right) async throws -> Shown {
+    private func widget(reduceMotion: Bool, place: CardMovementPlace = .right, twoQuotas: Bool = false) async throws -> Shown {
         try setSystemReduceMotionOff()
         XCTAssertFalse(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                        "the test sets the system's Reduce Motion off to see the card move")
@@ -126,7 +137,7 @@ private enum CardMovementPlace { case right, left, floating }
             if place == .floating { p.dockFloating = true; p.dockFloatingSpot = SettingsDockFloating(x: 700, ratio: 0.5) }
             p.motion = reduceMotion ? .on : .off; for _ in 0..<16 { p.onboarding.next() }
         }
-        let snapshot = try rows()
+        let snapshot = try rows(twoQuotas: twoQuotas)
         let clock = CardMovementClock(), pointer = CardMovementPointer()
         var engine: CardMovementEngine?
         let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
@@ -206,12 +217,31 @@ private enum CardMovementPlace { case right, left, floating }
         return window.convertToScreen(shown.view.convert(anchor, to: nil))
     }
 
-    /// The plate fills the card's window, so the window's shadow is the plate's.
+    /// The plate fills the card's window, and the shadow panel lies around that window, so the shadow is the plate's.
     private func assertPlateFillsWindow(_ panel: NSPanel, _ shown: Shown, _ message: String) throws {
         let plate = try XCTUnwrap(shown.dock.cardPlateForChecks, message)
         XCTAssertEqual(plate.maxY, panel.frame.maxY, accuracy: 0.5, message)
         XCTAssertEqual(plate.height, panel.frame.height, accuracy: 0.5, message)
-        XCTAssertTrue(panel.hasShadow, message)
+        try assertShadowAroundCard(panel, shown, message)
+    }
+
+    /// #2981: the TE card's shadow is a panel of its own. It lies under the card's window, at its place and its size.
+    private func assertShadowAroundCard(_ panel: NSPanel, _ shown: Shown, _ message: String) throws {
+        XCTAssertFalse(panel.hasShadow, "\(message): the window server draws no second shadow")
+        let shadow = try XCTUnwrap(shown.dock.cardShadow, message)
+        XCTAssertTrue(shadow.parent === panel, "\(message): the shadow lies under the card")
+        XCTAssertTrue(panel.isVisible && shadow.isVisible, "\(message): the card and its shadow are both on screen")
+        let margin = TEOuterShadowPanel.Cast.window(dark: false).margin
+        let around = shadow.frame.insetBy(dx: margin, dy: margin)
+        let body = try XCTUnwrap(shadow.casts[0].shadowPath?.boundingBoxOfPath, message)
+        XCTAssertEqual(body.minX, margin, accuracy: 0.5, message)
+        XCTAssertEqual(body.minY, margin, accuracy: 0.5, message)
+        for (found, wanted) in [(around, panel.frame), (body.offsetBy(dx: shadow.frame.minX, dy: shadow.frame.minY), panel.frame)] {
+            XCTAssertEqual(found.minX, wanted.minX, accuracy: 0.5, "\(message): the shadow's left side")
+            XCTAssertEqual(found.minY, wanted.minY, accuracy: 0.5, "\(message): the shadow's bottom")
+            XCTAssertEqual(found.width, wanted.width, accuracy: 0.5, "\(message): the shadow's width")
+            XCTAssertEqual(found.height, wanted.height, accuracy: 0.5, "\(message): the shadow's height")
+        }
     }
 
     /// The card of the first cell is open and the pointer goes on to each of `next`, the later ones while the card is
@@ -329,6 +359,7 @@ private enum CardMovementPlace { case right, left, floating }
         XCTAssertEqual(shown.dock.interactionEnvironment().hoverDelay, DockWidgetSpec.triangleMax)
         XCTAssertEqual(card(at: since + 0.219), shown.ids[1], "heading for the card: it stays")
         XCTAssertNil(shown.dock.cardMoveForChecks, "and does not move")
+        try assertShadowAroundCard(panel, shown, "heading for the card")
         XCTAssertEqual(card(at: since + 0.221), shown.ids[2], "at most 220 ms")
 
         since = shown.clock.elapsed
@@ -373,6 +404,60 @@ private enum CardMovementPlace { case right, left, floating }
             XCTAssertEqual(faded?.duration ?? 0, row.reducedSeconds, accuracy: 1e-9)
         }
     }
+
+    /// #3048 with the shadow panel of #2981: on every frame the shadow lies around the card's window. AppKit moves a
+    /// child window with its owner but never resizes it, so the second card here is taller than the other two.
+    private func shadowFollows(reduceMotion: Bool, place: CardMovementPlace) async throws {
+        let label = "[\(place), Reduce Motion \(reduceMotion)]"
+        let shown = try await widget(reduceMotion: reduceMotion, place: place, twoQuotas: true)
+        var now = 100.0
+        shown.dock.cardMoveNow = { now }
+
+        try await point(at: shown.ids[0], shown)
+        let panel = try XCTUnwrap(shown.dock.cardPanelForChecks), shadow = try XCTUnwrap(shown.dock.cardShadow)
+        let layer = try XCTUnwrap(shadow.contentView?.layer)
+        try assertShadowAroundCard(panel, shown, "\(label) opening")
+        XCTAssertEqual(layer.opacity, 1, label)
+        XCTAssertEqual(layer.animation(forKey: "te.shadow.fade")?.duration ?? 0,
+                       try XCTUnwrap(animation("te.drawer.opacity", shown)).duration, accuracy: 1e-9, "\(label): comes in with the card")
+        XCTAssertEqual(layer.mask == nil, reduceMotion, "\(label): shows no more of the outline than the drawer shows of the card")
+
+        for index in [1, 2, 1] {
+            let from = panel.frame
+            try await point(at: shown.ids[index], shown)
+            try assertShadowAroundCard(panel, shown, "\(label) cell \(index), first frame")
+            if !reduceMotion {
+                let to = try XCTUnwrap(shown.dock.cardMoveForChecks, label).to
+                XCTAssertGreaterThan(abs(to.height - from.height), 4, "\(label): the card changes its height on the way")
+                // The last pass turns round on the way: the third cell is left before the card is there.
+                for step in 1...(index == 2 ? 5 : 20) {
+                    now += 0.008
+                    shown.dock.stepCardMove()
+                    try assertShadowAroundCard(panel, shown, "\(label) cell \(index), step \(step)")
+                }
+                XCTAssertEqual(shown.dock.cardMoveForChecks == nil, index != 2, label)
+            }
+            XCTAssertEqual(layer.opacity, 1, label)
+        }
+
+        let closing = try await leave(shown)
+        if reduceMotion {
+            XCTAssertNil(closing, label)
+        } else {
+            XCTAssertEqual(layer.opacity, 0, "\(label): goes with the card")
+            XCTAssertEqual(layer.animation(forKey: "te.shadow.fade")?.duration ?? 0, try XCTUnwrap(closing).duration,
+                           accuracy: 1e-9, "\(label): goes in the card's time")
+        }
+        for _ in 0..<200 where shown.dock.cardPlateForChecks != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(panel.isVisible, "\(label): the card is gone")
+        XCTAssertFalse(shadow.isVisible, "\(label): and no shadow is left")
+        XCTAssertNil(shadow.parent, label)
+    }
+
+    func testTheShadowFollowsTheCard() async throws {
+        for place in [CardMovementPlace.right, .left, .floating] { try await shadowFollows(reduceMotion: false, place: place) }
+    }
+    func testTheShadowFollowsTheCardUnderReduceMotion() async throws { try await shadowFollows(reduceMotion: true, place: .right) }
 
     /// #2981: a drawer closes with its shadow faded out. The reason card of a widget with nothing to read is placed
     /// without opening a drawer, and has its shadow all the same.

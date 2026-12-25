@@ -2266,7 +2266,9 @@ struct DockHelpInteraction: Equatable {
         detachedShadow = shadow
         shadow.place(under: panel, radius: 9, cast: .floatingWidget)
     }
-    private func placeCardShadow(opensDrawer: Bool) {
+    /// The card's shadow around the card's window where it is now. The TE card wears the shadow of the other TE
+    /// windows; any other card takes the window server's.
+    private func placeCardShadow() {
         guard let cardPanel else { return }
         cardPanel.hasShadow = !usesTEWidget
         guard usesTEWidget else { cardShadow?.detach(); return }
@@ -2274,13 +2276,13 @@ struct DockHelpInteraction: Equatable {
         cardShadow = shadow
         shadow.place(under: cardPanel, radius: Self.teCardRadius,
                      cast: .window(dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)))
-        if opensDrawer { shadow.fade(to: 1, seconds: cardReducesMotion ? 0.15 : 0.18) }
-        else if let layer = shadow.contentView?.layer, layer.opacity != 1 {
-            // A closed drawer left the shadow faded out; a card placed without one, such as the reason card, has all of it.
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            layer.opacity = 1
-            CATransaction.commit()
-        }
+    }
+    /// A closed drawer left the shadow faded out; a card placed without one, such as the reason card, has all of it.
+    private func showWholeCardShadow() {
+        guard usesTEWidget, let layer = cardShadow?.contentView?.layer, layer.opacity != 1 else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.opacity = 1
+        CATransaction.commit()
     }
     private func orderOutDockPanel() {
         detachedShadow?.detach()
@@ -3567,8 +3569,8 @@ struct DockHelpInteraction: Equatable {
             openTECardDrawer(towardLeft: frame.midX < anchor.midX)
         }
         cardPanel.orderFrontRegardless()
-        // The TE card wears the shadow of the other TE windows; any other card takes the window server's.
-        placeCardShadow(opensDrawer: opensDrawer)
+        placeCardShadow()
+        if opensDrawer { openTECardShadow(towardLeft: frame.midX < anchor.midX) } else { showWholeCardShadow() }
         edge.refresh()
     }
     /// The card panel, its plate and its shadow at `frame`. The words stay at the plate's top.
@@ -3580,6 +3582,9 @@ struct DockHelpInteraction: Equatable {
         card.frame = CGRect(origin: .zero, size: frame.size)
         if cardPanel.contentView !== cardChrome { cardPanel.contentView = cardChrome }
         cardPanel.setFrame(frame, display: true)
+        // In the same step, so the shadow is never at another place or size than the card. A card not on screen yet gets
+        // its shadow once it is.
+        if cardPanel.isVisible { placeCardShadow() }
         card.needsDisplay = true
         cardPanel.displayIfNeeded()
         cardPanel.invalidateShadow()
@@ -3611,6 +3616,19 @@ struct DockHelpInteraction: Equatable {
     private var cardReducesMotion: Bool {
         application?.effective.reduceMotion == true || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
+    private var cardOpenSeconds: TimeInterval { cardReducesMotion ? 0.15 : 0.16 }
+    private static let cardOpenEasing = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+    private static let cardCloseEasing = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
+    /// The part of the card its drawer shows first: the 30 % beside the widget.
+    private static func cardRevealStart(_ size: CGSize, towardLeft: Bool) -> CGRect {
+        CGRect(x: towardLeft ? size.width * 0.7 : 0, y: 0, width: size.width * 0.3, height: size.height)
+    }
+    /// The shadow comes in with the drawer of `openTECardDrawer`, around the part of the card that shows.
+    private func openTECardShadow(towardLeft: Bool) {
+        guard usesTEWidget, let cardPanel else { return }
+        cardShadow?.fade(to: 1, seconds: cardOpenSeconds, timing: Self.cardOpenEasing,
+                         reveal: cardReducesMotion ? nil : Self.cardRevealStart(cardPanel.frame.size, towardLeft: towardLeft))
+    }
     private func openTECardDrawer(towardLeft: Bool) {
         // D24 openCard19: 16 pt from the tile and a 70% edge clip, or a 150 ms opacity-only reveal.
         cardChrome.wantsLayer = true
@@ -3618,8 +3636,7 @@ struct DockHelpInteraction: Equatable {
         guard let root = cardChrome.layer, let face = card.layer else { return }
         root.mask = nil
         face.removeAllAnimations()
-        let duration = cardReducesMotion ? 0.15 : 0.16
-        let easing = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+        let duration = cardOpenSeconds, easing = Self.cardOpenEasing
         let opacity = CABasicAnimation(keyPath: "opacity")
         opacity.fromValue = 0; opacity.toValue = 1
         opacity.duration = duration; opacity.timingFunction = easing
@@ -3634,8 +3651,7 @@ struct DockHelpInteraction: Equatable {
         clip.frame = bounds
         clip.path = CGPath(rect: bounds, transform: nil)
         root.mask = clip
-        let start = CGRect(x: towardLeft ? bounds.width * 0.7 : 0, y: 0,
-                           width: bounds.width * 0.3, height: bounds.height)
+        let start = Self.cardRevealStart(bounds.size, towardLeft: towardLeft)
         let reveal = CABasicAnimation(keyPath: "path")
         reveal.fromValue = CGPath(rect: start, transform: nil); reveal.toValue = clip.path
         reveal.duration = duration; reveal.timingFunction = easing
@@ -3652,17 +3668,18 @@ struct DockHelpInteraction: Equatable {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = face.presentation()?.opacity ?? 1; fade.toValue = 0
         let shift = CABasicAnimation(keyPath: "transform.translation.x")
-        shift.fromValue = 0; shift.toValue = cardPanel.frame.midX < widget.frame.midX ? 6 : -6
+        let slide: CGFloat = cardPanel.frame.midX < widget.frame.midX ? 6 : -6
+        shift.fromValue = 0; shift.toValue = slide
         let animation = CAAnimationGroup()
         fade.duration = 0.11; shift.duration = 0.11
         animation.animations = [fade, shift]
         animation.duration = 0.11
-        animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
+        animation.timingFunction = Self.cardCloseEasing
         animation.fillMode = .forwards
         animation.isRemovedOnCompletion = false
         face.removeAllAnimations()
         face.add(animation, forKey: "te.drawer.close")
-        cardShadow?.fade(to: 0, seconds: 0.12)
+        cardShadow?.fade(to: 0, seconds: 0.11, timing: Self.cardCloseEasing, slide: slide)
         cardDrawerClose = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(110))
             guard !Task.isCancelled else { return }
