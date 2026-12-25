@@ -281,7 +281,7 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
     }
     if (page === 0 && !historyOnly && (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
     if (page === 1 && !facts.usage.some(([id, tokens]) => tokens === 9300 && (historyOnly || id === 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model)))) regression('Local-count Usage model and tokens');
-    if (page === 2 && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Local-count Destination attribution notice');
+    if (page === 2 && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|分不清[^·]*属于哪个账号|无法归到账号/i.test(text))) regression('Local-count Destination attribution notice');
     if (page === 3) {
       // With no subscription, Models is the Quota page's empty block (#1863): nothing is drawn; the counted model keeps its key.
       if (historyOnly) {
@@ -324,7 +324,7 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
         if (scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:30d:unbound:' + provider.source && tokens === unbound)) regression('Historic Usage unbound tokens');
         if (!facts.usageNotice?.some(Boolean)) regression('Historic Usage attribution notice');
       }
-      if (page === 2 && (facts.sessions.includes(ref) || !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text)))) regression('Imported Destination attribution notice');
+      if (page === 2 && (facts.sessions.includes(ref) || !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|分不清[^·]*属于哪个账号|无法归到账号/i.test(text)))) regression('Imported Destination attribution notice');
       if (page === 3) {
         // Outside All nothing of the model may be drawn; in All it must be drawn as used.
         const shown = (scope === 'all' ? facts.usedChart : facts.chart).some(label => label.startsWith(provider.modelName + ' · '));
@@ -343,7 +343,7 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       const imported = variant === 'imported';
       if (facts.sessions.includes(ref)) missing('Destination privacy (' + (imported ? 'imported' : 'older-session') + ' history attributed to account)');
       // Where lists only real session records, so an older session owes no notice there (#2151).
-      if (imported && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
+      if (imported && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|分不清[^·]*属于哪个账号|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
     }
     if (page === 3) {
       // #2098: a model alone is drawn level by level, and a level is "used" only with effort evidence, which a local count
@@ -408,7 +408,7 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
   if (page === 2 && variant === 'unbound') {
     // Unbound sessions must never be displayed as a verified account's activity.
     if (facts.sessions.includes(ref)) missing('Destination privacy (unexpected account attribution)');
-    if (provider.source === 'zcode' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) {
+    if (provider.source === 'zcode' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|分不清[^·]*属于哪个账号|无法归到账号/i.test(text))) {
       missing('Destination attribution notice');
     }
   }

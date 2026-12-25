@@ -78,7 +78,7 @@ test('an ordinary window with no known reset still says so, whatever expiry its 
   for (const role of ['session', 'weekly', 'monthly']) {
     const ordinary = grant(80);
     ordinary.wire.role = role;
-    for (const [locale, words, wrong] of [['en', 'Return time unknown', /Expires/], ['zh-CN', '恢复时间未知', /到期/]]) {
+    for (const [locale, words, wrong] of [['en', 'Time unknown', /Expires/], ['zh-CN', '恢复时间未知', /到期/]]) {
       const text = visible(value(deck(locale), ordinary, row([ordinary]), now, false, true));
       assert.ok(text.includes(words), text);
       assert.doesNotMatch(text, wrong);

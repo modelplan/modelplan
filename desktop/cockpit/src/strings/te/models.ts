@@ -69,7 +69,7 @@ export const teModelWords = {
     partialSpeed: "部分档位没有公开的速度数据，先看平面图", empty: "这段时间用过的型号没有公开的档位数据",
     noModels: "这段时间没有型号记录", noChart: "这些档位没有图表数据",
     compareOnly: "只是比较，不改任何设置", nowMark: "当前 ", vs: "比 ",
-    captions: ["编程任务得分", "每个任务的 API 价格", "每个任务耗时"],
+    captions: ["编程任务得分", "每任务 API 价", "每个任务耗时"],
     chartName: (kind: string, model: string, shown: string, recommended: string) => kind + ' · ' + model + (shown ? ' · 显示 ' + shown : '') + (recommended ? ' · 推荐 ' + recommended : ''),
     current: "当前 ", view3D: "立体", ladderLegend: "能力 × 成本（相对）",
     wireframeLegend: "底面：成本 × 速度 · 高度：能力", frontier: "最划算的边界",

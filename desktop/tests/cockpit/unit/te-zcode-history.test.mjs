@@ -119,7 +119,7 @@ test('#2609 Quota never calls a subscription unused while its tool has unassigne
   data.history.usage.today = { bindings: [] };
   data.history.usage.recent7d = { bindings: [] };
   for (const [locale, none, noneTitle, label, title] of [
-    ['en', 'None on this Mac', 'No use on this Mac in this range', 'Records not matched to an account', /History can’t be linked to an account/],
+    ['en', 'None on this Mac', 'No use on this Mac in this range', 'Unassigned history', /History can’t be linked to an account/],
     ['zh-CN', '本机未用', '本机在此范围内未用', '记录未归到账号', /分不清历史属于哪个账号/],
   ]) {
     const readings = () => {

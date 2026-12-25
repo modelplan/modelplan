@@ -137,8 +137,8 @@ export const teRangeNames = {
 export function teDuration(locale: keyof typeof teCopy, minutes: number): string {
   const days = Math.floor(minutes / 1440), hours = Math.floor(minutes / 60) % 24, rest = minutes % 60;
   if (locale === 'zh-CN') {
-    if (days) return `${days}天${hours ? hours + '时' : ''}`;
-    if (hours) return `${hours}时${rest ? rest + '分' : ''}`;
+    if (days) return `${days} 天${hours ? ' ' + hours + ' 小时' : ''}`;
+    if (hours) return `${hours} 小时${rest ? ' ' + rest + ' 分' : ''}`;
     return `${minutes} 分钟`;
   }
   if (days) return `${days}d${hours ? ' ' + hours + 'h' : ''}`;
@@ -156,7 +156,7 @@ export function teCountdown(locale: keyof typeof teCopy, minutes: number): strin
   if (!days) return teDuration(locale, minutes);
   let hours = Math.ceil((minutes - days * 1440) / 60);
   if (hours === 24) { days += 1; hours = 0; }
-  return locale === 'zh-CN' ? `${days}天${hours ? hours + '时' : ''}` : `${days}d${hours ? ' ' + hours + 'h' : ''}`;
+  return locale === 'zh-CN' ? `${days} 天${hours ? ' ' + hours + ' 小时' : ''}` : `${days}d${hours ? ' ' + hours + 'h' : ''}`;
 }
 
 export const teCommonWords = {

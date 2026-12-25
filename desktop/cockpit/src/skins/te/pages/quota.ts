@@ -54,6 +54,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const description = monthPrefix ? sentence.replace(/^In /, 'in ') : sentence;
   const words = teQuotaWords[c.appearance.locale];
   const unknownWords = monthPrefix ? words.unknownAfterLabel : words.unknownReset;
+  // Beside a window label the longer sentence cuts the label, so that line keeps the shorter words.
+  const besideLabel = monthPrefix ? words.unknownAfterLabel : words.unknownBesideLabel;
   // In a Glance column of 84 to 90 a line that does not fit takes a shorter form, the longest that does (fitGlance).
   const forms = (...texts: string[]) => narrow ? ` data-forms="${html(JSON.stringify(texts))}" title="${html(texts[0]!)}"` : '';
   const joined = (...parts: string[]) => parts.filter(Boolean).join(' · ');
@@ -83,7 +85,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       ${bar(amount, 12, needle)}
       ${keptWindow ? `<small class="te-kept-line"${forms(keptLine, ...narrow ? [readWords()] : [])}>${html(keptLine)}</small>` :
         expiry < Infinity ? `<small>${label ? html(label) + ' · ' : ''}<span>${html(teExpiryText(c.appearance.locale, c.since((lapsesAt(window) - now - countdownOffset(c, now)) / 60_000)))}</span></small>` :
-        unknownReset ? (label && !c.glance ? `<small class="te-label-reset" title="${html(joined(label, unknownWords))}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · <span>${unknownWords}</span></span></small>` :
+        unknownReset ? (label && !c.glance ? `<small class="te-label-reset" title="${html(joined(label, besideLabel))}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · <span>${besideLabel}</span></span></small>` :
           `<small${forms(joined(label, unknownWords), joined(label, words.unknownAfterLabel), words.unknownAfterLabel)}>${label ? html(label) + ' · ' : ''}<span>${unknownWords}</span></small>`) :
         // #2932: in the Glance the month's mark is never cut; a line without room for it drops "in" / "后".
         c.glance && monthPrefix && description && !overage ? `<small data-forms="${html(JSON.stringify([joined(label, description), joined(label, reset)]))}" title="${

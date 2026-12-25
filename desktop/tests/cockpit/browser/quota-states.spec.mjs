@@ -180,7 +180,7 @@ const STATES = {
       await d.open(one());
       await d.count('.te-home-window-row.te-window-row', 2);
       expect(await d.texts('.te-window-row [data-role=reading-number]')).toEqual(['90%', '10%']);
-      await d.says({ en: 'Reserve 1', 'zh-CN': '储备 1 次' }[d.locale]);
+      await d.says({ en: 'Spare resets 1×', 'zh-CN': '可重置 1 次' }[d.locale]);
       await d.count(LANES, 2);
     }),
     check('other subscriptions are not shown', async d => { await d.open(one()); await d.never('Claude Code'); }),
@@ -801,7 +801,7 @@ const EXAMPLES = [
   ['a reading 12 minutes old', 'en', () => scene([sub('codex', { observed: after(-12) })]), ['12m ago']],
   ['the same reading in Chinese', 'zh-CN', () => scene([sub('codex', { observed: after(-12) })]), ['12 分钟前']],
   ['a read that failed at 08:05', 'en', () => scene([sub('codex', { observed: '2026-12-23T08:05:00Z', failure: 'network' })]),
-    ['failed 08:05', '75%']],
+    ["Can't read · 08:05", '75%']],
   ['a read that last worked yesterday', 'zh-CN', () => scene([sub('codex', { observed: '2026-12-22T23:10:00Z', failure: 'network' })]),
     ['读不到 · 昨天']],
   ['a wallet holding 8 yuan', 'zh-CN', () => scene([sub('gemini', { api: true, windows: [], credits: { balance: 8, currency: 'CNY' } })]),
@@ -818,7 +818,7 @@ const EXAMPLES = [
   ['one monthly window, 12 days to go', 'en', () => scene([sub('codex', { windows: [win('month')] })]), ['Month', 'In 12d']],
   ['a week forecast to run out on Thursday at 09:00', 'en',
     () => scene([runningOut()], { forecasts: { codex: { week: '2026-12-24T09:00:00Z' } } }), ['runs out ~Thu 09:00', '12%']],
-  ['two extra resets in reserve', 'zh-CN', () => opened(sub('codex'), { resetCards: { codex: 2 } }), ['储备 2 次']],
+  ['two extra resets in reserve', 'zh-CN', () => opened(sub('codex'), { resetCards: { codex: 2 } }), ['可重置 2 次']],
   ['an extra reset confirmed for Saturday 08:15', 'en',
     () => scene([sub('codex', { windows: [win('five'), win('week', { reset: after(6 * 1440) })] })],
       { resetEvents: [resetEvent('confirmed', '2026-12-26T08:15:00Z')] }), ['extra reset Sat 08:15 (confirmed)']],

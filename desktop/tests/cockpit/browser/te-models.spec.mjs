@@ -1517,7 +1517,7 @@ test.describe('B5-KNOB localized comparison', () => {
         const base = known ? 'H' : '★M';
         const restBadge = known ? (zh ? '当前 H' : 'Now H') : '★M';
         const mark = known ? restBadge : (zh ? '推荐 ★M' : 'Recommended ★M');
-        const captions = (zh ? ['编程任务得分', '每任务 API 价', '按每任务用时'] : ['coding score', 'API $/task', 'by time/task'])
+        const captions = (zh ? ['编程任务得分', '每任务 API 价', '每个任务耗时'] : ['coding score', 'API $/task', 'by time/task'])
           .map(caption => (zh ? '比 ' : 'vs ') + base + ' · ' + caption);
 
         await expect(page.locator('[data-role=te-verdict]')).toBeVisible();
@@ -2717,7 +2717,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       expect(await receive('display', { data: close })).toBe(true);
       await used.hover({ force: true });
       await advanceComparisonDelay(page, 350);
-      await expect(deck.locator('[data-role=comparison-value]').first()).toHaveText(locale === 'en' ? 'Close' : '接近');
+      await expect(deck.locator('[data-role=comparison-value]').first()).toHaveText(locale === 'en' ? 'Similar' : '接近');
       await capture('models-compare-close');
     });
   }
@@ -2837,7 +2837,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(chart.locator('.unused-model')).toHaveCount(3);
       await used.hover();
       await advanceComparisonDelay(page, 350);
-      await expect(page.locator('[data-role=comparison-value]').first()).toHaveText(locale === 'en' ? 'Close' : '接近');
+      await expect(page.locator('[data-role=comparison-value]').first()).toHaveText(locale === 'en' ? 'Similar' : '接近');
       expect(await receive('display', { data: teEdgeFixture('models-unlisted') })).toBe(true);
       await page.locator('[data-act=model0]').press('Enter');
       await expect(chart).toHaveAttribute('aria-label', /Experimental Deep Reasoning 6.2/);
@@ -2858,9 +2858,9 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(page.locator('[data-role=comparison-value]').first()).toHaveText('±0%');
       await release();
       expect(await receive('display', { data: teEdgeFixture('models-empty-range') })).toBe(true);
-      await expect(chart).toHaveText(locale === 'en' ? 'No models used in this range' : '范围内没有型号记录');
+      await expect(chart).toHaveText(locale === 'en' ? 'No models used in this range' : '这段时间没有型号记录');
       expect(await receive('display', { data: teEdgeFixture('models-unscored-range') })).toBe(true);
-      await expect(chart).toHaveText(locale === 'en' ? 'No published tiers for models used in this range' : '这个范围内用过的型号没有已发布的档位');
+      await expect(chart).toHaveText(locale === 'en' ? 'No published tiers for models used in this range' : '这段时间用过的型号没有公开的档位数据');
       expect(await receive('display', { data: teEdgeFixture('models-no-chart') })).toBe(true);
       await expect(chart).toHaveText(locale === 'en' ? 'No chart data for these tiers' : '这些档位没有图表数据');
     });

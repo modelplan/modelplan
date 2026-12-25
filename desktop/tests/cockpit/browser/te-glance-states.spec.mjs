@@ -935,7 +935,7 @@ state('announced-reset',
     await ellipsized(eventName(page).locator('b'), 140);
     await says(conclusion(page), '20:42');
     await uncut(page, '[data-role=glance-conclusion] [data-estimate]');
-  }, { 'zh-CN': FOLLOW_UP }));
+  }));
 
 const confirmed = () => scene([plan('Codex'), two()], { events: [resetEvent('codex', 'confirmed', FRI_2042)] });
 state('confirmed-reset',

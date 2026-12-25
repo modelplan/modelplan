@@ -99,7 +99,7 @@ export function teBackIn(locale: keyof typeof teCopy, milliseconds: number, long
 }
 
 /** A duration of days and hours without its hours, for a column too narrow for both: "20d 20h" reads "20d". */
-export const teWithoutHours = (duration: string) => duration.replace(/(\d+(?:d|天)) ?\d+(?:h|时)/, '$1');
+export const teWithoutHours = (duration: string) => duration.replace(/(\d+(?:d| ?天)) ?\d+(?:h| ?小时)/, '$1');
 
 /** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. A further limit over
  *  the same period keeps its own name (#2988). */
@@ -118,7 +118,7 @@ export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: 
 
 export const teQuotaWords = {
   en: {
-    unknownReset: 'Return time unknown', unknownAfterLabel: 'unknown', noNewReading: 'No current reading',
+    unknownReset: 'Time unknown', unknownBesideLabel: 'Time unknown', unknownAfterLabel: 'unknown', noNewReading: 'No current reading',
     slowerPace: 'Below even pace',
     fasterPace: 'Above even pace',
     waitForReset: 'Wait for the reset',
@@ -144,7 +144,7 @@ export const teQuotaWords = {
     openSystemSettings: 'Open System Settings',
   },
   'zh-CN': {
-    unknownReset: '恢复时间未知', unknownAfterLabel: '时间未知', noNewReading: '没有当前读数',
+    unknownReset: '恢复时间未知', unknownBesideLabel: '时间未知', unknownAfterLabel: '时间未知', noNewReading: '没有当前读数',
     slowerPace: '比匀速用得慢',
     fasterPace: '比匀速用得快',
     waitForReset: '等它恢复',
@@ -214,7 +214,7 @@ export const teGlanceConclusion = {
     restore: (time: string) => [time, '恢复'].filter(Boolean).join(' '),
     overage: (time: string) => [time, '恢复额度（现在按量付费）'].filter(Boolean).join(' '),
     overageShort: (time: string) => `${[time, '恢复额度'].filter(Boolean).join(' ')}（现在按量付费）`,
-    overageTight: (time: string) => time ? `按量付费中，${time} 恢复额度` : '现在按量',
+    overageTight: (time: string) => time ? `按量中，${time} 恢复` : '现在按量',
     forecast: (window: string, time: string) => `${teZhQuota(window)}${time ? `${/\d$/.test(window) ? ' ' : ''}约 ${time} ` : ''}用完（按当前速度）`,
     reset: (window: string, time: string) => `${teZhQuota(window, '额度')}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
     announced: (time: string) => time ? `官方公告 ${time} 重置（待确认）` : '官方公告重置（待确认）',
@@ -320,7 +320,7 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time:
 export const teHomeQuotaWords = {
   en: {
     noUsageSource: 'Not reported', unusedRange: 'None on this Mac', unusedRangeTitle: 'No use on this Mac in this range',
-    unassignedHistory: 'Records not matched to an account',
+    unassignedHistory: 'Unassigned history',
     allowInSettings: 'Allow in Settings', readEmpty: 'No records in 30 days', recordsExist: 'Has records', historyNotFound: 'No history found', formatUnknown: 'Unknown format',
     mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
     seeUsage: 'See {page}',
