@@ -12,6 +12,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // ScopeRefreshPlan projects the existing permission and budget gates. It never
@@ -29,6 +30,8 @@ type ScopeRefreshPlan struct {
 	Early bool
 	// KeychainTemporary: this reader's newest result was a temporary Keychain failure.
 	KeychainTemporary bool
+	// Paused: the tool was never read and its automatic reading is paused (#3001).
+	Paused bool
 }
 
 // Deadline returns the earliest planned dispatch for this trigger. The locked
@@ -41,6 +44,32 @@ func (p ScopeRefreshPlan) Deadline(manual bool) time.Time {
 }
 
 func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, error) {
+	plan, err := planScopeRefresh(p, scope, now)
+	definition, known := consent.Definition(scope)
+	if known && plan.Admitted && definition.Class != consent.Local && FirstReadPaused(p, definition.Tool) {
+		plan.Paused = !signedInAgain(p, definition.Tool) && !zaiTakeoverDue(p, definition.Tool)
+	}
+	return plan, err
+}
+
+// signedInAgain: Codex, or a managed reader, saw a new sign-in or grant since its last failure.
+func signedInAgain(p Paths, tool string) bool {
+	if tool == toolid.Codex {
+		return codexSignedInAgain(p.Cache, CodexHome())
+	}
+	grant, ok := p.ReaderAccessGrant(tool)
+	if !ok || !grant.SavedLogin || nativeReaders[tool] == nil || nativeReaders[tool].Managed == nil {
+		return false
+	}
+	state, err := loadReaderState(p.Cache, tool)
+	if err != nil {
+		return false
+	}
+	_, again := state.earlyAt(p, tool, grant)
+	return again || state.signedInSince(p, tool, grant)
+}
+
+func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, error) {
 	definition, known := consent.Definition(scope)
 	plan := ScopeRefreshPlan{Provider: definition.Tool, At: now.UTC(), BudgetKnown: true}
 	if !known {

@@ -341,6 +341,16 @@ func CodexLoginGeneration(home string) string {
 	return readerGenerationID(path + ":" + fileStamp(path))
 }
 
+// codexSignedInAgain: Codex's sign-in file is there and changed since the newest recorded read.
+func codexSignedInAgain(cache, home string) bool {
+	s := loadAccount(cache)
+	if s == nil || s.LoginGeneration == "" {
+		return false
+	}
+	generation := CodexLoginGeneration(home)
+	return generation != codexLoginAbsent && generation != s.LoginGeneration
+}
+
 func (s *accountSnap) loginChanged(generation string) bool {
 	if s == nil {
 		return false
@@ -849,6 +859,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 					return err
 				}
 				published = true
+				noteFirstRead(cache, toolid.Codex, firstReadCode(s.Status, s.ErrorCode)) // #3001: under the fence
 				return nil
 			})
 		}
@@ -948,6 +959,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 				return err
 			}
 			published = true
+			noteFirstRead(cache, toolid.Codex, firstReadCode(s.Status, s.ErrorCode)) // #3001: under the fence
 			if bb != nil {
 				if s.Route != "" {
 					bb.Route(s.Route)
@@ -986,6 +998,11 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return err
 	}
 	if now.Before(deadlines.next(IsManualRefresh(ctx))) {
+		bb.Skip("not_due")
+		return nil
+	}
+	keepPastReading(cache, toolid.Codex)
+	if !askedByUser(ctx) && firstReadPaused(cache, toolid.Codex) && !codexSignedInAgain(cache, loginHome) {
 		bb.Skip("not_due")
 		return nil
 	}

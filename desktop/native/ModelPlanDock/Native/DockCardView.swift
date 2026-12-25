@@ -846,7 +846,9 @@ import CryptoKit
             let edge=NSBezierPath(roundedRect:bounds.insetBy(dx:0.5,dy:0.5),xRadius:max(0,style.plateRadius-0.5),yRadius:max(0,style.plateRadius-0.5))
             edge.lineWidth=1;edge.stroke()
         }
-        for rect in [windowRect,noticeRect].compactMap({$0}){
+        // #3048: the TE card's glass is a full-bleed gasket, so it follows the plate while the card's height moves.
+        let glass=style.teFont == nil ? windowRect : windowRect.map{_ in bounds.insetBy(dx:1.5,dy:1.5)}
+        for rect in [glass,noticeRect].compactMap({$0}){
             guard let fill=style.window else{break}
             fill.setFill();NSBezierPath(roundedRect:rect,xRadius:style.windowRadius,yRadius:style.windowRadius).fill()
             if let seam=style.windowSeam{
