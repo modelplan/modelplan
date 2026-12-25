@@ -113,8 +113,8 @@ extension CockpitWindowController {
     // The boom leaves, so the clamp is open first (D439).
     releaseClampNow()
     rackExtension = 0; rackTarget = 0; ignite(false)
-    // P2-50 rule 5: only a detached cockpit has a place of its own to keep.
-    if shellSession.detached, let window { rememberPlace(window.frame) }
+    // P2-50: only a detached cockpit has a place of its own to keep.
+    if shellSession.detached, let window { stand(at: window.frame) }
     refreshRack()
   }
   /// D439: opens the clamp at once (no hold), for a path that cannot wait for it: a pointer-driven tear-off, an
