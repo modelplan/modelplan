@@ -397,3 +397,24 @@ test("the Glance capture waits only for elements the Glance page still renders (
   const page = read("desktop/cockpit/src/skins/te/glance.ts");
   for (const role of roles) assert.ok(page.includes(`data-role="${role}"`), `Glance renders no ${role}`);
 });
+
+test("the Settings window scenario runs the pull request's capture from a trusted harness and requires every picture", () => {
+  const p = plan("Design-captures: 3151-te-settings-window", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, false);
+  const [scenario] = p.scenarios;
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture3151.swift";
+  assert.deepEqual(scenario.harnessFiles, [file]);
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
+  // One picture for each section, finish and language; the notifications section once per engine scene.
+  const notices = ["allowed_on", "allowed_off", "not_asked_on", "not_asked_off", "denied_on", "denied_off"];
+  // The scenes arrive with #3151; this scenario is registered on main before them.
+  const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
+  if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
+  const names = ["general", "appearance", "widget", "subs", "models", "privacy", "diag", "about",
+    ...notices.map((name) => `notify-${name}`)];
+  const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+    ["en-US", "zh-CN"].map((locale) => `settings-${name}-${finish}-${locale}.png`)));
+  assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
+});

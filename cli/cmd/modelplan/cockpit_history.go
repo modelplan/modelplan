@@ -150,6 +150,9 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 		}
 		cockpitSubscriptionUsage(&out, coverage, costFrom, now)
 	}
+	if appserver.CockpitLocalCountsEnabled(ctx) {
+		projectLocalHistory(&out, s.cache, admission.Scopes, current, view.PublicModels, view.QuotaReport.Accounts, groups, perf, allowed, now)
+	}
 	return out, ctx.Err()
 }
 

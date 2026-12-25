@@ -66,7 +66,7 @@ independent non-personal provider reservation in
 `observed/reader-attempts/grok.json` also survives Forget, reconnect, new grants
 and restart; personal reading purges preserve both gates.
 
-Profiles share the provider-wide five-minute floor, stable 10/15/30-minute cadence,
+Profiles share the provider-wide five-minute floor, the shared read rhythm (claude-native-quota.md),
 10/20/40/60-minute error backoff and Retry-After. Same-generation failures retain the last good capture and age. The selected
 credential/account generation is compared before expiry, type or scope failures;
 a changed or unidentifiable session cannot inherit the old quota or wallet. JSON rendering uses sanitized ModelPlan cache only. Identities,

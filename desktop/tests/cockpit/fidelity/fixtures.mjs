@@ -114,9 +114,8 @@ PROVIDER_SCENARIOS['provider-zcode-mixed'] = { label: 'ZCode bound and unbound s
 PROVIDER_SCENARIOS['provider-zcode-login-fresh'] = { label: 'ZCode saved login fresh quota', scene: 'default', provider: zcode, variant: 'quota-only', mut: () => engineProviders()['zcode-login-fresh'].display };
 PROVIDER_SCENARIOS['provider-zcode-login-retained'] = { label: 'ZCode saved login retained quota', scene: 'default', provider: zcode, variant: 'retained', mut: () => engineProviders()['zcode-login-retained'].display };
 
-// These count adapters have genuine reader/cache fixtures. The engine currently
-// omits their model totals from the cockpit history; the audit checks the raw
-// recorded count rather than accepting an empty wire as an empty input.
+// These count adapters have genuine reader/cache fixtures. The audit checks
+// their independently expected observations through the cockpit projection.
 for (const provider of PROVIDERS.filter(p => ['kimi', 'gemini', 'cursor', 'copilot', 'grok', 'qwen'].includes(p.id))) {
   PROVIDER_SCENARIOS['provider-' + provider.id + '-local-counts'] = {
     label: provider.name + ' local count reader', scene: 'default', provider, variant: 'local-counts',
