@@ -242,10 +242,6 @@ class Session:
         ui.op_press({"by": "id", "value": "firstRun.done"})
         ui.op_awaitAbsent({"target": "ax:firstRun.done", "timeout": 20})
         ui.op_park({})
-        try:
-        except walk.WalkthroughError:
-            pass  # A build without the invitation has nothing to skip.
-        ui.op_park({})
 
     def open_retry(self) -> str:
         """Open the subscription list and return the id of the failed row's Retry button.
