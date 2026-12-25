@@ -73,7 +73,7 @@ var CodexBarProviders = map[string]struct{ Name, Needs, Starts string }{
 	"copilot":    {"GitHub Copilot", "a GitHub token in CodexBar's config: gh auth token | <codexbar> config set-api-key --provider copilot --stdin", ""},
 	"cursor":     {"Cursor", "signed in to cursor.com in the browser, or to the Cursor app; on macOS run `<codexbar> --provider cursor` once in Terminal to allow Keychain access", ""},
 	"zai":        {"Z.ai / GLM Coding Plan", "an API key in CodexBar's config: printf '%s' \"$KEY\" | <codexbar> config set-api-key --provider zai --stdin", ""},
-	"kiro":       {"Kiro", "kiro-cli installed and signed in (kiro-cli login)", "kiro-cli"},
+	"kiro":       {"Kiro", "a standalone kiro-cli (none on PATH or in the usual folders may lead into an app), signed in (kiro-cli login)", "kiro-cli"},
 	"opencodego": {"OpenCode Go", "an OpenCode API key in CodexBar's config (<codexbar> config set-api-key --provider opencodego --stdin), or signed in to opencode.ai; without one CodexBar only estimates from this machine's history, which is not shown", ""},
 }
 

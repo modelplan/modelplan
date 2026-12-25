@@ -277,6 +277,7 @@ func TestLiveCodexBarContract(t *testing.T) {
 	// CodexBar resolves its config from the user database, not $HOME; keep it away from the real one.
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
+	standaloneKiroCLI(t)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, ".config"))
 	t.Setenv("CODEXBAR_CONFIG", filepath.Join(tmp, "codexbar.json"))
 	for _, prov := range knownProviders(keys(CodexBarProviders)) {
