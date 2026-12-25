@@ -244,6 +244,44 @@ func TestD943AnExpiredReadingKeepsThePlaceOnlyWhenTheUserMustAct(t *testing.T) {
 	}
 }
 
+// #3081: a refused link vetoes the read, so no value is exported, and the user must act. A subscription read before keeps
+// its place with "?"; one never read, one switched off and a veto that asks nothing of the user keep none.
+func TestD943ALinkedFileVetoKeepsThePlaceOfAReadSubscription(t *testing.T) {
+	ref := "00000000000000a1"
+	for _, tc := range []struct {
+		name, veto string
+		consent    Consent
+		before     []string
+		place      bool
+	}{
+		{"read before", "file-linked", ConsentAllowed, []string{ref}, true},
+		{"never read", "file-linked", ConsentAllowed, nil, false},
+		{"switched off", "file-linked", ConsentDenied, []string{ref}, false},
+		{"no key", "no-key", ConsentAllowed, []string{ref}, false},
+	} {
+		in := Input{Now: testNow, ConsentGeneration: 7,
+			Catalogue:  []CatalogueEntry{{ToolID: "zai", Detected: true, ReaderExists: true}},
+			Consents:   []ConsentRecord{{ToolID: "zai", Generation: 7, State: tc.consent}},
+			Admissions: []Admission{{ToolID: "zai", Veto: tc.veto}}}
+		if tc.before != nil {
+			in.Established = map[string]Established{"zai": {SubscriptionRefs: tc.before}}
+		}
+		out := Build(in)
+		if err := Validate(in, out); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		row := rowByID(t, out, "zai")
+		if hasSurface(row, SurfaceDock) != tc.place {
+			t.Errorf("%s: %s, surfaces %v, want a place: %t", tc.name, row.Reason.Code, row.Surfaces, tc.place)
+			continue
+		}
+		if tc.place && (len(row.Accounts) != 1 || *row.Accounts[0].SubscriptionRef != ref || row.Accounts[0].ValueState != ValueStateNone ||
+			row.Accounts[0].QuotaDisplay[0].State != QuotaStateFailed || row.Accounts[0].LastFailure.Code != CodeFileLinked) {
+			t.Errorf("%s: want one \"?\" for the linked file: %+v", tc.name, row.Accounts)
+		}
+	}
+}
+
 // A tool that is only not open says so, asks for no action and is not in the summary of tools that wait for the user.
 func TestD943AToolThatIsNotOpenIsNoError(t *testing.T) {
 	apps := 0

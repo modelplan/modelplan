@@ -322,7 +322,9 @@ func buildCandidate(in Input, c *candidate) Row {
 	// when the user must act and it was read before on this Mac, it keeps its place and shows "?". Any other cause
 	// leaves it in Settings and the menu until the next good reading.
 	kept := false
-	if readBefore, ok := in.Established[c.id]; ok && exportValues && !f.Declared && !f.Retired && !keepExpired {
+	// A veto that the user must act on (#3081, a refused link) exports no value and still keeps the place.
+	mayPlace := exportValues || allow && !f.Outdated && needsUser(f.Veto)
+	if readBefore, ok := in.Established[c.id]; ok && mayPlace && !f.Declared && !f.Retired && !keepExpired {
 		row.Accounts, kept = keepPlaces(in, readBefore, row)
 	}
 	if row.Reason.Code == CodeNotSignedIn {
