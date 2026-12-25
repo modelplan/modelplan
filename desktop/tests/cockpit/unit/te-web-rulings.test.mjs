@@ -26,7 +26,7 @@ const utc = at => new Date(at).toISOString().slice(11, 16);
 
 function stub(locale, rows, extra = {}) {
   const c = {
-    appearance: { locale }, rows, gap: null, tapeOffset: 0, tapeReadingAt: null, page: 0, glance: false, models: [], modelID: '', preview: null, holdingDial: false,
+    appearance: { locale }, rows, gap: null, tapeOffset: 0, tapeReadingAt: null, page: 0, models: [], modelID: '', preview: null, holdingDial: false,
     scope: 'all', note: '', range: 'today', root: { dataset: {} }, model: { now, data: { projection: { rows: [] } } }, engineBusy: false, showUsed: false, active: true,
     local: text => text[locale === 'zh-CN' ? 'zh' : 'en'],
     text: key => teCopy[locale][key],
@@ -454,22 +454,6 @@ test('#2708: the page of one expired subscription names it as out of date', () =
   }
 });
 
-test('#2708: the Glance names the out-of-date subscriptions, also when every reading is old', () => {
-  for (const [locale, one, two, general] of [
-    ['en', 'Codex reading is out of date', 'Codex, Claude Code readings are out of date', 'Readings are out of date'],
-    ['zh-CN', 'Codex 读数过期', 'Codex、Claude Code 读数过期', '读数已过期']]) {
-    const codex = expiredRow('codex', 'Codex'), claude = expiredRow('claude', 'Claude Code');
-    const glance = rows => deck(locale, rows, undefined, { glance: true });
-    assert.equal(headingOf(glance([codex])), one);
-    const both = glance([codex, claude]);
-    assert.equal(headingOf(both), two);
-    // A line too long for the Glance falls back to the engine's heading.
-    assert.ok(both.includes(`data-compact="${general}" title="${two}"`));
-    // Beside a usable reading a routine reset does not take the notice's place.
-    assert.equal(headingOf(glance([codex, other('cursor', 'Cursor')])), one);
-  }
-});
-
 test('#2708 D791: the All page puts a known return first and names the old subscriptions beside a usable reading', () => {
   const codex = expiredRow('codex', 'Codex'), claude = expiredRow('claude', 'Claude Code');
   const current = other('cursor', 'Cursor');
@@ -481,7 +465,7 @@ test('#2708 D791: the All page puts a known return first and names the old subsc
   const used = other('cursor', 'Cursor', { remaining: 0, reset: now + 30 * HOUR });
   const routine = other('kimi', 'Kimi', { reset: now + 2 * HOUR });
   const rows = [codex, used, routine];
-  for (const extra of [{}, { glance: true }]) assert.match(headingOf(deck('en', rows, undefined, extra)), /Cursor ?back /);
+  assert.match(headingOf(deck('en', rows)), /Cursor ?back /);
   assert.match(deck('en', rows), /title="Cursor back [^"]* · Codex reading is out of date · Updates after the next successful read\."/);
   // A return beyond the seven days of the engine's sentence does not.
   used.windows[0].reset = now + 8 * 24 * HOUR;
@@ -489,7 +473,7 @@ test('#2708 D791: the All page puts a known return first and names the old subsc
 });
 
 // Design review of #2785: a return or a run-out may lead the line, so the old row says itself that it is old.
-test('#2708: an expired row says when it was last read, in place of its plan, on the Deck and the Glance', () => {
+test('#2708: an expired row says when it was last read, in place of its plan', () => {
   const read = now - 3 * HOUR;
   const plan = name => ({ id: name, name: { en: name, zh: name } });
   const old = observed => ({ ...expiredRow('codex', 'Codex'), observed,
@@ -501,14 +485,9 @@ test('#2708: an expired row says when it was last read, in place of its plan, on
     for (const lead of [back, runsOut]) {
       for (const [observed, words] of [[read, at], [NaN, never]]) {
         for (const rows of [[old(observed), lead], [old(observed), lead, ...filler]]) {
-          for (const glance of [false, true]) {
-            const markup = quotaRowsHTML(stub(locale, rows, { glance, model: undefined }), undefined, rows, now, false);
-            const dense = glance && rows.length > 4;
-            // From five rows the Glance has no second line: the same words in a tag behind the name, and for a screen reader.
-            const shown = dense ? `class="te-glance-read te-glance-expired"[^>]*>${words}</small><span class="te-glance-spoken">${words}<` : `>${words}</small>`;
-            assert.match(markup, new RegExp(shown), `${locale} ${glance ? 'Glance' : 'Deck'} ${rows.length}`);
-            assert.doesNotMatch(markup, />Pro</);
-          }
+          const markup = quotaRowsHTML(stub(locale, rows, { model: undefined }), undefined, rows, now, false);
+          assert.match(markup, new RegExp(`>${words}</small>`), `${locale} ${rows.length}`);
+          assert.doesNotMatch(markup, />Pro</);
         }
       }
     }
@@ -522,14 +501,10 @@ test('#2708: two subscriptions of one tool are told apart by their plan', () => 
   for (const [locale, one, both] of [
     ['en', 'Claude Code Max reading is out of date', 'Claude Code Max, Claude Code Pro readings are out of date'],
     ['zh-CN', 'Claude Code Max 读数过期', 'Claude Code Max、Claude Code Pro 读数过期']]) {
-    for (const glance of [false, true]) {
-      const current = [claude('max', 'Max', true), claude('pro', 'Pro', false)];
-      assert.equal(headingOf(deck(locale, current, undefined, { glance })), one);
-      const old = [claude('max', 'Max', true), claude('pro', 'Pro', true)];
-      // Beside no usable reading the All view keeps the engine's unnamed heading; the Glance names both.
-      if (glance) assert.equal(headingOf(deck(locale, old, undefined, { glance })), both);
-      else assert.equal(headingOf(deck(locale, old, old[1])), one.replace('Max', 'Pro'));
-      if (!glance) assert.equal(headingOf(deck(locale, [...old, other('cursor', 'Cursor')])), both);
-    }
+    const current = [claude('max', 'Max', true), claude('pro', 'Pro', false)];
+    assert.equal(headingOf(deck(locale, current)), one);
+    const old = [claude('max', 'Max', true), claude('pro', 'Pro', true)];
+    assert.equal(headingOf(deck(locale, old, old[1])), one.replace('Max', 'Pro'));
+    assert.equal(headingOf(deck(locale, [...old, other('cursor', 'Cursor')])), both);
   }
 });

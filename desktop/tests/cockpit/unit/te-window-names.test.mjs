@@ -11,7 +11,6 @@ linkCompiledStudy();
 const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {tapeHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
 const {windowRow}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
-const {glanceSingleHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
 const words=await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 
 const now=Date.parse('2026-11-04T12:00:00Z');
@@ -67,7 +66,7 @@ test('a window with no value draws no strip beside one that has one, and its row
  assert.equal(strips.split('class="te-tape-track">').length-1,1);
  assert.doesNotMatch(strips,/5 hours/);
  for(const [locale,note] of [['en','No current reading'],['zh-CN','没有当前读数']]){
-  const c={appearance:{locale},local:text=>locale==='en'?text.en:text.zh,text:key=>key,rows:[row],tapeOffset:0,glance:false};
+  const c={appearance:{locale},local:text=>locale==='en'?text.en:text.zh,text:key=>key,rows:[row],tapeOffset:0};
   assert.ok(windowRow(c,row.windows[1],row,now).includes(note),locale);
  }
 });
@@ -80,12 +79,4 @@ test('one pool over two periods: its two strips say the period',()=>{
  // One strip of a name keeps it bare.
  const one=reading([['week','weekly',604_800,'C/GPT','C/GPT',80,'claude_gpt']]);
  assert.doesNotMatch(tapeHTML(one,rows(one),rows(one)[0],now,'7d','en',name=>name.en),/C\/GPT 7d/);
-});
-
-test('the Glance calls only the plan week "Week": a further week keeps its own name',()=>{
- const data=reading([['week','weekly',604_800,'Weekly','每周',60],['other','weekly',604_800,'Other limit','其他额度',40,'other']]);
- const [row]=rows(data);
- const c={appearance:{locale:'en'},local:text=>text.en,text:key=>key,since:()=>'3d',shortTime:()=>'12:00',rows:[row],tapeOffset:0,glance:true,showUsed:false,model:{data,now}};
- const names=[...glanceSingleHTML(c,row,now).matchAll(/<span class="te-name te-reading-name"[^>]*>([^<]*)<\/span>/g)].map(m=>m[1]);
- assert.deepEqual(names.sort(),['Other limit','Week']);
 });
