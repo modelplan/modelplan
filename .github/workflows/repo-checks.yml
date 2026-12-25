@@ -170,19 +170,24 @@ jobs:
         env:
           MODELPLAN_REQUIRE_YAML: '1'
         run: node scripts/check-source-policy.mjs
-      # #3052: a product pull request may not change the approved target (docs/design-reference.md). The rule is the base
-      # branch's: its script judges the merge commit against its first parent. Pull requests only, because a merge group
-      # holds several of them and is never judged as one.
-      - name: "approved target: not changed together with product code (#3052)"
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.proof.outputs.reuse != 'true' }}
+      # #3052: a product pull request may not change the approved target (docs/design-reference.md), and every pull request
+      # belongs to one open, committed issue with a checkable done-when and no open blocker. Issues change while a head does
+      # not, so this runs on every pull request event and again on a merge group, for each pull request in it. The rule is
+      # the base branch's; a merge group takes main's.
+      - name: "approved target, and the issue a pull request belongs to (#3052)"
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          rule=$(git ls-tree HEAD^1 -- scripts/approved-target.mjs)
+          base=HEAD^1
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then base=refs/remotes/origin/main; fi
+          rule=$(git ls-tree "$base" -- scripts/approved-target.mjs)
           if [ -z "$rule" ]; then
             echo '::notice::The approved target rule is awaiting its introduction on the base branch.'
             exit 0
           fi
-          git show HEAD^1:scripts/approved-target.mjs > "$RUNNER_TEMP/approved-target.mjs"
+          git show "$base:scripts/approved-target.mjs" > "$RUNNER_TEMP/approved-target.mjs"
           node "$RUNNER_TEMP/approved-target.mjs"
       - name: Provider literal inventory and shrink-only baseline
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}

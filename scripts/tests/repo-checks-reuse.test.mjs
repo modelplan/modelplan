@@ -232,6 +232,8 @@ test("#2740: only the expensive steps carry the guard; everything else runs on e
     ["actions/setup-node@v4", ""],
     ["Verify PR stack and undeclared dependencies", EVERY_EVENT],
     ["actions/setup-python@v5", ""],
+    // #3052: an issue can change while the head does not.
+    ["approved target, and the issue a pull request belongs to (#3052)", "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}"],
     ["CLI candidate pin: check out the PR head", EVERY_EVENT],
     [METADATA, EVERY_EVENT],
     ["CLI candidate pin: compare candidate or changed native pin to its release tag", EVERY_EVENT],

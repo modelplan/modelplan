@@ -1,3 +1,5 @@
+<!-- The one open issue this belongs to (checked): "Closes #<n>" when it finishes the issue, or "Part of #<n>, left: ..." -->
+
 ## What and why
 
 <!-- What changes, and which decision it helps (model, effort, plan). -->
