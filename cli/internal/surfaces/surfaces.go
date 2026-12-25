@@ -65,8 +65,10 @@ func Build(in Input) wire.Surfaces {
 	glance.Columns = b.columns(list[:front(list, slots)])
 	glance.Rows = b.view(list, slots, b.glanceRow, b.glanceRest)
 	glance.RestRows = []wire.SurfaceRow{} // no page turning (D925): the last row names the others and opens the Deck
-	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: b.tucked(list, expired), Note: updates, Days: []wire.SurfaceDay{}}
-	widget.Rows = b.view(list, MaxSlots, b.widgetRow, b.widgetRest)
+	// The first run's waiting rows are the Glance's alone: the widget has no tile for a tool without permission (D943).
+	tiles := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.waiting })
+	widget := wire.Surface{State: stateOf(tiles), Title: text("额度条", "Widget"), Sentence: b.tucked(tiles, expired), Note: updates, Days: []wire.SurfaceDay{}}
+	widget.Rows = b.view(tiles, MaxSlots, b.widgetRow, b.widgetRest)
 	widget.RestRows = []wire.SurfaceRow{}
 	// #3050: while the first reads run there is a waiting line and no row or strip.
 	if len(list) > 0 && !slices.ContainsFunc(list, func(m member) bool { return !m.reading }) {
@@ -77,6 +79,8 @@ func Build(in Input) wire.Surfaces {
 	}
 	if len(list) == 0 {
 		b.emptyGlance(&glance)
+	}
+	if len(tiles) == 0 {
 		widget.Rows = []wire.SurfaceRow{addRow(rows.Text{}, rows.Text{}, text("接入", "add"))}
 	}
 	return wire.Surfaces{Glance: glance, Widget: widget, NextChangeAt: b.next, At: in.Params.At}
@@ -110,6 +114,8 @@ func stateOf(list []member) wire.SurfaceState {
 		return wire.SurfaceReady
 	case has(func(m member) bool { return m.reading }):
 		return wire.SurfaceLoading
+	case has(func(m member) bool { return m.waiting }):
+		return wire.SurfaceConsent
 	case len(list) > 0:
 		return wire.SurfaceUnreadable
 	}
@@ -361,6 +367,9 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	switch {
 	case m.reading:
 		row.Plan, row.Spoken = text("读取中", "reading"), b.spoken(m)
+	case m.waiting:
+		row.Plan = text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read")
+		row.Value, row.Emphasis = text("还没读", "not read yet"), wire.SurfaceEmphasisPlan
 	case m.api() && m.balance():
 		row.Value, row.Detail = same(money(*m.account.Credits, false)), text("余额", "balance")
 	case m.left == nil && m.State == rows.QuotaStateFailed:
@@ -608,6 +617,8 @@ func (b *builder) spoken(m member) rows.Text {
 	switch {
 	case m.reading:
 		return plus(out, text("，读取中", ", reading"))
+	case m.waiting:
+		return plus(out, text("，等你同意，还没读任何数据", ", waiting for consent, nothing read yet"))
 	case m.State == rows.QuotaStateFailed && m.left == nil && !m.api():
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
 	case m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil:
@@ -740,6 +751,8 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		return readingLine, readingNote
 	case state == wire.SurfaceEmpty:
 		return text("还没有订阅", "No subscriptions yet"), text("在订阅管理里接入一家", "Add one in Subscriptions")
+	case state == wire.SurfaceConsent:
+		return wordf("还没读 · %s 等你同意", "Nothing read yet · %s waits for consent", list[0].name), text("点它那一行看要读什么", "click its row to see what is read")
 	case state == wire.SurfaceUnreadable:
 		return text("现在都读不到", "Nothing can be read now"), text("点它那一行看原因", "click its row for the reason")
 	case farBack != nil:

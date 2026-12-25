@@ -52,6 +52,7 @@ func TestTheStripDrawsTheRunOutAndReturnOfTheRow(t *testing.T) {
 		{"back after the range", "-", sub{tool: "cursor", windows: []rows.WindowInput{month(0, 31*day)}}},
 		{"out after the range", "+", sub{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 40*day), 31*day)}}},
 		{"thirty days with monthly quotas only", "+192 -480 + | 480", sub{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}},
+		{"waiting for consent has no window and no lane", "none", sub{tool: "codex", consent: rows.ConsentUnset}},
 		{"a failed reading does not show availability", "- | 120", sub{tool: "codex", failed: "login_expired", windows: []rows.WindowInput{weekly(70, 120*hour)}}},
 		{"a prepaid balance has no window and no lane", "none", wallet},
 	} {

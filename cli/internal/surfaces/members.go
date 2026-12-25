@@ -40,6 +40,7 @@ type Input struct {
 type member struct {
 	id      string
 	reading bool // an allowed tool whose first read runs; it has no subscription yet
+	waiting bool // a first run's sign-in that waits for permission; the Glance alone lists it
 	seat    int  // the row's place in the projection
 	name    rows.Text
 	row     rows.Row
@@ -75,7 +76,7 @@ func (m member) displayUsedUp() bool { return m.left != nil && *m.left <= 0 && !
 
 // known: the reading, fresh or old, still says something (prototype known26).
 func (m member) known() bool {
-	return m.State != rows.QuotaStateFailed && m.State != rows.QuotaStateNone
+	return !m.waiting && m.State != rows.QuotaStateFailed && m.State != rows.QuotaStateNone
 }
 
 // risk is a trusted early run-out of the limiting window. A failed, old or waiting subscription never has one.
@@ -97,7 +98,13 @@ func (b *builder) members() []member {
 	}
 	// The identity rule of the Deck and of Settings: the verified reference, else row and route, numbered when shared.
 	positions, taken := map[string]int{}, map[string]bool{}
+	// consent-first-run of the Glance state table: no tool is allowed yet. A sign-in the user refused is not listed.
+	firstRun := b.in.Projection.RowsSummary.State == rows.SummaryStateNoConsent
 	for seat, row := range b.in.Projection.Rows {
+		if firstRun && row.Kind == rows.KindTool && row.State == rows.StateNeedsConsent && row.Consent != rows.ConsentDenied && len(row.Accounts) == 0 {
+			candidates = append(candidates, member{id: "consent:" + row.ID, waiting: true, seat: seat, row: row, account: rows.Account{ValueState: rows.ValueStateNone}, QuotaDisplay: b.verdict(row.QuotaDisplay)})
+			continue
+		}
 		if !dock(row) {
 			if firstRead(row) {
 				candidates = append(candidates, member{reading: true, seat: seat, row: row, account: rows.Account{ValueState: rows.ValueStateNone}, QuotaDisplay: rows.QuotaDisplay{State: rows.QuotaStateNone}})
@@ -160,9 +167,9 @@ func firstRead(row rows.Row) bool {
 }
 
 // shows is the membership the widget and the Deck already share (D76, D474, D943): no slot before the first good reading, none
-// for a failed read without a valid reading or a tool without permission, and a "?" in the slot of a subscription that was read before and needs the user.
+// for a failed read without a valid reading or a tool without permission (the first run apart), and a "?" in the slot of a subscription that was read before and needs the user.
 func (b *builder) shows(m member) bool {
-	if m.reading {
+	if m.reading || m.waiting {
 		return true
 	}
 	reading := m.account.ValueState == rows.ValueStateCurrent || m.account.ValueState == rows.ValueStateRetained

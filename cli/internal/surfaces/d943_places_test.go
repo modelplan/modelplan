@@ -26,6 +26,7 @@ const (
 	placeNumber   = "number"        // the last valid reading with its "old" mark
 	placeQuestion = "question"      // "?"
 	placeAsking   = "number_asking" // that number, and the subscription's own page says "?" with the cause
+	placeWaiting  = "waiting"       // the first run's sign-in that waits for permission, on the Glance alone
 )
 
 // placeCase is one cause for any tool: what the engine's row holds, and what the three forms must show for it.
@@ -106,6 +107,10 @@ func placeOf(t *testing.T, where string, list []wire.SurfaceRow, tool string) st
 		if row.RowID != tool {
 			continue
 		}
+		if row.MemberID == "consent:"+tool {
+			found = placeWaiting
+			continue
+		}
 		if found != "" {
 			t.Errorf("%s: two places", where)
 		}
@@ -139,7 +144,8 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 					if tool == "codex" {
 						other = claudeOK
 					}
-					p.Rows = append(project(other).Rows, p.Rows...)
+					o := project(other)
+					p.Rows, p.RowsSummary = append(o.Rows, p.Rows...), o.RowsSummary // a tool is allowed, so no first run
 				}
 				// The saved order names it first. The host's memory of good reads does not know it: the engine's proof is enough.
 				s := at(p, now, func(in *Input) { in.Params.Seen, in.Params.Order = &[]string{}, []string{placeRef} })
@@ -150,6 +156,10 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 						if want = placeQuestion; form == "Glance" && !prepaid(tool) {
 							want = placeNumber
 						}
+					}
+					// Nothing is allowed at all: a first run, whose Glance lists the sign-in as waiting (consent-first-run).
+					if c.consent == rows.ConsentUnset && !beside && form == "Glance" {
+						want = placeWaiting
 					}
 					where := fmt.Sprintf("%s, %s, beside another %t, %s", tool, c.name, beside, form)
 					if got := placeOf(t, where, list, tool); got != want {

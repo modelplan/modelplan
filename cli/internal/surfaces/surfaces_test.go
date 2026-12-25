@@ -340,7 +340,7 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 		{"nothing changes", "现在还看不出会不会提前用完", "", []sub{claudeOK, gravity}},
 		{"only a wallet is left", "额度都用完了 · 按量可用：DeepSeek API", "最早 Cursor 12天22时后恢复", []sub{spent("cursor", month(0, 310*hour)), wallet}},
 		{"nothing usable, back after the range", "Cursor 12月28日 08:30 恢复", "", []sub{spent("cursor", month(0, 310*hour)), spent("codex", week(0, 340*hour))}},
-		{"no permission given yet: Settings only (D943)", "还没有订阅", "在订阅管理里接入一家", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
+		{"a first run, no permission given yet", "还没读 · Codex 等你同意", "点它那一行看要读什么", []sub{{tool: "codex", consent: rows.ConsentUnset}}},
 		{"one granted, its first read running", "正在读取额度…", "读取服务重启时会自动重试", []sub{{tool: "codex", unread: true}, {tool: "zai", consent: rows.ConsentUnset}}},
 	} {
 		got := at(project(c.subs...), now).Glance
@@ -1014,5 +1014,29 @@ func TestAnExpiredRowIsSpokenAsOutOfDate(t *testing.T) {
 		if len(c.list) == 0 || c.list[0].Spoken != c.want {
 			t.Errorf("%s rows = %+v, want the first spoken %+v", name, c.list, c.want)
 		}
+	}
+}
+
+// consent-first-run of the Glance state table: while no tool is allowed, the sign-ins that were found have a row that
+// waits for permission. The widget has no tile for them, and in every other state they are in Settings only (D943).
+func TestTheFirstRunListsTheSignInsThatWaitForPermission(t *testing.T) {
+	unset := func(tool string) sub { return sub{tool: tool, consent: rows.ConsentUnset} }
+	first := at(project(unset("codex"), unset("zai"), sub{tool: "claude", consent: rows.ConsentDenied}), now)
+	ids := []string{}
+	for _, row := range first.Glance.Rows {
+		ids = append(ids, row.MemberID)
+		if row.Plan != text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read") || row.Value != text("还没读", "not read yet") {
+			t.Errorf("waiting row: %+v", row)
+		}
+	}
+	if want := []string{"consent:codex", "consent:zai"}; !slices.Equal(ids, want) || first.Glance.State != wire.SurfaceConsent {
+		t.Errorf("Glance: %v %s, want %v: the refused tool has no row", ids, first.Glance.State, want)
+	}
+	if rows := first.Widget.Rows; first.Widget.State != wire.SurfaceEmpty || len(rows) != 1 || rows[0].Kind != wire.SurfaceRowAdd {
+		t.Errorf("widget: %s %+v", first.Widget.State, rows)
+	}
+	allowed := at(project(unset("codex"), claudeOK), now).Glance.Rows
+	if len(allowed) != 1 || allowed[0].RowID != "claude" {
+		t.Errorf("once a tool is allowed, the others have no row: %+v", allowed)
 	}
 }

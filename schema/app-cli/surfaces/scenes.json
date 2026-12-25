@@ -5045,7 +5045,7 @@
       },
       "surfaces": {
         "glance": {
-          "state": "empty",
+          "state": "consent",
           "title": {
             "en": "Quota · All",
             "zh": "额度 · 全部"
@@ -5066,26 +5066,27 @@
             }
           },
           "sentence": {
-            "en": "No subscriptions yet",
-            "zh": "还没有订阅"
+            "en": "Nothing read yet · Codex waits for consent",
+            "zh": "还没读 · Codex 等你同意"
           },
           "note": {
-            "en": "Add one in Subscriptions",
-            "zh": "在订阅管理里接入一家"
+            "en": "click its row to see what is read",
+            "zh": "点它那一行看要读什么"
           },
           "rows": [
             {
-              "kind": "add",
-              "memberId": "",
-              "rowId": "",
+              "kind": "subscription",
+              "memberId": "consent:codex",
+              "rowId": "codex",
+              "vendorKey": "openai",
               "markDimmed": false,
               "name": {
-                "en": "Add a subscription",
-                "zh": "接入订阅"
+                "en": "Codex",
+                "zh": "Codex"
               },
               "plan": {
-                "en": "Settings › Subscriptions",
-                "zh": "在设置 › 订阅 里加"
+                "en": "waiting for consent · open the Deck to see what is read",
+                "zh": "等你同意 · 在完整面板里看要读什么"
               },
               "label": {
                 "en": "",
@@ -5096,8 +5097,8 @@
                 "zh": ""
               },
               "value": {
-                "en": "+",
-                "zh": "+"
+                "en": "not read yet",
+                "zh": "还没读"
               },
               "unit": {
                 "en": "",
@@ -5108,11 +5109,94 @@
                 "zh": ""
               },
               "mark": "none",
-              "emphasis": "value",
+              "emphasis": "plan",
               "peak": false,
               "spoken": {
-                "en": "Add a subscription",
-                "zh": "接入订阅"
+                "en": "Codex, waiting for consent, nothing read yet, Return opens the Deck on it",
+                "zh": "Codex，等你同意，还没读任何数据，按回车打开完整面板并选中"
+              }
+            },
+            {
+              "kind": "subscription",
+              "memberId": "consent:zai",
+              "rowId": "zai",
+              "vendorKey": "glm",
+              "markDimmed": false,
+              "name": {
+                "en": "ZCode / GLM",
+                "zh": "ZCode / GLM"
+              },
+              "plan": {
+                "en": "waiting for consent · open the Deck to see what is read",
+                "zh": "等你同意 · 在完整面板里看要读什么"
+              },
+              "label": {
+                "en": "",
+                "zh": ""
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "not read yet",
+                "zh": "还没读"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "none",
+              "emphasis": "plan",
+              "peak": false,
+              "spoken": {
+                "en": "ZCode / GLM, waiting for consent, nothing read yet, Return opens the Deck on it",
+                "zh": "ZCode / GLM，等你同意，还没读任何数据，按回车打开完整面板并选中"
+              }
+            },
+            {
+              "kind": "subscription",
+              "memberId": "consent:antigravity",
+              "rowId": "antigravity",
+              "markDimmed": false,
+              "name": {
+                "en": "Antigravity",
+                "zh": "Antigravity"
+              },
+              "plan": {
+                "en": "waiting for consent · open the Deck to see what is read",
+                "zh": "等你同意 · 在完整面板里看要读什么"
+              },
+              "label": {
+                "en": "",
+                "zh": ""
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "not read yet",
+                "zh": "还没读"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "none",
+              "emphasis": "plan",
+              "peak": false,
+              "spoken": {
+                "en": "Antigravity, waiting for consent, nothing read yet, Return opens the Deck on it",
+                "zh": "Antigravity，等你同意，还没读任何数据，按回车打开完整面板并选中"
               }
             }
           ],
@@ -5166,7 +5250,8 @@
                 "zh": "一"
               }
             }
-          ]
+          ],
+          "lanes": []
         },
         "widget": {
           "state": "empty",

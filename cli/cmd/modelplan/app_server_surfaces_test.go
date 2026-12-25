@@ -49,7 +49,7 @@ func TestSurfacesQueryIsDeliveredWithoutAScope(t *testing.T) {
 	if err := json.Unmarshal(reply["result"], &envelope); err != nil {
 		t.Fatalf("surfaces query: %s (%v)", reply["error"], err)
 	}
-	if got := envelope.Data.Glance; got.State != wire.SurfaceEmpty || len(got.Rows) != 1 || got.Rows[0].Kind != "add" {
+	if got := envelope.Data.Glance; got.State != wire.SurfaceConsent || len(got.Rows) != 1 || got.Rows[0].MemberID != "consent:codex" {
 		t.Fatalf("glance: %+v", got)
 	}
 }
