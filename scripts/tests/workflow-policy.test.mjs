@@ -1974,7 +1974,7 @@ test("test-build-walkthrough: the workflow token never reaches a step that runs 
   assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 2, "the token is named only by those two steps");
   for (const [why, bad] of [
     ["a job env token in the geometry job", text.replace("    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n", "    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n    env:\n      GH_TOKEN: ${{ github.token }}\n")],
-    ["a job env token in the walk job", text.replace("    continue-on-error:", "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n    continue-on-error:")],
+    ["a job env token in the walk job", text.replace("    timeout-minutes: 45\n", "    timeout-minutes: 45\n    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n")],
     ["a workflow env token", text.replace("\njobs:\n", "\nenv:\n  GH_TOKEN: ${{ github.token }}\njobs:\n")],
     ["the token on the swift test step", text.replace("          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer\n        run: |\n          swift test", "          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          swift test")],
     ["the token on the walk", text.replace("          LANGUAGE: ${{ matrix.language }}\n", "          LANGUAGE: ${{ matrix.language }}\n          GH_TOKEN: ${{ github.token }}\n")],
@@ -2006,6 +2006,33 @@ test("test-build-walkthrough: only the scheduled run is throttled (#3091)", { sk
   const limit = parsed.doc.jobs.walkthrough.strategy["max-parallel"];
   assert.equal(limit, "${{ github.event_name == 'schedule' && 1 || 256 }}", "256 is the most legs a matrix can have");
   assert.equal(parsed.doc.jobs["notch-geometry"].needs, "resolve", "geometry runs beside the legs");
+});
+
+// #3362: only the synthetic leg decided, and four red dogfood legs stayed unseen in a green run.
+function walkthroughLegProblems(doc) {
+  const problems = [], { walkthrough } = doc.jobs, legs = walkthrough.strategy.matrix.include.map((m) => m.leg);
+  for (const leg of ["synthetic", "dogfood-zh", "dogfood-en", "dogfood-zh-black", "dogfood-en-black", "keychain"])
+    if (!legs.includes(leg)) problems.push(`${leg} is not walked`);
+  for (const [name, job] of Object.entries(doc.jobs)) for (const part of [job, ...(job.steps ?? [])])
+    if (part["continue-on-error"] !== undefined) problems.push(`${name}: ${part === job ? "the job" : part.name ?? part.uses} may fail unseen`);
+  if (walkthrough.strategy["fail-fast"] !== false) problems.push("one red leg stops the others");
+  return problems;
+}
+
+test("test-build-walkthrough: every leg decides the result and none stops the others (#3362)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
+  const parse = (t) => { const p = parseWorkflowYaml(t); assert.ok(p.doc, p.error ?? "no parsed document"); return p.doc; };
+  assert.deepEqual(walkthroughLegProblems(parse(text)), []);
+  for (const [why, bad] of [
+    ["only the synthetic leg decides", text.replace("    timeout-minutes: 45\n", "    timeout-minutes: 45\n    continue-on-error: ${{ matrix.leg != 'synthetic' }}\n")],
+    ["a walk that may fail", text.replace("      - name: Walk the app\n", "      - name: Walk the app\n        continue-on-error: true\n")],
+    ["a red leg cancels the rest", text.replace("fail-fast: false", "fail-fast: true")],
+    ["the default cancels the rest", text.replace(/      fail-fast: false.*\n/, "")],
+    ["a dropped leg", text.replace("- leg: keychain\n", "- leg: other\n")],
+  ]) {
+    assert.notEqual(bad, text, `mutation applies: ${why}`);
+    assert.equal(walkthroughLegProblems(parse(bad)).length, 1, why);
+  }
 });
 
 test("D587 WP2: only a push-to-main/dispatch workflow may use the coalescing main-train group", () => {

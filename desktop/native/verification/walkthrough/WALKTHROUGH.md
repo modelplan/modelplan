@@ -202,10 +202,11 @@ sign-in can only be in the Keychain. On its first-run row the `keychain-later` s
 stays without Keychain access, and nothing reads the Keychain. `walk.readable` lists the readings of the readable
 subscriptions. The `readable-tiles` check (after the walk) and `restart-readings` (after quit and relaunch) require a
 widget tile for each, so the unreadable reader may not hide them. A tile without a value reports its percentage in its
-help. The job does not fail the workflow (`continue-on-error`).
+help.
 
-A run whose conclusion is `success` can therefore hold red dogfood or keychain jobs: read the conclusion of each job
-before calling a run green.
+Every leg decides the result of the run: one red leg makes it red, and the others still walk and report (`fail-fast:
+false`). Before #3362 only the synthetic leg decided, so an older run that reads `success` can hold red dogfood or
+keychain jobs.
 
 ### Two displays and the notch
 
