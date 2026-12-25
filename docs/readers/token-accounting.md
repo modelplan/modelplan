@@ -63,9 +63,11 @@ Claude's own endpoint. The transcript says so itself in newer versions (an `api-
 `provider` is `anthropic`; a custom `ANTHROPIC_BASE_URL` reads `customEndpoint`; seen in 2.1.358). For a
 transcript without that line, the environment of the status line or hook that reads it counts, and for the
 app the verdict the status line recorded for the session from that same environment (a recorded sighting
-without a verdict proves nothing; one elsewhere stands). When none of them says, the session stays
-unassigned: a model's name is no evidence. Sessions filed by an earlier version are corrected when their
-transcript is next read; the others stay as they were filed.
+without a verdict proves nothing). A recorded verdict elsewhere stands for all of them, also after the
+session was resumed on Claude's own endpoint. When none of them says, the session stays
+unassigned: a model's name is no evidence. A session filed by an earlier version is
+corrected when its transcript is next read, if that transcript names the endpoint; the others stay as they
+were filed.
 
 A Claude Code fork (`--resume --fork-session`) copies the responses of the session it continues, with
 their times. When accounting read the fork and never the older log, the older session's timing usage

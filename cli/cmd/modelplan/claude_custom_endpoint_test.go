@@ -407,3 +407,55 @@ func TestVerdictElsewhereOutlastsAReturnToClaudesEndpoint(t *testing.T) {
 		}
 	}
 }
+
+// A turn that ran on a custom endpoint and was not read there is read after the session was resumed on
+// Claude's own. What the status line saw then wins over the environment of the reader now.
+func TestUnreadTurnElsewhereIsNotFiledAfterAResume(t *testing.T) {
+	for _, reader := range []string{"status line", "prompt hook"} {
+		for base, want := range map[string]speed.ClaudeEndpoint{"https://api.z.ai/api/anthropic": speed.ClaudeEndpointOther, "": speed.ClaudeEndpointUnknown} {
+			t.Run(reader+" after "+base, func(t *testing.T) {
+				h := newEndpointHome(t)
+				for _, name := range []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
+					t.Setenv(name, "")
+				}
+				h.write(filepath.Join(h.claude, ".claude.json"), `{"oauthAccount":{"accountUuid":"11111111-2222-4333-8444-555555555555","organizationUuid":"66666666-7777-4888-8999-000000000000"}}`, h.now)
+				in := publicationJSON(t, map[string]any{"session_id": "s", "transcript_path": h.transcript("s"), "hook_event_name": "UserPromptSubmit", "model": map[string]string{"id": "m"}})
+				call := func(args ...string) {
+					t.Helper()
+					if code := run(append(args, "--offline"), bytes.NewReader(in), io.Discard, io.Discard); code != 0 {
+						t.Fatalf("%v: exit %d", args, code)
+					}
+				}
+				fresh, idle := h.now.Add(-2*time.Second), h.now.Add(-2*time.Minute)
+				h.write(h.transcript("s"), reply("s", "glm-5.3", fresh, 50), fresh)
+				t.Setenv("ANTHROPIC_BASE_URL", base)
+				call("statusline", "--record-only")
+				if l, _ := speed.LoadPerf(h.st.Dir); len(l.Sessions) != 0 {
+					t.Fatalf("the turn was read before it was idle: %+v", l.Sessions)
+				}
+				// Time passes: the turn is idle, and the status line's reading gap is over.
+				h.write(h.transcript("s"), reply("s", "glm-5.3", idle, 50), idle)
+				if err := os.Chtimes(speed.Path(h.st.Dir), idle, idle); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				t.Setenv("ANTHROPIC_BASE_URL", "")
+				if reader == "status line" {
+					call("statusline", "--record-only")
+				} else {
+					call("advise", "--hook", "claude-code")
+				}
+				ref := quota.ClaudeSubscription(h.st.Dir)
+				if ref == "" {
+					t.Fatal("no signed-in account")
+				}
+				if want != speed.ClaudeEndpointUnknown {
+					ref = ""
+				}
+				l, _ := speed.LoadPerf(h.st.Dir)
+				if len(l.Sessions) != 1 || l.Sessions[0].SubscriptionRef != ref || l.Sessions[0].Endpoint != want {
+					t.Fatalf("sessions %+v, want account %q, endpoint %q", l.Sessions, ref, want)
+				}
+			})
+		}
+	}
+}

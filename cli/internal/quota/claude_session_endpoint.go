@@ -32,6 +32,16 @@ func ClaudeSessionEndpoint(cache, transcript string) speed.ClaudeEndpoint {
 	return readClaudeSnapshot(cache).ranOn[SessionKey(id)]
 }
 
+// ClaudeReadEndpoint is what the status line and the prompt hook, which run inside the session, can say
+// about the turns they read now. A session seen elsewhere stays elsewhere, also after it was resumed on
+// Claude's own endpoint: a turn from then may still be unread.
+func ClaudeReadEndpoint(cache, transcript string) speed.ClaudeEndpoint {
+	if ClaudeSessionEndpoint(cache, transcript) == speed.ClaudeEndpointOther {
+		return speed.ClaudeEndpointOther
+	}
+	return ClaudeProcessEndpoint()
+}
+
 // sessionsRanOn is the verdict on each session the snapshot names. Any custom endpoint decides, also
 // when the session ran on Claude's own at another time. Only the recorded verdict proves Claude's own:
 // an empty endpoint does not.

@@ -868,7 +868,7 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 			// write is done. Do not wrap it in LocalWrite: that takes the reader lock again and the write
 			// is dropped as busy (macrevb-1583-1).
 			_ = history.Observe(st.Dir, quota.Report{Accounts: []quota.Account{a}}, now)
-			_ = speed.ObserveClaude(st.Dir, in.TranscriptPath, true, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir), Endpoint: quota.ClaudeProcessEndpoint()}, now)
+			_ = speed.ObserveClaude(st.Dir, in.TranscriptPath, true, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir), Endpoint: quota.ClaudeReadEndpoint(st.Dir, in.TranscriptPath)}, now)
 		}
 		quota.Evaluate(&a, now)
 		acct = &a
@@ -1117,7 +1117,7 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 		case harness == "claude-code":
 			if consent.Allowed("claude", consent.Local) {
 				_ = consent.LocalWrite("claude", func() error {
-					return speed.ObserveClaude(st.Dir, in.TranscriptPath, false, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir), Endpoint: quota.ClaudeProcessEndpoint()}, now)
+					return speed.ObserveClaude(st.Dir, in.TranscriptPath, false, speed.Ingest{Labels: projectLabels(), Subscription: quota.ClaudeSubscription(st.Dir), Endpoint: quota.ClaudeReadEndpoint(st.Dir, in.TranscriptPath)}, now)
 				})
 			}
 		default:
