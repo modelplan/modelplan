@@ -65,6 +65,30 @@ test('failed-reading-no-action: the cause, the last good read and a retry, witho
  }
 });
 
+test('a Keychain that is only busy for now asks for no access: the engine\'s words over the kept number',()=>{
+ const words={en:`The Keychain is temporarily unavailable; it will retry on its own|last ok ${clock(old)}|Retry now`,
+  'zh-CN':`钥匙串暂时不可用，稍后自动重试|上次成功 ${clock(old)}|现在重试`};
+ const denied={en:/Keychain access needed/,'zh-CN':/需要钥匙串访问权限/};
+ for(const locale of locales){
+  const read=(name,code)=>{
+   const seen=scene(name),row=seen.data.projection.rows[0];
+   row.reason.code=row.accounts[0].lastFailure.code=code;
+   const rows=quotaRows(seen.data,now,true);
+   return {rows,...page({...seen,rows},locale,{selected:rows[0]})};
+  };
+  const busy=read('old reading, network','keychain_temporarily_unavailable');
+  assert.equal(busy.rows[0].windows.length,1);
+  assert.equal(flat(busy.lower),words[locale]);
+  assert.doesNotMatch(busy.upper+busy.lower,/access needed|访问权限|te-badge|[?？]/);
+  assert.match(busy.upper,/data-remaining="40"/);
+  // Without a kept number there is still no network to check.
+  assert.doesNotMatch(read('read before, login_expired','keychain_temporarily_unavailable').lower,/Check the connection|检查网络/);
+  const refused=read('read before, login_expired','keychain_denied').lower;
+  assert.match(refused,denied[locale]);
+  assert.match(refused,/te-badge">\?/);
+ }
+});
+
 test('failed-no-valid-reading-must-act: the date of the last good read, and no number, bar or time',()=>{
  const words={en:`?|Sign-in expired|last ok ${day}|The last numbers have expired; sign in to read again|Retry ⏎`,
   'zh-CN':`?|登录过期|上次成功 ${day}|那次读到的数已经过期，重新登录后会再读|重试 ⏎`};

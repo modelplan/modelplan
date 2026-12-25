@@ -30490,7 +30490,7 @@
                 "beta": false,
                 "credits": null,
                 "valueState": "none",
-                "observedAt": "2026-12-12T02:30:00Z",
+                "observedAt": "2026-12-11T02:30:00Z",
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "http_403",
@@ -30645,7 +30645,7 @@
                 "beta": false,
                 "credits": null,
                 "valueState": "none",
-                "observedAt": "2026-12-12T02:30:00Z",
+                "observedAt": "2026-12-10T02:30:00Z",
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "keychain_denied",
@@ -30828,23 +30828,23 @@
                 "zh": ""
               },
               "value": {
-                "en": "The provider denied the request",
-                "zh": "服务商拒绝了请求"
+                "en": "No permission to read",
+                "zh": "没有读取权限"
               },
               "unit": {
                 "en": "",
                 "zh": ""
               },
               "detail": {
-                "en": "",
-                "zh": ""
+                "en": "last ok 12/11",
+                "zh": "上次成功 12/11"
               },
               "mark": "question",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Claude Code, quota can't be read. The provider denied the request, Return opens the Deck on it",
-                "zh": "Claude Code，读不到额度。服务商拒绝了请求，按回车打开完整面板并选中"
+                "en": "Claude Code, quota can't be read. No permission to read, Return opens the Deck on it",
+                "zh": "Claude Code，读不到额度。没有读取权限，按回车打开完整面板并选中"
               }
             },
             {
@@ -30878,8 +30878,8 @@
                 "zh": ""
               },
               "detail": {
-                "en": "",
-                "zh": ""
+                "en": "last ok 12/12",
+                "zh": "上次成功 12/12"
               },
               "mark": "question",
               "emphasis": "value",
@@ -30912,23 +30912,23 @@
                 "zh": ""
               },
               "value": {
-                "en": "Keychain access was denied",
-                "zh": "钥匙串访问已拒绝"
+                "en": "Keychain access needed",
+                "zh": "需要钥匙串访问权限"
               },
               "unit": {
                 "en": "",
                 "zh": ""
               },
               "detail": {
-                "en": "",
-                "zh": ""
+                "en": "last ok 12/10",
+                "zh": "上次成功 12/10"
               },
               "mark": "question",
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Cursor, quota can't be read. Keychain access was denied, Return opens the Deck on it",
-                "zh": "Cursor，读不到额度。钥匙串访问已拒绝，按回车打开完整面板并选中"
+                "en": "Cursor, quota can't be read. Keychain access needed, Return opens the Deck on it",
+                "zh": "Cursor，读不到额度。需要钥匙串访问权限，按回车打开完整面板并选中"
               }
             }
           ],
@@ -31042,8 +31042,8 @@
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Claude Code, quota can't be read. The provider denied the request",
-                "zh": "Claude Code，读不到额度。服务商拒绝了请求"
+                "en": "Claude Code, quota can't be read. No permission to read",
+                "zh": "Claude Code，读不到额度。没有读取权限"
               }
             },
             {
@@ -31126,8 +31126,8 @@
               "emphasis": "value",
               "peak": false,
               "spoken": {
-                "en": "Cursor, quota can't be read. Keychain access was denied",
-                "zh": "Cursor，读不到额度。钥匙串访问已拒绝"
+                "en": "Cursor, quota can't be read. Keychain access needed",
+                "zh": "Cursor，读不到额度。需要钥匙串访问权限"
               }
             }
           ],

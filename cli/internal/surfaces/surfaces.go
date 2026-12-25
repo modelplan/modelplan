@@ -376,6 +376,10 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Value, row.Detail = same(money(*m.account.Credits, false)), text("余额", "balance")
 	case m.left == nil && m.State == rows.QuotaStateFailed:
 		row.Mark, row.Value = wire.SurfaceMarkQuestion, cause(m)
+		if at := m.account.ObservedAt; at != nil && !at.After(b.in.Now) {
+			day := same(at.In(b.in.Zone).Format("1/2"))
+			row.Detail = wordf("上次成功 %s", "last ok %s", day)
+		}
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
 	default:
@@ -437,14 +441,22 @@ func planName(m member) rows.Text {
 	return rows.Text{}
 }
 
+// cause is why a row has no reading. A cause the user must act on is said in the short words of the state table: the
+// cell area of the Glance has no room for the engine's sentence.
 func cause(m member) rows.Text {
 	code, words := m.row.Reason.Code, m.row.Reason.Text
 	if failure := m.account.LastFailure; failure != nil {
 		code, words = failure.Code, rows.Describe(failure.Code).Text
 	}
-	// The short words of the state table: the cell area of the Glance has no room for the whole sentence.
-	if code == rows.CodeLoginExpired {
+	switch {
+	case code == rows.CodeLoginExpired || code == rows.CodeHTTP401:
 		return text("登录过期", "Sign-in expired")
+	case code == rows.CodeHTTP403 || code == rows.CodeFileUnreadable || code == rows.CodeFileLinked:
+		return text("没有读取权限", "No permission to read")
+	case code == rows.CodeSavedKeyRefused:
+		return text("密钥已失效", "Key no longer works")
+	case rows.Describe(code).State == rows.StateNeedsKeychain:
+		return text("需要钥匙串访问权限", "Keychain access needed")
 	}
 	return words
 }
