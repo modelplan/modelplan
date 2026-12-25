@@ -5025,6 +5025,86 @@ test("D493 round 3: naming convention for IDs; Rule 2 credits only new titles", 
   assert.notEqual(dt([asyncEdit], "x").state, R.FAILURE, "nor a removal");
 });
 
+// ---- #3355: a decision recorded in an issue has no number; both lines name it #<issue> ----
+const decidedIn = (n, repo = "modelplan/modelplan") => `https://github.com/${repo}/issues/${n}#issuecomment-8076682573`;
+const removed337 = patchFile("scripts/tests/a.test.mjs", `@@ -1 +0,0 @@\n-test("D337 small card shows the readout", () => {`);
+const addedIn = (path, line) => patchFile(path, `@@ -0,0 +1 @@\n+${line}`);
+const added3292 = addedIn("scripts/tests/b.test.mjs", 'test("#3292 the 3D view opens", () => {');
+
+test("#3355 Supersedes by #<issue>: accepted for the issue the PR closes or is part of", () => {
+  for (const own of ["Closes #3292", "Part of #3292, left: #3292", "Fixes: modelplan/modelplan#3292", "Closes https://github.com/modelplan/modelplan/issues/3292"])
+    assert.notEqual(dt([removed337], `${own}\nSupersedes: D337 by #3292`).state, R.FAILURE, own);
+});
+
+test("#3355 Supersedes by #<issue>: accepted for another issue named with the address of its deciding comment", () => {
+  for (const body of [`Closes #12\nThe decision: ${decidedIn(3292)}\n**Supersedes:** D337 by #3292`, `Supersedes: D337 by #3292\n[decided here](${decidedIn(3292)}).`])
+    assert.notEqual(dt([removed337], body).state, R.FAILURE, body);
+});
+
+test("#3355 Supersedes by #<issue>: a wrong issue fails", () => {
+  for (const body of ["Closes #3355", "Closes #32920", "Refs #3292", "Closes #12, fixes nothing in #3292", `Closes #3355\n${decidedIn(3355)}`, `${decidedIn(32920)}`]) {
+    const r = dt([removed337], `${body}\nSupersedes: D337 by #3292`);
+    assert.equal(r.state, R.FAILURE, body);
+    assert.match(r.why, /D337 test removed.*#3292 needs Closes\/Part of it, or its comment address/, body);
+  }
+  assert.equal(dt([removed337], "Closes #3292\nSupersedes: D12 by #3292").state, R.FAILURE, "must name the same decision");
+});
+
+test("#3355 Supersedes by #<issue>: a missing comment address fails", () => {
+  const address = decidedIn(3292);
+  for (const named of ["See #3292.", "https://github.com/modelplan/modelplan/issues/3292", "https://github.com/modelplan/modelplan/pull/3292#issuecomment-1",
+    decidedIn(3292, "other/repo"), `<!-- ${address} -->`, "```\n" + address + "\n```"]) {
+    const r = dt([removed337], `Closes #12\n${named}\nSupersedes: D337 by #3292`);
+    assert.equal(r.state, R.FAILURE, named);
+    assert.match(r.why, /#3292 needs Closes\/Part of it, or its comment address/, named);
+  }
+});
+
+test("#3355 the old form is unchanged, and the message names every form", () => {
+  assert.notEqual(dt([removed337], "Supersedes: D337 by D444").state, R.FAILURE, "no issue is asked for");
+  assert.equal(dt([removed337], "Closes #3292\nSupersedes: D337 by D337").state, R.FAILURE);
+  assert.match(dt([removed337], "Closes #3292").why, /add Supersedes: D337 by D<m> or by #<issue> \(Closes\/Part of, else with its comment address\)/);
+});
+
+test("#3355 Decisions: #<issue> is a claim that an added test naming the issue proves", () => {
+  for (const f of [added3292,
+    addedIn("cli/x_test.go", "func TestIssue3292ThreeDOpens(t *testing.T) {"),
+    addedIn("cli/x_test.go", 't.Run("#3292 opens", func(t *testing.T) {'),
+    addedIn("desktop/native/Tests/AppTests/A.swift", "    func testIssue3292ThreeDOpens() {")]) {
+    assert.notEqual(dt([f], "Closes #3292\nDecisions: #3292").state, R.FAILURE, f.filename + f.patch);
+    assert.notEqual(dt([f], `Closes #12\n${decidedIn(3292)}\n**Decisions:** #3292`).state, R.FAILURE, f.patch);
+  }
+  for (const f of [file("src/app.mjs"),
+    addedIn("scripts/tests/b.test.mjs", 'test("#32920 other", () => {'),
+    addedIn("scripts/tests/b.test.mjs", 'test("D3292 other", () => {'),
+    addedIn("scripts/tests/b.test.mjs", 'test("other", () => {}); // #3292'),
+    addedIn("cli/x_test.go", "// #3292: the 3D view opens"),
+    addedIn("cli/x_test.go", "// D12 amended by #3292"),
+    patchFile("a.test.mjs", '@@ -1 +1 @@\n-test("#3292 same", () => {\n+test("#3292 same", async () => {')]) {
+    const r = dt([f], "Closes #3292\nDecisions: #3292");
+    assert.equal(r.state, R.FAILURE, f.patch);
+    assert.match(r.why, /Decisions claims #3292 but no added test title names it/);
+  }
+  assert.notEqual(dt([file("src/app.mjs")], "Closes #3292\nDecisions: #3292 (no-build)").state, R.FAILURE);
+  assert.match(dt([added3292], "Closes #3292\nDecisions: D12, #3292").why, /claims D12 but/, "the numbered neighbour stays required");
+  assert.match(dt([added3292], "Closes #3292\nDecisions: D12 (no-build) and #3292, #44 (no-build)").why, /names #44/);
+});
+
+test("#3355 Decisions: #<issue> for a wrong issue fails, with or without (no-build)", () => {
+  for (const [body, mark] of [["Closes #12", ""], ["Refs #3292", ""], [`Closes #12\n${decidedIn(12)}`, " (no-build)"]]) {
+    const r = dt([added3292], `${body}\nDecisions: #3292${mark}`);
+    assert.equal(r.state, R.FAILURE, body);
+    assert.match(r.why, /Decisions names #3292: needs Closes\/Part of it, or its comment address/);
+  }
+});
+
+test("#3355 an issue in the words of a Decisions line is no claim, and a title naming only an issue is not guarded", () => {
+  const files = [file("src/app.mjs")];
+  for (const line of ["Decisions: owner, 2026-12-25 on #2524: the old version goes at once.", "Decisions: none (#12 decides later)", "Decisions: see #12"])
+    assert.notEqual(dt(files, line).state, R.FAILURE, line);
+  assert.notEqual(dt([addedIn("a.test.mjs", 'test("other", () => {'), patchFile("b.test.mjs", '@@ -1 +0,0 @@\n-test("#3292 gone", () => {')]).state, R.FAILURE);
+});
+
 // A pending Mac result from a slow evaluator must not overwrite a newer green result.
 test("merge-group gate: overlapping evaluations of one group commit settle on the newest evidence (macrevb-1445-2)", async () => {
   const ok = { state: R.SUCCESS, why: "ok" };

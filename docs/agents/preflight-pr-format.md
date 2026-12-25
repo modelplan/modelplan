@@ -22,7 +22,7 @@ Without a draft nothing fails: preflight prints what the body must contain for y
 | Rule | Where it runs |
 | --- | --- |
 | D239/D507: reader and adapter paths need `Reference:`, `Ported from:`, `Deviations:`, or `Reference: none (<reason>)` | `scripts/check-pr-body.mjs` (`bodyVerdict`), called by preflight when a draft exists |
-| D493: every D<n> on the `Decisions:` line has an added test whose title names it, or `D<n> (no-build)` | same |
+| D493: every D<n> or `#<issue>` listed on the `Decisions:` line has an added test whose title names it, or `(no-build)` after it | same |
 | Visual paths changed (`VISUAL_PATHS` in `scripts/merge-gates/visual.mjs`) need a `Visual-change: <area>` or `Visual-change: none` line | preflight `prFormatReport` (draft required to fail) |
 | Native surfaces that design captures show (`surfaces` in `desktop/native/tools/ci/design-capture-registry.json`) need a `Design-captures: <id>` or `Visual-change: none` line | preflight `prFormatReport` (draft required to fail), and the capture steps of the `mac pr` run |
 | Third-party notices: `python3 scripts/third-party-notices.py` when its inputs change (the `repo-checks.yml` scope), with or without a body draft | preflight step; needs go and python3, else a recorded SKIP and CI runs it |
