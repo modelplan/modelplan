@@ -86,9 +86,8 @@ func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Ti
 		}
 		return ctx.Err()
 	}
-	if scope == consent.ScopeCodexRuntimeUsage {
-		home, _ := os.UserHomeDir()
-		return refreshCodexAccount(ctx, p, codexDiscover(p.Cache, home), now)
+	if collector, ok := readerAdapters[definition.Tool].(accountCollector); ok {
+		return collector.CollectAccount(ctx, p, now)
 	}
 	return RefreshNativeProviders(context.WithValue(ctx, refreshScopeKey{}, scope), p, now, []string{definition.Tool})
 }

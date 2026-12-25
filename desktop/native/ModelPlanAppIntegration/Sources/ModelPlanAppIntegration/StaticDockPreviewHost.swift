@@ -766,7 +766,15 @@ struct DockHelpInteraction: Equatable {
         let backingScale: Int
         let preferences: Data?
         let returnTimes: [String: TEWidgetReturnTime]
+        /// A peak can start, end or arrive while the readings stay the same.
+        let peakIDs: Set<String>
         let surface: Data?
+    }
+    /// The subscriptions in a confirmed peak with a known end at `time`: their bars are hatched.
+    private static func tePeakIDs(_ rows: [String: DockContentRow], at time: Date) -> Set<String> {
+        Set(rows.compactMap { (id, row) -> String? in
+            row.peaks.contains { !$0.tentative && $0.from <= time && ($0.to.map { time < $0 } ?? false) } ? id : nil
+        })
     }
     private static let passKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
     /// The last completed resting pass; nil once its face is retired or it fell back.
@@ -1807,7 +1815,8 @@ struct DockHelpInteraction: Equatable {
             passKey = PassKey(rows: rows, refills: refills, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText,
                               notices: presentationNotices, display: display, backingScale: backingScale,
                               preferences: try? Self.passKeyEncoder.encode(passPreferences),
-                              returnTimes: teReturnTimes(), surface: teSurface().flatMap { try? Self.passKeyEncoder.encode($0) })
+                              returnTimes: teReturnTimes(), peakIDs: Self.tePeakIDs(next.presentationRows, at: now),
+                              surface: teSurface().flatMap { try? Self.passKeyEncoder.encode($0) })
             let keep = replacementRetained && !rows.isEmpty && lastAppearanceError == nil && passKey == lastPassKey
             replacementRetained = false
             if keep {
@@ -1869,12 +1878,7 @@ struct DockHelpInteraction: Equatable {
             let consent = Set(next.subscriptions.filter { $0.source == .denied }.map(\.id))
             let layout = TEWidgetLayout(side: side, count: samples.count, horizontal: horizontal)
             let dark = Self.teWidgetIsDark(oriented.te.appearance, in: view)
-            let peakIDs = Set(samples.compactMap { row -> String? in
-                guard next.presentationRows[row.subscriptionID]?.peaks.contains(where: { peak in
-                    !peak.tentative && peak.from <= displayTime && (peak.to.map { displayTime < $0 } ?? false)
-                }) == true else { return nil }
-                return row.subscriptionID
-            })
+            let peakIDs = Self.tePeakIDs(next.presentationRows, at: displayTime)
             let marks = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, NSImage)? in
                 guard let vendor = row.vendorResourceKey,
                       let mark = Self.teVendorMark(vendor, zaiMarkEnabled: view.zaiMarkEnabled) else { return nil }
@@ -3249,7 +3253,8 @@ struct DockHelpInteraction: Equatable {
             // The provider admits public reset events independently of the private quota read.
             ($0.kind == .notice && $0.id.hasPrefix("reset-event:")) || (!loading && !failed && $0.kind == .reserve)
         }
-        if !loading, !failed, let peak = row.peaks.first(where: {
+        // A kept reading of a failed read still has a hatched bar, so its card names the peak too.
+        if !loading, row.cardReadingState != .error, let peak = row.peaks.first(where: {
             !$0.tentative && $0.from <= at && ($0.to.map { at < $0 } ?? true)
         }) {
             footer.append(.init(id: "te.peak", kind: .reserve, label: english ? "Peak" : "高峰",

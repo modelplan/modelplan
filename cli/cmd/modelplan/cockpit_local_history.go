@@ -127,13 +127,14 @@ func addCountRanking(w *wire.CockpitEntityWindow, name string, output int64) {
 
 // countWindow uses one measure for the entire window. When a native reported
 // total is absent, input plus output is a narrower observation, explicitly
-// excluding other buckets whose overlap is source-dependent.
+// excluding other buckets whose overlap is source-dependent. A credit-only row
+// is not an observation: it neither picks the measure nor lists a model.
 func countWindow(rows []localusage.HistoryRow, from, through, owner string, models []digest.Model) wire.CockpitLocalCountWindow {
 	out := wire.CockpitLocalCountWindow{Models: []wire.CockpitLocalCountModel{}}
 	var dated []localusage.HistoryRow
 	allTotal, allIO, allOutput := true, true, true
 	for _, row := range rows {
-		if row.Day < from || row.Day > through || (row.Total == nil && row.Input == nil && row.Output == nil) {
+		if row.Day < from || row.Day > through || row.CreditOnly || (row.Total == nil && row.Input == nil && row.Output == nil) {
 			continue
 		}
 		dated = append(dated, row)

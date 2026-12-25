@@ -189,7 +189,6 @@
 - 不能出现：No legend
 - 放不下时：No text.
 - 出处：design v5
-- 代码与设计不同处：main draws hatch lines across the whole bar, lit cells included.
 
 ## 16. tile-announced-reset
 
