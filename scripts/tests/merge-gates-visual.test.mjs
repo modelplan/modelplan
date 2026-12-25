@@ -102,15 +102,17 @@ const runOf = (path, id = 1, over = {}) => ({ id, workflow_id: path, path, name:
 const pr = (body = "") => ({ number: 7, state: "open", draft: false, user: ME, body, labels: [],
   head: { sha: H, ref: "feature/x", repo: { full_name: "modelplan/modelplan" } }, base: { ref: "main", repo: { full_name: "modelplan/modelplan" } } });
 const runs = [runOf(".github/workflows/ci.yml"), runOf(V.VISUAL_WORKFLOW, 2)];
+// #3032: cockpit sources are Mac inputs, so a passing head also carries its compile proof.
+const compileOk = { context: "mac-compile", state: "success" };
 const gripChange = record({ "full-day-en": [box(50, 660, 20, 40, { grip: 300 })] });
 const evalPr = ({ body = "", comments = [], annotations = gripChange } = {}) => R.evaluatePr({ pr: pr(body), items: R.feed(comments, []), files: [{ filename: "desktop/cockpit/src/cockpit.css" }],
-  runs, statuses: [], verifiedEdge: () => false, conf, visual: { run: runs[1], job: { name: "visual", conclusion: "success" }, annotations, expectedBase: BASE } });
+  runs, statuses: [compileOk], verifiedEdge: () => false, conf, visual: { run: runs[1], job: { name: "visual", conclusion: "success" }, annotations, expectedBase: BASE } });
 
 // D681: the declared-area judging (judgeVisual) still names scene, box and area, now as a report on an ordinary PR; only a
 // content/skin split PR (the skin-split label) blocks, on any changed pixel.
 const splitPr = (over = {}) => ({ ...pr(""), labels: [{ name: V.SPLIT_LABEL }], ...over });
 const evalWith = (prObj, { annotations = gripChange, comments = [] } = {}) => R.evaluatePr({ pr: prObj, items: R.feed([...comments, comment(`VERDICT: merge @ ${H} (ghglm)`)], []),
-  files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs, statuses: [], verifiedEdge: () => false, conf,
+  files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs, statuses: [compileOk], verifiedEdge: () => false, conf,
   visual: { run: runs[1], job: { name: "visual", conclusion: "success" }, annotations, expectedBase: BASE } });
 
 test("evaluatePr: an undeclared change is reported naming scene, box and area; only a skin-split PR fails on it", () => {
@@ -174,13 +176,13 @@ test("reviewer case macrevb-1320-2: at PR level the earlier-base report is judge
   const earlier = [meta({ base: A }), ...mfd], earlierZero = [meta({ base: A }), ...record().slice(1)];
   const prRuns = [runOf(".github/workflows/ci.yml"), runOf(V.VISUAL_WORKFLOW, 2)];
   const ev = (annotations, { comments = [], body = "" } = {}) => R.evaluatePr({ pr: splitPr({ body }), items: R.feed([...comments, comment(`VERDICT: merge @ ${H} (ghglm)`)], []), files: [{ filename: "desktop/cockpit/src/cockpit.css" }],
-    runs: prRuns, statuses: [], verifiedEdge: () => false, conf, visual: { run: prRuns[1], job, annotations, expectedBase: B } });
+    runs: prRuns, statuses: [compileOk], verifiedEdge: () => false, conf, visual: { run: prRuns[1], job, annotations, expectedBase: B } });
   const undeclared = ev(earlier);
   assert.equal(undeclared.state, R.FAILURE, "judged normally: the undeclared change fails");
   assert.match(undeclared.why, /full-night-en 398,598 4x4 \(16 px\) in mfd.*report base 11111111 ≠ current base 22222222; the merge queue re-checks against the exact base/);
   assert.equal(ev(earlier, { body: "Visual-change: mfd" }).state, R.FAILURE, "D681: a declaration does not cover a content/skin split");
   assert.equal(ev(earlier, { comments: [comment(`VISUAL-ACCEPT @ ${H}`)] }).state, R.FAILURE, "D681: neither does an accept");
-  assert.equal(R.evaluatePr({ pr: pr(""), items: R.feed([comment(`VERDICT: merge @ ${H} (ghglm)`)], []), files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs: prRuns, statuses: [], verifiedEdge: () => false, conf,
+  assert.equal(R.evaluatePr({ pr: pr(""), items: R.feed([comment(`VERDICT: merge @ ${H} (ghglm)`)], []), files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs: prRuns, statuses: [compileOk], verifiedEdge: () => false, conf,
     visual: { run: prRuns[1], job, annotations: earlier, expectedBase: B } }).state, R.SUCCESS, "an ordinary PR only reports it");
   assert.match(ev(earlierZero).why, /report base 11111111 ≠ current base 22222222/, "zero change passes at PR level, with the note");
   // the same earlier-base report in the merge group (base_sha B) fails: the binding check before main
@@ -383,7 +385,7 @@ test("gate replay: a group that changes cockpit paths since its base needs a rep
   // the PR passed at PR level on its stale base A (zero change, base note)
   const prRuns = [runOf(".github/workflows/ci.yml"), runOf(V.VISUAL_WORKFLOW, 2)];
   const prRes = R.evaluatePr({ pr: splitPr(), items: R.feed([comment(`VERDICT: merge @ ${H} (ghglm)`)], []), files: [{ filename: "desktop/cockpit/web/cockpit.css" }],
-    runs: prRuns, statuses: [], verifiedEdge: () => false, conf, visual: { run: prRuns[1], job, annotations: [meta({ base: A }), ...record().slice(1)], expectedBase: B } });
+    runs: prRuns, statuses: [compileOk], verifiedEdge: () => false, conf, visual: { run: prRuns[1], job, annotations: [meta({ base: A }), ...record().slice(1)], expectedBase: B } });
   assert.equal(prRes.state, R.SUCCESS, prRes.why);
   const step = { pr: 7, mergeProof: { ok: true }, prResult: prRes };
   const group = (visual, visualRequired = true) => R.evaluateGroup({ steps: [step], queueRuns, groupSha: H, visual, visualRequired });
@@ -508,7 +510,7 @@ test("D681 evaluatePr: a content/skin split PR needs zero pixel change; its Visu
     assert.equal(evalWith(prObj, { comments: [comment(`VISUAL-ACCEPT @ ${H}`)] }).state, R.FAILURE);
     assert.equal(evalWith(prObj, { annotations: undefined }).state, R.FAILURE, "unreadable report: a split PR has no proof");
     assert.notEqual(evalWith(prObj, { annotations: record() }).state, R.FAILURE, "the pure-refactor proof: zero change");
-    assert.equal(R.evaluatePr({ ...{ pr: prObj, items: R.feed([], []), files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs, statuses: [], verifiedEdge: () => false, conf,
+    assert.equal(R.evaluatePr({ ...{ pr: prObj, items: R.feed([], []), files: [{ filename: "desktop/cockpit/src/cockpit.css" }], runs, statuses: [compileOk], verifiedEdge: () => false, conf,
       visual: { run: runs[1], job: { name: "visual", conclusion: "success" }, annotations: gripChange, expectedBase: BASE } } }).visual.strict, true, "the merge group learns the PR is a split");
   }
 });

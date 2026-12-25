@@ -153,12 +153,17 @@ final class TEWidgetLayoutTests: XCTestCase {
         XCTAssertEqual(horizontal.body.maxX - horizontal.tiles[0].maxX, 8)
         XCTAssertEqual(horizontal.grip.size, CGSize(width: 3, height: 16))
     }
-    /// The early run-out band is the prototype's number row only: S 17 / 18, M 19 / 20, L 22 / 22, full tile width.
-    func testRiskBandIsTheNumberRowOfEachSize() {
-        for (side, top, height) in [(48, 17, 18), (56, 19, 20), (64, 22, 22)] as [(CGFloat, CGFloat, CGFloat)] {
-            let band = TEWidgetLayout.riskBand(side: side)
-            XCTAssertEqual(band, CGRect(x: 0, y: top, width: side, height: height))
-            XCTAssertLessThan(band.height, side / 2, "the band is a row, not the whole tile")
+    /// #2088: a forecast run-out puts a "!" badge beside the number; no band lies behind it. Each size has its own
+    /// badge row, right of the number and inside the tile.
+    func testWarningBadgeStandsBesideTheNumberOfEachSize() {
+        for (side, top, height) in [(48, 19, 12), (56, 21, 14), (64, 24, 16)] as [(CGFloat, CGFloat, CGFloat)] {
+            let badge = TEWidgetLayout.warningBadge(side: side, numberWidth: 24)
+            XCTAssertEqual(badge.minY, top); XCTAssertEqual(badge.height, height)
+            XCTAssertEqual(badge.minX, 29, "one point past a number that starts at 4")
+            XCTAssertLessThan(badge.width, side / 4, "a badge, not a band")
+            let wide = TEWidgetLayout.warningBadge(side: side, numberWidth: side)
+            XCTAssertEqual(wide.maxX, side - 1, "a wide number never pushes the badge out of the tile")
+            XCTAssertEqual(TEWidgetLayout.warningBadge(side: side, numberWidth: 0).minX, 5)
         }
     }
     func testD695HoverDwellRestartsWhenThePointerMovesToAnotherTile() throws {

@@ -93,18 +93,18 @@ export function paintDial(c: TE, key: ModelKey | undefined) {
   dial.disabled = !key?.ladder?.efforts.some(effort => detents.some(([, , tier]) => effort === tier));
   dial.setAttribute('aria-label', c.text('preview'));
   const displayedEffort = (!c.holdingDial ? c.preview : null) ?? key?.base ?? null;
-  const detent = detents.findIndex(([label]) => label === effortMark(displayedEffort));
+  const detent = detents.findIndex(([, , tier]) => tier === displayedEffort);
   const face = c.root.querySelector<HTMLElement>('.te-dial-face')!;
   face.style.setProperty('--te-detent', (dial.disabled ? 0 : detents[detent]?.[1] ?? 0) + 'deg');
   c.root.querySelectorAll<SVGTextElement>('[data-role=te-detent]').forEach((label, index) => {
     label.classList.toggle('current', index === detent);
-    label.classList.toggle('observed', detents[index][0] === effortMark(key?.current));
-    label.classList.toggle('recommended', detents[index][0] === effortMark(key?.model.recommended));
+    label.classList.toggle('observed', detents[index][2] === key?.current);
+    label.classList.toggle('recommended', detents[index][2] === key?.model.recommended);
   });
   face.querySelectorAll<HTMLElement>('.te-dial-lamp').forEach(lamp => {
-    lamp.classList.toggle('observed', lamp.dataset.level === effortMark(key?.current));
+    lamp.classList.toggle('observed', detents.some(([label, , tier]) => label === lamp.dataset.level && tier === key?.current));
     // The previewed effort lights white; the orange lamp stays the current effort (D672).
-    lamp.classList.toggle('preview', !dial.disabled && displayedEffort !== key?.base && lamp.dataset.level === effortMark(displayedEffort));
+    lamp.classList.toggle('preview', !dial.disabled && displayedEffort !== key?.base && detents.some(([label, , tier]) => label === lamp.dataset.level && tier === displayedEffort));
   });
   c.buttons('te-detent-key').forEach((button, index) => {
     button.disabled = dial.disabled || !key?.ladder?.efforts.includes(detents[index][2]);
@@ -197,10 +197,12 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   });
   const peers = c.models.map(key => key.model.name);
   const measure = document.createElement('canvas').getContext('2d');
+  // More is also lit while the selected model is one of those only its list holds, so that the row never goes dark.
+  const inMore = c.models.findIndex(entry => entry.model.id === c.modelID) >= 3;
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
-    button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
+    button.setAttribute('aria-pressed', String(index === 3 ? c.more || inMore : !!entry && entry.model.id === c.modelID));
     if (index === 3) {
       if (button.disabled) {
         c.legends.delete(button);
@@ -230,7 +232,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       });
       const [name, rest = ''] = text!.split('\n');
       writeKey(button, `<span class="te-model-window"><span>${html(name)}</span>
-        <span class="te-model-bottom"><span>${html(rest)}</span><b>${recommended ? '<i class="star">★</i>' : ''}${detail}</b></span></span>`);
+        <span class="te-model-bottom"><span>${html(rest)}</span><b>${recommended ? '<i class="star">★</i>' : ''}${html(detail ?? '')}</b></span></span>`);
     } else {
       c.legends.delete(button);
       writeKey(button, '');

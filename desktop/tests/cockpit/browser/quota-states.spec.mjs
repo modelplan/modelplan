@@ -444,10 +444,10 @@ const STATES = {
     check('the Subscriptions window says it is hidden', async d => {
       const row = await hiddenInWindow(d);
       expect(flat(await row.innerText())).toMatch(pattern(words('hidden-one', d.locale)[0]));
-    }, both(HIDDEN)),
+    }),
     check('it can be restored in the Subscriptions window', async d => {
       const row = await hiddenInWindow(d);
-      await row.getByRole('button').click();
+      await row.locator('.te-sub-row-action button').click();
       expect(await d.page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'claude', value: 'restore' });
     }),
   ],
@@ -764,12 +764,11 @@ function someHidden() { return scene([sub('codex'), sub('claude', { never: true 
 function noneRead() { return scene([sub('codex', { never: true }), sub('claude', { never: true })]); }
 function unknownReturn() { return scene([sub('codex', { windows: [win('five', { left: 0, reset: null }), win('week')] })]); }
 function overage() { return sub('codex', { windows: [win('five', { left: 0, full: true }), win('week')] }); }
-/** The Subscriptions window with one hidden subscription, its list of hidden ones unfolded. */
+/** The Subscriptions window with one hidden subscription: #2413 keeps its row in the list, marked hidden. */
 async function hiddenInWindow(d) {
   await openSubscriptions(d.page, [panelTool('codex'), panelTool('claude', { dismissed: true, actions: ['restore'] })],
     d.locale, { expect });
-  await d.page.locator('details.te-sub-disclosure summary').first().click();
-  return d.page.locator('details.te-sub-disclosure .te-sub-manage-row').filter({ hasText: 'Claude Code' });
+  return d.page.locator('.te-sub-manage-row[data-hidden="true"]').filter({ hasText: 'Claude Code' });
 }
 
 /* ---------- the table's rows ---------- */
@@ -975,7 +974,7 @@ for (const locale of LOCALES) for (const [where, hide] of Object.entries(HIDING)
 
 for (const locale of LOCALES) test(`transition: the last visible subscription is hidden from the Subscriptions window (${locale})`, async ({ page }) => {
   await openSubscriptions(page, [panelTool('codex')], locale, { expect });
-  await page.locator('.te-sub-manage-row button').first().click();
+  await page.locator('.te-sub-manage-row .te-sub-summary').first().click();
   await page.getByRole('button', { name: { en: 'Hide', 'zh-CN': '隐藏' }[locale], exact: true }).click();
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'codex', value: 'dismiss' });
 });

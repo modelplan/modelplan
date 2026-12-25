@@ -14,7 +14,7 @@ import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
-import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
+import { PAGE_SIZE, modelKeys, quotaRows, selectedModelID } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
@@ -54,10 +54,17 @@ export function refresh(c: TE, deliveredAt: number) {
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
-  const includeUnused = c.screenPage === 3 || previousKey?.unused === true;
+  const includeUnused = c.screenPage === 3 || previousKey?.unused === true || !!c.pickedModelID;
   c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels) : [];
-  c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === c.modelID);
-  if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
+  c.models = c.chartModels.filter(entry => !entry.unused || entry.model.id === (c.pickedModelID || c.modelID));
+  // A pressed model is given up only when readings for this scope no longer list it.
+  if (c.pickedModelID && c.model && scopedRows.length && !c.models.some(entry => entry.model.id === c.pickedModelID)) c.pickedModelID = '';
+  const entering = !c.tapeOffset && performance.now() < c.entryUntil;
+  const wanted = c.pickedModelID || (entering ? '' : c.modelID);
+  if (wanted !== c.modelID || !c.models.some(entry => entry.model.id === c.modelID)) {
+    const chosen = c.model ? selectedModelID(wanted, c.models, c.model.data, scopedRows, all, now) : '';
+    if (chosen !== c.modelID) { c.modelID = chosen; c.preview = null; }
+  }
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
   if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;

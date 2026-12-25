@@ -177,6 +177,13 @@ enum HostVerifiedWindowError: Error, Equatable {
             // b8-owner-65: an announced official reset is public, like the reset notice above: kept without quota proof.
             rows[input.id]?.officialResets = row.officialResets
             rows[input.id]?.needsUser = row.needsUser
+            // #2088 / #2392: the facts the widget and its card read from the row. A forecast and a refill are about a
+            // current reading only; the may-run-over mark holds for a kept reading too.
+            rows[input.id]?.mayRunOverWindowIDs = row.mayRunOverWindowIDs.intersection(shownIDs)
+            rows[input.id]?.lastingWindowIDs = row.lastingWindowIDs.intersection(provenIDs)
+            rows[input.id]?.widgetRefill = row.widgetRefill.flatMap { provenIDs.contains($0.windowID) ? $0 : nil }
+            rows[input.id]?.payAsYouGo = admitted && row.payAsYouGo
+            rows[input.id]?.paidToday = admitted ? row.paidToday : nil
         }
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
             presentationRows: rows, unavailableReason: original.unavailableReason,

@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: MIT
+// #3032, the architecture review of #3086: who defines the mac-compile proof (point 1) and that red stays red (point 7).
+// Counterexamples against the merge gate's evaluatePr and the planner's doneBy.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP, decide, doneBy, refusal, reused } from "../mac-compile/pr.mjs";
+import * as R from "../merge-gates/rules.mjs";
+
+const conf = R.parseDesignConf(readFileSync(new URL("../merge-gates/design-paths.conf", import.meta.url), "utf8"));
+const H = "a".repeat(40), OLD = "b".repeat(40), REPO = "modelplan/modelplan";
+const ME = { login: "guanbear", id: 11829005 };
+const APP = { login: R.REVIEWER_APP.login, id: R.REVIEWER_APP.id, type: "Bot" };
+const pr = (over = {}) => ({ number: 7, state: "open", draft: false, user: ME, body: "",
+  head: { sha: H, ref: "feature/x", repo: { full_name: REPO } }, base: { ref: "main", repo: { full_name: REPO } }, ...over });
+const macRun = (id, over = {}) => ({ id, workflow_id: R.MAC_PR_WORKFLOW, path: R.MAC_PR_WORKFLOW, name: "mac pr", status: "completed", conclusion: "success",
+  head_sha: H, head_repository: { full_name: REPO }, head_branch: "feature/x", event: "pull_request", pull_requests: [{ number: 7 }],
+  display_title: `mac pr #7 @ ${H}`, run_attempt: 1, ...over });
+const ci = { ...macRun(1, { path: ".github/workflows/ci.yml", workflow_id: ".github/workflows/ci.yml", name: "ci" }) };
+const status = (runId, state = "success") => ({ context: "mac-compile", state, target_url: `https://github.com/${REPO}/actions/runs/${runId}` });
+const verdictStep = { name: "Publish the compile verdict", conclusion: "success" };
+const build = (conclusion = "success", over = {}) => ({ name: "mac / build", status: "completed", conclusion,
+  steps: [{ name: R.MAC_HEAD_CHECK_STEP, conclusion: "success" }, { name: "Build", conclusion: "success" }, verdictStep], run_attempt: 1, ...over });
+const evaluate = ({ files = ["desktop/native/Package.swift"], runs = [ci, macRun(10)], statuses = [status(10)], reviews = [], macBuild = { job: build() }, body = "", listed } = {}) =>
+  R.evaluatePr({ pr: pr({ body }), conf, runs, statuses, reviews, macBuild, verifiedEdge: () => false,
+    files: listed ?? files.map((filename) => ({ filename, patch: "@@ -1 +1 @@\n-a\n+b" })),
+    items: R.feed([{ user: ME, body: `VERDICT: merge @ ${H} (macrev2)`, created_at: "2026-12-24T00:00:00Z" }], reviews) });
+const approval = (body, over = {}) => ({ user: APP, state: "APPROVED", commit_id: H, submitted_at: "2026-12-24T01:00:00Z", body, ...over });
+const translated = approval(`CODEX-TRANSLATOR: ${"f".repeat(64)}\n\nCodex connector completed its review.`);
+const PROOF = /needs the reviewer App's approval of this head/;
+
+test("point 1: a pull request that turns the verdict step into success stays blocked until the reviewer App approves that head", () => {
+  // The job file is the pull request's own, so a forged success status and a green run are what such a head would show.
+  for (const file of [".github/workflows/mac-compile-pr-job.yml", ".github/workflows/mac-compile-pr.yml", "scripts/mac-compile/run.sh", "scripts/design-captures-plan.mjs"]) {
+    const blocked = evaluate({ files: [file] });
+    assert.equal(blocked.state, R.PENDING, `${file}: ${blocked.why}`);
+    assert.match(blocked.why, PROOF, file);
+    assert.equal(evaluate({ files: [file], reviews: [translated] }).state, R.SUCCESS, file);
+  }
+  const job = [".github/workflows/mac-compile-pr-job.yml"];
+  const ask = (...reviews) => evaluate({ files: job, reviews });
+  assert.equal(ask(approval(`REVIEWER-APP: merge @ ${H} (ghsol)`)).state, R.SUCCESS);
+  assert.equal(ask(approval(`REVIEWER-APP: merge @ ${H} (ghclaude)`)).state, R.SUCCESS);
+  for (const [why, review] of [
+    ["another head", { ...translated, commit_id: OLD }],
+    ["a lane that never decides an important pull request", approval(`REVIEWER-APP: merge @ ${H} (ghglm)`)],
+    ["a clearance or free text", approval("LGTM")],
+    ["not the App", { ...translated, user: ME }],
+    ["a comment", { ...translated, state: "COMMENTED" }],
+  ]) assert.match(ask(review).why, PROOF, why);
+  assert.notEqual(ask(translated, { ...translated, state: "DISMISSED", submitted_at: "2026-12-24T02:00:00Z" }).state, R.SUCCESS, "dismissed");
+  // Another native file asks for no approval; a proof file renamed away, or listed past GitHub's cap, still does.
+  assert.equal(evaluate().state, R.SUCCESS);
+  assert.match(evaluate({ listed: [{ filename: "docs/a.md", previous_filename: "scripts/mac-compile/run.sh", status: "renamed" }] }).why, PROOF);
+  const many = [...Array.from({ length: R.FILE_LIST_LIMIT }, (_, i) => ({ filename: `docs/${i}.md` })), { filename: "scripts/mac-compile/run.sh" }];
+  assert.match(evaluate({ listed: many }).why, PROOF);
+});
+
+test("point 7: the early status is not enough; the build-and-test job of this head decides", () => {
+  const red = evaluate({ macBuild: { job: build("failure") } });
+  assert.equal(red.state, R.FAILURE, red.why);
+  assert.match(red.why, /mac build and tests failure at this head/);
+  for (const conclusion of ["timed_out", "cancelled"]) assert.equal(evaluate({ macBuild: { job: build(conclusion) } }).state, R.FAILURE, conclusion);
+  const running = evaluate({ macBuild: { job: build(null, { status: "in_progress" }) } });
+  assert.deepEqual([running.state, running.checksInProgress], [R.PENDING, true], running.why);
+  // The counterexample: tests failed, then a later run that built nothing went green and posted nothing new.
+  const hidden = evaluate({ runs: [ci, macRun(10, { conclusion: "failure" }), macRun(11)], macBuild: { job: build("failure") } });
+  assert.equal(hidden.state, R.FAILURE, hidden.why);
+  // A "mac pr" success status with no build-and-test job for this pull request and head proves nothing yet.
+  const missing = evaluate({ macBuild: null });
+  assert.equal(missing.state, R.PENDING, missing.why);
+  assert.match(missing.why, /waiting for the mac build-and-test job/);
+  assert.equal(evaluate({ macBuild: { unreadable: true } }).state, R.PENDING);
+  // The owner compile Mac's status stands where no such job exists, and never clears a failed one.
+  assert.equal(evaluate({ runs: [ci], statuses: [status(99)], macBuild: null }).state, R.SUCCESS);
+  assert.equal(evaluate({ statuses: [status(99)], macBuild: { job: build("failure") } }).state, R.FAILURE);
+});
+
+test("point 7: the newest job that did something decides; a run that did nothing replaces nothing", async () => {
+  const nothing = {
+    plan: [{ name: "plan", status: "completed", conclusion: "success" }, { name: "mac", status: "completed", conclusion: "skipped" }],
+    refused: [build("failure", { steps: [{ name: R.MAC_HEAD_CHECK_STEP, conclusion: "failure" }] })],
+    withdrawn: [build("cancelled", { steps: [] })],
+  };
+  for (const [why, jobs] of Object.entries(nothing)) assert.equal(R.macBuildJob(jobs), null, why);
+  assert.equal(R.macBuildJob([build("cancelled")]).conclusion, "cancelled", "a started build that was stopped is not green");
+  assert.equal(R.macBuildJob([build("failure"), build("success", { run_attempt: 2 })]).conclusion, "success", "the latest attempt");
+  const jobs = { 12: nothing.plan, 11: nothing.withdrawn, 10: [build("failure")], 9: [build()] };
+  const runs = R.macPrRunsOf([macRun(9), macRun(10), macRun(12), macRun(11),
+    macRun(20, { display_title: `mac pr #8 @ ${H}` }), macRun(21, { head_sha: OLD }), macRun(22, { head_repository: { full_name: "fork/x" } }),
+    macRun(23, { conclusion: "skipped" }), ci], { number: 7, head: H, repo: REPO });
+  assert.deepEqual(runs.map((r) => r.id), [12, 11, 10, 9], "this pull request's runs of this head only");
+  const found = await R.newestMacBuild(runs, async (r) => jobs[r.id]);
+  assert.deepEqual([found.run.id, found.job.conclusion], [10, "failure"]);
+});
+
+test("point 7: doneBy reuses a run only for the same pull request and head, and never past a newer failure", async () => {
+  const done = (list, captures = false) => {
+    const gh = { get: async () => ({ workflow_runs: list.map(([run]) => run) }), all: async (path) => list.find(([run]) => path.includes(`/runs/${run.id}/`))[1] };
+    return doneBy(gh, REPO, 7, H, "99", captures);
+  };
+  const green = [macRun(5), [build()]];
+  assert.equal(await done([green]), 5);
+  assert.equal(await done([[macRun(5, { display_title: `mac pr #8 @ ${H}` }), [build()]]]), null, "another pull request");
+  assert.equal(await done([[macRun(5, { head_sha: OLD }), [build()]]]), null, "another head");
+  await assert.rejects(done([green, [macRun(6, { conclusion: "failure" }), [build("failure")]]]), /run 6 .*nothing is built again/, "never past a newer failure");
+  await assert.rejects(done([green, [macRun(6, { status: "in_progress", conclusion: null }), [build(null, { status: "in_progress" })]]]), /run 6 /, "a newer build still runs");
+  assert.equal(await done([green, [macRun(6), [{ name: "plan", conclusion: "success" }]]]), 5, "a newer run that did nothing is passed over");
+  const made = [macRun(4), [build("success", { steps: [{ name: CAPTURES_DONE_STEP, conclusion: "success" }] })]];
+  assert.equal(await done([made, green], true), 4, "captures are reused from an older green build");
+  await assert.rejects(done([made, [macRun(6, { conclusion: "failure" }), [build("failure")]]], true), /run 6 /);
+  assert.equal(await done([[macRun(4), [build("failure")]], green], true), null, "an older failure under a green build is not reused");
+});
+
+// A draft created with the label "pictures" gives "opened" and "labeled": two runs of one head, in either order. The one
+// that plans second (99) sees the other, whose id is higher or lower than its own.
+test("point 7: one head, one Mac job, whichever of its two events came first", async () => {
+  const second = (otherId, job, captures) => {
+    const gh = { get: async () => ({ workflow_runs: [macRun(otherId), macRun(99)] }), all: async () => [job] };
+    return doneBy(gh, REPO, 7, H, "99", captures);
+  };
+  const tried = build("success", { steps: [{ name: CAPTURES_TRIED_STEP, conclusion: "success" }] });
+  for (const otherId of [5, 500]) {
+    for (const captures of [false, true]) {
+      await assert.rejects(second(otherId, build(null, { status: "in_progress" }), captures), /nothing is built again/, "first still runs");
+      await assert.rejects(second(otherId, build("failure"), captures), /nothing is built again/, "first failed: stays red");
+      assert.equal(await second(otherId, tried, captures), otherId, "first passed, captures made or not");
+    }
+    assert.equal(await second(otherId, build(), true), null, "no build of this head was asked for captures");
+  }
+  const gh = { get: async () => ({ workflow_runs: [macRun(5)] }), all: async () => [build()] };
+  const start = (event, attempt) => reused(gh, REPO, 7, H, "99", false, event, attempt);
+  assert.equal(await start("pull_request", "1"), 5);
+  assert.equal(await start("pull_request", "2"), null, "a re-run of a run that built builds again");
+  assert.equal(await start("workflow_dispatch", "1"), null, "a start by hand builds again");
+  const workflow = readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8");
+  assert.ok(workflow.includes(`- name: ${CAPTURES_TRIED_STEP}\n`), "the planner knows the step by this name");
+});
+
+test("B1: a head refused for its base is planned by a re-run after the retarget", async () => {
+  const at = { repo: REPO, number: 7, sha: H };
+  const pull = (ref) => ({ state: "open", draft: false, labels: [], body: "", base: { ref }, head: { sha: H, repo: { full_name: REPO } } });
+  const sentence = "base is not main: retarget it to main, then re-run this run";
+  assert.equal(refusal(pull("feature/below"), at), `PR #7: ${sentence}`);
+  assert.equal(refusal(pull("main"), at), null);
+  const says = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
+  assert.ok(says("../../docs/mac-ci.md").includes(sentence));
+  // In the gate's status "this run" would not be the mac pr run, so the stack check names it.
+  assert.equal(says("../merge-gates/native-stacks.mjs").split('base is not main: retarget it to main, then re-run its "mac pr" run').length, 3);
+  const gh = { get: async () => ({ workflow_runs: [macRun(10, { conclusion: "failure" })] }), all: async () => [{ name: "plan", conclusion: "failure" }] };
+  assert.equal(await reused(gh, REPO, 7, H, "10", false, "pull_request", "2"), null, "nothing to take over");
+  assert.equal(decide({ pr: pull("main"), paths: ["desktop/native/Package.swift"], registry: { surfaces: [] }, event: "pull_request" }).mac, true);
+});
+
+// The reviewer's sequence: A fails, B refuses, A is re-run and green, B is re-run and green; the gate reads B.
+test("B2: the action a refused run names turns the gate green", async () => {
+  const jobs = { 10: [build("failure")], 11: [{ name: "plan", conclusion: "failure" }] };
+  const gh = { get: async () => ({ workflow_runs: [macRun(10), macRun(11)] }), all: async (path) => jobs[/runs\/(\d+)\//.exec(path)[1]] };
+  const start = (id, attempt) => reused(gh, REPO, 7, H, String(id), false, "pull_request", attempt);
+  await assert.rejects(start(11, "1"), /re-run this run once run 10 has succeeded, or push/);
+  assert.equal(await start(11, "2"), null, "while the head is still red, a re-run of B builds");
+  assert.equal(await start(10, "2"), null, "A built, so its re-run builds again");
+  jobs[10] = [build()];
+  const gate = async (b) => {
+    const runs = [macRun(10), macRun(11, { conclusion: b })];
+    return evaluate({ runs: [ci, ...runs], macBuild: await R.newestMacBuild([...runs].reverse(), async (r) => jobs[r.id]) });
+  };
+  assert.equal((await gate("failure")).state, R.FAILURE);
+  assert.equal(await start(11, "2"), 10, "B takes over the green build, no third Mac job");
+  assert.equal((await gate("success")).state, R.SUCCESS);
+});
