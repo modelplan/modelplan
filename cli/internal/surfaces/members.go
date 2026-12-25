@@ -31,9 +31,11 @@ type Input struct {
 	ResetEvents []rows.ResetEvent
 	// Unread are the records of the unread ledger at Now; the tucked-away strip says how many are still open.
 	Unread []wire.UnreadRecord
-	Params wire.SurfacesQueryParams
-	Zone   *time.Location
-	Now    time.Time
+	// SpentToday is today's estimated spend in US dollars by subscription reference, only where usage has a public price.
+	SpentToday map[string]float64
+	Params     wire.SurfacesQueryParams
+	Zone       *time.Location
+	Now        time.Time
 }
 
 // toolState marks an allowed tool without any reading. It has no slot beside a subscription that was read (D76); on a
@@ -59,7 +61,6 @@ type member struct {
 	window      *rows.Window
 	windowState rows.QuotaState
 	left        *float64
-	second      *rows.Window // the other plan-wide window, for widget size L
 	// short and long are the two Glance columns: a day or less, and the week or the month.
 	short, long *rows.Window
 	// countOnly: the reading holds ZCode's MCP call count and no quota of the plan, so nothing is known about the plan.
@@ -149,9 +150,14 @@ func (b *builder) members() []member {
 				m.name = same(text)
 			}
 		}
-		if !slices.Contains(b.in.Params.Hidden, m.id) && b.shows(m) {
-			out = append(out, b.facts(m))
+		if !b.shows(m) {
+			continue
 		}
+		if slices.Contains(b.in.Params.Hidden, m.id) {
+			b.hidden = b.hidden || m.tool == toolNone && m.State != rows.QuotaStateConsent
+			continue
+		}
+		out = append(out, b.facts(m))
 	}
 	if slices.ContainsFunc(out, func(m member) bool { return m.tool == toolNone && m.State != rows.QuotaStateConsent }) {
 		out = slices.DeleteFunc(out, func(m member) bool { return m.tool != toolNone })
@@ -230,10 +236,8 @@ func (b *builder) facts(m member) member {
 		}
 		switch {
 		case m.window == nil, w.ID == m.LimitingWindowID:
-			m.second, m.window = m.window, w
+			m.window = w
 			m.windowState = d.State
-		case m.second == nil:
-			m.second = w
 		}
 		column := &m.long
 		if shortWindow(*w) {
@@ -252,9 +256,6 @@ func (b *builder) facts(m member) member {
 	case m.window != m.long:
 		// The week and the month share one column, and the one that blocks first is written there (#2607). The hold of the
 		// displayed window (P2-52) is for the change between columns, so the main number never differs from its own column.
-		if m.second == m.long {
-			m.second = m.window
-		}
 		m.window, m.windowState = m.long, m.display(m.long).State
 	}
 	if m.window != nil {

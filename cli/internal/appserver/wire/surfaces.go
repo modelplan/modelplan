@@ -23,7 +23,8 @@ type SurfacesQueryParams struct {
 	TimeZone string `json:"timeZone" schema:"minLength=1,maxLength=64"`
 	// GlanceSlots is how many rows the client draws, from 4 to 8 (D880). The 368 x 424 Glance (D925) draws eight.
 	GlanceSlots int `json:"glanceSlots" schema:"minimum=4,maximum=8"`
-	// At is the later instant the Deck's time strip previews (#2850): the widget's return times count from it.
+	// At is the later instant the Deck's time strip previews (#2850): the widget's numbers, bars and return times are those
+	// of that instant (#3272). An old reading keeps showing now.
 	At *time.Time `json:"at,omitempty" null:"forbidden"`
 }
 
@@ -156,8 +157,10 @@ type SurfaceRow struct {
 	// MarkDimmed draws the brand mark at 45 %.
 	MarkDimmed bool      `json:"markDimmed"`
 	Name       rows.Text `json:"name"`
-	Plan       rows.Text `json:"plan"`
-	// Label is the window column of the Glance and the caption of a widget tile; LabelLong the caption of size L.
+	// Plan on the widget is the word that tells two subscriptions of one provider apart, and empty without a second one.
+	Plan rows.Text `json:"plan"`
+	// Label is the window column of the Glance and the word of a widget tile. LabelLong is the one-line caption of a large
+	// tile in clients before Reset; no present client draws it.
 	Label     rows.Text `json:"label"`
 	LabelLong rows.Text `json:"labelLong"`
 	// Value to Bar are the main number: the plan's quota that stops the user first, never ZCode's MCP call count. Value with
@@ -173,8 +176,15 @@ type SurfaceRow struct {
 	// Absent without such a quota, on a row that shows no quota, and on the widget.
 	Short *SurfaceCell `json:"short,omitempty" null:"forbidden"`
 	Long  *SurfaceCell `json:"long,omitempty" null:"forbidden"`
-	// SecondBar is the thin second bar of widget size L: the lit segments of the next plan-wide window.
-	SecondBar *int `json:"secondBar,omitempty" null:"forbidden" schema:"minimum=0,maximum=12"`
+	// Tile is the state of a widget tile; absent on the Glance.
+	Tile SurfaceTile `json:"tile,omitempty" null:"forbidden"`
+	// Reset is when the window of a tile starts again, in finished words ("4天后" / "in 4d"); in paid use, when the included
+	// quota is back. Absent when that is unknown, on every other tile and on the Glance.
+	Reset *rows.Text `json:"reset,omitempty" null:"forbidden"`
+	// NeedsUser: the last read of this tile's subscription failed for a cause the user has to act on. Absent means no.
+	NeedsUser bool `json:"needsUser,omitempty" null:"forbidden"`
+	// SpokenPlain is Spoken without the tile's number, for a client that hides percentages. Absent when the tile has none.
+	SpokenPlain *rows.Text `json:"spokenPlain,omitempty" null:"forbidden"`
 	// RunningUntil lights the running lamp; it goes out at that instant.
 	RunningUntil *time.Time `json:"runningUntil,omitempty" null:"forbidden"`
 	Peak         bool       `json:"peak"`

@@ -38,7 +38,6 @@ const widgetSceneGap = "a scene"
 // a recorded gap whose fact is there is refused too.
 var widgetGaps = func() map[string]map[string]int {
 	out := map[string]map[string]int{
-		"tile-current-l":         {"the reset as its own words": 3051},
 		"card-permission-system": {widgetSceneGap: 3051},
 		"card-paid-api":          {widgetSceneGap: 3051},
 		"card-long-names":        {widgetSceneGap: 3051},
@@ -159,7 +158,9 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 	return map[string][]widgetFact{
 		"tile-current-l": {
 			tile("the number and its bar", func(r wire.SurfaceRow) bool { return r.Value.EN != "" && r.Bar != nil }),
-			tile("the reset as its own words", func(r wire.SurfaceRow) bool { return r.Label == text("周", "wk") && daysLeft.MatchString(r.Detail.EN) }),
+			tile("the reset as its own words", func(r wire.SurfaceRow) bool {
+				return r.Label == text("周", "wk") && r.Reset != nil && daysLeft.MatchString(r.Reset.EN)
+			}),
 		},
 		"card-current":     {reading, card},
 		"card-all-windows": {account("several windows", func(a rows.Account) bool { return len(a.Windows) >= 3 }), card},

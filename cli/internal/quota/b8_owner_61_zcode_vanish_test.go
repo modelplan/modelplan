@@ -171,8 +171,8 @@ func TestZCodePastedKeyTimeoutKeepsDeckGlanceAndWidget(t *testing.T) {
 			len(glance.Lane.Resets) != 1 || glance.Bar == nil {
 			t.Errorf("%s: Glance lost the reading or time-strip lane: %+v", step.name, glance)
 		}
-		if widget.MemberID != *account.SubscriptionRef || widget.Bar == nil || widget.SecondBar == nil {
-			t.Errorf("%s: widget lost a window: %+v", step.name, widget)
+		if widget.MemberID != *account.SubscriptionRef || widget.Bar == nil || widget.Tile == wire.SurfaceTileUnreadable {
+			t.Errorf("%s: widget lost the reading: %+v", step.name, widget)
 		}
 		read := h.t0.In(time.UTC).Format("15:04")
 		if step.failure != "" && (glance.Plan.EN != "failed "+read || glance.Plan.ZH != "读不到 · "+read ||

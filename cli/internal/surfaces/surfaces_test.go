@@ -205,6 +205,7 @@ type scene struct {
 	peaks       []wire.CockpitPeak
 	// Basis is what the scene's percentages count, when not what is left.
 	Basis wire.SurfaceBasis `json:"basis,omitempty"`
+	spent map[string]float64
 }
 
 // scenes are the prototype's Glance and widget states (D26 7.6, 8, 14; D880).
@@ -233,6 +234,10 @@ func scenes() []scene {
 		scene{Name: "paid_use", input: []sub{claudeOK, {tool: "cursor", plan: "pro", windows: []rows.WindowInput{full(week(0, 140*hour))}}}},
 		// The same widget with percentages counted as used: the numbers turn, the bar and the tick do not.
 		scene{Name: "counted_used", Basis: wire.SurfaceBasisUsed, input: []sub{claudeOK, zcodeRisk, gravity, codexOut}},
+		scene{Name: "spent_today", spent: map[string]float64{"0000000000000001": 3.4}, input: []sub{{tool: "deepseek", key: true}, wallet, claudeOK}},
+		// #3272: the lit cells under a peak stay solid, and a third is no whole number of them.
+		scene{Name: "peak_third", peaks: []wire.CockpitPeak{{RowID: "kimi", StartsAt: now.Add(-time.Hour), EndsAt: in(3 * hour), Status: "confirmed"}},
+			input: []sub{{tool: "kimi", plan: "kimi code", windows: []rows.WindowInput{week(33, 40*hour)}}, kimi}},
 		scene{Name: "mcp", input: []sub{codexOK, {tool: "zai", plan: "pro", windows: []rows.WindowInput{five(80, 3*hour), week(40, 3*day), mcp(5, 9*day)}}}},
 	)
 	out = append(out, tableScenes()...)
@@ -244,7 +249,7 @@ func scenes() []scene {
 		out[i].Surfaces = at(out[i].Projection, now, func(in *Input) {
 			in.Params.Order = append([]string{}, out[i].Order...)
 			in.Params.Hidden = append([]string{}, out[i].Hidden...)
-			in.ResetEvents, in.Peaks = out[i].ResetEvents, out[i].peaks
+			in.ResetEvents, in.Peaks, in.SpentToday = out[i].ResetEvents, out[i].peaks, out[i].spent
 			if out[i].Basis != "" {
 				in.Params.Basis = out[i].Basis
 			}
@@ -315,7 +320,7 @@ func everyRow(s wire.Surfaces) []wire.SurfaceRow {
 	return slices.Concat(s.Glance.Rows, s.Glance.RestRows, s.Widget.Rows)
 }
 
-// D26 8: "?" and "!" never meet; the widget inverts and never writes "!" (D826); every row can be spoken in both languages.
+// D26 8: "?" and "!" never meet; the widget row says "inverted", never "warning" (D826); every row can be spoken in both languages.
 func TestD826EveryRowHasOneMarkOfItsForm(t *testing.T) {
 	for _, s := range scenes() {
 		for _, row := range slices.Concat(s.Surfaces.Glance.Rows, s.Surfaces.Glance.RestRows) {
@@ -327,8 +332,10 @@ func TestD826EveryRowHasOneMarkOfItsForm(t *testing.T) {
 			if row.Mark == wire.SurfaceMarkWarning {
 				t.Errorf("%s: the widget wrote \"!\" on %s", s.Name, row.Name.EN)
 			}
-			if row.Mark == wire.SurfaceMarkQuestion && (row.Value != rows.Text{} || row.Bar != nil || row.RunningUntil != nil) {
-				t.Errorf("%s: a failed tile shows more than \"?\": %+v", s.Name, row)
+			// D943, #3272: a "?" beside a number says that the user must act; it is an old, grey number.
+			if row.Mark == wire.SurfaceMarkQuestion && (row.Emphasis != wire.SurfaceEmphasisNone || row.RunningUntil != nil ||
+				row.Tile != wire.SurfaceTileUnreadable && !(row.Tile == wire.SurfaceTileKept && row.NeedsUser)) {
+				t.Errorf("%s: a \"?\" on the wrong tile: %+v", s.Name, row)
 			}
 		}
 		for _, row := range everyRow(s.Surfaces) {
@@ -722,13 +729,17 @@ func TestPreferencesChooseAndNameTheRows(t *testing.T) {
 	twice := project(claudeOK, second)
 	list := func(s wire.Surfaces) string {
 		var glance, widget []string
+		tiles := []string{} // the widget has no tile for a subscription that waits for consent (D943)
 		for _, row := range s.Glance.Rows {
 			glance = append(glance, row.Name.EN)
+			if !strings.HasPrefix(row.MemberID, "consent:") {
+				tiles = append(tiles, row.Name.EN)
+			}
 		}
 		for _, row := range s.Widget.Rows {
 			widget = append(widget, row.Name.EN)
 		}
-		if !slices.Equal(glance, widget) {
+		if !slices.Equal(tiles, widget) {
 			t.Errorf("the forms differ: %v, %v", glance, widget)
 		}
 		return strings.Join(glance, ",")
@@ -775,8 +786,8 @@ func TestTheBarAndTickShowWhatIsLeftInBothBases(t *testing.T) {
 	for _, pair := range [][2]wire.Surface{{left.Widget, used.Widget}, {left.Glance, used.Glance}} {
 		for i, row := range pair[0].Rows {
 			other := pair[1].Rows[i]
-			if !reflect.DeepEqual(row.Bar, other.Bar) || !reflect.DeepEqual(row.SecondBar, other.SecondBar) {
-				t.Errorf("%s: bar %+v %v, counted as used %+v %v", row.MemberID, row.Bar, row.SecondBar, other.Bar, other.SecondBar)
+			if !reflect.DeepEqual(row.Bar, other.Bar) {
+				t.Errorf("%s: bar %+v, counted as used %+v", row.MemberID, row.Bar, other.Bar)
 			}
 			for j, cell := range []*wire.SurfaceCell{row.Short, row.Long} {
 				if twin := []*wire.SurfaceCell{other.Short, other.Long}[j]; cell != nil && !reflect.DeepEqual(cell.Bar, twin.Bar) {
@@ -859,20 +870,20 @@ func TestP234WidgetAndGlanceWords(t *testing.T) {
 		t.Errorf("glance payg: %+v", row)
 	}
 
-	// #2088: the words before a grant and without a subscription.
-	if row := widget(sub{tool: "codex", consent: rows.ConsentUnset}); row.Label != text("待同意", "Allow?") || row.LabelLong != row.Label {
+	// #2088, D943: before a grant there is no tile, so the widget offers to add one.
+	if row := widget(sub{tool: "codex", consent: rows.ConsentUnset}); row.Kind != wire.SurfaceRowAdd || row.MemberID != "" {
 		t.Errorf("consent tile: %+v", row)
 	}
 	if row := at(project(), now).Widget.Rows[0]; row.Kind != wire.SurfaceRowAdd || row.Label != text("接入", "Add") || row.LabelLong != row.Label {
 		t.Errorf("add tile: %+v", row)
 	}
 
-	// Reading: no caption on the tile, the spoken text stays.
+	// Reading: the word under the waiting squares, at every size (#3272).
 	reading := at(project(sub{tool: "codex", unread: true}), now).Widget.Rows[0]
-	if reading.Kind != wire.SurfaceRowReading || reading.Label != (rows.Text{}) || reading.LabelLong != (rows.Text{}) || reading.Spoken.ZH != "Codex，读取中" || reading.Spoken.EN != "Codex, reading" {
+	if reading.Kind != wire.SurfaceRowReading || reading.Label != text("读取中", "Reading") || reading.Spoken.ZH != "Codex，读取中" || reading.Spoken.EN != "Codex, reading" {
 		t.Errorf("reading tile: %+v", reading)
 	}
-	if offline := Offline(wire.SurfaceLoading).Widget.Rows[0]; offline.Label != (rows.Text{}) || offline.LabelLong != (rows.Text{}) {
+	if offline := Offline(wire.SurfaceLoading).Widget.Rows[0]; offline.Label != text("读取中", "Reading") || offline.Tile != wire.SurfaceTileReading {
 		t.Errorf("offline reading tile: %+v", offline)
 	}
 	// The Glance keeps its own window names.
@@ -947,7 +958,7 @@ func TestWidgetGivesEverySubscriptionItsOwnTile(t *testing.T) {
 	}
 }
 
-// #2850: the native widget finds its used-up tiles by the dimmed mark over a bar and writes their value and unit as they
+// #2850: the native widget finds its used-up tiles by their state and writes their value and unit as they
 // are. It leads the order with them, so they have a tile of their own however many subscriptions there are.
 func TestWidgetUsedUpTilesCarryTheReturnTimeForTheClient(t *testing.T) {
 	spent := sub{tool: "cursor", plan: "pro", windows: []rows.WindowInput{week(0, 140*hour)}, ref: "00000000000000ee"}
@@ -959,7 +970,7 @@ func TestWidgetUsedUpTilesCarryTheReturnTimeForTheClient(t *testing.T) {
 	}).Widget.Rows
 	used := []wire.SurfaceRow{}
 	for _, row := range got {
-		if row.Kind == wire.SurfaceRowSubscription && row.MarkDimmed && row.Bar != nil {
+		if row.Tile == wire.SurfaceTileUsedUp {
 			used = append(used, row)
 		}
 	}
@@ -974,7 +985,7 @@ func TestWidgetOverageTileCarriesTheReturnTimeForTheClient(t *testing.T) {
 	paid := week(0, 140*hour)
 	paid.Forecast = &rows.WindowForecast{Pace: "full", Basis: "recent-rate"}
 	got := at(project(sub{tool: "cursor", plan: "pro", windows: []rows.WindowInput{paid}}), now).Widget.Rows
-	if len(got) != 1 || got[0].MarkDimmed || got[0].Value != same("0") || got[0].Detail != text("5.9天", "5.9d") {
+	if len(got) != 1 || got[0].Tile != wire.SurfaceTilePaidUse || got[0].Value != same("0") || got[0].Detail != text("5.9天", "5.9d") {
 		t.Errorf("overage tile = %+v", got)
 	}
 	for _, row := range at(project(codexOK, claudeOK), now).Widget.Rows {
@@ -1012,7 +1023,7 @@ func TestWidgetReturnTimesCountFromThePreviewedInstant(t *testing.T) {
 			t.Errorf("after %v the reply names %v", after, got.At)
 		}
 		row := got.Widget.Rows[0]
-		return row, row.MarkDimmed && row.Bar != nil
+		return row, row.Tile == wire.SurfaceTileUsedUp
 	}
 	spent := []rows.WindowInput{week(0, 140*hour)}
 	paid := week(0, 140*hour)

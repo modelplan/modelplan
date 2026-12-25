@@ -17,7 +17,7 @@ import (
 // scenes (schema/app-cli/surfaces/scenes.json), written by the producer's own tests.
 func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	text := rows.Text{EN: "Weekly", ZH: "周"}
-	vendor, needle, second := "openai", 0.5, 7
+	vendor, needle := "openai", 0.5
 	band := wire.SurfaceBand{Usable: true, Until: &now, Time: &text, TimeShort: &text}
 	lane := wire.SurfaceLane{Bands: []wire.SurfaceBand{band, {Usable: false}}, Resets: []time.Time{now}, Announced: []time.Time{now}}
 	label := wire.SurfaceDay{At: &now, Label: text}
@@ -26,7 +26,7 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	columns, days := wire.SurfaceColumns{Short: text, Long: text}, 7
 	row := wire.SurfaceRow{Kind: wire.SurfaceRowSubscription, MemberID: "0123456789abcdef", RowID: "codex", VendorKey: &vendor, Name: text, Plan: text, Label: text,
 		LabelLong: text, Value: text, Unit: text, Detail: text, Mark: wire.SurfaceMarkWarning, Emphasis: wire.SurfaceEmphasisValue,
-		Bar: &wire.SurfaceBar{Lit: 7, Needle: &needle}, Short: &cell, Long: &cell, SecondBar: &second, RunningUntil: &now, Spoken: text, Lane: &lane}
+		Bar: &wire.SurfaceBar{Lit: 7, Needle: &needle}, Short: &cell, Long: &cell, Tile: wire.SurfaceTileNormal, Reset: &text, NeedsUser: true, SpokenPlain: &text, RunningUntil: &now, Spoken: text, Lane: &lane}
 	reserve := wire.SurfaceReserve{Name: text, Value: text, Expiry: text}
 	window := wire.SurfaceWindow{Name: text, Value: text, Unit: text, Detail: text, Period: text, Pace: text, PaceBasis: text,
 		Mark: wire.SurfaceMarkWarning, Emphasis: wire.SurfaceEmphasisValue, Bar: cell.Bar}

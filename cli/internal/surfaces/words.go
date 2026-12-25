@@ -133,9 +133,9 @@ func (b *builder) expires(to *time.Time) rows.Text {
 }
 
 // compact is the widget's return time: always rounded up, never earlier than true (D26 8). Minutes below an hour, whole
-// hours to 100, then days with one decimal: 140 h is 5.9 days. It counts from the previewed instant, if one is asked.
+// hours to 100, then days with one decimal: 140 h is 5.9 days.
 func (b *builder) compact(to *time.Time) (value, unit rows.Text) {
-	from := b.instant()
+	from := b.in.Now
 	if to == nil || !to.After(from) {
 		return same("—"), rows.Text{}
 	}
