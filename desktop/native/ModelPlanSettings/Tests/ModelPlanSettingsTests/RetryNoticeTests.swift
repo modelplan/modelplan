@@ -20,9 +20,18 @@ import XCTest
     func testAWaitingReadNamesItsTime() throws {
         // Another tool's read and this tool's local records started: neither reads the quota that was asked for.
         let notice = try XCTUnwrap(reply([entry("codex.runtime_usage"), entry("kiro.local_history"), entry("kiro.runtime_usage", .cooldown)]))
-        XCTAssertEqual(notice.text, .init("Asked too recently; it will retry on its own at 14:05:07", "刚问过，14:05:07 会自动重试"))
-        XCTAssertEqual(notice.short, .init("Retries at 14:05:07", "14:05:07 自动重试"))
+        XCTAssertEqual(notice.text, .init("Asked too recently; it will retry on its own at 14:06", "刚问过，14:06 会自动重试"))
+        XCTAssertEqual(notice.short, .init("Retries at 14:06", "14:06 自动重试"))
         XCTAssertEqual(notice.until, ISO8601DateFormatter().date(from: "2026-12-25T14:05:07Z")?.addingTimeInterval(0.5))
+    }
+    /// The time is a full minute, never earlier than the read itself.
+    func testTheNamedTimeIsRoundedUpToTheFullMinute() throws {
+        for (at, shown) in [("2026-12-25T14:05:07Z", "14:06"), ("2026-12-25T14:05:59.9Z", "14:06"), ("2026-12-25T14:05:00Z", "14:05"),
+                            ("2026-12-25T14:59:01Z", "15:00"), ("2026-12-25T23:59:30Z", "00:00")] {
+            let notice = try XCTUnwrap(reply([entry("kiro.runtime_usage", .cooldown, at: at)]), at)
+            XCTAssertEqual(notice.short, .init("Retries at \(shown)", "\(shown) 自动重试"), at)
+            XCTAssertEqual(notice.text.english, "Asked too recently; it will retry on its own at \(shown)", at)
+        }
     }
     func testEveryOtherReplySaysWhy() throws {
         for (reason, english) in [(WireRefreshDisabledReason.withheld, "Not read: this subscription is hidden"),

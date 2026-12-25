@@ -11,9 +11,9 @@ const tool = { id: 'kiro', tool: 'kiro', name: 'Kiro', plan: '', last: '', locat
 const body = row => subscriptionPanel(() => {}).render({ subscriptionTools: [row] }, 'en').body;
 
 test('the answer to Retry stands on the row, escaped, beside the button', () => {
-  const pressed = { ...tool, notice: 'Retries at 14:05:07 <b>' };
+  const pressed = { ...tool, notice: 'Retries at 14:06 <b>' };
   assert.equal(validSubscriptions({ subscriptionTools: [pressed] }), true);
-  assert.match(body(pressed), /<small role="status">Retries at 14:05:07 &lt;b&gt;<\/small>/);
+  assert.match(body(pressed), /<small role="status">Retries at 14:06 &lt;b&gt;<\/small>/);
   assert.match(body(pressed), /data-sub-action="retry" data-sub-id="kiro"/);
   assert.doesNotMatch(body(tool), /role="status"/);
   assert.match(body({ ...pressed, status: 'signed-out' }), /role="status"/);

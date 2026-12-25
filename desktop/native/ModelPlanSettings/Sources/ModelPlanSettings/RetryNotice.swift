@@ -27,8 +27,9 @@ public struct RetryNotice: Equatable, Sendable {
                              short: .init("Retries on its own", "稍后自动重试"))
             }
             let clock = DateFormatter()
-            clock.locale = Locale(identifier: "en_US_POSIX"); clock.timeZone = timeZone; clock.dateFormat = "HH:mm:ss"
-            let at = clock.string(from: next)
+            clock.locale = Locale(identifier: "en_US_POSIX"); clock.timeZone = timeZone; clock.dateFormat = "HH:mm"
+            // Rounded up to the full minute, like every time still to wait in the app: never written earlier than the truth.
+            let at = clock.string(from: Date(timeIntervalSince1970: (next.timeIntervalSince1970 / 60).rounded(.up) * 60))
             return .init(text: .init("Asked too recently; it will retry on its own at \(at)", "刚问过，\(at) 会自动重试"),
                          short: .init("Retries at \(at)", "\(at) 自动重试"), until: next)
         }
