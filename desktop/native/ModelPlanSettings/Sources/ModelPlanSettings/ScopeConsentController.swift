@@ -868,6 +868,11 @@ public struct FirstRunReading: Sendable, Equatable {
                     deny.append(id)
                 }
             }
+            // The user's own untick withdraws the whole tool: also an allowed path that the tick never covers, such as a
+            // separate sign-in saved by an earlier Done. As with Off in Settings, a path not found now counts too.
+            if firstRunToolChoices[entry.tool] == false {
+                deny += facts.scopes.filter { $0.tool == entry.tool && $0.state == .allowed && !entry.scopes.contains($0.scope) }.map(\.scope)
+            }
         }
         // G3-155: a separate opt-in path is allowed only by its own tick, never because its tool is ticked; unticked
         // after being allowed, it is refused. Untouched and not allowed, it stays as it is.
@@ -879,7 +884,7 @@ public struct FirstRunReading: Sendable, Equatable {
             guard explicit != nil || (firstRunSavedChoices[entry.tool] == nil && savedLoginFollowsTool(entry.tool)) else { continue }
             if isFirstRunOptInChosen(optIn.scope), isFirstRunToolChosen(entry.tool) {
                 savedLoginAllow(optIn, allow: &allow, keychain: &keychain)
-            } else if (explicit != nil || optIn.state == .allowed), optIn.state != .denied {
+            } else if (explicit != nil || optIn.state == .allowed), optIn.state != .denied, !deny.contains(optIn.scope) {
                 deny.append(optIn.scope)
             }
         }

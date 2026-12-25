@@ -205,6 +205,47 @@ import ModelPlanWire
         }
     }
 
+    /// Issue #2984: ZCode's sign-in was saved with the tool, and the page stays open for Cursor. Unticking ZCode withdraws
+    /// the sign-in too, and only ZCode: the row says "Not read", so nothing of it may stay allowed.
+    func testUntickingAJustSavedToolWithdrawsItsSavedLogin() async throws {
+        let engine = ScopeConsentTestClient(), controller = controller(engine), cursor = ScopeConsentFixtures.cursor, gemini = ScopeConsentFixtures.gemini
+        let zai = "zai.account_usage.api_key", login = "zai.account_usage.saved_login"
+        controller.receiveAcceptedFacts(try facts([(zai, "zai", .unset), (login, "zai", .unset), (cursor, "cursor", .unset), (gemini, "gemini", .unset)]))
+        controller.setRowForTesting("zai", state: .needsConsent, code: "consent_required")
+        let first = try await partlySavedDone(controller, engine, refused: ["cursor"],
+            then: try facts([(zai, "zai", .allowed), (login, "zai", .allowed), (cursor, "cursor", .unset), (gemini, "gemini", .allowed)]))
+        XCTAssertTrue(first.sent.allow.contains(login), "the sign-in is the route, so the tool's tick allowed it"); XCTAssertFalse(first.finished)
+        controller.setRowForTesting("zai", state: .fresh)
+        XCTAssertFalse(controller.savedLoginFollowsTool("zai"))
+        XCTAssertNil(controller.firstRunChoiceIntent(), "nothing was unticked, so nothing is denied")
+        controller.chooseFirstRunTool("zai", chosen: false)
+        let intent = try XCTUnwrap(controller.firstRunChoiceIntent())
+        XCTAssertEqual(intent.denyIDs, [zai, login], "both paths, and not Gemini or Cursor"); XCTAssertEqual(intent.allowIDs, [])
+        controller.chooseFirstRunTool("zai", chosen: true)
+        XCTAssertNil(controller.firstRunChoiceIntent(), "ticked again before Done: nothing is withdrawn")
+        controller.chooseFirstRunTool("gemini", chosen: false)
+        XCTAssertEqual(controller.firstRunChoiceIntent()?.denyIDs, [gemini], "another tool's untick leaves ZCode allowed")
+    }
+
+    /// Issue #2984: the same for OpenCode's stored key, which only its own tick allows.
+    func testUntickingAJustSavedToolWithdrawsItsStoredKey() async throws {
+        let engine = ScopeConsentTestClient(), controller = controller(engine), cursor = ScopeConsentFixtures.cursor, gemini = ScopeConsentFixtures.gemini
+        let key = "opencodego.account_usage.api_key", store = "opencodego.account_usage.opencode_store"
+        let before: [Path] = [(key, "opencodego", .unset), (store, "opencodego", .unset), (cursor, "cursor", .unset), (gemini, "gemini", .unset)]
+        controller.receiveAcceptedFacts(try facts(before))
+        controller.chooseFirstRunTool("opencodego", chosen: false)
+        XCTAssertEqual(controller.firstRunChoiceIntent()?.denyIDs, [key], "a stored key that was never allowed stays undecided")
+        controller.chooseFirstRunTool("opencodego", chosen: true)
+        controller.chooseFirstRunOptIn(store, chosen: true)
+        let first = try await partlySavedDone(controller, engine, refused: ["cursor"],
+            then: try facts([(key, "opencodego", .allowed), (store, "opencodego", .allowed), (cursor, "cursor", .unset), (gemini, "gemini", .allowed)]))
+        XCTAssertTrue(first.sent.allow.contains(store)); XCTAssertFalse(first.finished)
+        XCTAssertNil(controller.firstRunChoiceIntent(), "nothing was unticked, so nothing is denied")
+        controller.chooseFirstRunTool("opencodego", chosen: false)
+        let intent = try XCTUnwrap(controller.firstRunChoiceIntent())
+        XCTAssertEqual(intent.denyIDs, [key, store], "both paths, and not Gemini or Cursor"); XCTAssertEqual(intent.allowIDs, [])
+    }
+
     /// Issue #2984: "Later" on the Keychain question holds after a partial save; the next Done does not turn it into an allow.
     func testKeychainLaterHoldsAfterAPartialSave() async throws {
         let engine = ScopeConsentTestClient(), controller = controller(engine), cursor = ScopeConsentFixtures.cursor, claude = "claude.account_usage.saved_login"
