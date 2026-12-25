@@ -21,18 +21,19 @@ func TestManagedAdaptiveCadence(t *testing.T) {
 		return readerOutcome{Entry: readerEntry{Status: "ok", Account: &Account{Source: "claude-code", ObservedAt: r.Now, Windows: []Window{}}}}
 	}
 	t.Cleanup(func() { claudeAccountReader.Managed = old })
-	for i, at := range []int{0, 5, 15, 30} {
-		now := claudeTestNow.Add(time.Duration(at) * time.Minute)
+	// The only signal here is the number read at 0; the interval grows with its age (#3166).
+	for _, c := range []struct{ at, wait int }{{0, 5}, {30, 5}, {60, 15}, {240, 30}} {
+		now := claudeTestNow.Add(time.Duration(c.at) * time.Minute)
 		if err := RefreshNative(context.Background(), p, now); err != nil {
 			t.Fatal(err)
 		}
 		s, _ := loadReaderState(p.Cache, "claude")
-		want := []int{5, 10, 15, 30}[i]
-		if s.IntervalMinutes != want || !s.NextAttemptAt.Equal(now.Add(time.Duration(want)*time.Minute)) {
-			t.Fatal("adaptive cadence incorrect")
+		if !s.NextAttemptAt.Equal(now.Add(readerFloor)) {
+			t.Fatal("the stored deadline holds more than the floor")
 		}
-		if NativeDue(p, now.Add(time.Duration(want)*time.Minute-time.Second)) {
-			t.Fatal("early provider read")
+		due := now.Add(time.Duration(c.wait) * time.Minute)
+		if NativeDue(p, due.Add(-time.Second)) || !NativeDue(p, due) {
+			t.Fatalf("read at +%dm: not due exactly %d minutes later", c.at, c.wait)
 		}
 	}
 	if calls != 4 {

@@ -550,7 +550,7 @@ import XCTest
     XCTAssertEqual(session.origin(for: key(a)), origin, "an open writes nothing")
   }
 
-  /// Rule 6: a record of an unplugged display waits for it; an off-screen record is pulled into the clicked display.
+  /// Rule 8: a record of an unplugged display waits for it; an off-screen record is pulled into the clicked display.
   func testAnUnpluggedDisplaysRecordWaitsAndAnOffScreenRecordIsPulledBack() throws {
     let session = CockpitShellSession()
     let originOnB = CGPoint(x: 2000, y: 300)
@@ -578,14 +578,15 @@ import XCTest
     XCTAssertGreaterThanOrEqual(CockpitScreenSelection.visibleFraction(CGRect(origin: origin, size: size), in: [a.visibleFrame, b.visibleFrame]), 0.5)
   }
 
-  /// Rule 3: the Glance case takes Glance's place (top edge fixed) even when a dragged place exists, attached, and writes no record.
+  /// Rules 2 and 3: with no place on its display the Glance case takes Glance's place (top edge fixed), attached, and writes no
+  /// record; a place there wins.
   func testAnExpandFromGlanceGrowsInPlaceAndWritesNothing() throws {
     let session = CockpitShellSession()
     let dragged = CGPoint(x: 2000, y: 300)
-    session.remember(dragged, arrangement: key(b))
+    session.remember(CGPoint(x: 200, y: 20), arrangement: key(a))
     session.detached = true
     let glance = CGRect(x: 2600, y: 1009, width: 352, height: 396)
-    session.nextGlance = glance
+    session.nextGlance = .glanceExpand(glance)
     let page = try page(session: session, click: nil, target: b.frame)
     page.prepareOpenPlacement()
     XCTAssertNil(session.nextGlance, "consumed by the open")
@@ -594,15 +595,18 @@ import XCTest
     let placed = try XCTUnwrap(page.placement()).frame
     XCTAssertEqual(placed.maxY, glance.maxY, "the top edge stays")
     XCTAssertEqual(placed, CockpitDeckPlacement.grownFrame(from: glance, size: placed.size, displays: [a, b]))
-    XCTAssertEqual(session.origin(for: key(b)), dragged, "the record is untouched")
-    // The next open is not from Glance: back to the record, and the growth is gone.
+    XCTAssertNil(session.origin(for: key(b)), "nothing is written")
+    // Dragged on that display, the next press in Glance opens at that place, and the growth is gone.
+    session.remember(dragged, arrangement: key(b))
+    session.nextGlance = .glanceExpand(glance)
     let next = try self.page(session: session, click: nil, target: b.frame)
     next.prepareOpenPlacement()
     XCTAssertNil(session.glanceGrown); XCTAssertTrue(session.detached)
     XCTAssertEqual(session.openingDisplay, b.frame)
+    XCTAssertEqual(try XCTUnwrap(next.placement()).frame.origin, dragged)
   }
 
-  /// Rule 5: a put back clears the record of the display the panel is on, and no other.
+  /// Rule 7: a put back clears the record of the display the panel is on, and no other.
   func testAPutBackClearsTheRecordOfTheDisplayItLeavesOnly() throws {
     let session = CockpitShellSession()
     session.remember(CGPoint(x: 200, y: 20), arrangement: key(a)); session.remember(CGPoint(x: 2000, y: 300), arrangement: key(b))
@@ -618,7 +622,7 @@ import XCTest
     XCTAssertFalse(session.detached, "B has no place any more: under the mark")
   }
 
-  /// Rule 5: Reset Position, the context menu item and the keyboard put back apply to a panel grown from Glance: the
+  /// Rule 7: Reset Position, the context menu item and the keyboard put back apply to a panel grown from Glance: the
   /// record of its display goes, it lands under the mark, and the next open there is under the mark too.
   func testEveryPutBackReturnsAGrownPanelUnderTheMark() throws {
     let glance = CGRect(x: 600, y: a.visibleFrame.maxY - 406, width: 352, height: 396)
@@ -633,8 +637,7 @@ import XCTest
     ]
     for (name, putBack) in putBacks {
       let session = CockpitShellSession()
-      session.remember(CGPoint(x: 200, y: 20), arrangement: key(a))
-      session.nextGlance = glance
+      session.nextGlance = .glanceExpand(glance)
       let page = try page(session: session, click: nil, target: a.frame, reduceMotion: true)
       defer { page.discard() }
       page.open()
@@ -651,29 +654,30 @@ import XCTest
     }
   }
 
-  /// Rule 3: Glance's expand while the panel's close still runs takes that close back and grows from Glance. The place the
-  /// panel was leaving stays the record.
+  /// Rule 3: Glance's expand while the panel's close still runs takes that close back and grows from Glance on B, where it
+  /// has no place. The place on A the panel was leaving stays the record.
   func testAnExpandFromGlanceDuringACloseGrowsFromGlance() throws {
     let session = CockpitShellSession()
-    session.remember(CGPoint(x: 2000, y: 300), arrangement: key(b))
-    let page = try page(session: session, click: nil, target: b.frame)
+    let homeA = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
+    session.remember(CGPoint(x: 200, y: homeA.minY + 5), arrangement: key(a))
+    let page = try page(session: session, click: nil, target: a.frame)
     defer { page.discard() }
     var presence: [Bool] = []
     page.onPresenceChanged = { presence.append($0) }
     page.open()
-    XCTAssertTrue(session.detached, "at B's last place")
+    XCTAssertTrue(session.detached, "at A's last place")
     let left = try XCTUnwrap(page.window).frame.origin
     page.requestClose()
     XCTAssertTrue(page.isClosing)
     let glance = CGRect(x: 2600, y: 1009, width: 352, height: 396)
-    session.nextGlance = glance // the console sets it around the open only
+    session.nextGlance = .glanceExpand(glance) // the console sets it around the open only
     page.open()
     session.nextGlance = nil
     XCTAssertFalse(page.isClosing)
     XCTAssertEqual(session.glanceGrown, glance)
     XCTAssertFalse(session.detached, "the grown panel is not a dragged one")
     XCTAssertEqual(try XCTUnwrap(page.placement()).frame.maxY, glance.maxY, "the top edge is Glance's")
-    XCTAssertEqual(session.origin(for: key(b)), left, "the place it left is still the record")
+    XCTAssertEqual(session.origin(for: key(a)), left, "the place it left is still the record")
     XCTAssertEqual(presence.last, false, "the presence is re-read for the attached panel")
   }
 
@@ -714,10 +718,10 @@ import XCTest
   }
 
   #if MODELPLAN_TEST_ONLY_SPI
-  /// Rules 3 and 5: dragging a panel grown from Glance makes where it is dropped the user's own place. Window server: GUI leg.
+  /// Rules 3 and 7: dragging a panel grown from Glance makes where it is dropped the user's own place. Window server: GUI leg.
   func testADragOfAGrownPanelMakesTheDropItsPlace() throws {
     let session = CockpitShellSession()
-    session.nextGlance = CGRect(x: 600, y: a.visibleFrame.maxY - 406, width: 352, height: 396)
+    session.nextGlance = .glanceExpand(CGRect(x: 600, y: a.visibleFrame.maxY - 406, width: 352, height: 396))
     let page = try page(session: session, click: nil, target: a.frame, reduceMotion: true)
     defer { page.discard() }
     page.open()

@@ -938,8 +938,19 @@ struct StatusNoticePresentation {
     /// on that display, under the icon there, else from the notch, else left of the leftmost status item; it never
     /// moves to another display.
     var cockpitOpenPoint: CGPoint?
-    /// P2-50: Glance's frame while its expand opens the Deck (the open takes that place, not a remembered one).
-    var pendingGlanceFrame: CGRect?
+    /// P2-50: the Glance while it becomes the Deck (`growFromGlance`).
+    private var pendingGlance: CockpitDeckPlacement.Entry?
+    private var releasedGlance: CockpitDeckPlacement.Entry? {
+        guard let frame = (teGlance as? TEGlanceWindow)?.releasedFrame else { return nil }
+        return .glanceReleased(frame)
+    }
+    /// #2624: the TE Deck's own display is the target of its put back and of the place its drag snaps to (D627's widget
+    /// display stays the web cockpit's).
+    func deckTookDisplay(_ display: CGRect) {
+        guard usesTEMenuBar else { return }
+        statusClickAnchor = nil
+        cockpitActed = chooseTarget(.at(CGPoint(x: display.midX, y: display.midY), displays: statusDisplays()))
+    }
     /// D88: `fromStatusItem` is the menu bar icon's own click: the attached cockpit grows out of the icon.
     /// `openPoint` is the click that opened it elsewhere (the widget's ignition): a detached cockpit with no remembered
     /// place opens on that display, and so does an attached one (D627).
@@ -972,9 +983,9 @@ struct StatusNoticePresentation {
         cockpitOpenPoint = openPoint
         // A Deck whose close still runs is closed, as the entry rule counts it: this open aims at its own display.
         let showing = console?.isShowing == true && console?.isClosing != true
-        if console?.isDetached == true, kept == nil || showing {
+        if console?.isDetached == true, !usesTEMenuBar, kept == nil || showing {
             // D627: a detached cockpit's attached home (put back, catch zone, rack) is the widget's display, whatever
-            // opened it.
+            // opened it. The TE Deck has a place on every display, so it opens on the display of the press (#2624).
             cockpitActed = nil
         } else if !showing || cockpitActed == nil {
             // macrev2-1362-2: bringing a shown cockpit forward (shortcut, menu, reopen) keeps the display it was opened on.
@@ -987,7 +998,7 @@ struct StatusNoticePresentation {
             console?.onShowingChanged = { [weak self] in self?.cockpitPresentationChanged() }
         }
         if let value = composition.latestSettings { console?.applySettings(value) }
-        console?.growFromGlance(pendingGlanceFrame)
+        console?.growFromGlance(pendingGlance)
         console?.show(fromStatusItem: rackEntrance && console?.isDetached != true)
         currentCockpitPage?()?.updateMemberRefreshInFlight(!memberRefreshInFlight.isEmpty)
         currentCockpitPage?()?.setUpdateAvailable(appUpdateAvailable)
@@ -1011,8 +1022,11 @@ struct StatusNoticePresentation {
             teHelpPending = false
         }
         // D627: detached, the cockpit forgets the display and the click it was opened with; its put back goes to the
-        // widget's display.
-        if console?.isDetached == true { cockpitActed = nil; statusClickAnchor = nil }
+        // widget's display. The TE Deck keeps the display it stands on (`deckTookDisplay`).
+        if console?.isDetached == true {
+            if !usesTEMenuBar { cockpitActed = nil }
+            statusClickAnchor = nil
+        }
         // A closed cockpit forgets the click; the next open reads the item again.
         if console?.isShowing != true, launchOpen == nil { statusClickAnchor = nil }
         currentCockpitPage?()?.updateMemberRefreshInFlight(!memberRefreshInFlight.isEmpty)
@@ -1952,9 +1966,10 @@ struct StatusNoticePresentation {
         performers.closeGlance = { [weak self] in self?.teGlance?.close(); self?.refreshStatusTooltip() }
         performers.expandGlance = { [weak self] scope, display in
             guard let self else { return }
-            // P2-50 rule 3: the Deck takes Glance's place (read before Glance hands off), and that place is not remembered.
-            self.pendingGlanceFrame = (self.teGlance as? TEGlanceWindow)?.placement?.frame
-            defer { self.pendingGlanceFrame = nil }
+            // Read before Glance hands off: where it was let go, or where it stands (P2-50 rules 3 and 4).
+            self.pendingGlance = self.releasedGlance
+                ?? (self.teGlance as? TEGlanceWindow)?.placement.map { CockpitDeckPlacement.Entry.glanceExpand($0.frame) }
+            defer { self.pendingGlance = nil }
             self.teGlance?.handOffToDeck()
             self.showConsole(openPoint: middle(display))
             select(scope)
@@ -1967,7 +1982,11 @@ struct StatusNoticePresentation {
             select(scope)
         }
         performers.moveDeck = { [weak self] scope, display in
-            self?.moveDeck(to: middle(display))
+            guard let self else { return }
+            // Pulled down here while the Deck stands on another display: it comes to where Glance was let go.
+            self.pendingGlance = self.releasedGlance
+            defer { self.pendingGlance = nil }
+            self.moveDeck(to: middle(display))
             select(scope)
         }
         // Minimised: restored; on another Space or behind a full-screen app: onto this one; never to another display.
@@ -1990,6 +2009,7 @@ struct StatusNoticePresentation {
         if let console, let point {
             statusClickAnchor = nil
             cockpitActed = chooseTarget(.at(point, displays: statusDisplays()))
+            console.growFromGlance(pendingGlance)
             console.goHome()
         }
         showConsole()

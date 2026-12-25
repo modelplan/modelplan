@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanShellInterface
 
 /// W3: AppKit input and monitor lifetime. The host still decides dismissal, focus and navigation.
 @MainActor final class CockpitWindowInput {
@@ -90,7 +91,7 @@ import AppKit
 @MainActor final class CockpitPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
-  private(set) var deckShadow: CockpitDeckShadowPanel?
+  private(set) var deckShadow: TEOuterShadowPanel?
   override var hasShadow: Bool {
     get { super.hasShadow }
     set { super.hasShadow = deckShadow == nil && newValue }
@@ -105,19 +106,12 @@ import AppKit
     didSet { deckShadow?.collectionBehavior = collectionBehavior.union(.ignoresCycle) }
   }
 
-  func updateDeckShadow(hull: CGRect, radius: CGFloat, detached: Bool) {
-    let hullOnScreen = convertToScreen(hull)
-    if let deckShadow {
-      deckShadow.update(hull: hullOnScreen, radius: radius, detached: detached)
-      return
-    }
-    hasShadow = false
-    let shadow = CockpitDeckShadowPanel(hull: hullOnScreen, radius: radius, detached: detached)
-    shadow.alphaValue = alphaValue
-    shadow.level = level
-    shadow.collectionBehavior = collectionBehavior.union(.ignoresCycle)
+  /// The same shadow whether the Deck hangs from the menu bar or floats: only the finish changes it.
+  func updateDeckShadow(hull: CGRect, radius: CGFloat, dark: Bool) {
+    let shadow = deckShadow ?? TEOuterShadowPanel()
     deckShadow = shadow
-    addChildWindow(shadow, ordered: .below)
+    hasShadow = false
+    shadow.place(under: self, body: convertToScreen(hull), radius: radius, cast: .window(dark: dark))
   }
 
   override func close() {

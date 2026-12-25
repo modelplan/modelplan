@@ -148,8 +148,8 @@ import ModelPlanWire
 
     private func drawPlate(_ plate: TECompactPlate, scale: CGFloat, in context: CGContext, _ ink: TEQuotaInk) {
         let bounds = CGRect(origin: .zero, size: Self.size)
-        if let image = plate.image(size: Self.size, radius: TEGlanceGeometry.cornerRadius, dark: dark, scale: scale,
-                                   keys: Self.keys, glass: Self.glass, reflectionHeight: 352) {
+        if let image = plate.image(.glance, size: Self.size, radius: TEGlanceGeometry.cornerRadius, dark: dark, scale: scale,
+                                   keys: Self.keys, glass: Self.glass) {
             image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             return
         }

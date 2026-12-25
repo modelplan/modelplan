@@ -382,10 +382,9 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			fact("a \"?\" row for each cause", func(s scene) bool {
 				return len(listed(s)) == 4 && !slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Mark != wire.SurfaceMarkQuestion })
 			}),
-			said("the network cause", choice(causes, 0)),
-			said("the sign-in cause", choice(causes, 1)),
-			said("the permission cause", choice(causes, 2)),
-			said("the Keychain cause", choice(causes, 3)),
+			said("the sign-in cause", choice(causes, 0)),
+			said("the permission cause", choice(causes, 1)),
+			said("the Keychain cause", choice(causes, 2)),
 		},
 		"failed-without-last-reading":     {failedGone()},
 		"failed-no-information-no-action": {failedGone()},

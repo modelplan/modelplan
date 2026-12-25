@@ -89,7 +89,7 @@ extension CockpitWindowController {
     // under the mark. The place it was leaving stays its record.
     let moved = shown && wasClosing && !regrown
       && windowLayout.clickDisplay().map { windowLayout.recordKey(of: $0) != windowLayout.recordKey(placed: panel.frame) } == true
-    if regrown || moved, shellSession.detached { rememberPlace(panel.frame) }
+    if regrown || moved { leavePlace(panel.frame) }
     if !shown || regrown || moved { prepareOpenPlacement() } else { shellSession.nextGlance = nil }
     // G3-102: a page built or warmed while the shared session had another attachment opens at the session's level.
     panel.level = Self.level(detached: shellSession.detached, te: usesTE)
@@ -423,8 +423,9 @@ extension CockpitWindowController {
     case .wake: grantHealthGrace(); freshnessDriver.notify(.wake)
     case .unlock: grantHealthGrace(); freshnessDriver.notify(.unlock)
     case .clockChanged: freshnessDriver.notify(.clockChange)
-    case .displaysChanged: cancelDrag(); applyLayout()
-    case .displaysSettled: if dragStart == nil { applyLayout() }
+    // #2624: a removed display first, as in `installOwnSystemObservers`; a plain layout would forget where the Deck stood.
+    case .displaysChanged: cancelDrag(); if !leaveRemovedDisplay() { applyLayout() }
+    case .displaysSettled: if dragStart == nil, !leaveRemovedDisplay() { applyLayout() }
     }
   }
   private func menuTracking(began: Bool) {
@@ -456,7 +457,10 @@ extension CockpitWindowController {
     freshnessObservers.append((center, clock))
     applyLayout()
     observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-      Task { @MainActor in self?.cancelDrag(); self?.applyLayout() }
+      Task { @MainActor in
+        self?.cancelDrag()
+        if self?.leaveRemovedDisplay() != true { self?.applyLayout() }
+      }
     })
   }
   func suspendDeckInput() {
@@ -688,6 +692,8 @@ extension CockpitWindowController {
   /// macrev2-845-1: a detached cockpit that lands on another display without a drag (the system moved it) is fitted
   /// to that display, as a drop is.
   public func windowDidChangeScreen(_ notification: Notification) {
+    // #2624: only the user's drag changes a place; the TE Deck moves by itself only off a display that is gone.
+    if usesTE { leaveRemovedDisplay(); return }
     guard let window, shown, shellSession.detached, dragStart == nil, !entering, !animation.isMoving, closeTask == nil, !ending else { return }
     fitToDropDisplay(window)
   }
@@ -695,6 +701,7 @@ extension CockpitWindowController {
   /// size is the same on every display (`sizeBasis`), so this only clamps the place inside the drop display's visible
   /// frame; it never shrinks or grows the cockpit.
   func fitToDropDisplay(_ window: NSWindow) {
+    shellSession.placed = nil
     rememberPlace(window.frame)
     applyLayout()
     rememberPlace(window.frame)
@@ -798,7 +805,7 @@ extension CockpitWindowController {
     lastVisibility = nil; occlusionReported = false
     dismissal.disarm(); menuTrackingHold = nil; menuTrackingDepth = 0; endWidgetPress()
     cancelDrag(); putBackActivation.retire(); stopRack()
-    if shellSession.detached { rememberPlace(window.frame) }
+    leavePlace(window.frame)
     shellSession.glanceGrown = nil
     input.removeOutsideMonitors()
     removePassThroughMonitors()
