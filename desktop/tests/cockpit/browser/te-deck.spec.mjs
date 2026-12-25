@@ -1816,7 +1816,7 @@ test('SOL-1715-3: an app-owned scope change closes a different subscription gap'
   await expect(page.getByRole('table')).toHaveAccessibleName(/Quota.*Claude Code/);
   await expect(page.locator('[data-role=te-quota-gap]')).toHaveCount(0);
   await expect(page.locator('.te-gap-reading[aria-pressed="true"]')).toHaveCount(0);
-  await expect(page.locator('.te-lower h2')).toHaveText(/^weekly resets \d\d:\d\d$/);
+  await expect(page.locator('.te-lower h2')).toHaveText(/^Weekly resets \d\d:\d\d$/);
   await expect(page.locator('.te-lower h2')).not.toContainText('Codex');
   await expect(page.locator('.te-lower [data-role=tape-lane]')).toHaveText(['5 hours', 'Week']);
 });
