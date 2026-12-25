@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { historyConsentOffer } from '../overlays/consent.js';
-import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
+import { unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
@@ -37,8 +37,9 @@ export function createModelsPage(): ModelsPage {
       const other = !map.wireframe && (v.chartModels ?? v.models).find(entry => entry.model.id === c.modelComparison && entry !== key);
       const comparison = key && other && !unscored ? compareModels(c, key, other) : undefined;
       const marker = key?.unlisted ? teWhereWords[v.appearance.locale].unlistedModel : '';
-      const lower = comparison ?? (!key ? '' : !unscored ? compare(c, key, true, map.hint) :
-        `<h2>${marker ? unlistedNameHTML(key.model.name, marker) : modelNameHTML(key.model.name, v.models.map(entry => entry.model.name))}</h2>${marker ? `<p>${unlistedHTML(marker)}</p>` : ''}<p>${html(words.noScores)}</p>`);
+      const lower = comparison ?? (!key ? '' : marker ?
+        `<h2>${unlistedNameHTML(key.model.name, marker)}</h2><p>${unlistedHTML(marker)}</p><p>${html(words.noScores)}</p>` :
+        compare(c, key, true, unscored ? words.noScores : map.hint));
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
       return {
         top: historySettingsOffer(notice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"') || map.html + beside, lower, labels: '', showsFailed: true,

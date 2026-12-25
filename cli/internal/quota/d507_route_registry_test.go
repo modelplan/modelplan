@@ -88,9 +88,11 @@ type registryJourneyCase struct {
 		NewSignIn        bool
 		WithheldOnStart  bool
 		Fallback         bool
+		Keychain         string
 	}
 	// #3099: a reading from local files, and the steps a route does not have, each with why.
 	Local        bool
+	NoAccount    bool
 	RefusedFirst bool
 	Omitted      map[string]string
 }

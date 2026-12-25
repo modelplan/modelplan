@@ -1027,7 +1027,7 @@
         "cases": [
           {
             "fixture": "codex-session-logs",
-            "local": true,
+            "local": true, "noAccount": true,
             "remaining": { "session": 57, "weekly": 79 },
             "omitted": {
               "keychain": "No Keychain question: session logs are plain files.",
@@ -1214,8 +1214,28 @@
       "id": "claude.saved_login",
       "journey": {
         "cases": [
-          { "fixture": "claude-file", "remainingPercent": 60 },
-          { "fixture": "claude-keychain", "remainingPercent": 60 }
+          {
+            "fixture": "claude-file",
+            "remaining": { "session": 75, "weekly": 60 },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 75, "weekly": 60 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remaining": { "session": 71, "weekly": 87 }, "lastFailure": "login_expired" },
+              { "answer": "signed-in-again", "state": "current-one", "remaining": { "session": 67, "weekly": 86 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
+            ]
+          },
+          {
+            "fixture": "claude-keychain",
+            "remaining": { "session": 75, "weekly": 60 },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 75, "weekly": 60 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remaining": { "session": 71, "weekly": 87 }, "lastFailure": "login_expired" },
+              { "answer": "signed-in-again", "state": "current-one", "remaining": { "session": 67, "weekly": 86 }, "keychain": "synthetic-d726-claude-2" },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true, "keychain": "synthetic-d726-claude-b" }
+            ]
+          }
         ]
       },
       "adapter": "claude",
@@ -1894,7 +1914,16 @@
     }
   ],
   "supplementaryJourneys": [
-    { "fixture": "claude-statusline", "reader": "claude", "scope": "claude.local_history", "remainingPercent": 55 }
+    {
+      "fixture": "claude-statusline",
+      "reader": "claude",
+      "scope": "claude.local_history",
+      "local": true,
+      "remainingPercent": 55,
+      "steps": [
+        { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 80, "newSignIn": true }
+      ]
+    }
   ],
   "selections": [
     {
