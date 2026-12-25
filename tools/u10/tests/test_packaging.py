@@ -126,8 +126,8 @@ class PackagingTests(unittest.TestCase):
             self.assertTrue((r / 'ThirdParty/fonts' / family / 'OFL.txt').is_file())
         self.assertTrue((r / 'ThirdParty/licenses/pulse/THIRD_PARTY_NOTICES.md').is_file())
         self.assertNotEqual(receipt['fonts']['sha256'], receipt['officialVisuals']['sha256'])
-        self.assertEqual((r / 'OfficialVisuals/runtime/manifest.json').read_bytes(),
-                         (ROOT / 'desktop/official-visuals/runtime/manifest.json').read_bytes())
+        self.assertEqual((r / 'OfficialVisuals/LICENSE.md').read_bytes(),
+                         (ROOT / 'desktop/official-visuals/LICENSE.md').read_bytes())
 
     def test_u11_public_dist_is_consumed_without_running_code(self):
         public = self.root / 'public'
@@ -145,9 +145,6 @@ class PackagingTests(unittest.TestCase):
 
     def test_u14_manifest_binds_final_app_helper_sources_and_archive_evidence(self):
         self.seal()
-        r = self.app / 'Contents/Resources/OfficialVisuals/runtime'
-        r.mkdir(parents=True)
-        (r / 'manifest.json').write_text('{"synthetic":true}')
         repo = self.root / 'repo'
         repo.mkdir()
         subprocess.run(['git', 'init', '-q', str(repo)], check=True)

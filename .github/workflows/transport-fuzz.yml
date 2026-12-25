@@ -26,9 +26,7 @@ on:
       - scripts/check-source-policy.mjs
       - source-policy.json
       - scripts/workflow-policy.mjs
-      - scripts/check-porthole-pack.mjs
       - scripts/check-font-pack.mjs
-      - scripts/visual-pack-format.mjs
       - .github/workflows/transport-fuzz.yml
 permissions:
   contents: read
@@ -62,7 +60,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
-          QUEUE_PATHS: ^(cli/internal/appserver/|cli/internal/swiftwire/|clients/swift/ModelPlanEngineClient/|clients/swift/ModelPlanWire/|schema/app-cli/captures/|scripts/test-transport-fuzz\.sh$|scripts/check-source-policy\.mjs$|source-policy\.json$|scripts/workflow-policy\.mjs$|scripts/check-porthole-pack\.mjs$|scripts/check-font-pack\.mjs$|scripts/visual-pack-format\.mjs$|\.github/workflows/transport-fuzz\.yml$)
+          QUEUE_PATHS: ^(cli/internal/appserver/|cli/internal/swiftwire/|clients/swift/ModelPlanEngineClient/|clients/swift/ModelPlanWire/|schema/app-cli/captures/|scripts/test-transport-fuzz\.sh$|scripts/check-source-policy\.mjs$|source-policy\.json$|scripts/workflow-policy\.mjs$|scripts/check-font-pack\.mjs$|\.github/workflows/transport-fuzz\.yml$)
         run: |
           set -eu
           full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")

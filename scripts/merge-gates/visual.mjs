@@ -19,6 +19,6 @@ export function parseVisualChange(body) {
 
 // U11 cockpit web's pull_request/queue path list (VISUAL_PATHS in .github/workflows/u11-cockpit.yml; a test keeps the two
 // equal).
-export const VISUAL_PATHS = "^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/third-party/fonts/|schema/app-cli/|source-policy\\.json$|scripts/check-source-policy\\.mjs$|scripts/check-visual-pack\\.mjs$|\\.github/workflows/u11-cockpit\\.yml$)";
+export const VISUAL_PATHS = "^(desktop/cockpit/|desktop/tests/cockpit/|desktop/official-visuals/|desktop/third-party/fonts/|schema/app-cli/|source-policy\\.json$|scripts/check-source-policy\\.mjs$|\\.github/workflows/u11-cockpit\\.yml$)";
 const VISUAL_PATHS_RE = new RegExp(VISUAL_PATHS);
 export const visualPathsChanged = (paths) => !Array.isArray(paths) || paths.some((p) => VISUAL_PATHS_RE.test(p));
