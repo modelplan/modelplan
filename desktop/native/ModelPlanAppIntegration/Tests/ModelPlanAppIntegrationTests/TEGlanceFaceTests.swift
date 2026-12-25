@@ -96,11 +96,15 @@ import XCTest
         return Picture(lines: lines, bitmap: bitmap)
     }
 
-    /// `failed-reading-user-must-act` in desktop/tests/shared/states/glance.json, for the first row of a scene.
-    private static func mustAct(_ surface: WireSurface) throws -> WireSurface {
+    /// `failed-reading-user-must-act` in desktop/tests/shared/states/glance.json, for the first rows of a scene.
+    /// The tooltip is the engine's for a sign-in that expired beside a kept reading.
+    private static func mustAct(_ surface: WireSurface, rows count: Int = 1) throws -> WireSurface {
         try edited(surface) { rows in
-            rows[0]["mark"] = "question"
-            keep(&rows[0], plan: text("Sign-in expired", "登录过期"))
+            for index in 0..<count {
+                rows[index]["mark"] = "question"
+                keep(&rows[index], plan: text("Sign-in expired", "登录过期"))
+                rows[index]["tooltip"] = text("Sign-in expired · last ok 09:20", "登录过期 · 上次成功 09:20")
+            }
         }
     }
 
@@ -134,6 +138,8 @@ import XCTest
             ("eight", try shows("prepaid-balance").0),
             // The engine does not deliver the "?" of this row yet (#2990), so it is put on the scene here.
             ("kept", try mustAct(shows("failed-reading-user-must-act").0)),
+            // The same "?" with five or more rows: the names are whole and the cause is in the tooltip.
+            ("dense-must-act", try mustAct(glance("eight").0, rows: 2)),
             ("used-up", try shows("used-up").0),
             ("nine", try shows("rows-9-plus").0),
             ("dense-kept", try shows("kept-dense-old").0),
@@ -326,11 +332,16 @@ import XCTest
                 let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "must-act-\(name)")
                 XCTAssertEqual(texts(drawn).filter { $0 == "?" }.count, 1, place)
                 let mark = try XCTUnwrap(drawn.lines.first { $0.text == "?" }, place)
-                let cause = try XCTUnwrap(drawn.lines.first { $0.text == (chinese ? row.plan.zh : row.plan.en) }, place)
                 XCTAssertEqual(mark.frame.minY + 0.8 * mark.size, baseline, accuracy: 0.01, place)
-                XCTAssertEqual(cause.frame.minY + 0.8 * cause.size, baseline, accuracy: 0.01, place)
-                XCTAssertLessThan(mark.frame.maxX, cause.frame.minX, place)
-                XCTAssertLessThanOrEqual(cause.frame.maxX, 148.1, place)
+                let cause = drawn.lines.first { $0.text == (chinese ? row.plan.zh : row.plan.en) }
+                if name == "eight" {
+                    XCTAssertNil(cause, "\(place): the cause is in the tooltip")
+                } else {
+                    let cause = try XCTUnwrap(cause, place)
+                    XCTAssertEqual(cause.frame.minY + 0.8 * cause.size, baseline, accuracy: 0.01, place)
+                    XCTAssertLessThan(mark.frame.maxX, cause.frame.minX, place)
+                    XCTAssertLessThanOrEqual(cause.frame.maxX, 148.1, place)
+                }
                 for (cell, x) in [(row.short, CGFloat(150)), (row.long, CGFloat(246))] {
                     let value = try XCTUnwrap(cell).value
                     let number = try XCTUnwrap(drawn.lines.first {
@@ -340,6 +351,27 @@ import XCTest
                 }
                 let lane = channels(drawn, 110, laneY)
                 XCTAssertTrue(zip(lane, [106, 106, 102]).allSatisfy { abs($0 - $1) <= 2 }, "\(place): a kept lane is grey, not \(lane)")
+            }
+        }
+    }
+
+    /// From five rows the cause would cut the name to "Co…": the name and "?" are whole, and the tooltip says the cause.
+    func testADenseRowTheUserMustActOnKeepsItsWholeName() throws {
+        let (scene, now) = try Self.glance("eight")
+        let subscriptions = 7 // the eighth row is a wallet
+        let surface = try Self.mustAct(scene, rows: subscriptions)
+        for chinese in [true, false] {
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "dense-must-act")
+            let marks = drawn.lines.filter { $0.text == "?" }
+            XCTAssertEqual(marks.count, subscriptions)
+            let face = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: true, zaiMarkEnabled: true, panelWord: "")
+            for (index, row) in surface.rows.prefix(subscriptions).enumerated() {
+                let text = chinese ? row.name.zh : row.name.en
+                let name = try XCTUnwrap(drawn.lines.first { $0.text == text && $0.frame.minY < 232 }, text)
+                XCTAssertFalse(name.cut, text)
+                XCTAssertGreaterThan(marks[index].frame.minX, name.frame.maxX, text)
+                XCTAssertLessThanOrEqual(marks[index].frame.maxX, 148.1, text)
+                XCTAssertEqual(face.elements[index].tooltip, chinese ? "登录过期 · 上次成功 09:20" : "Sign-in expired · last ok 09:20", text)
             }
         }
     }

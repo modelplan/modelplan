@@ -343,13 +343,14 @@ import ModelPlanWire
         // From five rows there is no second line: the age of an old value, or the plan that tells twins apart, stands
         // behind the name. The name gives way first, and the time at the end of the age is never cut.
         let old = row.kind == .subscription && row.emphasis == .none
-        // The user must act, but the old numbers stay in the columns: "?" stands before the cause.
+        // The user must act, but the old numbers stay in the columns: "?" stands before the cause. From five rows "?" stands
+        // behind the whole name, and the cause is in the row's tooltip.
         let asks = row.mark == .question && hasNumbers(row)
         let badge: CGFloat = asks ? 15 : 0
-        let tag = dense && (old || asks || isTwin(row)) ? plan : ""
-        let tagRoom = min(ink.width(tag, size: 11), 76 - badge)
+        let tag = dense && !asks && (old || isTwin(row)) ? plan : ""
+        let tagRoom = asks ? 10 : min(ink.width(tag, size: 11), 76)
         let besideName = dense && asks || !tag.isEmpty
-        let nameRoom = besideName ? room - (dense ? badge : 0) - tagRoom - 5 : room
+        let nameRoom = besideName ? room - tagRoom - 5 : room
         // Old twins have no plan to tell them apart: the number the engine puts behind the second name stays whole, and
         // a name of the user's own keeps its end.
         let oldTwin = besideName && (old || asks) && isTwin(row)
@@ -369,10 +370,11 @@ import ModelPlanWire
             end += 5
             if asks {
                 ink.badge("?", x: end, baseline: base)
-                end += badge
+                end += tagRoom
+            } else {
+                end += ink.text(tag, x: end, baseline: base, width: tagRoom + 0.1, size: 11,
+                                color: old ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
             }
-            end += ink.text(tag, x: end, baseline: base, width: tagRoom + 0.1, size: 11,
-                            color: old || asks ? TEQuotaInk.muted : TEQuotaInk.light, cut: asks ? .end : .middle)
         }
         // The name takes the arrow's room first; the whole row opens the Deck either way.
         if !row.memberId.isEmpty || row.kind == .add, end + 10 <= Self.left + room { ink.chevron(x: end + 4, baseline: base, lit: lit) }

@@ -119,6 +119,13 @@ func TestEveryGlanceRowHasATooltip(t *testing.T) {
 	if got, want := failed(read0920), text("连不上服务 · 上次成功 09:20", "Can't reach the service · last ok 09:20"); got != want {
 		t.Errorf("today: %+v, want %+v", got, want)
 	}
+	// From five rows a row has no place for the cause beside its kept numbers, so the tooltip is where it is said.
+	expired := lasting("codex")
+	expired.failed, expired.age = string(rows.CodeLoginExpired), read0920
+	row := drawnRow(t, at(project(sixWith(expired)...), now).Glance, "codex")
+	if want := text("登录过期 · 上次成功 09:20", "Sign-in expired · last ok 09:20"); row.Short == nil || row.Tooltip == nil || *row.Tooltip != want {
+		t.Errorf("a dense row with its kept numbers: %+v, want the tooltip %+v", row, want)
+	}
 	if got, want := failed(11*hour), text("连不上服务 · 上次成功 12/14 23:30", "Can't reach the service · last ok 12/14 23:30"); got != want {
 		t.Errorf("another day: %+v, want %+v", got, want)
 	}
