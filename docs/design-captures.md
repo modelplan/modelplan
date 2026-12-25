@@ -71,6 +71,7 @@ registered ids. An empty line fails too.
 | `2404-te-settings-pages` | the PR's own `TEGeneralSectionTests/testCaptureGeneralWhenRequested`: General in zh-CN and English with its control states, and Appearance, Quota Bar, Models and Data & Privacy in zh-CN; silver and black. Only for a PR that contains #2404 | none |
 | `2404-te-window-frames` | the PR's own `TEWindowFrameTests/testD831CaptureFourWindowFramesWhenRequested` (TE shell package): the window frame in silver and black under light and dark system appearance, and the pressed, keyboard-focus and disabled states. `frontmost.png` is added when the runner lets the window become key | none |
 | `2592-te-widget-timeout` | the TE widget after a ZCode quota timeout that follows a good read: S, M and L, silver and black, en and zh-CN, 2x | none |
+| `3051-te-widget-states` | the TE widget and hover-card states with no other picture: the engine's return time under used-up and paid-use tiles, two plans of one provider, a kept reading, and the empty widget (none, reading, permission, cannot be read, no reading yet, paused, all hidden), each S, M and L; the hover card of readings, failures and the empty widget. Silver and black, en and zh-CN, 2x, with the shared state table's words in `states.json`. Only for a PR that contains #2864 | none |
 
 The `2487-*` and `2400-*` scenarios read `desktop/tests/cockpit/te-edge-fixture.mjs` from the PR, so merge a main that contains it
 before you declare one.

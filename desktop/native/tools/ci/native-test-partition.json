@@ -64,6 +64,7 @@
         "ConsentHostDisplayTests",
         "D380ZCodeKeychainJourneyTests",
         "D726ReaderRouteJourneys",
+        "DesignCapture3051",
         "DockCodexRuntimeRealServerTests",
         "DockFaceIdleBudgetTests",
         "DockHoverExplanationTests",
@@ -134,6 +135,10 @@
         "DockAccessibilityFrameTests": "signature, Keychain or a system permission of the signed app"
       },
       "allowedSkips": {
+        "DesignCapture3051/testHostedDesignCapture3051WidgetStates": {
+          "leg": "headless",
+          "reason": "requires the output directory set by the hosted design-captures workflow"
+        },
         "CockpitD88AttachmentTests/testD88AttachedOffersDetachAndAnOutsideClickClosesIt": {
           "leg": "gui",
           "reason": "requires NSScreen.main to place and exercise the attached cockpit window"
