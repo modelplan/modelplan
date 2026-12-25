@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import AppKit
-import PDFKit
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanSettings
@@ -23,6 +22,8 @@ import ModelPlanWire
         return calendar.date(from: DateComponents(year: 2037, month: 12, day: 23, hour: 10, minute: 40))!
     }()
     private let languages: [SettingsLanguage] = [.english, .chinese]
+    /// The widget strings read last, shown when a check fails.
+    private var lastPainted: [String] = []
 
     // MARK: - Rows covered and rows left out
 
@@ -281,7 +282,8 @@ import ModelPlanWire
             let used = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 0, resetIn: 93_720)])],
                                         language: language)
             let usedCard = try card(used, 0)
-            XCTAssertTrue(usedCard.rows.contains { $0.value == "0%" })
+            // #2088: a window with nothing left says so in a word on its row.
+            XCTAssertTrue(usedCard.rows.contains { $0.value == (language == .english ? "used" : "用完") })
             check("card-used-up", language, repair: "#3051", try contains(text(usedCard), "card-used-up", language))
 
             let unknown = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 0, resetIn: nil)])],
@@ -453,30 +455,21 @@ import ModelPlanWire
         if let repair {
             XCTExpectFailure("\(name): \(repair)") { XCTAssertTrue(holds, name) }
         } else {
-            XCTAssertTrue(holds, name)
+            XCTAssertTrue(holds, "\(name); widget painted \(lastPainted)")
         }
     }
 
     // MARK: - Reading the faces
 
-    /// The text the widget draws, one entry per painted line, read back from a PDF of the view.
+    /// The strings the widget paints, one entry each, recorded while the view draws. Text read back from a PDF joins
+    /// a caption and the number beside it into one line.
     private func painted(_ scene: Scene) throws -> [String] {
         let view = scene.view
-        let data = NSMutableData()
-        let consumer = try XCTUnwrap(CGDataConsumer(data: data as CFMutableData))
-        var box = CGRect(x: 0, y: 0, width: max(view.bounds.width, 1), height: max(view.bounds.height, 1))
-        let context = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
-        context.beginPDFPage(nil)
-        context.translateBy(x: 0, y: box.height)
-        context.scaleBy(x: 1, y: -1)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        view.draw(view.bounds)
-        NSGraphicsContext.restoreGraphicsState()
-        context.endPDFPage()
-        context.closePDF()
-        let text = PDFDocument(data: data as Data)?.page(at: 0)?.string ?? ""
-        return text.components(separatedBy: .newlines).map { plain($0) }.filter { !$0.isEmpty }
+        let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        let strings = view.teStringsPaintedForChecks { view.cacheDisplay(in: view.bounds, to: image) }
+        XCTAssertFalse(strings.isEmpty, "the widget painted text")
+        lastPainted = strings.map { plain($0) }.filter { !$0.isEmpty }
+        return lastPainted
     }
 
     private func reading(_ scene: Scene, _ index: Int) throws -> DockInstrumentReading {

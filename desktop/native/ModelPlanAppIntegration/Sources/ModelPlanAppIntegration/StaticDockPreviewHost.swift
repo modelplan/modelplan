@@ -3117,15 +3117,19 @@ struct DockHelpInteraction: Equatable {
             }
             reason = ""
         } else if usedUp {
-            // The window that comes back last holds the limit; one without a reset time leaves the time unknown.
+            // The window that comes back last holds the limit. One without a reset time comes back within its own length,
+            // so it holds the limit only when that can outlast every known reset; it leaves the time unknown either way.
             let exhausted = shown.windows.filter {
                 $0.isGeneral && !mayRunOver.contains($0.id)
                     && DockInstrumentProjection.admittedRemaining($0, in: shown, now: at) == 0
             }
-            let stopping = exhausted.first { $0.resetsAt == nil }
-                ?? exhausted.max { ($0.resetsAt ?? .distantPast) < ($1.resetsAt ?? .distantPast) } ?? window
+            func latestReturn(_ window: DockQuotaWindowInput) -> Date {
+                window.resetsAt ?? window.durationSeconds.map { at.addingTimeInterval($0) } ?? .distantFuture
+            }
+            let stopping = exhausted.max { latestReturn($0) < latestReturn($1) } ?? window
             let quota = quotaName(stopping), opening = openingName(stopping)
-            if let back = TEWidgetTime.duration(until: stopping?.resetsAt, now: at, chinese: !english) {
+            if exhausted.allSatisfy({ $0.resetsAt != nil }),
+               let back = TEWidgetTime.duration(until: stopping?.resetsAt, now: at, chinese: !english) {
                 conclusion = english ? "\(opening) used up, back in \(back)" : "\(quota)已用完，\(back)后恢复"
                 reason = english ? "this one is certain" : "这是确定的"
             } else {

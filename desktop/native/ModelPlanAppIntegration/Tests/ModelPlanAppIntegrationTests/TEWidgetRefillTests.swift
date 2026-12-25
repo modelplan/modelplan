@@ -2,11 +2,13 @@
 import AppKit
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
+import ModelPlanPrimitives
+import ModelPlanOfficialDock
 import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
-@testable import ModelPlanAppIntegration
+@_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
 
 /// #2392: the widget's usage bar fills cell by cell, once, when the engine confirms that the shown window reset.
 @MainActor final class TEWidgetRefillTests: XCTestCase {
@@ -242,6 +244,9 @@ import ModelPlanWire
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-refill-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        // Hosted Macs run with Reduce Motion on, which lands the bar in one frame: the app's setting is off here, and
+        // the host's system value is supplied below.
+        _ = try await settings.update { $0.motion = .off }
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         func rows(_ weekly: Double, sequence: Int, at: String) throws -> WireRowsSnapshot {
             let base = try HostPairedProjectionTests.rows(weekly: weekly, sequence: sequence, includeSession: false,
@@ -263,6 +268,8 @@ import ModelPlanWire
         addTeardownBlock { @MainActor in await app.composition.stop() }
         await app.composition.start()
         let dock = app.composition.dock, view = dock.dockView
+        dock.installWorkingEffectsForChecks(pool: EffectResourcePool(), provider: try T2FlameFrameProvider.bundled(),
+                                            systemReduceMotion: { false })
         view.teRefillClockForChecks = { [weak self] in self?.clock ?? 0 }
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
         func deliver(_ next: WireRowsSnapshot) async throws {

@@ -531,6 +531,15 @@ enum DockGripInk {
         return (text, face.paidUseFit(text, in: tile).needed, face.paidUseLineRect(in: tile).width)
     }
     @_spi(DockResourceChecks) public var teKeyLampIsOnForChecks: Bool? { teFace?.deckOpen }
+    private var tePaintRecorder: ((String) -> Void)?
+    /// The strings the TE face paints while `draw` runs, one entry per painted string.
+    @_spi(DockResourceChecks) public func teStringsPaintedForChecks(during draw: () -> Void) -> [String] {
+        var strings: [String] = []
+        tePaintRecorder = { strings.append($0) }
+        defer { tePaintRecorder = nil }
+        draw()
+        return strings
+    }
     /// #2645: what the Deck shows, kept across face rebuilds. It moves the one orange line.
     private var teDeckShowing = false
     private var teDeckSubscriptionID: String?
@@ -1065,6 +1074,7 @@ enum DockGripInk {
     }
     public override func draw(_ dirtyRect:NSRect){
         if !failed, var teFace {
+            teFace.onPaint = tePaintRecorder
             if let fill = teRefill { teFace.refill = (fill.id, fill.replay.frame(elapsed: max(0, teRefillNow - fill.started))) }
             NSColor.clear.setFill(); dirtyRect.fill(using: .copy)
             let hull = teFace.layout.body
