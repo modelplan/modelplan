@@ -230,8 +230,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             }
         }
         teWindow?.close()
-        if paneID == nil || paneID == "about" || paneID == "diagnostics", internalDefaults.bool(forKey: "ModelPlanInternalTEWindowFrame"),
-           ProductionEdition.current == .official {
+        if internalDefaults.bool(forKey: "ModelPlanInternalTEWindowFrame"), ProductionEdition.current == .official {
             var previousFrame: CGRect?
             if let existing = framePreview, !existing.isCurrent(for: application.editor) {
                 previousFrame = existing.windowFrame

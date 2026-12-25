@@ -175,6 +175,33 @@ import ModelPlanWire
 }
 
 extension SettingsFrameWindowServerTests {
+    /// #3151: every pane a menu, Glance, Deck, notice or first-run link names opens that section of the new window.
+    func testEveryPaneLinkLandsOnItsSection() async throws {
+        let name = "P3151Entries-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
+        let app = try application()
+        await app.reload()
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        defer { host.suspend() }
+        let before = Set(NSApplication.shared.windows.map(\.windowNumber))
+        await host.present(origin: .userInitiated)
+        let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        XCTAssertEqual(frame.selectedSection, "section-general", "no pane name: the window opens on General")
+        let links = [("privacy", "section-privacy"), ("subscriptions", "section-subs"), ("about", "section-about"),
+                     ("diagnostics", "section-diag"), ("notifications", "section-notify"), ("dock", "section-widget"),
+                     ("models", "section-models"), ("appearance", "section-appearance"), ("general", "section-general"),
+                     ("plugins", "section-subs")]
+        for (pane, section) in links {
+            await host.present(paneID: pane, origin: .userInitiated)
+            XCTAssertTrue(window.isVisible, pane)
+            XCTAssertEqual(frame.selectedSection, section, pane)
+            XCTAssertNil(host.surface, "the former window is not built for \(pane)")
+        }
+    }
+
     func testP243SubscriptionsKeyShowsThePageAndItsButtonOpensTheManager() async throws {
         let app = try application()
         await app.reload()

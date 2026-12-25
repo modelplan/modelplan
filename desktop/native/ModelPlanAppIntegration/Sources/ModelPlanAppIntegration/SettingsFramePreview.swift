@@ -31,6 +31,12 @@ import ModelPlanTEWindowLayout
                                    "section-notify": "notifications", "section-subs": "subscriptions", "section-models": "models",
                                    "section-privacy": "privacy", "section-diag": "diagnostics", "section-about": "about"]
 
+    /// The section a pane link lands on. Plugins had a pane of its own in the former window; its rows are on
+    /// Subscriptions here.
+    static func section(for paneID: String) -> String? {
+        paneID == "plugins" ? "section-subs" : sections.first(where: { $0.value == paneID })?.key
+    }
+
     /// The silver or black finish follows the saved appearance, and the system appearance when that is "follow system".
     private static func finish(_ editor: SettingsEditor) -> TEWindowFrame.Finish {
         let preferences = editor.snapshot?.preferences ?? SettingsPreferences()
@@ -172,7 +178,7 @@ import ModelPlanTEWindowLayout
     }
 
     func show(paneID: String? = nil) {
-        if let paneID, let key = Self.sections.first(where: { $0.value == paneID })?.key {
+        if let paneID, let key = Self.section(for: paneID) {
             frame.selectSection(key)
             select(key)
         }
