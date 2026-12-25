@@ -4,32 +4,24 @@ The normal entry exposes `app.scopeConsentEntry`. It is backed by the existing
 EngineClient, accepted EngineStore event fanout and live ConsentGrantFactory.
 Do not create a second consent service or restore grants from local reader
 booleans. Implemented backend requirements: SET-9-17 and scoped SET-9-20.
-The first-run API is **interface only for consumer #398**: it provides the backend
-for FR-9-05 but does not implement its normal-launch presentation. #398 owns
-FR-9-05/FR-9-09 window activation and ordering.
 
 ## First-run consumer
 
-1. Call `try entry.makeFirstRunView(language:)` before loading current facts.
-   It returns a separate view over the same controller as Settings. Repeating it
-   reuses the view/draft and applies the language without resetting choices.
-   A pending mutation produces `PresentationError.mutationInProgress`.
-2. Explicitly inspect via `await entry.controller.inspectConsent()` when the
-   owning first-run flow requires current facts. Construction sends no command.
-3. Newly presented first-run facts do not pre-check any unset scope. Select all
-   includes available standard paths and excludes browser sessions. Existing
-   accepted `allowed` state remains authoritative; absence means ask again.
-4. The consumer owns the confirmation UI: `requestAllow()` produces a confirmation
-   and `await confirm(id)` dispatches only the explicitly confirmed intent using
-   current accepted context/version. Completion is not permission readback.
-5. On dismissal call `entry.endFirstRunPresentation()`. It retires that view and
-   its callbacks, retaining accepted facts for Settings. Do not call `suspend()`
-   merely to close first run: suspension is the app/privacy boundary.
+`FirstRunWindowSurface` opens the one-page first run in its own window (#2976) and falls back to
+Settings › Subscriptions in a build without the page. `TEManagedSubscriptions(firstRun: true)`
+is its only data and command source, over the same controller as Settings.
 
-An EngineStore privacy invalidation synchronously clears both presentations.
+1. On a clean profile `FirstRunConsentGate` gives the engine a permission store without a grant
+   before the engine starts, so no default-on path is read. Without a confirmed store neither the
+   page nor the engine starts. A store that already holds a decision is left as it is.
+2. A tool waits while `quotaConsentScope(forTool:)` names a path. That is the one path the page
+   discloses, and `allowQuota(forTool:)` grants exactly it. There is no request for all tools.
+3. Showing the page grants nothing and is saved at once, so a second launch does not show it.
+   Closing it retires only its view; accepted facts stay for Settings.
+
+An EngineStore privacy invalidation synchronously clears the accepted facts of both surfaces.
 Restoring after a missing saved grant never replays a mutation, assumes an
-entitlement, or assumes a Keychain item survived the update. Existing Settings
-local-history defaults remain separate from first-run explicit selection.
+entitlement, or assumes a Keychain item survived the update.
 
 ## Presentation
 
@@ -58,9 +50,5 @@ no optimistic grant, signed/unsigned guidance, view retirement, privacy clear
 and restore without a saved grant. Native Settings tests additionally assert
 that the legacy controls are absent; the CLT runner does not claim XCTest.
 
-This consent backend lands before first-run composition consumer #398. The
-retained-menu-item compatibility fix applies to the existing legacy integration;
-it does not claim normal-entry MENU-08 wiring, which remains separate work.
-U6 drive,
-device runs and final-package/L2/L3 evidence are separate later acceptance work,
+U6 drive, device runs and final-package/L2/L3 evidence are separate later acceptance work,
 not prerequisites to merging this backend. Required CI/reviews still apply.

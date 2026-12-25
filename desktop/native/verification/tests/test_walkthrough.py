@@ -828,10 +828,14 @@ class Script(unittest.TestCase):
                          "widget-collapse", "widget-reveal", "cockpit-open", "cockpit-toggle-close", "cockpit-reopen",
                          "cockpit-put-back", "cockpit-drag-title", "air-1440x900", "air-1470x956"} <= ids)
 
-    def test_first_run_done_is_pressed_by_id_while_readers_change_the_layout(self):
-        step = next(s for s in self.STEPS if s["id"] == "first-run-done")
-        done = {"op": "press", "by": "id", "value": "firstRun.done"}
-        wait = {"op": "awaitAbsent", "target": "ax:firstRun.done", "timeout": 20}
+    def test_the_first_run_page_opens_by_itself_and_is_only_closed(self):
+        steps = {s["id"]: s for s in self.STEPS}
+        self.assertEqual(steps["first-run-window"]["actions"][0], {"op": "await", "target": "first-run-window", "timeout": 30})
+        for step in ("first-run-window", "keychain-waits", "first-run-done"):  # the walk itself allows no tool
+            self.assertFalse({a["op"] for a in steps[step]["actions"]} & {"press", "click", "clickIn", "clickFirst"}, step)
+        step = steps["first-run-done"]
+        done = {"op": "key", "name": "cmd-w"}
+        wait = {"op": "awaitAbsent", "target": "first-run-window", "timeout": 20}
         self.assertIn(done, step["actions"])
         self.assertGreater(step["actions"].index(wait), step["actions"].index(done))
 
@@ -1731,12 +1735,12 @@ class KeychainLeg(unittest.TestCase):
     def test_the_seed_holds_a_claude_sign_in_that_only_the_keychain_has(self):
         seed, plain = self.seed("seed-keychain.json"), self.seed("seed.json")
         self.assertEqual([f["path"] for f in seed["files"]], [".claude/settings.json"])  # no .credentials.json
-        self.assertNotIn("consent", seed)  # first run grants it, with the Keychain left for later
+        self.assertNotIn("consent", seed)  # it waits for its own consent on the first-run page
         self.assertEqual((seed["declared"], seed["codex"]), (plain["declared"], plain["codex"]))
         ids = [s["id"] for s in d.select_steps(self.STEPS, seed, "en")]
         self.assertEqual(ids, seed["walk"]["only"])
-        self.assertEqual(ids[:3], ["first-run-window", "keychain-later", "first-run-done"])
-        self.assertNotIn("keychain-later", [s["id"] for s in d.select_steps(self.STEPS, plain, "en")])
+        self.assertEqual(ids[:3], ["first-run-window", "keychain-waits", "first-run-done"])
+        self.assertNotIn("keychain-waits", [s["id"] for s in d.select_steps(self.STEPS, plain, "en")])
         workflow = (ROOT.parents[3] / ".github/workflows/test-build-walkthrough.yml").read_text(encoding="utf-8")
         self.assertRegex(workflow, r"- leg: keychain\s+seed: seed-keychain\.json\s+language: en\s")
 

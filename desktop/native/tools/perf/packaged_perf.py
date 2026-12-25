@@ -232,16 +232,8 @@ class Session:
             time.sleep(0.05)
 
     def finish_first_run(self) -> None:
-        ui = self.ui
-        ui.op_await({"target": "ax:firstRun.done", "timeout": 60})
-        ui.op_awaitAbsent({"target": "ax:firstRun.doneReason", "timeout": 30})
-        ui.op_park({})
-        ui.op_when({"present": "ax:firstRun.login", "then": [{"op": "press", "by": "id", "value": "firstRun.login"}]})
-        ui.op_when({"present": "ax:scope.firstRun.pickOne",
-                    "then": [{"op": "click", "target": "ax^:scope.firstRun.tool."}, {"op": "wait", "seconds": 0.5}]})
-        ui.op_press({"by": "id", "value": "firstRun.done"})
-        ui.op_awaitAbsent({"target": "ax:firstRun.done", "timeout": 20})
-        ui.op_park({})
+        """The stand-in readers are allowed before the launch, so the page only has to be closed."""
+        self.ui.close_first_run(60)
 
     def open_retry(self) -> str:
         """Open the subscription list and return the id of the failed row's Retry button.

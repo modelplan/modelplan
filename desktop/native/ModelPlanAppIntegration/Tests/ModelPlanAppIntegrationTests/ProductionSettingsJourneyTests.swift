@@ -123,7 +123,7 @@ import ModelPlanDock
             let entry = try CommunityApplicationFactory.connectSettings(base: base, application: app, backend: backend(port),
                 placementSource: Placement(), canPresent: { true }, makeFirstRun: { editor in
                     XCTAssertTrue(editor === app.editor)
-                    mounted = SettingsConnectionsView(editor: editor, firstRun: true)
+                    mounted = SettingsConnectionsView(editor: editor)
                     return firstRun
                 })
             await entry.restorePreferences()
@@ -133,7 +133,7 @@ import ModelPlanDock
             choice.invoke?()
             XCTAssertEqual(try control(view, "connections.keychain.claude").state, .on)
             XCTAssertEqual(port.grants, 0, "Checking is a draft, never a Keychain read or grant")
-            try control(view, "connections.allowSelected").invoke?()
+            try control(view, "connections.connect.claude").invoke?()
             guard case .awaitingConfirmation(let confirmation) = app.editor.connections.phase else { return XCTFail("Missing exact confirmation") }
             XCTAssertTrue(SettingsConnectionPresentation.confirmation(confirmation.action).english.contains("Keychain"))
             XCTAssertEqual(port.grants, 0)
@@ -150,8 +150,7 @@ import ModelPlanDock
     func testClaudeKeychainChangedDraftAndUncheckedNormalSettingsNeverGrantOrDenyIt() async throws {
         let app = SettingsApplicationCoordinator(store: try store(), apply: { _ in })
         await app.reload()
-        _ = try await app.editor.completeFirstRun(options: .init(preferences: app.editor.snapshot!.preferences),
-            action: .done, host: .standalone, expectedRevision: app.editor.snapshot!.revision)
+        try await app.editor.recordFirstRunShown()
         let port = Port(); port.toolID = "claude"; port.keychainState = "allowed"
         port.availability = .init(canInspect: true, canGrant: true, canForget: true)
         let surface = Surface(); var mounted: SettingsConnectionsView?
@@ -218,7 +217,7 @@ import ModelPlanDock
         XCTAssertNil(host.nativePanel)
         entry.flow.dispose()
     }
-    func testFreshFactoryFirstRunExplainsKeychainRecordsAndTheUncheckedNextStep() async throws {
+    func testFreshFactoryExplainsKeychainRecordsAndTheUncheckedNextStep() async throws {
         let cases = [("allowed", "Allowed by your choice", "已按你的选择允许"),
                      ("denied", "Not allowed by your choice", "你选择了不允许"),
                      ("unset", "Permission not requested yet", "尚未请求权限")]
@@ -231,7 +230,7 @@ import ModelPlanDock
             let entry = try CommunityApplicationFactory.connectSettings(base: base, application: app, backend: backend(port),
                 canPresent: { true }, makeFirstRun: { editor in
                     XCTAssertTrue(editor === app.editor)
-                    mounted = SettingsConnectionsView(editor: editor, firstRun: true)
+                    mounted = SettingsConnectionsView(editor: editor)
                     return Surface()
                 })
             await entry.restorePreferences()
@@ -240,7 +239,7 @@ import ModelPlanDock
                 view.apply(language: language)
                 let labels = view.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }
                 let expected = language == .english ? "Keychain permission: " + english : "钥匙串权限：" + chinese
-                XCTAssertTrue(labels.contains(expected), "The actual first-run section must translate " + raw)
+                XCTAssertTrue(labels.contains(expected), "The connections must translate " + raw)
                 XCTAssertTrue(labels.contains { $0.contains(language == .english ? "usage cannot be read" : "无法读取用量") })
                 XCTAssertFalse(labels.contains { $0 == "?" || $0.hasSuffix(": " + raw) || $0.hasSuffix("：" + raw) })
                 XCTAssertEqual(try control(view, "connections.keychain.claude").state, .off)
@@ -257,7 +256,7 @@ import ModelPlanDock
         let base = CommunitySettingsSession(application: app, canPresent: { true }, environment: { .init() }, activate: {})
         let entry = try CommunityApplicationFactory.connectSettings(base: base, application: app, backend: backend(port),
             canPresent: { true }, makeFirstRun: { editor in
-                mounted = SettingsConnectionsView(editor: editor, firstRun: true); return Surface()
+                mounted = SettingsConnectionsView(editor: editor); return Surface()
             })
         defer { entry.flow.dispose() }
         await entry.restorePreferences()
@@ -267,7 +266,6 @@ import ModelPlanDock
             let labels = view.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }
             XCTAssertTrue(labels.contains { $0.contains(language == .english ? "Sign in to a supported tool" : "请先登录受支持的工具") })
             XCTAssertTrue(try control(view, "connections.detect").isEnabled)
-            XCTAssertFalse(try control(view, "connections.allowSelected").isEnabled)
         }
         entry.updateUsageState(snapshot: nil, diagnostics: .init(), now: Date())
         XCTAssertNotNil(entry.currentUsageNextStep)
@@ -284,12 +282,12 @@ import ModelPlanDock
             makeSurface: { editor in XCTAssertTrue(editor === app.editor); return surface })
         let entry = try CommunityApplicationFactory.connectSettings(base: base, application: app, backend: backend(port),
             canPresent: { true }, makeFirstRun: { editor in
-                mounted = SettingsConnectionsView(editor: editor, firstRun: true); return Surface()
+                mounted = SettingsConnectionsView(editor: editor); return Surface()
             })
         defer { entry.flow.dispose() }
         await entry.restorePreferences()
         let view = try XCTUnwrap(mounted)
-        XCTAssertFalse(try control(view, "connections.allowSelected").isEnabled)
+        XCTAssertFalse(try control(view, "connections.connect.codex").isEnabled)
         XCTAssertEqual(app.editor.connections.snapshot?.mode, .off)
         let help = try control(view, "connections.modeHelp")
         XCTAssertTrue(help.isEnabled); help.invoke?()
@@ -429,5 +427,4 @@ import ModelPlanDock
         XCTAssertNil(host.dockView.backgroundDragDelegate)
         XCTAssertNil(host.nativePanel)
     }
-
 }

@@ -19,15 +19,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": true,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 0,
-        "commands": [
-          "claude"
-        ],
-        "paths": [
-          ".claude"
-        ]
-      },
       "readDisclosure": {
         "en": "Reads the Claude Code sign-in saved in its credentials file or the Keychain, and its local history.",
         "zh": "读取 Claude Code 保存在凭据文件或钥匙串里的登录，以及本机历史记录。"
@@ -119,19 +110,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": true,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 1,
-        "commands": [
-          "codex"
-        ],
-        "paths": [
-          ".codex"
-        ]
-      },
-      "firstRunDisclosure": {
-        "en": "Also reads Codex's saved sign-in ({authFile}, read-only, sent only to {host}); you can turn it off in Settings.",
-        "zh": "同时读取 Codex 已保存的登录（{authFile}，只读，仅发往 {host}）；可在设置中关闭。"
-      },
       "readDisclosure": {
         "en": "Asks Codex's own app server for usage with the sign-in Codex saved, and reads its local history.",
         "zh": "通过 Codex 自带的后台服务，用它已保存的登录查询用量，并读取本机历史记录。"
@@ -221,15 +199,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": true,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 3,
-        "commands": [
-          "cursor"
-        ],
-        "paths": [
-          ".cursor"
-        ]
-      },
       "readDisclosure": {
         "en": "Reads the sign-in Cursor saved in its local database, and its local history.",
         "zh": "读取 Cursor 本地数据库里保存的登录，以及本机历史记录。"
@@ -313,15 +282,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": true,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 4,
-        "commands": [
-          "copilot"
-        ],
-        "paths": [
-          ".copilot"
-        ]
-      },
       "regions": [
         "local"
       ],
@@ -401,16 +361,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": true,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 5,
-        "commands": [
-          "gemini"
-        ],
-        "paths": [
-          ".gemini/oauth_creds.json",
-          ".gemini/tmp"
-        ]
-      },
       "regions": [
         "oauth"
       ],
@@ -491,15 +441,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": true,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 13,
-        "commands": [
-          "grok"
-        ],
-        "paths": [
-          ".grok"
-        ]
-      },
       "readDisclosure": {
         "en": "Reads the sign-in Grok saved in ~/.grok, and its local history.",
         "zh": "读取 Grok 保存在本机的登录，以及本机历史记录。"
@@ -583,15 +524,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": true,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 6,
-        "commands": [
-          "kimi"
-        ],
-        "paths": [
-          ".kimi-code"
-        ]
-      },
       "regions": [
         "china",
         "international"
@@ -675,19 +607,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": true,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 2,
-        "commands": [
-          "zcode",
-          "zcode-cli"
-        ],
-        "paths": [
-          ".zcode",
-          ".local/share/zcode-community",
-          ".local/share/zcode-cli",
-          "Library/Application Support/ZCode"
-        ]
-      },
       "firstRunDisclosure": {
         "en": "QR-code sign-in found · tick to read this Mac's saved sign-in to look up quota (read-only, nothing uploaded). macOS may ask once for Keychain access; choose “Always Allow”.",
         "zh": "检测到扫码登录 · 勾选后读取本机登录信息查询额度（只读，不上传）。macOS 可能询问一次钥匙串权限，请选“始终允许”。"
@@ -790,15 +709,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": true,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 7,
-        "commands": [
-          "qwen"
-        ],
-        "paths": [
-          ".qwen"
-        ]
-      },
       "regions": [],
       "id": "qwen",
       "en": "Qwen",
@@ -875,19 +785,6 @@ const catalogueJSON = `{
       "firstRunTitle": true,
       "displayAliases": {
         "opencode": "OpenCode"
-      },
-      "firstRunPresence": {
-        "order": 8,
-        "commands": [
-          "opencode"
-        ],
-        "paths": [
-          ".config/opencode"
-        ]
-      },
-      "firstRunDisclosure": {
-        "en": "OpenCode Go key found in OpenCode · tick to read it and send it only to opencode.ai to look up quota (never stored)",
-        "zh": "在 OpenCode 里找到 OpenCode Go 密钥 · 勾选后读取它，只发送给 opencode.ai 查询额度（不保存）"
       },
       "readDisclosure": {
         "en": "Reads OpenCode's local history, and OpenCode Go usage with the OpenCode Go API key you set (OPENCODE_API_KEY), or the key OpenCode saved if you allow it.",
@@ -979,13 +876,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": false,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 9,
-        "commands": [
-          "kiro-cli"
-        ],
-        "paths": []
-      },
       "readDisclosure": {
         "en": "Asks the Kiro CLI for usage with the sign-in Kiro saved. ModelPlan does not read or keep Kiro's credentials.",
         "zh": "调用 Kiro 命令行工具查询用量，沿用它已保存的登录。ModelPlan 不读取也不保存 Kiro 的凭据。"
@@ -1064,15 +954,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": false,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 11,
-        "commands": [
-          "amp"
-        ],
-        "paths": [
-          ".local/share/amp"
-        ]
-      },
       "regions": [],
       "id": "amp",
       "en": "Amp",
@@ -1145,15 +1026,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": false,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 12,
-        "commands": [
-          "droid"
-        ],
-        "paths": [
-          ".factory"
-        ]
-      },
       "regions": [],
       "id": "droid",
       "en": "Droid",
@@ -1226,15 +1098,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": false,
       "firstRunTitle": true,
-      "firstRunPresence": {
-        "order": 14,
-        "commands": [
-          "antigravity"
-        ],
-        "paths": [
-          ".gemini/antigravity"
-        ]
-      },
       "regions": [
         "local"
       ],
@@ -1392,11 +1255,6 @@ const catalogueJSON = `{
     {
       "sessionDisplay": false,
       "firstRunTitle": false,
-      "firstRunPresence": {
-        "order": 10,
-        "commands": [],
-        "paths": []
-      },
       "regions": [
         "global"
       ],

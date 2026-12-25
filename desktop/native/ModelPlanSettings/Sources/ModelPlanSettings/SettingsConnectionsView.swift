@@ -17,7 +17,7 @@ import AppKit
 }
 
 /// Shared one-page surface. Construction/rendering never invokes a service, clipboard or URL.
-@MainActor final class SettingsConnectionsView: NSStackView {
+@MainActor public final class SettingsConnectionsView: NSStackView {
     private let controller: SettingsConnectionController
     private let editor: SettingsEditor
     private var intent: SettingsConnectionIntent?
@@ -30,7 +30,7 @@ import AppKit
     private var preferenceFailed = false
     weak var followingKeyView: NSView? { didSet { buttons.last?.nextKeyView = followingKeyView } }
     var firstControl: NSView? { buttons.first { $0.isEnabled } }
-    init(editor: SettingsEditor) {
+    public init(editor: SettingsEditor) {
         self.editor = editor; self.controller = editor.connections
         super.init(frame: .zero)
         orientation = .vertical; alignment = .leading; spacing = 10
@@ -38,7 +38,7 @@ import AppKit
         observer = controller.observe { [weak self] in self?.render() }
         render()
     }
-    required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+    public required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
     deinit {
         if let observer { let controller = controller; Task { @MainActor in controller.removeObserver(observer) } }
     }

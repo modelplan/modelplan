@@ -55,4 +55,61 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             XCTAssertTrue(body.contains(pauses), body)
         }
     }
+
+    private actor PageClient: EngineClient {
+        nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
+        private(set) var grants: [WireConsentGrantParams] = []
+        func start() async throws -> EngineDeliveryContext { throw EngineClientError.notReady }
+        func retry() async throws -> EngineDeliveryContext { throw EngineClientError.notReady }
+        func stop() async {}
+        func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+        func consent(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+        func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion {
+            grants.append(request); return .init(requestID: .string(request.requestId))
+        }
+        func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+        func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+        func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+        func publication(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+        func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+        func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    }
+
+    /// #2976: on the first-run page each tool waits for its own consent, also one whose local history is read already, and
+    /// one press sends one grant with that tool's one disclosed path.
+    @MainActor func testOnTheFirstRunPageOneAllowIsOneToolsOnePath() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-first-run-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")))
+        await editor.reload()
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireConsentFacts.json")
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+        let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
+        object["scopes"] = [("codex.local_history", "codex", "local_log", "allowed"), ("codex.runtime_usage", "codex", "runtime_rpc", "unset"),
+                            ("cursor.account_usage.saved_login", "cursor", "saved_login_api", "unset"),
+                            ("kiro.runtime_usage", "kiro", "runtime_rpc", "allowed")].map { id, tool, route, state -> [String: Any] in
+            var scope = base
+            scope["scope"] = id; scope["tool"] = tool; scope["route"] = route; scope["state"] = state; scope["detected"] = true
+            scope["retired"] = false; scope["defaultCheck"] = false; scope["cleanupPending"] = false
+            scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
+            return scope
+        }
+        let client = PageClient(), entry = ScopeConsentEntry(client: client, ready: { true })
+        entry.controller.receiveAcceptedFacts(try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: object)))
+        let page = TEManagedSubscriptions(entry: entry, editor: editor, focus: nil, firstRun: true)
+        let tools = try XCTUnwrap(page.snapshot()["subscriptionTools"] as? [[String: Any]])
+        for (id, offered) in [("codex", true), ("cursor", true), ("kiro", false)] {
+            let row = try XCTUnwrap(tools.first { $0["id"] as? String == id }, id)
+            XCTAssertEqual(try XCTUnwrap(row["actions"] as? [String]).contains("allow"), offered, id)
+        }
+        let before = await client.grants
+        XCTAssertTrue(before.isEmpty, "opening the page allows nothing")
+        page.perform(tool: "codex", action: "allow", window: NSWindow())
+        var grants: [WireConsentGrantParams] = []
+        for _ in 0..<300 where grants.isEmpty { try await Task.sleep(for: .milliseconds(10)); grants = await client.grants }
+        XCTAssertEqual(grants.map(\.allow), [["codex.runtime_usage"]])
+        XCTAssertEqual(grants.first?.deny ?? [], [])
+    }
 }

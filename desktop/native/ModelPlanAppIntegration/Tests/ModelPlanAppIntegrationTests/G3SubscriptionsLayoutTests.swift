@@ -7,7 +7,7 @@ import ModelPlanEngineStore
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
-// Only the engine is synthetic. First run and Settings use the production entry.
+// Only the engine is synthetic. Settings uses the production entry.
 private actor G3LayoutEngine: EngineClient {
     let store: EngineStore
     let rows: WireRowsSnapshot
@@ -32,10 +32,9 @@ private actor G3LayoutEngine: EngineClient {
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
 
-/// G3-25 / G3-26 (owner ledger): the first-run sheet and Settings > Subscriptions must not overlap,
-/// clip or misalign. Layout oracle and journeys adapted from #476 (G1 settings journeys), here as
-/// regressions without the expected-failure wrapper; #476 can drop its copies of these two journeys.
-@MainActor final class G3FirstRunSubscriptionsLayoutTests: XCTestCase {
+/// G3-26 (owner ledger): Settings > Subscriptions must not overlap, clip or misalign. Layout oracle and journey adapted
+/// from #476 (G1 settings journeys), here as a regression without the expected-failure wrapper.
+@MainActor final class G3SubscriptionsLayoutTests: XCTestCase {
     private func entry(locale: String, discoveredMembers: Int? = nil, profileURL: URL? = nil) async throws -> EngineDockMenuApplication {
         let profile = profileURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("g3-layout-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
@@ -67,17 +66,6 @@ private actor G3LayoutEngine: EngineClient {
         return app
     }
     private func flatten(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(flatten) }
-    private func firstRun(_ app: EngineDockMenuApplication) async throws -> NSWindow {
-        let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
-        await app.restoreFirstRunIfNeeded()
-        let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible })
-        addTeardownBlock { @MainActor in window.close() }
-        return window
-    }
-    private func control<T: NSView>(_ id: String, in window: NSWindow, as type: T.Type) throws -> T {
-        let root = try XCTUnwrap(window.contentView)
-        return try XCTUnwrap(flatten(root).first { $0.accessibilityIdentifier() == id } as? T, "Missing \(id)")
-    }
     private func settings(_ app: EngineDockMenuApplication, pane: String) async throws -> NSWindow {
         let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
@@ -166,32 +154,6 @@ private actor G3LayoutEngine: EngineClient {
                 let text = (view as? NSTextField)?.stringValue.prefix(24) ?? (view as? NSButton)?.title.prefix(24) ?? ""
                 return "\(type(of: view)) \(id) '\(text)' frame=\(NSStringFromRect(view.frame)) window=\(NSStringFromRect(view.convert(view.bounds, to: nil))) fitting=\(NSStringFromSize(view.fittingSize)) ambiguous=\(view.hasAmbiguousLayout)"
             }.joined(separator: "\n")
-    }
-    func testG3_25_FirstRunLayoutHasNoOverlapClippingOrMisalignment() async throws {
-        for locale in ["en-US", "zh-CN"] {
-            for members in [0, 2] {
-                let app = try await entry(locale: locale, discoveredMembers: members)
-                let window = try await firstRun(app)
-                let root = try XCTUnwrap(window.contentView)
-                let views = flatten(root).filter { $0 is NSControl || $0 is SettingsDiagramView }
-                var problems = layoutProblems(in: views, root: root)
-                let column = try ["firstRun.title", "firstRun.privacy", "firstRun.publicRecommendation", "firstRun.learnMore", "firstRun.subscriptions", "firstRun.login"]
-                    .map { try control($0, in: window, as: NSView.self) }
-                problems += leadingEdgeProblems(column, label: "leading edge")
-                // The permissions column shares the page's leading edge and width.
-                if let scope = flatten(root).first(where: { $0.accessibilityIdentifier() == "settings.scopeConsent" }), !scope.isHiddenOrHasHiddenAncestor {
-                    problems += leadingEdgeProblems([column[0], scope], label: "permissions edge")
-                    let title = column[0].convert(column[0].bounds, to: nil), box = scope.convert(scope.bounds, to: nil)
-                    if box.width < 560 { problems.append("permissions column is \(box.width) wide, page column is 570 from x=\(title.minX)") }
-                    for id in ["scope.diagnostics", "scope.plugin.codex", "scope.plugin.claude"] where flatten(scope).contains(where: { $0.accessibilityIdentifier() == id }) {
-                        problems.append("\(id) belongs to Settings, not the first-run page")
-                    }
-                }
-                XCTAssertEqual(problems, [], "G3-25 first-run layout (\(locale), \(members) members)")
-                if !problems.isEmpty { print("G3-25 geometry \(locale) \(members)\n" + geometry(root)) }
-                window.close()
-            }
-        }
     }
 
     func testG3_26_SubscriptionsPaneLayoutHasNoOverlapClippingOrMisalignment() async throws {

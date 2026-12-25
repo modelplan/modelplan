@@ -36,10 +36,6 @@
     "readDisclosure": {
       "en": "Asks Codex's own app server for usage with the sign-in Codex saved, and reads its local history.",
       "zh": "通过 Codex 自带的后台服务，用它已保存的登录查询用量，并读取本机历史记录。"
-    },
-    "firstRunDisclosure": {
-      "en": "Also reads Codex's saved sign-in ({authFile}, read-only, sent only to {host}); you can turn it off in Settings.",
-      "zh": "同时读取 Codex 已保存的登录（{authFile}，只读，仅发往 {host}）；可在设置中关闭。"
     }
   },
   {
@@ -194,10 +190,6 @@
     "readDisclosure": {
       "en": "Reads OpenCode's local history, and OpenCode Go usage with the OpenCode Go API key you set (OPENCODE_API_KEY), or the key OpenCode saved if you allow it.",
       "zh": "读取 OpenCode 的本机历史记录；设置了 OpenCode Go 的接口密钥环境变量，或你允许读取 OpenCode 已保存的密钥时，也读取 OpenCode Go 额度。"
-    },
-    "firstRunDisclosure": {
-      "en": "OpenCode Go key found in OpenCode · tick to read it and send it only to opencode.ai to look up quota (never stored)",
-      "zh": "在 OpenCode 里找到 OpenCode Go 密钥 · 勾选后读取它，只发送给 opencode.ai 查询额度（不保存）"
     }
   },
   {

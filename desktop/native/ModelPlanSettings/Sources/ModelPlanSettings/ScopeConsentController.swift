@@ -402,12 +402,14 @@ public struct FirstRunTool: Sendable, Equatable {
             if let scope = open.first(where: { $0.route == route && !Self.separateOptInScopes.contains($0.scope) }) { return scope }
         }
         // A key that the tool itself saved on this Mac, never one the user would still have to type.
-        if let key = open.first(where: { scope in
-            scope.route == .apiKeyApi && (scope.defaultCheck ||
-                facts?.readerRoutes?.contains { $0.scope == scope.scope && $0.presence == "present" } == true)
-        }) { return key }
-        guard savedLoginFollowsTool(tool), let signIn = firstRunOptIn(forTool: tool) else { return nil }
-        return open.first { $0.scope == signIn.scope }
+        let keys = open.filter { $0.route == .apiKeyApi }
+        if let found = keys.first(where: { scope in
+            facts?.readerRoutes?.contains { $0.scope == scope.scope && $0.presence == "present" } == true
+        }) { return found }
+        // The engine's row waits for the sign-in: a key path that is only on by default would bring nothing.
+        if savedLoginFollowsTool(tool), let signIn = firstRunOptIn(forTool: tool),
+           let scope = open.first(where: { $0.scope == signIn.scope }) { return scope }
+        return keys.first(where: \.defaultCheck)
     }
     /// A path of the tool that can bring its quota is read now. Local history alone is not that.
     public func isQuotaReading(_ tool: String) -> Bool {

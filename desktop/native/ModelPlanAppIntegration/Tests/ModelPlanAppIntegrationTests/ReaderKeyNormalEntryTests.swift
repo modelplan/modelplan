@@ -568,14 +568,6 @@ private actor KeyEngine: EngineClient {
         let stateBeforeSave = zaiState()
         XCTAssertNotNil(stateBeforeSave, "the engine's needs-key row is there before a key is saved")
 
-        // First run does not dead-end for it: the row stays a normal choice and says where a key can be added later.
-        let firstRun = try app.scopeConsentEntry.makeFirstRunView(language: .english)
-        let later = try XCTUnwrap(find(firstRun, "scope.firstRun.keylater.zai", as: NSTextField.self))
-        XCTAssertEqual(later.stringValue, SettingsScopeConsentView.firstRunKeyLine.english)
-        XCTAssertNotNil(find(firstRun, "scope.firstRun.row.zai", as: NSStackView.self))
-        XCTAssertNil(find(firstRun, "readerkey.zai.field", as: NSSecureTextField.self), "first run keeps its single consent; the key entry lives in Settings")
-        app.scopeConsentEntry.endFirstRunPresentation()
-
         // Paste the key.
         field.stringValue = fakeKey
         field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))

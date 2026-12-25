@@ -80,6 +80,19 @@ import ModelPlanWire
             XCTAssertEqual(controller.quotaConsentScope(forTool: tool)?.scope, expected, "\(tool) \(paths.map(\.scope))")
         }
     }
+    /// The engine's row names the sign-in as the route it waits for: a key path that is only on by default, with no key
+    /// found, must not take its place. A key that was found does.
+    func testTheSignInTheEngineWaitsForComesBeforeAKeyThatWasNotFound() throws {
+        let key: Path = ("zai.account_usage.api_key", "api_key_api", "unset", true, true)
+        let signIn: Path = ("zai.account_usage.saved_login", "saved_login_api", "unset", true, false)
+        let (controller, _) = make()
+        controller.receiveAcceptedFacts(try facts([key, signIn]))
+        XCTAssertEqual(controller.quotaConsentScope(forTool: "zai")?.scope, key.scope)
+        controller.setRowForTesting("zai", state: .needsAction, code: "consent_required")
+        XCTAssertEqual(controller.quotaConsentScope(forTool: "zai")?.scope, signIn.scope)
+        controller.receiveAcceptedFacts(try facts([key, signIn], present: [key.scope]))
+        XCTAssertEqual(controller.quotaConsentScope(forTool: "zai")?.scope, key.scope)
+    }
     /// Upgraded and revoked profiles: a refusal is offered again but stays until the user presses, a path that is already
     /// allowed is not offered, and history that is read does not count as quota.
     func testRevokedAndUpgradedStatesAreOfferedOnlyWhatIsStillClosed() async throws {

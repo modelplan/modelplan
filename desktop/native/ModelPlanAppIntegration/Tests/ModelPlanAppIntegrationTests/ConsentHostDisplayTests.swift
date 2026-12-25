@@ -42,9 +42,9 @@ import ModelPlanCore
             if let button = view as? ConnectionButton, button.accessibilityIdentifier() == id { return button }
             return view.subviews.lazy.compactMap(find).first
         }
-        return try XCTUnwrap(find(view), "Missing actual first-run control: " + id)
+        return try XCTUnwrap(find(view), "Missing actual control: " + id)
     }
-    func testActualFactoryAcceptsURLAndLabelMetadataAndMountsTheFirstRunChoices() async throws {
+    func testActualFactoryAcceptsURLAndLabelMetadataAndMountsTheConnections() async throws {
         let data = try payload(["https://api.anthropic.com", "https://api.z.ai",
             "https://chatgpt.com (Codex runtime)", "Provider chosen by the tool"])
         let wire = Wire(data), desktop = Desktop()
@@ -58,7 +58,7 @@ import ModelPlanCore
         let entry = try CommunityApplicationFactory.connectSettings(base: base, application: app, backend: backend,
             canPresent: { true }, makeFirstRun: { editor in
                 XCTAssertTrue(editor === app.editor)
-                mounted = SettingsConnectionsView(editor: editor, firstRun: true); return Surface()
+                mounted = SettingsConnectionsView(editor: editor); return Surface()
             })
         defer { entry.flow.dispose() }
         try CommunityConnectionWiring.requireInstalled(entry, application: app, backend: backend)
@@ -69,8 +69,7 @@ import ModelPlanCore
             "chatgpt.com (Codex runtime)", "Provider chosen by the tool"])
         XCTAssertEqual(snapshot.tools.first?.authorization, .noConsent)
         let view = try XCTUnwrap(mounted)
-        XCTAssertTrue(try control(view, "connections.choose.claude").isEnabled)
-        XCTAssertTrue(try control(view, "connections.allowSelected").isEnabled)
+        XCTAssertTrue(try control(view, "connections.connect.claude").isEnabled)
         XCTAssertEqual(try control(view, "connections.keychain.claude").state, .off)
         let grants = await wire.grantCount(); XCTAssertEqual(grants, 0)
         XCTAssertNil(view.window)
@@ -268,5 +267,4 @@ import ModelPlanCore
             XCTAssertThrowsError(try CommunityConsentPreviewFacts(canonical: decoded))
         }
     }
-
 }
