@@ -934,7 +934,19 @@
         "widget-large-loading-silver-en.png",
         "widget-large-loading-silver-zh.png",
         "widget-large-loading-black-en.png",
-        "widget-large-loading-black-zh.png"
+        "widget-large-loading-black-zh.png",
+        "widget-small-causes-silver-en.png",
+        "widget-small-causes-silver-zh.png",
+        "widget-small-causes-black-en.png",
+        "widget-small-causes-black-zh.png",
+        "widget-medium-causes-silver-en.png",
+        "widget-medium-causes-silver-zh.png",
+        "widget-medium-causes-black-en.png",
+        "widget-medium-causes-black-zh.png",
+        "widget-large-causes-silver-en.png",
+        "widget-large-causes-silver-zh.png",
+        "widget-large-causes-black-en.png",
+        "widget-large-causes-black-zh.png"
       ],
       "verifier": null
     },

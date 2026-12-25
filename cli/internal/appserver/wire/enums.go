@@ -419,7 +419,7 @@ const (
 	SurfaceTileReading    SurfaceTile = "reading"    // the first read is still running
 	SurfaceTileNormal     SurfaceTile = "normal"     // a share of a quota, its bar and its window
 	SurfaceTileUsedUp     SurfaceTile = "used_up"    // the time until the quota is back, over an empty bar
-	SurfaceTilePaidUse    SurfaceTile = "paid_use"   // 0 % and two lines in place of the bar
+	SurfaceTilePaidUse    SurfaceTile = "paid_use"   // the time until the quota is back, over the word for paid use
 	SurfaceTileAmount     SurfaceTile = "amount"     // a wallet balance or today's spend: no bar
 	SurfaceTileKept       SurfaceTile = "kept"       // an old reading, also one kept after a failed read
 	SurfaceTileUnreadable SurfaceTile = "unreadable" // a failed read with nothing kept

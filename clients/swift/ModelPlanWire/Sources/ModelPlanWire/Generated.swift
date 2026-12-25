@@ -9147,6 +9147,7 @@ public struct WireSurfaceRow: Codable, Sendable {
     public let `plan`: RowsText
     public let `label`: RowsText
     public let `labelLong`: RowsText
+    public let `counted`: RowsText?
     public let `value`: RowsText
     public let `unit`: RowsText
     public let `detail`: RowsText
@@ -9173,6 +9174,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `plan`
         case `label`
         case `labelLong`
+        case `counted`
         case `value`
         case `unit`
         case `detail`
@@ -9190,7 +9192,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `spoken`
         case `lane`
     }
-    public init(`kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `label`: RowsText, `labelLong`: RowsText, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `tile`: WireSurfaceTile? = nil, `reset`: RowsText? = nil, `needsUser`: Bool? = nil, `spokenPlain`: RowsText? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil) throws {
+    public init(`kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `label`: RowsText, `labelLong`: RowsText, `counted`: RowsText? = nil, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `tile`: WireSurfaceTile? = nil, `reset`: RowsText? = nil, `needsUser`: Bool? = nil, `spokenPlain`: RowsText? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil) throws {
         self.`kind` = `kind`
         self.`memberId` = `memberId`
         self.`rowId` = `rowId`
@@ -9200,6 +9202,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`plan` = `plan`
         self.`label` = `label`
         self.`labelLong` = `labelLong`
+        self.`counted` = `counted`
         self.`value` = `value`
         self.`unit` = `unit`
         self.`detail` = `detail`
@@ -9230,6 +9233,8 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`plan` = try c.decode(RowsText.self, forKey: .`plan`)
         self.`label` = try c.decode(RowsText.self, forKey: .`label`)
         self.`labelLong` = try c.decode(RowsText.self, forKey: .`labelLong`)
+        if c.contains(.`counted`), try c.decodeNil(forKey: .`counted`) { throw WireDecodeError.invalidIdentity }
+        self.`counted` = try c.decodeIfPresent(RowsText.self, forKey: .`counted`)
         self.`value` = try c.decode(RowsText.self, forKey: .`value`)
         self.`unit` = try c.decode(RowsText.self, forKey: .`unit`)
         self.`detail` = try c.decode(RowsText.self, forKey: .`detail`)
@@ -9269,6 +9274,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         try c.encode(`plan`, forKey: .`plan`)
         try c.encode(`label`, forKey: .`label`)
         try c.encode(`labelLong`, forKey: .`labelLong`)
+        try c.encodeIfPresent(`counted`, forKey: .`counted`)
         try c.encode(`value`, forKey: .`value`)
         try c.encode(`unit`, forKey: .`unit`)
         try c.encode(`detail`, forKey: .`detail`)

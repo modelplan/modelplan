@@ -240,7 +240,8 @@ func scenes() []scene {
 		// States of the widget's table that no scene above holds (#2971).
 		scene{Name: "paid_use", input: []sub{claudeOK, {tool: "cursor", plan: "pro", windows: []rows.WindowInput{full(week(0, 140*hour))}}}},
 		// The same widget with percentages counted as used: the numbers turn, the bar and the tick do not.
-		scene{Name: "counted_used", Basis: wire.SurfaceBasisUsed, input: []sub{claudeOK, zcodeRisk, gravity, codexOut}},
+		// One of them works, so that its lamp stands beside the counted word.
+		scene{Name: "counted_used", Basis: wire.SurfaceBasisUsed, input: []sub{func() sub { s := claudeOK; s.running = true; return s }(), zcodeRisk, gravity, codexOut}},
 		scene{Name: "spent_today", spent: map[string]float64{"0000000000000001": 3.4}, input: []sub{{tool: "deepseek", key: true}, wallet, claudeOK}},
 		// #3272: the lit cells under a peak stay solid, and a third is no whole number of them.
 		scene{Name: "peak_third", peaks: []wire.CockpitPeak{{RowID: "kimi", StartsAt: now.Add(-time.Hour), EndsAt: in(3 * hour), Status: "confirmed"}},
@@ -1019,13 +1020,14 @@ func TestWidgetUsedUpTilesCarryTheReturnTimeForTheClient(t *testing.T) {
 	}
 }
 
-// #2850: a tile in paid use keeps its number, and the client still gets when the included quota comes back, rounded up
-// like a used-up tile's time. No other tile carries a detail.
+// #2850, design ruling on #3331: a tile in paid use writes when the included quota comes back, rounded up like a used-up
+// tile's time and "—" when nobody knows, over the word for paid use. No tile with quota left carries a detail.
 func TestWidgetOverageTileCarriesTheReturnTimeForTheClient(t *testing.T) {
 	paid := week(0, 140*hour)
 	paid.Forecast = &rows.WindowForecast{Pace: "full", Basis: "recent-rate"}
 	got := at(project(sub{tool: "cursor", plan: "pro", windows: []rows.WindowInput{paid}}), now).Widget.Rows
-	if len(got) != 1 || got[0].Tile != wire.SurfaceTilePaidUse || got[0].Value != same("0") || got[0].Detail != text("5.9天", "5.9d") {
+	if len(got) != 1 || got[0].Tile != wire.SurfaceTilePaidUse || got[0].Value != same("5.9") || got[0].Unit != text("天", "d") ||
+		got[0].Label != text("恢复", "back") || got[0].Detail != text("超额", "Overage") {
 		t.Errorf("overage tile = %+v", got)
 	}
 	for _, row := range at(project(codexOK, claudeOK), now).Widget.Rows {
@@ -1074,7 +1076,7 @@ func TestWidgetReturnTimesCountFromThePreviewedInstant(t *testing.T) {
 		windows []rows.WindowInput
 		after   time.Duration
 		used    bool
-		zh, en  string // the return time: a used-up tile's value and unit, else its detail
+		zh, en  string // the return time of a tile that is used up or in paid use: its value and unit
 	}{
 		"used up now":                    {spent, 0, true, "5.9天", "5.9d"},
 		"one hour ahead":                 {spent, hour, true, "5.8天", "5.8d"},
@@ -1088,8 +1090,8 @@ func TestWidgetReturnTimesCountFromThePreviewedInstant(t *testing.T) {
 		"paid use, the quota is back by": {[]rows.WindowInput{paid}, 141 * hour, false, "", ""},
 	} {
 		row, used := tile(c.windows, c.after)
-		text := row.Detail
-		if used {
+		text := rows.Text{}
+		if used || row.Tile == wire.SurfaceTilePaidUse {
 			text = rows.Text{ZH: row.Value.ZH + row.Unit.ZH, EN: row.Value.EN + row.Unit.EN}
 		}
 		if used != c.used || text.ZH != c.zh || text.EN != c.en {

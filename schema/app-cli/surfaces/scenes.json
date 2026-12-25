@@ -9873,8 +9873,8 @@
                 "zh": ""
               },
               "detail": {
-                "en": "",
-                "zh": ""
+                "en": "Balance",
+                "zh": "余额"
               },
               "mark": "none",
               "emphasis": "value",
@@ -12977,8 +12977,8 @@
                 "zh": ""
               },
               "detail": {
-                "en": "",
-                "zh": ""
+                "en": "Balance",
+                "zh": "余额"
               },
               "mark": "none",
               "emphasis": "value",
@@ -16314,24 +16314,24 @@
                 "zh": ""
               },
               "label": {
-                "en": "Overage",
-                "zh": "超额"
+                "en": "back",
+                "zh": "恢复"
               },
               "labelLong": {
-                "en": "wk 6d",
-                "zh": "周 6天"
+                "en": "wk back",
+                "zh": "周 恢复"
               },
               "value": {
-                "en": "0",
-                "zh": "0"
+                "en": "5.9",
+                "zh": "5.9"
               },
               "unit": {
-                "en": "%",
-                "zh": "%"
+                "en": "d",
+                "zh": "天"
               },
               "detail": {
-                "en": "5.9d",
-                "zh": "5.9天"
+                "en": "Overage",
+                "zh": "超额"
               },
               "mark": "none",
               "emphasis": "value",
@@ -16340,10 +16340,6 @@
                 "needle": 0.8333
               },
               "tile": "paid_use",
-              "reset": {
-                "en": "in 5.9d",
-                "zh": "5.9天后恢复"
-              },
               "spokenPlain": {
                 "en": "Cursor, weekly quota used up, pay as you go now, back in 5d 20h",
                 "zh": "Cursor，周额度用完，超额按量，5天20时后恢复"
@@ -16393,6 +16389,16 @@
             "nextStep": null,
             "accounts": [
               {
+                "activity": [
+                  {
+                    "sessionRef": "aaaaaaaaaaaaaaaa",
+                    "subscriptionRef": "0000000000000001",
+                    "bindingVerified": true,
+                    "phase": "tool",
+                    "recordAt": "2026-12-15T02:29:30Z",
+                    "expiresAt": "2026-12-15T02:34:30Z"
+                  }
+                ],
                 "resetCards": {
                   "state": "unknown",
                   "count": null,
@@ -16457,7 +16463,7 @@
                     "nextChangeAt": "2026-12-15T02:39:00Z"
                   }
                 ],
-                "nextChangeAt": "2026-12-15T02:39:00Z",
+                "nextChangeAt": "2026-12-15T02:34:30Z",
                 "quotaDisplay": [
                   {
                     "state": "normal",
@@ -17455,10 +17461,11 @@
                   "needle": 0.5833
                 }
               },
+              "runningUntil": "2026-12-15T02:34:30Z",
               "peak": false,
               "spoken": {
-                "en": "Claude Code, 5-hour quota 38% used, resets in 2h 10m, Return opens the Deck on it",
-                "zh": "Claude Code，5时额度已用 38%，2时10分后重置，按回车打开完整面板并选中"
+                "en": "Claude Code, 5-hour quota 38% used, resets in 2h 10m, running, Return opens the Deck on it",
+                "zh": "Claude Code，5时额度已用 38%，2时10分后重置，运行中，按回车打开完整面板并选中"
               },
               "lane": {
                 "bands": [
@@ -17970,12 +17977,16 @@
                 "zh": ""
               },
               "label": {
-                "en": "5h used",
-                "zh": "5时已用"
+                "en": "5h",
+                "zh": "5时"
               },
               "labelLong": {
                 "en": "5h 3h",
                 "zh": "5时 3时"
+              },
+              "counted": {
+                "en": "used",
+                "zh": "已用"
               },
               "value": {
                 "en": "38",
@@ -18001,13 +18012,14 @@
                 "zh": "3时后"
               },
               "spokenPlain": {
-                "en": "Claude Code, 5-hour quota, resets in 2h 10m",
-                "zh": "Claude Code，5时额度，2时10分后重置"
+                "en": "Claude Code, 5-hour quota, resets in 2h 10m, running",
+                "zh": "Claude Code，5时额度，2时10分后重置，运行中"
               },
+              "runningUntil": "2026-12-15T02:34:30Z",
               "peak": false,
               "spoken": {
-                "en": "Claude Code, 5-hour quota 38% used, resets in 2h 10m",
-                "zh": "Claude Code，5时额度已用 38%，2时10分后重置"
+                "en": "Claude Code, 5-hour quota 38% used, resets in 2h 10m, running",
+                "zh": "Claude Code，5时额度已用 38%，2时10分后重置，运行中"
               }
             },
             {
@@ -18076,12 +18088,16 @@
                 "zh": ""
               },
               "label": {
-                "en": "wk used",
-                "zh": "周已用"
+                "en": "wk",
+                "zh": "周"
               },
               "labelLong": {
                 "en": "wk 6d",
                 "zh": "周 6天"
+              },
+              "counted": {
+                "en": "used",
+                "zh": "已用"
               },
               "value": {
                 "en": "44",
@@ -18130,12 +18146,16 @@
                 "zh": ""
               },
               "label": {
-                "en": "wk used",
-                "zh": "周已用"
+                "en": "wk",
+                "zh": "周"
               },
               "labelLong": {
                 "en": "wk 6d",
                 "zh": "周 6天"
+              },
+              "counted": {
+                "en": "used",
+                "zh": "已用"
               },
               "value": {
                 "en": "12",
@@ -19022,8 +19042,8 @@
                 "zh": ""
               },
               "detail": {
-                "en": "",
-                "zh": ""
+                "en": "today",
+                "zh": "今天"
               },
               "mark": "none",
               "emphasis": "value",
@@ -19068,8 +19088,8 @@
                 "zh": ""
               },
               "detail": {
-                "en": "",
-                "zh": ""
+                "en": "Balance",
+                "zh": "余额"
               },
               "mark": "none",
               "emphasis": "value",
@@ -39262,24 +39282,24 @@
                 "zh": ""
               },
               "label": {
-                "en": "Overage",
-                "zh": "超额"
+                "en": "back",
+                "zh": "恢复"
               },
               "labelLong": {
-                "en": "5h 2h",
-                "zh": "5时 2时"
+                "en": "5h back",
+                "zh": "5时 恢复"
               },
               "value": {
-                "en": "0",
-                "zh": "0"
+                "en": "2",
+                "zh": "2"
               },
               "unit": {
-                "en": "%",
-                "zh": "%"
+                "en": "h",
+                "zh": "时"
               },
               "detail": {
-                "en": "2h",
-                "zh": "2时"
+                "en": "Overage",
+                "zh": "超额"
               },
               "mark": "none",
               "emphasis": "value",
@@ -39288,10 +39308,6 @@
                 "needle": 0.4
               },
               "tile": "paid_use",
-              "reset": {
-                "en": "in 2h",
-                "zh": "2时后恢复"
-              },
               "spokenPlain": {
                 "en": "Cursor, 5-hour quota used up, pay as you go now, back in 2h",
                 "zh": "Cursor，5时额度用完，超额按量，2时后恢复"

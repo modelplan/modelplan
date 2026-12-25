@@ -131,6 +131,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 			return old(wire.SurfaceTileKept)
 		}
 		caption(text("余额", "Balance")) // a real Credits.Balance only
+		row.Detail = row.Label
 		return row
 	}
 	if m.left == nil {
@@ -138,6 +139,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 			paid := same(usdText(usd))
 			row.Tile, row.Value = wire.SurfaceTileAmount, paid
 			caption(text("今天", "today"))
+			row.Detail = row.Label
 			row.Spoken = plus(m.name, wordf("，按量付费，今天 %s", ", pay as you go, today %s", paid), runningWords(m))
 			said := plus(m.name, text("，按量付费", ", pay as you go"), runningWords(m))
 			row.SpokenPlain = &said
@@ -158,10 +160,17 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		row.Tile = wire.SurfaceTileUsedUp
 		row.Label, row.LabelLong = text("恢复", "back"), wordf("%s 恢复", "%s back", widgetWords(*m.blocker))
 		row.Value, row.Unit = b.compact(m.returnsAt)
+	} else if m.overage() && !m.old() {
+		// Paid use goes on past the included quota: the tile writes when that quota comes back, as a used up one (#2850, #3331).
+		row.Tile = wire.SurfaceTilePaidUse
+		row.Label, row.LabelLong = text("恢复", "back"), wordf("%s 恢复", "%s back", short)
+		row.Value, row.Unit = b.compact(m.window.ResetsAt)
+		row.Detail = text("超额", "Overage")
 	} else {
 		row.Tile, row.Label, row.LabelLong = wire.SurfaceTileNormal, short, short // the bar says "left" (#2088)
 		if b.in.Params.Basis == wire.SurfaceBasisUsed {
-			row.Label = wordf("%s已用", "%s used", short)
+			counted := text("已用", "used")
+			row.Counted = &counted
 		}
 		row.Value, row.Unit = b.number(m.window)
 		if at := m.window.ResetsAt; at != nil && at.After(b.in.Now) {
@@ -169,19 +178,13 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 			row.LabelLong = plus(short, same(" "), value, unit)
 			reset := wordf("%s后", "in %s", plus(value, unit))
 			row.Reset = &reset
-			if m.overage() && !m.old() {
-				// Paid use goes on past the included quota: the tile writes when that quota comes back (#2850).
-				value, unit = b.compact(at)
-				reset = wordf("%s后恢复", "in %s", plus(value, unit))
-				row.Tile, row.Label, row.Detail = wire.SurfaceTilePaidUse, text("超额", "Overage"), plus(value, unit)
-			}
 		}
 		if m.risk() {
 			row.Mark = wire.SurfaceMarkInverted
 		}
 	}
 	if m.old() {
-		row.Reset = nil
+		row.Reset, row.Counted = nil, nil
 		return old(wire.SurfaceTileKept)
 	}
 	return row

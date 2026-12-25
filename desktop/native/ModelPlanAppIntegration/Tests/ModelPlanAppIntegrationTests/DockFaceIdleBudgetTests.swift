@@ -251,7 +251,7 @@ import ModelPlanWire
             includeSession: false, weeklyFull: true, weeklyObservedAt: "2026-12-02T00:00:00Z")
         // The tile's return time is the engine's (#2850), for the subscription these rows hold.
         let member = try XCTUnwrap(EngineAccountMemberCatalogue(rows: rows.projection.rows).members.first?.id)
-        let finished = try enginePaidUse(member, zh: "1时", en: "1h")
+        let finished = try enginePaidUse(member, hours: 1)
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
@@ -274,7 +274,7 @@ import ModelPlanWire
         let copy = "超额按量 · 1时后恢复"
         XCTAssertTrue(try XCTUnwrap(node.accessibilityLabel()).contains("超额按量，1时后恢复"))
         let words = try XCTUnwrap(view.teTileWordsForChecks(id))
-        XCTAssertTrue(["0%", "超额", "1时后恢复"].allSatisfy(words.contains), "\(words)")
+        XCTAssertEqual(words, ["恢复", "1时", "超额"], "the design ruling on #3331")
         let card = try XCTUnwrap(dock.cardContent(for: id))
         let quota = try XCTUnwrap(card.rows.first { $0.kind == .quota })
         XCTAssertEqual(quota.value, "0%")

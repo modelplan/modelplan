@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { TABLES, readMovements, readTable, renderView } from '../../shared/states/glance-widget-view.mjs';
 
-const STATES = { glance: 48, widget: 61 };
+// The widget's row tile-counted-used came with the design ruling on #3331.
+const STATES = { glance: 48, widget: 62 };
 
 for (const table of TABLES) {
   const rows = () => readTable(table);

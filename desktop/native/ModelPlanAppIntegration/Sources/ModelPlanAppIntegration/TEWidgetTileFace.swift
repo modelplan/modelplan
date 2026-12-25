@@ -35,7 +35,8 @@ import ModelPlanWire
         let tile: TEWidgetTiles.Tile = row.kind == .rest ? .rest : row.memberId.isEmpty ? .empty : .subscription(row.memberId)
         // Numbers of the moment: not a kept one, and none while the tile waits or cannot be read.
         let current = row.tile == .normal || row.tile == .usedUp || row.tile == .paidUse || row.tile == .amount
-        let shows = current && row.tile != .usedUp || row.tile == .kept
+        // The time until a quota is back is no number of its quota.
+        let shows = row.tile == .normal || row.tile == .amount || row.tile == .kept
         let strip: DockTEStrip.Kind?
         switch row.tile {
         case .usedUp: strip = .usedUp
@@ -76,16 +77,16 @@ import ModelPlanWire
             ink.vendor(row, name: words(row.name), zaiMarkEnabled: zaiMarkEnabled,
                        center: CGPoint(x: x + at.markCenter.x, y: y + at.markCenter.y), side: at.markSide, byInk: true)
         }
-        if let lamp = moment.lamp, let context = NSGraphicsContext.current?.cgContext {
-            context.saveGState()
-            context.setAlpha(CGFloat(lamp))
-            ink.lamp(center: CGPoint(x: x + at.lampCenter.x, y: y + at.lampCenter.y), lit: true, dark: true)
-            context.restoreGState()
+        if let lamp = moment.lamp {
+            // The dot of the state table and nothing round it.
+            TEQuotaInk.light.withAlphaComponent(CGFloat(lamp)).setFill()
+            NSBezierPath(ovalIn: at.lampRect.offsetBy(dx: x, dy: y)).fill()
         }
         let captions = parts.compactMap { part -> String? in
             switch part {
             case .plan: return words(row.plan)
             case .label: return words(row.label)
+            case .counted: return row.counted.map(words)
             case .reset: return row.reset.map(words)
             default: return nil
             }
@@ -94,7 +95,7 @@ import ModelPlanWire
             write(captions[0], at.upperCaption, width: moment.lamp == nil ? nil : at.upperBesideLamp)
             write(captions[1], at.lowerCaption)
         } else if let caption = captions.first {
-            write(caption, at.caption, width: moment.lamp == nil ? nil : at.captionBesideLamp)
+            write(caption, at.caption)
         }
         var numberWidth: CGFloat = 0
         for part in parts {
@@ -112,12 +113,11 @@ import ModelPlanWire
                 guard let bar = row.bar else { break }
                 ink.tileBar(lit: bar.lit, needle: bar.needle, fill: moment.fill, peak: row.peak, in: at.bar.offsetBy(dx: x, dy: y),
                             gap: at.barGap, ink: color)
-            case .paidUse: write(words(row.label), at.paidUse)
-            case .back: if let reset = row.reset { write(words(reset), at.back) }
+            case .under: write(words(row.detail), at.under)
             case .foot: write(words(row.label), at.foot, align: .center)
             case .count: write(words(row.value), at.count, color: TEQuotaInk.light, bold: true, align: .center)
             case .sign: write(words(row.value), at.sign, align: .center)
-            case .mark, .plan, .label, .reset: break
+            case .mark, .plan, .label, .counted, .reset: break
             }
         }
         return ink.lines

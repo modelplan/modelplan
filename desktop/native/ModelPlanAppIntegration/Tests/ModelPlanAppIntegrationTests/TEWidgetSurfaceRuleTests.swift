@@ -40,15 +40,16 @@ import ModelPlanWire
         }
     }
 
-    /// The line under a tile in paid use says the state table's "N后恢复" in full at every size.
+    /// `tile-overage`: a tile in paid use writes the return time as its number, "back" beside the mark and the word for paid
+    /// use under the number, at every size, and never a percentage (design ruling on #3331).
     func testThePaidUseReturnLineStandsUnderTheNumberAtEverySize() throws {
-        for (scene, chinese, english) in [("paid_use", "5.9天后恢复", "in 5.9d"), ("overage", "2时后恢复", "in 2h")] {
+        for (scene, chinese, english) in [("paid_use", "5.9天", "5.9d"), ("overage", "2时", "2h")] {
             let surface = try teWidgetScene(scene)
             let row = try XCTUnwrap(surface.rows.firstIndex { $0.tile == .paidUse })
             for side in [CGFloat(48), 56, 64] {
                 let zh = try words(surface, side: side, chinese: true)[row], en = try words(surface, side: side, chinese: false)[row]
-                for text in ["0%", "超额", chinese] { XCTAssertTrue(zh.contains(text), "\(scene) \(side): \(zh)") }
-                for text in ["0%", "Overage", english] { XCTAssertTrue(en.contains(text), "\(scene) \(side): \(en)") }
+                XCTAssertEqual(zh, ["恢复", chinese, "超额"], "\(scene) \(side)")
+                XCTAssertEqual(en, ["back", english, "Overage"], "\(scene) \(side)")
             }
         }
     }

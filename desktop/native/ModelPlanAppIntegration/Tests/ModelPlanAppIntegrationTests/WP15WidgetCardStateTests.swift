@@ -195,14 +195,14 @@ enum WP15Rows {
 
 /// One finished row of the widget as `surfaces/query` gives it. Words are (Chinese, English).
 func engineTile(_ ref: String, _ tile: WireSurfaceTile, vendor: String? = nil, plan: (String, String) = ("", ""),
-                label: (String, String), value: (String, String), unit: (String, String) = ("", ""),
+                label: (String, String), value: (String, String), unit: (String, String) = ("", ""), under: (String, String) = ("", ""),
                 reset: (String, String)? = nil, mark: WireSurfaceMark = .none, lit: Int? = nil, needsUser: Bool? = nil,
                 peak: Bool = false, spoken: (String, String)) throws -> WireSurfaceRow {
     func text(_ words: (String, String)) throws -> RowsText { try RowsText(en: words.1, zh: words.0) }
     let gray = tile == .kept || tile == .unreadable || tile == .reading
     return try WireSurfaceRow(kind: .subscription, memberId: ref, rowId: ref, vendorKey: vendor,
         markDimmed: tile == .unreadable || tile == .reading, name: text(("Synthetic", "Synthetic")), plan: text(plan),
-        label: text(label), labelLong: text(label), value: text(value), unit: text(unit), detail: text(("", "")), mark: mark,
+        label: text(label), labelLong: text(label), value: text(value), unit: text(unit), detail: text(under), mark: mark,
         emphasis: gray ? .none : .value, bar: lit.map { try WireSurfaceBar(lit: $0) }, tile: tile, reset: reset.map(text),
         needsUser: needsUser, peak: peak, spoken: text(spoken))
 }
@@ -224,11 +224,11 @@ func engineUsedUp(_ ref: String, hours: Double?, at: WireTimestamp? = nil) throw
                  "Synthetic, weekly quota used up, " + (time.map { "back in " + $0 + "h" } ?? "return time unknown")))], at: at)
 }
 
-/// One subscription in paid use: "0%" over the paid-use line and the return time.
-func enginePaidUse(_ ref: String, zh: String, en: String) throws -> WireSurfaces {
-    try engineWidget([engineTile(ref, .paidUse, label: ("超额", "Overage"), value: ("0", "0"), unit: ("%", "%"),
-        reset: (zh + "后恢复", "in " + en),
-        spoken: ("Synthetic，周额度用完，超额按量，" + zh + "后恢复", "Synthetic, weekly quota used up, pay as you go now, back in " + en))])
+/// One subscription in paid use: the hours until the included quota is back, over the word for paid use (design ruling on #3331).
+func enginePaidUse(_ ref: String, hours: Int) throws -> WireSurfaces {
+    try engineWidget([engineTile(ref, .paidUse, label: ("恢复", "back"), value: ("\(hours)", "\(hours)"), unit: ("时", "h"),
+        under: ("超额", "Overage"),
+        spoken: ("Synthetic，周额度用完，超额按量，\(hours)时后恢复", "Synthetic, weekly quota used up, pay as you go now, back in \(hours)h"))])
 }
 
 /// An engine that serves the WP-15 rows and counts the card's "重新读取" refresh requests.

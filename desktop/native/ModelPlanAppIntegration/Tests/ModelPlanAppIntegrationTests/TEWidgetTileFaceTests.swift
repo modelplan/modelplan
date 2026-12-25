@@ -79,14 +79,27 @@ import XCTest
         return Picture(lines: lines, bitmap: NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage())))
     }
 
-    /// Nothing is cut, leaves the tile or lies on something else.
-    private func assertLaidOut(_ picture: Picture, _ side: CGFloat = 56, _ place: String, file: StaticString = #filePath, line: UInt = #line) {
+    /// Nothing leaves the tile, lies on something else or is set tighter than the face sets it, and nothing is cut but a
+    /// user's own or a plan's word (`free`), which may be of any length.
+    private func assertLaidOut(_ picture: Picture, _ side: CGFloat = 56, _ place: String, free: [String] = [],
+                               file: StaticString = #filePath, line: UInt = #line) {
+        let ink = TEQuotaInk()
+        /// A figure ends on its baseline, a word has descenders.
+        func box(_ text: TEQuotaInk.Line) -> CGRect {
+            let figure = text.text.allSatisfy { $0.isNumber || $0 == "." || $0 == "—" }
+            return CGRect(x: text.frame.minX, y: text.frame.minY, width: text.frame.width, height: text.size * (figure ? 0.82 : 1))
+                .insetBy(dx: 0.2, dy: 0.2)
+        }
         for (index, text) in picture.lines.enumerated() {
-            XCTAssertFalse(text.cut, "\(place): \(text)", file: file, line: line)
+            XCTAssertFalse(text.cut && !free.contains(text.text), "\(place): \(text)", file: file, line: line)
+            if !text.cut {
+                XCTAssertTrue([false, true].contains { abs(ink.width(text.text, size: text.size, bold: $0) - text.frame.width) < 0.05 },
+                              "\(place): \(text) is set tighter", file: file, line: line)
+            }
             XCTAssertGreaterThanOrEqual(text.size, 8, "\(place): \(text)", file: file, line: line)
             XCTAssertTrue(CGRect(x: 0, y: 0, width: side, height: side).insetBy(dx: -0.1, dy: -0.1).contains(text.frame), "\(place): \(text)", file: file, line: line)
             for other in picture.lines[(index + 1)...] {
-                XCTAssertFalse(text.frame.insetBy(dx: 0.2, dy: 0.2).intersects(other.frame), "\(place): \(text) and \(other)",
+                XCTAssertFalse(box(text).intersects(box(other)), "\(place): \(text) and \(other)",
                                file: file, line: line)
             }
         }
@@ -168,6 +181,7 @@ import XCTest
             let scene = try XCTUnwrap(states.first { $0.state == entry.state }, "\(entry.state)").surface
             let surface = try editedTEWidget(scene) { rows in
                 if entry.twin { rows[0]["plan"] = ["en": "Max 20x", "zh": "Max 20x"] }
+                if entry.counted { rows[0]["counted"] = ["en": "used", "zh": "已用"] }
             }
             let row = surface.rows[0]
             for (side, list) in zip(Self.sides, [entry.small, entry.medium, entry.large]) {
@@ -176,8 +190,10 @@ import XCTest
                     let expected = TEWidgetTileLayoutTests.parts(list).flatMap { part -> [String] in
                         switch part {
                         case "plan": return [words(row.plan)]
-                        case "label", "foot", "paidUse": return [words(row.label)]
-                        case "reset", "back": return [words(row.reset)]
+                        case "label", "foot": return [words(row.label)]
+                        case "counted": return [words(row.counted)]
+                        case "under": return [words(row.detail)]
+                        case "reset": return [words(row.reset)]
                         case "number": return [words(row.value), words(row.unit)]
                         case "badge": return row.mark == .question ? ["?"] : row.mark == .inverted ? ["!"] : []
                         case "count", "sign": return [words(row.value)]
@@ -185,9 +201,9 @@ import XCTest
                         }
                     }.filter { !$0.isEmpty }
                     let picture = try picture(face(surface, chinese: chinese), row, side: side)
-                    let place = "\(entry.state), twin \(entry.twin), \(side), zh \(chinese)"
+                    let place = "\(entry.state), twin \(entry.twin), counted \(entry.counted), \(side), zh \(chinese)"
                     XCTAssertEqual(picture.texts.sorted(), expected.sorted(), place)
-                    assertLaidOut(picture, side, place)
+                    assertLaidOut(picture, side, place, free: ["Max 20x"])
                 }
             }
         }
@@ -206,10 +222,46 @@ import XCTest
                             let place = "\(scene.name), \(side), zh \(chinese)"
                             let picture = try picture(face, row, side: side, moment: .init(lamp: 1))
                             XCTAssertFalse(picture.lines.isEmpty, place)
-                            assertLaidOut(picture, side, place)
+                            assertLaidOut(picture, side, place, free: [row.plan.en, row.plan.zh])
                             if !shows, row.unit.en == "%" { XCTAssertFalse(picture.texts.contains("%"), place) }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// Design ruling on #3331: every fixed word of a tile fits its room at small at 8 points, in every language. A word that
+    /// does not fit is replaced, not squeezed. The engine's scenes hold no fixed word that is missing here.
+    func testEveryFixedWordFitsItsRoomAtSmallInEveryLanguage() throws {
+        XCTAssertTrue(StaticDockPreviewHost.hasTEFont, "The words are measured in the widget's own face")
+        let at = TEWidgetTileLayout.small
+        let places: [(name: String, room: CGFloat, text: TEWidgetTileLayout.Text, words: [String])] = [
+            ("beside the mark", 23, at.lowerCaption, ["5h", "5时", "wk", "周", "mo", "月", "back", "恢复", "old", "旧", "used", "已用"]),
+            ("under the figure", 41, at.under, ["Balance", "余额", "today", "今天", "Overage", "超额"]),
+            ("foot", 44, at.foot, ["Reading", "读取中", "No data", "读不到", "Add", "接入", "Hidden", "已隐藏"]),
+        ]
+        let ink = TEQuotaInk()
+        for place in places {
+            XCTAssertEqual(place.text.width, place.room, place.name)
+            XCTAssertEqual(place.text.sizes.last, 8, place.name)
+            for word in place.words { XCTAssertLessThanOrEqual(ink.width(word, size: 8), place.room, "\(place.name): \(word)") }
+        }
+        let rows = try Self.fixture().scenes.flatMap(\.surfaces.widget.rows) + WireOfflineSurfaces.loading.widget.rows
+            + WireOfflineSurfaces.unreadable.widget.rows
+        for row in rows {
+            for part in TEWidgetTileLayout.parts(row, size: .small) {
+                let found: (Int, RowsText)?
+                switch part {
+                case .label: found = (0, row.label)
+                case .counted: found = row.counted.map { (0, $0) }
+                case .under: found = (1, row.detail)
+                case .foot: found = (2, row.label)
+                default: found = nil
+                }
+                guard let (place, text) = found else { continue }
+                for word in [text.en, text.zh] where !word.isEmpty {
+                    XCTAssertTrue(places[place].words.contains(word), "\(places[place].name): \(word) is not measured here")
                 }
             }
         }
@@ -233,7 +285,7 @@ import XCTest
 
     /// The strings the widget reports as painted are the face's, a number together with its unit.
     func testTheWidgetReportsWhatTheFacePaints() throws {
-        for (scene, expected) in [("nine", ["64%", "周", "+2"]), ("used_up", ["5.9天", "恢复"]), ("paid_use", ["0%", "超额", "5.9天后恢复"])] {
+        for (scene, expected) in [("nine", ["64%", "周", "+2"]), ("used_up", ["5.9天", "恢复"]), ("paid_use", ["5.9天", "恢复", "超额"])] {
             for side in Self.sides {
                 let (surface, now) = try Self.widget(scene), view = DockInstrumentView(frame: .zero)
                 defer { view.dispose() }
@@ -356,6 +408,27 @@ import XCTest
         }
     }
 
+    /// The running lamp is the dot of the state table (`tile-running`) and nothing round it: a tile with it differs from the
+    /// same tile without it in those three points alone (design ruling on #3331).
+    func testTheRunningLampIsADotAndNothingRoundIt() throws {
+        for name in ["normal", "counted_used"] {
+            let (surface, _) = try Self.widget(name)
+            for side in Self.sides {
+                let dot = TEWidgetTileLayout.of(side: side).lampRect.insetBy(dx: -0.5, dy: -0.5)
+                let lit = try picture(face(surface), surface.rows[0], side: side, moment: .init(lamp: 1))
+                let dark = try picture(face(surface), surface.rows[0], side: side)
+                assertLaidOut(lit, side, name)
+                XCTAssertEqual(lit.lines, dark.lines, "\(name) \(side): the lamp moves no word")
+                XCTAssertGreaterThan(lit.red(dot.midX, dot.midY), 200, "\(name) \(side)")
+                for y in stride(from: CGFloat(0.25), to: side, by: 0.5) {
+                    for x in stride(from: CGFloat(0.25), to: side, by: 0.5) where !dot.contains(CGPoint(x: x, y: y)) && lit.red(x, y) != dark.red(x, y) {
+                        return XCTFail("\(name) \(side): the lamp reaches \(x), \(y)")
+                    }
+                }
+            }
+        }
+    }
+
     /// The lamp of a running subscription at each size, beside a plan word, and a tile in paid use.
     func testTheLampStandsBesideTheWordsAndPaidUseHasNoBar() throws {
         let (scene, _) = try Self.widget("normal")
@@ -367,28 +440,29 @@ import XCTest
         for (side, x, y) in [(48, 43, 5), (56, 50, 6), (64, 57, 7)] as [(CGFloat, CGFloat, CGFloat)] {
             for chinese in [true, false] {
                 let first = try picture(face(surface, chinese: chinese), surface.rows[0], side: side, moment: .init(lamp: 1))
-                assertLaidOut(first, side, "twin")
+                assertLaidOut(first, side, "twin", free: ["Max 20x"])
                 XCTAssertTrue(first.texts.contains("Max 20x"))
-                XCTAssertEqual(first.texts.contains(chinese ? "5时" : "5h"), side == 56, "\(side)")
+                XCTAssertEqual(first.texts.contains(chinese ? "5时" : "5h"), side > 48, "\(side)")
                 XCTAssertGreaterThan(first.red(x, y), 200, "\(side): the running lamp")
                 let word = try XCTUnwrap(first.lines.first { $0.text == "Max 20x" })
-                if side == 48 { XCTAssertLessThanOrEqual(word.frame.maxX, 41.5, "the only caption stops before the lamp") }
+                // The upper of two words stops before the lamp; the only one of small has its full room and stands under it.
+                let lamp = TEWidgetTileLayout.of(side: side).lampRect
+                if side > 48 { XCTAssertLessThanOrEqual(word.frame.maxX, lamp.minX, "\(side)") }
+                else { XCTAssertGreaterThanOrEqual(word.frame.minY, lamp.maxY, "\(side)") }
                 let second = try picture(face(paid, chinese: chinese), last, side: side)
                 let bar = try XCTUnwrap(Self.bars.first { $0.side == side })
-                // `tile-overage`: two caption lines stand in place of the bar. The Chinese one is painted where a bar would
-                // end, so the row without its bar is the comparison there.
+                // `tile-overage`: the time until the quota is back, and a word in place of the bar (design ruling on #3331).
                 let place = "paid use \(side) zh \(chinese)"
                 let without = try picture(face(paid, chinese: chinese), barless, side: side)
                 XCTAssertFalse(TEWidgetTileLayout.parts(last, size: TEWidgetTileLayout.of(side: side).size, showsNumbers: true).contains(.bar), place)
                 XCTAssertEqual(second.texts, without.texts, place)
-                XCTAssertTrue(second.texts.contains(chinese ? last.label.zh : last.label.en), "\(place): \(second.texts)")
-                XCTAssertTrue(second.texts.contains(try XCTUnwrap(chinese ? last.reset?.zh : last.reset?.en)), "\(place): \(second.texts)")
+                XCTAssertEqual(second.texts, chinese ? ["恢复", "5.9", "天", "超额"] : ["back", "5.9", "d", "Overage"], place)
                 for y in stride(from: 0, to: side, by: 0.5) {
                     for x in stride(from: 0, to: side, by: 0.5) where second.red(x, y) != without.red(x, y) {
                         return XCTFail("\(place): the bar changes the tile at \(x), \(y)")
                     }
                 }
-                if !chinese { XCTAssertLessThan(second.red(bar.left + bar.width - 1, bar.middle), 20, "no bar in paid use") }
+                XCTAssertLessThan(second.red(bar.left + bar.width - 1, bar.middle), 20, "no bar in paid use")
                 XCTAssertLessThan(second.red(x, y), 20, "no lamp without activity")
             }
         }
@@ -687,10 +761,11 @@ import XCTest
 
     // MARK: The pictures
 
-    /// Every state that an engine scene holds. The names are the scenes' own (schema/app-cli/surfaces/scenes.json).
+    /// Every state that an engine scene holds. `counted_used` has a running lamp, and in `causes` a failed read left nothing
+    /// and the user must act. The names are the scenes' own (schema/app-cli/surfaces/scenes.json).
     private static let captureScenes = ["normal", "used_up", "used_up_unknown", "paid_use", "unreadable", "old", "months", "twins",
                                         "eight", "nine", "empty", "peak", "counted_used", "peak_third", "spent_today", "all_hidden",
-                                        "loading"]
+                                        "loading", "causes"]
 
     /// The pictures of the design capture scenario `widget-medium-face` (desktop/native/tools/ci/design-capture-registry.json),
     /// at the three sizes. The app gets one scene's readings and its finished rows through its normal entry.

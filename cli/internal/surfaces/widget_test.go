@@ -12,7 +12,8 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
-// tileText is every fact of a tile that a client draws: state, twin word | word | value unit | reset | mark | lit cells.
+// tileText is every fact of a tile that a client draws: state, twin word | word/counted word | value unit/word under it |
+// reset | mark | lit cells.
 func tileText(row wire.SurfaceRow, get func(rows.Text) string) string {
 	reset, bar := "-", "-"
 	if row.Reset != nil {
@@ -24,7 +25,13 @@ func tileText(row wire.SurfaceRow, get func(rows.Text) string) string {
 			bar += "|"
 		}
 	}
-	flags := ""
+	word, figure, flags := get(row.Label), get(row.Value)+get(row.Unit), ""
+	if row.Counted != nil {
+		word += "/" + get(*row.Counted)
+	}
+	if under := get(row.Detail); under != "" {
+		figure += "/" + under
+	}
 	if row.Emphasis == wire.SurfaceEmphasisNone {
 		flags += " grey"
 	}
@@ -34,7 +41,7 @@ func tileText(row wire.SurfaceRow, get func(rows.Text) string) string {
 	if row.NeedsUser {
 		flags += " act"
 	}
-	return fmt.Sprintf("%s: %s, %s, %s%s, %s, %s, %s%s", row.Tile, get(row.Plan), get(row.Label), get(row.Value), get(row.Unit), reset, row.Mark, bar, flags)
+	return fmt.Sprintf("%s: %s, %s, %s, %s, %s, %s%s", row.Tile, get(row.Plan), word, figure, reset, row.Mark, bar, flags)
 }
 
 // #3272: the row states every fact of a tile, so the client derives none.
@@ -54,18 +61,21 @@ func TestEveryStateOfATileIsStated(t *testing.T) {
 		zh, en string
 	}{
 		{"normal", one(week(34, 4*day)), nil, "normal: , 周, 34%, 4天后, none, 5|", "normal: , wk, 34%, in 4d, none, 5|"},
-		{"counted as used", one(week(34, 4*day)), func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed }, "normal: , 周已用, 66%, 4天后, none, 5|", "normal: , wk used, 66%, in 4d, none, 5|"},
+		{"counted as used", one(week(34, 4*day)), func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed }, "normal: , 周/已用, 66%, 4天后, none, 5|", "normal: , wk/used, 66%, in 4d, none, 5|"},
 		{"runs out early", one(runsOut(week(34, 4*day), day)), nil, "normal: , 周, 34%, 4天后, inverted, 5|", "normal: , wk, 34%, in 4d, inverted, 5|"},
 		{"used up", one(week(0, 140*hour)), nil, "used_up: , 恢复, 5.9天, -, none, 0|", "used_up: , back, 5.9d, -, none, 0|"},
 		{"used up, return unknown", one(unknown), nil, "used_up: , 恢复, —, -, none, 0", "used_up: , back, —, -, none, 0"},
-		{"paid use", one(full(week(0, 2*hour))), nil, "paid_use: , 超额, 0%, 2时后恢复, none, 0|", "paid_use: , Overage, 0%, in 2h, none, 0|"},
+		{"paid use", one(full(week(0, 2*hour))), nil, "paid_use: , 恢复, 2时/超额, -, none, 0|", "paid_use: , back, 2h/Overage, -, none, 0|"},
+		{"paid use counted as used", one(full(week(0, 2*hour))), func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed }, "paid_use: , 恢复, 2时/超额, -, none, 0|", "paid_use: , back, 2h/Overage, -, none, 0|"},
+		{"paid use, return unknown", one(full(unknown)), nil, "paid_use: , 恢复, —/超额, -, none, 0", "paid_use: , back, —/Overage, -, none, 0"},
+		{"old, counted as used", old, func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed }, "kept: , 旧, 66%, -, none, 5| grey", "kept: , old, 66%, -, none, 5| grey"},
 		{"old", old, nil, "kept: , 旧, 34%, -, none, 5| grey", "kept: , old, 34%, -, none, 5| grey"},
 		{"kept after a failure, nothing to do", kept(one(week(34, 4*day)), rows.CodeNetwork), nil, "kept: , 旧, 34%, -, none, 5| grey", "kept: , old, 34%, -, none, 5| grey"},
 		{"kept after a failure, the user must act", kept(one(week(34, 4*day)), rows.CodeLoginExpired), nil, "kept: , 旧, 34%, -, question, 5 grey act", "kept: , old, 34%, -, question, 5 grey act"},
-		{"wallet", wallet, nil, "amount: , 余额, $18.46, -, none, -", "amount: , Balance, $18.46, -, none, -"},
+		{"wallet", wallet, nil, "amount: , 余额, $18.46/余额, -, none, -", "amount: , Balance, $18.46/Balance, -, none, -"},
 		{"wallet kept after a failure", keptWallet, nil, "kept: , 旧, $18.46, -, question, - grey act", "kept: , old, $18.46, -, question, - grey act"},
-		{"spent today", key, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000001": 3.4} }, "amount: 1, 今天, ≈$3.4, -, none, -", "amount: 1, today, ≈$3.4, -, none, -"},
-		{"a balance comes before what was spent", wallet, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000001": 3.4} }, "amount: , 余额, $18.46, -, none, -", "amount: , Balance, $18.46, -, none, -"},
+		{"spent today", key, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000001": 3.4} }, "amount: 1, 今天, ≈$3.4/今天, -, none, -", "amount: 1, today, ≈$3.4/today, -, none, -"},
+		{"a balance comes before what was spent", wallet, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000001": 3.4} }, "amount: , 余额, $18.46/余额, -, none, -", "amount: , Balance, $18.46/Balance, -, none, -"},
 		{"another account's spend", key, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000002": 3.4} }, "nothing: 1, , —, -, none, - grey", "nothing: 1, , —, -, none, - grey"},
 		{"reading", sub{tool: "codex", unread: true}, nil, "reading: , 读取中, , -, none, - grey dimmed", "reading: , Reading, , -, none, - grey dimmed"},
 		{"waits for consent", sub{tool: "codex", consent: rows.ConsentUnset}, nil, "add: , 接入, +, -, none, -", "add: , Add, +, -, none, -"},
@@ -121,7 +131,7 @@ func TestTheNumberOfATileCanBeLeftUnspoken(t *testing.T) {
 	}
 	for _, s := range scenes() {
 		for _, row := range s.Surfaces.Widget.Rows {
-			has := row.MemberID != "" && row.Value != same("—") || row.Tile == wire.SurfaceTileUsedUp
+			has := row.MemberID != "" && row.Value != same("—") || row.Tile == wire.SurfaceTileUsedUp || row.Tile == wire.SurfaceTilePaidUse
 			if (row.SpokenPlain != nil) != has {
 				t.Errorf("%s: %s %s, plain %+v", s.Name, row.Tile, row.Name.EN, row.SpokenPlain)
 			}
@@ -130,7 +140,7 @@ func TestTheNumberOfATileCanBeLeftUnspoken(t *testing.T) {
 			}
 		}
 		for _, row := range s.Surfaces.Glance.Rows {
-			if row.Tile != "" || row.Reset != nil || row.NeedsUser || row.SpokenPlain != nil {
+			if row.Tile != "" || row.Reset != nil || row.Counted != nil || row.NeedsUser || row.SpokenPlain != nil {
 				t.Errorf("%s: a Glance row has a tile's facts: %+v", s.Name, row)
 			}
 		}

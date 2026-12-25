@@ -163,10 +163,14 @@ type SurfaceRow struct {
 	// tile in clients before Reset; no present client draws it.
 	Label     rows.Text `json:"label"`
 	LabelLong rows.Text `json:"labelLong"`
+	// Counted stands under Label while a tile's number counts what is used ("已用" / "used"). Absent on every other tile, on
+	// the Glance and from an older engine.
+	Counted *rows.Text `json:"counted,omitempty" null:"forbidden"`
 	// Value to Bar are the main number: the plan's quota that stops the user first, never ZCode's MCP call count. Value with
 	// a unit is a number; without one it is a word or an amount and is set smaller.
-	Value  rows.Text   `json:"value"`
-	Unit   rows.Text   `json:"unit"`
+	Value rows.Text `json:"value"`
+	Unit  rows.Text `json:"unit"`
+	// Detail on a tile in paid use and on one with an amount of money is the word under the figure.
 	Detail rows.Text   `json:"detail"`
 	Mark   SurfaceMark `json:"mark"`
 	// Emphasis is the one part drawn white; the others are grey. "none" greys the whole reading (an old value).
@@ -178,12 +182,13 @@ type SurfaceRow struct {
 	Long  *SurfaceCell `json:"long,omitempty" null:"forbidden"`
 	// Tile is the state of a widget tile; absent on the Glance.
 	Tile SurfaceTile `json:"tile,omitempty" null:"forbidden"`
-	// Reset is when the window of a tile starts again, in finished words ("4天后" / "in 4d"); in paid use, when the included
-	// quota is back. Absent when that is unknown, on every other tile and on the Glance.
+	// Reset is when the window of a tile starts again, in finished words ("4天后" / "in 4d"). Absent when that
+	// is unknown, on every other tile and on the Glance.
 	Reset *rows.Text `json:"reset,omitempty" null:"forbidden"`
 	// NeedsUser: the last read of this tile's subscription failed for a cause the user has to act on. Absent means no.
 	NeedsUser bool `json:"needsUser,omitempty" null:"forbidden"`
 	// SpokenPlain is Spoken without the tile's number, for a client that hides percentages. Absent when the tile has none.
+	// In paid use it still says when the quota is back.
 	SpokenPlain *rows.Text `json:"spokenPlain,omitempty" null:"forbidden"`
 	// RunningUntil lights the running lamp; it goes out at that instant.
 	RunningUntil *time.Time `json:"runningUntil,omitempty" null:"forbidden"`

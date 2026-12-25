@@ -8,22 +8,25 @@ import XCTest
 /// written out here and not taken from `TEWidgetTileLayout`, so a second place that decides by size fails.
 final class TEWidgetTileLayoutTests: XCTestCase {
     /// Every state at small, medium and large, from the mark down. `!` stands for the badge of a run-out or a failed read.
-    static let lines: [(state: WireSurfaceTile, twin: Bool, small: String, medium: String, large: String)] = [
-        (.normal, false, "mark label number ! bar", "mark label number ! bar", "mark label reset number ! bar"),
-        (.normal, true, "mark plan number ! bar", "mark plan label number ! bar", "mark plan number ! bar"),
-        (.usedUp, false, "mark label number bar", "mark label number bar", "mark label number bar"),
-        (.usedUp, true, "mark plan number bar", "mark plan label number bar", "mark plan label number bar"),
-        (.paidUse, false, "mark number paidUse back", "mark number paidUse back", "mark number paidUse back"),
-        (.paidUse, true, "mark plan number paidUse back", "mark plan number paidUse back", "mark plan number paidUse back"),
-        (.amount, false, "mark label number", "mark label number", "mark label number"),
-        (.amount, true, "mark plan number", "mark plan label number", "mark plan label number"),
-        (.kept, false, "mark label number ! bar", "mark label number ! bar", "mark label number ! bar"),
-        (.kept, true, "mark plan number ! bar", "mark plan label number ! bar", "mark plan label number ! bar"),
-        (.unreadable, false, "mark number ! foot", "mark number ! foot", "mark number ! foot"),
-        (.nothing, false, "mark number foot", "mark number foot", "mark number foot"),
-        (.reading, false, "mark dots foot", "mark dots foot", "mark dots foot"),
-        (.rest, false, "count", "count", "count"),
-        (.add, false, "sign foot", "sign foot", "sign foot"),
+    /// Counted as used, paid use, the amounts and the twins of large follow the design ruling on #3331.
+    static let lines: [(state: WireSurfaceTile, twin: Bool, counted: Bool, small: String, medium: String, large: String)] = [
+        (.normal, false, false, "mark label number ! bar", "mark label number ! bar", "mark label reset number ! bar"),
+        (.normal, true, false, "mark plan number ! bar", "mark plan label number ! bar", "mark plan label number ! bar"),
+        (.normal, false, true, "mark label counted number ! bar", "mark label counted number ! bar", "mark label counted number ! bar"),
+        (.normal, true, true, "mark plan counted number ! bar", "mark plan counted number ! bar", "mark plan counted number ! bar"),
+        (.usedUp, false, false, "mark label number bar", "mark label number bar", "mark label number bar"),
+        (.usedUp, true, false, "mark plan number bar", "mark plan label number bar", "mark plan label number bar"),
+        (.paidUse, false, false, "mark label number under", "mark label number under", "mark label number under"),
+        (.paidUse, true, false, "mark plan number under", "mark plan label number under", "mark plan label number under"),
+        (.amount, false, false, "mark number under", "mark number under", "mark number under"),
+        (.amount, true, false, "mark plan number under", "mark plan number under", "mark plan number under"),
+        (.kept, false, false, "mark label number ! bar", "mark label number ! bar", "mark label number ! bar"),
+        (.kept, true, false, "mark plan number ! bar", "mark plan label number ! bar", "mark plan label number ! bar"),
+        (.unreadable, false, false, "mark number ! foot", "mark number ! foot", "mark number ! foot"),
+        (.nothing, false, false, "mark number foot", "mark number foot", "mark number foot"),
+        (.reading, false, false, "mark dots foot", "mark dots foot", "mark dots foot"),
+        (.rest, false, false, "count", "count", "count"),
+        (.add, false, false, "sign foot", "sign foot", "sign foot"),
     ]
     private typealias Part = TEWidgetTileLayout.Part
     private typealias Layout = TEWidgetTileLayout
@@ -31,19 +34,19 @@ final class TEWidgetTileLayoutTests: XCTestCase {
     static func parts(_ list: String) -> [String] { list.split(separator: " ").map { $0 == "!" ? "badge" : String($0) } }
 
     /// A row with everything a tile can have, so that the state and the size alone decide what is left out.
-    static func row(_ state: WireSurfaceTile, twin: Bool, mark: WireSurfaceMark = .inverted, unit: String = "%") throws -> WireSurfaceRow {
+    static func row(_ state: WireSurfaceTile, twin: Bool, counted: Bool = false, mark: WireSurfaceMark = .inverted, unit: String = "%") throws -> WireSurfaceRow {
         func text(_ en: String, _ zh: String) throws -> RowsText { try RowsText(en: en, zh: zh) }
         return try WireSurfaceRow(kind: .subscription, memberId: "a", rowId: "a", markDimmed: false, name: text("A", "A"),
-            plan: twin ? text("Max", "Max") : text("", ""), label: text("wk", "周"), labelLong: text("wk", "周"), value: text("34", "34"),
-            unit: text(unit, unit), detail: text("", ""), mark: mark, emphasis: .value, bar: WireSurfaceBar(lit: 5, needle: 0.5),
+            plan: twin ? text("Max", "Max") : text("", ""), label: text("wk", "周"), labelLong: text("wk", "周"),
+            counted: counted ? text("used", "已用") : nil, value: text("34", "34"), unit: text(unit, unit), detail: text("Overage", "超额"), mark: mark, emphasis: .value, bar: WireSurfaceBar(lit: 5, needle: 0.5),
             tile: state, reset: text("in 4d", "4天后"), needsUser: nil, spokenPlain: nil, peak: false, spoken: text("A", "A"))
     }
 
     func testEveryStateHasItsListOfLinesAtTheThreeSizes() throws {
         for entry in Self.lines {
-            let row = try Self.row(entry.state, twin: entry.twin)
+            let row = try Self.row(entry.state, twin: entry.twin, counted: entry.counted)
             for (size, list) in [(Layout.Size.small, entry.small), (.medium, entry.medium), (.large, entry.large)] {
-                XCTAssertEqual(Layout.parts(row, size: size).map(\.rawValue), Self.parts(list), "\(entry.state) twin \(entry.twin) \(size)")
+                XCTAssertEqual(Layout.parts(row, size: size).map(\.rawValue), Self.parts(list), "\(entry.state) twin \(entry.twin) counted \(entry.counted) \(size)")
             }
         }
         let all: [WireSurfaceTile] = [.normal, .usedUp, .paidUse, .amount, .kept, .unreadable, .nothing, .reading, .rest, .add]
@@ -56,6 +59,11 @@ final class TEWidgetTileLayoutTests: XCTestCase {
             let calm = try Self.row(.normal, twin: false, mark: .none)
             XCTAssertFalse(Layout.parts(calm, size: size).contains(.badge))
             XCTAssertFalse(Layout.parts(try Self.row(.normal, twin: false), size: size, showsNumbers: false).contains(.number))
+            // Without the figure nothing says what it counts: the lines are those of a tile that counts what is left.
+            for twin in [true, false] {
+                XCTAssertEqual(Layout.parts(try Self.row(.normal, twin: twin, counted: true), size: size, showsNumbers: false),
+                               Layout.parts(try Self.row(.normal, twin: twin), size: size, showsNumbers: false), "\(size)")
+            }
             for state in [WireSurfaceTile.unreadable, .nothing] {
                 XCTAssertTrue(Layout.parts(try Self.row(state, twin: false), size: size, showsNumbers: false).contains(.number),
                               "a dash is no number")
@@ -85,19 +93,20 @@ final class TEWidgetTileLayoutTests: XCTestCase {
         same("number", \.number, text(5, 35, 41, [16, 15, 13, 11]), text(6, 41, 48, [19, 17, 15, 13]), text(7, 47, 55, [22, 19, 17, 15]))
         same("number over a foot", \.numberOverFoot,
              text(5, 31, 41, [16, 15, 13, 11]), text(6, 36, 48, [19, 17, 15, 13]), text(7, 41, 55, [22, 19, 17, 15]))
-        same("amount", \.amount, text(5, 35, 41, [13, 11, 10, 9]), text(6, 41, 48, [15, 13, 12, 11]), text(7, 47, 55, [17, 15, 14, 13]))
+        // The three measures of the design ruling on #3331.
+        same("number over a line", \.numberOverLine,
+             text(5, 34, 41, [16, 15, 13, 11]), text(6, 40, 48, [19, 17, 15, 13]), text(7, 46, 55, [22, 19, 17, 15]))
+        same("under", \.under, text(5, 43, 41, [8]), text(6, 50, 48, [9, 8]), text(7, 57, 55, [10, 9]))
+        same("amount", \.amount, text(5, 34, 40, [13, 12, 11, 10, 9]), text(6, 40, 46, [15, 14, 13, 12, 11]), text(7, 46, 52, [17, 16, 15, 14, 13]))
         same("foot", \.foot, text(2, 44, 44, [9, 8]), text(2, 51, 52, [11, 10, 9]), text(2, 58, 60, [13, 11, 10]))
         same("plus or dash", \.sign, text(0, 28, 48, [16]), text(0, 33, 56, [19]), text(0, 38, 64, [22]))
         // The named exceptions.
-        same("0% in paid use", \.numberInPaidUse, text(5, 29, 41, [13]), text(6, 36, 48, [16, 14]), text(7, 41, 55, [18, 16]))
-        same("paid use", \.paidUse, text(5, 38, 41, [8]), text(6, 46, 48, [8]), text(7, 53, 55, [9]))
-        same("back", \.back, text(5, 46, 41, [8]), text(6, 54, 48, [8]), text(7, 62, 55, [9]))
         same("+N", \.count, text(0, 30, 48, [16]), text(0, 34, 56, [16]), text(0, 38, 64, [16]))
         same("unit", \.unitSize, 9, 11, 12)
         same("badge", \.badge, CGSize(width: 8, height: 10), CGSize(width: 10, height: 12), CGSize(width: 10, height: 14))
         same("bar", \.bar, CGRect(x: 5, y: 39, width: 35, height: 3), CGRect(x: 6, y: 45.5, width: 44, height: 3),
              CGRect(x: 7, y: 52, width: 47, height: 3))
-        same("caption beside a lamp", \.captionBesideLamp, 17.5, 27, 31)
+        same("the upper of two captions beside a lamp", \.upperBesideLamp, 18, 21, 24)
         same("lamp", \.lampRect, CGRect(x: 41.5, y: 3.5, width: 3, height: 3), CGRect(x: 48.5, y: 4.5, width: 3, height: 3),
              CGRect(x: 55.5, y: 5.5, width: 3, height: 3))
         same("readout", \.readoutRect, CGRect(x: 5, y: 19, width: 41, height: 16), CGRect(x: 6, y: 22, width: 48, height: 19),
@@ -108,8 +117,8 @@ final class TEWidgetTileLayoutTests: XCTestCase {
     func testNoTextIsUnderEightPointsAndNothingLeavesTheTile() {
         for size in Layout.Size.allCases {
             let at = Layout(size), side = CGFloat(size.rawValue), tile = CGRect(x: 0, y: 0, width: side, height: side)
-            let texts = [at.caption, at.upperCaption, at.lowerCaption, at.number, at.numberOverFoot, at.numberInPaidUse, at.amount,
-                         at.paidUse, at.back, at.foot, at.count, at.sign]
+            let texts = [at.caption, at.upperCaption, at.lowerCaption, at.number, at.numberOverFoot, at.numberOverLine, at.amount,
+                         at.under, at.foot, at.count, at.sign]
             for text in texts {
                 XCTAssertGreaterThanOrEqual(try XCTUnwrap(text.sizes.min()), 8, "\(size) \(text)")
                 XCTAssertEqual(text.sizes, text.sizes.sorted(by: >), "\(size): the largest first")
@@ -119,7 +128,9 @@ final class TEWidgetTileLayoutTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(at.unitSize, 8)
             XCTAssertGreaterThanOrEqual(at.badgeSize, 8)
             for rect in [at.bar, at.lampRect, at.readoutRect] + at.dots { XCTAssertTrue(tile.contains(rect), "\(size) \(rect)") }
-            XCTAssertLessThanOrEqual(at.caption.x + at.captionBesideLamp, size == .small ? at.lampRect.minX : side)
+            // A running lamp: the upper of two captions ends before it, and the only one stands under it.
+            XCTAssertLessThanOrEqual(at.upperCaption.x + at.upperBesideLamp, at.lampRect.minX, "\(size)")
+            XCTAssertGreaterThanOrEqual(at.caption.baseline - at.caption.sizes[0] * 0.75, at.lampRect.maxY, "\(size)")
             let pitch = (at.bar.width + at.barGap) / 12
             XCTAssertEqual(pitch, size == .small ? 3 : size == .medium ? 3.75 : 4)
             if size != .medium { XCTAssertEqual(pitch, pitch.rounded()); XCTAssertEqual(at.barGap, 1) }

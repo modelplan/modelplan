@@ -17,15 +17,15 @@ struct TEWidgetTileLayout: Equatable {
     enum Part: String, CaseIterable {
         /// The subscription's mark, top left.
         case mark
-        /// Beside the mark: the word that tells twins apart, the window or state word, the reset time.
-        case plan, label, reset
+        /// Beside the mark: the word that tells twins apart, the window or state word, what the figure counts, the reset time.
+        case plan, label, counted, reset
         /// The large figure with its unit, and "!" or "?" after it.
         case number, badge
         /// Three dots in place of a figure while a tile waits for its first reading.
         case dots
         case bar
-        /// Under the number of a tile in paid use, in place of its bar.
-        case paidUse, back
+        /// The word under the figure of a tile in paid use, in place of its bar, and under an amount of money.
+        case under
         /// Under the number, over the full width, where a tile has no bar.
         case foot
         /// A tile that is no subscription: "+2", and "+" or "—" over its word.
@@ -35,23 +35,22 @@ struct TEWidgetTileLayout: Equatable {
     struct Line: Equatable {
         let part: Part
         var from = Size.small
-        var through = Size.large
     }
 
-    /// The lines of a state, from the mark down. A twin's plan word takes the place of the word beside the mark at small,
-    /// and of the window and its reset at large.
-    static func lines(_ tile: WireSurfaceTile, twin: Bool) -> [Line] {
+    /// The lines of a state, from the mark down. There is room for two words beside the mark, for one at small. A twin's plan
+    /// word comes first, so the reset gives way at large and the window at small. While the figure counts what is used, that
+    /// word stands under the window, or under a twin's plan word, at every size.
+    static func lines(_ tile: WireSurfaceTile, twin: Bool, counted: Bool = false) -> [Line] {
         let beside = twin ? [Line(part: .plan), Line(part: .label, from: .medium)] : [Line(part: .label)]
         switch tile {
         case .normal:
-            let words = twin ? [Line(part: .plan), Line(part: .label, from: .medium, through: .medium)]
-                             : [Line(part: .label), Line(part: .reset, from: .large)]
+            let words = counted ? [Line(part: twin ? .plan : .label), Line(part: .counted)]
+                : twin ? beside : beside + [Line(part: .reset, from: .large)]
             return [Line(part: .mark)] + words + [Line(part: .number), Line(part: .badge), Line(part: .bar)]
         case .usedUp: return [Line(part: .mark)] + beside + [Line(part: .number), Line(part: .bar)]
         case .paidUse:
-            return [Line(part: .mark)] + (twin ? [Line(part: .plan)] : []) +
-                [Line(part: .number), Line(part: .paidUse), Line(part: .back)]
-        case .amount: return [Line(part: .mark)] + beside + [Line(part: .number)]
+            return [Line(part: .mark)] + beside + [Line(part: .number), Line(part: .under)]
+        case .amount: return [Line(part: .mark)] + (twin ? [Line(part: .plan)] : []) + [Line(part: .number), Line(part: .under)]
         case .kept: return [Line(part: .mark)] + beside + [Line(part: .number), Line(part: .badge), Line(part: .bar)]
         case .unreadable: return [Line(part: .mark), Line(part: .number), Line(part: .badge), Line(part: .foot)]
         case .nothing: return [Line(part: .mark), Line(part: .number), Line(part: .foot)]
@@ -63,11 +62,11 @@ struct TEWidgetTileLayout: Equatable {
     }
 
     /// The parts a tile has at one size. `showsNumbers` is off while the percentages are hidden: the same tile without its
-    /// figure. "—" is no figure and stays.
+    /// figure and without the word for what that figure counts. "—" is no figure and stays.
     static func parts(_ row: WireSurfaceRow, size: Size, showsNumbers: Bool = true) -> [Part] {
         guard let tile = row.tile else { return [] }
-        return lines(tile, twin: !row.plan.en.isEmpty).compactMap { line in
-            guard line.from <= size, size <= line.through else { return nil }
+        return lines(tile, twin: !row.plan.en.isEmpty, counted: showsNumbers && row.counted != nil).compactMap { line in
+            guard line.from <= size else { return nil }
             switch line.part {
             case .reset: return row.reset == nil ? nil : line.part
             case .badge: return sign(row) == nil ? nil : line.part
@@ -100,10 +99,11 @@ struct TEWidgetTileLayout: Equatable {
     /// The mark by its ink.
     let markCenter: CGPoint, markSide: CGFloat
     let lampCenter: CGPoint
-    /// One line beside the mark, or two; the first of them stops before a running lamp (`besideLamp`).
+    /// One line beside the mark, or two; the upper of two stops before a running lamp (`upperBesideLamp`).
     let caption: Text, upperCaption: Text, lowerCaption: Text
-    let captionBesideLamp: CGFloat, upperBesideLamp: CGFloat
-    let number: Text, numberOverFoot: Text, numberInPaidUse: Text
+    let upperBesideLamp: CGFloat
+    /// `numberOverLine` stands over the word under it (`under`), as an amount does.
+    let number: Text, numberOverFoot: Text, numberOverLine: Text
     /// An amount of money, which has no unit.
     let amount: Text
     let unitSize: CGFloat, unitGap: CGFloat
@@ -112,7 +112,7 @@ struct TEWidgetTileLayout: Equatable {
     let dots: [CGRect]
     /// The left edge, top, height and the pitch and gap of the twelve cells.
     let bar: CGRect, barGap: CGFloat
-    let paidUse: Text, back: Text, foot: Text
+    let under: Text, foot: Text
     let count: Text, sign: Text
 
     /// No text of a tile is smaller.
@@ -137,16 +137,15 @@ struct TEWidgetTileLayout: Equatable {
         caption = Text(x: beside, baseline: m(18), width: besideWidth, sizes: sizes([10, 9, 8]))
         upperCaption = Text(x: beside, baseline: m(12), width: besideWidth, sizes: sizes([9, 8]))
         lowerCaption = Text(x: beside, baseline: m(22), width: besideWidth, sizes: sizes([9, 8]))
-        // Exception: at small the lamp stands level with the only caption, which stops before it.
-        captionBesideLamp = by(m(50) - 1.5 - beside - 1, besideWidth, besideWidth)
         upperBesideLamp = m(21)
 
         let left = m(6), room = m(48)
         number = Text(x: left, baseline: m(41), width: room, sizes: sizes([19, 17, 15, 13]))
         numberOverFoot = Text(x: left, baseline: m(36), width: room, sizes: sizes([19, 17, 15, 13]))
-        // Exceptions: "0%" is 13 points at small, and two points higher there, because its lines keep 8 points.
-        numberInPaidUse = Text(x: left, baseline: by(29, 36, 41), width: room, sizes: size == .small ? [13] : sizes([16, 14]))
-        amount = Text(x: left, baseline: m(41), width: room, sizes: sizes([15, 13, 12, 11]))
+        // Over the word under it a figure stands one point higher than over a bar.
+        numberOverLine = Text(x: left, baseline: m(40), width: room, sizes: number.sizes)
+        // Exception: the room of an amount is 40, 46 and 52 points, as decided.
+        amount = Text(x: left, baseline: m(40), width: by(40, 46, 52), sizes: sizes([15, 14, 13, 12, 11]))
         // Exceptions: the unit and the badge are not proportional in the approved design.
         unitSize = by(9, 11, 12); unitGap = 1
         badge = CGSize(width: by(8, 10, 10), height: by(10, 12, 14)); badgeSize = by(9, 11, 12)
@@ -156,8 +155,7 @@ struct TEWidgetTileLayout: Equatable {
         // 2x. Medium keeps the 44 points of the approved tile.
         barGap = 1
         bar = CGRect(x: left, y: m(45.5), width: by(12 * 3 - 1, 44, 12 * 4 - 1), height: 3)
-        paidUse = Text(x: left, baseline: by(38, 46, 53), width: room, sizes: sizes([8]))
-        back = Text(x: left, baseline: by(46, 54, 62), width: room, sizes: sizes([8]))
+        under = Text(x: left, baseline: m(50), width: room, sizes: sizes([9, 8]))
         foot = Text(x: 2, baseline: m(51), width: side - 4, sizes: sizes([11, 10, 9]))
         // Exception: "+N" is 16 points at every size, in the middle of the tile.
         count = Text(x: 0, baseline: side / 2 + 6, width: side, sizes: [16])
@@ -173,7 +171,7 @@ struct TEWidgetTileLayout: Equatable {
     func number(_ row: WireSurfaceRow) -> Text {
         let place: Text
         switch row.tile {
-        case .paidUse: place = numberInPaidUse
+        case .paidUse: place = numberOverLine
         case .unreadable, .nothing: place = numberOverFoot
         case .amount: place = amount
         // A wallet's amount that a failed read left has no unit either.

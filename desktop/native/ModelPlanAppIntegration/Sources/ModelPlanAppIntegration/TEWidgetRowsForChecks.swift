@@ -53,9 +53,9 @@ import ModelPlanWire
         let tile: WireSurfaceTile = reading.dataState == .loading || waiting && left == nil ? .reading
             : reading.dataState == .unavailable || left == nil ? .unreadable
             : old ? .kept : reading.atOverageLimit ? .paidUse : left == 0 ? .usedUp : .normal
-        // Paid use states its included quota, of which nothing is left, also where the numbers count what is used.
-        let number = tile == .paidUse ? "0" : left.map { "\(Int((reading.clockShowsElapsed ? 100 - $0 : $0).rounded()))" } ?? "—"
-        let counts = tile == .normal || tile == .kept || tile == .paidUse, value = counts ? number : tile == .reading ? "" : "—"
+        // Used up and in paid use the figure is the engine's return time, which a stand-in does not know.
+        let number = left.map { "\(Int((reading.clockShowsElapsed ? 100 - $0 : $0).rounded()))" } ?? "—"
+        let counts = tile == .normal || tile == .kept, value = counts ? number : tile == .reading ? "" : "—"
         let window: (String, String)
         switch reading.selectedWindowPeriod {
         case .week: window = ("周", "wk")
@@ -69,17 +69,18 @@ import ModelPlanWire
         case .reading: word = ("读取中", "Reading")
         case .unreadable: word = ("读不到", "No data")
         case .kept: word = ("旧", "old")
-        case .usedUp: word = ("恢复", "back")
-        case .paidUse: word = ("超额", "Overage")
+        case .usedUp, .paidUse: word = ("恢复", "back")
         default: word = window
         }
         let empty = try RowsText(en: "", zh: ""), label = try RowsText(en: word.1, zh: word.0)
+        let counted = tile == .normal && reading.clockShowsElapsed ? try RowsText(en: "used", zh: "已用") : nil
+        let under = tile == .paidUse ? try RowsText(en: "Overage", zh: "超额") : empty
         let unit = try RowsText(en: counts ? "%" : "", zh: counts ? "%" : "")
         let bar = tile == .unreadable || tile == .reading ? nil
             : try WireSurfaceBar(lit: min(12, max(0, Int(((left ?? 0) / 100 * 12).rounded(.up)))), needle: reading.timeLeftFraction)
         return try WireSurfaceRow(kind: .subscription, memberId: reading.subscriptionID, rowId: reading.subscriptionID,
             vendorKey: reading.vendorResourceKey, markDimmed: tile == .reading || tile == .unreadable, name: RowsText(en: name, zh: name),
-            plan: empty, label: label, labelLong: label, value: RowsText(en: value, zh: value), unit: unit, detail: empty,
+            plan: empty, label: label, labelLong: label, counted: counted, value: RowsText(en: value, zh: value), unit: unit, detail: under,
             mark: tile == .unreadable ? .question : reading.widgetRunOutAt != nil && tile == .normal ? .inverted : .none,
             emphasis: tile == .kept || tile == .unreadable || tile == .reading ? .none : .value, bar: bar, tile: tile,
             needsUser: tile == .unreadable && mustAct ? true : nil, peak: false, spoken: empty)

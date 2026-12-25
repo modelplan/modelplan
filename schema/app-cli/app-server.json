@@ -7964,6 +7964,9 @@
         "bar": {
           "$ref": "#/$defs/SurfaceBar"
         },
+        "counted": {
+          "$ref": "#/$defs/Text"
+        },
         "detail": {
           "$ref": "#/$defs/Text"
         },

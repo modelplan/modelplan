@@ -383,11 +383,12 @@ import ModelPlanWire
             if let balance = sub.balance {
                 let amount = String(format: "¥%.2f", balance)
                 return try engineTile(Self.ref(index), .amount, vendor: vendor, plan: plan, label: ("余额", "Balance"),
-                                      value: (amount, amount), spoken: (name, name))
+                                      value: (amount, amount), under: ("余额", "Balance"), spoken: (name, name))
             }
             if window?.full == true, let back = sub.back {
-                return try engineTile(Self.ref(index), .paidUse, vendor: vendor, plan: plan, label: ("超额", "Overage"), value: ("0", "0"),
-                                      unit: ("%", "%"), reset: (back.zh + "后恢复", "in " + back.en), spoken: (name, name))
+                return try engineTile(Self.ref(index), .paidUse, vendor: vendor, plan: plan, label: ("恢复", "back"),
+                                      value: (String(back.zh.dropLast()), String(back.en.dropLast())),
+                                      unit: (String(back.zh.suffix(1)), String(back.en.suffix(1))), under: ("超额", "Overage"), spoken: (name, name))
             }
             let kept = sub.value == "retained"
             if left == 0, !kept {

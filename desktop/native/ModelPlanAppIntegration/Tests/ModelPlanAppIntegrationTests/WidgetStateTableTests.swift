@@ -28,7 +28,7 @@ import ModelPlanWire
     // MARK: - Rows covered and rows left out
 
     private static let covered: Set<String> = [
-        "tile-current-s-m", "tile-current-l", "tile-run-out", "tile-used-up", "tile-used-up-unknown", "tile-old",
+        "tile-current-s-m", "tile-current-l", "tile-counted-used", "tile-run-out", "tile-used-up", "tile-used-up-unknown", "tile-old",
         "tile-failed-must-act-no-reading", "tile-failed-must-act-kept-reading", "tile-failed-nothing-to-show",
         "tile-no-consent", "tile-overage", "tile-prepaid", "tile-monthly-only", "widget-one", "widget-many",
         "widget-overflow", "widget-twins", "widget-none", "widget-reading", "card-current", "card-all-windows",
@@ -94,7 +94,7 @@ import ModelPlanWire
             let checks: [(String, WireSurface, CGFloat)] = try [
                 ("tile-current-l", scene("eight"), 64), ("tile-run-out", scene("normal"), 56),
                 ("tile-used-up", scene("used_up"), 56), ("tile-used-up-unknown", scene("used_up_unknown"), 56),
-                ("tile-old", scene("old"), 56), ("tile-overage", scene("overage"), 56),
+                ("tile-old", scene("old"), 56), ("tile-overage", scene("paid_use"), 56), ("tile-counted-used", scene("counted_used"), 56),
                 ("tile-failed-must-act-kept-reading", scene("unreadable", [("\"64\"", "\"34\"")]), 56),
                 ("tile-prepaid", scene("eight", [("$18.46", "¥12.50")]), 56),
                 ("tile-monthly-only", scene("months", [("13", "12")]), 64),

@@ -161,6 +161,11 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 				return r.Label == text("周", "wk") && r.Reset != nil && daysLeft.MatchString(r.Reset.EN)
 			}),
 		},
+		// A window over the word that says what the number counts.
+		"tile-counted-used": {tile("the counted word under the window", func(r wire.SurfaceRow) bool {
+			want := said("tile-counted-used")
+			return r.Tile == wire.SurfaceTileNormal && r.Counted != nil && r.Label.ZH+"；"+r.Counted.ZH == want.ZH && r.Label.EN+"; "+r.Counted.EN == want.EN
+		})},
 		"card-current":     {reading, card},
 		"card-all-windows": {account("several windows", func(a rows.Account) bool { return len(a.Windows) >= 3 }), card},
 		"card-reserve": {account("a reserve reset and its expiry", func(a rows.Account) bool {
