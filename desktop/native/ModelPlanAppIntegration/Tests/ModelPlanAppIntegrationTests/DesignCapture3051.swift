@@ -3,8 +3,9 @@
 // time (with two plans of one provider), a kept reading, the empty widget and the card, in both finishes and both
 // languages. The engine's rows are synthetic, built from the checked-in wire capture and the public provider list.
 // states.json names the rows of desktop/tests/shared/states/widget.json that each scene is for, with their words.
-// Headless: no window. Skipped unless the design-captures workflow sets the output directory. It lives with the tests so
-// that the hosted compile of a pull request type-checks it.
+// Headless: no window. The capture is skipped unless the design-captures workflow sets the output directory; a second test
+// runs everywhere and checks the list of pictures and the synthetic rows. It lives with the tests so that the hosted
+// compile of a pull request type-checks it.
 import AppKit
 import ImageIO
 import XCTest
@@ -29,15 +30,69 @@ import ModelPlanWire
         let out = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
+        for shot in try shots() { try await shot.take(out) }
+        try writeStates(to: out.appendingPathComponent("states.json"))
+    }
+
+    // MARK: - The check that runs in every test run
+
+    /// Needs no output directory: the capture's pictures are exactly the registry's outputs, every scene states.json names
+    /// is pictured, and the engine rows of every scene decode with nothing refused or dropped. It draws nothing.
+    func testCaptureListMatchesTheRegistryAndEveryEngineScene() throws {
+        let registry = try XCTUnwrap(json("desktop/native/tools/ci/design-capture-registry.json") as? [String: Any])
+        let scenarios = try XCTUnwrap(registry["scenarios"] as? [String: Any])
+        let scenario = try XCTUnwrap(scenarios["3051-te-widget-states"] as? [String: Any])
+        let outputs = try XCTUnwrap(scenario["outputs"] as? [String])
+        let pictures = try shots().map(\.file)
+        let written = pictures + ["states.json"]
+        XCTAssertEqual(Set(written).subtracting(outputs).sorted(), [], "written by the capture, not in the registry")
+        XCTAssertEqual(Set(outputs).subtracting(written).sorted(), [], "in the registry, never written by the capture")
+        XCTAssertEqual(Set(written).count, written.count, "the capture writes a file twice")
+        XCTAssertEqual(Set(outputs).count, outputs.count, "the registry names a file twice")
+
+        let states = FileManager.default.temporaryDirectory.appendingPathComponent("design-3051-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: states) }
+        try writeStates(to: states)
+        let named = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: states)) as? [String: Any])
+        for scene in named.keys {
+            XCTAssertTrue(pictures.contains { $0.hasPrefix(scene + "-silver-") }, "states.json names no picture: \(scene)")
+        }
+
+        for scene in try widgetScenes() + cardScenes() {
+            switch scene.rows {
+            case .subs(let subs):
+                XCTAssertEqual(try snapshot(subs).projection.rows.count, subs.count, scene.name)
+                _ = try returnTimes(subs)
+            case .unreadRow(let consent, let code):
+                XCTAssertEqual(try unreadSnapshot(consent: consent, code: code).projection.rows.count, 1, scene.name)
+            case .none, .silent:
+                XCTAssertEqual(try snapshot([]).projection.rows.count, 0, scene.name)
+            }
+        }
+    }
+
+    // MARK: - The pictures
+
+    private struct Shot {
+        let file: String
+        let take: @MainActor (URL) async throws -> Void
+    }
+
+    /// Every picture of the capture, in the order it is taken: its file name and how to take it. The capture and the check
+    /// above share this list.
+    private func shots() throws -> [Shot] {
+        var shots: [Shot] = []
         let widgets = try widgetScenes()
         for scene in widgets {
             for finish in Self.finishes {
                 for (sizeName, size) in Self.sizes {
                     for (locale, language) in Self.locales {
                         let name = "widget-states-\(scene.name)-\(finish.name)-\(sizeName)-\(locale).png"
-                        try await withApp(scene, appearance: finish.appearance, size: size, language: language) { app in
-                            try write(try draw(app.composition.dock.dockView), to: out.appendingPathComponent(name))
-                        }
+                        shots.append(Shot(file: name, take: { out in
+                            try await self.withApp(scene, appearance: finish.appearance, size: size, language: language) { app in
+                                try self.write(try self.draw(app.composition.dock.dockView), to: out.appendingPathComponent(name))
+                            }
+                        }))
                     }
                 }
             }
@@ -48,11 +103,13 @@ import ModelPlanWire
             for finish in Self.finishes {
                 for (locale, language) in Self.locales {
                     let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
-                    try await withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
-                        let host = app.composition.dock
-                        try presentSyntheticHostCard(host, id: Self.ref(0))
-                        try write(try draw(card: host.card), to: out.appendingPathComponent(name))
-                    }
+                    shots.append(Shot(file: name, take: { out in
+                        try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
+                            let host = app.composition.dock
+                            try presentSyntheticHostCard(host, id: Self.ref(0))
+                            try self.write(try self.draw(card: host.card), to: out.appendingPathComponent(name))
+                        }
+                    }))
                 }
             }
         }
@@ -62,20 +119,24 @@ import ModelPlanWire
             for (locale, language) in Self.locales {
                 for scene in try suppliedScenes() {
                     let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
-                    try await withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
-                        try write(try draw(card: card), to: out.appendingPathComponent(name))
-                    }
+                    shots.append(Shot(file: name, take: { out in
+                        try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
+                            try self.write(try self.draw(card: card), to: out.appendingPathComponent(name))
+                        }
+                    }))
                 }
                 for scene in widgets where scene.emptyCard {
                     let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
-                    try await withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
-                        try write(try draw(card: try emptyCard(app.composition.dock)), to: out.appendingPathComponent(name))
-                    }
+                    shots.append(Shot(file: name, take: { out in
+                        try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
+                            try self.write(try self.draw(card: try self.emptyCard(app.composition.dock)),
+                                           to: out.appendingPathComponent(name))
+                        }
+                    }))
                 }
             }
         }
-
-        try writeStates(to: out.appendingPathComponent("states.json"))
+        return shots
     }
 
     // MARK: - Widget scenes
@@ -330,7 +391,11 @@ import ModelPlanWire
         projection["rows"] = rows; projection["forecasts"] = forecasts
         projection["resetEvents"] = []; projection["unread"] = ["records": [[String: Any]]()]
         root["projection"] = projection
-        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+        let result = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+        // The decoder puts a placeholder for a row it refuses and drops forecasts it cannot read; neither may pass.
+        XCTAssertEqual(result.projection.invalidRowCount, 0, "a synthetic row was refused")
+        XCTAssertEqual(result.projection.forecasts?.count, forecasts.count, "the synthetic forecasts were dropped")
+        return result
     }
 
     /// A row that cannot be read or may not be read yet: it has no account, so the widget has nothing to draw for it.
@@ -448,7 +513,15 @@ import ModelPlanWire
                 for window in sub.windows { forecast(window, runsOutAt: NSNull(), pace: "on_track", basis: "none") }
             }
         }
-        return try decoded(root, projection, rows: rows, forecasts: forecasts)
+        let result = try decoded(root, projection, rows: rows, forecasts: forecasts)
+        // The decoder also drops a wallet or a failure it cannot read, which would picture another state.
+        for (sub, row) in zip(subs, result.projection.rows) {
+            let account = row.accounts.first
+            XCTAssertEqual(account?.windows.count, sub.windows.count, sub.provider)
+            XCTAssertEqual(account?.credits != nil, sub.balance != nil, sub.provider)
+            XCTAssertEqual(account?.lastFailure != nil, sub.failure != nil, sub.provider)
+        }
+        return result
     }
 
     // MARK: - Cards no engine row reaches
