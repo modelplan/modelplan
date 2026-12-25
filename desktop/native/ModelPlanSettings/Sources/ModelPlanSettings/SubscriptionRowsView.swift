@@ -446,7 +446,7 @@ import AppKit
     }
 
     private func notInstalledRow(_ row: SubscriptionRow) {
-        _ = rowShell(row, prefix: "subscriptions.", fix: nil, cells: [])
+        _ = rowShell(row, prefix: "subscriptions.", fix: fixButton(row, prefix: "subscriptions."), cells: [])
     }
 }
 

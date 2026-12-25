@@ -284,7 +284,7 @@ func TestReaderKeyDeepSeekSetStatusRemoveAndScope(t *testing.T) {
 	dir := t.TempDir()
 	h := ReaderKeyHandlers(ReaderKeyConfig{Dir: dir})
 	r, out, err := callReaderKey(t, h, "readerkey/set", `{"provider":"deepseek","region":"none","key":"`+readerKeyFake+`"}`)
-	if err != nil || r.Outcome != wire.ReaderKeySaved || !r.Present || r.Refused || r.Region != wire.ReaderKeyRegionNone || r.Provider != wire.ReaderKeyDeepSeek {
+	if err != nil || r.Outcome != wire.ReaderKeySaved || !r.Present || r.Refused || r.Region != wire.ReaderKeyRegionNone || r.Provider != "deepseek" {
 		t.Fatalf("set = %+v %v", r, err)
 	}
 	if strings.Contains(out, readerKeyFake) {

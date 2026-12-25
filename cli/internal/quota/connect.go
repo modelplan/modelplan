@@ -211,7 +211,7 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 		}
 	}
 	// D90: a pasted key makes the provider a selection too. Consent still decides below whether it is read.
-	for _, provider := range []string{"zai", "opencodego", "deepseek"} {
+	for _, provider := range []string{"zai", "opencodego", deepseekVendor} {
 		if _, configured := by[provider]; !configured && ManualKeyPresent(p.Cache, provider) {
 			by[provider] = Selection{Provider: provider, Backend: BackendNative, Origin: "manual-key"}
 		}

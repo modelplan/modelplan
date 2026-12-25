@@ -311,7 +311,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	}
 	presence := map[string]bool{}
 	env := detect.Local()
-	env.DeepSeekKeySet = env.DeepSeekKeySet || ManualKeyPresent(p.Cache, "deepseek")
+	env.DeepSeekKeySet = env.DeepSeekKeySet || ManualKeyPresent(p.Cache, deepseekVendor)
 	for _, tool := range detect.Run(cat, env, p.CLIVersion, "").Tools {
 		presence[tool.ProviderID] = tool.Detected
 	}

@@ -24,6 +24,9 @@ import (
 // since-top-up baseline). Not ported: the web-console sign-in route, the budget basis setting and the
 // per-account rail UI (build 10).
 
+// deepseekVendor: the provider id, as its consent scope names it.
+var deepseekVendor = func() string { d, _ := consent.Definition(consent.ScopeDeepSeekAccountUsageAPIKey); return d.Tool }()
+
 var deepseekHosts = map[string]string{"global": "https://api.deepseek.com"}
 var deepseekReader = &nativeReader{Name: "DeepSeek", Regions: []string{"global"}, KeyEnv: "DEEPSEEK_API_KEY", Balance: fetchDeepSeek,
 	Fetch: func(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {

@@ -58,11 +58,11 @@ import ModelPlanWire
         XCTAssertEqual(generated.map(\.id), ["claude", "codex", "zai", "cursor", "copilot", "gemini", "kimi", "qwen", "opencodego", "kiro", "deepseek", "amp", "droid", "grok", "antigravity"])
         let titles = ["claude": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot", "gemini": "Gemini CLI",
                       "grok": "Grok Build", "kimi": "Kimi Code", "zai": "ZCode / GLM", "qwen": "Qwen", "opencodego": "OpenCode Go",
-                      "opencode": "OpenCode", "kiro": "Kiro", "amp": "Amp", "droid": "Droid", "antigravity": "Antigravity", "minimax": "MiniMax"]
+                      "opencode": "OpenCode", "kiro": "Kiro", "amp": "Amp", "droid": "Droid", "antigravity": "Antigravity", "minimax": "MiniMax", "deepseek": "DeepSeek API"]
         for (id, title) in titles {
             XCTAssertEqual(SettingsScopeConsentView.toolName(id), SettingsText(title, title))
         }
-        for id in ["deepseek", "glm", "zcode", "claude-code", "unknown", "CODEX"] {
+        for id in ["glm", "zcode", "claude-code", "unknown", "CODEX"] {
             XCTAssertEqual(SettingsScopeConsentView.toolName(id), SettingsText("Other tool", "其他工具"))
         }
         for (alias, id) in ["openai": "codex", "glm": "zai", "zcode": "zai", "opencode": "opencodego", "claude-code": "claude", "CODEX": "codex", "unknown": "unknown"] {

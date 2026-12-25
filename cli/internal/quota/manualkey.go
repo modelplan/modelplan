@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/providerdesc"
 	"github.com/modelplan/modelplan/cli/internal/readers"
 )
 
@@ -31,7 +32,7 @@ const manualKeyFileName = "reader-keys-v1.json"
 var manualKeyRegions = map[string]string{"global": "global", "china": "bigmodel-cn"}
 
 // manualKeyProviders: providers that take a pasted key, and whether they have a region choice.
-var manualKeyProviders = map[string]bool{"zai": true, "opencodego": false, "deepseek": false}
+var manualKeyProviders = map[string]bool{"zai": true, "opencodego": false, deepseekVendor: false}
 
 // ManualKey is one stored entry. Region is "global" or "china" (zai only). Keychain: the ModelPlan
 // app holds the key (manualkey_keychain.go) and Key is empty.
@@ -48,6 +49,18 @@ type manualKeyFile struct {
 
 // ManualKeyPath is the file; the caller passes the app support directory.
 func ManualKeyPath(dir string) string { return filepath.Join(dir, manualKeyFileName) }
+
+// ManualKeyProviders: every provider that takes a pasted key, in the provider descriptor's order. The wire
+// generators list them from here, so a new one needs no literal there.
+func ManualKeyProviders() []string {
+	out := []string{}
+	for _, d := range providerdesc.All().Providers {
+		if ManualKeyProvider(d.ID) {
+			out = append(out, d.ID)
+		}
+	}
+	return out
+}
 
 // ManualKeyProvider reports whether provider accepts a pasted key.
 func ManualKeyProvider(provider string) bool { _, ok := manualKeyProviders[provider]; return ok }
@@ -319,8 +332,9 @@ func invalidateManualKeyReadings(dir, provider string) error {
 			return err
 		}
 	}
-	if provider == "opencodego" || provider == "deepseek" {
-		// DeepSeek: this also drops the cached balance and its since-top-up marks.
+	// GLM keeps a reference-only entry (below). Every other provider's cached reading goes, a balance with its
+	// since-top-up marks too.
+	if provider != zaiVendor {
 		if _, err := os.Stat(nativePath(dir)); err == nil {
 			_ = filterCachedSource(nativePath(dir), "native.json", provider, false, nil)
 		}
@@ -433,7 +447,7 @@ func fetchManualKey(ctx context.Context, c *http.Client, provider string, k Manu
 		return fetchZai(ctx, c, manualKeyRegions[k.Region], k.Key, now)
 	case "opencodego":
 		return fetchOpenCodeGo(ctx, c, "global", k.Key, now)
-	case "deepseek":
+	case deepseekVendor:
 		e, _ := fetchDeepSeek(ctx, c, "global", k.Key, now) // the key test needs the outcome, not the money
 		return e
 	}
@@ -501,7 +515,7 @@ func manualKeyOutcome(provider string, e codexbarEntry) string {
 		return ManualKeyPlanLapsed
 	case e.ErrorCode == "http_401":
 		return ManualKeyRefused
-	case e.ErrorCode == "http_403" && provider == "deepseek":
+	case e.ErrorCode == "http_403" && provider == deepseekVendor:
 		return ManualKeyFailed // a prepaid account has no plan that could have lapsed
 	case e.ErrorCode == "http_403":
 		// z.ai answers a lapsed plan with a body code (handled above) and a refused key with 401;

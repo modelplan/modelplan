@@ -248,13 +248,13 @@ const (
 	ForecastNoBasis      ForecastBasis = "none"
 )
 
-// ReaderKeyProvider names a provider that takes a user-entered key (D90).
+// ReaderKeyProvider names a provider that takes a user-entered key (D90). The schema lists every one of them from
+// the provider descriptor (wireschema).
 type ReaderKeyProvider string
 
 const (
 	ReaderKeyZai        ReaderKeyProvider = "zai"
 	ReaderKeyOpenCodeGo ReaderKeyProvider = "opencodego"
-	ReaderKeyDeepSeek   ReaderKeyProvider = "deepseek"
 )
 
 // ReaderKeyRegion is the site the key belongs to. "none" is for providers without a choice.

@@ -61,7 +61,7 @@
  "cli/internal/quota/minimax.go": 3,
  "cli/internal/quota/opencodego_store.go": 6,
  "cli/internal/quota/production.go": 40,
- "cli/internal/quota/quota_native.go": 111,
+ "cli/internal/quota/quota_native.go": 110,
  "cli/internal/quota/readerstate.go": 17,
  "cli/internal/quota/refresh_outcome.go": 4,
  "cli/internal/quota/refresh_schedule.go": 13,
