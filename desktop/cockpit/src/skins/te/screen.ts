@@ -55,7 +55,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
   const includeUnused = c.screenPage === 3 || previousKey?.unused === true;
-  c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels) : [];
+  c.chartModels = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay, includeUnused, c.showAllModels, true) : [];
   // #2098: a light nobody chose leaves an unused model once the range used another, and off the Models page. With
   // nothing used, the entry view lights the most recently used model, else the strongest. "Nothing used" is a reading:
   // with no local history bound to the scope (quota only), no key lights and the chart alone marks the strongest.

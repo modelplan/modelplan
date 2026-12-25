@@ -271,7 +271,7 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
   return new Map(publication.map(model => [model.id, model.efforts == null ? { ...model, efforts: [] } : model]));
 }
 
-export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false): ModelKey[] {
+export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false, compareAll = false): ModelKey[] {
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -306,6 +306,9 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const rosterKnown = carriers.length > 0 && carriers.every(carrier => carrier.models !== null);
     const listed = used.map(key => !rosterKnown || !byID.has(key.model.id) || carried(byID.get(key.model.id)!) ? key :
       offered(byID.get(key.model.id)!) ? { ...key, extra: true } : { ...key, chartExcluded: true });
+    // An omitted catalogue model may have used or live evidence that did not fit on the wire, so the roster ends here.
+    // A comparison still weighs every offered model: it asks for the rest, which come marked as of unknown use.
+    if (!usageComplete && !compareAll) return listed;
     const usedIDs = new Set(used.map(key => key.model.id));
     const ability = (model: ModelKey['model']) => displayEffort(model.efforts, model.recommended).effort?.ability ?? -Infinity;
     const ordered = [...byID.values()].filter(offered).sort((a, b) => ability(b) - ability(a));
@@ -315,7 +318,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }));
     const unused = ordered.filter(model => !usedIDs.has(model.id))
       .sort((a, b) => Number(strongest.has(b.id)) - Number(strongest.has(a.id)))
-      // An omitted model may have used or live evidence that did not fit on the wire. It is still compared.
       .map(model => ({ ...fallbackKey(model), unused: true, ...(usageComplete ? {} : { useUnknown: true }),
         ...(carried(model) ? {} : { extra: true }) }));
     return [...listed, ...unused];

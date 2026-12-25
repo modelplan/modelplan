@@ -181,7 +181,7 @@ const cappedFeed = ({ otherModels = 0, truncated = false, dropped = false }) => 
 });
 const cappedRows = [{ id: first, row: { id: 'codex' }, account: { subscriptionRef: first, plan: { id: 'plus' } } }];
 const compared = cap => {
-  const keys = modelKeys(cappedFeed(cap), cappedRows, '30d', now, true, true, true);
+  const keys = modelKeys(cappedFeed(cap), cappedRows, '30d', now, true, true, true, false, true);
   const comparison = comparisonOf(keys, 'Used', false);
   return { listed: keys.filter(entry => !entry.unused).map(entry => entry.model.id), verdict: comparison.verdict,
     stronger: comparison.answers.cheapestStronger?.point.modelId,
@@ -195,6 +195,8 @@ for (const [input, cap] of [['otherModels', { otherModels: 1 }], ['truncated', {
     assert.equal(complete.stronger, 'Better');
     assert.match(complete.lower, /Unused/);
     const capped = compared(cap);
+    // The roster nobody compares from ends with the ranking, as before.
+    assert.deepEqual(modelKeys(cappedFeed(cap), cappedRows, '30d', now, true, true, true).map(entry => entry.model.id), ['Used']);
     assert.deepEqual([capped.listed, capped.verdict, capped.stronger], [['Used'], complete.verdict, 'Better']);
     assert.match(capped.lower, /data-model-id="Better"/);
     assert.doesNotMatch(capped.lower, /Unused/);
