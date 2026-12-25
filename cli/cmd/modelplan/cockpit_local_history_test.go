@@ -61,3 +61,25 @@ func TestLocalCountIgnoresCreditOnlyCopilotRow(t *testing.T) {
 		}
 	}
 }
+
+func TestCountWindowCreditOnlyAndZeroRows(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	const day = "2026-11-04"
+	credit := localusage.HistoryRow{Day: day, Model: "unknown", CreditOnly: true, HistoryCounts: localusage.HistoryCounts{Total: n(0)}}
+	for name, tc := range map[string]struct {
+		zero    localusage.HistoryCounts
+		measure string
+	}{
+		"reported zero total":   {localusage.HistoryCounts{Total: n(0)}, "reader-total"},
+		"reported zero buckets": {localusage.HistoryCounts{Input: n(0), Output: n(0)}, "input-output"},
+	} {
+		rows := []localusage.HistoryRow{{Day: day, Model: "fixture", HistoryCounts: tc.zero}, credit}
+		win := countWindow(rows, day, day, "copilot", nil)
+		if win.Measure != tc.measure || win.Tokens == nil || *win.Tokens != 0 || len(win.Models) != 1 {
+			t.Errorf("%s was dropped: %+v", name, win)
+		}
+	}
+	if win := countWindow([]localusage.HistoryRow{credit}, day, day, "copilot", nil); win.Tokens != nil || len(win.Models) != 0 {
+		t.Errorf("credits alone became a token count: %+v", win)
+	}
+}
