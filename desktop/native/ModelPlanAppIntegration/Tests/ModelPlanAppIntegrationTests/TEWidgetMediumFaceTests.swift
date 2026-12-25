@@ -39,13 +39,13 @@ import XCTest
         return try JSONDecoder().decode(WireSurface.self, from: JSONSerialization.data(withJSONObject: object))
     }
 
-    private func reading(_ id: String, left: Double = 34, state: DockDataState = .fresh, usedPercent: Bool = false,
+    private func reading(_ id: String, left: Double = 34, stale: Bool = false, usedPercent: Bool = false,
                          now: Date) throws -> DockInstrumentReading {
         var input = DockInstrumentInput(id: id, name: id, windows: [
             DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: left,
                                  resetsAt: now.addingTimeInterval(86_400), durationSeconds: nil),
         ])
-        input.dataState = state
+        input.dataState = stale ? .stale : .fresh
         input.showUsedPercent = usedPercent
         return try DockInstrumentProjection.evaluate(input, now: now)
     }
@@ -234,7 +234,7 @@ import XCTest
         }
         let row = try XCTUnwrap(surface.rows.first { $0.label.en == "old" })
         let readings = try readings(surface, now: now).map {
-            try $0.subscriptionID == row.memberId ? reading(row.memberId, state: .stale, now: now) : $0
+            try $0.subscriptionID == row.memberId ? reading(row.memberId, stale: true, now: now) : $0
         }
         for chinese in [true, false] {
             let face = try XCTUnwrap(TEWidgetMediumFace(surface: surface, readings: readings, layout: layout(readings),
