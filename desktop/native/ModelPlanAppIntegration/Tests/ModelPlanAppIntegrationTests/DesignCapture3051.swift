@@ -371,7 +371,8 @@ import ModelPlanWire
             account["credits"] = NSNull()
             account["subscriptionRef"] = Self.ref(index); account["accountLocator"] = Self.ref(index)
             account["route"] = "runtime_rpc"; account["valueState"] = sub.value
-            account["plan"] = ["id": sub.plan.lowercased(), "name": ["en": sub.plan, "zh": sub.plan]]
+            account["plan"] = ["id": sub.plan.lowercased().replacingOccurrences(of: " ", with: "-"),
+                               "name": ["en": sub.plan, "zh": sub.plan]]
             account["lastFailure"] = NSNull()
             if let failure = sub.failure { account["lastFailure"] = ["code": failure, "at": stamp(-60)] }
             account["observedAt"] = stamp(-sub.age)
