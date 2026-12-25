@@ -100,7 +100,7 @@ jobs:
   transport-linux:
     name: transport (ubuntu-latest)
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') }}
+    if: ${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: transport

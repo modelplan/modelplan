@@ -521,7 +521,7 @@ function starts({ event_name = "workflow_run", schedule, workflow_run = mergeEve
   return expression(workflow("train-cadence.yml").jobs.dispatch.if, { github, vars });
 }
 
-test("#2804: a successful ci run of a push to main, the three-hour schedule and a manual start run the one job", () => {
+test("#2804: a ci run of a push to main, the three-hour schedule and a manual start run the one job", () => {
   const { on, jobs, permissions, concurrency } = workflow("train-cadence.yml");
   assert.deepEqual(Object.keys(on), ["schedule", "workflow_run", "workflow_dispatch"]);
   assert.deepEqual(on.schedule, [{ cron: "17 */3 * * *" }]);
@@ -535,12 +535,15 @@ test("#2804: a successful ci run of a push to main, the three-hour schedule and 
   assert.deepEqual(jobs.dispatch.concurrency, { group: "train-cadence", "cancel-in-progress": false });
   assert.equal(jobs.dispatch.steps[0].with.ref, "${{ github.sha }}");
   assert.equal(starts(), true);
+  // #3336: the push run repeats no job of the merge group, so it ends as skipped.
+  assert.equal(starts({ workflow_run: mergeEvent({ conclusion: "skipped" }) }), true);
   assert.equal(starts({ event_name: "schedule", schedule: "17 */3 * * *" }), true);
   assert.equal(starts({ event_name: "workflow_dispatch" }), true);
 });
 
 test("#2804: another repository, branch or event is refused", () => {
   assert.equal(starts(), true, "control: this repository's green push run on main");
+  assert.equal(starts({ workflow_run: mergeEvent({ conclusion: "skipped", event: "pull_request" }) }), false);
   for (const workflow_run of [mergeEvent({ head_repository: { full_name: "fork/modelplan" } }), mergeEvent({ head_branch: "topic" }),
     mergeEvent({ event: "pull_request" }), mergeEvent({ event: "merge_group" }), mergeEvent({ event: "workflow_dispatch" }),
     mergeEvent({ conclusion: "failure" }), mergeEvent({ conclusion: "cancelled" })]) assert.equal(starts({ workflow_run }), false, JSON.stringify(workflow_run));

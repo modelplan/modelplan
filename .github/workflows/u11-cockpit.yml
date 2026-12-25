@@ -33,9 +33,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   # D112 / WP3.1: the scope of every run, decided here and never by a paths: filter. pull_request: the PR's change against its
-  # base. merge_group: the group commit ("PR + latest main") against the queue base, unless the group commit's tree is the PR
-  # head's tree (the head contains the base and its own run tested exactly this; linux-ok verifies that and requires the
-  # head's result). Linux only; no Mac time.
+  # base. merge_group: the group commit ("PR + latest main") against the queue base, also when its tree equals the PR head's.
+  # Linux only; no Mac time.
   # Under ci.yml's shared scope this job is skipped, and its other name keeps it out of the gate's local scope records.
   queue-scope:
     name: ${{ inputs.queue_run && 'queue-scope (shared)' || 'queue-scope' }}

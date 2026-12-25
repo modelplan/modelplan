@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { QUEUE_WORKFLOWS, ciState, FAILURE } from "../merge-gates/rules.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, TRAIN_OWN_SKIP } from "../merge-gates/hosted.mjs";
+import { ATTEMPTS, LABEL, MAX_COMMITS, run as reportArrivals } from "../merge-gates/main-arrivals.mjs";
 
 import { SHARED_MAC_LEGS, stem } from "../train/shared-mac.mjs";
 
@@ -42,6 +43,7 @@ export const ALLOW = Object.freeze({
   "train.yml:hosted-u4-swift-wire": TRAIN_WHY,
   "u4b-engine-client.yml:nongui-pool": "#2130: selects the runner for standalone pushes; the queue still runs transport on hosted macOS",
   "u6-engine-store-core.yml:nongui-pool": "#2130: selects the runner for standalone pushes; the queue still runs sequences on hosted macOS",
+  "lander-main-push.yml:arrival": "#3336: reports a commit that arrived without a merge group, so it can only run after the landing; it is an alarm, not a check",
 });
 
 // D523 (owner 2026-11-30, narrows D508): in a merge group the hosted claude-code-macos job runs only when the group touches its
@@ -281,12 +283,19 @@ function scopeScript(text) {
   return body.join("\n");
 }
 const sh = (cwd, ...args) => spawnSync(args[0], args.slice(1), { cwd, encoding: "utf8" });
+const NO_PUSH_SAMPLE = {
+  "official-visuals.yml": "desktop/official-visuals/**",
+  "transport-fuzz.yml": "cli/internal/appserver/**",
+  "u11-cockpit.yml": "desktop/cockpit/**",
+  "u11a-aggregate.yml": "scripts/testdata/u11a/**",
+  "u14-harness.yml": "tools/u14/**",
+};
 test("scope steps: watched and producer policy diffs run, unwatched diffs skip, and an unreadable base fails", () => {
   const scopedProducers = new Set(Object.keys(resultNames).filter((path) => ![".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"].includes(path)));
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".yml"))) {
     const text = readFileSync(join(dir, f), "utf8");
-    // #3336: u11-cockpit has no push list; one of its watched paths stands in, so its scope step is still run.
-    const qp = queuePaths(text), paths = f === "u11-cockpit.yml" ? ["desktop/cockpit/**"] : pushPaths(text);
+    // #3336: these have no push list; one of their watched paths stands in, so their scope step is still run.
+    const qp = queuePaths(text), paths = NO_PUSH_SAMPLE[f] ? [NO_PUSH_SAMPLE[f]] : pushPaths(text);
     if (!qp || !paths.length) continue;
     const repo = mkdtempSync(join(tmpdir(), "scope-"));
     sh(repo, "git", "init", "-q"); sh(repo, "git", "config", "user.email", "t@example.com"); sh(repo, "git", "config", "user.name", "t");
@@ -529,29 +538,54 @@ test("D523: a group without mac-scope paths does not schedule claude-code-macos,
 });
 
 // ---- #3336: a merge group tests exactly the commit that lands, so a push run of the same workflow repeats it ----
-// Every workflow the group runs (ci.yml and what it calls) that still starts on a push to main, with why.
-const OPEN = "to be decided in #3336";
+// Every workflow the group runs (ci.yml and what it calls) that still starts on a push to main, with why. The push trigger of
+// all but the helper producer starts no job while MAIN_TRAIN is on (checked below); with it off, that run is the only one
+// after the merge (hosted.mjs PUSH_SKIP).
+const TRAIN_OFF = "no job while MAIN_TRAIN is on; with it off this push run is the Mac leg after the merge, read by post-merge.mjs";
+const OWN_OFF = "no job while MAIN_TRAIN is on; with it off this push run is the Mac leg after the merge (hosted.mjs TRAIN_OWN_LEGS)";
 export const PUSH_KEPT = Object.freeze({
-  "ci.yml": "train-cadence.yml starts a main train from its green push run (#2804)",
-  "desktop.yml": OPEN,
-  "dock-host-port.yml": OPEN,
-  "macos-distribution.yml": OPEN,
-  "official-dock.yml": OPEN,
-  "official-visuals.yml": OPEN,
-  "repo-checks.yml": OPEN,
-  "transport-fuzz.yml": OPEN,
-  "u10-candidate.yml": OPEN,
-  "u11-native.yml": OPEN,
-  "u11a-aggregate.yml": OPEN,
-  "u14-engine-drive.yml": OPEN,
-  "u14-harness.yml": OPEN,
-  "u14-macos.yml": OPEN,
-  "u4-swift-wire.yml": OPEN,
-  "u4b-engine-client.yml": OPEN,
-  "u6-engine-store-core.yml": OPEN,
-  "u7-credential-agent.yml": OPEN,
+  "ci.yml": "train-cadence.yml starts a main train from this run (#2804); no job while MAIN_TRAIN is on",
+  "desktop.yml": TRAIN_OFF,
+  "dock-host-port.yml": TRAIN_OFF,
+  "macos-distribution.yml": TRAIN_OFF,
+  "official-dock.yml": TRAIN_OFF,
+  "repo-checks.yml": "to be decided in #3336",
+  "u10-candidate.yml": TRAIN_OFF,
+  "u11-native.yml": TRAIN_OFF,
+  "u14-engine-drive.yml": TRAIN_OFF,
+  "u14-macos.yml": TRAIN_OFF,
+  "u4-swift-wire.yml": TRAIN_OFF,
+  "u4b-engine-client.yml": OWN_OFF,
+  "u6-engine-store-core.yml": OWN_OFF,
+  "u7-credential-agent.yml": TRAIN_OFF,
   "u7-helper-producer.yml": "supplies the pinned credential helper, and the pin needs a wholly green run (hosted.mjs keepsPush)",
-  "verification-pointer-helper.yml": OPEN,
+  "verification-pointer-helper.yml": TRAIN_OFF,
+});
+// The two entries whose push run still does work with the train on.
+const RUNS_WITH_TRAIN = new Set(["repo-checks.yml", "u7-helper-producer.yml"]);
+
+// The jobs a push to main can start. canRun lets a `!cancelled()` job outlive a need that cannot run; one whose condition
+// also asks for that need's success (desktop.yml's jobs behind gui-scope) cannot start either.
+export function pushJobs(file, text, train) {
+  const all = jobs(text);
+  for (const j of all.values()) if (j.ifExpr) j.ifExpr = j.ifExpr.replaceAll("vars.MAIN_TRAIN", `'${train}'`)
+    .replaceAll("github.workflow_ref", `'modelplan/modelplan/.github/workflows/${file}@refs/heads/main'`);
+  const can = new Map([...all.keys()].map((k) => [k, canRun(all, k, "push") !== false]));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [k, j] of all) if (can.get(k) && j.needs.some((n) => can.get(n) === false && new RegExp(`needs\\.${n}\\.result == 'success'`).test(j.ifExpr ?? ""))) {
+      can.set(k, false); changed = true;
+    }
+  }
+  return [...can].filter(([, v]) => v).map(([k]) => k);
+}
+
+test("#3336: a kept push trigger starts no job while the main train is on, and its jobs come back with it off", () => {
+  for (const file of Object.keys(PUSH_KEPT)) {
+    const text = readFileSync(join(dir, file), "utf8");
+    assert.notDeepEqual(pushJobs(file, text, "off"), [], `${file}: with the train off the push runs something`);
+    if (!RUNS_WITH_TRAIN.has(file)) assert.deepEqual(pushJobs(file, text, "on"), [], `${file}: a push repeats a job of the merge group`);
+  }
 });
 
 // read: file name -> workflow text.
@@ -574,4 +608,91 @@ test("the push guard sees every spelling of a push to main in a called workflow"
     "on:\n  push:\n    branches: ['**']\n", "on:\n  push:\n    paths: [a]\n"]) assert.deepEqual(found(on), ["x.yml"], on);
   for (const on of ["on:\n  workflow_call:\n", "on:\n  push:\n    tags: [v1]\n", "on:\n  push:\n    branches:\n      - release\n"])
     assert.deepEqual(found(on), [], on);
+});
+
+// ---- #3336: the alarm for a commit that reaches main without a merge group (lander-main-push.yml) ----
+const oid = (c) => c.repeat(40);
+const OLD = oid("0"), GROUPED = oid("a"), DIRECT = oid("b");
+const groupRun = (sha, over = {}) => ({ head_sha: sha, event: "merge_group", status: "completed", conclusion: "success", head_branch: `gh-readonly-queue/main/pr-1-${OLD}`, ...over });
+
+// main: OLD <- the first of `line` <- ... <- the last. runs(sha, read) answers the run list of one commit.
+function mainWith(line, runs, { issues = [], unread = [] } = {}) {
+  const posts = [], reads = new Map();
+  return { posts, reads, sleeps: [], gh: {
+    get: async (path) => {
+      const commit = /^\/git\/commits\/(\w{40})$/.exec(path)?.[1];
+      if (commit) {
+        const at = line.indexOf(commit);
+        return { parents: [{ sha: at > 0 ? line[at - 1] : at === 0 ? OLD : oid("f") }, { sha: oid("e") }] };
+      }
+      const sha = /^\/actions\/workflows\/ci\.yml\/runs\?head_sha=(\w{40})&event=merge_group&/.exec(path)?.[1];
+      assert.ok(sha, path);
+      if (unread.includes(sha)) throw new Error("HTTP 500");
+      reads.set(sha, (reads.get(sha) ?? 0) + 1);
+      return { workflow_runs: runs(sha, reads.get(sha)) };
+    },
+    all: async () => issues,
+    post: async (path, body) => { posts.push([path, body]); return { number: 7 }; },
+  } };
+}
+const push = (world, after, before = OLD) => reportArrivals({ BEFORE: before, AFTER: after, GITHUB_REPOSITORY: "modelplan/modelplan" },
+  { gh: world.gh, sleep: async (ms) => { world.sleeps.push(ms); }, out: () => {} });
+const issuesMade = (world) => world.posts.filter(([path]) => path === "/issues").map(([, body]) => body);
+
+test("#3336: a commit with a merge group is silent, a commit without one is reported as an issue", async () => {
+  const queued = mainWith([GROUPED], (sha) => [groupRun(sha)]);
+  assert.deepEqual(await push(queued, GROUPED), { found: [], issue: null });
+  assert.deepEqual(queued.posts, []);
+  assert.deepEqual(queued.sleeps, [], "a queue landing is answered at once");
+
+  // One push, one commit of each kind: only the one without a group is named.
+  const mixed = mainWith([GROUPED, DIRECT], (sha) => (sha === GROUPED ? [groupRun(sha)] : []));
+  const { found, issue } = await push(mixed, DIRECT);
+  assert.deepEqual(found.map((f) => f.sha), [DIRECT]);
+  assert.equal(issue, 7);
+  const [made] = issuesMade(mixed);
+  assert.deepEqual(made.labels, [LABEL]);
+  assert.match(made.body, new RegExp(`/commit/${DIRECT}\\)`));
+  assert.ok(!made.body.includes(`/commit/${GROUPED}`), "the grouped commit is not reported");
+  assert.equal(mixed.reads.get(DIRECT), ATTEMPTS);
+  // Inside the fifteen minutes the report has, and inside the job's own limit.
+  const job = readFileSync(join(dir, "lander-main-push.yml"), "utf8");
+  const minutes = Number(/timeout-minutes: (\d+)/.exec(job)[1]);
+  assert.ok(mixed.sleeps.reduce((a, b) => a + b, 0) < (minutes - 1) * 60_000 && minutes < 15);
+});
+
+test("#3336: a red, foreign or unfinished group does not cover a commit, and a late one does", async () => {
+  for (const over of [{ conclusion: "failure" }, { conclusion: "cancelled" }, { event: "push" }, { head_branch: "topic" }, { head_sha: GROUPED }, { status: "in_progress", conclusion: null }]) {
+    const world = mainWith([DIRECT], (sha) => [groupRun(sha, over)]);
+    assert.deepEqual((await push(world, DIRECT)).found.map((f) => f.sha), [DIRECT], JSON.stringify(over));
+  }
+  const late = mainWith([GROUPED], (sha, read) => (read < 3 ? [groupRun(sha, { status: "in_progress", conclusion: null })] : [groupRun(sha)]));
+  assert.deepEqual(await push(late, GROUPED), { found: [], issue: null });
+  assert.equal(late.sleeps.length, 2);
+});
+
+test("#3336: what cannot be read or followed is reported, never passed, and a re-run adds no second issue", async () => {
+  const unread = mainWith([GROUPED], (sha) => [groupRun(sha)], { unread: [GROUPED] });
+  assert.match((await push(unread, GROUPED)).found[0].why, /could not be read/);
+  // A rewind: the old head is not on the new head's first-parent line.
+  const rewound = mainWith([GROUPED], (sha) => [groupRun(sha)]);
+  const { found } = await push(rewound, GROUPED, oid("9"));
+  assert.ok(found.some((f) => f.why.includes("not followed back")));
+  assert.ok(rewound.reads.size <= MAX_COMMITS);
+  const again = mainWith([DIRECT], () => [], { issues: [{ number: 3, body: `<!-- ${LABEL} ${DIRECT} -->` }] });
+  assert.equal((await push(again, DIRECT)).issue, 3);
+  assert.deepEqual(again.posts, []);
+  await assert.rejects(push(mainWith([], () => []), "main"), /commit ids/);
+});
+
+test("#3336: the alarm runs on every push to main with the rights to read runs and open an issue, and runs no test", () => {
+  const text = readFileSync(join(dir, "lander-main-push.yml"), "utf8");
+  assert.deepEqual(triggers(text), { events: ["push"], pushMain: true });
+  assert.doesNotMatch(text, /^    paths/m);
+  const all = jobs(text);
+  assert.deepEqual([...all.keys()], ["arrival"]);
+  assert.notEqual(canRun(all, "arrival", "push"), false);
+  for (const line of ["      contents: read", "      actions: read", "      issues: write"]) assert.ok(all.get("arrival").text.includes(line), line);
+  assert.deepEqual([...all.get("arrival").text.matchAll(/^      - (?:run|uses): (.*)$/gm)].map((m) => m[1].split("@")[0]),
+    ["actions/checkout", "node scripts/merge-gates/main-arrivals.mjs"]);
 });
