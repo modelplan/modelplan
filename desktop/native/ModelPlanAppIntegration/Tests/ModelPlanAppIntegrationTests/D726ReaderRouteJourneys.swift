@@ -77,9 +77,14 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let fallback: Bool?
         /// What the app hands over from this step on, when a sign-in changed the Keychain item.
         let keychain: String?
+        /// How Settings names a subscription that left every surface (D943).
+        let settingsReason: String?
 
-        /// No reading of this route is still valid: the row names the cause and no number is left (#3099).
-        var showsNoNumber: Bool { state == "failed-no-valid-reading-must-act" }
+        /// A cause with nothing to do on a surface, such as signed out (D943): no surface has a row or a member
+        /// of the subscription, and Settings names why.
+        var onNoSurface: Bool { state == "failed-no-information-no-action" }
+        /// No reading of this route is still valid, so no number is left (#3099).
+        var showsNoNumber: Bool { state == "failed-no-valid-reading-must-act" || onNoSurface }
         var quota: Quota { Quota(percent: remainingPercent, byRole: remaining) }
     }
 
@@ -147,6 +152,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
             XCTAssertTrue(route.scope.hasPrefix(route.tool + "."), route.id)
             XCTAssertTrue(route.quota.isValid, route.id)
             for step in route.steps {
+                XCTAssertEqual(step.settingsReason != nil, step.onNoSurface,
+                               route.id + " " + step.answer + " names a Settings reason exactly when it leaves the surfaces")
                 if step.showsNoNumber {
                     XCTAssertTrue(step.quota.values.isEmpty && step.lastFailure != nil,
                                   route.id + " " + step.answer + " must name a cause and no number")
@@ -355,9 +362,17 @@ private actor JourneyCredentialAgent: CredentialAgent {
         }
         if step.showsNoNumber {
             try await wait(route, name + ": cause without a number", in: application, after: before) {
-                guard let row = self.readerRow(route, in: application) else { return false }
-                return row.state == .needsAction && row.reason.code.rawValue == step.lastFailure
-                    && !application.composition.accountMembers.members.contains { $0.rowID == route.tool && !$0.account.windows.isEmpty }
+                guard let row = self.readerRow(route, in: application), row.reason.code.rawValue == step.lastFailure else { return false }
+                let members = application.composition.accountMembers.members.filter { $0.rowID == route.tool }
+                // The engine keeps the row for the menu and Settings; a row that is gone from those too does not pass.
+                if step.onNoSurface { return members.isEmpty && !row.surfaces.contains(.dock) && row.surfaces.contains(.settings) }
+                return row.state == .needsAction && !members.contains { !$0.account.windows.isEmpty }
+            }
+            if step.onNoSurface {
+                XCTAssertEqual(readerRow(route, in: application)?.reason.text.en, step.settingsReason, name)
+                try await wait(route, name + ": Settings names the reason", in: application, after: before) {
+                    self.settingsLine(route, controller)?.hasPrefix(step.settingsReason ?? "") == true
+                }
             }
             try assertAsked(step, of: route, in: root, requests: requests, fallbacks: fallbacks, name)
             return
@@ -450,6 +465,13 @@ private actor JourneyCredentialAgent: CredentialAgent {
 
     private func readerRow(_ route: Route, in application: EngineDockMenuApplication) -> RowsRow? {
         application.composition.store.snapshot.rows?.projection.rows.first { $0.id == route.tool }
+    }
+
+    /// The line Settings draws for a tool without a subscription, composed as the Settings view composes it.
+    private func settingsLine(_ route: Route, _ controller: ScopeConsentController) -> String? {
+        SubscriptionRowModel.build(subscriptions: [], orderedIDs: [], hiddenIDs: [], tools: controller.settingsTools,
+            facts: controller.toolRowFacts, isReading: { controller.isToolReading($0) }, name: { SettingsText($0, $0) })
+            .row(forTool: route.tool)?.status.english
     }
 
     private func shownCard(_ route: Route, in application: EngineDockMenuApplication) -> ShownCard? {

@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: MIT
+# TEMPORARY, for #3351 only: one hosted Mac run of the cockpit-spi-tests action on this branch. It never reaches main;
+# a later turn deletes it and puts the run link in the pull request body.
+name: tmp 3351 cockpit-spi
+on:
+  push:
+    branches: [claude/reader-journey-signed-out-3351]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-3351-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  # The action exactly as the main train runs it, on the branch as committed. Product code is unchanged, so this is
+  # expected to stop at kiro-acp signed-out until the rows payload of a signed-out tool carries an accounts array.
+  as-committed:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: cockpit-spi-tests
+        timeout-minutes: 30
+        uses: ./.github/actions/train-mac/cockpit-spi-tests
+        env:
+          TMPDIR: ${{ runner.temp }}/cockpit-spi-tests/tmp
+  # Diagnosis only, not a proof of this branch: the journey alone, with one line added to the runner's own copy of
+  # cli/internal/rows/build.go. It answers whether that line is all that is left between the journey and green.
+  journey-with-empty-accounts-patch:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Patch the runner's copy (never committed)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("cli/internal/rows/build.go")
+          text = path.read_text()
+          head = "func keepPlaces(in Input, before Established, row Row) (out []Account, kept bool) {\n"
+          assert text.count(head) == 1, "keepPlaces not found"
+          path.write_text(text.replace(head, head + "\tout = []Account{}\n"))
+          PY
+          git diff --stat
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build the canonical cockpit editions
+        shell: bash
+        run: |
+          npm ci --prefix desktop/cockpit --ignore-scripts
+          npm run build --prefix desktop/cockpit
+          npm run build:official --prefix desktop/cockpit
+          python3 desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - name: D726 reader journeys with the patched engine
+        timeout-minutes: 30
+        shell: bash
+        env:
+          MODELPLAN_READER_JOURNEY_CLI: ${{ runner.temp }}/modelplan-reader-journey
+          MODELPLAN_READER_JOURNEY_REGISTRY: ${{ github.workspace }}/cli/internal/quota/routes.registry.json
+        run: |
+          set -o pipefail
+          go -C cli build -tags modelplan_reader_journey -o "$MODELPLAN_READER_JOURNEY_CLI" ./cmd/modelplan
+          swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/journey-build" --jobs 2 \
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter D726ReaderRouteJourneys 2>&1 | tee "$RUNNER_TEMP/journey.log"
+          grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.D726ReaderRouteJourneys testD726_ConsentToRealReaderCardByRoute]' passed" "$RUNNER_TEMP/journey.log" \
+            || { echo "::error::D726ReaderRouteJourneys did not run and pass"; exit 1; }

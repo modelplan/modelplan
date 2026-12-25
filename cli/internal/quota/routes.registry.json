@@ -1772,7 +1772,7 @@
             "steps": [
               { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 70, "lastFailure": "parse_error", "withheldOnStart": true },
               { "answer": "recovered", "state": "current-one", "remainingPercent": 55 },
-              { "answer": "signed-out", "state": "failed-no-valid-reading-must-act", "lastFailure": "not_signed_in" }
+              { "answer": "signed-out", "state": "failed-no-information-no-action", "lastFailure": "not_signed_in", "settingsReason": "Not signed in" }
             ] }
         ]
       },
@@ -1832,7 +1832,7 @@
             "steps": [
               { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 75, "lastFailure": "parse_error", "withheldOnStart": true },
               { "answer": "recovered", "state": "current-one", "remainingPercent": 61 },
-              { "answer": "signed-out", "state": "failed-no-valid-reading-must-act", "lastFailure": "not_signed_in" }
+              { "answer": "signed-out", "state": "failed-no-information-no-action", "lastFailure": "not_signed_in", "settingsReason": "Not signed in" }
             ] }
         ]
       },

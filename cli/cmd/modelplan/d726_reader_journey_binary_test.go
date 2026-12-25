@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -86,12 +87,33 @@ type journeyStep struct {
 	Fallback bool
 	// Keychain is what the app hands over from this step on, when a sign-in changed the Keychain item.
 	Keychain string
+	// SettingsReason is how Settings names a subscription that left every surface (D943).
+	SettingsReason string
 }
 
-// showsNoNumber: no reading of this route is still valid, so the row names the cause and no number is
-// left (#3099: the runtime a refused saved sign-in hands over to is another permission, and it does
-// not inherit that sign-in's reading, #1725).
-func (s journeyStep) showsNoNumber() bool { return s.State == "failed-no-valid-reading-must-act" }
+// onNoSurface: a cause with nothing to do on a surface, such as signed out (D943): no surface has a row
+// or a member of the subscription, and Settings names why.
+func (s journeyStep) onNoSurface() bool { return s.State == "failed-no-information-no-action" }
+
+// showsNoNumber: no reading of this route is still valid, so no number is left (#3099: the runtime a
+// refused saved sign-in hands over to is another permission, and it does not inherit that sign-in's
+// reading, #1725).
+func (s journeyStep) showsNoNumber() bool {
+	return s.State == "failed-no-valid-reading-must-act" || s.onNoSurface()
+}
+
+// namedWithoutNumber is what the engine's row says after such a step. A row that is gone, or gone from
+// the surfaces for another reason, does not pass.
+func (s journeyStep) namedWithoutNumber(row rows.Row) bool {
+	if string(row.Reason.Code) != s.LastFailure {
+		return false
+	}
+	if !s.onNoSurface() {
+		return row.State == rows.StateNeedsAction
+	}
+	return len(row.Accounts) == 0 && !slices.Contains(row.Surfaces, rows.SurfaceDock) &&
+		slices.Contains(row.Surfaces, rows.SurfaceSettings) && row.Reason.Text.EN == s.SettingsReason
+}
 
 // journeyRow is the reader's row, nil when there is none.
 func journeyRow(all []rows.Row, reader string) *rows.Row {
@@ -239,7 +261,8 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 			if step.showsNoNumber() {
 				numbered = step.RemainingPercent == nil && step.Remaining == nil
 			}
-			if step.Answer == "" || !numbered || !states[step.State] || (step.LastFailure == "") != (step.State == "current-one") {
+			if step.Answer == "" || !numbered || !states[step.State] || (step.LastFailure == "") != (step.State == "current-one") ||
+				(step.SettingsReason != "") != step.onNoSurface() {
 				t.Fatalf("%s: invalid journey step: %+v", fixture.Fixture, step)
 			}
 		}
@@ -561,12 +584,12 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, creden
 		account := journeyReading(t, all, tc.Reader)
 		if step.showsNoNumber() {
 			row := journeyRow(all, tc.Reader)
-			if account == nil && row != nil && row.State == rows.StateNeedsAction && string(row.Reason.Code) == step.LastFailure &&
+			if account == nil && row != nil && step.namedWithoutNumber(*row) &&
 				requests() > before && (fallbacks() > fallbacksBefore) == step.Fallback {
 				p.stop(t)
 				return &previous // the next step still continues from the last reading
 			}
-			problem = "the row must name the cause and keep no number"
+			problem = fmt.Sprintf("the row must name the cause and keep no number: %+v", row)
 			continue
 		}
 		if account == nil {
