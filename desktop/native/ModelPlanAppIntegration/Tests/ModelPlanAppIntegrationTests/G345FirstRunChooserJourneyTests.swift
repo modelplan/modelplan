@@ -423,14 +423,14 @@ private actor G345Engine: EngineClient {
                        "every detected tool once, in the engine's order; undetected Gemini is not listed")
         for tool in ["claude", "codex", "cursor", "zai"] {
             XCTAssertFalse(try find("scope.firstRun.row." + tool, in: window, as: NSView.self).isHiddenOrHasHiddenAncestor)
-            guard tool != "zai" else { continue }
-            // FR-9-11: a tool with no system prompt says it is detected and read without asking; a Keychain login says macOS asks once.
-            let reads = try text("scope.firstRun.reads." + tool, in: window)
-            XCTAssertEqual(reads, tool == "claude" ? FirstRunCopy.keychainLine.english : FirstRunCopy.detected.english)
+            guard tool != "zai", tool != "claude" else { continue }
+            // FR-9-11: a tool with no system prompt says it is detected and read without asking.
+            XCTAssertEqual(try text("scope.firstRun.reads." + tool, in: window), FirstRunCopy.detected.english)
         }
         XCTAssertNil(views(try XCTUnwrap(window.contentView)).first { $0.accessibilityIdentifier() == "scope.firstRun.reads.zai" },
                      "a login that is not read does not describe a read")
-        XCTAssertTrue(try text("scope.firstRun.reads.claude", in: window).contains("Keychain"), "Claude Code says macOS may ask for the Keychain")
+        XCTAssertNil(views(try XCTUnwrap(window.contentView)).first { $0.accessibilityIdentifier() == "scope.firstRun.reads.claude" },
+                     "#2990: a signed-out Claude Code never also says its login is in the Keychain")
         XCTAssertEqual(try text("scope.firstRun.reads.codex", in: window), FirstRunCopy.detected.english)
         XCTAssertEqual(try text("scope.firstRun.status.claude", in: window), "Not signed in to Claude Code. ModelPlan reads it after you sign in.", "G3-38: signed-out Claude Code says so, in the one shared sentence")
         XCTAssertTrue(try text("scope.firstRun.status.zai", in: window).contains("Paste a Zhipu / Z.ai API key"), "D52: listed, not read; owner 11-22: the pasted key is offered")
@@ -475,7 +475,8 @@ private actor G345Engine: EngineClient {
         XCTAssertEqual(try text("scope.firstRun.import", in: window).contains("设置 › 数据与隐私"), true, "the merged small print points to Data & Privacy")
         XCTAssertEqual(try text("scope.firstRun.reads.codex", in: window), "本机已检测到 · 无需授权")
         XCTAssertEqual(try text("scope.firstRun.status.claude", in: window), "未登录 Claude Code。登录后会自动读取。")
-        XCTAssertTrue(try text("scope.firstRun.reads.claude", in: window).contains("钥匙串"))
+        XCTAssertNil(views(try XCTUnwrap(window.contentView)).first { $0.accessibilityIdentifier() == "scope.firstRun.reads.claude" },
+                     "#2990: signed out, so no Keychain line beside it")
         // Settings > Data & Privacy states the same reason on the tool's paths (G3-38 A).
         // The Settings window applies the committed language to this view when it renders
         // (SettingsWindowController.swift:315); the detached view keeps its English fallback until then.

@@ -430,6 +430,7 @@
           "NativeShellBatchTests",
           "NightOnlyCockpitTests",
           "NormalEntryActivityTests",
+          "ReaderKeyNormalEntryTests",
           "SettingsEntryJourneyTests",
           "SettingsPluginsRefreshTests",
           "TEApprovedBehaviourTests",
@@ -490,6 +491,7 @@
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",
+          "ReaderKeyNormalEntryTests",
           "SettingsFrameWindowServerTests",
           "TEGlanceMountTests",
           "ZaiMarkSwitchTests"

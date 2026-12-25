@@ -18,6 +18,15 @@ export function pendingTools(c: TE) {
   return [...list, ...c.detected.filter(tool => tool.detected && !tool.historyConsentPending && !c.rows.some(row => row.row.id === tool.id))];
 }
 
+/** consent-later of the Glance state table (D943): a tool waits while another is allowed, so the Glance lists no waiting one,
+ * whether or not the allowed one has a column at this moment. A declared plan is no tool. */
+export function laterConsent(c: TE) {
+  const rows = (c.glance ? c.model?.data.projection.rows : undefined)?.filter(row => row.kind === 'tool') ?? [];
+  const allowed = rows.filter(row => ['allowed', 'implicit', 'not_required', 'retired'].includes(row.consent));
+  return allowed.length > 0 && (allowed.length < rows.length ||
+    c.detected.some(tool => tool.detected && !rows.some(row => row.id === tool.id)));
+}
+
 export function consentTool(c: TE) {
   return pendingTools(c).find(tool => c.scope === 'consent:' + tool.id);
 }

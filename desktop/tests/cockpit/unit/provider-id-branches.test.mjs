@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {capture,withoutDeadlines} from '../fixture.mjs';
 import {providerCatalogue} from '../../../cockpit/.tmp/compiled/generated/providers.js';
-import {unavailableZCodeMember} from '../../../cockpit/.tmp/compiled/src/members.js';
 import {calendarFromCockpit} from '../../../cockpit/.tmp/compiled/src/calendar-data.js';
 import {calendarModel} from '../../../cockpit/.tmp/compiled/src/calendar-model.js';
 import {teConsentWords} from '../../../cockpit/.tmp/compiled/src/strings/te/consent.js';
@@ -26,11 +25,6 @@ function single(id){
  data.details={version:1,sources:[],subscriptions:[],sessions:[],sessionCoverage:'unavailable',alerts:[],resetEvents:[],peaks:[]};
  return data;
 }
-
-test('only the ZCode row keeps an unavailable established station',()=>{
- const account={route:'unknown',valueState:'none',windows:[]};
- for(const id of ids)assert.equal(unavailableZCodeMember({id},account),id==='zai',id);
-});
 
 test('the calendar data knows peak rules for the ZCode row alone',()=>{
  for(const id of ids)assert.equal(calendarFromCockpit(single(id),NOW).peakRules,id==='zai'?'yes':'no',id);
@@ -63,5 +57,15 @@ test('the history disclosure names the ZCode database for the ZCode tool alone',
    subscriptionPending:{id,action:'history'}},'en');
   const value=id==='zai'?`${details} (~/.zcode/cli/db/db.sqlite)`:details;
   assert.ok(body.includes(`<dd>${escaped(value)}</dd>`),id);
+ }
+});
+
+test('D943: a tool that is not open says so in Subscriptions, without the "?" and without a retry',()=>{
+ for(const id of ids){
+  const tool={id,name:'Tool',plan:'',last:'',location:'',attached:true,status:'not-open',reasonLabel:'Open Tool to read the quota',routes:['local'],actions:['retry']};
+  const {body}=subscriptionPanel(()=>{}).render({subscriptionTools:[tool]},'en');
+  assert.ok(body.includes('Open Tool to read the quota'),id);
+  assert.ok(body.includes('<i aria-hidden="true">·</i>')&&!body.includes('<i aria-hidden="true">?</i>'),id);
+  assert.ok(!body.includes(teSubscriptionWords.en.retry),id);
  }
 });

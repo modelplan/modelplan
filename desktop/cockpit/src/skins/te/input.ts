@@ -3,6 +3,7 @@ import { teParams } from '../../../generated/te-params.js';
 import { dialAngle } from './controls.js';
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
+import { hiddenState } from '../../members.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
@@ -181,7 +182,9 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   else if (action === 'subscriptions') {
     // "Another tool, or an API key" (data-general) is always the general screen, never one found tool's row.
     const general = button?.dataset.general !== undefined;
-    const first = !c.glance && !c.rows.length && c.scope === 'all' ? pendingTools(c)[0] : undefined;
+    // With something hidden the list is the answer, so no detected tool's own row is opened instead.
+    const first = !c.glance && !c.rows.length && c.scope === 'all' &&
+      !(c.model && hiddenState(c.model.data, c.detected)) ? pendingTools(c)[0] : undefined;
     const tool = general ? undefined : consentTool(c)?.id ?? selected?.row.id ?? first?.id;
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
     else c.actions.action('openSettingsSubscriptions');
