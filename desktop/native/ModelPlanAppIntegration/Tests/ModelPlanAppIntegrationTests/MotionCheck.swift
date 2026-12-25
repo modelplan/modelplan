@@ -27,11 +27,11 @@ struct MotionCheck {
     verdicts.append(between ? .moved : measured.allSatisfy({ $0 < motion }) ? .jumped : .held)
   }
 
-  /// For the failure message: every try's verdict and the gaps between its samples.
+  /// For the failure message: every try's verdict, its longest gap and all the gaps between its samples.
   var report: String {
     func milliseconds(_ duration: Duration) -> Int { Int((duration / Duration.milliseconds(1)).rounded()) }
     let tries = zip(verdicts, gaps).enumerated().map { index, seen in
-      "try \(index + 1) \(seen.0), gaps in ms \(seen.1.map(milliseconds))"
+      "try \(index + 1) \(seen.0), longest gap \(milliseconds(seen.1.max() ?? .zero)) ms, gaps \(seen.1.map(milliseconds))"
     }
     return "motion of \(milliseconds(motion)) ms; " + tries.joined(separator: "; ")
   }
