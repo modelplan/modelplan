@@ -692,7 +692,8 @@
           "cli/internal/quota/antigravity_agy_test.go"
         ],
         "allowedDifferences": [
-          "The CLI is a fallback only after the runtime reader is unavailable; interactive turns are forbidden."
+          "The CLI is a fallback only after the runtime reader is unavailable; interactive turns are forbidden.",
+          "Order: the language server is asked first and the CLI only when it gives no figures, which is Pulse's order (D563), not a CLI-only read as in the primary reference; a CLI reading carries no plan name (#3172 G1)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1330,7 +1331,8 @@
         ],
         "allowedDifferences": [
           "The app's own credential agent handles Keychain consent without writing or renewing tokens.",
-          "No token cache, refresh or CLI delegation: CodexBar's own copy of the token is not taken."
+          "No token cache, refresh or CLI delegation: CodexBar's own copy of the token is not taken.",
+          "After a good read, a window of the same subscription that the answer no longer lists stays, marked old, until its reset or 24 hours; Pulse replaces the whole set. A partial answer should not blank a limit, so a withdrawn window is visible for that long (#3171 C13)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -2115,9 +2117,9 @@
         "decision": "#3166"
       },
       {
-        "behaviour": "a failed read keeps its back-off for automatic reads, and for a requested one when it stopped at the sign-in or Keychain",
-        "reason": "the failure back-off stays, and the Keychain is opened no more often than before",
-        "decision": "#3166"
+        "behaviour": "a failed read keeps its back-off for automatic reads, and for a requested one when it stopped at the sign-in or Keychain; a returned network after a network failure or timeout, or a new sign-in after a failed one, ends it at the five-minute floor",
+        "reason": "the failure back-off stays, and the Keychain is opened no more often than before; Pulse asks again on its next tick and at once when the network returns",
+        "decision": "#3166, #3219"
       }
     ]
   },

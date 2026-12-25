@@ -111,9 +111,13 @@ func TestCopilotEnvironmentAndAuthHold(t *testing.T) {
 	bin, log := fakeCopilot(t)
 	t.Setenv("MODELPLAN_COPILOT", bin)
 	ctx := WithCopilotAccess(context.Background(), CopilotAccess{Allowed: true, LoginGeneration: strings.Repeat("a", 64)})
-	collectCopilot(ctx, nil, cache, now.Add(time.Hour))
+	collectCopilot(ctx, nil, cache, now.Add(9*time.Minute))
 	if _, err := os.Stat(log); !os.IsNotExist(err) {
-		t.Fatal("expired login retried without tool change")
+		t.Fatal("expired login retried inside its back-off")
+	}
+	// #3219: after the back-off the same sign-in is tried again; it is not held for good.
+	if e := collectCopilot(ctx, nil, cache, now.Add(10*time.Minute)); e.Status != "ok" {
+		t.Fatal(e)
 	}
 	ctx = WithCopilotAccess(context.Background(), CopilotAccess{Allowed: true, LoginGeneration: strings.Repeat("b", 64)})
 	if e := collectCopilot(ctx, nil, cache, now.Add(time.Hour)); e.Status != "ok" {
@@ -338,23 +342,15 @@ func TestCopilotLegacyNativeRecoveryKeepsBackoff(t *testing.T) {
 	if !bytes.Equal(before, after) {
 		t.Fatal("auth recovery bypassed backoff")
 	}
-	// The dispatcher retains its own thirty-minute failure backoff even when
-	// the runtime's shorter gate has expired.
-	if err := RefreshNative(ctx, p, now.Add(39*time.Minute)); err != nil {
+	// #3219 (P3): the dispatcher waits the runtime's own ten minutes, not a fixed thirty.
+	if err := RefreshNative(ctx, p, now.Add(20*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	after, _ = os.ReadFile(log)
-	if !bytes.Equal(before, after) {
-		t.Fatal("shared native backoff bypassed")
-	}
-	if err := RefreshNative(ctx, p, now.Add(40*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if st := copilotNativeStatus(t, p, now.Add(40*time.Minute)); st.Status != "ok" {
+	if st := copilotNativeStatus(t, p, now.Add(20*time.Minute)); st.Status != "ok" {
 		t.Fatal(st)
 	}
 	s := loadCopilotState(p.Cache)
-	if s.Good == nil || !s.Good.ObservedAt.Equal(now.Add(40*time.Minute)) || s.Availability != "ok" {
+	if s.Good == nil || !s.Good.ObservedAt.Equal(now.Add(20*time.Minute)) || s.Availability != "ok" {
 		t.Fatal(s)
 	}
 }

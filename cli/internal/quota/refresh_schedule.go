@@ -24,8 +24,8 @@ type ScopeRefreshPlan struct {
 	Admitted      bool
 	BudgetKnown   bool
 	PolicyPending bool
-	// Early: a new sign-in or grant ended this reader's failure back-off (G3-103), so a
-	// scheduler pace left over from that failure no longer applies.
+	// Early: a new sign-in or grant (G3-103) or a returned network (#3219) ended this reader's wait,
+	// so a scheduler pace left over from that failure no longer applies.
 	Early bool
 	// KeychainTemporary: this reader's newest result was a temporary Keychain failure.
 	KeychainTemporary bool
@@ -79,18 +79,13 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	case consent.Runtime:
 		if definition.Tool == "codex" {
 			plan.Admitted = !CodexAccountOff() && p.Cache != ""
-			next, err := codexRefreshNextFor(p.Cache, false)
+			d, err := codexRefreshDeadlines(p)
 			if err != nil {
 				plan.BudgetKnown = false
 				return plan, nil
 			}
-			plan.At = laterRefreshTime(now, next)
-			manual, err := codexRefreshNextFor(p.Cache, true)
-			if err != nil {
-				plan.BudgetKnown = false
-				return plan, nil
-			}
-			manual = laterRefreshTime(now, manual)
+			plan.At, plan.Early = laterRefreshTime(now, d.auto), d.early
+			manual := laterRefreshTime(now, d.manual)
 			plan.ManualAt = &manual
 			return plan, nil
 		}
@@ -121,56 +116,56 @@ func PlanScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	if !plan.Admitted {
 		return plan, nil
 	}
-	switch provider := definition.Tool; provider {
-	case "zai", "kiro", "copilot", "antigravity":
+	saved := false
+	if reader.Managed != nil {
+		grant, ok := p.ReaderAccessGrant(definition.Tool)
+		saved = ok && grant.SavedLogin
+	}
+	if !saved {
+		if p.Cache == "" {
+			return plan, errors.New("reader budget unavailable")
+		}
 		var previous codexbarEntry
 		if capture := loadNative(p.Cache); capture != nil {
 			for _, entry := range capture.Providers {
-				if entry.Provider == provider {
+				if entry.Provider == definition.Tool {
 					previous = entry
 					break
 				}
 			}
 		}
-		var auto, manual time.Time
-		var err error
-		if provider == "zai" {
-			auto, manual, err = zaiRefreshDeadlines(p, previous)
-		} else {
-			auto, manual, err = runtimeRefreshDeadlines(p, provider, previous)
-		}
-		plan.BudgetKnown = err == nil
-		plan.At = laterRefreshTime(now, auto)
+		d, err := legacyRefreshDeadlines(p, definition.Tool, previous)
+		// A budget shared with another reader (Kimi) holds an explicit refresh too.
+		auto, known := readerGatesNext(p.Cache, definition.Tool, d.auto, false)
+		manual, _ := readerGatesNext(p.Cache, definition.Tool, d.manual, false)
+		plan.BudgetKnown = err == nil && known
+		plan.At, plan.Early = laterRefreshTime(now, auto), d.early
 		manual = laterRefreshTime(now, manual)
 		plan.ManualAt = &manual
 		return plan, nil
 	}
-	next := time.Time{}
 	early := false
-	if reader.Managed != nil {
-		if grant, ok := p.ReaderAccessGrant(definition.Tool); ok && grant.SavedLogin {
-			state, err := loadReaderState(p.Cache, definition.Tool)
-			if err != nil {
-				plan.BudgetKnown = false
-				return plan, nil
-			}
-			next = state.deadline(p, now)
-			plan.KeychainTemporary = state.keychainTemporary()
-			if at, ok := state.manualRetryAt(p.Cache, definition.Tool); ok {
-				// A shared budget (Kimi) holds an explicit refresh too.
-				if gated, known := readerGatesNext(p.Cache, definition.Tool, laterRefreshTime(now, at), false); known {
-					plan.ManualAt = &gated
-				}
-			}
-			// G3-103 (#911): a new sign-in or grant ends a failure back-off. The desktop plans the
-			// read at the five-minute floor, any provider Retry-After and the reader-attempt gate,
-			// behind the shared gates, as the locked read admits it (macrev2-942-1).
-			if earlyAt, ok := state.earlyAt(p, definition.Tool, grant); ok && next.After(earlyAt) {
-				early = true
-				plan.Early = true
-				next = earlyAt
-			}
+	grant, _ := p.ReaderAccessGrant(definition.Tool)
+	state, err := loadReaderState(p.Cache, definition.Tool)
+	if err != nil {
+		plan.BudgetKnown = false
+		return plan, nil
+	}
+	next := state.deadline(p, now)
+	plan.KeychainTemporary = state.keychainTemporary()
+	if at, ok := state.manualRetryAt(p.Cache, definition.Tool); ok {
+		// A shared budget (Kimi) holds an explicit refresh too.
+		if gated, known := readerGatesNext(p.Cache, definition.Tool, laterRefreshTime(now, at), false); known {
+			plan.ManualAt = &gated
 		}
+	}
+	// G3-103 (#911): a new sign-in or grant ends a failure back-off. The desktop plans the
+	// read at the five-minute floor, any provider Retry-After and the reader-attempt gate,
+	// behind the shared gates, as the locked read admits it (macrev2-942-1).
+	if earlyAt, ok := state.earlyAt(p, definition.Tool, grant); ok && next.After(earlyAt) {
+		early = true
+		plan.Early = true
+		next = earlyAt
 	}
 	var budgetKnown bool
 	next, budgetKnown = readerGatesNext(p.Cache, definition.Tool, next, !early)
@@ -203,78 +198,143 @@ func laterRefreshTime(a, b time.Time) time.Time {
 	return a.UTC()
 }
 
-// zaiRefreshDeadlines joins the native and typed legacy clocks before applying
-// the shared dispatch policy. Typed state belongs only to the configured route.
-func zaiRefreshDeadlines(p Paths, previous codexbarEntry) (auto, manual time.Time, err error) {
+// When a reader reads again after its last attempt: one rule for every tool (#3219).
+//   - A refresh the user asks for waits for the five-minute floor alone.
+//   - A network that returned ends the wait after a network failure or a timeout.
+//   - A new or repeated sign-in, or a new key, ends any wait.
+//   - Every failure, an expired sign-in too, is tried again after its back-off.
+//
+// A signal moves the read up to the floor, never before it, and a Retry-After outlasts all of them.
+// The plan, the due check and the locked dispatcher ask the same rule. Saved-login readers keep
+// their own state file and take the signals through readerState.earlyAt.
+
+// readDeadlines are when an automatic and a requested read may go. early: a signal ended the wait.
+type readDeadlines struct {
+	auto, manual time.Time
+	early        bool
+	// unrecorded: no shared file holds an attempt, so a reader with a state file of its own decides by that.
+	unrecorded bool
+}
+
+func (d readDeadlines) next(manual bool) time.Time {
+	if manual {
+		return d.manual
+	}
+	return d.auto
+}
+
+// endsWait: something happened after the attempt at last that makes its wait pointless.
+func (p Paths) endsWait(last time.Time, code string, signInChanged bool) bool {
+	return !last.IsZero() && (signInChanged || (code == "network" || code == "timeout") && p.NetworkReturnedAt.After(last))
+}
+
+// readAgain applies the rule to a reader that would otherwise wait until next.
+func (p Paths) readAgain(next, last time.Time, code string, signInChanged bool, server *time.Time) readDeadlines {
+	d := readDeadlines{auto: next, manual: next}
+	if last.IsZero() {
+		return d
+	}
+	floor := last.Add(readerFloor)
+	d.manual = minDeadline(next, floor)
+	if floor.Before(next) && p.endsWait(last, code, signInChanged) {
+		d.auto, d.early = floor, true
+	}
+	if server != nil {
+		d.auto, d.manual = laterRefreshTime(d.auto, *server), laterRefreshTime(d.manual, *server)
+	}
+	return d
+}
+
+// legacyRefreshDeadlines applies the rule to a reader whose reservation is its reader-attempt file.
+func legacyRefreshDeadlines(p Paths, provider string, previous codexbarEntry) (readDeadlines, error) {
+	if provider == zaiVendor {
+		return zaiRefreshDeadlines(p, previous)
+	}
+	next, err := legacyNativeNext(p.Cache, provider, previous)
+	if err != nil {
+		return readDeadlines{}, err
+	}
+	budget, err := readReaderAttempt(p.Cache, provider)
+	if err != nil {
+		return readDeadlines{}, err
+	}
+	if next.IsZero() {
+		return readDeadlines{unrecorded: true}, nil
+	}
+	var typedAttempt time.Time
+	code := previous.ErrorCode
+	switch provider {
+	case "copilot":
+		s := loadCopilotState(p.Cache)
+		next, typedAttempt, code = laterRefreshTime(next, s.NextAt), s.AttemptAt, s.ErrorCode
+	case "antigravity":
+		if antigravityRetryDue(p) {
+			return readDeadlines{}, nil
+		}
+		s := loadAntigravityState(p.Cache)
+		next, typedAttempt, code = laterRefreshTime(next, s.NextAt), s.AttemptAt, s.ErrorCode
+	}
+	// A reservation of an older version has no attempt time and keeps its full hold.
+	var last time.Time
+	if budget.AttemptAt != nil {
+		last = laterRefreshTime(*budget.AttemptAt, typedAttempt)
+	}
+	return p.readAgain(next, last, code, pastedKeyChanged(p, provider, previous), budget.ServerUntil), nil
+}
+
+// zaiRefreshDeadlines joins the native and typed clocks. Typed state belongs only to the configured
+// route. ZCode's own files may be read a minute after they changed while a reading of them is kept
+// (zcodeGenerationRetryAt), and a requested retry of a failure waits explicitReaderSpacing.
+func zaiRefreshDeadlines(p Paths, previous codexbarEntry) (readDeadlines, error) {
 	budget, err := readReaderAttempt(p.Cache, "zai")
 	if err != nil {
-		return time.Time{}, time.Time{}, err
+		return readDeadlines{}, err
 	}
-	local, err := legacyNativeNext(p.Cache, "zai", previous)
+	next, err := legacyNativeNext(p.Cache, "zai", previous)
 	if err != nil {
-		return time.Time{}, time.Time{}, err
+		return readDeadlines{}, err
 	}
 	last, code := previous.ObservedAt, previous.ErrorCode
 	if previous.Withheld {
 		last = time.Time{}
 	}
+	changed := pastedKeyChanged(p, zaiVendor, previous) || budget.Route != "" && budget.Route != zaiSelectedSource(p)
 	if legacyConfigRoute(p, "zai") && !pastedGLMKeyRoute(p) {
 		state := loadZaiConfigState(p.Cache)
-		local = laterRefreshTime(local, state.NextAt)
+		next = laterRefreshTime(next, state.NextAt)
 		last, code = state.AttemptAt, state.ErrorCode
+		changed = changed || zcodeGenerationMoved(p, state) || zcodeSignedInAgain(p, state)
 		if at, moved := zcodeGenerationRetryAt(p); moved {
-			local = at
+			next = at
 		}
 	}
 	if at, ok := zaiPassedKeyRetryAt(p, budget); ok {
-		local = at
+		next = at
 	}
-	return budget.deadline(local, last, code, false), budget.deadline(local, last, code, true), nil
+	return p.explicitReadAgain(next, last, code, changed, budget), nil
 }
 
-// runtimeRefreshDeadlines combines the outer reservation and typed runtime
-// deadline. A manual retry can replace only its own completed local failure.
-// Old reservations without an attempt timestamp still carry their full hold.
-func runtimeRefreshDeadlines(p Paths, provider string, previous codexbarEntry) (auto, manual time.Time, err error) {
-	auto, err = legacyNativeNext(p.Cache, provider, previous)
-	if err != nil {
-		return time.Time{}, time.Time{}, err
+// explicitReadAgain is the rule for the two readers whose failures a user may retry sooner than the
+// floor: Codex and GLM (explicitReaderSpacing).
+func (p Paths) explicitReadAgain(next, last time.Time, code string, signInChanged bool, budget readerAttempt) readDeadlines {
+	if budget.AttemptAt != nil {
+		last = *budget.AttemptAt
 	}
-	var typedAttempt time.Time
-	switch provider {
-	case "copilot":
-		s := loadCopilotState(p.Cache)
-		auto = laterRefreshTime(auto, s.NextAt)
-		typedAttempt = s.AttemptAt
-	case "antigravity":
-		if antigravityRetryDue(p) {
-			return time.Time{}, time.Time{}, nil
-		}
-		s := loadAntigravityState(p.Cache)
-		auto = laterRefreshTime(auto, s.NextAt)
-		typedAttempt = s.AttemptAt
+	d := p.readAgain(next, last, code, signInChanged, budget.ServerUntil)
+	if budget.AttemptAt == nil && code == "http_429" {
+		d = readDeadlines{auto: next, manual: next} // older caches combined the server hold and the local deadline
 	}
-	budget, err := readReaderAttempt(p.Cache, provider)
-	if err != nil {
-		return time.Time{}, time.Time{}, err
-	}
-	manual = auto
-	if budget.AttemptAt != nil && budget.LocalFailure &&
-		(provider == "kiro" || budget.AttemptAt.Equal(typedAttempt)) {
-		manual = minDeadline(auto, budget.AttemptAt.Add(5*time.Minute))
-	}
-	if budget.ServerUntil != nil {
-		auto = laterRefreshTime(auto, *budget.ServerUntil)
-		manual = laterRefreshTime(manual, *budget.ServerUntil)
-	}
-	return auto, manual, nil
+	d.manual = budget.deadline(d.manual, last, code, true)
+	return d
 }
 
-func runtimeRetryDeadline(next, last time.Time, code string) time.Time {
-	if !last.IsZero() && localReaderFailure(code) {
-		return minDeadline(next, last.Add(5*time.Minute))
+// pastedKeyChanged: a key the user saved in ModelPlan took the place of the one last read.
+func pastedKeyChanged(p Paths, provider string, previous codexbarEntry) bool {
+	if !ManualKeyProvider(provider) {
+		return false
 	}
-	return next
+	_, saved, err := p.pastedKey(provider)
+	return err == nil && saved && previous.ManualKeyGeneration != manualKeyGenerations(p.Cache)[provider]
 }
 
 func minDeadline(a, b time.Time) time.Time {

@@ -2,6 +2,7 @@
 package quota
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -158,9 +159,16 @@ done
 		f := readAgainZCode(t, consent.ScopeZaiAccountUsageSavedLogin)
 		grantZCodeKeychain(t, "allow") // the sign-in's own choice; this store never asks the Keychain
 		f.SignIn = func() {
-			review1284Edit(t, dir, "credentials.json", func(m map[string]any) {
-				m["oauth:zai:user_info"] = zcodeTestEncrypt(t, `{"user_id":"`+zcodeIdentityCanary+`","name":"again"}`, zcodeTestSecret)
-			})
+			// The same account again: ZCode seals its store anew, and the account does not move.
+			path := filepath.Join(dir, "credentials.json")
+			store := map[string]string{}
+			b, _ := os.ReadFile(path)
+			_ = json.Unmarshal(b, &store)
+			for name, v := range store {
+				store[name] = zcodeTestEncrypt(t, zcodeDecrypt(v, zcodeTestSecret), zcodeTestSecret)
+			}
+			b, _ = json.Marshal(store)
+			readAgainWrite(t, path, string(b), 0o600)
 		}
 		return f
 	},

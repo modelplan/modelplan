@@ -289,7 +289,23 @@ func (s *readerState) earlyAt(p Paths, provider string, g ReaderGrant) (time.Tim
 		return s.unlockNext(p.Cache, provider)
 	}
 	next, ok := s.earlyNext(p.Cache, provider)
-	return next, ok && s.earlyEligible(p, provider, g)
+	return next, ok && (s.earlyEligible(p, provider, g) || s.networkFailureEnded(p))
+}
+
+// networkFailureEnded: the newest attempt failed without a network that has since returned (#3219).
+// A rate limit keeps its own wait.
+func (s *readerState) networkFailureEnded(p Paths) bool {
+	ended := false
+	for _, e := range s.Entries {
+		if e.LastFailure == nil {
+			continue
+		}
+		if e.LastFailure.Code == "http_429" {
+			return false
+		}
+		ended = ended || e.AttemptedAt.Equal(s.AttemptedAt) && p.endsWait(s.AttemptedAt, e.LastFailure.Code, false)
+	}
+	return ended && s.Failures > 0
 }
 
 // keychainTemporary is the CredentialReadState of a temporary Keychain failure.

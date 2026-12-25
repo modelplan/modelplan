@@ -49,7 +49,7 @@ Runtime version reviewed: **none installed or observed**. The Panel/source pins 
 The local `--version` probe checks compatibility and does not spend the quota attempt. An admitted
 `agy` usage subprocess counts as a dispatch as soon as it starts, even if it exits without a reply.
 
-The wrapper preserves a five-minute attempt floor, ten-minute success cadence and 10/20/40/60-minute failure backoff. HTTP 401/403 ends this call; a verified nonempty login generation can hold the expired-login state until recovery. Legacy unbound dispatch may retry after backoff, so no unconditional durable auth-stop claim is made.
+The wrapper preserves a five-minute attempt floor, ten-minute success cadence and 10/20/40/60-minute failure backoff. The dispatcher waits that same backoff. HTTP 401/403 ends this call; an expired sign-in is tried again after the backoff like any other failure (#3219), so no durable auth-stop claim is made. A requested refresh waits only for the five-minute floor or a Retry-After, after a success too, and a returned network ends the wait after a network failure or a timeout at that floor.
 
 ## Tests
 

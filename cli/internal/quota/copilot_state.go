@@ -271,16 +271,12 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 		return copilotCachedEntry(s, now, access.LoginGeneration)
 	}
 	next := s.NextAt
-	if IsManualRefresh(ctx) {
-		next = runtimeRetryDeadline(next, s.AttemptAt, s.ErrorCode)
+	if dispatcherDecided(ctx) {
+		next = time.Time{}
+	} else if IsManualRefresh(ctx) {
+		next = Paths{}.readAgain(next, s.AttemptAt, s.ErrorCode, false, nil).manual
 	}
 	if now.Before(next) || now.Before(s.AttemptAt.Add(5*time.Minute)) {
-		return copilotCachedEntry(s, now, access.LoginGeneration)
-	}
-	// A supplied generation permits an authentication hold until a proven tool
-	// state change/Settings Retry. Legacy dispatch has no generation handoff:
-	// retry only after its persisted adaptive backoff, never hold it forever.
-	if s.Availability == "expired_login" && access.LoginGeneration != "" && s.LoginGeneration == access.LoginGeneration {
 		return copilotCachedEntry(s, now, access.LoginGeneration)
 	}
 	if s.LoginGeneration != access.LoginGeneration {

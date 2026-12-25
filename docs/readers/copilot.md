@@ -114,6 +114,6 @@ Existing test references are pinned to the reviewed implementation, not new exec
 ## Known gaps and unknowns
 
 - Runtime version reviewed: none. SDK commit and protocol 3 do not identify a reviewed executable or certify startup/auth side effects, no writes/prompts, no token renewal, no paid calls or inner HTTP request limits.
-- A nonempty verified login generation can hold expired_login until the generation changes. Legacy unbound reads retry after persisted backoff. Neither synthetic branch certifies a durable response to an HTTP 401/403 hidden inside the runtime.
+- An expired sign-in is tried again after the runtime's own persisted backoff (10/20/40/60 minutes), which the dispatcher now follows instead of a fixed 30 minutes; a requested refresh waits only for the five-minute floor (#3219). Copilot gives no sign that the user signed in again, so that is found by a requested refresh or after the backoff. Neither synthetic branch certifies a durable response to an HTTP 401/403 hidden inside the runtime.
 - Reference HTTP quota fields and plan semantics may differ from account.getQuota. Current synthetic RPC fixtures are compatibility proof only; owner-shaped runtime L2 and native Keychain/prompt evidence are not-run.
 - Public source/reference behavior is not a guarantee of server-side no-write/no-charge effects. Catalogue enablement requires the card’s red lines and L2; creating this document supplies neither permission nor a pass.

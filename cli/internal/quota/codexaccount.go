@@ -501,26 +501,27 @@ func IsManualRefresh(ctx context.Context) bool {
 	return v
 }
 
-// codexRefreshNextFor applies the shared spacing and upstream hold to Codex.
-func codexRefreshNextFor(cache string, manual bool) (time.Time, error) {
-	next, err := codexRefreshNext(cache)
+// codexRefreshDeadlines applies the shared rule and the upstream hold to Codex.
+func codexRefreshDeadlines(p Paths) (readDeadlines, error) {
+	next, err := codexRefreshNext(p.Cache)
 	if err != nil {
-		return next, err
+		return readDeadlines{}, err
 	}
-	budget, err := readReaderAttempt(cache, "codex")
+	budget, err := readReaderAttempt(p.Cache, "codex")
 	if err != nil {
-		return time.Time{}, err
+		return readDeadlines{}, err
 	}
 	var last time.Time
 	var code string
 	state, _ := consent.Current()
-	if snapshot := loadCurrentAccount(cache, state); snapshot != nil {
+	snapshot := loadCurrentAccount(p.Cache, state)
+	if snapshot != nil {
 		last = snapshot.ObservedAt
 		if snapshot.Status != "ok" {
 			code = snapshot.failureCode()
 		}
 	}
-	return budget.deadline(next, last, code, manual), nil
+	return p.explicitReadAgain(next, last, code, snapshot.loginChanged(CodexLoginGeneration(CodexHome())), budget), nil
 }
 
 // codexRPCErrorCode names the class of a JSON-RPC error from Codex's app-server with a fixed
@@ -687,8 +688,8 @@ func AccountDue(cache string, now time.Time) bool {
 	if off() || cache == "" {
 		return false
 	}
-	next, err := codexRefreshNextFor(cache, false)
-	return err == nil && !now.Before(next)
+	d, err := codexRefreshDeadlines(Paths{Cache: cache})
+	return err == nil && !now.Before(d.auto)
 }
 
 // CodexAccountOff: MODELPLAN_CODEX_ACCOUNT=off keeps the CLI to the session logs.
@@ -751,9 +752,9 @@ func refreshAccountNow(ctx context.Context, cache string, resolve func(context.C
 		return ""
 	}
 	ctx = WithManualRefresh(ctx)
-	if next, err := codexRefreshNextFor(cache, true); err == nil && now.Before(next) {
+	if d, err := codexRefreshDeadlines(Paths{Cache: cache}); err == nil && now.Before(d.manual) {
 		blackboxSkip(ctx, cache, "codex", "none", "too_soon")
-		at := next.UTC()
+		at := d.manual.UTC()
 		r.Status, r.NextAt, r.Reason = "too_soon", &at, failure()
 		return r
 	}
@@ -980,11 +981,11 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return fmt.Errorf("another refresh is running: %w", consent.ErrReaderBusy)
 	}
 	defer unlock()
-	next, err := codexRefreshNextFor(cache, IsManualRefresh(ctx))
+	deadlines, err := codexRefreshDeadlines(paths)
 	if err != nil {
 		return err
 	}
-	if now.Before(next) {
+	if now.Before(deadlines.next(IsManualRefresh(ctx))) {
 		bb.Skip("not_due")
 		return nil
 	}
