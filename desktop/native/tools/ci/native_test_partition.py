@@ -145,6 +145,50 @@ def unstable_problems(root: Path, manifest: dict) -> list[str]:
     return [f"{UNSTABLE_PATH}: {name} is no GUI class of app-integration" for name in sorted(set(entries) - gui)]
 
 
+LEFT_OUT_PATH = "desktop/native/tools/ci/gui-left-out.json"
+
+
+def left_out_entries(data: object) -> dict[str, dict[str, str]]:
+    """What the pull request Mac job may leave out (#3053): skips by test, classes by build flag, a reason each."""
+    if not isinstance(data, dict) or data.get("schemaVersion") != 1 or set(data) - {"_comment"} != {"schemaVersion", "skips", "buildFlags"}:
+        raise PartitionError(f"{LEFT_OUT_PATH}: needs schemaVersion 1, skips and buildFlags, and nothing else")
+    for key, shape in (("skips", r"\w+/test\w*"), ("buildFlags", r"MODELPLAN_\w+")):
+        entries = data[key]
+        if not isinstance(entries, dict):
+            raise PartitionError(f"{LEFT_OUT_PATH}: {key} is no object")
+        for name, reason in entries.items():
+            if not re.fullmatch(shape, name) or not isinstance(reason, str) or not reason.strip():
+                raise PartitionError(f"{LEFT_OUT_PATH}: {key}: {name} is no valid name or has no reason")
+    return {"skips": data["skips"], "buildFlags": data["buildFlags"]}
+
+
+def trusted_left_out(root: Path, ref: str) -> dict[str, dict[str, str]]:
+    """The list of the trusted ref, never of the checkout under test. An unreadable or invalid one allows nothing."""
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    shown = git("show", f"{ref}:{LEFT_OUT_PATH}")
+    try:
+        if shown.returncode == 0:
+            return left_out_entries(json.loads(shown.stdout))
+        # Bootstrap only: until the change that adds this list is on main, it comes from the head.
+        if git("rev-parse", "-q", "--verify", f"{ref}^{{commit}}").returncode == 0:
+            return left_out_entries(json.loads((root / LEFT_OUT_PATH).read_text()))
+        raise PartitionError(f"{ref} cannot be read")
+    except (PartitionError, OSError, ValueError) as error:
+        print(f"partition: nothing may be left out: {error}", file=sys.stderr)
+        return {"skips": {}, "buildFlags": {}}
+
+
+def left_out_problems(root: Path) -> list[str]:
+    if not (root / LEFT_OUT_PATH).exists():
+        return []  # no list allows nothing
+    try:
+        left_out_entries(json.loads((root / LEFT_OUT_PATH).read_text()))
+    except (PartitionError, OSError, ValueError) as error:
+        return [str(error) if isinstance(error, PartitionError) else f"{LEFT_OUT_PATH}: unreadable ({type(error).__name__})"]
+    return []
+
+
 def load_rocket_report(manifest: dict, frozen: dict, require_reasons: bool = False) -> None:
     """Reasons are enforced where an entry is written (check, on the checkout); the trusted base is only trusted for its names."""
     reasons = frozen.get("nativeGuiReasons", {})
@@ -681,7 +725,11 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None) 
     return args + ["--skip", selector, "--skip", owner_selector], expected_hosted, summary
 
 
-def verify(pkg: dict, expected: list[str], log: str, leg: str) -> list[str]:
+SKIP_REASON_RE = re.compile(r"-\[(\w+\.\w+) (\w+)\] : Test skipped(?: - (.*))?")
+
+
+def verify(pkg: dict, expected: list[str], log: str, leg: str, skips: dict[str, str] | None = None) -> list[str]:
+    """skips: the only skips allowed, instead of the manifest's (the pull request Mac job, trusted_left_out)."""
     executed: dict[str, str] = {}
     errors: list[str] = []
     for module, name, method, status in CASE_RE.findall(log):
@@ -698,7 +746,11 @@ def verify(pkg: dict, expected: list[str], log: str, leg: str) -> list[str]:
     for test_id, status in sorted(executed.items()):
         if status == "failed":
             errors.append(f"failed: {test_id}")
-        if status == "skipped":
+        if status == "skipped" and skips is not None:
+            if test_id.split(".", 1)[1] not in skips:
+                said = {f"{suite}/{method}": reason for suite, method, reason in SKIP_REASON_RE.findall(log)}.get(test_id) or "no reason given"
+                errors.append(f"skipped, and a skipped test is not a passed one: {test_id} ({said})")
+        elif status == "skipped":
             rule = allowed.get(test_id.split(".", 1)[1])
             if not rule or rule["leg"] != ("gui" if leg in ("hosted-gui", "owner-gui") else leg):
                 errors.append(f"skipped without an allowed-skip entry for the {leg} leg: {test_id}")
@@ -755,6 +807,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--require-selected", action="store_true", help="#3053: fail when a class of --only has tests in the source but none in the built suite")
         else:
             p.add_argument("--log", required=True, type=Path, help="the leg's swift test output")
+            p.add_argument("--left-out-ref", help="#3053: allow only the skips that gui-left-out.json names at this git ref")
         p.add_argument("--only", help="D169: full (default), none, or comma-separated classes of the test module")
         p.add_argument("--static", action="store_true", help="--list is static-list output (headless leg only)")
     for p in sub.choices.values():
@@ -771,7 +824,7 @@ def main(argv: list[str] | None = None) -> int:
             proposed_rocket = {key: pkg["rocketReport"] for key, pkg in manifest["packages"].items()}
         load_rocket_report(manifest, trusted_frozen(repo, ns.rocket_frozen_ref))
         if ns.command == "check":
-            errors = check(ns.root, manifest, proposed_rocket=proposed_rocket) + unstable_problems(ns.root, manifest)
+            errors = check(ns.root, manifest, proposed_rocket=proposed_rocket) + unstable_problems(ns.root, manifest) + left_out_problems(ns.root)
             if errors:
                 print("\n".join(errors), file=sys.stderr)
                 return 1
@@ -801,7 +854,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"leg": ns.leg, **summary}))
             return 0
         log = ns.log.read_text(errors="replace")
-        errors = verify(pkg, expected, log, ns.leg)
+        skips = trusted_left_out(repo, ns.left_out_ref)["skips"] if ns.left_out_ref else None
+        errors = verify(pkg, expected, log, ns.leg, skips)
         if ns.leg in ("gui", "hosted-gui") and parse_only(ns.only) is None:
             errors += [f"GUI class {name} has tests in the source but none in the built suite" for name in unlisted_classes(repo, pkg, expected, ns.leg)]
         if errors:

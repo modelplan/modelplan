@@ -94,6 +94,22 @@ jobs:
           swift --version
           launchctl managername
           echo "Toolchain: $(xcodebuild -version | tr '\n' ' ')($DEVELOPER_DIR)" >> "$GITHUB_STEP_SUMMARY"
+      # #3053: before the build, because the app compiles the pins in. Without them, or without the CLI, tests skip. The
+      # commands of cockpit-spi-tests and u11-native; together about a minute (docs/mac-ci.md).
+      - name: Build the canonical cockpit editions and admission pins for Glance
+        timeout-minutes: 5
+        run: |
+          npm ci --prefix desktop/cockpit --ignore-scripts
+          npm run build --prefix desktop/cockpit
+          npm run build:official --prefix desktop/cockpit
+          python3 desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - name: Build the actual public CLI
+        timeout-minutes: 5
+        run: go -C cli build -o "$RUNNER_TEMP/u11-cli" ./cmd/modelplan
       # One build: every package the change reaches, its test targets and the test-only-SPI configurations.
       - name: Build
         id: build
@@ -144,7 +160,7 @@ jobs:
           # The checkout has one commit; the merge base is fetched as data. Without it the script asks for the whole hosted share.
           BASE=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$HEAD?per_page=1" --jq .merge_base_commit.sha) || BASE=
           [[ $BASE =~ ^[0-9a-f]{40}$ ]] && git fetch -q --no-tags --depth=1 origin "$BASE" || BASE=
-          export BASE SCRATCH="$HEADLESS_SCRATCH"
+          export BASE SCRATCH="$HEADLESS_SCRATCH" MODELPLAN_U11_TEST_CLI="$RUNNER_TEMP/u11-cli"
           unset GH_TOKEN
           bash desktop/native/tools/ci/pr-gui-classes.sh
       - name: Field bridge protocol checks (synthetic page adapter)

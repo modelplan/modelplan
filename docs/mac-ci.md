@@ -916,13 +916,24 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
 
 - **Selection.** `gui_test_selection.py types` reads the diff against the merge base. A type counts when a changed or removed line
   lies in its top-level declaration; a changed private declaration, or an extension of a type from outside the repository, stands
-  for every visible type of its file. The classes of a changed test file run too. Resources, workflows and documents
+  for every visible type of its file. The classes of a changed test file run too. A changed row of a state table
+  (`desktop/tests/shared/states/`, `glance-scenes.json`), or a changed scene that shows a row, picks the classes that read
+  the table and those that name the row. Other resources, web sources, workflows and documents
   declare no type and pick nothing; the main train still runs every class.
+- **Build inputs.** Before the build the job makes both cockpit editions and their admission pins, with the commands of
+  `cockpit-spi-tests`, and the CLI that some tests start. On a hosted Mac that took 20 s and 45 s (train 51830642057), so there is no
+  separate Linux job.
+- **Skips.** A skipped test is not a passed one: it is red and named with the reason it printed, unless
+  `desktop/native/tools/ci/gui-left-out.json` names it. That list holds what the machine lacks and tests that are opt-in or deferred, never
+  a missing build input.
 - **No selection possible.** An unreadable merge base or diff, an empty diff or more than 300 changed Swift files asks for the whole
   hosted GUI share, up to the time cap. It never becomes "nothing to run".
 - **What must have run.** Exactly the selected classes, checked by `native_test_partition.py verify` as on the hosted GUI leg. A
-  selected class that is missing from the built suite is an error. The two `ownerGui` classes cannot run on a hosted Mac; the
-  result names them when they were selected.
+  selected class that is missing from the built suite is an error. A selected class that did not run is refused, unless `main`
+  gives a reason: it is an `ownerGui` class, belongs to the Rocket report, or sits behind a build flag that `gui-left-out.json`
+  names. The result line shows the class with that reason. A class that did not fit into the time cap is a warning.
+- **A new reason lands first.** The job reads these lists from `main`, so a pull request cannot excuse its own class or test. A new opt-in
+  test, owner class or build flag gets its entry in a pull request of its own before the test arrives.
 - **Time cap.** The step ends within 5 minutes (`GUI_SECONDS`, 280, plus the clean-up). The closest classes run first: the changed test
   classes, then those that name a type few others name. A class that did not finish is named in the result line, does not
   fail the job and stays in the train. A failure seen before the cap is red, also in a class that did not finish. So is a run without

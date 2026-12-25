@@ -288,6 +288,15 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
   assert.equal(step["continue-on-error"], undefined, "a red GUI class blocks");
   assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "captures"));
   assert.equal(called.jobs.build.outputs.gui, "${{ steps.gui.outputs.line }}");
+  // The app compiles the pins in, and the tests start this CLI: both are made before the build, neither may fail quietly.
+  const at = (name) => steps.findIndex((s) => s.name === name);
+  const pins = steps[at("Build the canonical cockpit editions and admission pins for Glance")], cli = steps[at("Build the actual public CLI")];
+  assert.ok(at(pins.name) < at("Build") && at(cli.name) < at("Build"));
+  for (const s of [pins, cli]) assert.ok(s["continue-on-error"] === undefined && s.if === undefined);
+  const train = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc.jobs["cockpit-spi-tests"].steps.find((s) => s.name === pins.name);
+  assert.equal(pins.run, train.run, "the same step, no second generator");
+  const made = cli.run.match(/-o "([^"]+)"/)[1];
+  assert.ok(step.run.includes(`MODELPLAN_U11_TEST_CLI="${made}"`));
 
   // The merge base: a commit that is read and fetched, or nothing at all (the script then runs the whole share).
   const dir = mkdtempSync(path.join(tmpdir(), "gui-step-"));
