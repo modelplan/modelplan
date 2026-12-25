@@ -26,7 +26,8 @@ After the upload, on any machine and daily in .github/workflows/macos-publicatio
 
   publication   one record per signed build: signing, upload, live archive digest, live feed digest and GitHub
                 publication, each with an owner and a deadline (#2755). Exits non-zero for a step that is open past its
-                deadline. It only reads (GitHub runs, artifacts and published releases, the public update host).
+                deadline, except for a build withheld on purpose (withheld-builds.json, #3311) or older than a published
+                build of its channel. It only reads (GitHub runs, artifacts and published releases, the public update host).
 """
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -63,6 +64,8 @@ PUBLICATION_STEPS = (
 # Runs older than this are not listed: the signed artifact is kept 90 days and a run can be re-run for 30.
 PUBLICATION_WINDOW_DAYS = 120
 RELEASE_WORKFLOW = '.github/workflows/macos-release.yml'
+# #3311: the signed builds that are not published on purpose, each with its reason and the decision.
+WITHHELD_FILE = Path(__file__).with_name('withheld-builds.json')
 UPDATE_ARTIFACT = 'modelplan-macos-update-signed'
 ARCHIVE_NAME = re.compile(r'ModelPlan-[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[0-9]+)?-[0-9]+-arm64\.zip')
 
@@ -421,27 +424,64 @@ def publication_record(build, successors, now, *, fetch_live, archive_digest, pu
     return result
 
 
+def withheld_builds(path=WITHHELD_FILE):
+    """{(version, build): entry} of the withheld list. A list that is not exactly as written here refuses."""
+    try:
+        rows = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise PublishError(f'{Path(path).name} could not be read ({type(error).__name__})') from None
+    listed = {}
+    for row in rows if isinstance(rows, list) else [None]:
+        if not (isinstance(row, dict) and set(row) == {'build', 'version', 'reason', 'decision'} and type(row['build']) is int
+                and all(isinstance(row[key], str) and row[key].strip() for key in ('version', 'reason', 'decision'))
+                and row['decision'].startswith('https://')):
+            raise PublishError(f'{Path(path).name} must list only build (number), version, reason and decision (https link)')
+        listed[(row['version'], str(row['build']))] = row
+    return listed
+
+
+def _stable(build):
+    return 'appcast.xml' in build['digests']  # only stable artifacts hold it
+
+
 def publication(now, *, gh=_gh, fetch_live=fetch_public, archive_digest=live_archive_digest):
     """(Markdown records, problems) for every signed build. Reads only."""
+    listed = withheld_builds()
     builds, notes = signed_builds(now, gh=gh)
     lines, problems = ['## Signed macOS builds: publication records', ''], []
     if not builds:
         lines += ['No signed build to check.', '']
     readable = [each for each in builds if 'error' not in each]
+    records = {}
+    for build in readable:
+        # #2817: one commit gives a beta and a stable release the same build number, and check_upload lets the stable one
+        # keep the live beta feed, or take it from a beta that never went up.
+        successors = [each for each in readable if int(each['build']) > int(build['build'])
+                      or (int(each['build']) == int(build['build']) and _stable(each) != _stable(build))]
+        records[build['run']] = publication_record(build, successors, now, fetch_live=fetch_live, archive_digest=archive_digest,
+                                                   published=lambda tag: github_published(tag, gh=gh))
+    # #3311: published means users got it: the signed archive is live and the GitHub release is public.
+    published = [each for each in readable
+                 if records[each['run']]['archive'][0] == records[each['run']]['github'][0] == 'done']
     for build in builds:
         if 'error' in build:
             problems.append(f'run {build["run"]}: {build["error"]}')
             lines += [f'### Run {build["run"]}', '', build['error'], '']
             continue
         name = f'{build["version"]} (build {build["build"]})'
-        # #2817: one commit gives a beta and a stable release the same build number, and check_upload lets the stable one
-        # keep the live beta feed, or take it from a beta that never went up. Only stable artifacts hold appcast.xml.
-        successors = [each for each in readable if int(each['build']) > int(build['build'])
-                      or (int(each['build']) == int(build['build'])
-                          and ('appcast.xml' in each['digests']) != ('appcast.xml' in build['digests']))]
-        record = publication_record(build, successors, now, fetch_live=fetch_live, archive_digest=archive_digest,
-                                    published=lambda tag: github_published(tag, gh=gh))
-        lines += [f'### {name}, run {build["run"]}', '', '| Step | State | Owner | Deadline (UTC) | Detail |', '| --- | --- | --- | --- | --- |']
+        record = records[build['run']]
+        entry = listed.get((build['version'], build['build']))
+        newer = max((int(each['build']) for each in published
+                     if _stable(each) == _stable(build) and int(each['build']) > int(build['build'])), default=None)
+        heading, note = f'### {name}, run {build["run"]}', []
+        if entry:
+            record = {key: (state if state == 'done' else 'withheld', detail) for key, (state, detail) in record.items()}
+            heading, note = f'{heading}: withheld', [f'{entry["reason"]} Decision: {entry["decision"]}', '']
+        elif newer is not None and any(state in ('open', 'overdue') for state, _ in record.values()):
+            record = {key: ('superseded' if state in ('open', 'overdue') else state, detail)
+                      for key, (state, detail) in record.items()}
+            note = [f'Build {newer} of the same channel is published, so this build is not due any more.', '']
+        lines += [heading, '', *note, '| Step | State | Owner | Deadline (UTC) | Detail |', '| --- | --- | --- | --- | --- |']
         for key, label, owner, hours in PUBLICATION_STEPS:
             state, detail = record[key]
             due = (build['signed'] + timedelta(hours=hours)).strftime('%Y-%m-%d %H:%M')

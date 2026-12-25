@@ -3,6 +3,7 @@ import { teParams } from '../../../generated/te-params.js';
 import { dialAngle } from './controls.js';
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
+import { hiddenState } from '../../members.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
@@ -54,7 +55,7 @@ export function select(c: TE, index: number) {
   if (row.consent) { c.act('consent-review:' + row.row.id); return; }
   c.scope = row.id;
   if (c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', c.scope);
-  c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; resetTape(c);
+  c.preview = null; c.more = false; c.alerts = false; resetTape(c);
   c.refresh();
 }
 export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
@@ -62,6 +63,7 @@ export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (!key?.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.base)) return;
   if (c.tapeDrag) return;
+  c.entryUntil = 0;
   c.clearModelComparison?.();
   if (c.tapeOffset) resetTape(c, true);
   // The native knob gives its own haptic.
@@ -89,7 +91,9 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
   if (!c.active) return false;
   const owner = inputOwner(c);
   if (owner === 'tour') {
-    const target = button ?? (action ? c.root.querySelector('[data-act="' + CSS.escape(action) + '"]') : null);
+    // A knob detent and a level on the chart share an action: without a pressed control, the button is the one meant.
+    const named = action ? '[data-act="' + CSS.escape(action) + '"]' : '';
+    const target = button ?? (action ? c.root.querySelector('button' + named) ?? c.root.querySelector(named) : null);
     return !!target && c.tour.allows(target);
   }
   return !owner || owner === 'alerts' &&
@@ -101,6 +105,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
 
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (!allowsAction(c, action, button)) return;
+  c.entryUntil = 0;
   const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] :
     /^model[0-3]$/.test(action) ? c.modelButtons[Number(action.slice(5))] : undefined);
@@ -136,7 +141,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (action === 'next') c.gap = null; else resetTape(c);
     c.scope = 'all';
     if (!c.glance && c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', 'all');
-    c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
+    c.preview = null; c.more = false; c.alerts = false;
     if (action === 'next') {
       const count = c.rows.every(row => row.consent) ? pendingTools(c).length : c.rows.length;
       c.page = (c.page + 1) % Math.max(1, Math.ceil(count / PAGE_SIZE));
@@ -175,14 +180,25 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.actions.action(intent);
   }
   else if (action === 'subscriptions') {
-    const first = !c.glance && !c.rows.length && c.scope === 'all' ? pendingTools(c)[0] : undefined;
-    const tool = consentTool(c)?.id ?? selected?.row.id ?? first?.id;
+    // "Another tool, or an API key" (data-general) is always the general screen, never one found tool's row.
+    const general = button?.dataset.general !== undefined;
+    // With something hidden the list is the answer, so no detected tool's own row is opened instead.
+    const first = !c.glance && !c.rows.length && c.scope === 'all' &&
+      !(c.model && hiddenState(c.model.data, c.detected)) ? pendingTools(c)[0] : undefined;
+    const tool = general ? undefined : consentTool(c)?.id ?? selected?.row.id ?? first?.id;
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
     else c.actions.action('openSettingsSubscriptions');
   }
   else if (disclosure || action.startsWith('consent-review:')) {
     const id = action.slice(action.indexOf(':') + 1);
+    // A tool that waits only for history consent has no quota disclosure: its Subscriptions row is where consent is given.
+    if (c.detected.some(tool => tool.id === id && tool.detected && tool.historyConsentPending) && !c.rows.some(row => row.row.id === id)) {
+      c.actions.action('openSettingsRow', id);
+      return;
+    }
     if (!pendingTools(c).some(tool => tool.id === id)) return;
+    // The Glance hands the tool's consent to the Deck, where the host opens its disclosure.
+    if (c.glance && c.managedSubscriptions) { c.actions.action('glanceConsent', id); return; }
     if (c.managedSubscriptions && !disclosure) { c.actions.action('openSettingsRow', id); return; }
     c.scope = 'consent:' + id;
     c.consentFromKey = disclosure;
@@ -231,12 +247,14 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action.startsWith('chart-model:')) {
     const entry = c.chartModels[Number(action.slice('chart-model:'.length))];
-    if (entry) { c.modelID = entry.model.id; c.alerts = false; c.more = false; c.preview = null; }
+    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.alerts = false; c.more = false; c.preview = null; }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
-    if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
+    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.more = false; c.preview = null; }
   }
+  // #2119: opening Models makes an automatic choice again.
+  if (c.screenPage === 3 && previousPage !== 3 && !c.pickedModelID) c.modelID = '';
   keepTape(c);
   const before = snapshotGlass(c, action === 'next');
   c.refresh();
@@ -355,7 +373,8 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   } else if (key === 'enter' && !(target instanceof HTMLButtonElement)) {
     if (c.preview) c.act('dial');
     else {
-      const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]');
+      // The first-run empty state sits in the upper glass and shows the same Enter hint on its primary key.
+      const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]') ?? c.top.querySelector<HTMLButtonElement>('.te-empty-state [data-primary]');
       if (!primary?.dataset.act) return;
       if (!c.alerts && c.screen.dataset.consent === 'true' &&
         primary.dataset.act !== 'subscriptions' && !primary.dataset.act.startsWith('consent-disclosure:')) return;
@@ -549,6 +568,32 @@ export function wireInput(c: TE) {
     }
     updateComparison();
   };
+  // #2887: a level of the lit model is pressed like a detent of the knob. Its press area reaches past the drawing, and
+  // between neighbours the nearest point or text wins. A press on a drawn mark is that mark's own.
+  const levelNear = (event: MouseEvent) => {
+    const svg = c.top.querySelector<SVGSVGElement>('svg.te-effort-map');
+    if (!svg || !(event.target instanceof Element) || !svg.contains(event.target) || event.target.closest('[data-act]')) return;
+    let nearest: SVGElement | undefined, best = 12 * svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+    for (const mark of svg.querySelectorAll<SVGElement>('[data-level], [data-role=te-model-point]')) {
+      for (const part of mark.querySelectorAll('circle, text')) {
+        const { left, right, top, bottom } = part.getBoundingClientRect();
+        // A point is measured from its centre, so that the larger lit point has no larger claim; a text from its box.
+        const away = part.tagName === 'circle' ? Math.hypot(event.clientX - (left + right) / 2, event.clientY - (top + bottom) / 2) :
+          Math.hypot(Math.max(left - event.clientX, 0, event.clientX - right), Math.max(top - event.clientY, 0, event.clientY - bottom));
+        if (away <= best) { nearest = mark; best = away; }
+      }
+    }
+    const action = nearest?.dataset.level ? nearest.dataset.act : undefined;
+    return action && allowsAction(c, action) ? action : undefined;
+  };
+  c.top.addEventListener('click', event => {
+    const action = event.isTrusted ? levelNear(event) : undefined;
+    if (action) c.act(action);
+  }, { signal });
+  c.top.addEventListener('pointermove', event => {
+    const svg = c.top.querySelector<SVGSVGElement>('svg.te-effort-map');
+    svg?.toggleAttribute('data-near-level', !!levelNear(event));
+  }, { signal });
   c.top.addEventListener('pointerover', event => {
     const point = chartPoint(event.target);
     if (!point || point === chartPoint(event.relatedTarget) || event.pointerType === 'touch') return;
@@ -759,6 +804,7 @@ export function wireInput(c: TE) {
     const held = drag;
     drag = null;
     held?.hold?.cancel();
+    c.draggingDial = false;
     dial.style.removeProperty('cursor');
     if (held && dial.hasPointerCapture(held.pointer)) dial.releasePointerCapture(held.pointer);
     return held;
@@ -824,7 +870,7 @@ export function wireInput(c: TE) {
     if (event.pointerId !== d.pointer || c.holdingDial || d.subject !== subject()) return;
     const pos = position(event, d), last = d.last;
     if (!d.moved && Math.hypot(pos.x - d.origin.x, pos.y - d.origin.y) < knob.dragStartPt) return;
-    d.moved = true;
+    d.moved = c.draggingDial = true;
     d.hold?.cancel();
     dial.style.cursor = d.rim ? 'grabbing' : 'ns-resize';
     d.last = pos;
@@ -870,7 +916,8 @@ export function wireInput(c: TE) {
     const d = release()!;
     const held = c.holdingDial;
     c.holdingDial = false;
-    if (held) c.refresh();
+    // A drag that ends on the current level leaves nothing to preview: paint the folded view.
+    if (held || d.moved) c.refresh();
     if (d.subject !== subject()) return;
     if (!held && !d.moved && radius(position(event, d)) <= knob.grabOuterPt) c.act('dial');
     settleNeedle(held ? dialAngle(dialModel(c)?.base) : d.angle, dialAngle(c.preview ?? dialModel(c)?.base));

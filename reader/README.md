@@ -30,6 +30,28 @@ From `projectionVersion: "client-v1.7"` a model may carry `rankEstimate: {abilit
 
 From client-v1.7 a model may also carry `starSetting` (absent otherwise), the label of a single-configuration ★: `fixed` (the vendor documents no depth control), `thinking-on` (a verified thinking toggle mode), `observed` (a toggle model measured in an unlabelled configuration) or `top-only` (graded levels, only the top measured). It requires `recommendationBasis` `single-configuration` or `assumed-highest` (`invalid_client_star_setting`) and is a display label, not evidence.
 
+## Published output speed: two measures
+
+In the `models` component, `indexMetrics` may carry two separate output-speed measures. Both are optional and one effort may carry both.
+
+| | `outputThroughput` | `outputThroughputV3` |
+|---|---|---|
+| Source field | `median_output_tokens_per_second` | `performance_v3.mean_output_tokens_per_second` |
+| `statistic` | `source-reported-median` | `source-reported-end-to-end-mean` |
+| `tokenBasis` | `source-defined-output` | `output-including-reasoning` |
+| `windowDays` | absent | `5` |
+| Meaning | the source's median output rate | mean over a five-day window of each request's full duration, including time to first token and reasoning tokens |
+
+The two are not comparable. Each has its own `history`, and neither accepts the other's names or records, so a v3 value cannot be published as a median or joined with the median history. `speedDiagnostics` compares medians: beside `outputThroughputV3`, a non-null `throughputQuantile` or `throughputVsMedian` needs an available `outputThroughput` (`speed_v3_in_median_diagnostics`).
+
+A client that shows the v3 value must say what it is: an end-to-end mean over a five-day window. It never uses the median's label, and a client that cannot say this shows no speed. No client in this repository shows either measure.
+
+Released clients keep working without an update. The Go CLI and the Codex plugin download and validate only the `client` component, which carries neither measure. Released copies of this reader that validate `models` ignore the new field, because `indexMetrics` allows additional fields. Two conditions keep that true for the producer: publish the v3 value only under `outputThroughputV3` (released readers reject it inside `outputThroughput`), and do not add it to the `client` component, whose efforts reject unknown fields.
+
+`validateComponent(kind, component, manifest)` validates one decoded component, such as `models`; it does not check hashes.
+
+## Client component transport
+
 The `client` component may be published as `schemaVersion: 2`, like other components: its `data` is the lossless record table (`format: "record-table-v1"`: object shapes, repeated long texts and repeated large records stored once, key order and values unchanged). The manifest reference and the body carry the same `schemaVersion` (`publication_incompatible_component` otherwise). The content hash covers the packed bytes as published. The reader unpacks the data after the hash check, so consumers always see the plain data; `verifyClientDigest` re-packs a schemaVersion 2 component (`encodePublicComponent`) before re-checking the hash, so a table the producer could not have written (for example an unused record) is rejected. A cache shared with the Go CLI must store `encodePublicComponent(component)`. On load it checks the manifest against the state's `manifestHash` and the stored object's size and SHA-256 against the manifest reference, both before decoding, and only then goes through `decodePublicComponent`. The Go CLI expands the same table in `cli/internal/digest/record_table.go`. schemaVersion 1 clients still read.
 
 A failed custom rule reports its code as the `message` of the matching `validationIssues` entry.

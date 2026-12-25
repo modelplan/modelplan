@@ -18,6 +18,7 @@ import { classifyOutcome, readOutcomes } from "../train/outcomes.mjs";
 import { evidence, RED_POLICY } from "../train/red.mjs";
 import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, sharedMacMembers, stem } from "../train/shared-mac.mjs";
 import { reconcileTrain } from "../merge-gates/post-merge.mjs";
+import { checkCandidate, milestoneProblems, JOURNEY_ACTION, JOURNEY_LEG, REGISTRY } from "../train/candidate-routes.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
 const A = sha("a"), B = sha("b"), C = sha("c"), D = sha("d"), G0 = sha("0");
@@ -377,7 +378,7 @@ test("D857: hosted-u11-native (macos-15) is the required initial U11 leg", () =>
 
 test("policy legs are exactly train.yml's trusted-mac calls, by the job names GitHub reports", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
-  const calls = [...text.matchAll(/\n  ([a-z0-9-]+):\n    name: (train-[a-z0-9-]+)\n    needs: \[plan, (?:nongui|gui)-pool\]\n(?:    if: [^\n]+\n)?    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})\n    with:\n      task: ([a-z0-9-]+|\$\{\{ [^\n]+ && 'native' \|\| 'native-hosted-gui' \}\})\n      os: ([a-z0-9.-]+|\$\{\{ [^\n]+ && 'macos-latest' \|\| 'macos-15' \}\})\n/g)];
+  const calls = [...text.matchAll(/\n  ([a-z0-9-]+):\n    name: (train-[a-z0-9-]+)\n    needs: (?:\[plan, nongui-pool\]|plan)\n(?:    if: [^\n]+\n)?    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})\n    with:\n      task: ([a-z0-9-]+|\$\{\{ [^\n]+ && 'native' \|\| 'native-hosted-gui' \}\})\n      os: ([a-z0-9.-]+|\$\{\{ [^\n]+ && 'macos-latest' \|\| 'macos-15' \}\})\n/g)];
   const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
   const native = calls.find((m) => m[1] === "native");
   assert.match(native[4], /&& 'native' \|\|/, "#2507: the owner task, or its hosted replacement");
@@ -390,7 +391,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   const expectedCalls = new Set(HOSTED_MAC_LEGS.filter((l) => l.trainLinux || !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]).map((l) => l.workflow));
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...expectedCalls].sort(), "train.yml calls each workflow with a separate hosted leg or remaining Linux checks");
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));
-  assert.equal(calls.length + hostedCalls.length + 4, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector, and two inventory reads");
+  assert.equal(calls.length + hostedCalls.length + 3, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector, and one inventory read");
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
   assert.match(text, /\n  plan:\n    if: \$\{\{ github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && github\.ref_protected && vars\.MAIN_TRAIN == 'on' \}\}\n/);
   assert.doesNotMatch(text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /pull_request|merge_group|schedule|secrets\./);
@@ -469,8 +470,8 @@ test("canary: a missing owner class, a hosted measure-only pass, a superseded at
   const superseded = trainVerdict({ run: r2, jobs: [jobs(r2)[0], ...old.slice(1)], sha: A });
   assert.equal(superseded.state, "fail");
   assert.ok(superseded.failed.every((f) => f.cls === "missing" && /superseded/.test(f.why)));
-  const mixed = trainVerdict({ run: r2, jobs: [...old, ...jobs(r2, { perf: { conclusion: "failure" } })], sha: A });
-  assert.deepEqual(mixed.failed.map((f) => f.key), ["perf"]);
+  const mixed = trainVerdict({ run: r2, jobs: [...old, ...jobs(r2, { native: { conclusion: "failure" } })], sha: A });
+  assert.deepEqual(mixed.failed.map((f) => f.key), ["native"]);
   // A rerun in progress, or a leg waiting for an offline owner Mac, keeps the run unfinished: pending, never pass.
   assert.equal(trainVerdict({ run: run(A, { status: "in_progress", conclusion: null }), jobs: [], sha: A }).state, "pending");
   assert.equal(trainVerdict({ run: r, jobs: jobs(r, { native: { status: "queued", conclusion: null, runner_name: "", runner_group_name: null } }), sha: A }).state, "fail");
@@ -664,7 +665,7 @@ test("canary: a later failed attempt on a commit that passed supersedes its succ
   const { latestCheck } = await import("../train/train.mjs");
   assert.equal(latestCheck([okCheck, { ...okCheck, id: 2, conclusion: "failure" }, { ...okCheck, id: 3, app: { id: 999 } }]).conclusion, "failure");
   const older = run(A), newer = run(A, { conclusion: "failure" });
-  const gh2 = fakeGitHub({ trainRuns: [older, newer], jobsByRun: { [older.id]: jobs(older), [newer.id]: jobs(newer, { perf: { conclusion: "failure" } }) }, green: G0 });
+  const gh2 = fakeGitHub({ trainRuns: [older, newer], jobsByRun: { [older.id]: jobs(older), [newer.id]: jobs(newer, { native: { conclusion: "failure" } }) }, green: G0 });
   await pub(gh2, [A, G0]);
   assert.deepEqual(checkWrites(gh2), [[A, "failure"]]);
 });
@@ -1319,9 +1320,9 @@ test("#2282: a failed dependency install is no test failure in the daily outcome
     assert.deepEqual(verdict.failed.map((f) => [f.key, f.cls]), [[key, "product"]]);
     return classifyOutcome({ run: r, verdict, jobs: records, notes: new Map() }).outcome;
   };
-  assert.equal(outcome("perf", "Build the official cockpit and its pins"), "incomplete evidence");
+  assert.equal(outcome("native", "Build the official cockpit and its pins"), "incomplete evidence");
   assert.equal(outcome("u11-native:native", "Canonical web/native pin regression (no GUI)"), "incomplete evidence");
-  assert.equal(outcome("perf", "Measure the cockpit (cold start, attached and detached open/close, idle CPU)"), "test failure");
+  assert.equal(outcome("native", "Measure the cockpit (cold start, attached and detached open/close, idle CPU)"), "test failure");
 });
 
 test("#2282: a successful run without train proof (MAIN_TRAIN off, every job skipped) can be reserved", async () => {
@@ -1423,6 +1424,7 @@ test("issue 2207: reservation rereads active trains immediately before rerunning
         if (path.includes("head_sha=")) { reads++; return { complete: true, items: [candidate] }; }
         return { complete: true, items: race && reads === 2 && path.endsWith("status=queued") ? [run(B, { status: "queued" })] : [] };
       },
+      get: async () => ({ object: { sha: B } }), // main moved on: an older candidate is rerun (#3250)
       post: async (path) => writes.push(path),
     };
     const plan = await reserveCandidate({ gh, sha: A });
@@ -1453,6 +1455,7 @@ test("candidate reservation reruns a verified scoped success for full proof at i
         complete: true,
         items: path.includes("/jobs?") ? evidence : path.includes("head_sha=") ? [current] : [newer],
       }),
+      get: async () => ({ object: { sha: B } }),
       post: async (path) => writes.push(path),
     };
     const reservation = await reserveCandidate({ gh, sha: A });
@@ -1549,7 +1552,8 @@ test("#2795: a cancelled rerun of the last job alone keeps the evidence of the e
   const keys = [...POLICY.legs, ...hostedLegs()].map((l) => l.key);
   for (const key of keys) for (const bad of [product, { conclusion: "cancelled" }, { conclusion: "timed_out" }, { conclusion: "skipped" },
     { status: "in_progress", conclusion: null }, { head_sha: B }, { absent: true }])
-    assert.equal(judge({ [key]: bad }).state, "fail", key + " " + JSON.stringify(bad));
+    // #3250: the result of the performance measurement is a report; a missing, skipped, unfinished or foreign job still fails.
+    assert.equal(judge({ [key]: bad }).state, key === "perf" && ["failure", "cancelled", "timed_out"].includes(bad.conclusion) ? "pass" : "fail", key + " " + JSON.stringify(bad));
   assert.deepEqual(judge({ native: product }).failed.map((f) => [f.key, f.cls]), [["native", "product"]], "a product failure stays one");
   // Other failed train jobs still count, and without a green plan there is no train.
   const other = { ...startJob(first, "failure"), name: "hosted-ci / go" };
@@ -1613,4 +1617,109 @@ test("#2756: the last job is behind every other job, no job or leg depends on it
   assert.equal(job.steps.length, 1);
   assert.equal(job.steps[0].uses, undefined, "no checkout and no action");
   assert.doesNotMatch(job.steps[0].run, /node |scripts\/|git /);
+});
+
+// --- #3147: a release candidate needs every required route proven at its commit ------------------------------------------
+const ACTION = fs.readFileSync(new URL("../../" + JOURNEY_ACTION, import.meta.url), "utf8");
+const route = (id, over = {}) => ({ id, candidate: { required: true }, journey: { cases: [{ fixture: id }] }, ...over });
+const LEFT_OUT = route("c.history", { candidate: { required: false, reason: "no quota window" }, journey: { reason: "no card" } });
+const NO_CASE = { journey: { reason: "Needs an invented answer." } };
+// GitHub's two milestone reads: the list, and what is open in the milestone (pull requests count as issues in both).
+const milestoneReads = (milestones, open) => async (path) => {
+  if (path === "/milestones?state=all") return milestones;
+  assert.equal(path, "/issues?state=open&milestone=1");
+  return open;
+};
+const LACKS = "Required route without proof: ";
+// The routes at the candidate's commit A and on main, and what the train at A recorded.
+const DONE = { number: 1, title: "beta.6", open_issues: 0, closed_issues: 4 };
+async function routesAt({ milestones = [DONE], open = [], version = "1.2.3-beta.6", candidate = [route("a.login"), route("b.key"), LEFT_OUT], main = candidate, records = sharedJobs, over = {}, action = ACTION }) {
+  const r = run(A, over);
+  const gh = { all: async (path) => (/^\/(milestones|issues)\?/.test(path) ? milestoneReads(milestones, open)(path) : /\/workflows\//.test(path) ? [r] : records(r)), get: async () => { throw new Error("HTTP 404"); } };
+  const show = (sha, path) => { assert.equal(sha, A); return { [REGISTRY]: JSON.stringify({ routes: candidate }), [JOURNEY_ACTION]: action }[path]; };
+  return checkCandidate({ gh, git: { tree: () => null }, show, main: { routes: main }, sha: A, version });
+}
+
+test("#3147: a candidate passes when every required route has a case and the journeys ran green at its commit", async () => {
+  assert.deepEqual(await routesAt({}), { required: ["a.login", "b.key"], problems: [], unproven: ["c.history: no journey case"] });
+});
+
+test("#3147: each required route without a case is named, whatever the train proved", async () => {
+  const candidate = [route("a.login"), route("b.key", NO_CASE), route("d.empty", { journey: { cases: [] } }), route("e.unnamed", { journey: { cases: [{}] } }), LEFT_OUT];
+  assert.deepEqual((await routesAt({ candidate })).problems, ["b.key: no journey case", "d.empty: no journey case", "e.unnamed: no journey case"].map((p) => LACKS + p));
+});
+
+test("#3147: only required: false with a reason leaves a route out", async () => {
+  for (const mark of [undefined, {}, { required: false }, { required: false, reason: " " }, { required: "false", reason: "text" }]) {
+    assert.deepEqual((await routesAt({ candidate: [route("a.login"), route("b.key", { ...NO_CASE, candidate: mark })] })).problems, [LACKS + "b.key: no journey case"], JSON.stringify(mark));
+  }
+  assert.deepEqual((await routesAt({ candidate: [LEFT_OUT] })).problems, [LACKS + "the registry requires no route"]);
+});
+
+test("#3147: main decides what is required, the candidate's own registry what ran", async () => {
+  const main = [route("a.login"), route("b.key"), route("n.new")];
+  assert.deepEqual((await routesAt({ candidate: [route("a.login"), route("b.key", { ...NO_CASE, candidate: LEFT_OUT.candidate }), route("g.gone", NO_CASE)], main })).problems,
+    ["b.key: no journey case", "g.gone: no journey case", "n.new: not in the candidate's registry"].map((p) => LACKS + p));
+});
+
+test("#3147: a journey step that did not run green at the commit proves no route", async () => {
+  const change = (edit) => (r) => sharedJobs(r).map((j) => (j.name === SHARED_MAC_CHECKS ? edit(j, j.steps.findIndex((s) => s.name === SHARED_MAC_LEGS[JOURNEY_LEG].step)) : j));
+  const step = (conclusion) => change((j, i) => ({ ...j, steps: j.steps.with(i, { ...j.steps[i], conclusion }) }));
+  const cases = {
+    "skipped step": { records: step("skipped"), why: /did not pass: skipped/ },
+    "cancelled step": { records: step("cancelled"), why: /did not pass: cancelled/ },
+    "failed step": { records: (r) => sharedJobs(r, { fail: JOURNEY_LEG }), why: /did not pass: failure/ },
+    "missing step": { records: (r) => sharedJobs(r, { omit: JOURNEY_LEG }), why: /did not pass: skipped/ },
+    "no job": { records: (r) => sharedJobs(r).filter((j) => j.name !== SHARED_MAC_CHECKS), why: /did not pass: no job/ },
+    "another commit": { records: change((j) => ({ ...j, head_sha: B })), why: /did not pass: ran at/ },
+    "running train": { over: { status: "in_progress", conclusion: null }, why: /did not run: train run \d+ is in_progress/ },
+    "no train": { over: { head_branch: "topic" }, why: /did not run: not a main train run/ },
+    "a step without its check": { action: ACTION.replace(/^.*D726ReaderRouteJourneys testD726_.*$/m, ""), why: /does not check that the journeys ran/ },
+    "a commented check": { action: ACTION.replace(/^( *)(grep.*D726ReaderRouteJourneys testD726_)/m, "$1# $2"), why: /does not check that the journeys ran/ },
+  };
+  for (const [name, { why, ...world }] of Object.entries(cases)) {
+    const { problems } = await routesAt(world);
+    assert.deepEqual(problems.map((p) => p.split(":")[1]), [" a.login", " b.key"], name);
+    for (const p of problems) assert.match(p, why, name);
+  }
+});
+
+test("#3147: a route that is not required refuses nothing and is reported as unproven, until its journey ran", async () => {
+  const other = (over) => route("b.key", { candidate: { required: false, reason: "decided" }, ...over });
+  const at = async (over, world = {}) => { const { problems, unproven } = await routesAt({ candidate: [route("a.login"), other(over)], ...world }); return { problems, unproven }; };
+  assert.deepEqual(await at(NO_CASE), { problems: [], unproven: ["b.key: no journey case"] });
+  assert.deepEqual(await at({}), { problems: [], unproven: [] });
+  const skipped = await at({}, { records: (r) => sharedJobs(r, { omit: JOURNEY_LEG }) });
+  assert.deepEqual(skipped.unproven, ["b.key: the journey step did not pass: skipped"]);
+});
+
+test("#3147: the registry requires exactly the decided routes, and each has a journey case", () => {
+  const { routes } = JSON.parse(fs.readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
+  const required = routes.filter((r) => r.candidate.required);
+  assert.deepEqual(required.map((r) => r.id).sort(), ["antigravity.agy_cli", "antigravity.hub", "antigravity.language_server", "claude.saved_login",
+    "codex.app_server", "codex.oauth", "codex.session_logs", "copilot.runtime", "kiro.runtime", "zcode.signin"]);
+  assert.deepEqual(required.filter((r) => !r.journey.cases?.length).map((r) => r.id), []);
+});
+
+test("#3057: an open issue in the version's milestone refuses a candidate until it is closed", async () => {
+  const open = [{ number: 12 }, { number: 13, pull_request: {} }, { number: 14 }];
+  assert.deepEqual((await routesAt({ milestones: [{ ...DONE, title: "beta.5" }, { ...DONE, open_issues: 3 }], open })).problems, ["milestone beta.6 has open issues: #12, #14"]);
+  assert.deepEqual((await routesAt({ milestones: [{ ...DONE, title: "beta.5" }, DONE] })).problems, []);
+  // An open pull request is no open issue.
+  assert.deepEqual((await routesAt({ milestones: [{ ...DONE, open_issues: 1 }], open: [open[1]] })).problems, []);
+});
+
+test("#3057: a milestone that is missing, empty or not read completely refuses a candidate", async () => {
+  const at = (milestones, open = [], version = "1.2.3-beta.6") => routesAt({ milestones, open, version }).then((r) => r.problems);
+  assert.deepEqual(await at([]), ["milestone beta.6 does not exist"]);
+  assert.deepEqual(await at([DONE], [], "1.2.3-beta.7"), ["milestone beta.7 does not exist"]);
+  assert.deepEqual(await at([DONE], [], "1.2.3"), ["milestone 1.2.3 does not exist"]);
+  assert.deepEqual(await at([DONE], [], "beta.6"), ['the version "beta.6" names no milestone']);
+  assert.deepEqual(await at([{ ...DONE, closed_issues: 0 }]), ["milestone beta.6 is empty"]);
+  assert.deepEqual(await at([{ number: 1, title: "beta.6" }]), ["milestone beta.6 is empty"]);
+  assert.deepEqual(await at([{ ...DONE, open_issues: 2 }]), ["milestone beta.6 was not read completely: 0 of 2 open items"]);
+  for (const failing of ["/milestones", "/issues"]) {
+    const gh = { all: async (path) => { if (path.startsWith(failing)) throw new Error("HTTP 403 refused"); return [DONE]; } };
+    assert.deepEqual(await milestoneProblems({ gh, version: "1.2.3-beta.6" }), ["milestone beta.6 cannot be read: HTTP 403 refused"], failing);
+  }
 });

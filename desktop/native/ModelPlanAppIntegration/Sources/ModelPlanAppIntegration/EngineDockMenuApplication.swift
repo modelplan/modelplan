@@ -401,6 +401,9 @@ struct StatusNoticePresentation {
     /// D532 option B: the update service sets this when a newer version waits; the cockpit gear shows a small blue lamp.
     private var updateReminder = AppUpdateReminder()
     private var updateReadMemory: AppUpdateReadMemory?
+    private var updateOfferMemory: AppUpdateOfferMemory?
+    private var updateOfferChannel: UpdateChannel?
+    private let installedVersion: String
     /// The unread offer (lamps and menu-bar dot); `teUpdateAlert` is the listed row, read or not.
     var teUpdateReminder: UUID? { updateReminder.unreadID }
     var teUpdateAlert: TEUpdateAlert? { updateReminder.alert }
@@ -457,6 +460,7 @@ struct StatusNoticePresentation {
         self.foundationStore = settingsStore
         self.cockpitRange = CockpitRangeState(memory: FileCockpitRangeMemory(url: settingsStore.directory.appendingPathComponent("cockpit-range.json")))
         self.appBundleURL = bundleURL
+        self.installedVersion = configuration.applicationVersion
         self.edition = edition
         self.cockpitEntryEnabled = cockpitEntryEnabled ?? (Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool ?? false)
         self.makeSettingsSurface = makeSettingsSurface; self.makeConsole = makeConsole; self.activateSettings = activateSettings
@@ -468,6 +472,9 @@ struct StatusNoticePresentation {
         let readMemory = AppUpdateReadMemory(url: settingsStore.directory.appendingPathComponent("app-update-read.json"))
         updateReadMemory = readMemory
         updateReminder.acknowledgedBuild = readMemory.load()
+        let installedBuild = Bundle(url: appBundleURL)?.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        updateOfferMemory = AppUpdateOfferMemory(url: settingsStore.directory.appendingPathComponent("app-update-offer.json"),
+                                                 installed: installedVersion + "/" + installedBuild)
         showSettingsObserver = settings.editor.observeChanges { [weak self] in
             guard let self, !self.terminating, self.liveStatusMenu != nil else { return }
             self.renderMenu()
@@ -500,7 +507,8 @@ struct StatusNoticePresentation {
             self.applyUpdatePreferences(value.snapshot.preferences)
             self.updateSettingsContext()
             if self.liveStatusMenu != nil { self.renderMenu() }
-            self.console?.applySettings(value)
+            if let console = self.console { console.applySettings(value) }
+            else if self.usesTEMenuBar { self.teGlanceContent?.applySettings(value) }
             self.dockHelp?.refresh()
         }
         composition.dock.requestAutoCollapse = { [weak self] on in
@@ -635,14 +643,14 @@ struct StatusNoticePresentation {
             let name = SettingsText(member.name(english: true), member.name(english: false))
             if hidden.contains(member.id) {
                 return .init(name: name, source: nil, lastRead: nil, nextRefresh: nil,
-                             state: .init("Hidden", "已隐藏"))
+                             state: .init("Hidden · reading paused", "已隐藏"))
             }
             guard let row = admitted[member.id] else { return nil }
             let state: SettingsText
             switch row.cardReadingState {
             case .ok: state = .init("OK", "正常")
             case .loading: state = .init("Reading", "读取中")
-            case .stale: state = .init("Stale", "已过期")
+            case .stale: state = .init("Old reading", "旧读数")
             case .errorLastGood, .error: state = .init("Can't read", "读不到")
             }
             return .init(name: name,
@@ -652,7 +660,7 @@ struct StatusNoticePresentation {
         let presentIDs = Set(composition.accountMembers.members.map(\.id))
         let hiddenReaders: [SettingsReaderDiagnostic] = settings.editor.context.subscriptions
             .filter { hidden.contains($0.id) && !presentIDs.contains($0.id) }
-            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden", "已隐藏")) }
+            .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden · reading paused", "已隐藏")) }
         let allReaders = readers + hiddenReaders
         // G3-67: About's copied diagnostics come from the running engine: the server version of the accepted hello, the
         // tools whose consent is allowed, and the coarse classes of the accepted row reasons.
@@ -930,8 +938,19 @@ struct StatusNoticePresentation {
     /// on that display, under the icon there, else from the notch, else left of the leftmost status item; it never
     /// moves to another display.
     var cockpitOpenPoint: CGPoint?
-    /// P2-50: Glance's frame while its expand opens the Deck (the open takes that place, not a remembered one).
-    var pendingGlanceFrame: CGRect?
+    /// P2-50: the Glance while it becomes the Deck (`growFromGlance`).
+    private var pendingGlance: CockpitDeckPlacement.Entry?
+    private var releasedGlance: CockpitDeckPlacement.Entry? {
+        guard let frame = (teGlance as? TEGlanceWindow)?.releasedFrame else { return nil }
+        return .glanceReleased(frame)
+    }
+    /// #2624: the TE Deck's own display is the target of its put back and of the place its drag snaps to (D627's widget
+    /// display stays the web cockpit's).
+    func deckTookDisplay(_ display: CGRect) {
+        guard usesTEMenuBar else { return }
+        statusClickAnchor = nil
+        cockpitActed = chooseTarget(.at(CGPoint(x: display.midX, y: display.midY), displays: statusDisplays()))
+    }
     /// D88: `fromStatusItem` is the menu bar icon's own click: the attached cockpit grows out of the icon.
     /// `openPoint` is the click that opened it elsewhere (the widget's ignition): a detached cockpit with no remembered
     /// place opens on that display, and so does an attached one (D627).
@@ -964,9 +983,9 @@ struct StatusNoticePresentation {
         cockpitOpenPoint = openPoint
         // A Deck whose close still runs is closed, as the entry rule counts it: this open aims at its own display.
         let showing = console?.isShowing == true && console?.isClosing != true
-        if console?.isDetached == true, kept == nil || showing {
+        if console?.isDetached == true, !usesTEMenuBar, kept == nil || showing {
             // D627: a detached cockpit's attached home (put back, catch zone, rack) is the widget's display, whatever
-            // opened it.
+            // opened it. The TE Deck has a place on every display, so it opens on the display of the press (#2624).
             cockpitActed = nil
         } else if !showing || cockpitActed == nil {
             // macrev2-1362-2: bringing a shown cockpit forward (shortcut, menu, reopen) keeps the display it was opened on.
@@ -979,7 +998,7 @@ struct StatusNoticePresentation {
             console?.onShowingChanged = { [weak self] in self?.cockpitPresentationChanged() }
         }
         if let value = composition.latestSettings { console?.applySettings(value) }
-        console?.growFromGlance(pendingGlanceFrame)
+        console?.growFromGlance(pendingGlance)
         console?.show(fromStatusItem: rackEntrance && console?.isDetached != true)
         currentCockpitPage?()?.updateMemberRefreshInFlight(!memberRefreshInFlight.isEmpty)
         currentCockpitPage?()?.setUpdateAvailable(appUpdateAvailable)
@@ -1003,8 +1022,11 @@ struct StatusNoticePresentation {
             teHelpPending = false
         }
         // D627: detached, the cockpit forgets the display and the click it was opened with; its put back goes to the
-        // widget's display.
-        if console?.isDetached == true { cockpitActed = nil; statusClickAnchor = nil }
+        // widget's display. The TE Deck keeps the display it stands on (`deckTookDisplay`).
+        if console?.isDetached == true {
+            if !usesTEMenuBar { cockpitActed = nil }
+            statusClickAnchor = nil
+        }
         // A closed cockpit forgets the click; the next open reads the item again.
         if console?.isShowing != true, launchOpen == nil { statusClickAnchor = nil }
         currentCockpitPage?()?.updateMemberRefreshInFlight(!memberRefreshInFlight.isEmpty)
@@ -1203,7 +1225,9 @@ struct StatusNoticePresentation {
             updateService.onStateChange = { [weak self] state, offer in self?.observeUpdate(state, offer: offer) }
             if let preferences = settings.editor.snapshot?.preferences {
                 updateReminder.automaticChecks = preferences.automaticUpdates
+                updateOfferChannel = preferences.updateChannel
                 updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
+                restorePendingUpdate(channel: preferences.updateChannel)
             } else {
                 updateService.start(automaticChecks: false, channel: UpdateChannel.installed)
             }
@@ -1368,6 +1392,9 @@ struct StatusNoticePresentation {
             console?.hide()
             settingsHost.suspend()
             firstRunFlow?.suspend()
+            // #3054: sleep, lock and no display close the Glance as they do the Deck. An engine restart leaves it open.
+            // After the other windows, so that a keyboard none of them needs goes back.
+            if let teGlance { teGlance.closeAtOnce(); teEntry.glanceDidClose() }
         } else {
             // The guide can stay open through reader startup, failure and retry.
             if !(setupActive && firstRunFlow?.isPresentingSetup == true) { firstRunFlow?.suspend() }
@@ -1491,11 +1518,18 @@ struct StatusNoticePresentation {
         if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
         var context = settings.editor.context
         let previousAlert = teUpdateAlert
+        let previousOffer = updateReminder.offer
         updateReminder.observe(state, offer: offer)
+        if let channel = updateOfferChannel, updateReminder.offer != previousOffer {
+            updateOfferMemory?.save(updateReminder.offer, channel: channel)
+        }
         let offeredVersion = updateReminder.offer?.displayVersion
+        let checked = updateService?.lastUpdateCheckDate
         let settingsChanged = context.updateState != state || context.availableUpdateVersion != offeredVersion
+            || context.lastUpdateCheckDate != checked
         if settingsChanged {
             context.updateState = state; context.availableUpdateVersion = offeredVersion
+            context.lastUpdateCheckDate = checked
             settings.update(context: context)
         }
         let reminderChanged = previousAlert != teUpdateAlert
@@ -1503,10 +1537,24 @@ struct StatusNoticePresentation {
         guard settingsChanged || reminderChanged else { return }
         if usesTEMenuBar { renderMenu() }
     }
+    private func restorePendingUpdate(channel: UpdateChannel) {
+        guard let offer = updateOfferMemory?.load(channel: channel) else { return }
+        updateReminder.restore(offer)
+        var context = settings.editor.context
+        context.availableUpdateVersion = updateReminder.offer?.displayVersion
+        settings.update(context: context)
+        onTEReminderChange?()
+        if usesTEMenuBar { renderMenu() }
+    }
     /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
     func applyUpdatePreferences(_ preferences: SettingsPreferences) {
         let previous = teUpdateAlert
         updateReminder.automaticChecks = preferences.automaticUpdates
+        if let updateOfferChannel, updateOfferChannel != preferences.updateChannel {
+            updateReminder.forget()
+            updateOfferMemory?.save(nil, channel: preferences.updateChannel)
+        }
+        updateOfferChannel = preferences.updateChannel
         updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
         if previous != teUpdateAlert { onTEReminderChange?(); if usesTEMenuBar { renderMenu() } }
     }
@@ -1918,9 +1966,10 @@ struct StatusNoticePresentation {
         performers.closeGlance = { [weak self] in self?.teGlance?.close(); self?.refreshStatusTooltip() }
         performers.expandGlance = { [weak self] scope, display in
             guard let self else { return }
-            // P2-50 rule 3: the Deck takes Glance's place (read before Glance hands off), and that place is not remembered.
-            self.pendingGlanceFrame = (self.teGlance as? TEGlanceWindow)?.placement?.frame
-            defer { self.pendingGlanceFrame = nil }
+            // Read before Glance hands off: where it was let go, or where it stands (P2-50 rules 3 and 4).
+            self.pendingGlance = self.releasedGlance
+                ?? (self.teGlance as? TEGlanceWindow)?.placement.map { CockpitDeckPlacement.Entry.glanceExpand($0.frame) }
+            defer { self.pendingGlance = nil }
             self.teGlance?.handOffToDeck()
             self.showConsole(openPoint: middle(display))
             select(scope)
@@ -1933,7 +1982,11 @@ struct StatusNoticePresentation {
             select(scope)
         }
         performers.moveDeck = { [weak self] scope, display in
-            self?.moveDeck(to: middle(display))
+            guard let self else { return }
+            // Pulled down here while the Deck stands on another display: it comes to where Glance was let go.
+            self.pendingGlance = self.releasedGlance
+            defer { self.pendingGlance = nil }
+            self.moveDeck(to: middle(display))
             select(scope)
         }
         // Minimised: restored; on another Space or behind a full-screen app: onto this one; never to another display.
@@ -1956,6 +2009,7 @@ struct StatusNoticePresentation {
         if let console, let point {
             statusClickAnchor = nil
             cockpitActed = chooseTarget(.at(point, displays: statusDisplays()))
+            console.growFromGlance(pendingGlance)
             console.goHome()
         }
         showConsole()
@@ -2124,13 +2178,16 @@ struct StatusNoticePresentation {
         // account. Such failures still need the same Diagnostics action.
         var diagnosticFacts = (content.menuRows + content.dockRows).compactMap { row -> ProviderDiagnosticFact? in
             // D636: never read on this Mac -> Settings only.
-            guard row.state == .failed, row.accounts.isEmpty, providerReadHistory.hasRead(row.id) else { return nil }
+            guard row.state == .failed, row.accounts.isEmpty, providerReadHistory.hasRead(row.id),
+                  !AlertSentence.notOpen(row.reason.code.rawValue, tool: row.id) else { return nil }
             return .init(providerID: row.id, name: english ? row.name.en : row.name.zh, condition: .failed)
         }
         for member in composition.accountMembers.members {
             guard let row = admitted[member.id] else { continue }
             let condition: ProviderDiagnosticCondition
             switch row.cardReadingState {
+            // D943: a tool that is only not open is no problem to report; its old reading says its age itself.
+            case .errorLastGood where AlertSentence.notOpen(member.account.lastFailure?.code.rawValue, tool: member.rowID): condition = .normal
             case .ok: condition = unavailableMemberRefreshes.contains(member.id) ? .refreshUnavailable : .normal
             case .loading: condition = .loading
             case .stale: condition = .stale
@@ -2424,6 +2481,13 @@ struct StatusNoticePresentation {
         if usedUpDot.isHidden == visible { usedUpDot.isHidden = !visible }
         if !visible, usedUpDot.superview != nil, !show { usedUpDot.removeFromSuperview() }
     }
+    /// #2645: the widget's orange line is on the subscription an open Deck shows, and that one gets no card.
+    func refreshTEDeckMarks() {
+        let showing = console?.isShowing == true && console?.isClosing != true
+        var subscription: String?
+        if showing, case .subscription(let id)? = teDeckScope?() { subscription = id }
+        composition.dock.setTEDeck(showing: showing, subscriptionID: subscription)
+    }
     /// What the red dot shows now, for tests.
     var usedUpDotVisibleForTesting: Bool { usedUpDot.superview != nil && !usedUpDot.isHidden }
     /// G3-49: the icon's tooltip sits above every app window and drew over the porthole when a click left the
@@ -2436,6 +2500,7 @@ struct StatusNoticePresentation {
         composition.dock.ignitionCockpitState = console?.isShowing == true
             ? (console?.isDetached == true && !usesTEMenuBar ? .detachedOpen : .dockedOpen) : .closed
         composition.dock.teGlanceOpen = teGlance != nil && teEntry.glanceOpen
+        refreshTEDeckMarks()
         // G3-62: a tip shown for the ignition key goes when the cockpit opens, and stays away while it is open.
         dockHelp?.setCockpitShowing(statusTooltipHidden)
         guard let button = status?.button else { return }

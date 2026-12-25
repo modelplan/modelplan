@@ -46,6 +46,10 @@ func SurfacesHandler(config SurfacesConfig) (appserver.Handler, error) {
 			return appserver.Reply{}, protocol(wire.CodeConsentChanged)
 		}
 		in := surfaces.Input{Projection: view.Projection, Params: p, Zone: zone, Now: config.Now()}
+		// Only a client that opted into reset events gets them; no surfaces client declares the third-party fallback.
+		if view.ResetEvents != nil && appserver.ResetEventsEnabled(ctx) {
+			in.ResetEvents = wire.WithoutFallbackEvents(*view.ResetEvents)
+		}
 		if view.Unread != nil {
 			in.Unread = view.Unread.Records
 		}
@@ -71,7 +75,8 @@ func surfacesParams(raw json.RawMessage) (p wire.SurfacesQueryParams, zone *time
 		return p, nil, invalid
 	}
 	var presence map[string]json.RawMessage
-	if json.Unmarshal(raw, &presence) != nil || bytes.Equal(bytes.TrimSpace(presence["seen"]), []byte("null")) {
+	null := func(key string) bool { return bytes.Equal(bytes.TrimSpace(presence[key]), []byte("null")) }
+	if json.Unmarshal(raw, &presence) != nil || null("seen") || null("at") {
 		return p, nil, invalid
 	}
 	lists := [][]string{p.Order, p.Hidden}

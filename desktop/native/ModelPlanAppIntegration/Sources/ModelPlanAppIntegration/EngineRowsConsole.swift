@@ -44,9 +44,10 @@ import ModelPlanSettings
     var isClosing: Bool { get }
     /// D695: the Deck window's frame while shown, so an entry knows which display it is on.
     var deckFrame: CGRect? { get }
-    /// P2-50: the next open grows from Glance's frame (screen coordinates): the Deck takes Glance's place, top edge fixed, and
-    /// that place is not remembered. Nil forgets it. Consumed by the open that follows.
-    func growFromGlance(_ frame: CGRect?)
+    /// P2-50, #2624: the next open or `goHome` comes from Glance (its frame in screen coordinates): expanded, a Deck with no
+    /// remembered place there grows in Glance's place; pulled down and let go, it stands where it was let go and remembers
+    /// that. Nil forgets it. Consumed by the open that follows.
+    func growFromGlance(_ glance: CockpitDeckPlacement.Entry?)
     /// #2624: another window lies over a part of the Deck; a press then brings it to the front instead of closing it.
     var isOverlapped: Bool { get }
     /// #2624: the open Deck comes to its place on the app's target display.
@@ -64,7 +65,7 @@ public extension EngineRowsConsoleSurface {
     var isVisibleToUser: Bool { isShowing && isInFront }
     var isClosing: Bool { false }
     var deckFrame: CGRect? { nil }
-    func growFromGlance(_ frame: CGRect?) {}
+    func growFromGlance(_ glance: CockpitDeckPlacement.Entry?) {}
     var isOverlapped: Bool { false }
     func goHome() {}
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { nil }

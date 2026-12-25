@@ -422,12 +422,13 @@
       "tool": "antigravity",
       "v1Target": 2,
       "postV1Target": 3,
-      "current": 1,
+      "current": 2,
       "proven": 1,
       "lastUpstreamCheck": "2026-12-02",
       "code": [
         "quota/antigravity.go",
-        "quota/antigravity_hub.go"
+        "quota/antigravity_hub.go",
+        "localusage/antigravity_usage.go"
       ],
       "reference": {
         "L1": {
@@ -456,37 +457,39 @@
           "proof": null
         },
         "L2": {
-          "status": "missing",
-          "evidence": [],
+          "status": "met",
+          "evidence": [
+            "localusage/antigravity_usage_test.go"
+          ],
           "proof": null,
-          "note": "No local usage reader (ccusage reads the sqlite store)."
+          "note": "Admitted conversation database counts by model and day, with local calendar projection in the cockpit."
         },
         "L3": {
           "status": "partial",
           "evidence": [
-            "speed/activity_signals_test.go"
+            "localusage/antigravity_usage_test.go"
           ],
           "proof": null,
-          "note": "Activity signal only."
+          "note": "Conversation count summaries exist; the cockpit has no account-owned session or project records."
         }
       },
       "capabilities": {
         "session": {
           "status": "partial",
           "evidence": [
-            "speed/activity_signals_test.go"
+            "localusage/antigravity_usage_test.go"
           ],
-          "reason": "only the activity signal is read (is it working now), no per-session records"
+          "reason": "conversation count summaries have no account ownership or project mapping"
         },
         "title": {
           "status": "missing",
           "evidence": [],
-          "reason": "only the activity signal is read, no session titles"
+          "reason": "conversation titles are not read"
         },
         "speed": {
           "status": "missing",
           "evidence": [],
-          "reason": "only the activity signal is read, no output timing"
+          "reason": "conversation counts have no output timing"
         }
       }
     },

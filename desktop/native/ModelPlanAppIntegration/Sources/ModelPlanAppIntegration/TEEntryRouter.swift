@@ -81,7 +81,7 @@ struct TESurfaceDecision: Equatable {
         case underTheMark
         /// The one place the Deck has on the display of the press.
         case deckPlace
-        /// Where the pulled Glance was let go. The placement slice (#2634) carries it out; until then this opens at `deckPlace`.
+        /// Where the pulled Glance was let go (`TEGlanceWindow.releasedFrame`); it becomes the Deck's place on that display.
         case whereReleased
         /// The Deck is already here and does not move.
         case unmoved
@@ -120,6 +120,8 @@ enum TESurfaceRule {
     static func decide(_ entry: TEEntry, open: TEOpenSurfaces) -> TESurfaceDecision? {
         switch entry {
         case .pointAtCell(let id):
+            // #2645: the Deck already shows that subscription, and nothing lies over it: no card.
+            if case .here(covered: false) = open.deck, open.content == .subscription(id) { return nil }
             return TESurfaceDecision(surface: .card, content: .subscription(id), place: .besideTheCell)
         case .markClick:
             // The Glance may stand on another display, so a covered Deck here is decided first.
@@ -197,6 +199,8 @@ enum TESurfaceRule {
     func show(origin: TEEntryOrigin, offersDeck: Bool, display: CGRect?)
     /// Shrink back to where it came from; an interrupted open reverses from where it is.
     func close()
+    /// Gone without a movement (sleep, lock): a movement would stop with the Mac and go on after it wakes.
+    func closeAtOnce()
     /// Glance becomes the Deck: it leaves without its own close motion (the Deck's open motion takes over).
     func handOffToDeck()
     /// Glance went away by itself (click-away, Esc, its display removed): the coordinator forgets it.
@@ -289,7 +293,7 @@ enum TESurfaceRule {
     }
     /// Pointing at a cell: whether its card opens now. The widget owns the card's window and its timing.
     func opensCard(_ id: String) -> Bool {
-        TESurfaceRule.decide(.pointAtCell(id), open: TEOpenSurfaces(glance: glanceOpen))?.surface == .card
+        TESurfaceRule.decide(.pointAtCell(id), open: surfaces(display: nil))?.surface == .card
     }
 
     @discardableResult

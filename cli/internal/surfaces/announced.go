@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT
+package surfaces
+
+import (
+	"slices"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/rows"
+)
+
+// announcement is one official reset ahead that is not yet confirmed. A date has no time of day.
+type announcement struct {
+	at       time.Time
+	dateOnly bool
+}
+
+// announcements are those of this subscription within the strip's range, the earliest first. A confirmation that names an
+// announcement replaces it, and a banked reset is no reset of a lane.
+func (b *builder) announcements(m member) []announcement {
+	out := []announcement{}
+	if !m.hasQuota() {
+		return out
+	}
+	for _, e := range b.in.ResetEvents {
+		if e.Status != "announced" || e.Kind == "reset_credit" || e.RowID != m.row.ID || !e.ExpiresAt.After(b.in.Now) ||
+			len(e.PlanIDs) > 0 && !slices.Contains(e.PlanIDs, m.account.Plan.ID) || e.Schedule == nil || e.Schedule.From.IsZero() ||
+			slices.ContainsFunc(b.in.ResetEvents, func(c rows.ResetEvent) bool { return c.Status == "confirmed" && c.Confirms == e.ID }) {
+			continue
+		}
+		b.wake(e.ExpiresAt)
+		next := announcement{at: b.moment(*e.Schedule), dateOnly: e.Schedule.Precision == "date"}
+		if b.inRange(&next.at) {
+			out = append(out, next)
+		}
+	}
+	slices.SortFunc(out, func(x, y announcement) int { return x.at.Compare(y.at) })
+	return out
+}
+
+// moment places a schedule as the Deck does: a date at the start of that day, an exact deadline to the minute, else the
+// middle of the window on the day's half-hour grid.
+func (b *builder) moment(s rows.ResetSchedule) time.Time {
+	at := s.From
+	if s.Precision != "date" && !s.Through.IsZero() {
+		at = at.Add(s.Through.Sub(s.From) / 2)
+	}
+	y, m, d := at.In(b.in.Zone).Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, b.in.Zone)
+	switch {
+	case s.Precision == "date":
+		return start
+	case s.Precision == "deadline" && s.Through.Equal(s.From):
+		return s.From
+	}
+	return start.Add(at.Sub(start).Truncate(30 * time.Minute))
+}
+
+// nextAnnouncement is the earliest one of a subscription with a current reading, and whose it is.
+func (b *builder) nextAnnouncement(list []member) (whose *member, next announcement) {
+	for i := range list {
+		if !list[i].current() {
+			continue
+		}
+		if found := b.announcements(list[i]); len(found) > 0 && (whose == nil || found[0].at.Before(next.at)) {
+			whose, next = &list[i], found[0]
+		}
+	}
+	return whose, next
+}
+
+// announcedTime is the time of an announcement; of a date only the day.
+func (b *builder) announcedTime(a announcement) rows.Text {
+	if !a.dateOnly {
+		return b.when(a.at, false)
+	}
+	local := a.at.In(b.in.Zone)
+	if days := -b.daysSince(a.at); days >= -6 && days <= 6 {
+		return text(weekdaysZH[local.Weekday()], local.Format("Mon"))
+	}
+	return text(local.Format("1月2日"), local.Format("Jan 2"))
+}

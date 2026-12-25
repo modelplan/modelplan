@@ -310,6 +310,61 @@ private actor KeyEngine: EngineClient {
         XCTAssertEqual(confirmed, [["zai.local_history"]])
     }
 
+    /// #2693: what the window's own Hide records must reach the page the Deck, Glance and Models page are drawn on: a
+    /// member key, or the tool id of an entry with no member key. Restore takes it back.
+    func testHideInTheSubscriptionsWindowReachesTheCockpitPage() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-hide-" + UUID().uuidString)
+        let bundle = directory.appendingPathComponent("ModelPlan.app")
+        try FileManager.default.createDirectory(at: bundle.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // A TE build: only there does the Subscriptions window exist.
+        try PropertyListSerialization.data(fromPropertyList: [CommunityConsentBundleIdentity.ownerTestKey: true], format: .xml, options: 0)
+            .write(to: bundle.appendingPathComponent("Contents/Info.plist"))
+        let store = try SettingsStore(url: directory.appendingPathComponent("preferences.json"))
+        let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: store)
+        XCTAssertTrue(owner.usesTE)
+        // The app's own route: each commit is applied to the appearance the page is sent.
+        let app = SettingsApplicationCoordinator(store: store) { owner.appearance = owner.cockpitAppearance($0) }
+        await app.reload()
+        let stable = "0000000000000011"
+        var context = app.editor.context
+        context.subscriptions = [
+            .init(id: stable, name: .init("Codex", "Codex"), source: .unavailable, tool: "codex"),
+            .init(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable, isUnstable: true,
+                  causeCode: "file_unreadable", tool: "cursor"),
+        ]
+        app.update(context: context)
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
+        let panel = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: nil)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        func sent(_ expected: [String]) async throws {
+            for _ in 0..<200 {
+                if owner.appearance.hiddenMembers == expected { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(owner.appearance.hiddenMembers, expected)
+        }
+
+        panel.perform(tool: "cursor", action: "dismiss", window: window)
+        try await sent(["cursor"])
+        panel.perform(tool: stable, action: "dismiss", window: window)
+        try await sent([stable, "cursor"])
+        // A cockpit opened later starts from the saved settings.
+        owner.adoptAppearance(await store.snapshot(), applied: nil)
+        XCTAssertEqual(owner.appearance.hiddenMembers, [stable, "cursor"])
+        panel.perform(tool: "cursor", action: "restore", window: window)
+        try await sent([stable])
+        panel.perform(tool: stable, action: "restore", window: window)
+        try await sent([])
+    }
+
     func testD831RemoveSheetHidesAndRestoresTheSameSubscriptionWithoutChangingConsent() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-remove-" + UUID().uuidString)
@@ -318,8 +373,10 @@ private actor KeyEngine: EngineClient {
         let editor = SettingsEditor(store: store)
         await editor.reload()
         let id = "0123456789abcdef"
+        let other = "fedcba9876543210"
         var context = editor.context
-        context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), source: .fresh, tool: "codex")]
+        context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), source: .fresh, tool: "codex"),
+                                 .init(id: other, name: .init("Claude", "Claude"), source: .fresh, tool: "claude")]
         editor.update(context: context)
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
@@ -366,13 +423,19 @@ private actor KeyEngine: EngineClient {
         XCTAssertEqual(try stored.preferences.presentedSubscriptionIDs([id]), [])
         XCTAssertNil(stored.preferences.te.dismissedSubscriptions)
         let managed = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
-        XCTAssertEqual(managed.first?["actions"] as? [String], ["restore"])
+        XCTAssertEqual(managed.first?["actions"] as? [String], ["move", "alias", "restore"])
         XCTAssertTrue(entry.controller.isAllowed(scope.scope))
+
+        manager.move(tool: id, to: other, window: window)
+        try await until {
+            (try? editor.snapshot?.preferences.presentedSubscriptionIDs([id, other], includingHidden: true)) == [other, id]
+        }
+        XCTAssertTrue(isHidden())
 
         manager.perform(tool: id, action: "restore", window: window)
         try await until { !isHidden() }
         let restored = await editor.store.snapshot()
-        XCTAssertEqual(try restored.preferences.presentedSubscriptionIDs([id]), [id])
+        XCTAssertEqual(try restored.preferences.presentedSubscriptionIDs([id, other]), [other, id])
         XCTAssertTrue(entry.controller.isAllowed(scope.scope))
     }
 

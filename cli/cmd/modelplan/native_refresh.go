@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"time"
@@ -17,6 +18,14 @@ var startNativeDetached = detach.StartLocked
 func nativeRefreshDue(st *store.Store, now time.Time) bool {
 	home, _ := os.UserHomeDir()
 	return quota.NativeDue(quotaPaths(st), now) || localusage.ProductionHistoryDue(home, st.Dir, now)
+}
+
+// refreshSavedLogins is the explicit refresh of the saved-login readers. A refused or busy reader
+// keeps its last reading, and the report says how old it is.
+func refreshSavedLogins(st *store.Store) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = quota.RefreshSavedLogins(ctx, quotaPaths(st), time.Now())
 }
 
 // Native readers need no plugin or helper installation. An admitted reader

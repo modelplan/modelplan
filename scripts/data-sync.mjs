@@ -2,32 +2,17 @@
 // checked copy of the allowlisted files (https://modelplan.ai/open-data.json), one pull request per change.
 //   node scripts/data-sync.mjs [url|file] [--summary out.md]   write data/ from the export
 //   node scripts/data-sync.mjs --check                          data/ matches data/manifest.json (CI)
-import { createHash } from "node:crypto";
+//   node scripts/data-sync.mjs --held <version>                 the open mirror that holds that release, if any (data-sync.yml)
+//   node scripts/data-sync.mjs --close-overtaken <version> <url>  close the open mirrors of other releases (data-sync.yml)
+import { execFileSync } from "node:child_process";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { OWN, SOURCE, manifestOf, readme, sha256, validate } from "./merge-gates/open-data.mjs";
+import { dataSyncRunId, mirrorVersion } from "./merge-gates/rules.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const DATA = path.join(root, "data");
-const SOURCE = "https://modelplan.ai/open-data.json";
-// Written here, never by the export.
-const OWN = new Set(["data/README.md", "data/LICENSE", "data/manifest.json"]);
-const sha256 = text => createHash("sha256").update(text).digest("hex");
-
-export function validate(bundle) {
-  if (bundle?.schemaVersion !== 1 || !/^\d+\.\d+\.\d+$/.test(bundle.version ?? "")) throw Error("open data: unknown format");
-  if (!bundle.license?.id || !bundle.license?.url) throw Error("open data: no license");
-  if (!Array.isArray(bundle.files) || !bundle.files.length) throw Error("open data: no files");
-  const seen = new Set();
-  for (const f of bundle.files) {
-    if (typeof f.path !== "string" || !/^data\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(f.path) || f.path.split("/").some(s => s.startsWith("."))) throw Error(`open data: bad path ${f.path}`);
-    if (OWN.has(f.path) || seen.has(f.path)) throw Error(`open data: reserved or repeated path ${f.path}`);
-    if (typeof f.content !== "string" || sha256(f.content) !== f.sha256) throw Error(`open data: ${f.path} does not match its sha256`);
-    if (typeof f.description !== "string" || typeof f.license !== "string") throw Error(`open data: ${f.path} lacks description or license`);
-    seen.add(f.path);
-  }
-  return bundle;
-}
 
 // Records are the objects with a string id, wherever they sit; a file's change is told in records
 // added, removed and changed, or else in values changed.
@@ -82,16 +67,6 @@ async function walk(dir) {
   return out;
 }
 
-function readme(text, bundle) {
-  const rows = bundle.files.map(f => `| [\`${f.path.slice(5)}\`](${f.path.slice(5)}) | ${f.description} | ${f.license} |`);
-  const table = ["<!-- files:start -->", "| File | What it holds | License |", "| --- | --- | --- |", ...rows, "<!-- files:end -->"].join("\n");
-  return text.replace(/<!-- files:start -->[\s\S]*<!-- files:end -->/, table);
-}
-const manifestOf = bundle => JSON.stringify({
-  source: SOURCE, version: bundle.version, license: bundle.license, redactedKeys: bundle.redactedKeys ?? {},
-  files: bundle.files.map(({ path, description, license, sha256 }) => ({ path, description, license, sha256 })),
-}, null, 2) + "\n";
-
 export async function sync(source = SOURCE) {
   const bundle = validate(await load(source));
   const old = JSON.parse(await read(path.join(DATA, "manifest.json")) ?? '{"files":[]}');
@@ -139,11 +114,25 @@ export async function check() {
   return manifest;
 }
 
+// #3322: the gate proves a mirror against the published release only, so one the source has moved past can never land.
+// The mirrors that count are the open data/sync- pull requests the workflow bot opened from this repository itself.
+const gh = (...args) => execFileSync("gh", args, { encoding: "utf8", maxBuffer: 1 << 28 });
+const openMirrors = repo => JSON.parse(gh("api", "--paginate", "--slurp", `repos/${repo}/pulls?state=open&per_page=100`)).flat()
+  .filter(pr => dataSyncRunId(pr) && pr.head.repo?.full_name === repo);
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   if (args[0] === "--check") {
     const m = await check();
     console.log(m.version ? `data/ matches the mirror of ModelPlan ${m.version} (${m.files.length} files)` : "data/ has not been synced yet");
+  } else if (args[0] === "--held") {
+    console.log(openMirrors(process.env.GITHUB_REPOSITORY).find(pr => mirrorVersion(pr) === args[1])?.number ?? "");
+  } else if (args[0] === "--close-overtaken") {
+    const [, version, url] = args;
+    for (const pr of openMirrors(process.env.GITHUB_REPOSITORY).filter(pr => mirrorVersion(pr) !== version)) {
+      gh("pr", "close", String(pr.number), "--comment", `Closed by data-sync: open-data.json now holds ${version}, so this mirror can no longer be proven; ${url} replaces it.`);
+      console.log(`closed overtaken #${pr.number}`);
+    }
   } else {
     const at = args.indexOf("--summary"), out = at >= 0 ? args.splice(at, 2)[1] : null;
     const result = await sync(args[0] ?? SOURCE);

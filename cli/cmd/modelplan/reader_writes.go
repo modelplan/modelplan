@@ -144,7 +144,7 @@ func observeClaude(st *store.Store, now time.Time, x observeIndex) appserver.Obs
 					return errNoConfinedLogs
 				}
 				beforeObserveOpen("claude")
-				in := speed.Ingest{Labels: labels, Subscription: quota.ClaudeSubscription(st.Dir)}
+				in := speed.Ingest{Labels: labels, Subscription: quota.ClaudeSubscription(st.Dir), Endpoint: quota.ClaudeSessionEndpoint(st.Dir, log)}
 				return speed.ObserveClaude(st.Dir, log, false, in, now)
 			}))
 			// The worst outcome of the pass is the one worth reading later.

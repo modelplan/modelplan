@@ -94,10 +94,11 @@ private actor RestartingEngine: EngineClient {
         let clock: RecoveryClock, workspace: NotificationCenter, recoveries: RecoveryCount
     }
 
-    private func start(_ rows: WireRowsSnapshot) async throws -> Running {
+    private func start(_ rows: WireRowsSnapshot, size: SettingsSize = .medium) async throws -> Running {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("surface-recovery-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await settings.update { $0.size = size }
         let clock = RecoveryClock(), workspace = NotificationCenter(), recoveries = RecoveryCount()
         var client: RestartingEngine?
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
@@ -208,11 +209,12 @@ private actor RestartingEngine: EngineClient {
 
     /// #2969: the app's own sleep and wake reach the Glance and widget rows. Before, only the resume call existed.
     func testSleepAndWakeReachTheSurfaceRows() async throws {
-        let r = try await start(try twoAccounts()), feed = r.app.composition.teSurfaces
+        // The medium widget is a face that asks (#2971); a large one is not.
+        let r = try await start(try twoAccounts(), size: .large), feed = r.app.composition.teSurfaces
         func title() -> String { feed.display.surfaces.glance.title.en }
         try await Task.sleep(for: .milliseconds(50))
         var asked = await r.engine.surfaceQueries
-        XCTAssertEqual(asked, 0, "no face is mounted, so the app asks nothing")
+        XCTAssertEqual(asked, 0, "no face wants rows, so the app asks nothing")
         feed.setGlance(on: CGRect(x: 0, y: 0, width: 1440, height: 875))
         try await until("the first session answers") { title() == "session 1" }
 

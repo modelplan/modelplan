@@ -113,7 +113,11 @@ func (h *observerHome) ledgerStamps() string {
 // cache is read once more.
 func TestObserverReadsUnchangedAccountCachesOnce(t *testing.T) {
 	h := newObserverHome(t)
-	now := time.Now().UTC().Truncate(time.Second)
+	// A new local or UTC day runs every observer once more (observeKey.day), which reads the
+	// ledgers again: keep all the passes inside one day. Zone offsets are multiples of 15
+	// minutes, so no midnight falls in the 90 s after 12:07 UTC. Yesterday, so that no file
+	// stamp is close enough to the real clock to count as racy.
+	now := time.Now().UTC().Truncate(24 * time.Hour).Add(-24*time.Hour + 12*time.Hour + 7*time.Minute)
 	old := now.Add(-time.Hour)
 	h.accountCaches("sub-codex-a", "sub-claude-a", old)
 	h.rollout("2026/11/20", old)

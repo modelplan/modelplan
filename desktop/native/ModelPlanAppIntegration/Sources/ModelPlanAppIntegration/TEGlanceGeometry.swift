@@ -8,6 +8,8 @@ import Foundation
 enum TEGlanceGeometry {
     static let size = CGSize(width: 368, height: 424)
     static let cornerRadius: CGFloat = 12
+    /// The two function keys (Alerts, then the full panel) in top-left panel points; the plate draws their wells and shadows.
+    static let keys = [CGRect(x: 196, y: 20, width: 76, height: 24), CGRect(x: 280, y: 20, width: 76, height: 24)]
     /// placeCompact: the prototype's menu bar is 24 tall and Glance's top edge sits at 30.
     static let menuBarGap: CGFloat = 6
     /// placeCompact: kept 8 from the display's sides.
@@ -96,7 +98,7 @@ enum TEGlanceMotion {
 /// The TE body finish (spec 5): silver by day, black by night.
 enum TEGlanceFinish: String, Equatable { case silver, black }
 
-/// The Glance body plate (spec 5 机身 values). Screen, keys and text are drawn by the cockpit page in the Glance form
+/// The Glance body plate (spec 5 机身 values). Screen and text are drawn by the cockpit page in the Glance form
 /// (D680 renderer); this plate is the native body behind it.
 enum TEGlancePlate {
     /// `keys` are the page's function keys in top-left panel points; the plate casts their shadows.
@@ -123,7 +125,7 @@ enum TEGlancePlate {
             let face = CGPath(roundedRect: CGRect(x: key.minX, y: size.height - key.maxY, width: key.width, height: key.height),
                               cornerWidth: 4, cornerHeight: 4, transform: nil)
             context.saveGState()
-            // Only the shadow outside the key: the page draws the key itself.
+            // Only the shadow outside the key: `TEGlanceBodyView` draws the face over it.
             context.addRect(rect)
             context.addPath(face)
             context.clip(using: .evenOdd)

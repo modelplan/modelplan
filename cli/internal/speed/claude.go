@@ -66,6 +66,7 @@ type ccTurn struct {
 	reqs     []ccRequest
 	trigger  time.Time // when the prompt or latest tool result was written
 	cwd      string
+	endpoint ClaudeEndpoint // where all its requests went (claude_endpoint.go)
 }
 
 type claudeParser struct {
@@ -87,6 +88,10 @@ type claudeParser struct {
 	cleared time.Time
 	// The transcript's own title entries (D470 3): a user-set one wins over the generated one.
 	customTitle, aiTitle string
+	// endpoint: where requests go at this point of the log; before: where they went at its start;
+	// routes: each line that said so (claude_endpoint.go).
+	endpoint, before ClaudeEndpoint
+	routes           []ccRouteAt
 }
 
 // idleDone: a turn whose last reply ended it and nothing followed for this long is finished, even
@@ -106,6 +111,7 @@ var (
 
 func (p *claudeParser) line(off, end int64, b []byte) {
 	p.noteTitle(b)
+	p.noteRoute(off, b)
 	p.lineDoc(off, end, b, nil)
 }
 
@@ -199,6 +205,11 @@ func (p *claudeParser) lineDoc(off, end int64, b, doc []byte) {
 			return // already counted from another transcript
 		}
 		n := len(t.reqs)
+		if n == 0 {
+			t.endpoint = p.endpoint
+		} else {
+			t.endpoint = t.endpoint.and(p.endpoint)
+		}
 		if n == 0 || t.reqs[n-1].id != id || id == "" {
 			t.reqs = append(t.reqs, ccRequest{id: id, start: t.trigger, cfg: config{l.Message.Model, l.Effort, speedMode(u.Speed)}})
 			n++
@@ -244,7 +255,7 @@ func ccAsTurn(t *ccTurn) turn {
 	if len(t.reqs) == 0 {
 		return turn{at: t.at, cwd: t.cwd}
 	}
-	out := turn{cfg: t.reqs[len(t.reqs)-1].cfg, at: t.at, dur: t.last.Sub(t.at), cwd: t.cwd}
+	out := turn{cfg: t.reqs[len(t.reqs)-1].cfg, at: t.at, dur: t.last.Sub(t.at), cwd: t.cwd, endpoint: t.endpoint}
 	for _, q := range t.reqs {
 		r := request{TokenKinds: q.TokenKinds, out: q.out, cfg: q.cfg, end: q.end}
 		if !q.first.IsZero() && q.end.After(q.first) {

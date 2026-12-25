@@ -122,9 +122,9 @@ test('a failed lane keeps the announced reset, as the Glance did for a stale one
  assert.deepEqual(classes(deck(data)[0]),['retained','retained-reset','retained-reset','announced']);
 });
 
-test('a failed read with no last value: the lane says it cannot read, and draws nothing else',()=>{
+test('a key refused after an earlier reading, with no last value: the lane says it cannot read, and draws nothing else',()=>{
  const data=failedRead((value,row,account)=>{
-  Object.assign(account,{valueState:'none',windows:[],observedAt:null});
+  Object.assign(account,{route:'unknown',valueState:'none',windows:[],observedAt:null});
   value.details.resetEvents=[announced(row)];
  });
  for(const [locale,word] of [['en','Can&#39;t read'],['zh-CN','读不到']]){
@@ -147,7 +147,9 @@ test('a kept value past its display deadline is no last value: that window lane 
 
 test('a failed pay-as-you-go read keeps the band of its last balance, without reset markers',()=>{
  const api=balance=>failedRead((value,row,account)=>Object.assign(account,
-  {kind:'api',windows:[],credits:balance===null?null:{balance,unit:'money',currency:'USD'}}));
+  {kind:'api',windows:[],credits:balance===null?null:{balance,unit:'money',currency:'USD'},
+  // With no balance left only a cause the user must act on keeps the place (D943).
+  ...(balance===null?{lastFailure:{code:'http_401',at:at(-1)}}:{})}));
  assert.deepEqual(classes(deck(api(12))[0]),['retained']);
  assert.deepEqual(classes(deck(api(null))[0]),['unread']);
 });

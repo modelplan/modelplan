@@ -59,6 +59,8 @@ public struct SettingsSubscription: Sendable {
     public let isUnstable: Bool
     /// The engine's fixed failure code for this subscription's source, if it failed (D87); text comes from ReaderCauseTable.
     public let causeCode: String?
+    /// #3001: for `never_read`, how the last read ended.
+    public let lastCauseCode: String?
     /// The engine's tool id for this subscription's row (`codex`, `zai`, `opencodego`, ...). `vendor` is the
     /// row's vendor key (`openai`, `glm`, `opencode`, ...) and is not a tool id (macrev2-803-2).
     public let tool: String
@@ -71,10 +73,10 @@ public struct SettingsSubscription: Sendable {
     public init(id: String, name: SettingsText, plan: String = "", vendor: String = "",
                 modelNames: [String] = [], toolNames: [String] = [], source: SubscriptionSourceState = .unavailable,
                 isUnstable: Bool = false, causeCode: String? = nil, tool: String = "",
-                readRoute: RowsRoute? = nil, observedAt: Date? = nil, payAsYouGo: Bool = false) {
+                readRoute: RowsRoute? = nil, observedAt: Date? = nil, payAsYouGo: Bool = false, lastCauseCode: String? = nil) {
         self.id = id; self.name = name; self.plan = plan; self.vendor = vendor
         self.modelNames = modelNames; self.toolNames = toolNames; self.source = source; self.isUnstable = isUnstable
-        self.causeCode = causeCode
+        self.causeCode = causeCode; self.lastCauseCode = lastCauseCode
         self.readRoute = readRoute; self.observedAt = observedAt; self.payAsYouGo = payAsYouGo
         self.tool = tool.isEmpty ? SubscriptionRowModel.toolID(vendor: vendor) : tool
     }
@@ -84,6 +86,9 @@ public enum SettingsArchitecture: String, Sendable { case appleSilicon, intelUnt
 public enum SettingsDiagnosticCode: String, Sendable { case permissionDenied, unsupported, stale, cliUnavailable, readerUnavailable }
 public struct SettingsAbout: Sendable {
     public var appVersion: String, cliVersion: String
+    /// Local display metadata only. Neither field goes into diagnosticText.
+    public var buildNumber: String?
+    public var cliExecutablePath: String?
     public var macOSVersion = "unknown"
     public var enabledReaders = Set<SettingsReaderID>()
     /// Explicitly enabled runtime reader IDs; never populated from detection or local consent flags.
@@ -114,6 +119,10 @@ public struct SettingsAbout: Sendable {
         let readers = Set(SettingsReaderID.allCases.filter { enabledReaders.contains($0) }.map(\.rawValue))
             .union(enabledConnectionTools.map(\.rawValue)).sorted()
         return "app=\(diagnosticVersion(appVersion))\ncli=\(diagnosticVersion(cliVersion))\nmacOS=\(diagnosticVersion(macOSVersion))\nreaders=\(readers.joined(separator: ","))\nerrors=\(recentErrorCodes.prefix(8).map(\.rawValue).joined(separator: ","))"
+    }
+    public var displayCLIVersion: String? {
+        let value = safeVersion(cliVersion)
+        return value == "unknown" ? nil : value
     }
     public var cliStatus: SettingsText {
         switch cliState {
@@ -231,6 +240,7 @@ public struct SettingsPageContext: Sendable {
     public var licenseNotices: [SettingsLicenseNotice] = []
     public var notificationAuthorization: NotificationAuthorization = .unavailable
     public var updateState: SettingsUpdateState = .unavailable
+    public var lastUpdateCheckDate: Date?
     public var availableUpdateVersion: String?
     public init() {}
 }
@@ -517,7 +527,9 @@ public enum SettingsCatalogue {
             // separator. A stale or current source keeps its own status: a cause only explains a failure.
             guard sub.source != .stale, sub.source != .fresh, let code = sub.causeCode,
                   let entry = ReaderCauseTable.entry(code: code, tool: sub.vendor, toolName: sub.name.value(p.language)) else { return sub.source.rawValue }
-            return sub.source.rawValue + SubscriptionSourceState.causeSeparator + entry.reason.value(p.language) + " · " + entry.action.value(p.language)
+            let reason = code != "never_read" ? entry.reason
+                : ReaderCauseTable.neverRead(lastCause: sub.lastCauseCode, tool: sub.vendor, toolName: sub.name.value(p.language))
+            return sub.source.rawValue + SubscriptionSourceState.causeSeparator + reason.value(p.language) + " · " + entry.action.value(p.language)
         }
         case .projectNames: return .toggle(p.showProjectNames)
         case .retention:

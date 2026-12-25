@@ -285,17 +285,17 @@ extension CommunityCockpitEntryTests {
         try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
             context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
-    private func titleDrag(_ window: NSWindow) throws -> CockpitTitleDrag {
-        try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? CockpitTitleDrag }.first, "the drag strip is installed on the composed window")
+    private func dragArea(_ window: NSWindow) throws -> CockpitWindowDragArea {
+        try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? CockpitWindowDragArea }.first, "the drag area is installed on the composed window")
     }
-    /// Drags the real cockpit out from under the icon through its own drag strip.
+    /// Drags the real cockpit out from under the icon through its own drag area.
     @MainActor private func dragAway(_ window: NSWindow) throws {
-        let strip = try titleDrag(window)
-        let start = CGPoint(x: strip.frame.midX, y: strip.frame.midY)
-        strip.mouseDown(with: try event(.leftMouseDown, window, at: start))
-        strip.mouseDragged(with: try event(.leftMouseDragged, window, at: CGPoint(x: start.x - 90, y: start.y - 120)))
-        strip.mouseDragged(with: try event(.leftMouseDragged, window, at: CGPoint(x: start.x - 180, y: start.y - 240)))
-        strip.mouseUp(with: try event(.leftMouseUp, window, at: CGPoint(x: start.x - 180, y: start.y - 240)))
+        let area = try dragArea(window)
+        let start = CGPoint(x: area.frame.midX, y: area.frame.midY)
+        area.mouseDown(with: try event(.leftMouseDown, window, at: start))
+        area.mouseDragged(with: try event(.leftMouseDragged, window, at: CGPoint(x: start.x - 90, y: start.y - 120)))
+        area.mouseDragged(with: try event(.leftMouseDragged, window, at: CGPoint(x: start.x - 180, y: start.y - 240)))
+        area.mouseUp(with: try event(.leftMouseUp, window, at: CGPoint(x: start.x - 180, y: start.y - 240)))
     }
     @MainActor private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
         for _ in 0..<300 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
@@ -388,23 +388,20 @@ extension CommunityCockpitEntryTests {
         }
     }
 
-    /// CKP-SHELL-31 as amended by D227: the drag strip is installed on the composed window; hovering shows the open
-    /// hand, with no grip.
-    @MainActor func testShell31DragStripHoverShowsOpenHandOnTheComposedWindow() async throws {
+    /// CKP-SHELL-31 as amended by D227 and #3302: the drag area is installed on the composed window and the pointer stays
+    /// an arrow over it and while dragging.
+    @MainActor func testShell31DragAreaKeepsTheArrowOnTheComposedWindow() async throws {
         try await withComposedCockpit { _, page, _ in
             let window = try XCTUnwrap(page.window)
-            let strip = try titleDrag(window)
-            XCTAssertFalse(strip.isHovered)
-            strip.mouseEntered(with: try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)))
-            XCTAssertTrue(strip.isHovered); XCTAssertTrue(strip.currentCursor === NSCursor.openHand)
-            strip.mouseDown(with: try event(.leftMouseDown, window, at: CGPoint(x: strip.frame.midX, y: strip.frame.midY)))
-            XCTAssertTrue(strip.currentCursor === NSCursor.closedHand, "a closed hand while dragging")
-            strip.mouseUp(with: try event(.leftMouseUp, window, at: CGPoint(x: strip.frame.midX, y: strip.frame.midY)))
-            XCTAssertTrue(strip.currentCursor === NSCursor.openHand)
-            strip.mouseExited(with: try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)))
-            XCTAssertFalse(strip.isHovered)
+            let area = try dragArea(window)
+            let middle = CGPoint(x: area.frame.midX, y: area.frame.midY)
+            NSCursor.arrow.set()
+            area.mouseDown(with: try event(.leftMouseDown, window, at: middle))
+            XCTAssertTrue(area.isDragging)
+            XCTAssertEqual(NSCursor.current, NSCursor.arrow, "no hand while dragging")
+            area.mouseUp(with: try event(.leftMouseUp, window, at: middle))
+            XCTAssertFalse(area.isDragging)
+            XCTAssertEqual(NSCursor.current, NSCursor.arrow, "nor after it")
         }
     }
 }

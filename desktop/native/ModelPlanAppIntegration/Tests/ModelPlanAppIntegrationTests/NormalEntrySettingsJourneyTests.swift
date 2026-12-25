@@ -284,15 +284,16 @@ actor SettingsJourneyClient: EngineClient {
         elapsed += 0.301; dock.interactionControllerForChecks?.refresh()
         XCTAssertFalse(dock.card.isHidden)
         func field(_ view: NSView) -> NSTextField? {
-            if let value = view as? NSTextField, value.accessibilityIdentifier() == "dock.card.text.source" { return value }
+            if let value = view as? NSTextField, value.accessibilityIdentifier() == "dock.card.text.plan" { return value }
             return view.subviews.lazy.compactMap(field).first
         }
         let age = try XCTUnwrap(field(dock.card)?.stringValue)
-        XCTAssertEqual(age, "5 分钟前更新", "Fresh Chinese entry must render the actual card age in Chinese")
+        // #2088: the capture's freshness has passed, so this is an old reading: its age sits beside the plan name.
+        XCTAssertEqual(age, "synthetic · 5 分钟前读到", "Fresh Chinese entry must render the actual card age in Chinese")
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
         XCTAssertFalse(dock.card.isHidden, "The hovered card must survive the language change")
         let englishAge = try XCTUnwrap(field(dock.card)?.stringValue)
-        XCTAssertEqual(englishAge, "Updated 5 min ago", "The same reading age must follow an explicit English choice")
+        XCTAssertEqual(englishAge, "synthetic · read 5 min ago", "The same reading age must follow an explicit English choice")
         await app.composition.stop()
     }
 

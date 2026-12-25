@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,7 +29,9 @@ type routeRegistry struct {
 	Note     string          `json:"note"`
 	Routes   []registryRoute `json:"routes"`
 	// Selections (D507 amendment, owner 2026-12-04, row D563): one per shipped provider; see registrySelection.
-	Selections            []registrySelection `json:"selections"`
+	Selections []registrySelection `json:"selections"`
+	// Rhythm (#3166): when the saved-login readers read again; see registryRhythm.
+	Rhythm                *registryRhythm `json:"rhythm"`
 	SupplementaryJourneys []struct {
 		Reader string
 		Scope  string
@@ -41,7 +44,9 @@ type routeRegistry struct {
 // compared with upstream by scripts/route-selectors.mjs), our function that implements it, the tests that guard the order,
 // and every way ours is narrower than the reference, each with the decision row that allows it.
 type registrySelection struct {
-	Provider   string   `json:"provider"`
+	Provider string `json:"provider"`
+	// Choice: which reading is shown when the provider has two (#3166).
+	Choice     string   `json:"choice"`
 	Order      []string `json:"order"`
 	FallbackOn []string `json:"fallbackOn"`
 	StopOn     []string `json:"stopOn"`
@@ -55,6 +60,25 @@ type registrySelection struct {
 	AlsoCovered []selectionReference `json:"alsoCovered"`
 	NoAuthority string               `json:"noAuthority,omitempty"`
 	MapTool     string               `json:"mapTool,omitempty"`
+	Deviations  []struct {
+		Behaviour string `json:"behaviour"`
+		Reason    string `json:"reason"`
+		Decision  string `json:"decision"`
+	} `json:"deviations"`
+}
+
+// registryRhythm pins the one read rhythm: the reference function, ours, the tests that show we comply
+// and each difference. scripts/route-selectors.mjs compares the pinned bodies with upstream weekly.
+type registryRhythm struct {
+	Providers []string `json:"providers"`
+	Ours      struct {
+		Path   string `json:"path"`
+		Symbol string `json:"symbol"`
+		Covers string `json:"covers"`
+	} `json:"ours"`
+	Guards      []string             `json:"guards"`
+	Authority   *selectionReference  `json:"authority"`
+	AlsoCovered []selectionReference `json:"alsoCovered"`
 	Deviations  []struct {
 		Behaviour string `json:"behaviour"`
 		Reason    string `json:"reason"`
@@ -87,8 +111,14 @@ type registryJourneyCase struct {
 		LastFailure      string
 		NewSignIn        bool
 		WithheldOnStart  bool
+		Fallback         bool
 		Keychain         string
 	}
+	// #3099: a reading from local files, and the steps a route does not have, each with why.
+	Local        bool
+	NoAccount    bool
+	RefusedFirst bool
+	Omitted      map[string]string
 }
 
 type registryRoute struct {
@@ -96,6 +126,11 @@ type registryRoute struct {
 		Cases  []registryJourneyCase
 		Reason string
 	} `json:"journey"`
+	// #3147: whether a release candidate needs this route's journey case, or why it does not.
+	Candidate *struct {
+		Required bool   `json:"required"`
+		Reason   string `json:"reason"`
+	} `json:"candidate"`
 
 	Contract struct {
 		Symbol             string
@@ -203,7 +238,68 @@ func loadRouteRegistry(t *testing.T) routeRegistry {
 	if r.Schema != "modelplan-route-registry/1" || r.Decision != "D507" || len(r.Routes) == 0 {
 		t.Fatalf("schema %q decision %q routes %d", r.Schema, r.Decision, len(r.Routes))
 	}
+	fillPrimaries(t, &r)
 	return r
+}
+
+// fillPrimaries fills in the app and repository of each authority that names none: the primary is declared once, in
+// scripts/merge-gates/reference-map.json (the tool's quota primary; its local primary for a local-history route).
+// scripts/route-selectors.mjs withPrimaries does the same.
+func fillPrimaries(t *testing.T, r *routeRegistry) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "merge-gates", "reference-map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Repos map[string]string `json:"repos"`
+		Tools []struct {
+			Tool    string `json:"tool"`
+			Aspects map[string]struct {
+				Primary struct {
+					App string `json:"app"`
+				} `json:"primary"`
+			} `json:"aspects"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("reference-map.json: %v", err)
+	}
+	primary := func(tool, aspect string) (string, string) {
+		for _, tl := range m.Tools {
+			if tl.Tool == tool {
+				app := tl.Aspects[aspect].Primary.App
+				repo := strings.TrimPrefix(m.Repos[app], "https://github.com/")
+				if app == "TokenMonitor" { // the registry spells it with a space
+					app = "Token Monitor"
+				}
+				return app, repo
+			}
+		}
+		return "", ""
+	}
+	tools := map[string]string{}
+	for i := range r.Selections {
+		s := &r.Selections[i]
+		tool := s.Provider
+		if s.MapTool != "" {
+			tool = s.MapTool
+		}
+		tools[s.Provider] = tool
+		if a := s.Authority; a != nil && a.App == "" {
+			a.App, a.Repo = primary(tool, "quota")
+		}
+	}
+	for i := range r.Routes {
+		route := &r.Routes[i]
+		aspect := "quota"
+		if route.Status == "local" {
+			aspect = "local"
+		}
+		if a := route.Authority; a != nil && a.App == "" {
+			a.App, a.Repo = primary(tools[route.Reader], aspect)
+		}
+	}
 }
 
 func checkRegistryFiles(t *testing.T, where string, files []registryFile, repoRelative bool) {
@@ -257,6 +353,9 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 			t.Errorf("%s: route id must be unique <tool>.<route>", where)
 		}
 		seen[r.ID] = true
+		if c := r.Candidate; c == nil || c.Required == (strings.TrimSpace(c.Reason) != "") {
+			t.Errorf("%s: candidate %+v must be required, or say why it is not", where, c)
+		}
 		if nativeReaders[r.Reader] == nil && r.Reader != "codex" {
 			t.Errorf("%s: reader %q is not a native reader or Codex", where, r.Reader)
 		}
@@ -655,6 +754,68 @@ func TestD507EveryShippedProviderHasAPinnedSelection(t *testing.T) {
 	for p := range want {
 		if !seen[p] {
 			t.Errorf("shipped provider %s has no pinned selection (D507 amendment)", p)
+		}
+	}
+}
+
+// #3166: the rhythm is pinned once, for exactly the readers that run on it, and every shipped provider
+// states which of two readings it shows.
+func TestIssue3166RhythmAndChoiceArePinned(t *testing.T) {
+	reg := loadRouteRegistry(t)
+	for _, s := range reg.Selections {
+		if len(s.Choice) < 20 {
+			t.Errorf("selection %s: no choice between two readings", s.Provider)
+		}
+	}
+	r := reg.Rhythm
+	if r == nil || r.Authority == nil {
+		t.Fatal("no pinned rhythm")
+	}
+	var managed []string
+	for p, n := range nativeReaders {
+		if n.Managed != nil {
+			managed = append(managed, p)
+		}
+	}
+	listed := slices.Clone(r.Providers)
+	slices.Sort(managed)
+	slices.Sort(listed)
+	if !slices.Equal(listed, managed) {
+		t.Errorf("rhythm providers %v, the saved-login readers are %v", listed, managed)
+	}
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", r.Ours.Path))
+	if err != nil || r.Ours.Covers == "" || !regexp.MustCompile(`(?m)^func `+regexp.QuoteMeta(r.Ours.Symbol)+`\(`).Match(b) {
+		t.Errorf("rhythm: ours %s %s is not a function in this repository (or covers is empty)", r.Ours.Path, r.Ours.Symbol)
+	}
+	tests := map[string]bool{}
+	files, _ := filepath.Glob("*_test.go")
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		for _, m := range selectionTestFunc.FindAllStringSubmatch(string(b), -1) {
+			tests[m[1]] = true
+		}
+	}
+	if len(r.Guards) == 0 {
+		t.Error("rhythm: no guard tests")
+	}
+	for _, g := range r.Guards {
+		if !tests[g] {
+			t.Errorf("rhythm: guard %s is not a test in this package", g)
+		}
+	}
+	for _, a := range append(append([]selectionReference{}, r.AlsoCovered...), *r.Authority) {
+		if registryPanel[a.App] == "" || registryPanel[a.App] != a.Repo || !registrySHA.MatchString(a.Commit) || !registryLicences[a.Licence] || len(a.Functions) == 0 {
+			t.Errorf("rhythm: %s needs a panel app and repo, a full commit, a licence and pinned functions", a.App)
+		}
+		for _, f := range a.Functions {
+			if f.Path == "" || f.Symbol == "" || !registryLines.MatchString(f.Lines) || !selectionHash.MatchString(f.BodyHash) {
+				t.Errorf("rhythm: %s function %+v needs a path, symbol, lines and sha256 body hash", a.App, f)
+			}
+		}
+	}
+	for _, d := range r.Deviations {
+		if d.Behaviour == "" || d.Reason == "" || !selectionDecision.MatchString(d.Decision) {
+			t.Errorf("rhythm: deviation %+v needs behaviour, reason and the decision that allows it", d)
 		}
 	}
 }

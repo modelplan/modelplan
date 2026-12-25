@@ -1050,6 +1050,39 @@ func writeUsagePublication(t *testing.T, cache string, client []byte, dependency
 	}
 }
 
+func TestAntigravityCockpitLocalDayBoundary(t *testing.T) {
+	agAccess(t)
+	oldLocal := time.Local
+	time.Local = time.FixedZone("fixture", -5*3600)
+	t.Cleanup(func() { time.Local = oldLocal })
+	now := time.Date(2026, 11, 4, 6, 0, 0, 0, time.UTC)
+	at := now.Add(-4 * time.Hour) // UTC November 4 but locally November 3.
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	path := filepath.Join(home, ".gemini", "antigravity", "conversations", "fixture.db")
+	agWriteDB(t, path, agDB{gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &agFix{input: 12, totalOut: 3, visibleOut: 3}, uint64(at.Unix()), nil, nil)}})
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		s.Scopes[consent.ScopeAntigravityLocalHistory] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	original := ProductionHistory(home, cache, antigravityTool, false, now)
+	if len(original.Rows) != 1 || original.Rows[0].Day != "2026-11-04" {
+		t.Fatalf("UTC reader contract: %+v", original)
+	}
+	_, access := ProductionHistoryAccess(home, antigravityTool, false)
+	local := ReadCockpitHistoryCache(cache, antigravityTool, access, now)
+	if len(local.Rows) != 1 || local.Rows[0].Day != "2026-11-03" || local.Rows[0].Total == nil || *local.Rows[0].Total != 15 {
+		t.Fatalf("local day projection: %+v", local)
+	}
+	time.Local = time.FixedZone("another-fixture", 3*3600)
+	changed := ReadCockpitHistoryCache(cache, antigravityTool, access, now)
+	if len(changed.Rows) != 0 || changed.Availability != "stale" {
+		t.Fatal("old timezone cache relabelled as new local day")
+	}
+}
+
 // #2112, reference note of 2026-12-21: three logged Claude effort ids are use of their base
 // model. No other suffix is admitted, and a published exact spelling still wins.
 func TestAntigravityClaudeEffortIDsCountAsTheBaseModel(t *testing.T) {
@@ -1076,5 +1109,44 @@ func TestAntigravityClaudeEffortIDsCountAsTheBaseModel(t *testing.T) {
 	published := agPublishedLabels([]digest.Model{{ID: "claude-sonnet-5-5-high", Name: "Claude Sonnet 5.5 High"}})
 	if got := agNormalizePublishedModel("claude-sonnet-5-5-high", published); got != "claude-sonnet-5-5-high" {
 		t.Fatalf("published exact id lost to the fallback: %q", got)
+	}
+}
+
+// #3118, ids from CodexBar's AntigravityLocalReaderTests at c61e99c47: every Claude effort or
+// routing id counts as its base model, and only the exact recorded Helium id is Google's Helium.
+func TestAntigravityCodexBarEffortAndHeliumIDs(t *testing.T) {
+	agAccess(t)
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	gens := map[int64][]byte{}
+	for i, model := range []string{
+		"claude-opus-4-6-thinking", "claude-sonnet-4-6-thinking", "Claude-Opus-5-5-High", "claude-sonnet-5-5-low",
+		"gemini-4-helium", "claude-opus-5-5-unknown", "gemini-4-helium-tiered", "gemini-4-helium-low",
+	} {
+		gens[int64(i+1)] = agGenBlob(model, &agFix{input: 1 << i, message: model}, agBase()+uint64(i), nil, nil)
+	}
+	agWriteDB(t, filepath.Join(home, ".gemini", "antigravity", "conversations", "m.db"), agDB{gens: gens})
+	agGrant(t, true)
+	want := map[string]int64{"claude-opus-4-6": 1, "claude-sonnet-4-6": 2, "claude-opus-5-5": 4, "claude-sonnet-5-5": 8,
+		"gemini-helium": 16, agDefaultModel: 32 + 64 + 128}
+	for _, readOnly := range []bool{false, true} {
+		r := ProductionHistory(home, cache, antigravityTool, readOnly, testNow)
+		got := map[string]int64{}
+		for _, row := range r.Rows {
+			got[row.Model] += n64(row.Input)
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("readOnly=%v: input by model %v, want %v", readOnly, got, want)
+		}
+	}
+	// A base only the publication names, and one nobody names.
+	published := agPublishedLabels([]digest.Model{{ID: "claude-opus-5-6", Name: "Claude Opus 5.6"}})
+	for raw, want := range map[string]string{
+		"claude-opus-5-6-medium": "claude-opus-5-6", "claude-opus-5-6-high": "claude-opus-5-6", "Claude-Opus-5-6-Low": "claude-opus-5-6",
+		"claude-fixture-9-thinking": "", "claude-opus-5-6-high-low": "",
+	} {
+		if got := agNormalizePublishedModel(raw, published); got != want {
+			t.Fatalf("%q normalised to %q, want %q", raw, got, want)
+		}
 	}
 }

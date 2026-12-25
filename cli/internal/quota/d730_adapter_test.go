@@ -38,8 +38,10 @@ func TestD730_AdapterRoutesDeclareTheAdmittedScope(t *testing.T) {
 			continue
 		}
 		adapter := readerAdapters[route.Reader]
+		// One collector each: the shared native reader, or the adapter's own account snapshot (Codex).
+		_, collects := adapter.(accountCollector)
 		if route.Adapter != route.Reader || !owned || owner != route.Adapter || adapter == nil ||
-			!providerDeclaresPermission(route.ID, route.Scope) || nativeReaders[route.Reader] == nil {
+			!providerDeclaresPermission(route.ID, route.Scope) || (nativeReaders[route.Reader] == nil) != collects {
 			t.Errorf("%s: compiled adapter, provider route and consent scope differ from registry", route.ID)
 		}
 	}

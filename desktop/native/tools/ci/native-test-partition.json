@@ -64,6 +64,8 @@
         "ConsentHostDisplayTests",
         "D380ZCodeKeychainJourneyTests",
         "D726ReaderRouteJourneys",
+        "DesignCapture3051",
+        "DesktopNoticeClickTests",
         "DockCodexRuntimeRealServerTests",
         "DockFaceIdleBudgetTests",
         "DockHoverExplanationTests",
@@ -120,6 +122,7 @@
         "TEEntryRouterTests",
         "TEGlanceGeometryTests",
         "TEWidgetLayoutTests",
+        "TEWidgetRefillTests",
         "U8ConsentJourneyTests",
         "WP15WidgetCardStateTests",
         "WidgetStateTableTests"
@@ -133,6 +136,15 @@
         "DockAccessibilityFrameTests": "signature, Keychain or a system permission of the signed app"
       },
       "allowedSkips": {
+        "DesignCapture3048/testHostedDesignCapture3048CardSlide": {
+          "leg": "gui",
+          "reason": "requires the output directory set by the hosted design-captures workflow",
+          "ownMacSkipsToo": true
+        },
+        "DesignCapture3051/testHostedDesignCapture3051WidgetStates": {
+          "leg": "headless",
+          "reason": "requires the output directory set by the hosted design-captures workflow"
+        },
         "CockpitD88AttachmentTests/testD88AttachedOffersDetachAndAnOutsideClickClosesIt": {
           "leg": "gui",
           "reason": "requires NSScreen.main to place and exercise the attached cockpit window"
@@ -369,6 +381,10 @@
           "leg": "headless",
           "reason": "requires the real synthetic-test CLI supplied and required by the U11 workflow"
         },
+        "TEApprovedBehaviourTests/testWidgetDrawnOffScreenAtTwoTimesTakesTheTwoTimesPlate": {
+          "leg": "gui",
+          "reason": "requires a Metal device to draw the widget plate at 2x; skips only when no device is available"
+        },
         "TEGeneralSectionTests/testCaptureGeneralWhenRequested": {
           "leg": "gui",
           "reason": "opt-in capture of the TE Settings pages: runs only with TEGENERAL_OUTPUT naming an output directory, which no CI leg supplies",
@@ -382,6 +398,10 @@
           "leg": "gui",
           "reason": "requires the canonical official cockpit and generated pins supplied by the hosted desktop cockpit tests",
           "ownMacSkipsToo": true
+        },
+        "TEWidgetMediumFaceTests/testTheShellIsDrawnAgainOnlyForAnotherGeometryOrFinish": {
+          "leg": "gui",
+          "reason": "requires a Metal device to render the widget shell whose cache it checks; skips only when no device is available"
         },
         "U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame": {
           "leg": "gui",

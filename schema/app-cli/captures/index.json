@@ -499,7 +499,16 @@
     {
       "file": "RowsReason.json",
       "type": "RowsReason",
-      "optional": [],
+      "optional": [
+        {
+          "field": "lastCause",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "code",
         "text"
@@ -1500,6 +1509,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "localCounts",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1589,6 +1606,54 @@
       "required": [
         "effort",
         "basis"
+      ]
+    },
+    {
+      "file": "WireCockpitLocalCountModel.json",
+      "type": "WireCockpitLocalCountModel",
+      "optional": [],
+      "required": [
+        "model",
+        "tokens"
+      ]
+    },
+    {
+      "file": "WireCockpitLocalCountSource.json",
+      "type": "WireCockpitLocalCountSource",
+      "optional": [
+        {
+          "field": "subscriptionRef",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "source",
+        "availability",
+        "today",
+        "recent7d",
+        "recent30d"
+      ]
+    },
+    {
+      "file": "WireCockpitLocalCountWindow.json",
+      "type": "WireCockpitLocalCountWindow",
+      "optional": [
+        {
+          "field": "tokens",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "measure",
+        "models"
       ]
     },
     {
@@ -2708,6 +2773,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "partial",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
         }
       ],
       "required": [
@@ -2738,12 +2811,29 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "refused",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
         }
       ],
       "required": [
         "requestId",
         "committed",
         "code"
+      ]
+    },
+    {
+      "file": "WireConsentRefusal.json",
+      "type": "WireConsentRefusal",
+      "optional": [],
+      "required": [
+        "tool",
+        "reason"
       ]
     },
     {
@@ -3630,6 +3720,30 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "single",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "lanes",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "lanesRest",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -3658,6 +3772,22 @@
       "optional": [
         {
           "field": "until",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "time",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "timeShort",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -3737,10 +3867,29 @@
     {
       "file": "WireSurfaceLane.json",
       "type": "WireSurfaceLane",
-      "optional": [],
+      "optional": [
+        {
+          "field": "announced",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "bands",
         "resets"
+      ]
+    },
+    {
+      "file": "WireSurfaceReserve.json",
+      "type": "WireSurfaceReserve",
+      "optional": [],
+      "required": [
+        "name",
+        "value",
+        "expiry"
       ]
     },
     {
@@ -3823,11 +3972,83 @@
       ]
     },
     {
+      "file": "WireSurfaceSingle.json",
+      "type": "WireSurfaceSingle",
+      "optional": [
+        {
+          "field": "reserve",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "memberId",
+        "plan",
+        "windows"
+      ]
+    },
+    {
+      "file": "WireSurfaceStripLane.json",
+      "type": "WireSurfaceStripLane",
+      "optional": [
+        {
+          "field": "vendorKey",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "memberId",
+        "rowId",
+        "name",
+        "lane"
+      ]
+    },
+    {
+      "file": "WireSurfaceWindow.json",
+      "type": "WireSurfaceWindow",
+      "optional": [
+        {
+          "field": "bar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "name",
+        "value",
+        "unit",
+        "detail",
+        "period",
+        "pace",
+        "paceBasis",
+        "mark",
+        "emphasis"
+      ]
+    },
+    {
       "file": "WireSurfaces.json",
       "type": "WireSurfaces",
       "optional": [
         {
           "field": "nextChangeAt",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "at",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -3846,6 +4067,14 @@
       "optional": [
         {
           "field": "seen",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "at",
           "omission": true,
           "null": false,
           "wrongType": false,

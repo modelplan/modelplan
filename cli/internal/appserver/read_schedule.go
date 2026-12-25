@@ -58,12 +58,25 @@ func (s *RefreshScheduler) Signal(signal wire.SystemSignal) {
 	}
 }
 
+// ReadGrantedHistory schedules the allowed history reads right after a consent commit of this
+// engine, so that a granted history does not wait for the next minute's pass (#3191). It starts
+// no quota read: a grant must not start a login read before the app has asked for it.
+func (s *RefreshScheduler) ReadGrantedHistory() {
+	select {
+	case s.historyWake <- struct{}{}:
+	default:
+	}
+}
+
 func (s *RefreshScheduler) applySignal(signal wire.SystemSignal) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	at := s.now().Add(-time.Duration(min(max(signal.AgoMs, 0), maxSignalAge.Milliseconds())) * time.Millisecond)
 	switch signal.Kind {
 	case wire.SignalWake:
+		if last := s.wokeAt.Load(); last == nil || at.After(*last) {
+			s.wokeAt.Store(&at)
+		}
 		if until := at.Add(wakeQuiet); until.After(s.now()) && until.After(s.quietUntil) {
 			s.quietUntil, s.quietEnded, s.woke = until, false, true
 		}
@@ -73,6 +86,9 @@ func (s *RefreshScheduler) applySignal(signal wire.SystemSignal) {
 		}
 	case wire.SignalNetworkReturned:
 		s.networkLostAt = time.Time{}
+		if last := s.networkReturnedAt.Load(); last == nil || at.After(*last) {
+			s.networkReturnedAt.Store(&at)
+		}
 	case wire.SignalUnlock:
 		// Only a read that stopped at a temporarily unavailable Keychain goes early, and only once
 		// per unlock: the reader state decides that from the instant (quota.Paths.UnlockedAt). A

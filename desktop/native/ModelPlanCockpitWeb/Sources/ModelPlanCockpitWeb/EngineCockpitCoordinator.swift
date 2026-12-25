@@ -38,7 +38,7 @@ import ModelPlanWire
   var closeCanBeUndone: Bool { get }
   /// #2624: another window lies over a part of this one.
   var isOverlapped: Bool { get }
-  /// #2624: the open window goes to its attached place on the app's target display, without a flight.
+  /// #2624: the open window goes to its place on the app's target display, without a flight.
   func goHome()
   /// b9-owner-81: the cockpit is the key window of the active app, i.e. in front of the user. False for a covered one.
   var isInFront: Bool { get }
@@ -265,7 +265,11 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     page?.sendPluginData(id: id, data: data)
   }
   private var pageGeneration: UUID?
-  public private(set) var selectedScope = "all"
+  public private(set) var selectedScope = "all" {
+    didSet { if selectedScope != oldValue { onScopeChange?() } }
+  }
+  /// #2645: the widget's one orange line follows what the Deck shows, however the selection changed.
+  public var onScopeChange: (() -> Void)?
   /// The app clock. Kept for the hosts that set it; since CKP-SHELL-50 the scope no longer depends on the day.
   public var currentDate: @MainActor () -> Date = { Date() }
   /// CKP-SHELL-50: a saved scope is restored whatever day it was chosen. A numbered (positional) fallback is never

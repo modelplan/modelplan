@@ -268,16 +268,12 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		return antigravityCachedEntry(s, now, access.LoginGeneration)
 	}
 	next := s.NextAt
-	if IsManualRefresh(ctx) {
-		next = runtimeRetryDeadline(next, s.AttemptAt, s.ErrorCode)
+	if dispatcherDecided(ctx) {
+		next = time.Time{}
+	} else if IsManualRefresh(ctx) {
+		next = Paths{}.readAgain(next, s.AttemptAt, s.ErrorCode, false, nil).manual
 	}
 	if !retry && (now.Before(next) || now.Before(s.AttemptAt.Add(floor))) {
-		return antigravityCachedEntry(s, now, access.LoginGeneration)
-	}
-	// A supplied generation permits an authentication hold until a proven tool
-	// state change/Settings Retry. Legacy dispatch has no generation handoff:
-	// retry only after its persisted adaptive backoff, never hold it forever.
-	if s.Availability == "expired_login" && access.LoginGeneration != "" && s.LoginGeneration == access.LoginGeneration {
 		return antigravityCachedEntry(s, now, access.LoginGeneration)
 	}
 	if s.LoginGeneration != access.LoginGeneration {
