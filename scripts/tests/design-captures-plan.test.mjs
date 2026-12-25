@@ -359,3 +359,13 @@ test("the workflow's declaration step fails before the build on a missing declar
     assert.equal(fs.readFileSync(output, "utf8").includes("plan="), status === 0);
   }
 });
+
+test("the Glance capture waits only for elements the Glance page still renders (#3063)", () => {
+  const read = (file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const wait = read("desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift")
+    .split("\n").find((line) => line.trimStart().startsWith("case 'glance': return"));
+  const roles = [...wait.matchAll(/\[data-role=([\w-]+)\]/g)].map((m) => m[1]);
+  assert.ok(roles.length > 0);
+  const page = read("desktop/cockpit/src/skins/te/glance.ts");
+  for (const role of roles) assert.ok(page.includes(`data-role="${role}"`), `Glance renders no ${role}`);
+});

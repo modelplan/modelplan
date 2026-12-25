@@ -3,9 +3,9 @@ package main
 
 import (
 	"context"
-	"os"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver"
@@ -153,35 +153,24 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	return out, ctx.Err()
 }
 
-// Use the history reader's own consent admission and cached availability for every admitted
+// Use the history reader's own consent admission and cached availability for every
 // tool row, whether or not an account on it has a bound subscription or recorded usage. The
-// status is the tool's, never one account's. Never open the conversation store here.
+// status is the tool's, never one account's. Never open the conversation store here. A tool whose
+// figures come from the history ledgers has no entry (localusage.UsageState).
 func cockpitProviderHistory(cache string, toolRows []rows.Row, scopes []string, admission consent.Admission, now time.Time) []wire.CockpitProviderHistory {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil
-	}
-	providers := map[string]bool{}
-	for _, row := range toolRows {
-		providers[toolid.Canonical(row.ID)] = true
-	}
+	seen := map[string]bool{}
 	var out []wire.CockpitProviderHistory
-	for _, tool := range localusage.HistoryProviders() {
-		if !providers[tool] {
+	for _, row := range toolRows {
+		tool := toolid.Canonical(row.ID)
+		if seen[tool] || len(out) == 128 {
 			continue
 		}
-		availability := "consent_required"
-		if slices.Contains(scopes, admission.State().ScopeFor(tool, consent.Local)) {
-			_, access := localusage.ProductionHistoryAccessWithAdmission(home, tool, false, admission)
-			availability = localusage.ReadHistoryCache(cache, tool, access, now).Availability
-		} else if admission.Mode() == consent.Off {
-			availability = "off"
-		}
-		switch availability {
-		case "consent_required", "not_detected", "not_supported_yet", "denied", "off", "privacy_blocked", "stale", "partial":
-			out = append(out, wire.CockpitProviderHistory{Tool: tool, Availability: availability})
+		seen[tool] = true
+		if state := localusage.UsageState(cache, tool, scopes, admission, now); state != "" {
+			out = append(out, wire.CockpitProviderHistory{Tool: tool, Availability: state})
 		}
 	}
+	slices.SortFunc(out, func(a, b wire.CockpitProviderHistory) int { return strings.Compare(a.Tool, b.Tool) })
 	return out
 }
 

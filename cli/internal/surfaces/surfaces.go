@@ -556,6 +556,9 @@ func (b *builder) spoken(m member) rows.Text {
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
 	case m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil:
 		out = plus(out, wordf("，按量付费，余额 %s", ", pay as you go, balance %s", same(money(*m.account.Credits, false))), running)
+	case m.left == nil && m.AvailabilityNotice != nil && m.AvailabilityNotice.ShowWithAvailable:
+		// The engine withdrew a reading that is out of date (#2708).
+		return plus(out, text("，读数已过期", ", reading is out of date"), running)
 	case m.left == nil:
 		return plus(out, text("，还没有读数", ", no reading yet"), running)
 	default:
