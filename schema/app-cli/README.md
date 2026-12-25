@@ -426,7 +426,9 @@ The time strip is in `days` and in each row's
 `lane`: instants, not positions, so the strip moves without a new query. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.
 Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
--update-surfaces`.
+-update-surfaces`. Its `noticeScenes` are the states of the Settings
+notifications section: the macOS permission (`authorized`, `notDetermined`,
+`denied`), the user's switch, and the notice policy the app sends in that state.
 
 ### Desktop notices (P2-41)
 

@@ -239,9 +239,37 @@ func TestAKeptReadingAfterATimeoutIsNotCalledCalm(t *testing.T) {
 	}
 }
 
+// noticeScene is one state of the Settings notifications section: what macOS says about permission,
+// the user's switch, and the policy the app sends the engine in that state.
+type noticeScene struct {
+	Name       string                     `json:"name"`
+	Permission string                     `json:"permission"`
+	On         bool                       `json:"on"`
+	Policy     wire.DesktopNoticeSettings `json:"policy"`
+}
+
+// noticeScenes crosses the three permission states with the switch. The switch alone sets Enabled:
+// permission is a Mac fact the engine never sees. v1 asks for no forecast, expiry or stale notice.
+func noticeScenes() []noticeScene {
+	var out []noticeScene
+	for _, permission := range []struct{ name, state string }{
+		{"allowed", "authorized"}, {"not_asked", "notDetermined"}, {"denied", "denied"},
+	} {
+		for _, on := range []bool{true, false} {
+			name := permission.name + "_off"
+			if on {
+				name = permission.name + "_on"
+			}
+			out = append(out, noticeScene{Name: name, Permission: permission.state, On: on,
+				Policy: wire.DesktopNoticeSettings{Enabled: on, HiddenSubscriptions: []string{}}})
+		}
+	}
+	return out
+}
+
 // The golden file is what the native drawing and the web page are held to, in both languages.
 func TestScenesMatchTheGoldenFile(t *testing.T) {
-	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai", "scenes": scenes()}, "", "  ")
+	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai", "scenes": scenes(), "noticeScenes": noticeScenes()}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
