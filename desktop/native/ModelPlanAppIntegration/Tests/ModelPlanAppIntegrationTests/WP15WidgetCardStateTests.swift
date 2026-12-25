@@ -60,7 +60,8 @@ enum WP15Rows {
                          sessionForecastKnown: Bool = true, weeklyRemaining: Double = 42,
                          weeklyResetKnown: Bool = true, weeklyForecastMinutes: Double? = nil,
                          sessionRemaining: Double = 9, weeklyResetHours: Double = 58, lasting: [String] = [],
-                         provider: (id: String, name: String, vendorKey: String)? = nil) throws -> WireRowsSnapshot {
+                         provider: (id: String, name: String, vendorKey: String)? = nil,
+                         refs: [String] = []) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
@@ -176,6 +177,14 @@ enum WP15Rows {
         }
         var rows: [[String: Any]] = []
         for (order, member) in members.enumerated() { rows.append(makeRow(order, member)) }
+        // #3170: more subscriptions than there are members: one `tight` row per ref, each with its own identity.
+        for ref in refs {
+            var row = makeRow(rows.count, .tight)
+            var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+            account["subscriptionRef"] = ref; account["accountLocator"] = ref
+            row["id"] = "tight-" + ref; row["accounts"] = [account]
+            rows.append(row)
+        }
         projection["rows"] = rows
         projection["resetEvents"] = []
         projection["forecasts"] = forecasts
@@ -223,12 +232,15 @@ actor WP15Engine: EngineClient {
     /// The reply for a query about a previewed instant; without one, such a query is answered like any other.
     private let previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)?
     private(set) var previewedAt: [WireTimestamp] = []
+    /// A reply that depends on the query, in place of `finished`.
+    private let answer: (@Sendable (WireSurfacesQueryParams) throws -> WireSurfaces)?
     init(store: EngineStore, rows: WireRowsSnapshot, finished: WireSurfaces? = nil,
-         previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)? = nil) {
-        self.store = store; self.rows = rows; self.finished = finished; self.previewed = previewed
+         previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)? = nil,
+         answer: (@Sendable (WireSurfacesQueryParams) throws -> WireSurfaces)? = nil) {
+        self.store = store; self.rows = rows; self.finished = finished; self.previewed = previewed; self.answer = answer
     }
     func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
-        guard var finished else { throw EngineClientError.unsupportedCapability }
+        guard var finished = try answer?(query) ?? finished else { throw EngineClientError.unsupportedCapability }
         if let at = query.at, let previewed {
             previewedAt.append(at)
             finished = try previewed(at)

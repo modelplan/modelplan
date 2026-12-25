@@ -3,6 +3,7 @@ import AppKit
 import XCTest
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanSettings
 import ModelPlanWire
 @_spi(DockResourceChecks) import ModelPlanDock
 @testable import ModelPlanAppIntegration
@@ -181,6 +182,69 @@ import ModelPlanWire
         XCTAssertEqual(times[member]?.spoken(chinese: false), "in 5.9d")
     }
 
+    /// #3170, #3158: the engine writes at most eight widget rows (seven and "+N" from the ninth on). Every used-up tile
+    /// the widget shows still gets its own time: after a subscription is moved into view, after one is hidden, and under
+    /// the time strip.
+    func testEveryShownUsedUpTileGetsItsTimeWithNineUsedUpSubscriptions() async throws {
+        let refs = (1...9).map { String(repeating: String($0), count: 16) }
+        let hours = Dictionary(uniqueKeysWithValues: refs.enumerated().map { ($0.element, $0.offset + 1) })
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("widget-nine-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let moved = [refs[8]] + refs.dropLast()
+        _ = try await settings.update { $0.subscriptions = .init(order: moved) }
+        let rows = try WP15Rows.snapshot([], base: base, sessionForecastKnown: false, sessionRemaining: 0, refs: refs)
+        let wall = base
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
+            makeClient: { _, store in
+                WP15Engine(store: store, rows: rows, finished: nil,
+                           answer: { try eightSlotWidget(refs, hours: hours, query: $0) })
+            },
+            activateSettings: {})
+        addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        await app.prepare(); app.allowDockPresentation(); await app.composition.start()
+        func expect(_ shown: [String], _ times: @MainActor () -> [String: TEWidgetReturnTime], _ step: String) async throws {
+            for _ in 0..<500 where !shown.allSatisfy({ times()[$0] != nil }) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            for ref in shown {
+                XCTAssertEqual(times()[ref]?.value(chinese: false), hours[ref].map(String.init), "\(step): \(ref)")
+            }
+        }
+        let live = { app.composition.dock.teReturnTimes() }
+        // Nine tiles do not fit: seven of their own and "+2".
+        try await expect(Array(moved.prefix(7)), live, "moved into view")
+
+        // One hidden: eight are left, and each has a tile of its own.
+        let coordinator = SettingsApplicationCoordinator(store: app.foundationStore, context: app.currentSettingsContext) {
+            app.composition.applySettings($0)
+        }
+        await coordinator.reload()
+        coordinator.editor.update(context: app.currentSettingsContext)
+        _ = try await coordinator.editor.commit(.visible(refs[0], false))
+        let visible = moved.filter { $0 != refs[0] }
+        try await expect(visible, live, "one hidden")
+
+
+        // The time strip asks its own question, on a feed no face redraws here: the eight tiles again, one hidden.
+        let store = EngineStore()
+        let engine = WP15Engine(store: store, rows: rows, answer: { try eightSlotWidget(refs, hours: hours, query: $0) })
+        let feed = TEWidgetReturnTimeFeed(store: store, client: engine) {}
+        defer { feed.stop() }
+        _ = try await engine.start()
+        let at = base.addingTimeInterval(1800)
+        for _ in 0..<500 where feed.preview(at: at, members: visible)?.answered != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let previewed = try XCTUnwrap(feed.preview(at: at, members: visible))
+        XCTAssertTrue(previewed.answered)
+        for ref in visible {
+            XCTAssertEqual(previewed.times[ref]?.value(chinese: false), hours[ref].map(String.init), "previewed: \(ref)")
+        }
+    }
+
     /// "One square screen per vendor": the widget draws one square tile per subscription, up to eight, at every size and
     /// in both directions; a ninth makes the last tile "+2".
     func testTheWidgetDrawsOneSquareScreenPerSubscription() {
@@ -198,4 +262,20 @@ import ModelPlanWire
             }
         }
     }
+}
+
+/// The engine's widget rows for a query over used-up subscriptions, as `surfaces.Build` arranges them: the hidden ones
+/// left out, the others in the query's order and then their own, eight slots at most with "+N" in the last.
+private func eightSlotWidget(_ refs: [String], hours: [String: Int], query: WireSurfacesQueryParams) throws -> WireSurfaces {
+    let rank = { (ref: String) in query.order.firstIndex(of: ref) ?? query.order.count }
+    let listed = refs.filter { !query.hidden.contains($0) }.enumerated()
+        .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    let own = listed.count <= 8 ? listed.count : 7
+    let tiles = try listed.prefix(own).map { ref in
+        try XCTUnwrap(try engineUsedUp(ref, hours: hours[ref].map(Double.init)).widget.rows.first)
+    }
+    let empty = try RowsText(en: "", zh: "")
+    let widget = try WireSurface(state: .ready, title: empty, range: empty, sentence: empty, note: empty,
+                                 rows: tiles, restRows: [], days: [])
+    return try WireSurfaces(glance: widget, widget: widget, at: query.at)
 }
