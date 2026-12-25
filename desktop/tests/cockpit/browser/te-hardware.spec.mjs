@@ -7,7 +7,7 @@ import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons, withFiveEffortSessions, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
-import { edgePageLamps } from '../native-values.mjs';
+import { edgeCountsShown, edgePageLamps } from '../native-values.mjs';
 import { countTools, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
@@ -1386,8 +1386,7 @@ test('the design captures read the same lamps from the page as the native frame 
 });
 
 test('the count-only design captures wait for each page to show its local counts, and for the quota on Glance (#2400)', async ({ page }) => {
-  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
-  const script = harness.match(/edgeCountsShown = """\n([\s\S]*?)\n"""/)[1];
+  const script = edgeCountsShown;
   const states = ['glance', 'quota-all', 'quota-single', 'usage', 'where', 'models'];
   // Exactly the state on screen is shown, so a capture cannot be taken one page too early.
   const shown = expected => expect.poll(() => page.evaluate(([source, states, names]) =>

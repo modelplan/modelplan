@@ -171,6 +171,16 @@ test('a count-only tool with no subscription owes its model key on Models, and n
   assert.deepEqual(details({ keys: [] }), ['Local-count Model keys']);
 });
 
+test('a model drawn level by level without effort evidence has reached Models, an unused one has not', () => {
+  const provider = { name: 'Antigravity', id: 'antigravity', model: 'gemini', modelName: 'Gemini' };
+  const state = ctx({ view: { kind: 'deck', page: 3, range: '30d', scope: 0 }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
+    expect: { provider, variant: 'older-session' } });
+  const judged = chart => judge({ ...clean(), provider: { chart, usedChart: [], keys: ['Gemini'] } }, state).map(v => v.detail);
+  assert.deepEqual(judged(['Gemini · M · ability 40', 'Gemini · H · ability 45']), []);
+  for (const chart of [[], ['Gemini · M · Unused · ability 40'], ['Gemini · M · 没用过 · 能力 40']])
+    assert.deepEqual(judged(chart), ['Historic Models chart']);
+});
+
 test('older Antigravity history is expected unassigned in Destination, with no notice owed there', () => {
   const provider = { name: 'Antigravity', id: 'antigravity', model: 'gemini', modelName: 'Gemini' };
   const state = ctx({ view: { kind: 'deck', page: 2, range: '30d', scope: 0 }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),

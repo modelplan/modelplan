@@ -346,7 +346,12 @@ function checkProvider(facts, { expect: { provider, variant, readerModel }, view
       if (imported && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Imported Destination attribution notice');
     }
     if (page === 3) {
-      if (!facts.usedChart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Historic Models chart');
+      // #2098: a model alone is drawn level by level, and a level is "used" only with effort evidence, which a local count
+      // does not carry. Usage has reached Models when the model is drawn and no point of it says it was not used.
+      const own = (facts.chart ?? []).filter(label => label.startsWith(provider.modelName + ' · '));
+      const reached = facts.usedChart.some(label => label.startsWith(provider.modelName + ' · ')) ||
+        own.length > 0 && !own.some(label => / · (Unused|没用过)( · |$)/.test(label));
+      if (!reached) regression('Historic Models chart');
       if (!facts.keys.includes(provider.modelName)) regression('Historic Model keys');
     }
     return;
