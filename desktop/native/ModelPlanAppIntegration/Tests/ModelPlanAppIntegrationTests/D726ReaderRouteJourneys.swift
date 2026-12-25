@@ -277,6 +277,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 XCTAssertGreaterThan(requests, 0, route.id + " must use the private credential channel")
             }
 
+            // The other tools' rows as the first reading had them: a signed-out tool must take none of them away (#3351).
+            let others = Set(application.composition.store.snapshot.rows?.projection.rows.map(\.id) ?? []).subtracting([route.tool])
             var lastReading: ShownCard?
             for step in route.steps {
                 // A step that keeps no number leaves no reading; the step after it continues from the last one.
@@ -296,7 +298,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 application = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
                 controller = application.scopeConsentEntry.controller
                 try await replay(step, of: route, after: before, in: application, root: root,
-                                 requests: requestsBeforeStart, fallbacks: fallbacksBeforeStart)
+                                 requests: requestsBeforeStart, fallbacks: fallbacksBeforeStart, others: others)
             }
 
             requestsBefore = try lineCount("journey-requests.log", in: root)
@@ -350,7 +352,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
     /// The app opens again after the reader's own waiting time, with the permission and the readings of the step before,
     /// and the vendor gives its next answer.
     private func replay(_ step: Step, of route: Route, after before: ShownCard, in application: EngineDockMenuApplication,
-                        root: URL, requests: Int, fallbacks: Int) async throws {
+                        root: URL, requests: Int, fallbacks: Int, others: Set<String>) async throws {
         let controller = application.scopeConsentEntry.controller
         let name = step.answer + " (" + step.state + ")"
         try await wait(route, name + ": permission kept", in: application, after: before) {
@@ -370,6 +372,9 @@ private actor JourneyCredentialAgent: CredentialAgent {
             }
             if step.onNoSurface {
                 XCTAssertEqual(readerRow(route, in: application)?.reason.text.en, step.settingsReason, name)
+                let present = Set(application.composition.store.snapshot.rows?.projection.rows.map(\.id) ?? [])
+                XCTAssertFalse(others.isEmpty, name + " must have other tools to keep")
+                XCTAssertEqual(others.subtracting(present), [], name + " took the rows of other tools away")
                 try await wait(route, name + ": Settings names the reason", in: application, after: before) {
                     self.settingsLine(route, controller)?.hasPrefix(step.settingsReason ?? "") == true
                 }
