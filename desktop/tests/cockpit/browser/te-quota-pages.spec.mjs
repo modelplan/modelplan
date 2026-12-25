@@ -179,6 +179,33 @@ test('Q-01 Q-04 Q-05 plan quota stays visible beside an exhausted specialty', as
   await expect(page.locator(role('quota-home-window-scroll'))).toContainText('专项型号');
 });
 
+// #3113: the picture of the plan's daily window kept in its column, with the model's daily window under Usage.
+test('#3113 Quota All keeps the daily plan window beside the model window under Usage', async ({ page }, testInfo) => {
+  await open(page, 'normal', 'day', 'en', data => {
+    const account = data.projection.rows[0].accounts[0];
+    const [five, week, extra] = account.windows;
+    const daily = { role: 'daily', durationSeconds: 86_400, resetsAt: new Date(now + 9 * 3_600_000).toISOString() };
+    account.windows = [{ ...five, ...daily, id: 'daily', label: { en: 'Daily', zh: '每日' }, remainingPercent: 80 }, week,
+      { ...extra, ...daily, id: 'model-daily', label: { en: 'Pro daily', zh: 'Pro 每日' }, remainingPercent: 10 }];
+    return data;
+  });
+  await expect(page.locator('.te-quota-home-labels small')).toHaveText(['5h', 'Week', 'Usage · Today']);
+  const row = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
+  for (const [cell, id, number, title] of [
+    [row.locator('.te-home-quota-cell').nth(0), 'daily', '80%', 'Daily'],
+    [row.locator('.te-home-quota-cell').nth(1), 'week', '79%', ''],
+    [row.locator('.te-home-usage-value'), 'model-daily', '10%', 'Pro daily'],
+  ]) {
+    await expect(cell.locator('[data-reading$=":' + id + '"]')).toBeVisible();
+    await expect(cell.locator(role('reading-number'))).toHaveText(number);
+    await expect(cell.locator('small')).toContainText(title);
+    // The title is whole, not cut with an ellipsis.
+    expect(await cell.locator('small, small *').evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
+  }
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: testInfo.outputPath('te-quota-all-daily-slot.png') });
+});
+
 test('Q-25 retained numbers acquire the stale hint at ten minutes', async ({ page }) => {
   const { receive } = await open(page, 'normal', 'day', 'zh-CN', data => {
     const account = data.projection.rows[0].accounts[0];
