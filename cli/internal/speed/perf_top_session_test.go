@@ -39,7 +39,7 @@ func (f topFixture) observe(name, ref string, at time.Time, tokens int, sidechai
 	if err := os.WriteFile(path, append(old, lines...), 0o600); err != nil {
 		f.t.Fatal(err)
 	}
-	if err := ObserveClaude(f.cache, path, false, Ingest{Subscription: ref}, at.Add(time.Minute)); err != nil {
+	if err := ObserveClaude(f.cache, path, false, Ingest{Subscription: ref, Endpoint: ClaudeEndpointOwn}, at.Add(time.Minute)); err != nil {
 		f.t.Fatal(err)
 	}
 	return path
