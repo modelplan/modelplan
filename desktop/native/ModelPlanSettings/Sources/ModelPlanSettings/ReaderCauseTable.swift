@@ -35,6 +35,9 @@ public enum ReaderCauseTable {
         }
     }
 
+    /// #3081: the refused-link sentence is Settings' own. A card or Dock row keeps the words of an unreadable file.
+    public static func outsideSettings(_ code: String) -> String { code == "file_linked" ? "file_unreadable" : code }
+
     private static func isGLM(_ tool: String?) -> Bool { ["zai", "zcode", "glm"].contains((tool ?? "").lowercased()) }
 
     public static func entry(code rawCode: String, tool: String? = nil, toolName: String? = nil) -> ReaderCauseEntry? {
@@ -142,6 +145,9 @@ public enum ReaderCauseTable {
                              action: .init("Sign in to ZCode, or add a key in Settings", "在 ZCode 里登录，或在设置里添加密钥"), target: .openSettings)
             }
             return .init(reason: .init("A key is needed", "需要配置密钥"),
+                         action: .init("Open Settings", "在设置查看"), target: .openSettings)
+        case "file_linked":
+            return .init(reason: .init("The sign-in file is behind a link; not read, for safety", "登录文件的位置是链接，出于安全没有读取"),
                          action: .init("Open Settings", "在设置查看"), target: .openSettings)
         case "saved_key_refused":
             // #2986: the engine names the key the user saved in Settings, so no other credential is blamed.

@@ -188,7 +188,8 @@ func buildCandidate(in Input, c *candidate) Row {
 	// but reader status strings never establish reader consent.
 	for _, source := range c.sources {
 		out, known := sourceOutcome(source)
-		if known && admissionCode(out.Code) && source.Status != "consent_required" {
+		// #3081: a refused link explains the missing key, so the key route's own report does not replace it.
+		if known && admissionCode(out.Code) && source.Status != "consent_required" && (f.Veto != CodeFileLinked || out.Code != CodeKeyMissing) {
 			f.Veto = out.Code
 		}
 		if known && out.Code == CodeNoReader {

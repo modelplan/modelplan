@@ -474,7 +474,11 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, creden
 	requests := func() int { return journeyLines(t, home, "journey-requests.log") }
 	fallbacks := func() int { return journeyLines(t, home, "journey-fallback.log") }
 	before, fallbacksBefore := requests(), fallbacks()
-	p := startQueryBinaryCaps(t, binary, []string{"rows", "consent", "publication", "diagnostics", "refresh", "credentials"})
+	// Only the user's request may read here. An engine read that started first would withhold this first
+	// failure (D202), and the request would then wait out the reader's floor, so no cause would ever show.
+	// A lost network holds the engine's own account reads and no requested one.
+	p := startQueryBinarySignals(t, 30*time.Second, binary, []string{"rows", "consent", "publication", "diagnostics", "refresh", "credentials"},
+		[]wire.SystemSignal{{Kind: wire.SignalNetworkLost}})
 	refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
 	credentials := journeyCredentialReplies{value: credential}
 	kept := step.LastFailure != ""
