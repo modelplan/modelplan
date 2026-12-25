@@ -772,6 +772,9 @@ actor WP15Engine: EngineClient {
         row.widgetRefill = TEWidgetRefillFact(windowID: "weekly", at: base)
         row.payAsYouGo = true
         row.paidToday = "$1.00"
+        let peaks = [DockPeakWindow(from: base.addingTimeInterval(-60), to: base.addingTimeInterval(60))]
+        row.peaks = peaks
+        row.hasPeakRules = true
         let subscription = SettingsSubscription(id: "member", name: .init("Synthetic", "合成"), source: .stale)
         let content = DockContent(snapshot: .init(inputs: [input], subscriptions: [subscription],
                                                   presentationRows: ["member": row]))
@@ -788,13 +791,19 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(kept.widgetRefill?.windowID, "weekly")
         XCTAssertTrue(kept.payAsYouGo)
         XCTAssertEqual(kept.paidToday, "$1.00")
+        XCTAssertEqual(kept.peaks, peaks)
+        XCTAssertTrue(kept.hasPeakRules)
         let unproved = try XCTUnwrap(try rebuilt([]).snapshot.presentationRows["member"])
         XCTAssertTrue(unproved.lastingWindowIDs.isEmpty)
         XCTAssertNil(unproved.widgetRefill)
+        XCTAssertEqual(unproved.peaks, peaks, "a published peak needs no quota proof")
+        XCTAssertTrue(unproved.hasPeakRules)
         let held = try XCTUnwrap(HostHeldContent.make(proved, now: base)?.snapshot.presentationRows["member"])
         XCTAssertTrue(held.payAsYouGo)
         XCTAssertEqual(held.mayRunOverWindowIDs, ["weekly"])
         XCTAssertNil(held.widgetRefill)
+        XCTAssertEqual(held.peaks, peaks, "a published peak has its own end")
+        XCTAssertTrue(held.hasPeakRules)
     }
 
     /// An old reading comes before "used up": at 0 % it says what it was, never that this is certain.

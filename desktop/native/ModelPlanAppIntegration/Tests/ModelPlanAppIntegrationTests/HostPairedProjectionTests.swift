@@ -452,6 +452,65 @@ actor EntrySyntheticClient: EngineClient {
         await app.composition.stop()
     }
 
+    /// #3143: the peaks of a cockpit reply reach the widget's bar and the hover card through the normal entry (store,
+    /// provider, paired projection, adapter, host). The rows after the reply are unchanged, so only the peak differs.
+    func testNormalEntryKeepsPublishedPeaksOnTheWidgetAndItsCard() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("paired-peaks-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let stamp = ISO8601DateFormatter()
+        let wall = try XCTUnwrap(stamp.date(from: "2026-12-02T00:00:00Z"))
+        let first = try Self.rows(weekly: 75)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
+            makeClient: { _, store in EntrySyntheticClient(store: store, rows: first) }, activateSettings: {})
+        addTeardownBlock { @MainActor in await app.composition.stop() }
+        await app.prepare(); app.allowDockPresentation(); await app.composition.start()
+        let id = "aaaaaaaaaaaaaaaa"
+        let composition = app.composition, dock = composition.dock
+        let delivery = try XCTUnwrap(composition.store.snapshot.delivery)
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireCockpitData.json").standardizedFileURL
+        func deliver(_ status: String, from: Date, to: Date, sequence: Int) async throws {
+            var value = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+            var details = try XCTUnwrap(value["details"] as? [String: Any])
+            details["peaks"] = [["rowId": "codex", "startsAt": stamp.string(from: from), "endsAt": stamp.string(from: to),
+                                 "status": status]]
+            value["details"] = details
+            let cockpit = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: value))
+            await composition.store.consume(.response(requestID: .string("synthetic-peaks"), .cockpit(try EngineReply(
+                envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                    consentGeneration: delivery.floor.generation, data: cockpit), delivery: delivery))))
+            let rows = try Self.rows(weekly: 75, sequence: sequence)
+            await composition.store.consume(.rowsChanged(try EngineReply(
+                envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                    consentGeneration: delivery.floor.generation, data: rows), delivery: delivery),
+                invalidRowCount: rows.projection.invalidRowCount))
+        }
+        func row() throws -> DockContentRow { try XCTUnwrap(composition.presentedContent.snapshot.presentationRows[id]) }
+        func peakLine() throws -> String? {
+            try XCTUnwrap(dock.cardContent(for: id, at: wall)).rows.first { $0.id == "te.peak" }?.value
+        }
+        XCTAssertFalse(try row().hasPeakRules, "no published peak, no rules")
+        XCTAssertEqual(dock.dockView.tePeakIDsForChecks, [])
+        XCTAssertNil(try peakLine())
+
+        let from = wall.addingTimeInterval(-3600), to = wall.addingTimeInterval(7200)
+        try await deliver("confirmed", from: from, to: to, sequence: 8)
+        XCTAssertEqual(try row().peaks, [DockPeakWindow(from: from, to: to)])
+        XCTAssertTrue(try row().hasPeakRules)
+        XCTAssertEqual(dock.dockView.tePeakIDsForChecks, [id], "the bar is hatched during the peak")
+        XCTAssertEqual(try peakLine(), TEWidgetCardWords.peakNow(until: to, chinese: false))
+
+        // An unconfirmed window keeps the plan's rules but is never drawn as a peak.
+        try await deliver("tentative", from: from, to: to, sequence: 9)
+        XCTAssertEqual(try row().peaks, [DockPeakWindow(from: from, to: to, tentative: true)])
+        XCTAssertTrue(try row().hasPeakRules)
+        XCTAssertEqual(dock.dockView.tePeakIDsForChecks, [], "the hatch leaves with the peak")
+        XCTAssertNil(try peakLine())
+    }
+
     func testNormalEntryPreservesTwoStableAccountsAndClearsBothOnRevocation() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("paired-multi-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

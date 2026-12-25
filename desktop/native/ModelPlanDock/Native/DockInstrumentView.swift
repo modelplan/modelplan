@@ -514,6 +514,8 @@ enum DockGripInk {
         #endif
     }
     @_spi(DockResourceChecks) public var teTapeTimeForChecks: Date? { teFace?.tapeTime }
+    /// The subscriptions whose bar the drawn face hatches for a peak.
+    @_spi(DockResourceChecks) public var tePeakIDsForChecks: Set<String> { teFace?.peakIDs ?? [] }
     /// The return time the tile draws for this subscription, as value and unit; nil when it draws its number.
     @_spi(DockResourceChecks) public func teReturnTextForChecks(_ id: String) -> String? {
         guard let face = teFace, let reading = readings[id], let time = face.returnTime(reading) else { return nil }
