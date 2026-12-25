@@ -65,34 +65,7 @@ export function runnerOk(job, kind) {
   if (kind === "owner-nongui") return labels.includes("modelplan-mac-nongui") && !labels.includes("modelplan-mac-gui");
   return false;
 }
-export const isHostedFallback = (leg, job) => !!leg?.hostedFallback && !!job?.name && [leg.hostedFallback.job, leg.hostedFallback.lateJob].includes(job.name);
-// #3250: train.yml takes back an owner job that no Mac started (withdrawnBy) and runs the leg's hosted share as lateJob.
-// In such an attempt the cancelled owner job is no result: the late job is judged, with its proof. A rerun attempt can
-// hold the late job (GitHub copies it) beside a new run of the leg's own job. One of the two is judged: a failed one
-// always before a passed one.
-export function withoutWithdrawn(jobs, policy = POLICY) {
-  const list = jobs ?? [];
-  const drop = new Set();
-  for (const leg of policy.legs.filter((l) => l.hostedFallback?.lateJob)) {
-    const { job, lateJob, withdrawnBy } = leg.hostedFallback;
-    for (const attempt of new Set(list.map((j) => j.run_attempt))) {
-      const at = list.filter((j) => j.run_attempt === attempt);
-      const late = at.filter((j) => j.name === lateJob && j.conclusion !== "skipped");
-      if (!late.length || !at.some((j) => j.name === withdrawnBy && j.conclusion === "success")) continue;
-      const own = at.filter((j) => (j.name === leg.job || j.name === job) && j.conclusion !== "skipped");
-      const taken = own.filter((j) => j.name === leg.job && j.conclusion === "cancelled" && !(j.steps ?? []).some((s) => s.conclusion === "failure"));
-      taken.forEach((j) => drop.add(j));
-      const ran = own.filter((j) => !drop.has(j));
-      if (!ran.length) continue;
-      const passed = (x) => x.every((j) => j.conclusion === "success");
-      (passed(late) || !passed(ran) ? late : ran).forEach((j) => drop.add(j));
-    }
-  }
-  return list.filter((j) => !drop.has(j));
-}
-// The legs whose owner evidence an automatic train can give. A leg with an input runs on the owner Mac only when the owner
-// dispatches a train with it (#3250).
-export const trainRepayable = (deferred, policy = POLICY) => (deferred ?? []).filter((key) => !policy.legs.find((l) => l.key === key)?.hostedFallback?.input);
+export const isHostedFallback = (leg, job) => !!leg?.hostedFallback && job?.name === leg.hostedFallback.job;
 // #3053: whether a hosted job really ran its whole share. The fallback names one step that succeeds only after the job checked
 // that every class it owes the train ran and passed. No step, more than one, or any other conclusion proves nothing.
 export function hostedProven(leg, job) {
@@ -119,7 +92,7 @@ export function allLegs(policy = POLICY, shared = false) {
 }
 
 // Jobs that only choose a runner. When one fails, its leg runs hosted (#2430) and is judged on its own record.
-const SELECTOR_JOB = /^(?:nongui-pool|gui-inventory|gui-pool|fallback-inventory|train-native-wait|train-native-withdraw)(?: \/ .+)?$/;
+const SELECTOR_JOB = /^(?:nongui-pool|gui-inventory|gui-pool|fallback-inventory)(?: \/ .+)?$/;
 const OK = new Set(["success", "skipped", "neutral"]);
 
 // --- one train run ---------------------------------------------------------------------------------------------------
@@ -144,12 +117,8 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   const onlyStartFailed = onlyPublisherJobFailed(jobs);
   const allJobs = jobs;
   const rawJobs = withoutPublisherJob(jobs);
-  const physical = sharedMacJobs(rawJobs);
-  jobs = withoutWithdrawn(physical, policy);
-  // The withdrawal alone makes GitHub conclude the run cancelled.
-  const withdrawn = jobs.length < physical.length && !jobs.some((j) => j.conclusion === "cancelled");
-  if (withdrawn) v.withdrawn = true;
-  carried = withoutWithdrawn(sharedMacJobs(withoutPublisherJob(carried)), policy);
+  jobs = sharedMacJobs(rawJobs);
+  carried = sharedMacJobs(withoutPublisherJob(carried));
   const physicalGroups = new Set([...jobs, ...carried].map((j) => j.shared).filter(Boolean));
   let legs = allLegs(policy, physicalGroups.size > 0);
   // The red-train policy follows the shared checks that existed in that train.
@@ -304,7 +273,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   for (const j of unjudged) v.failed.push({ key: j.name, cls: "infrastructure", why: "other train job " + j.conclusion });
   // A first-attempt failure without a failed job is incomplete evidence. On a
   // retry, the current job records can instead prove recovery from the earlier failure.
-  if (run.run_attempt === 1 && run.conclusion !== "success" && !onlyStartFailed && !(withdrawn && run.conclusion === "cancelled") && !v.failed.length && !current.some((job) => !OK.has(job.conclusion))) {
+  if (run.run_attempt === 1 && run.conclusion !== "success" && !onlyStartFailed && !v.failed.length && !current.some((job) => !OK.has(job.conclusion))) {
     v.reasons.push("workflow " + run.conclusion + " without a recorded failed job");
   }
   if (!v.reasons.length) {
@@ -428,15 +397,6 @@ export function owedEvidence(train, policy = POLICY) {
     const { deferred, unproven } = policy.legs.find((l) => l.key === key).hostedFallback;
     return [...deferred, ...(unproven && train.unproven?.includes(key) ? [unproven] : [])].map((item) => key + ": " + item);
   });
-}
-// #3250: what a refused public release has to do about evidence that no automatic train gives. Empty without such a debt.
-export function inputHint(train, sha, policy = POLICY) {
-  const inputs = (train?.deferred ?? []).map((key) => policy.legs.find((l) => l.key === key)?.hostedFallback?.input).filter(Boolean);
-  if (!inputs.length) return "";
-  const set = inputs.map((input) => input + "=true");
-  return "The owner Mac measures the performance budgets only in a main train with the input " + inputs.join(", ")
-    + ". While " + sha + " is the head of main, run: gh workflow run train.yml --ref main -f " + set.join(" -f ") + " -f expected_sha=" + sha
-    + ". If main has moved, release its new head after such a train.";
 }
 // The same, spelled out for the check run (#2507). Empty without one.
 export function deferredEvidence(e, git, policy = POLICY) {
@@ -646,11 +606,6 @@ async function main() {
         + "\n" + result.owed.map((item) => "- NOT RUN " + item).join("\n");
       console.log(text);
       if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, text + "\n");
-    }
-    const hint = allowOwed ? "" : inputHint(result.train.train, arg("--sha"));
-    if (hint) {
-      console.log("::error::" + hint);
-      if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, hint + "\n");
     }
     process.exitCode = result.ok ? 0 : 1;
   } else if (cmd === "build-check") {

@@ -8,7 +8,6 @@
 //   with that label; default 1 for GUI and non-GUI, 2 for compile), FORCE (owner value or hosted: a forced pool, e.g. MAC_CI_GUI_POOL), FALLBACK_MINUTES
 //   (default 15), GITHUB_TOKEN (actions: read),
 //   GITHUB_REPOSITORY, OWN_RUN_ID, GITHUB_OUTPUT. A pool discovery failure selects hosted.
-//   WAIT_JOB, WAIT_AFTER: wait mode (#3250, awaitOwnerStart); it writes late=true|false and picks nothing.
 //   RUNNER_INVENTORY (JSON from inventory.mjs through runner-inventory.yml: counts per pool from GitHub's live runner
 //   list). Missing, failed, malformed or over 90 s old: the pool is unavailable and work goes hosted (#2430).
 //   PREVIEW=true prints what every pool's selector would pick and writes no output.
@@ -214,38 +213,6 @@ export function hostedSlot(runId, forced, cap = 2) {
   return String(BigInt(/^\d+$/.test(runId) ? runId : "0") % slots);
 }
 
-// #3250: the choice is made once, so the chosen owner leg has a limit after it too. Waits until the leg's job has started,
-// or until LATE_MINUTES after the picking job ended. late only when the job is then listed and no runner has it: a job
-// that was not read is never taken back.
-export const LATE_MINUTES = 10;
-export async function awaitOwnerStart({ read, picker, job, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pollMs = 30_000 }) {
-  let chosen = now(), unread = 0;
-  for (;;) {
-    let found = null;
-    try {
-      const jobs = await read();
-      const ended = Date.parse(jobs.find((j) => j.name === picker)?.completed_at);
-      if (Number.isFinite(ended)) chosen = ended;
-      found = jobs.find((j) => j.name === job) ?? null;
-    } catch (e) { console.log(`jobs unreadable: ${String(e.message).slice(0, 160)}`); }
-    if (found && !QUEUE_STATUSES.includes(found.status)) return { late: false, reason: `${job} is ${found.status}` };
-    if (now() - chosen >= LATE_MINUTES * 60_000) {
-      if (found) return { late: true, reason: `no runner took ${job} within ${LATE_MINUTES} min of the pool choice` };
-      if (++unread >= 4) return { late: false, reason: `${job} could not be read: it keeps waiting` };
-    }
-    await sleep(pollMs);
-  }
-}
-
-export async function waitMain(env) {
-  const url = `https://api.github.com/repos/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT}/jobs?filter=latest`;
-  const r = await awaitOwnerStart({ read: () => readAll(url, "jobs", env.GITHUB_TOKEN), picker: env.WAIT_AFTER, job: env.WAIT_JOB });
-  console.log(`late=${r.late} (${r.reason})`);
-  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `late=${r.late}\n`);
-  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `Owner job: ${r.reason}.\n`);
-  return r;
-}
-
 export async function main(env) {
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
   const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", inventory: parseInventory(env.RUNNER_INVENTORY), now: Date.now() };
@@ -324,8 +291,7 @@ export async function main(env) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  if (process.env.WAIT_JOB) await waitMain(process.env);
-  else if (process.env.PREVIEW !== "true") await main(process.env);
+  if (process.env.PREVIEW !== "true") await main(process.env);
   else for (const LABEL of [GUI_LABEL, NONGUI_LABEL, COMPILE_LABEL]) {
     const { GITHUB_OUTPUT, ...env } = process.env;
     process.stdout.write(LABEL + ": ");

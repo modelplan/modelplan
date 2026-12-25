@@ -3,7 +3,7 @@
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { NOT_ACQUIRED, onlyPublisherJobFailed, unstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
-import { judgeTrain, earlierAttemptJobs, legRunner, POLICY, runnerOk, withoutWithdrawn } from "./train.mjs";
+import { judgeTrain, earlierAttemptJobs, legRunner, POLICY, runnerOk } from "./train.mjs";
 import { DEPENDENCY_INSTALL_STEPS, failingStep, SETUP_STEPS } from "./red.mjs";
 import { onHostedMac, HOSTED_RUNNER_GROUP } from "../merge-gates/hosted.mjs";
 import { SHARED_MAC_LEGS, sharedMacMembers } from "./shared-mac.mjs";
@@ -14,8 +14,7 @@ export const OUTCOMES = ["success", "acquisition miss", "runner admission failur
 
 export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
   const onlyStartFailed = onlyPublisherJobFailed(jobs);
-  // #3250: a job the train took back for its hosted replacement is no failure of the run.
-  jobs = withoutWithdrawn(withoutPublisherJob(jobs));
+  jobs = withoutPublisherJob(jobs);
   const failures = [];
   for (const f of verdict.failed) {
     const row = verdict.legs.find((l) => l.key === f.key);
@@ -48,7 +47,7 @@ export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
   const outcome = superseded ? "superseded" : outcomes.has("test failure") ? "test failure"
     : outcomes.has("runner admission failure") ? "runner admission failure"
     : outcomes.has("incomplete evidence") || (!passed && !failures.length) ? "incomplete evidence"
-    : outcomes.has("acquisition miss") ? "acquisition miss" : run.conclusion === "success" || ((onlyStartFailed || verdict.withdrawn) && passed) ? "success" : "incomplete evidence";
+    : outcomes.has("acquisition miss") ? "acquisition miss" : run.conclusion === "success" || (onlyStartFailed && passed) ? "success" : "incomplete evidence";
   return { run: run.id, attempt: run.run_attempt, sha: run.head_sha, day: run.created_at.slice(0, 10), outcome, deferred: passed && !!verdict.deferred?.length, failures };
 }
 

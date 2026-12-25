@@ -23,12 +23,11 @@ import { appendFileSync } from "node:fs";
 import { onlyPublisherJobFailed, retryTrainAcquisition, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { recentTrain } from "./cadence.mjs";
-import { judgeTrain, POLICY, matchesRequestedSha, trainRepayable } from "./train.mjs";
+import { judgeTrain, POLICY, matchesRequestedSha } from "./train.mjs";
 import { FALLBACK_LEGS, fallbackName, NOT_ACQUIRED, unstarted } from "./fallback.mjs";
 
 import { MAX_ATTEMPTS } from "./shared-mac.mjs";
 export { MAX_ATTEMPTS };
-export const NOTHING_TO_ADD = "a rerun can add nothing: only a train dispatched with owner_perf measures what the candidate still owes";
 export const WORKFLOW_API = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 const OK = new Set(["success", "skipped", "neutral"]);
 const file = (p) => String(p ?? "").split("@")[0];
@@ -70,8 +69,6 @@ export function reservationPlan({ runs, sha, verdict, policy = POLICY }) {
   if (candidate.status !== "completed") return { run: null, why: "candidate train is already active" };
   // #3053: a release candidate owes the owner evidence that a hosted Mac cannot give, so a pass that owes any may run again.
   if (verdict?.state === "pass" && !verdict.deferred?.length) return { run: null, why: "candidate already has full proof" };
-  // #3250: the budgets stay owed until the owner dispatches a train with owner_perf; no rerun here sets it.
-  if (verdict?.state === "pass" && !trainRepayable(verdict.deferred, policy).length) return { run: null, why: NOTHING_TO_ADD };
   return { run: candidate.id, attempt: candidate.run_attempt, sha };
 }
 
@@ -150,7 +147,7 @@ export async function runTrainRequeue({ gh, env, dryRun = false, say = () => {} 
   if (env.TRAIN_CANDIDATE_SHA) {
     if (env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_ACTOR_ID !== "11829005" || env.GITHUB_ACTOR !== "guanbear" || env.GITHUB_TRIGGERING_ACTOR !== "guanbear") throw new Error("candidate reservation is owner-only on main");
     const result = await reserveCandidate({ gh, sha: env.TRAIN_CANDIDATE_SHA, dryRun, say });
-    if (!result.run && !result.dispatch && result.why !== "candidate train is already active" && result.why !== "candidate already has full proof" && result.why !== NOTHING_TO_ADD) throw new Error(result.why);
+    if (!result.run && !result.dispatch && result.why !== "candidate train is already active" && result.why !== "candidate already has full proof") throw new Error(result.why);
     return result;
   }
   if (!dryRun && (env.GITHUB_REPOSITORY !== "modelplan/modelplan" || env.GITHUB_REF !== "refs/heads/main"

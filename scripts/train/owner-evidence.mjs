@@ -13,7 +13,7 @@
 //   RUNNER_INVENTORY
 import { parseInventory, poolState, poolUnavailable } from "../ci-pool/select.mjs";
 import { client } from "../merge-gates/github.mjs";
-import { DEFERRED_CONTEXT, evaluateSha, gitTools, latestPerSha, POLICY, readGreen, trainRepayable } from "./train.mjs";
+import { DEFERRED_CONTEXT, evaluateSha, gitTools, latestPerSha, POLICY, readGreen } from "./train.mjs";
 
 const GUI_LABEL = "modelplan-mac-gui";
 export const LABEL = "train-owner-deferred";
@@ -26,8 +26,7 @@ const OWNER_KEYS = POLICY.legs.filter((l) => l.hostedFallback).map((l) => l.key)
 const CANDIDATE_RE = /^train-ok candidate ([0-9a-f]{40})$/;
 const TRAINS = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 const unproven = (e) => (e?.train.unproven ?? []).length > 0;
-// #3250: only evidence that an automatic train can give. Every cadence train owes the budgets, and only owner_perf pays them.
-const owed = (e) => trainRepayable(e?.train.deferred).length > 0;
+const owed = (e) => (e?.train.deferred ?? []).length > 0;
 
 // A full train whose GUI legs passed, on owner hardware or on a hosted Mac that proved its whole share, covers every older
 // commit. The hosted measurement is a report and covers its leg whatever it says.
