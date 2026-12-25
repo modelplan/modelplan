@@ -636,7 +636,11 @@ extension DecodeTests {
         struct Scenes: Decodable { struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }; let scenes: [Scene] }
         let url = captures.appendingPathComponent("../surfaces/scenes.json").standardizedFileURL
         let scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes
-        XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine", "months", "week_and_month", "mcp"])
+        // The scenes the drawings are held to, then those of the Glance state table (#3141).
+        XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "one", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine", "months", "week_and_month", "mcp",
+                                               "calm", "calm_six", "some_judged_six", "dense_old", "failed_kept", "all_kept", "sign_in_lost", "causes", "never_read",
+                                               "no_information", "nothing_to_show", "some_unread", "used_up_unknown", "all_used_up_unknown", "overage", "announced",
+                                               "confirmed_reset", "twins", "one_hidden", "all_hidden", "hidden_and_nothing", "readers_off", "consent_later", "peak"])
         for scene in scenes {
             for (surface, isGlance) in [(scene.surfaces.glance, true), (scene.surfaces.widget, false)] {
                 XCTAssertTrue(surface.state.isKnown, scene.name)

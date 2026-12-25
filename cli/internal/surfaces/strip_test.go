@@ -52,9 +52,9 @@ func TestTheStripDrawsTheRunOutAndReturnOfTheRow(t *testing.T) {
 		{"back after the range", "-", sub{tool: "cursor", windows: []rows.WindowInput{month(0, 31*day)}}},
 		{"out after the range", "+", sub{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 40*day), 31*day)}}},
 		{"thirty days with monthly quotas only", "+192 -480 + | 480", sub{tool: "cursor", windows: []rows.WindowInput{runsOut(month(40, 20*day), 8*day)}}},
-		{"waiting for consent", "-", sub{tool: "codex", consent: rows.ConsentUnset}},
+		{"waiting for consent has no window and no lane", "none", sub{tool: "codex", consent: rows.ConsentUnset}},
 		{"a failed reading does not show availability", "- | 120", sub{tool: "codex", failed: "login_expired", windows: []rows.WindowInput{weekly(70, 120*hour)}}},
-		{"a wallet with money", "+", wallet},
+		{"a prepaid balance has no window and no lane", "none", wallet},
 	} {
 		if got := drawn(at(project(c.sub), now).Glance.Rows[0].Lane); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
@@ -88,7 +88,7 @@ func TestTheStripLabelsEachFollowingDayAtNoon(t *testing.T) {
 	for i, d := range at(project(codexOK), now).Glance.Days {
 		labels += d.Label.ZH
 		if i == 0 {
-			if d.At != nil || d.Label != text("现在", "Now") {
+			if d.At != nil || d.Label != text("今", "now") {
 				t.Errorf("left edge: %+v", d)
 			}
 			continue
@@ -99,7 +99,7 @@ func TestTheStripLabelsEachFollowingDayAtNoon(t *testing.T) {
 		last = *d.At
 	}
 	// 2026-12-15 10:30 in Shanghai is a Tuesday; next Tuesday's noon is past the right edge.
-	if labels != "现在三四五六日一" {
+	if labels != "今三四五六日一" {
 		t.Errorf("labels %q", labels)
 	}
 	if n := len(at(project(codexOK), now).Widget.Days); n != 0 {

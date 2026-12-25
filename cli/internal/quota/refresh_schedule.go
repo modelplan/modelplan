@@ -1,13 +1,17 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 package quota
 
 import (
+	"context"
 	"errors"
 	"os"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
@@ -94,6 +98,11 @@ func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 		if plan.Admitted {
 			reading := localusage.ReadHistoryCache(p.Cache, definition.Tool, access, now)
 			plan.At = laterRefreshTime(now, reading.NextAttemptAt)
+			if reading.OwnWait {
+				// The engine's own read does not take the place of one that is asked for (#3191).
+				manual := now.UTC()
+				plan.ManualAt = &manual
+			}
 		}
 		return plan, nil
 	case consent.Runtime:
@@ -174,11 +183,13 @@ func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 				plan.BudgetKnown = false
 				return plan, nil
 			}
-			next = state.deadline(p.Cache)
+			next = state.deadline(p, now)
 			plan.KeychainTemporary = state.keychainTemporary()
 			if at, ok := state.manualRetryAt(p.Cache, definition.Tool); ok {
-				manual := laterRefreshTime(now, at)
-				plan.ManualAt = &manual
+				// A shared budget (Kimi) holds an explicit refresh too.
+				if gated, known := readerGatesNext(p.Cache, definition.Tool, laterRefreshTime(now, at), false); known {
+					plan.ManualAt = &gated
+				}
 			}
 			// G3-103 (#911): a new sign-in or grant ends a failure back-off. The desktop plans the
 			// read at the five-minute floor, any provider Retry-After and the reader-attempt gate,
@@ -312,4 +323,158 @@ func localReaderFailure(code string) bool {
 		return true
 	}
 	return false
+}
+
+// When a saved-login reader reads again (#3166). The interval is Pulse's, from
+// three signals (rhythmInterval below): a local agent wrote a record, a read found a number moved, the
+// user looked. A wake
+// or a reset that has passed since the last read makes the next one due at the five-minute floor.
+// The floor, Retry-After and the failure back-off are not the rhythm's to shorten.
+
+// RefreshSavedLogins asks the saved-login readers alone, for a refresh the user asked for: each
+// still waits for its five-minute floor and any Retry-After, and reads under its own consent.
+func RefreshSavedLogins(ctx context.Context, p Paths, now time.Time) error {
+	var ids []string
+	for id, n := range nativeReaders {
+		if n.Managed != nil {
+			ids = append(ids, id)
+		}
+	}
+	return RefreshNativeProviders(WithManualRefresh(ctx), p, now, ids)
+}
+
+// storedDeadline is this state's recorded next attempt, zero when the read that recorded it gave
+// its reservation back (readinglease.go). The reader-attempt file is a separate gate.
+func (s *readerState) storedDeadline(cache string) time.Time {
+	if readingReleased(cache, s.Provider, s.AttemptedAt) {
+		return time.Time{}
+	}
+	return s.NextAttemptAt
+}
+
+// deadline is when this reader's next automatic read is due, as seen at now: after a read that
+// succeeded the rhythm, and never before the recorded deadline; otherwise the recorded one.
+func (s *readerState) deadline(p Paths, now time.Time) time.Time {
+	stored := s.storedDeadline(p.Cache)
+	if stored.IsZero() || s.Failures > 0 || s.KeychainRetries > 0 || !s.succeeded() {
+		return stored
+	}
+	next := s.AttemptedAt.Add(readerFloor)
+	if !p.WokeAt.After(s.AttemptedAt) && !s.resetPassed(now) {
+		next = s.AttemptedAt.Add(rhythmInterval(rhythmSignals{
+			lastAgentActivity: lastAgentActivity(p.Cache, now),
+			lastChange:        lastReadingChange(p.Cache),
+			lastLooked:        p.LookedAt,
+		}, now))
+	}
+	return laterRefreshTime(next, stored)
+}
+
+// succeeded: the newest attempt published a reading. One that did not finish keeps the floor.
+func (s *readerState) succeeded() bool {
+	return slices.ContainsFunc(s.Entries, func(e readerEntry) bool {
+		return e.Status == "ok" && e.AttemptedAt.Equal(s.AttemptedAt)
+	})
+}
+
+// resetPassed: a window of the stored reading has reset since that reading was taken.
+func (s *readerState) resetPassed(now time.Time) bool {
+	return slices.ContainsFunc(s.Entries, func(e readerEntry) bool {
+		return e.Account != nil && slices.ContainsFunc(e.Account.Windows, func(w Window) bool {
+			return w.ResetsAt != nil && w.ResetsAt.After(s.AttemptedAt) && !w.ResetsAt.After(now)
+		})
+	})
+}
+
+// lastReadingChange is the newest moved number of any saved-login reader: as in Pulse, one signal
+// for all of them.
+func lastReadingChange(cache string) time.Time {
+	var newest time.Time
+	for provider, n := range nativeReaders {
+		if n.Managed == nil {
+			continue
+		}
+		if s, err := loadReaderState(cache, provider); err == nil && s.ChangedAt.After(newest) {
+			newest = s.ChangedAt
+		}
+	}
+	return newest
+}
+
+// lastAgentActivity is the newest record of a local agent session, from this engine's own
+// observation of the session logs (speed.ObserveLive, under the local-history grant). It is a time
+// only; no log is opened here. The ledger is decoded again only when its file changed, for every
+// plan of every reader asks.
+func lastAgentActivity(cache string, now time.Time) time.Time {
+	info, err := os.Stat(speed.PerfPath(cache))
+	if err != nil {
+		return time.Time{}
+	}
+	activityMemo.Lock()
+	defer activityMemo.Unlock()
+	m := &activityMemo.last
+	if m.cache != cache || !m.modified.Equal(info.ModTime()) || m.size != info.Size() {
+		ledger, ok := speed.LoadPerf(cache)
+		*m = activityRead{cache: cache, modified: info.ModTime(), size: info.Size()}
+		if ok {
+			for _, r := range ledger.Live {
+				if r.LastAt.After(m.newest) {
+					m.newest = r.LastAt
+				}
+			}
+		}
+	}
+	if m.newest.After(now) {
+		return time.Time{}
+	}
+	return m.newest
+}
+
+type activityRead struct {
+	cache            string
+	modified, newest time.Time
+	size             int64
+}
+
+var activityMemo struct {
+	sync.Mutex
+	last activityRead
+}
+
+// The read rhythm below, from rhythmSignals to rhythmInterval, is ported from Pulse
+// (github.com/qunqin24/Pulse) at 7e248229, Sources/Pulse/Usage/AdaptiveRefresh.swift, function
+// interval(for:isWatched:now:); the file is the same at e02c7e6, which #3166 cites.
+// Copyright (c) 2026 qunqin24. Licensed under the Apache License, Version 2.0.
+// Modified by ModelPlan (#3166): Swift to Go; the five-minute reader floor replaces Pulse's two
+// minutes; the unwatched and constrained or hidden-panel caps are left out, for the five readers that
+// use this are all watched in Pulse and no such signal reaches the engine.
+
+// readerFloor is the shortest time between two reads of one provider.
+const readerFloor = 5 * time.Minute
+
+// rhythmSignals are the reasons to ask soon; a zero time is a signal that was never seen.
+type rhythmSignals struct {
+	lastAgentActivity, lastChange, lastLooked time.Time
+}
+
+// rhythmInterval is how long to wait after a read before the next automatic one. Every signal is a
+// reason to wait less than the ceiling; with none, the reader waits the ceiling.
+func rhythmInterval(s rhythmSignals, now time.Time) time.Duration {
+	quiet := time.Duration(-1)
+	for _, at := range []time.Time{s.lastAgentActivity, s.lastChange, s.lastLooked} {
+		if age := now.Sub(at); !at.IsZero() && age >= 0 && (quiet < 0 || age < quiet) {
+			quiet = age
+		}
+	}
+	wait := 30 * time.Minute
+	switch {
+	case quiet < 0:
+	case quiet < 5*time.Minute:
+		wait = 2 * time.Minute
+	case quiet < time.Hour:
+		wait = 5 * time.Minute
+	case quiet < 4*time.Hour:
+		wait = 15 * time.Minute
+	}
+	return max(wait, readerFloor)
 }

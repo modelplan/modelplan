@@ -161,6 +161,26 @@ test('an unused published ring is not evidence that local or historic usage reac
   }
 });
 
+test('a count-only tool with no subscription owes its model key on Models, and no chart', () => {
+  const provider = { name: 'Qwen', id: 'qwen', model: 'qwen3.6-plus', modelName: 'Qwen3.6 Plus' };
+  const state = ctx({ view: { kind: 'deck', page: 3, range: 'today', scope: 'all' }, who: who({ withData: {} }), expect: { provider, variant: 'local-counts' } });
+  const facts = { chart: [], usedChart: [], keys: [provider.modelName] };
+  assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+  const details = over => judge({ ...clean(), provider: { ...facts, ...over } }, state).map(v => v.detail);
+  assert.deepEqual(details({ chart: ['Qwen3.6 Plus · Unused'] }), ['Local-count Models chart without a subscription']);
+  assert.deepEqual(details({ keys: [] }), ['Local-count Model keys']);
+});
+
+test('a model drawn level by level without effort evidence has reached Models, an unused one has not', () => {
+  const provider = { name: 'Antigravity', id: 'antigravity', model: 'gemini', modelName: 'Gemini' };
+  const state = ctx({ view: { kind: 'deck', page: 3, range: '30d', scope: 0 }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
+    expect: { provider, variant: 'older-session' } });
+  const judged = chart => judge({ ...clean(), provider: { chart, usedChart: [], keys: ['Gemini'] } }, state).map(v => v.detail);
+  assert.deepEqual(judged(['Gemini · M · ability 40', 'Gemini · H · ability 45']), []);
+  for (const chart of [[], ['Gemini · M · Unused · ability 40'], ['Gemini · M · 没用过 · 能力 40']])
+    assert.deepEqual(judged(chart), ['Historic Models chart']);
+});
+
 test('older Antigravity history is expected unassigned in Destination, with no notice owed there', () => {
   const provider = { name: 'Antigravity', id: 'antigravity', model: 'gemini', modelName: 'Gemini' };
   const state = ctx({ view: { kind: 'deck', page: 2, range: '30d', scope: 0 }, who: who({ withData: { ref: 'member', quota: true, usage: 9300 } }),
@@ -194,8 +214,10 @@ test('provider comparison keeps cache-inclusive ranking and the ninth selected m
     const chart = modelMap(keys, keys[8], null, false, 'en').html;
     const violations = [];
     const finding = detail => violations.push({ invariant: 'provider-field-regression', detail, scenario: 'provider-codex-comparison', view: { kind: 'deck', page: 3, scope: 'all' } });
-    if ((chart.match(/class="used-model"/g) ?? []).length !== 8) finding('Comparison eight used positions');
-    if ((chart.match(/<g class="focus">/g) ?? []).length !== 1 || !chart.includes('data-role="te-selected-cross"')) finding('Comparison selected model beyond cap');
+    // Every used model has its point, the lit one among them; no model has a line at rest.
+    if ((chart.match(/class="used-model( lit-model)?"/g) ?? []).length !== 10) finding('Comparison used positions');
+    if ((chart.match(/<g class="lit"/g) ?? []).length !== 1 || chart.includes('<g class="focus">') ||
+        !chart.includes('data-role="te-selected-cross"')) finding('Comparison selected model beyond name cap');
     const result = classify(violations, new Set(['provider-codex-comparison']), { full: true });
     assert.deepEqual(result.unexpected, []);
     assert.deepEqual(result.flipped, [], 'remove retired comparison defects');
@@ -355,12 +377,23 @@ for (const [scenario, spec] of Object.entries(SCENARIOS).filter(([, spec]) => sp
     const where = whereHTML(data, rows, rows, selected, '30d', { locale: 'en', showProjectNames: true }, now, now, blank).top;
     if (!/unattributed|can.t be linked to an account/i.test(where)) finding('deck', 2, 'Local-count Destination attribution notice');
     if (!keys.some(key => key.model.id === spec.provider.model)) finding('deck', 3, 'Local-count Model keys');
-    const originalDocument = globalThis.document;
-    globalThis.document = { createElement: () => ({ getContext: () => null }) };
-    try {
-      const chart = modelMap(keys, keys[0], null, false, 'en').html;
-      if (!chart.includes(spec.provider.modelName + ' · ')) finding('deck', 3, 'Local-count Models chart');
-    } finally { globalThis.document = originalDocument; }
+    if (rows.length) {
+      const originalDocument = globalThis.document;
+      globalThis.document = { createElement: () => ({ getContext: () => null }) };
+      try {
+        const chart = modelMap(keys, keys[0], null, false, 'en').html;
+        if (!chart.includes(spec.provider.modelName + ' · ')) finding('deck', 3, 'Local-count Models chart');
+      } finally { globalThis.document = originalDocument; }
+    } else {
+      // The page, not the chart function, decides: with no subscription it is the Quota page's block (#1863).
+      const { createModelsPage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/models.js');
+      const c = { glance: false, detected: [], appearance: { locale: 'en' }, text: key => key, local: value => value.en,
+        pages: { list: [{ render: () => ({ lower: 'quota-block' }) }] } };
+      const view = createModelsPage().render(c, { rows, selected, models: keys, chartModels: keys, modelKey: keys[0],
+        appearance: c.appearance, model: { data } });
+      assert.deepEqual([view.top, view.lower], ['', 'quota-block']);
+    }
+    assert.equal(rows.length === 0, spec.provider.id === 'qwen');
     const result = classify(violations, new Set([scenario]), { full: true });
     assert.deepEqual(result.unexpected, []);
     assert.deepEqual(result.flipped, [], 'remove retired local-count defects');
@@ -580,7 +613,9 @@ test('comparison roster preserves missing and provisional recommendations', asyn
   const originalDocument = globalThis.document;
   globalThis.document = { createElement: () => ({ getContext: () => null }) };
   try {
-    assert.ok(!modelMap(keys, missing, null, false, 'en').html.includes('data-role="te-recommended-point"'));
-    assert.ok(modelMap([provisional], provisional, null, false, 'en').html.includes('data-role="te-recommended-point"'));
+    // The tier marks are the unfolded ladder's (#2098): the entry view shows one point a model.
+    const unfolded = (all, chosen) => modelMap(all, chosen, null, false, 'en', undefined, false, { unfolded: true }).html;
+    assert.ok(!unfolded(keys, missing).includes('data-role="te-recommended-point"'));
+    assert.ok(unfolded([provisional], provisional).includes('data-role="te-recommended-point"'));
   } finally { globalThis.document = originalDocument; }
 });

@@ -1,0 +1,321 @@
+[
+  {
+    "id": "codex",
+    "owner": "codex",
+    "scope": "codex.local_history",
+    "format": "jsonl",
+    "storage": "ledger",
+    "bindingPolicy": "current-binding-and-session",
+    "accountingBasis": "normalized-buckets",
+    "activitySignals": [
+      {
+        "kind": "session-file",
+        "implemented": true
+      }
+    ],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "supported",
+      "title": "supported",
+      "speed": "supported",
+      "counts": "supported",
+      "project": "supported"
+    },
+    "parser": "speed/codex.go",
+    "bindingEvidence": [
+      "fresh verified source account, stamped session subscription"
+    ],
+    "limitation": ""
+  },
+  {
+    "id": "claude-code",
+    "owner": "claude",
+    "scope": "claude.local_history",
+    "format": "jsonl",
+    "storage": "ledger",
+    "bindingPolicy": "current-binding-and-session",
+    "accountingBasis": "normalized-buckets",
+    "activitySignals": [
+      {
+        "kind": "session-file",
+        "implemented": true
+      }
+    ],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "supported",
+      "title": "supported",
+      "speed": "supported",
+      "counts": "supported",
+      "project": "supported"
+    },
+    "parser": "speed/claude.go",
+    "bindingEvidence": [
+      "fresh verified source account, stamped session subscription"
+    ],
+    "limitation": ""
+  },
+  {
+    "id": "zcode",
+    "owner": "zai",
+    "scope": "zai.local_history",
+    "format": "sqlite",
+    "storage": "ledger",
+    "bindingPolicy": "current-binding-and-session",
+    "accountingBasis": "normalized-buckets",
+    "activitySignals": [
+      {
+        "kind": "log",
+        "implemented": true
+      }
+    ],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "supported",
+      "title": "supported",
+      "speed": "supported",
+      "counts": "supported",
+      "project": "supported"
+    },
+    "parser": "speed/zcode.go",
+    "bindingEvidence": [
+      "fresh verified source account; observed provider and session binding; mixed or changed accounts invalidate ownership"
+    ],
+    "limitation": ""
+  },
+  {
+    "id": "opencode",
+    "owner": "opencodego",
+    "scope": "opencodego.local_history",
+    "format": "sqlite/json",
+    "storage": "ledger",
+    "bindingPolicy": "unattributed",
+    "accountingBasis": "normalized-buckets",
+    "activitySignals": [],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "supported",
+      "title": "unsupported",
+      "speed": "unsupported",
+      "counts": "supported",
+      "project": "supported"
+    },
+    "parser": "speed/opencode.go",
+    "bindingEvidence": [
+      "mixed providers; no subscription ownership"
+    ],
+    "limitation": ""
+  },
+  {
+    "id": "cursor",
+    "owner": "cursor",
+    "scope": "cursor.local_history",
+    "format": "jsonl",
+    "storage": "counts",
+    "bindingPolicy": "source-wide",
+    "accountingBasis": "reported-total",
+    "activitySignals": [],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "unsupported",
+      "title": "unsupported",
+      "speed": "unsupported",
+      "counts": "supported",
+      "project": "unsupported"
+    },
+    "parser": "localusage/cursor_history.go",
+    "bindingEvidence": [
+      "one fresh verified current account permits source-wide display; no session ownership"
+    ],
+    "limitation": ""
+  },
+  {
+    "id": "kimi",
+    "owner": "kimi",
+    "scope": "kimi.local_history",
+    "format": "jsonl",
+    "storage": "counts",
+    "bindingPolicy": "source-wide",
+    "accountingBasis": "disjoint-buckets",
+    "activitySignals": [],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "unsupported",
+      "title": "unsupported",
+      "speed": "unsupported",
+      "counts": "supported",
+      "project": "unsupported"
+    },
+    "parser": "localusage/history_adapters.go",
+    "bindingEvidence": [
+      "one fresh verified current account permits source-wide display; no session ownership"
+    ],
+    "limitation": ""
+  },
+  {
+    "id": "gemini",
+    "owner": "gemini",
+    "scope": "gemini.local_history",
+    "format": "json/jsonl",
+    "storage": "counts",
+    "bindingPolicy": "source-wide",
+    "accountingBasis": "reported-total",
+    "activitySignals": [],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "unsupported",
+      "title": "unsupported",
+      "speed": "unsupported",
+      "counts": "supported",
+      "project": "unsupported"
+    },
+    "parser": "localusage/history_adapters.go",
+    "bindingEvidence": [
+      "one fresh verified current account permits source-wide display; no session ownership"
+    ],
+    "limitation": ""
+  },
+  {
+    "id": "copilot",
+    "owner": "copilot",
+    "scope": "copilot.local_history",
+    "format": "jsonl/otel",
+    "storage": "counts",
+    "bindingPolicy": "source-wide",
+    "accountingBasis": "native-buckets",
+    "activitySignals": [],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "unsupported",
+      "title": "unsupported",
+      "speed": "unsupported",
+      "counts": "supported",
+      "project": "unsupported"
+    },
+    "parser": "localusage/history_copilot.go",
+    "bindingEvidence": [
+      "one fresh verified current account permits source-wide display; no session ownership"
+    ],
+    "limitation": ""
+  },
+  {
+    "id": "grok",
+    "owner": "grok",
+    "scope": "grok.local_history",
+    "format": "json/jsonl",
+    "storage": "counts",
+    "bindingPolicy": "source-wide",
+    "accountingBasis": "native-buckets",
+    "activitySignals": [],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "unsupported",
+      "title": "unsupported",
+      "speed": "unsupported",
+      "counts": "supported",
+      "project": "unsupported"
+    },
+    "parser": "localusage/history_adapters.go",
+    "bindingEvidence": [
+      "one fresh verified current account permits source-wide display; no session ownership"
+    ],
+    "limitation": ""
+  },
+  {
+    "id": "qwen",
+    "owner": "qwen",
+    "scope": "qwen.local_history",
+    "format": "jsonl",
+    "storage": "counts",
+    "bindingPolicy": "source-wide",
+    "accountingBasis": "native-buckets",
+    "activitySignals": [],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "unsupported",
+      "title": "unsupported",
+      "speed": "unsupported",
+      "counts": "supported",
+      "project": "unsupported"
+    },
+    "parser": "localusage/history_adapters.go",
+    "bindingEvidence": [
+      "one fresh verified current account permits source-wide display; no session ownership"
+    ],
+    "limitation": ""
+  },
+  {
+    "id": "amp",
+    "owner": "amp",
+    "scope": "amp.local_history",
+    "format": "json",
+    "storage": "counts",
+    "bindingPolicy": "source-wide",
+    "accountingBasis": "native-buckets",
+    "activitySignals": [],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "unsupported",
+      "title": "unsupported",
+      "speed": "unsupported",
+      "counts": "supported",
+      "project": "unsupported"
+    },
+    "parser": "localusage/history_amp.go",
+    "bindingEvidence": [
+      "one fresh verified current account permits source-wide display; no session ownership"
+    ],
+    "limitation": ""
+  },
+  {
+    "id": "droid",
+    "owner": "droid",
+    "scope": "droid.local_history",
+    "format": "json",
+    "storage": "counts",
+    "bindingPolicy": "unattributed",
+    "accountingBasis": "undated-native-buckets",
+    "activitySignals": [],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "unsupported",
+      "title": "unsupported",
+      "speed": "unsupported",
+      "counts": "partial",
+      "project": "unsupported"
+    },
+    "parser": "localusage/history_adapters.go",
+    "bindingEvidence": [
+      "no dated model or ownership evidence"
+    ],
+    "limitation": "No historical model or date allocation"
+  },
+  {
+    "id": "antigravity",
+    "owner": "antigravity",
+    "scope": "antigravity.local_history",
+    "format": "sqlite/protobuf",
+    "storage": "counts",
+    "bindingPolicy": "source-wide",
+    "accountingBasis": "disjoint-buckets",
+    "activitySignals": [
+      {
+        "kind": "database",
+        "implemented": false
+      }
+    ],
+    "mappingVersion": 1,
+    "capabilities": {
+      "session": "partial",
+      "title": "unsupported",
+      "speed": "unsupported",
+      "counts": "supported",
+      "project": "unsupported"
+    },
+    "parser": "localusage/antigravity_usage.go",
+    "bindingEvidence": [
+      "one fresh verified current account permits source-wide display; no session ownership"
+    ],
+    "limitation": "Conversation counts only; no account ownership or timing"
+  }
+]

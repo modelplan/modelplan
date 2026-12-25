@@ -84,6 +84,9 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// CKP-SHELL-33 (owner D175/D178): the attached cockpit hangs this far below the menu bar; only the launch rack
     /// shows in the gap.
     public static let menuBarGap: CGFloat = 10
+    /// #2624: the TE Deck's place under the mark covers the Glance's: centred on the mark, the same top edge (the Glance's
+    /// `menuBarGap`), so it grows where the Glance stood and is one place for every entry.
+    public static let teMenuBarGap: CGFloat = 6
     /// CKP-SHELL-33 (D158): the menu bar icon sits above the cockpit's LEFT canopy shoulder. The shoulder's x in page
     /// px (636 px canvas, 8 px margin), measured on the accepted rack demo's hull art (v7/v8: 40 pt and 16 pt of the
     /// 480 pt-wide 620 px shell).
@@ -131,11 +134,13 @@ public struct CockpitShellLayout: Equatable, Sendable {
         if usesTE {
             let scale = min(chosen, narrowest / 580, room / 528)
             let width = wholePoints(580 * scale), height = wholePoints(528 * scale)
-            let x = max(usable.minX.rounded(.up), min((anchor.midX - 36 * scale).rounded(),
+            // The scale is still judged on the room below `menuBarGap`; only the place moved up.
+            let teTop = (min(usable.maxY, anchor.minY) - Self.teMenuBarGap).rounded(.down)
+            let x = max(usable.minX.rounded(.up), min((anchor.midX - width / 2).rounded(),
                                                      (usable.maxX - width).rounded(.down)))
             return Self(profile: .full, shutterClosed: false, forcedClosed: false, scale: scale, rootHeight: 528,
                         canvasRootHeight: 528, canvasHeight: height,
-                        frame: CGRect(x: x, y: top - height, width: width, height: height),
+                        frame: CGRect(x: x, y: teTop - height, width: width, height: height),
                         sizeFellBack: scale < chosen, usesTE: true)
         }
         func fitting(_ length: CGFloat, _ room: CGFloat) -> CGFloat { min(chosen, narrowest / Self.width, room / length) }
@@ -354,30 +359,52 @@ public struct CockpitShellLayout: Equatable, Sendable {
     public var shutterClosed = false
     /// Set by the console just before an open and consumed by it; the menu bar icon opens rack-first (CKP-SHELL-33).
     public var nextEntrance: CockpitEntrance = .fade
-    /// P2-50: Glance's frame, set by the console just before the open that grows from it and consumed by that open.
-    public var nextGlance: CGRect?
+    /// P2-50: the Glance (expanded, or pulled down and let go), set by the console just before the open it asks for and
+    /// consumed by that open.
+    public var nextGlance: CockpitDeckPlacement.Entry?
     /// P2-50: the Glance this open of the panel grew from; while it is set the attached panel keeps that place (rule 3).
     /// Cleared when the panel closes, is dragged or is put back. Never a record.
     public var glanceGrown: CGRect?
     /// P2-50: the display (its frame) the open being laid out was made on; the record of that display is read until the
     /// first layout of the open has been applied.
     public var openingDisplay: CGRect?
-    /// P2-50: the user's places, one per display (the key is `CockpitDeckPlacement.key(for:)` of the display). A record
-    /// of a display that is gone stays until it is pushed out, so it is used again when the display returns.
-    private var origins: [(String, CGPoint)] = []
+    /// #2634: where the open TE Deck stands when something other than the user's drag put it there (Center, Move to
+    /// display, the detach key, a pull back into view). It lasts until the Deck closes, moves or is dragged; never a record.
+    /// Kept with its display and the frame that display had then, and translated as a record is.
+    public var placed: Placed?
+    public struct Placed: Equatable, Sendable {
+        public let origin: CGPoint
+        /// `CockpitDeckPlacement.key(for:)` of the display; nil when the Deck was on none.
+        public let key: String?
+        public let display: CGRect?
+        public init(origin: CGPoint, key: String?, display: CGRect?) { self.origin = origin; self.key = key; self.display = display }
+    }
+    /// P2-50: the user's places, one per display (the key is `CockpitDeckPlacement.key(for:)` of the display), each with the
+    /// frame that display had then. A record of a display that is gone stays until it is pushed out, so it is used again
+    /// when the display returns.
+    private var origins: [(key: String, origin: CGPoint, display: CGRect?)] = []
     public init() {}
-    public func origin(for key: String) -> CGPoint? { origins.first { $0.0 == key }?.1 }
-    public func remember(_ origin: CGPoint, arrangement key: String) {
-        origins.removeAll { $0.0 == key }; origins.append((key, origin))
+    /// `display` is the display's frame now: a display that has moved or changed its resolution takes its place with it,
+    /// at the same distance from its top-left corner.
+    public func origin(for key: String, on display: CGRect? = nil) -> CGPoint? {
+        guard let kept = origins.first(where: { $0.key == key }) else { return nil }
+        return Self.translate(kept.origin, from: kept.display, to: display)
+    }
+    static func translate(_ origin: CGPoint, from then: CGRect?, to now: CGRect?) -> CGPoint {
+        guard let then, let now else { return origin }
+        return CGPoint(x: origin.x + now.minX - then.minX, y: origin.y + now.maxY - then.maxY)
+    }
+    public func remember(_ origin: CGPoint, arrangement key: String, on display: CGRect? = nil) {
+        origins.removeAll { $0.key == key }; origins.append((key, origin, display))
         if origins.count > 8 { origins.removeFirst() }
     }
     public var hasRecords: Bool { !origins.isEmpty }
     /// P2-50: Put back clears the record of the display the panel was on.
-    public func forget(_ key: String) { origins.removeAll { $0.0 == key } }
+    public func forget(_ key: String) { origins.removeAll { $0.key == key } }
     /// P2-50: the records of the connected `displays`.
     public func records(on displays: [CockpitScreen]) -> [CockpitDeckPlacement.Record] {
         displays.compactMap { display in
-            origin(for: CockpitDeckPlacement.key(for: display.frame)).map { CockpitDeckPlacement.Record(display: display.frame, origin: $0) }
+            origin(for: CockpitDeckPlacement.key(for: display), on: display.frame).map { CockpitDeckPlacement.Record(display: display.frame, origin: $0) }
         }
     }
 }

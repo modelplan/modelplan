@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: MIT
+import { mkdirSync } from 'node:fs';
+import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { pageId } from '../fixture.mjs';
+
+// P2-44: the first-run page, then one tool's consent at a time, as the inside of the black glass.
+const base = (locale, theme, extra = {}) => ({
+  version: 1, locale, theme, reduceMotion: true, appearance: 'system', motion: 'system', contrast: false, channel: 'stable',
+  canUpdate: false, keySounds: false, haptics: true, selfTest: true, appVersion: '1.2.3', systemWindowControls: true, ...extra,
+});
+const tool = (id, name, extra = {}) => ({ id, name, plan: '', status: 'reading', attached: true, routes: ['local'], location: '', last: '', actions: [], ...extra });
+const tools = () => [
+  tool('codex', 'Codex', { plan: 'Pro', location: '~/.codex/auth.json' }),
+  tool('claude', 'Claude Code', { attached: false, status: 'waiting', location: 'Keychain · macOS asks once', actions: ['allow'] }),
+  tool('zai', 'ZCode', { plan: 'Coding Max', location: '~/.zcode/config.json' }),
+  tool('antigravity', 'Antigravity', { attached: false, status: 'failed', reason: 'file_unreadable', location: '~/Library/Application Support/Antigravity', actions: ['permissions'] }),
+  tool('kimi', 'Kimi', { attached: false, status: 'not-found', routes: ['key'] }),
+  tool('gemini', 'Gemini CLI', { attached: false, status: 'not-found', routes: ['key'] }),
+];
+async function open(page, state, size = { width: 512, height: 352 }) {
+  await page.setViewportSize(size);
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&panel=first-run&pageId=' + pageId);
+  expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), state)).toBe(true);
+}
+const sent = page => page.evaluate(() => window.sent);
+
+const two = () => [
+  tool('codex', 'Codex', { plan: 'Pro', location: '~/.codex/auth.json', attached: false, status: 'waiting', actions: ['allow'] }),
+  tool('claude', 'Claude Code', { attached: false, status: 'waiting', actions: ['allow'] }),
+  tool('kimi', 'Kimi', { attached: false, status: 'not-found', routes: ['key'] }),
+];
+const push = async (page, state) => expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), state)).toBe(true);
+
+const copy = {
+  en: { waiting: 'Sign-in found · waiting for consent', local: 'Claude Code local settings',
+    heading: 'Found 2 sign-ins; we ask about each one before reading',
+    privacy: 'Quota only. Windows, amounts and reset times stay on this Mac. Uploads nothing.',
+    review: 'See what Codex would read ⏎' },
+  'zh-CN': { waiting: '找到登录 · 等你同意', local: 'Claude Code 本机设置', heading: '找到 2 个订阅的登录，读之前先逐个问你',
+    privacy: '只读额度接口；窗口、余量和重置时间只存本机。不上传。', review: '先看 Codex 要读什么 ⏎' },
+};
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`P2-44 one page lists each sign-in with its source and one primary key (${locale})`, async ({ page }) => {
+    const tools = two();
+    // A tool that reads no Keychain and has no path is named by its local settings.
+    tools[1] = tool('claude', 'Claude Code', { tool: 'other', attached: false, status: 'waiting', actions: ['allow'] });
+    await open(page, base(locale, 'night', { subscriptionTools: tools }));
+    const words = copy[locale];
+    await expect(page.locator('[data-first-row]')).toHaveCount(2);
+    await expect(page.locator('[data-first-row=codex] .te-first-name > *')).toHaveText(['Codex · Pro', words.waiting, '~/.codex/auth.json']);
+    await expect(page.locator('[data-first-row=claude] .te-first-name > *')).toHaveText(['Claude Code', words.waiting, words.local]);
+    await expect(page.locator('.te-first-foot h2')).toHaveText(words.heading);
+    await expect(page.locator('.te-first-foot p')).toHaveText(words.privacy);
+    await expect(page.locator('[data-primary]')).toHaveText([words.review]);
+    await expect(page.getByRole('button', { name: /allow|允许|全部/i })).toHaveCount(0);
+    // Nothing leaves this 512 by 352 glass, and nothing was sent by showing it.
+    expect(await page.locator('.te-first').evaluate(node => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0]);
+    expect(await sent(page)).toEqual([]);
+  });
+}
+
+test('P2-44 the key opens one tool’s consent, and allowing changes that tool only', async ({ page }) => {
+  await open(page, base('en', 'night', { subscriptionTools: two() }));
+  await page.getByRole('button', { name: 'See what Codex would read ⏎' }).click();
+  await expect(page.locator('[data-first-consent=codex] h2')).toHaveText('Codex · We ask before reading');
+  await expect(page.locator('.te-first-detail')).toContainText('~/.codex/auth.json');
+  expect(await sent(page)).toEqual([]);
+  await page.getByRole('button', { name: 'Not now' }).click();
+  await expect(page.locator('[data-first-consent]')).toHaveCount(0);
+  expect(await sent(page)).toEqual([]);
+  // Another waiting tool is asked about from its own row.
+  await page.locator('[data-first-row=claude] button').click();
+  await expect(page.locator('[data-first-consent=claude]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Allow reading Claude Code' }).click();
+  expect(await sent(page)).toEqual([{ action: 'manage', key: 'claude', value: 'allow' }]);
+  const after = two();
+  after[0] = tool('codex', 'Codex', { plan: 'Pro', location: '~/.codex/auth.json' });
+  await push(page, base('en', 'night', { subscriptionTools: after }));
+  // The allowed row says so, and the primary key moves to the next waiting tool.
+  await expect(page.locator('[data-first-row=codex] .te-first-name > *').nth(1)).toHaveText('Allowed · Pro');
+  await expect(page.locator('[data-primary]')).toHaveText(['See what Claude Code would read ⏎']);
+  expect(await sent(page)).toHaveLength(1);
+});
+
+test('P2-44 one Enter or one double-click cannot open a consent and allow it', async ({ page }) => {
+  await open(page, base('en', 'day', { subscriptionTools: two() }));
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await expect(page.locator('[data-first-consent=codex]')).toHaveCount(1);
+  expect(await sent(page)).toEqual([]);
+  await page.keyboard.press('Enter');
+  expect(await sent(page)).toEqual([{ action: 'manage', key: 'codex', value: 'allow' }]);
+  // The second press of a double-click on the list key lands on the consent that just opened, here on its allow key.
+  await page.getByRole('button', { name: 'See what Codex would read ⏎' }).click();
+  const box = await page.getByRole('button', { name: 'Allow reading Codex' }).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  expect(await sent(page)).toHaveLength(1);
+  await expect(page.locator('[data-first-consent=codex]')).toHaveCount(1);
+});
+
+test('P2-44 a row that cannot be read keeps its own way to repair it', async ({ page }) => {
+  await open(page, base('en', 'night', { subscriptionTools: tools() }));
+  await expect(page.locator('[data-first-row=antigravity] .te-first-name > *').nth(1)).toHaveText('Needs Full Disk Access');
+  await page.getByRole('button', { name: 'Open System Settings' }).click();
+  expect(await sent(page)).toEqual([{ action: 'manage', key: 'antigravity', value: 'permissions' }]);
+});
+
+test('P2-44 with no tool found the page shows the approved block, and claims nothing before the list is in', async ({ page }) => {
+  const none = [['codex', 'Codex'], ['kimi', 'Kimi']].map(([id, name]) => tool(id, name, { attached: false, status: 'not-found' }));
+  await open(page, base('en', 'night'));
+  await expect(page.locator('.te-first')).toHaveText('Reading');
+  await push(page, base('en', 'night', { subscriptionTools: none }));
+  expect(await page.locator('[data-role=te-no-tool]').evaluate(node => [...node.querySelectorAll('h2, p, button, code')]
+    .map(line => line.textContent.replace(/\s+/g, ' ').trim()))).toEqual(['Add a tool', 'No supported tools found on this Mac',
+    'On this Mac Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Grok Build, Kimi Code, ZCode / GLM, OpenCode Go, Kiro, Antigravity',
+    'API key Kimi Code, ZCode / GLM, OpenCode Go, MiniMax, DeepSeek API', 'Connect… ⏎',
+    'Installed but not found? Run in Terminal', 'modelplan doctor']);
+  // The longer lines wrap, and the command stays on the 512 by 352 glass without scrolling.
+  expect(await page.locator('.te-first').evaluate(node => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0]);
+  const [glass, command] = await Promise.all([page.locator('.te-first').boundingBox(), page.locator('.te-first code').boundingBox()]);
+  expect(command.y + command.height).toBeLessThanOrEqual(glass.y + glass.height);
+  await page.keyboard.press('Enter');
+  expect(await sent(page)).toEqual([{ action: 'firstRunSubscriptions' }]);
+  // A found tool the user dismissed is still a found tool.
+  await push(page, base('en', 'night', { subscriptionTools: [tool('codex', 'Codex', { dismissed: true })] }));
+  await expect(page.locator('.te-first h2')).toHaveText('No subscriptions yet');
+  await expect(page.locator('[data-role=te-no-tool]')).toHaveCount(0);
+});
+
+const scenes = () => [
+  tool('codex', 'Codex', { plan: 'Pro', location: '~/.codex/auth.json', attached: false, status: 'waiting', actions: ['allow'] }),
+  tool('claude', 'Claude Code', { location: 'Claude login in the macOS Keychain or .credentials.json in the Claude profile', attached: false, status: 'waiting', actions: ['allow'] }),
+  tool('kiro', 'Kiro', { localLocation: 'Kiro local usage endpoint (_kiro/account/getUsage)', attached: false, status: 'waiting', actions: ['allow'] }),
+];
+const consentCopy = {
+  en: { keeps: 'Windows, remaining amounts and reset times, without identity information; no tokens, no content',
+    codex: 'Sign-in token in ~/.codex/auth.json; quota endpoints: windows, remaining amounts, reset times', quota: 'Quota endpoints: windows, remaining amounts, reset times',
+    withdraw: 'You can withdraw this in Settings › Subscriptions', key: 'Subscriptions', later: 'Not now Esc',
+    add: '+ Add a subscription · Settings › Subscriptions' },
+  'zh-CN': { keeps: '窗口、余量、重置时间，去掉身份信息；不存凭据、不存内容',
+    codex: '~/.codex/auth.json 里的登录凭据；额度接口：窗口、余量、重置时间', quota: '额度接口：窗口、余量、重置时间',
+    withdraw: '以后可以在 设置 › 订阅 里撤销', key: '订阅管理', later: '以后再说 Esc', add: '+ 接入订阅 · 在设置 › 订阅 里加' },
+};
+
+for (const [locale, words] of Object.entries(consentCopy)) {
+  test(`P2-44 a consent keeps quota only, names the token it reads and says how to withdraw (${locale})`, async ({ page }) => {
+    await open(page, base(locale, 'night', { subscriptionTools: scenes() }));
+    for (const id of ['codex', 'claude', 'kiro']) {
+      await page.locator(`[data-first-row=${id}] button`).click();
+      const lines = page.locator('.te-first-detail p');
+      await expect(lines.nth(2)).toContainText(words.keeps);
+      if (id === 'codex') await expect(lines.nth(0)).toContainText(words.codex);
+      if (id === 'claude') await expect(lines.nth(0)).toContainText('Claude Code-credentials');
+      if (id === 'kiro') await expect(lines.nth(0)).toContainText(words.quota);
+      await expect(page.locator('.te-first-withdraw p')).toHaveText(words.withdraw);
+      await expect(page.locator('.te-first-actions button').nth(1)).toHaveText(words.later);
+      expect(await page.locator('.te-first-consent').evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+      await page.locator('.te-first-withdraw').getByRole('button', { name: words.key }).click();
+      expect((await sent(page)).at(-1)).toEqual({ action: 'firstRunSubscriptions' });
+      await page.locator('[data-first-action=back]').click();
+    }
+    expect((await sent(page)).filter(message => message.action === 'manage')).toEqual([]);
+  });
+
+  for (const count of [1, 2, 4]) {
+    test(`P2-44 the list ends with a way to add a subscription (${locale}, ${count} found)`, async ({ page }) => {
+      const four = [...scenes(), tool('zai', 'ZCode', { plan: 'Coding Max', location: '~/.zcode/config.json' })];
+      await open(page, base(locale, 'day', { subscriptionTools: four.slice(0, count) }));
+      const add = page.locator('.te-first-list > :last-child');
+      await expect(add).toHaveText(words.add);
+      await expect(add).toBeInViewport({ ratio: 1 });
+      expect(await page.locator('.te-first-list').evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+      expect(await page.locator('.te-first').evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+      await add.click();
+      expect(await sent(page)).toEqual([{ action: 'firstRunSubscriptions' }]);
+    });
+  }
+}
+
+test('P2-44 Escape goes back from a consent, then closes; Cmd-W closes from a consent', async ({ page }) => {
+  await open(page, base('en', 'night', { subscriptionTools: two() }));
+  await page.getByRole('button', { name: 'See what Codex would read ⏎' }).click();
+  // A held Escape goes back once and does not go on to close the window.
+  await page.keyboard.down('Escape');
+  await page.keyboard.down('Escape');
+  await page.keyboard.up('Escape');
+  await expect(page.locator('[data-first-consent]')).toHaveCount(0);
+  await expect(page.locator('[data-first-row]')).toHaveCount(2);
+  expect(await sent(page)).toEqual([]);
+  await page.keyboard.press('Escape');
+  expect(await sent(page)).toEqual([{ action: 'close' }]);
+  await page.getByRole('button', { name: 'See what Codex would read ⏎' }).click();
+  await page.keyboard.press('Meta+w');
+  expect(await sent(page)).toEqual([{ action: 'close' }, { action: 'close' }]);
+});
+
+test('P2-44 a host update keeps the focused key, so Enter does not become Allow', async ({ page }) => {
+  await open(page, base('en', 'night', { subscriptionTools: two() }));
+  await page.getByRole('button', { name: 'See what Codex would read ⏎' }).click();
+  await page.locator('[data-first-action=back]').focus();
+  await push(page, base('en', 'night', { subscriptionTools: two() }));
+  await expect(page.locator('[data-first-action=back]')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-first-consent]')).toHaveCount(0);
+  expect(await sent(page)).toEqual([]);
+});
+
+// Each tool's saved sign-in as the Deck consent's table names it; the host may give no path, or one of its own.
+const unnamed = 'See the native consent details for this tool’s reading locations';
+const saved = [
+  ['cursor', 'Cursor', unnamed, '~/Library/Application Support/Cursor/User/globalStorage/state.vscdb'],
+  ['grok', 'Grok', unnamed, '~/.grok/auth.json'],
+  ['kimi', 'Kimi Code', unnamed, '~/.kimi-code/credentials/kimi-code.json'],
+  ['grok', 'Grok', '/Volumes/work/grok/auth.json', '/Volumes/work/grok/auth.json'],
+  ['codex', 'Codex', '/Users/sam/My Codex/auth.json', '/Users/sam/My Codex/auth.json'],
+  ['codex', 'Codex', 'Quota token in /srv/codex/auth.json', '/srv/codex/auth.json'],
+  ['zai', 'ZCode', unnamed, '~/.zcode/v2/ or ~/.zcode/config.json', '~/.zcode/v2/ 或 ~/.zcode/config.json'],
+];
+const reads = {
+  en: file => `ReadsSign-in token in ${file}; quota endpoints: windows, remaining amounts, reset times`,
+  'zh-CN': file => `要读${file} 里的登录凭据；额度接口：窗口、余量、重置时间`,
+};
+
+for (const [locale, line] of Object.entries(reads)) {
+  test(`P2-44 a consent names the sign-in token and its file for every tool whose sign-in is read (${locale})`, async ({ page }) => {
+    await open(page, base(locale, 'night'));
+    for (const [id, name, location, file, chinese] of saved) {
+      await push(page, base(locale, 'night', { subscriptionTools: [tool(id, name, { location, attached: false, status: 'waiting', actions: ['allow'] })] }));
+      await page.locator(`[data-first-row=${id}] button`).click();
+      await expect(page.locator('.te-first-detail p').first()).toHaveText(line(locale === 'en' ? file : chinese ?? file));
+      await page.locator('[data-first-action=back]').click();
+    }
+  });
+}
+
+// The host's words where it has no path to give: this window has no other details to send the person to.
+const unnamedWords = { en: unnamed, 'zh-CN': '在原生授权说明里查看这家的读取位置' };
+
+for (const [locale, sentence] of Object.entries(unnamedWords)) {
+  test(`P2-44 where the host names no path, the list and the consent show the saved sign-in file (${locale})`, async ({ page }) => {
+    await open(page, base(locale, 'night'));
+    const term = locale === 'en' ? 'Location' : '位置';
+    for (const [id, name, , file] of saved.slice(0, 3)) {
+      await push(page, base(locale, 'night', { subscriptionTools: [tool(id, name, { location: sentence, attached: false, status: 'waiting', actions: ['allow'] })] }));
+      await expect(page.locator(`[data-first-row=${id}] .te-first-name > *`).nth(2)).toHaveText(file);
+      await page.locator(`[data-first-row=${id}] button`).click();
+      await expect(page.locator('.te-first-detail p').nth(1)).toHaveText(term + file);
+      await page.locator('[data-first-action=back]').click();
+    }
+    // A path the host does name stays.
+    const own = '/Volumes/work/codex/auth.json';
+    await push(page, base(locale, 'night', { subscriptionTools: [tool('codex', 'Codex', { location: own, attached: false, status: 'waiting', actions: ['allow'] })] }));
+    await expect(page.locator('[data-first-row=codex] .te-first-name > *').nth(2)).toHaveText(own);
+    await page.locator('[data-first-row=codex] button').click();
+    await expect(page.locator('.te-first-detail p').nth(1)).toHaveText(term + own);
+  });
+}
+
+const ring = locator => locator.evaluate(node => {
+  const style = getComputedStyle(node);
+  return style.outlineStyle === 'none' ? 'none' : `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`;
+});
+
+test('P2-44 the key that has keyboard focus shows a ring, and a mouse press leaves none', async ({ page }) => {
+  await open(page, base('en', 'night', { subscriptionTools: two() }));
+  const shown = 'solid 2px rgb(223, 96, 76)';
+  const walk = async count => {
+    for (let at = 0; at < count; at++) {
+      await page.keyboard.press('Tab');
+      expect(await ring(page.locator(':focus'))).toBe(shown);
+    }
+  };
+  // Two rows, the add row and the review key.
+  await walk(4);
+  await page.getByRole('button', { name: 'See what Codex would read ⏎' }).click();
+  // The withdraw key, allow and not now.
+  await walk(3);
+  await expect(page.locator('[data-first-action=back]')).toBeFocused();
+  await push(page, base('en', 'night', { subscriptionTools: two() }));
+  expect(await ring(page.locator('[data-first-action=back]'))).toBe(shown);
+  expect(await ring(page.locator('[data-first-action=allow]'))).toBe('none');
+  const key = page.locator('.te-first-withdraw button');
+  await key.click();
+  expect(await ring(key)).toBe('none');
+  await push(page, base('en', 'night', { subscriptionTools: two() }));
+  expect(await ring(key)).toBe('none');
+});

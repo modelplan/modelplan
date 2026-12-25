@@ -57,7 +57,7 @@ Refresh behavior: None. ModelPlan does not import AuthManager, launch Grok, refr
 
 ### Budget and stop rules
 
-One billing GET, native 20-second/1-MiB bounds. Managed five-minute provider floor, adaptive 10/15/30 success cadence and 10/20/40/60 failure backoff plus Retry-After. The conservative Cursor/Grok floor is an additional non-additive constraint; both attempt gates survive personal-data purge.
+One billing GET, native 20-second/1-MiB bounds. Managed five-minute provider floor, the shared read rhythm after success (../claude-native-quota.md) and 10/20/40/60 failure backoff plus Retry-After. The conservative Cursor/Grok floor is an additional non-additive constraint; both attempt gates survive personal-data purge.
 
 One guarded client is created for the whole logical read. HTTP 401/403 and every 3xx response terminate further calls through that transport; it is never recreated to retry a rejection. A failed/missing credential or unsupported shape never grants a new source. Expired/absent values stay unknown. The auth stop lasts for this read, so later backoff-based attempts are a known limit, not a claimed durable stop.
 

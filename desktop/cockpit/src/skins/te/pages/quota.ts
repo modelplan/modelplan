@@ -222,19 +222,26 @@ function gapDetails(c: TE, now: number, visible: QuotaRow[], selected: QuotaRow 
       <i class="te-gap-reset" data-role="te-gap-reset" title="${teTapeWords[c.appearance.locale].tapeRecovery} · ${html(tapeEventTime(locale, window.reset, now).text)}"></i></div></section>`;
 }
 
+/** The engine's own readers-off message, shown in the Glance and the Deck while there are no rows. It is never replaced by the first-run empty state. */
+export function readersOffMessage(c: TE) {
+  if (c.rows.length) return undefined;
+  const summary = c.model?.data.projection.rowsSummary;
+  return summary?.state === 'readers_off' ? summary.text : c.readersOffText;
+}
+
 export function conclusions(c: TE, selected: QuotaRow | undefined, visible: QuotaRow[], now: number, waiting: boolean) {
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.preview && key && !c.holdingDial) return compare(c, key);
   if (selected?.consent || waiting || c.scope.startsWith('consent:')) return consentPanel(c);
   // #2592: a kept reading after a failed read says why under its grey numbers, and offers the retry, like a failed one.
   if (selected && (selected.failed || !c.glance && keptAfterFailure(selected))) return unread(c, selected, now);
-  const summary = c.model?.data.projection.rowsSummary;
-  const readersOff = summary?.state === 'readers_off' ? summary.text : c.readersOffText;
-  if (!c.rows.length && readersOff) return `<h2>${html(c.local(readersOff))}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  const readersOff = readersOffMessage(c);
+  if (readersOff) return `<h2>${html(c.local(readersOff))}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   // macrevb-1785-1: nothing to show while the host says the engine is busy (a restart after a crash, a slow first read):
   // a quiet waiting line, not the empty "no subscriptions" state. The host decides busy; this only displays it.
   if (!c.rows.length && c.engineBusy) return `<h2 data-role="te-engine-busy">${teEdgeWords[c.appearance.locale].busy}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].busyNote}</p>`;
-  if (!c.rows.length) return `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  // Glance, Quota, Usage and Where draw the shared empty state in the upper glass; Models keeps this block under its bare title.
+  if (!c.rows.length) return c.glance || c.screenPage !== 3 ? '' : `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   if (c.glance) return glanceConclusion(c, glanceSingle(c.rows), visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
@@ -406,7 +413,8 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const at = row.stale ? now : now + readingOffset(c, now);
     const readings = usage && !row.consent && !api ? row.windows.flatMap(window => {
       const remaining = projectedRemaining(window, window.stale ? now : at, now);
-      return remaining === null ? [] : [{ window, remaining }];
+      // #3104: value() draws nothing for a grant lapsed at the shown instant, so such a grant takes no column.
+      return remaining === null || lapsesAt(window) <= now + readingOffset(c, now) ? [] : [{ window, remaining }];
     }) : [];
     const extra = readings.filter(({ window, remaining }) => !planWide(window) &&
       ((remaining === 0 && !window.full) || readings.every(other => other.window === window || remaining < other.remaining)))

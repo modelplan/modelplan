@@ -14,7 +14,7 @@ import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 import { sameLocalDay } from './usage.js';
-import { historyWaiting, providerHistoryNotice, usageModelRows, usageSourceBindings } from './usage-data.js';
+import { historyWaiting, localCountWindows, providerHistoryNotice, usageModelRows, usageSourceBindings } from './usage-data.js';
 
 const zcodeHistorySource = providerCatalogue.providers.find(provider =>
   provider.consentScopes.some(scope => scope === 'zai.local_history'))?.historySources[0];
@@ -90,7 +90,9 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   // Why the selected tool has no local history; it replaces the lists' "nothing recorded" sentences.
   const historyNotice = providerHistoryNotice(data, selected, appearance.locale);
   // Q20: after local midnight today's lists are empty at once and say so, until a new delivery brings today's records.
-  const noRecords = historyNotice ?? (currentDay ? words.noSessions : words.noToday);
+  // Counts follow the same day rule as the records: none without a known day.
+  const localCounts = dated && localCountWindows(data, rows, selected, range).length > 0;
+  const noRecords = historyNotice ?? (!currentDay ? words.noToday : localCounts ? words.localUnattributed : words.noSessions);
   const usage = dated && history?.coverage === 'local-history' && history.usage?.measure === 'total-tokens' ?
     history.usage[windowKey[range]] : null;
   const admitted = new Set(data?.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -233,6 +235,11 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   }
   // All names the tools still waiting for history permission: their sessions are unknown, not zero.
   const { notice: waiting, markup: waitingHTML } = historyWaiting(selected ? undefined : data, rows, appearance.locale, selected ? [] : detected);
+  // Count-only reads have no session to sit on, so listed sessions carry the same kind of notice, and so does a history
+  // or waiting notice that would otherwise hide it on an empty list.
+  if (localCounts && (sessions || historyNotice || waiting)) {
+    sessionNotice = [sessionNotice, words.localUnattributed].filter(Boolean).join(' · ');
+  }
   if (waiting) sessionNotice = [waiting, sessionNotice].filter(Boolean).join(' · ');
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
   // The waiting tools come first in a notice and keep their own markup.
@@ -247,7 +254,9 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     !(!projectTotal && !otherProjects && !legacyCapped && !historyNotice);
   // Once rows fill the list, the account sentence stands there too.
   const accountLine = listedRows.length >= rowsInView ? accountNotice : undefined;
-  const lines = projectLines - (otherProjects && partial ? 1 : 0) - (accountLine ? 1 : 0) - (waitingLine ? 1 : 0);
+  // The floating foot holds a few words; the local count note is a whole sentence, so a full list moves it below the projects.
+  const localLine = localCounts && listedRows.length >= rowsInView;
+  const lines = projectLines - (otherProjects && partial ? 1 : 0) - (accountLine ? 1 : 0) - (waitingLine ? 1 : 0) - (localLine ? 1 : 0);
   const shownProjects = projectReadings.length > lines || unlistedProjects ? projectReadings.slice(0, lines - 1) : projectReadings;
   const rest = projectReadings.slice(shownProjects.length);
   const projects = shownProjects.map(project =>
@@ -290,6 +299,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const notes = [
     otherProjects && partial ? `<p class="te-muted">${words.moreProjects}</p>` : '',
     accountLine ? `<p class="te-muted" data-role="te-where-account" title="${html(accountLine.full)}">${html(accountLine.line)}</p>` : '',
+    localLine ? `<p class="te-muted" data-role="te-where-local">${html(words.localUnattributed)}</p>` : '',
     waitingLine ? `<p class="te-muted" data-role="te-where-waiting">${waitingHTML}</p>` : '',
   ].join('');
   return {

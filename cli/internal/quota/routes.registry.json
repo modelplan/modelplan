@@ -1,10 +1,14 @@
 {
   "schema": "modelplan-route-registry/1",
   "decision": "D507",
-  "note": "One entry per native reader route. D702 contracts name the symbol in the first authority file, sample input paths (or Go fixture source for scripted replays), allowed differences and the Go test command components. The existing D507 replay and custom fields carry additional cases and deviations. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. An authority names no app or repository: both come from the tool's primary in scripts/merge-gates/reference-map.json (#3171), except where an entry states its own. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly. D726: each route records its native consent-to-card CI fixture variants or the specific missing coverage. The Claude statusline journey is supplementary local capture coverage.",
+  "note": "One entry per native reader route. D702 contracts name the symbol in the first authority file, sample input paths (or Go fixture source for scripted replays), allowed differences and the Go test command components. The existing D507 replay and custom fields carry additional cases and deviations. A pilot entry names one upstream authority at a pinned commit (with its licence there), the replay that guards it, every custom behaviour with its coverage or privacy gap, open deviations, and whether the upstream parser can run as a differential oracle or must be ported. Line ranges are at the pinned commit. Checked by d507_route_registry_test.go; the weekly upstream run (D507 step 6) reads the pins and file paths from here. An authority names no app or repository: both come from the tool's primary in scripts/merge-gates/reference-map.json (#3171), except where an entry states its own. Selections (D507 amendment, owner 2026-12-04, row D563): one entry per shipped provider pins the reference apps' source-selection functions (bodyHash of the normalized function at the pinned commit), our order and fallback classes, the tests that guard it and each narrower deviation with the decision that allows it; scripts/route-selectors.mjs checks them and compares them with upstream weekly. D726: each route records its native consent-to-card CI fixture variants or the specific missing coverage. The Claude statusline journey is supplementary local capture coverage. #3147: candidate says whether a release candidate requires the route's journey case (scripts/train/candidate-routes.mjs); a route that is not required says why, and is printed as unproven while it has no proof.",
   "routes": [
     {
       "id": "zcode.provider_file_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic selected provider_config.json and subscription response for the native first-run grant."
       },
@@ -227,6 +231,9 @@
     },
     {
       "id": "zcode.signin",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           {
@@ -460,6 +467,9 @@
     },
     {
       "id": "antigravity.hub",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           { "fixture": "antigravity-hub", "remainingPercent": 65, "noAccount": true,
@@ -639,6 +649,9 @@
     },
     {
       "id": "antigravity.agy_cli",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           { "fixture": "antigravity-agy", "remainingPercent": 65, "noAccount": true,
@@ -692,6 +705,9 @@
     },
     {
       "id": "antigravity.language_server",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           { "fixture": "antigravity-language-server", "remainingPercent": 65, "noAccount": true,
@@ -854,6 +870,9 @@
     },
     {
       "id": "codex.oauth",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           {
@@ -976,6 +995,9 @@
     },
     {
       "id": "codex.app_server",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           {
@@ -1032,6 +1054,9 @@
     },
     {
       "id": "codex.session_logs",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           {
@@ -1089,6 +1114,10 @@
     },
     {
       "id": "zai.env_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs an isolated environment key and a synthetic Z.ai response through the native key scope."
       },
@@ -1133,6 +1162,10 @@
     },
     {
       "id": "zai.claude_code_settings_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic Claude settings key and a Z.ai response that proves attribution to the configured source."
       },
@@ -1173,6 +1206,10 @@
     },
     {
       "id": "zai.manual_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a native manual-key entry journey and a synthetic response from the selected region."
       },
@@ -1215,6 +1252,9 @@
     },
     {
       "id": "claude.saved_login",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           {
@@ -1303,6 +1343,10 @@
     },
     {
       "id": "gemini.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs synthetic Google credentials and budget metadata through the separate native refresh opt-in."
       },
@@ -1344,6 +1388,10 @@
     },
     {
       "id": "grok.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic saved session with included-wallet response through native consent."
       },
@@ -1384,6 +1432,10 @@
     },
     {
       "id": "kimi.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic saved login and regional budget response through native consent."
       },
@@ -1425,6 +1477,10 @@
     },
     {
       "id": "kimi.api_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a native API-key opt-in and a synthetic regional quota response independent of the saved login."
       },
@@ -1465,6 +1521,10 @@
     },
     {
       "id": "cursor.saved_login",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs an isolated synthetic Cursor session and account usage response through native consent."
       },
@@ -1506,6 +1566,10 @@
     },
     {
       "id": "minimax.api_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a native key grant and a synthetic response that proves the selected region and account."
       },
@@ -1547,6 +1611,10 @@
     },
     {
       "id": "deepseek.api_key",
+      "candidate": {
+        "required": false,
+        "reason": "The provider sells pay-as-you-go credit, no subscription: the answer holds a money balance and no quota window."
+      },
       "journey": {
         "reason": "The reader reports balance without quota windows. A journey needs a balance-card assertion."
       },
@@ -1590,6 +1658,10 @@
     },
     {
       "id": "opencodego.api_key",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic environment key and usage-limit response through the native API-key scope."
       },
@@ -1631,6 +1703,10 @@
     },
     {
       "id": "opencodego.opencode_store",
+      "candidate": {
+        "required": false,
+        "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
+      },
       "journey": {
         "reason": "Needs a synthetic OpenCode auth store and the separate native stored-key opt-in."
       },
@@ -1673,6 +1749,9 @@
     },
     {
       "id": "kiro.runtime",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           { "fixture": "kiro-acp", "remainingPercent": 70, "noAccount": true,
@@ -1730,6 +1809,9 @@
     },
     {
       "id": "copilot.runtime",
+      "candidate": {
+        "required": true
+      },
       "journey": {
         "cases": [
           { "fixture": "copilot-sdk", "remainingPercent": 75, "noAccount": true,
@@ -1783,6 +1865,10 @@
     },
     {
       "id": "antigravity.local_history",
+      "candidate": {
+        "required": false,
+        "reason": "The route reads usage history and supplies no quota window; the other routes of this tool show the quota."
+      },
       "journey": {
         "reason": "No card: the route reads dated conversation records for usage history and supplies no quota window, so there is no quota reading to follow from consent to a card."
       },
@@ -1943,9 +2029,102 @@
       ]
     }
   ],
+  "rhythm": {
+    "providers": [
+      "claude",
+      "cursor",
+      "gemini",
+      "grok",
+      "kimi"
+    ],
+    "ours": {
+      "path": "cli/internal/quota/refresh_schedule.go",
+      "symbol": "rhythmInterval",
+      "covers": "the wait after a successful read from the newest of agent activity, a moved number and a look; readerState.deadline adds a wake and a passed reset"
+    },
+    "guards": [
+      "TestReadRhythm",
+      "TestIssue3166ResetShowsBeforeTheOldLadder",
+      "TestReadRhythmKeepsFailureBackOff",
+      "TestRefreshSavedLoginsAsksAtTheFloor"
+    ],
+    "authority": {
+      "app": "Pulse",
+      "repo": "qunqin24/Pulse",
+      "commit": "7e248229aee22cab3c9c4001916b6afa43c53b77",
+      "licence": "Apache-2.0",
+      "functions": [
+        {
+          "path": "Sources/Pulse/Usage/AdaptiveRefresh.swift",
+          "symbol": "AdaptiveRefresh.interval",
+          "lines": "38-59",
+          "bodyHash": "sha256:1ae8a3da500315f8359ca9f855f95184d1e4d631a865475ea7684203e4e97ad0"
+        }
+      ]
+    },
+    "alsoCovered": [
+      {
+        "app": "CodexBar",
+        "repo": "steipete/CodexBar",
+        "commit": "a26ca57b518667a659d69524c473af2735069612",
+        "licence": "MIT",
+        "functions": [
+          {
+            "path": "Sources/AdaptiveRefreshCore/AdaptiveRefreshPolicyCore.swift",
+            "symbol": "AdaptiveRefreshPolicyCore.nextDelay",
+            "lines": "70-82",
+            "bodyHash": "sha256:edc81c117e863807263447c306b15caf2c3bb6718a9b5e188d385ffafa54a61e"
+          }
+        ]
+      }
+    ],
+    "deviations": [
+      {
+        "behaviour": "the shortest wait is five minutes, not two",
+        "reason": "the reader floor stays",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "no 30-minute cap for an unwatched provider and no five-minute cap",
+        "reason": "all five readers count as watched in Pulse, so their ceiling is 30 minutes",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "no slow-down on a constrained Mac or a hidden panel",
+        "reason": "no such signal reaches the engine; the app stops the engine on sleep",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "a wake or a passed reset makes the next read due at the floor",
+        "reason": "Pulse reads at once on wake and has no reset trigger in its refresh loop",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "a look is the Deck or Glance asking for content, or a requested refresh; opening a Dock card or menu is not one",
+        "reason": "the app reports no hover to the engine",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "agent activity comes from the local session observation (Claude Code, Codex, ZCode) under the local-history grant",
+        "reason": "no new local read is added for the rhythm",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "a moved number counts only from these five readers",
+        "reason": "Codex keeps its own schedule",
+        "decision": "#3166"
+      },
+      {
+        "behaviour": "a failed read keeps its back-off for automatic reads, and for a requested one when it stopped at the sign-in or Keychain",
+        "reason": "the failure back-off stays, and the Keychain is opened no more often than before",
+        "decision": "#3166"
+      }
+    ]
+  },
   "selections": [
     {
       "provider": "codex",
+      "choice": "fixed (G3-20): Codex's own account reading while it is available; session logs only while it is not, and only ones at least as new as a retained reading (G3-158)",
       "order": [
         "codex.oauth",
         "codex.app_server",
@@ -2048,6 +2227,7 @@
     },
     {
       "provider": "claude",
+      "choice": "the saved-login reading first: it replaces the status line's whenever one exists; the status line's is shown while there is none. A newer status-line reading standing in after a failed login read, as Pulse has it, is #3166's separate change and not built",
       "order": [
         "claude.saved_login"
       ],
@@ -2141,6 +2321,7 @@
     },
     {
       "provider": "zai",
+      "choice": "one reading per subscription: the route that order selects",
       "mapTool": "zcode",
       "order": [
         "zai.manual_key",
@@ -2240,6 +2421,7 @@
     },
     {
       "provider": "antigravity",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "antigravity.hub",
         "antigravity.language_server",
@@ -2339,6 +2521,7 @@
     },
     {
       "provider": "cursor",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "cursor.saved_login"
       ],
@@ -2400,6 +2583,7 @@
     },
     {
       "provider": "copilot",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "copilot.runtime"
       ],
@@ -2460,6 +2644,7 @@
     },
     {
       "provider": "gemini",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "gemini.saved_login"
       ],
@@ -2523,6 +2708,7 @@
     },
     {
       "provider": "kimi",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "kimi.api_key",
         "kimi.saved_login"
@@ -2598,6 +2784,7 @@
     },
     {
       "provider": "minimax",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "minimax.api_key"
       ],
@@ -2668,6 +2855,7 @@
     },
     {
       "provider": "opencodego",
+      "choice": "one reading per subscription: the route that order selects",
       "mapTool": "opencode",
       "order": [
         "opencodego.api_key",
@@ -2740,6 +2928,7 @@
     },
     {
       "provider": "kiro",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "kiro.runtime"
       ],
@@ -2797,6 +2986,7 @@
     },
     {
       "provider": "grok",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "grok.saved_login"
       ],
@@ -2858,6 +3048,7 @@
     },
     {
       "provider": "deepseek",
+      "choice": "one reading per subscription: the route that order selects",
       "order": [
         "deepseek.api_key"
       ],
