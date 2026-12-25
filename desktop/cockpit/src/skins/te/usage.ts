@@ -325,7 +325,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     const title = marker ? unlistedNameHTML(name, marker, 'b') :
       modelID && names.has(modelID) ? modelNameHTML(name, modelNames, 'b') : nameHTML(name, 'b');
     const detail = marker ? unlistedHTML(marker, effort && effort.current ? effortMark(effort.current) : '') : selected ? effort && effort.current ?
-      `<small data-role="te-usage-effort">${effort.current === effort.model.recommended ? '<i class="star">★</i>' : ''}${effortMark(effort.current)}</small>` : '' :
+      `<small data-role="te-usage-effort">${effort.current === effort.model.recommended ? '<i class="star">★</i>' : ''}${html(effortMark(effort.current))}</small>` : '' :
       nameHTML(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '', 'small');
     return `<div class="te-usage-row${row.stale ? ' stale' : ''}" role="row">
       <div class="te-usage-name" role="rowheader">${selected ? '' : brand(row)}${title}${detail}</div>

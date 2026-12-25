@@ -680,6 +680,7 @@ extension NativeDeckMountTests {
                 // The pointer leaves the glass, so a hover does not change the next reading.
                 web.mouseMoved(with: try mouse(.mouseMoved, at: CGPoint(x: 1, y: 1), in: window, number: 0))
             }
+            var entered = false
             /// From anywhere to the scene, by the clicks a user has.
             @MainActor func enter(_ scene: ClickList.Scene) async throws {
                 try await pressPart("key-page-quota")
@@ -707,6 +708,14 @@ extension NativeDeckMountTests {
                     try await pressPart(key)
                     _ = try await wait(scene.id) { $0.shown["lamp:" + key] == "orange" }
                 }
+                // #2119: the chosen model stays across page and subscription changes, so the way back also chooses the
+                // view's first model again. The first entry presses nothing, so what the page opens with is still checked.
+                let glass = try await read()
+                if entered, glass?.shown["lamp:key-model-1"] == "off" {
+                    try await pressPart("key-model-1")
+                    _ = try await wait("first model for \(scene.id)") { $0.shown["lamp:key-model-1"] == "orange" }
+                }
+                entered = true
                 if scene.page == "alerts" {
                     try await pressPart("key-alert")
                     _ = try await wait(scene.id) { $0.shown["panel"] == "alerts" && $0.shown["lamp:key-alert"] == "orange" }

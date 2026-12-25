@@ -143,6 +143,7 @@ import ModelPlanTEWindowLayout
             guard let scope = owner?.coordinator?.selectedScope, scope != "all" else { return .all }
             return .subscription(scope)
         }
+        owner.coordinator?.onScopeChange = { [weak application] in application?.refreshTEDeckMarks() }
         owner.closesDeck = { [weak application] in application?.teDeckAsksToClose() ?? false }
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {

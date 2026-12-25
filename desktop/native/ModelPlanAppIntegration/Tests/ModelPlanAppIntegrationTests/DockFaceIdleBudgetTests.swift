@@ -50,6 +50,44 @@ import ModelPlanWire
         XCTAssertEqual(face.materialRendersForChecks, 3, "a scale change needs a new bitmap")
     }
 
+    /// #2392: a fill asks for its own frames only; after the last one the widget is idle again.
+    func testNothingIsDrawnAfterARefillEnds() throws {
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func render(_ percent: Double, resetAt: Date? = nil) throws {
+            let window = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: percent,
+                                              resetsAt: nil, durationSeconds: nil)
+            var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [window])
+            input.dataState = .fresh
+            var refills: [String: TEWidgetRefillFact] = [:]
+            if let resetAt { refills["codex"] = TEWidgetRefillFact(windowID: "week", at: resetAt) }
+            try view.applyTEWidget([DockInstrumentProjection.evaluate(input, now: now)], layout: TEWidgetLayout(side: 56, count: 1),
+                dark: true, locale: "en", marks: [:], topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: now,
+                deckOpen: false, refills: refills, playsRefills: true)
+        }
+        func idle(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+        try render(0)
+        idle(0.1)
+        XCTAssertEqual(view.teRefillFramesForChecks, 0, "a widget at rest asks for no frame")
+        XCTAssertFalse(view.teRefillTimerRunsForChecks)
+
+        try render(100, resetAt: now)
+        XCTAssertTrue(view.teRefillTimerRunsForChecks)
+        let limit = Date().addingTimeInterval(5)
+        while view.teRefillTimerRunsForChecks, Date() < limit { idle(0.02) }
+        XCTAssertFalse(view.teRefillTimerRunsForChecks, "the fill ends by itself")
+        let frames = view.teRefillFramesForChecks
+        XCTAssertGreaterThan(frames, 0)
+        XCTAssertLessThanOrEqual(frames, 25, "390 ms at no more than 60 frames a second")
+        idle(0.3)
+        XCTAssertEqual(view.teRefillFramesForChecks, frames, "nothing is drawn after the last frame")
+        for _ in 0..<5 { try render(100, resetAt: now) }
+        idle(0.1)
+        XCTAssertEqual(view.teRefillFramesForChecks, frames, "nor on a later pass with the same reset")
+        XCTAssertFalse(view.teRefillTimerRunsForChecks)
+    }
+
     func testD709TheNormalWidgetUsesTEWithoutASkinPreference() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-settings-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -106,6 +144,8 @@ import ModelPlanWire
         }
     }
 
+    /// #2088: a forecast run-out puts a "!" beside the number; the tile is no longer inverted. The title is the decision
+    /// test's and stays until a decision number supersedes D732.
     func testD732ForecastInvertsTheTileAndAgreesWithTheCardLiveAndOnTape() async throws {
         let wall = Date(timeIntervalSince1970: 1_800_000_000)
         let id = WP15Rows.Member.tight.ref, control = WP15Rows.Member.tightExpiredReserve.ref
@@ -137,75 +177,60 @@ import ModelPlanWire
             await app.composition.start()
             let dock = app.composition.dock, view = dock.dockView
             XCTAssertEqual(view.bounds.width, CGFloat(side))
-            func checkForecast(percent: String, minutes: Int) throws {
+            func checkForecast(percent: String, minutes: Int, timeLeft: Int) throws {
                 let tile = try XCTUnwrap(view.interactionAnchor(id))
                 let reference = try XCTUnwrap(view.interactionAnchor(control))
                 let bitmap = try bitmap(of: view)
                 func red(_ x: Int, _ y: Int) -> CGFloat {
                     bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? 0
                 }
-                XCTAssertGreaterThan(red(Int(tile.maxX) - 2, Int(tile.midY)), 0.8, "\(side): light number band")
-                // Only the number band inverts: the rows above and below it stay black.
-                let band = TEWidgetLayout.riskBand(side: tile.width)
-                XCTAssertLessThan(red(Int(tile.maxX) - 2, Int(tile.minY + band.minY) - 2), 0.2, "\(side): black above the band")
-                XCTAssertLessThan(red(Int(tile.maxX) - 2, Int(tile.minY + band.maxY) + 2), 0.2, "\(side): black below the band")
-                XCTAssertLessThan(red(Int(reference.maxX) - 2, Int(reference.midY)), 0.2, "\(side): low quota alone stays dark")
-                try checkForecastReadout(percent, tile: tile, bitmap: bitmap, viewSize: view.bounds.size)
+                // #2088: a "!" badge stands beside the number. The number is not inverted and no band lies behind it.
+                let badge = TEWidgetLayout.warningBadge(side: tile.width, numberWidth: numberWidth(percent, side: tile.width))
+                let x = Int(badge.minX) + 1, y = Int(badge.midY)
+                XCTAssertGreaterThan(red(Int(tile.minX) + x, Int(tile.minY) + y), 0.8, "\(side): the badge")
+                XCTAssertLessThan(red(Int(reference.minX) + x, Int(reference.minY) + y), 0.2, "\(side): low quota alone has no badge")
+                for row in [Int(badge.minY) - 1, Int(badge.maxY) + 1] {
+                    XCTAssertLessThan(red(Int(tile.maxX) - 2, Int(tile.minY) + row), 0.2, "\(side): no band beside the number")
+                }
                 let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
                 let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + id })
                 let conclusion = "Est. out in \(minutes)m"
                 XCTAssertEqual(node.accessibilityValue() as? String, percent)
                 XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).contains("\(percent) · \(conclusion)"))
                 let card = try XCTUnwrap(dock.cardContent(for: id))
-                XCTAssertEqual(card.rows.first?.value, conclusion)
+                XCTAssertEqual(card.rows.first?.value, "! Weekly out ~2 days early")
+                XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value,
+                               "Week: \(percent) left, \(timeLeft)% of the time left")
                 XCTAssertEqual(card.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, percent)
+                XCTAssertFalse(card.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
             }
-            try checkForecast(percent: "42%", minutes: 40)
+            try checkForecast(percent: "42%", minutes: 40, timeLeft: 35)
             XCTAssertEqual(try dock.cardContent(for: control)?.rows.first?.value, "Quota available")
             dock.setTETapePreview(wall.addingTimeInterval(20 * 60))
-            try checkForecast(percent: "21%", minutes: 20)
+            try checkForecast(percent: "21%", minutes: 20, timeLeft: 34)
             dock.setTETapePreview(wall.addingTimeInterval(60 * 60))
             let tile = try XCTUnwrap(view.interactionAnchor(id))
             let expired = try XCTUnwrap(bitmap(of: view).colorAt(x: Int(tile.maxX) - 2, y: Int(tile.midY))?.usingColorSpace(.sRGB))
             XCTAssertLessThan(expired.redComponent, 0.2, "preview at exhaustion keeps the restoration state")
-            XCTAssertEqual(try dock.cardContent(for: id)?.rows.first?.value, "Used up")
+            // Two Pro subscriptions of one provider: the plan word stands beside the mark, and size S drops the state word.
+            XCTAssertEqual(view.teTileWordsForChecks(id), side == 48 ? ["Pro"] : ["Pro", "back"])
+            let used = try XCTUnwrap(dock.cardContent(for: id))
+            XCTAssertEqual(used.rows.first?.value, "Weekly used up, back in 2d 9h")
+            XCTAssertEqual(used.rows.first { $0.id == "te.basis" }?.value, "this one is certain")
+            XCTAssertEqual(used.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, "used")
             dock.setTETapePreview(nil)
-            try checkForecast(percent: "42%", minutes: 40)
+            try checkForecast(percent: "42%", minutes: 40, timeLeft: 35)
         }
     }
 
-    private func checkForecastReadout(_ percent: String, tile: CGRect, bitmap: NSBitmapImageRep, viewSize: CGSize) throws {
-        let size: CGFloat = tile.width <= 48 ? 16 : tile.width <= 56 ? 19 : 22
-        let top: CGFloat = tile.width <= 48 ? 15 : tile.width <= 56 ? 17 : 19
-        let readout = CGRect(x: tile.minX + 4, y: tile.minY + top, width: tile.width - 7, height: size + 6)
-        let band = TEWidgetLayout.riskBand(side: tile.width).offsetBy(dx: tile.minX, dy: tile.minY)
-        let expected = try self.bitmap(size: viewSize) {
-            // The light band contains a black number and a #3a3a38 percent sign.
-            DockInstrumentView.teWidgetLegendInk.setFill()
-            band.fill()
-            let digits = NSMutableAttributedString(string: String(percent.dropLast()), attributes: [
-                .font: StaticDockPreviewHost.teWidgetFont(size, .bold), .foregroundColor: NSColor.black
-            ])
-            digits.append(NSAttributedString(string: " %", attributes: [
-                .font: StaticDockPreviewHost.teWidgetFont(tile.width > 56 ? 12 : 11, .medium),
-                .foregroundColor: NSColor(srgbRed: 58 / 255, green: 58 / 255, blue: 56 / 255, alpha: 1)
-            ]))
-            digits.draw(in: readout)
-        }
-        // The caller checks the dark glass outside the band. Compare the band itself against its opaque reference.
-        let bandReadout = readout.intersection(band)
-        var darkestExpected: CGFloat = 1
-        var greatestDifference: CGFloat = 0
-        for y in Int(bandReadout.minY)..<Int(bandReadout.maxY) {
-            for x in Int(readout.minX)..<Int(tile.maxX) - 1 {
-                let actual = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
-                let target = try XCTUnwrap(expected.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
-                darkestExpected = min(darkestExpected, target)
-                greatestDifference = max(greatestDifference, abs(actual - target))
-            }
-        }
-        XCTAssertLessThan(darkestExpected, 0.2, "The reference contains visible percentage digits")
-        XCTAssertLessThanOrEqual(greatestDifference, 2.0 / 255, "\(tile.width): \(percent) on the number band with no forecast mark")
+    /// The width the face draws "42 %" in, which places the badge.
+    private func numberWidth(_ percent: String, side: CGFloat) -> CGFloat {
+        let size: CGFloat = side <= 48 ? 16 : side <= 56 ? 19 : 22
+        let digits = NSMutableAttributedString(string: String(percent.dropLast()),
+            attributes: [.font: StaticDockPreviewHost.teWidgetFont(size, .bold)])
+        digits.append(NSAttributedString(string: " %",
+            attributes: [.font: StaticDockPreviewHost.teWidgetFont(side > 56 ? 12 : 11, .medium)]))
+        return digits.size().width
     }
 
     private func bitmap(of view: DockInstrumentView) throws -> NSBitmapImageRep {
@@ -237,10 +262,13 @@ import ModelPlanWire
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         let rows = try HostPairedProjectionTests.rows(weekly: 0, weeklyDeadline: "2026-12-02T01:00:00Z",
             includeSession: false, weeklyFull: true, weeklyObservedAt: "2026-12-02T00:00:00Z")
+        // The tile's return time is the engine's (#2850), for the subscription these rows hold.
+        let member = try XCTUnwrap(EngineAccountMemberCatalogue(rows: rows.projection.rows).members.first?.id)
+        let finished = try enginePaidUse(member, zh: "1时", en: "1h")
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
-            makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
+            makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows, finished: finished) }, activateSettings: {})
         await app.prepare()
         app.allowDockPresentation()
         addTeardownBlock { @MainActor in await app.composition.stop() }
@@ -249,6 +277,11 @@ import ModelPlanWire
         let dock = app.composition.dock
         let view = dock.dockView
         let id = try XCTUnwrap(view.presentedReadingsForChecks.keys.first)
+        for _ in 0..<500 {
+            let help = (view.accessibilityChildren() ?? []).compactMap { ($0 as? NSAccessibilityElement)?.accessibilityHelp() }
+            if help.contains(where: { $0.contains("后恢复") }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
         let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + id })
         let copy = "超额按量 · 1时后恢复"
