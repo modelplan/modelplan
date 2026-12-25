@@ -130,8 +130,8 @@ invalidated) only when its keyed credential/account binding changed or can no
 longer be read, not for unrelated Cursor state writes. Both requests share the managed read's 20-second deadline.
 
 The shared per-vendor/provider budget is reserved before credential I/O: at least
-five minutes across profiles and CLI/plugins/app. Unchanged successes stretch to
-10/15/30 minutes; failures back off to 10/20/40/60 minutes and honor longer valid
+five minutes across profiles and CLI/plugins/app. Successful reads follow the
+shared rhythm (../claude-native-quota.md); failures back off to 10/20/40/60 minutes and honor longer valid
 `Retry-After`. Cursor/Grok also use the existing conservative shared-pool floor;
 this is not evidence of a verified common subscription. Forget/reconnect must
 retain the non-personal reservation.

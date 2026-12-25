@@ -126,3 +126,17 @@ jobs:
           EXPECT: >-
             {"plan": "success", "mac": "${{ needs.plan.outputs.mac == 'true' && 'success' || needs.plan.outputs.mac == 'false' && 'skipped' || 'unreadable' }}"}
         run: node scripts/ci-ok/final.mjs
+      # #3053: a green Mac job that cannot say how many GUI classes ran and were left out is not a pass.
+      - name: GUI classes that ran and were left out
+        if: ${{ !cancelled() }}
+        env:
+          MAC: ${{ needs.mac.result }}
+          GUI: ${{ needs.mac.outputs.gui }}
+        run: |
+          [ "$MAC" != skipped ] || GUI="GUI classes: no Mac job in this run"
+          if [ -z "$GUI" ]; then
+            [ "$MAC" != success ] || { echo "::error::the Mac job passed without saying which GUI classes ran"; exit 1; }
+            GUI="GUI classes: not reached, the Mac job ended before them"
+          fi
+          echo "::notice title=mac pr result::$GUI"
+          echo "$GUI" >> "$GITHUB_STEP_SUMMARY"

@@ -2,10 +2,12 @@
 package appserver
 
 import (
+	"os"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -75,6 +77,7 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 		(!runtimeGranted || !quota.CodexRuntimeAvailable(s.paths(admission, ticket).Cache, admission, now)) {
 		scopes = append(scopes, consent.ScopeCodexLocalHistory)
 	}
+	scopes = append(scopes, historyRefreshScopes(admission)...)
 	if s.config.Offline || s.config.ReadOnly || s.config.Run == nil {
 		if first {
 			reason := refreshReadOnly
@@ -144,6 +147,41 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 		s.decisions.add(now, scope, outcome, reason)
 	}
 	return next
+}
+
+// historyPass schedules the allowed history reads alone (ReadGrantedHistory).
+func (s *RefreshScheduler) historyPass() {
+	if s.config.Offline || s.config.ReadOnly || s.config.Run == nil {
+		return
+	}
+	admission, _ := s.capture()
+	if scopes := historyRefreshScopes(admission); len(scopes) > 0 {
+		// A request that fails is made again by the next automatic pass.
+		_, _, _ = s.request(s.ctx, wire.RefreshRequestParams{Scopes: scopes}, true)
+	}
+}
+
+// historyRefreshScopes lists the allowed local-history scopes that have a usage reader and a store on
+// this Mac. Each is planned like any other source; without them a granted history waited for a read
+// that nothing in the engine started (#3191). The store check reads file metadata only, and only for
+// an allowed scope.
+func historyRefreshScopes(admission consent.Admission) []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	state, mode := admission.State(), admission.Mode()
+	var scopes []string
+	for _, tool := range localusage.HistoryProviders() {
+		scope := state.ScopeFor(tool, consent.Local)
+		if scope == "" || !state.AllowsScope(scope, mode) {
+			continue
+		}
+		if root, _ := localusage.ProductionHistoryAccessWithAdmission(home, tool, false, admission); localusage.HistoryToolRootLive(tool, root) {
+			scopes = append(scopes, scope)
+		}
+	}
+	return scopes
 }
 
 func refreshSource(scope string) string {

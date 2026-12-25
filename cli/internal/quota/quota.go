@@ -451,7 +451,11 @@ type Paths struct {
 	// UnlockedAt: when the user last unlocked this Mac, as the app reported it to this process; zero
 	// otherwise. It lets one Keychain read that failed temporarily before it go again early.
 	UnlockedAt time.Time
-	eraseGuard consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
+	// LookedAt and WokeAt: when the user last opened a view of these readings, and when this Mac
+	// last woke, as reported to this process; zero when unknown. With the local agent activity they
+	// set the read rhythm (#3166, refresh_schedule.go).
+	LookedAt, WokeAt time.Time
+	eraseGuard       consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
 // Read gathers every available source and evaluates it at now.

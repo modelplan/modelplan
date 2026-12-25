@@ -34,8 +34,8 @@ a build is right. These still come from version 2:
 | Order of conclusions, empty and not-yet-allowed states, monthly-only quota, motion | #2607, second version |
 | Widget and hover card words in #2088 that the widget table replaced (struck: the cell word for waiting for consent, and the card sentences that differ) | `desktop/tests/shared/states/widget.json` |
 
-The contradictions that #2630 lists as decided override older rules too. Plate, keys, knob and edge are separate work (#2597); no page work
-changes them.
+The contradictions that #2630 lists as decided override older rules too. Plate, keys, knob and edge are separate work (#2981, which replaces
+#2597); no page work changes them.
 
 ## Index of standards
 
@@ -72,6 +72,8 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 - Approved pictures, state tables, ADRs and this file do not change together with product code: what ships or builds the app in `cli/`,
   `clients/` and `desktop/`. Tests, their lists and folder READMEs may travel with them. One exception for product code: a table row
   loses its `code_differs` mark and nothing else changes. `checks` enforces this on a pull request.
+- In the state tables a row that is right has no `code_differs` key at all: delete the key, do not set it to null.
+  `scripts/approved-target.mjs` accepts the deletion, not a null.
 - A pull request that changes only these names its decision issue in the body, and the reviewer App compares the two. It needs no Mac
   job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records (a removed decision test still does).
 - The void list above goes when its last reader is gone.
