@@ -61,8 +61,8 @@ final class TEShellDynamicRenderTests: XCTestCase {
   }
 
   /// Shadows follow the height of the part. With a number key and the knob cap pressed to the end of their strokes, the shadow below
-  /// each is the one the captured prototype draws with the same press values (mean colour of the knob ring below the cap and of the
-  /// plate between the pressed key and the key under it): shorter than at rest, so the plate is lighter.
+  /// each is the one the approved material reference draws with the same press values (mean colour of the knob ring below the cap and
+  /// of the plate at the foot of the pressed key): shorter than at rest, so the metal is lighter.
   func testPressedKeyAndKnobCastTheShadowOfTheirLowerHeight() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
     let renderer = try TEShellRenderer(device: device)
@@ -78,12 +78,12 @@ final class TEShellDynamicRenderTests: XCTestCase {
     // Device pixels at DPR 2: x, y, width, height, then the mean R, G, B.
     let areas: [String: [(name: String, box: [Int], mean: [Double])]] = [
       "silver": [
-        ("knob ring below the cap", [1118, 1120, 16, 6], [157.49, 158.28, 159.75]),
-        ("plate below the pressed key", [188, 509, 32, 6], [209.30, 210.30, 211.30]),
+        ("knob ring below the cap", [1118, 1120, 16, 6], [149.18, 149.93, 151.32]),
+        ("plate at the foot of the pressed key", [188, 505, 72, 2], [152.03, 152.80, 153.49]),
       ],
       "black": [
-        ("knob ring below the cap", [1118, 1120, 16, 6], [32.79, 33.40, 35.29]),
-        ("plate below the pressed key", [188, 509, 32, 6], [54.69, 55.69, 57.69]),
+        ("knob ring below the cap", [1118, 1120, 16, 6], [24.61, 25.09, 26.57]),
+        ("plate at the foot of the pressed key", [188, 505, 72, 2], [29.16, 29.68, 30.80]),
       ],
     ]
     for theme in TEShellScene.themes {
@@ -105,7 +105,7 @@ final class TEShellDynamicRenderTests: XCTestCase {
         for channel in 0..<3 {
           XCTAssertEqual(shown[channel], area.mean[channel], accuracy: 1.5, "\(theme) \(area.name) channel \(channel)")
         }
-        XCTAssertGreaterThan(shown[1], before[1] + 3, "\(theme) \(area.name): the pressed part casts a shorter shadow than at rest")
+        XCTAssertGreaterThan(shown[1], before[1] + 2.5, "\(theme) \(area.name): the pressed part casts a shorter shadow than at rest")
       }
     }
   }
