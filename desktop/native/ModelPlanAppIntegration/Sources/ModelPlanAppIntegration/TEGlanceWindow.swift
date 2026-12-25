@@ -372,7 +372,8 @@ extension TEGlanceContent {
                 let back = CABasicAnimation(keyPath: "sublayerTransform")
                 back.fromValue = NSValue(caTransform3D: (layer.presentation() ?? layer).sublayerTransform)
                 back.toValue = NSValue(caTransform3D: transform(scale: 1))
-                back.duration = Self.springBackSeconds
+                // throwaway proof for #3199
+                back.duration = Self.springBackSeconds * slowFactor
                 back.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
                 CATransaction.begin(); CATransaction.setDisableActions(true)
                 layer.sublayerTransform = transform(scale: 1)
