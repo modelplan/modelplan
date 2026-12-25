@@ -96,6 +96,7 @@ private actor G316Engine: EngineClient {
             defer { try? FileManager.default.removeItem(at: profile) }
             let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
             let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), makeClient: { _, _ in G316Engine() }, activateSettings: {})
+            app.settingsHost.opensNewWindow = false // #3151: this journey reads the former window
             await app.prepare()
             var context = app.settingsHost.application.editor.context
             context.subscriptions = [

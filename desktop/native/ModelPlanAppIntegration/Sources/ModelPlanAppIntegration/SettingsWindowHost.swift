@@ -69,6 +69,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     /// Settings › Plugins (switch, interval, pin to page 1) edits this model.
     public var cockpitPlugins: CockpitPluginSettingsModel? { didSet { attachPlugins() } }
     private func attachPlugins() {
+        framePreview?.refreshPlugins(cockpitPlugins)
         guard let cockpitPlugins, let native = surface as? NativeSettingsWindowSurface else { return }
         native.attachCockpitPlugins(cockpitPlugins)
     }
@@ -79,7 +80,10 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         cockpitPlugins = bridge.model
         bridge.observeChoices { [weak self] _ in Task { @MainActor [weak self] in self?.refreshPlugins() } }
     }
-    func refreshPlugins() { (surface as? SettingsPluginsRefreshing)?.refreshPlugins() }
+    func refreshPlugins() {
+        framePreview?.refreshPlugins(cockpitPlugins)
+        (surface as? SettingsPluginsRefreshing)?.refreshPlugins()
+    }
     private let presence: PulseDockPresence
     /// The Settings window on screen: the calling window of what its buttons start.
     var window: NSWindow? {
@@ -90,7 +94,9 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     var checkTEUpdates: (() -> Void)?
     private var teWindow: TEAuxiliaryPanel?
     private var framePreview: SettingsFramePreview?
-    private let internalDefaults: UserDefaults
+    /// #3151: the official edition opens the new window from every entry. An app that supplies its own surface keeps
+    /// it. The former window stays in the tree until a later change removes it; its journeys turn this off.
+    var opensNewWindow: Bool
     private var teObserver: UUID?
     private var teConsentObserver: UUID?
     private var teSubscriptions: TEManagedSubscriptions?
@@ -135,7 +141,6 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 activate: @escaping @MainActor () -> Void = { NSApplication.shared.activate() },
                 scopeConsentEntry: ScopeConsentEntry? = nil,
                 presence: PulseDockPresence? = nil,
-                internalDefaults: UserDefaults = .standard,
                 makeSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)? = nil) {
         let presence = presence ?? PulseDockPresence(currentPolicy: { NSApplication.shared.activationPolicy() },
             setPolicy: { _ = NSApplication.shared.setActivationPolicy($0) }, activate: { NSApplication.shared.activate() })
@@ -153,7 +158,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         self.application = application; self.scopeConsentEntry = scopeConsentEntry; self.canPresent = canPresent; self.environment = resolveEnvironment
         self.activate = activate
         self.presence = presence
-        self.internalDefaults = internalDefaults
+        opensNewWindow = makeSurface == nil && ProductionEdition.current == .official
         self.makeSurface = makeSurface ?? { NativeSettingsWindowSurface(editor: $0, environment: resolveEnvironment, scopeConsentEntry: scopeConsentEntry, presence: presence) }
         super.init()
     }
@@ -230,8 +235,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             }
         }
         teWindow?.close()
-        if paneID == nil || paneID == "about" || paneID == "diagnostics", internalDefaults.bool(forKey: "ModelPlanInternalTEWindowFrame"),
-           ProductionEdition.current == .official {
+        if opensNewWindow {
             var previousFrame: CGRect?
             if let existing = framePreview, !existing.isCurrent(for: application.editor) {
                 previousFrame = existing.windowFrame
@@ -240,7 +244,12 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             }
             if framePreview == nil {
                 framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence,
-                                                         scopeConsent: scopeConsentEntry?.controller, replacing: previousFrame)
+                                                         consentEntry: scopeConsentEntry, cockpitPlugins: cockpitPlugins,
+                                                         replacing: previousFrame)
+                framePreview?.onSystemChange = { [weak self] in
+                    guard let self else { return }
+                    self.application.update(environment: self.environment())
+                }
                 framePreview?.onManageSubscriptions = { [weak self] focus in
                     Task { await self?.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: focus) }
                 }
@@ -250,6 +259,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 guard current == request, canPresent() else { return }
                 surface?.hide()
                 framePreview.show(paneID: paneID)
+                if let subscriptionFocus { framePreview.reveal(subscriptionFocus) }
                 if case .userInitiated = origin { await Task.yield(); guard current == request else { return }; activate() }
                 return
             }

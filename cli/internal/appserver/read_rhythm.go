@@ -69,4 +69,7 @@ func (s *RefreshScheduler) rhythmPaths(p *quota.Paths) {
 	if at := s.wokeAt.Load(); at != nil {
 		p.WokeAt = *at
 	}
+	if at := s.networkReturnedAt.Load(); at != nil {
+		p.NetworkReturnedAt = *at
+	}
 }

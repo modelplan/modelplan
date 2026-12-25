@@ -164,6 +164,79 @@ struct TEWindowPalette {
   }
 }
 
+extension TEWindowDrawing {
+  /// The popup face: a light key, the title and the prototype's chevron.
+  static func drawPopup(_ ink: NSAttributedString, in bounds: NSRect, palette: TEWindowPalette, pressed: Bool, enabled: Bool,
+                        focused: Bool) {
+    let p = WindowDesign.Popup.self
+    drawKey(bounds, radius: p.radius, palette: palette, style: .light, pressed: pressed, enabled: enabled) { color in
+      let label = NSRect(x: bounds.minX + p.leftPad, y: bounds.minY, width: ink.size().width, height: bounds.height)
+      text(ink, in: label, leading: true)
+      // The prototype chevron: an 8 x 12 box, two round-capped arms (path points in box coordinates, y down).
+      let x = label.maxX + p.gap
+      let top = bounds.midY + p.arrowHeight / 2
+      let q = p.chevron
+      for arm in 0..<2 {
+        let path = NSBezierPath()
+        let base = arm * 6
+        for point in 0..<3 {
+          let at = NSPoint(x: x + q[base + point * 2], y: top - q[base + point * 2 + 1])
+          if point == 0 { path.move(to: at) } else { path.line(to: at) }
+        }
+        path.lineWidth = p.strokeWidth
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        color.withAlphaComponent(p.arrowOpacity).setStroke()
+        path.stroke()
+      }
+      if focused { focus(bounds, ink: color) }
+    }
+  }
+
+  static func rockerWidths(_ labels: [String]) -> [CGFloat] {
+    let r = WindowDesign.Rocker.self
+    return labels.map { label in
+      let ink = text(label, color: .black)
+      return max(r.segmentMinWidth, round(ink.size().width + 2 * r.textPad))
+    }
+  }
+
+  static func drawRocker(_ labels: [String], widths: [CGFloat], selected: Int, in bounds: NSRect, palette: TEWindowPalette,
+                         focused: Bool) {
+    let r = WindowDesign.Rocker.self
+    fill(bounds.insetBy(dx: -r.outsideEdge, dy: -r.outsideEdge), radius: r.radius,
+         color: .black.withAlphaComponent(r.outsideDark))
+    fill(bounds, radius: r.radius, color: palette.well)
+    clipped(bounds, radius: r.radius) {
+      let fadeEnd = (r.upperShade - r.upperSolid) / r.upperShade
+      let gradient = NSGradient(colors: [palette.well, palette.wellShade, palette.wellShade],
+                                atLocations: [0, fadeEnd, 1], colorSpace: .sRGB)
+      gradient?.draw(in: NSRect(x: bounds.minX, y: bounds.maxY - r.upperShade, width: bounds.width, height: r.upperShade), angle: 90)
+    }
+    clipped(bounds, radius: r.radius) {
+      let side = NSGradient(colors: [palette.wellSideShade, palette.well])
+      side?.draw(in: NSRect(x: bounds.minX, y: bounds.minY, width: r.sideShade, height: bounds.height), angle: 0)
+      side?.draw(in: NSRect(x: bounds.maxX - r.sideShade, y: bounds.minY, width: r.sideShade, height: bounds.height), angle: 180)
+    }
+    var left = bounds.minX + r.inset
+    for (index, width) in widths.enumerated() {
+      let segment = NSRect(x: left, y: bounds.minY + r.inset, width: width, height: bounds.height - 2 * r.inset)
+      let active = index == selected
+      if active {
+        fill(segment, radius: r.segmentRadius, color: palette.rockerOn)
+        clipped(segment, radius: r.segmentRadius) {
+          NSColor.black.withAlphaComponent(r.lowerDark).setFill()
+          NSRect(x: left, y: segment.minY, width: width, height: r.lowerEdge).fill()
+        }
+      }
+      let ink = active ? palette.rockerOnInk : palette.rockerOffInk
+      text(text(index < labels.count ? labels[index] : "", color: ink), in: segment)
+      left += width
+    }
+    if focused { focus(bounds, ink: palette.lightInk) }
+  }
+}
+
 @MainActor final class TEWindowSectionKey: NSButton {
   let palette: TEWindowPalette
   var onHighlight: ((Bool) -> Void)?
@@ -273,30 +346,8 @@ struct TEWindowPalette {
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    let p = WindowDesign.Popup.self
-    TEWindowDrawing.drawKey(bounds, radius: p.radius, palette: palette, style: .light,
-                           pressed: cell?.isHighlighted == true, enabled: isEnabled) { color in
-      let label = NSRect(x: p.leftPad, y: 0, width: ink.size().width, height: bounds.height)
-      TEWindowDrawing.text(ink, in: label, leading: true)
-      // The prototype chevron: an 8 x 12 box, two round-capped arms (path points in box coordinates, y down).
-      let x = label.maxX + p.gap
-      let top = bounds.midY + p.arrowHeight / 2
-      let q = p.chevron
-      for arm in 0..<2 {
-        let path = NSBezierPath()
-        let base = arm * 6
-        for point in 0..<3 {
-          let at = NSPoint(x: x + q[base + point * 2], y: top - q[base + point * 2 + 1])
-          if point == 0 { path.move(to: at) } else { path.line(to: at) }
-        }
-        path.lineWidth = p.strokeWidth
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        color.withAlphaComponent(p.arrowOpacity).setStroke()
-        path.stroke()
-      }
-      if window?.firstResponder === self { TEWindowDrawing.focus(bounds, ink: color) }
-    }
+    TEWindowDrawing.drawPopup(ink, in: bounds, palette: palette, pressed: cell?.isHighlighted == true, enabled: isEnabled,
+                              focused: window?.firstResponder === self)
   }
 }
 
@@ -309,38 +360,10 @@ struct TEWindowPalette {
   override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
 
   override func draw(_ dirtyRect: NSRect) {
-    let r = WindowDesign.Rocker.self
-    TEWindowDrawing.fill(bounds.insetBy(dx: -r.outsideEdge, dy: -r.outsideEdge), radius: r.radius,
-                         color: .black.withAlphaComponent(r.outsideDark))
-    TEWindowDrawing.fill(bounds, radius: r.radius, color: palette.well)
-    TEWindowDrawing.clipped(bounds, radius: r.radius) {
-      let fadeEnd = (r.upperShade - r.upperSolid) / r.upperShade
-      let gradient = NSGradient(colors: [palette.well, palette.wellShade, palette.wellShade],
-                                atLocations: [0, fadeEnd, 1], colorSpace: .sRGB)
-      gradient?.draw(in: NSRect(x: 0, y: bounds.maxY - r.upperShade, width: bounds.width, height: r.upperShade), angle: 90)
-    }
-    TEWindowDrawing.clipped(bounds, radius: r.radius) {
-      let side = NSGradient(colors: [palette.wellSideShade, palette.well])
-      side?.draw(in: NSRect(x: 0, y: 0, width: r.sideShade, height: bounds.height), angle: 0)
-      side?.draw(in: NSRect(x: bounds.maxX - r.sideShade, y: 0, width: r.sideShade, height: bounds.height), angle: 180)
-    }
-    var left = r.inset
-    for index in 0..<segmentCount {
-      let width = self.width(forSegment: index)
-      let segment = NSRect(x: left, y: r.inset, width: width, height: bounds.height - 2 * r.inset)
-      let active = index == selectedSegment
-      if active {
-        TEWindowDrawing.fill(segment, radius: r.segmentRadius, color: palette.rockerOn)
-        TEWindowDrawing.clipped(segment, radius: r.segmentRadius) {
-          NSColor.black.withAlphaComponent(r.lowerDark).setFill()
-          NSRect(x: left, y: segment.minY, width: width, height: r.lowerEdge).fill()
-        }
-      }
-      let ink = active ? palette.rockerOnInk : palette.rockerOffInk
-      TEWindowDrawing.text(TEWindowDrawing.text(label(forSegment: index) ?? "", color: ink), in: segment)
-      left += width
-    }
-    if window?.firstResponder === self { TEWindowDrawing.focus(bounds, ink: palette.lightInk) }
+    let indices = 0..<segmentCount
+    TEWindowDrawing.drawRocker(indices.map { label(forSegment: $0) ?? "" }, widths: indices.map { width(forSegment: $0) },
+                               selected: selectedSegment, in: bounds, palette: palette,
+                               focused: window?.firstResponder === self)
   }
 }
 
@@ -367,10 +390,7 @@ struct TEWindowPalette {
     var params = TEControlParameters.d26.lever
     params.positions = max(1, labels.count)
     machine = TELeverMachine(selected: selected, params: params, clock: TESystemClock())
-    let widths = labels.map { label in
-      let ink = TEWindowDrawing.text(label, color: .black)
-      return max(r.segmentMinWidth, round(ink.size().width + 2 * r.textPad))
-    }
+    let widths = TEWindowDrawing.rockerWidths(labels)
     size = NSSize(width: widths.reduce(2 * r.inset, +), height: r.height)
     segments = TEWindowRockerSegments(labels: labels, trackingMode: .selectOne, target: nil, action: nil)
     super.init(frame: NSRect(origin: .zero, size: size))

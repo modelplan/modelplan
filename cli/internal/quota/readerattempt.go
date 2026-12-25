@@ -94,15 +94,9 @@ func writeReaderAttempt(cache, provider string, s readerAttempt) error {
 	return nil
 }
 
-// legacyNativeDue is shared by scheduling and every legacy dispatcher. Check
-// the persisted provider reservation even without an aggregate capture. Older
+// legacyNativeNext is the persisted provider reservation, even without an aggregate capture. Older
 // captures still enforce their own interval/backoff; unrelated session sweeps
 // may update the aggregate envelope without postponing a provider's deadline.
-func legacyNativeDue(cache, provider string, e codexbarEntry, now time.Time) bool {
-	next, err := legacyNativeNext(cache, provider, e)
-	return err == nil && !now.Before(next)
-}
-
 func legacyNativeNext(cache, provider string, e codexbarEntry) (time.Time, error) {
 	next, err := legacyNativeNextRaw(cache, provider, e)
 	return antigravityClamp(cache, provider, next), err
@@ -181,6 +175,14 @@ type admittedReaderAttempt struct {
 	at          time.Time
 	route       string
 	serverUntil time.Time
+	ownGate     bool // the reader's own state file still decides (readDeadlines.unrecorded)
+}
+
+// dispatcherDecided: the dispatcher applied the shared rule to this read, so the reader does not apply
+// its recorded wait a second time. Its five-minute floor stays.
+func dispatcherDecided(ctx context.Context) bool {
+	round := currentReaderAttempt(ctx)
+	return round != nil && !round.ownGate
 }
 
 func startReaderAttempt(ctx context.Context, cache, provider, route string, now, next time.Time) (context.Context, error) {

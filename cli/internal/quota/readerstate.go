@@ -295,7 +295,23 @@ func (s *readerState) earlyAt(p Paths, provider string, g ReaderGrant) (time.Tim
 		return s.unlockNext(p.Cache, provider)
 	}
 	next, ok := s.earlyNext(p.Cache, provider)
-	return next, ok && s.earlyEligible(p, provider, g)
+	return next, ok && (s.earlyEligible(p, provider, g) || s.networkFailureEnded(p))
+}
+
+// networkFailureEnded: the newest attempt failed without a network that has since returned (#3219).
+// A rate limit keeps its own wait.
+func (s *readerState) networkFailureEnded(p Paths) bool {
+	ended := false
+	for _, e := range s.Entries {
+		if e.LastFailure == nil {
+			continue
+		}
+		if e.LastFailure.Code == "http_429" {
+			return false
+		}
+		ended = ended || e.AttemptedAt.Equal(s.AttemptedAt) && p.endsWait(s.AttemptedAt, e.LastFailure.Code, false)
+	}
+	return ended && s.Failures > 0
 }
 
 // keychainTemporary is the CredentialReadState of a temporary Keychain failure.
@@ -393,7 +409,7 @@ func (s *readerState) localFailure() bool {
 // earlyEligible is retryEarly without the five-minute floor, so the desktop scheduler can plan
 // the read at the floor instead of at the failure deadline (G3-103, #911).
 func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) bool {
-	if s.Failures == 0 || s.AttemptedAt.IsZero() {
+	if s.AttemptedAt.IsZero() {
 		return false
 	}
 	for _, e := range s.Entries {
@@ -401,7 +417,7 @@ func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) boo
 			return false
 		}
 	}
-	return s.signInChanged(p, provider, g, signInFailure)
+	return s.Failures > 0 && s.signInChanged(p, provider, g, signInFailure) || s.signedInAfter(p, provider, g)
 }
 
 // signedInSince: a new sign-in or grant since the last read, whatever that read failed with. It
@@ -428,6 +444,39 @@ func (s *readerState) signInChanged(p Paths, provider string, g ReaderGrant, cou
 		key := readerHash(p.Cache, provider+":profile", profile.Root+"\x00"+profile.AccountFile)
 		for _, e := range s.Entries {
 			if key != "" && e.ProfileKey == key && e.LoginStamp != "" && e.LastFailure != nil && counts(e.LastFailure.Code) && loginStamp(provider, profile) != e.LoginStamp {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// signedInAfter: the tool wrote the files that hold nothing but its sign-in after the newest read, be
+// it a good one or any failure (#3219). Claude Code's account file and Cursor's database change with
+// every use, so they count only for a failure at the sign-in (signInChanged).
+func (s *readerState) signedInAfter(p Paths, provider string, g ReaderGrant) bool {
+	n := nativeReaders[provider]
+	if n == nil || provider == toolid.Cursor {
+		return false
+	}
+	profiles := g.Profiles
+	if len(profiles) == 0 && n.Profiles != nil {
+		profiles = n.Profiles()
+	}
+	for _, profile := range profiles[:min(len(profiles), 16)] {
+		signIn := func(stamp string) string {
+			if profile.AccountFile != "" && n.LoginFiles != nil {
+				_, stamp, _ = strings.Cut(stamp, ";")
+			}
+			return stamp
+		}
+		key := readerHash(p.Cache, provider+":profile", profile.Root+"\x00"+profile.AccountFile)
+		for _, e := range s.Entries {
+			if key == "" || e.ProfileKey != key || !e.AttemptedAt.Equal(s.AttemptedAt) {
+				continue
+			}
+			before, after := signIn(e.LoginStamp), signIn(loginStamp(provider, profile))
+			if before != "" && after != "" && before != after {
 				return true
 			}
 		}

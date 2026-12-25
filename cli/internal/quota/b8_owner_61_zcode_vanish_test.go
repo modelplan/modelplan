@@ -190,7 +190,8 @@ func TestZCodePastedKeyTimeoutKeepsDeckGlanceAndWidget(t *testing.T) {
 			if snapshot == nil || len(snapshot.Providers) != 1 {
 				t.Fatalf("timeout: expected a cached ZCode attempt: %+v", snapshot)
 			}
-			auto, manual, err := zaiRefreshDeadlines(h.paths(), snapshot.Providers[0])
+			due, err := zaiRefreshDeadlines(h.paths(), snapshot.Providers[0])
+			auto, manual := due.auto, due.manual
 			if err != nil || !auto.Equal(at.Add(nativeRetryAfter)) || !manual.Equal(at.Add(explicitReaderSpacing)) {
 				t.Errorf("timeout: automatic retry %v, manual retry %v, error %v", auto.Sub(at), manual.Sub(at), err)
 			}

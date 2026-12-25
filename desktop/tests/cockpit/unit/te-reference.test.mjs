@@ -104,7 +104,8 @@ test('#2640: a change to the parameter table alone runs the hash checks in CI, o
   const workflow = readFileSync(resolve(root, '.github/workflows/u11-cockpit.yml'), 'utf8');
   const changed = 'desktop/shared/te/params/params.json';
   assert.match(changed, new RegExp(/QUEUE_PATHS: (.+)$/m.exec(workflow)[1]));
-  assert.ok(workflow.includes("      - 'desktop/shared/te/params/**'\n"), 'the push trigger watches it too');
+  // #3336: no push run. A paths filter on pull_request would decide before QUEUE_PATHS does, so there must be none.
+  assert.doesNotMatch(/^  pull_request:\n((?:    .*\n)+)/m.exec(workflow)[1], /paths/);
 });
 
 test('#2640: a table behind the reference may only hold the void values it was recorded with', () => {
