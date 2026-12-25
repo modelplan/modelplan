@@ -419,6 +419,11 @@ reader's own codes (`stale`, `partial`, `not_detected`, `not_supported_yet`,
 from the ledgers. The cockpit's `history.providerHistory` carries the same code
 from the same function. Without the capability the field is removed.
 
+`lastCauseV1` (#3001) adds optional `lastCause` on the `reason` of a paused
+`never_read` row: the reason code of the last failed read. `reason.text` already
+names it in words; the code lets a client keep that cause's own button and
+diagnosis. Without the capability the field is removed.
+
 `surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
 content of the two native forms, the Glance and the widget: rows in the shared
 order, numbers, marks, the conclusion, what VoiceOver says, all in both

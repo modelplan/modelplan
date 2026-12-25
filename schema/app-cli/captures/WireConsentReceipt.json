@@ -5,5 +5,11 @@
   "cleanupPending": [
     "synthetic"
   ],
-  "code": "ok"
+  "code": "ok",
+  "refused": [
+    {
+      "tool": "codex",
+      "reason": "reader_unavailable"
+    }
+  ]
 }

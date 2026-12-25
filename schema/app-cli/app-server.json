@@ -3462,6 +3462,9 @@
           },
           "type": "object"
         },
+        "partial": {
+          "type": "boolean"
+        },
         "requestId": {
           "type": "string"
         }
@@ -3509,6 +3512,12 @@
             }
           ]
         },
+        "refused": {
+          "items": {
+            "$ref": "#/$defs/ConsentRefusal"
+          },
+          "type": "array"
+        },
         "requestId": {
           "type": "string"
         }
@@ -3549,6 +3558,25 @@
         "storeEpoch",
         "consentGeneration",
         "data"
+      ],
+      "type": "object"
+    },
+    "ConsentRefusal": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "pattern": "^(unknown_tool|unknown_scope|reader_unavailable|policy_pending|keychain_not_supported)$",
+          "type": "string"
+        },
+        "tool": {
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_-]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "reason"
       ],
       "type": "object"
     },
@@ -4080,6 +4108,7 @@
             "consent_changed",
             "no_manual_reading",
             "no_usage_windows",
+            "never_read",
             "consent_required",
             "consent_denied",
             "consent_outdated",
@@ -5855,6 +5884,76 @@
             "consent_changed",
             "no_manual_reading",
             "no_usage_windows",
+            "never_read",
+            "consent_required",
+            "consent_denied",
+            "consent_outdated",
+            "keychain_unset",
+            "keychain_denied",
+            "keychain_canceled",
+            "keychain_not_found",
+            "keychain_unavailable",
+            "keychain_temporarily_unavailable",
+            "keychain_confirmation_needed",
+            "login_expired",
+            "runtime_missing",
+            "update_required",
+            "key_missing",
+            "tool_not_found",
+            "catalogue_retired",
+            "http_401",
+            "saved_key_refused",
+            "unsupported_login",
+            "not_signed_in",
+            "privacy_blocked",
+            "catalogue_off",
+            "not_admitted",
+            "policy_pending",
+            "codexbar_not_audited",
+            "codexbar_not_read",
+            "codexbar_access_unknown",
+            "browser_session_consent_required",
+            "no_reader",
+            "cleanup_pending",
+            "file_missing",
+            "file_unreadable",
+            "file_linked",
+            "parse_error",
+            "schema_changed",
+            "http_403",
+            "http_429",
+            "http_5xx",
+            "network",
+            "timeout",
+            "not_found",
+            "rpc_error",
+            "closed",
+            "region_refused",
+            "codex_custom_provider",
+            "team_unsupported",
+            "no_plan",
+            "unsupported_client",
+            "option_rejected",
+            "other",
+            "readers_off",
+            "no_consent",
+            "no_dock_rows"
+          ],
+          "type": "string"
+        },
+        "lastCause": {
+          "enum": [
+            "ok",
+            "estimated",
+            "usage_not_reported",
+            "stale_reading",
+            "observation_time_unknown",
+            "not_read_yet",
+            "reader_busy",
+            "consent_changed",
+            "no_manual_reading",
+            "no_usage_windows",
+            "never_read",
             "consent_required",
             "consent_denied",
             "consent_outdated",
@@ -7481,6 +7580,7 @@
             "consent_changed",
             "no_manual_reading",
             "no_usage_windows",
+            "never_read",
             "consent_required",
             "consent_denied",
             "consent_outdated",

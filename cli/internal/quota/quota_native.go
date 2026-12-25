@@ -106,6 +106,12 @@ type readerAdapter interface {
 // authorised for the one selected route, never for the vendor as a whole.
 type routeSelector interface{ SelectedRoute(Paths) string }
 
+// accountCollector is implemented by an adapter that owns its account snapshot, lock and read budget
+// instead of sharing the native cache: its Read returns nil and it has no nativeReaders entry.
+type accountCollector interface {
+	CollectAccount(context.Context, Paths, time.Time) error
+}
+
 type adapterTarget struct {
 	profiles []ReaderProfile
 	runtime  string
@@ -125,11 +131,17 @@ func registerReaderAdapter(adapter readerAdapter) {
 	if readerAdapters[vendor] != nil {
 		panic("duplicate reader adapter")
 	}
+	reader := adapter.Read()
+	if _, collects := adapter.(accountCollector); collects == (reader != nil) {
+		panic("reader adapter needs one collector")
+	}
 	if err := providers.Register(adapter); err != nil {
 		panic("invalid reader adapter routes: " + err.Error())
 	}
 	readerAdapters[vendor] = adapter
-	nativeReaders[vendor] = adapter.Read()
+	if reader != nil {
+		nativeReaders[vendor] = reader
+	}
 }
 
 // nativeReaders: the registry. A provider without one stays on CodexBar.
@@ -262,6 +274,29 @@ func loadNativeKept(cache string) (*nativeSnap, error) {
 	return nil, nil
 }
 
+func antigravityRetryFor(p Paths, provider string) bool {
+	return provider == "antigravity" && antigravityRetryDue(p)
+}
+
+// newZCodeRoute: a moved ZCode route generation is a new sign-in.
+func newZCodeRoute(p Paths, provider string, now time.Time) bool {
+	return provider == "zai" && zcodeGenerationRetryDue(p, now)
+}
+
+// zaiTakeoverDue: the source that takes over from a refused GLM key was not read yet (#2986). It is another
+// source, so the never-read pause (#3001) does not hold its first try.
+func zaiTakeoverDue(p Paths, provider string) bool {
+	if provider != zaiVendor {
+		return false
+	}
+	budget, err := readReaderAttempt(p.Cache, provider)
+	if err != nil {
+		return false
+	}
+	_, due := zaiPassedKeyRetryAt(p, budget)
+	return due
+}
+
 // NativeDue: a native provider runs and its cached reading is missing or old enough.
 func NativeDue(p Paths, now time.Time) bool {
 	if !nativePrivacyAllows() {
@@ -279,7 +314,11 @@ func NativeDue(p Paths, now time.Time) bool {
 	legacy := on[:0]
 	for _, x := range on {
 		// A moved ZCode route generation is due at once, as the dispatcher admits it (macrevb-1413-1).
-		if legacyNativeReader(p, x.Provider) && (nativeReaders[x.Provider].budgetDue(p.Cache, now) || x.Provider == "zai" && zcodeGenerationRetryDue(p, now)) {
+		if !legacyNativeReader(p, x.Provider) {
+			continue
+		}
+		newRoute := newZCodeRoute(p, x.Provider, now)
+		if (newRoute || antigravityRetryFor(p, x.Provider) || zaiTakeoverDue(p, x.Provider) || !FirstReadPaused(p, x.Provider)) && (nativeReaders[x.Provider].budgetDue(p.Cache, now) || newRoute) {
 			legacy = append(legacy, x)
 		}
 	}
@@ -301,7 +340,7 @@ func NativeDue(p Paths, now time.Time) bool {
 			}
 			continue
 		}
-		if legacyNativeDue(p.Cache, x.Provider, by[x.Provider], now) || x.Provider == "antigravity" && antigravityRetryDue(p) {
+		if legacyNativeDue(p.Cache, x.Provider, by[x.Provider], now) || antigravityRetryFor(p, x.Provider) {
 			return true
 		}
 	}
@@ -607,6 +646,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			due = n.budgetDue(p.Cache, now) && !now.Before(at)
 		}
+		// #3001: a tool never read pauses after five failed reads; a moved ZCode route is a new sign-in.
+		keepPastReading(p.Cache, x.Provider)
+		if !retry && !diagnostic && !askedByUser(ctx) && !newZCodeRoute(p, x.Provider, now) && !zaiTakeoverDue(p, x.Provider) && FirstReadPaused(p, x.Provider) {
+			due = false
+		}
 		if !due {
 			if old, ok := previous[x.Provider]; ok {
 				// Migrate an older capture's deadline before cache-only status
@@ -693,7 +737,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		var key string
 		var bal *Credits
 		retainedBalance := false
-		var hasManual, keychainHeld bool
+		var hasManual, keychainHeld, keyNotGiven bool
 		var stampScope string // the scope the read was sent under, when the route decides it (D529)
 		if loginRoute {
 			e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
@@ -723,6 +767,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// the only one used; it goes only to the compiled official host of its region.
 				// P2-54: a key the app holds in the Keychain is asked for here and dropped after this read.
 				if held, code := manualKeyForRead(attemptCtx, p, x.Provider, mk); code != "" {
+					keyNotGiven = true // the credential stage: nothing was asked of the provider
 					key, e = "", codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC()}
 				} else if named, hidden := hiddenManualKey(ctx, p, x, held, now); hidden {
 					e, key = named, held.Key
@@ -931,6 +976,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			refreshErr = finishErr
 		}
 		s.Providers = append(s.Providers, e)
+		outcome := firstReadCode(e.Status, e.ErrorCode)
+		if keyNotGiven {
+			outcome = manualKeychainCode // shown as e.ErrorCode; counted as no failed read (#3001)
+		}
+		reading.outcome = &outcome
 		if bb != nil {
 			if !bb.Asked() && e.ErrorCode != "network" && e.ErrorCode != "timeout" {
 				// The reader's own gate (its state file's back-off) answered from its cache: nothing was sent.
@@ -997,6 +1047,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		for _, pending := range pendingRounds {
 			pending.round.Commit()
 		}
+		// #3001: counted under the same fence, so a consent reset cannot be followed by this write.
+		for _, r := range readings {
+			if !r.end.keyChanged && !dropped[r.provider] && r.outcome != nil {
+				noteFirstRead(p.Cache, r.provider, *r.outcome)
+			}
+		}
 		return nil
 	})
 	for _, r := range readings {
@@ -1023,6 +1079,7 @@ type roundReading struct {
 	lease    *readingLease
 	sent     *atomic.Bool
 	end      readingEnd
+	outcome  *string // firstReadCode of a finished reading; counted once it is published (#3001)
 }
 
 // received records what the read brought back. stopped: the consent change refused a dispatch, so the

@@ -35,6 +35,9 @@ export const deckClickFixtureHashes = {
   'deck-lcd-probe.js': '3b87f8424fa43dddc40ee09d1aca348153422e05666008ce254cca9f62b83aeb',
 };
 
+/** SHA-256 of verification/walkthrough/seed-acceptance.json, which acceptance-fixture.mjs reads for the browser specs. */
+export const acceptanceSeedHash = 'a2811007c551fad20e97b1db7ffb57acb604aa16404a7576aab4b1bbd0b874f1';
+
 /** `edgeCountsShown` of DesignCapture2487.swift, the script the count-only design captures wait with. */
 export const edgeCountsShown = `const all = selector => [...document.querySelectorAll(selector)];
 const text = selector => document.querySelector(selector)?.textContent ?? '';

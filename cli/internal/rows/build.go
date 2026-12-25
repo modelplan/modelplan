@@ -175,7 +175,7 @@ func permitted(c Consent) bool {
 func buildCandidate(in Input, c *candidate) Row {
 	name, vendor, order := rowTitle(c.id)
 	row := Row{ID: c.id, Kind: KindTool, Order: order, Name: name, VendorKey: vendor, Consent: c.consent.State, Surfaces: []Surface{SurfaceSettings}, Accounts: []Account{}}
-	f := classification{Consent: c.consent.State, Outdated: c.consent.Outdated, Cleanup: c.consent.CleanupPending, Detected: c.catalogue.Detected, Retired: !c.hasCatalogue || c.catalogue.Retired, ReaderExists: c.catalogue.ReaderExists, Veto: c.veto, Latest: AttemptResultNever, Keychain: c.keychain}
+	f := classification{Consent: c.consent.State, Outdated: c.consent.Outdated, Cleanup: c.consent.CleanupPending, Detected: c.catalogue.Detected, Retired: !c.hasCatalogue || c.catalogue.Retired, ReaderExists: c.catalogue.ReaderExists, Veto: c.veto, Latest: AttemptResultNever, Keychain: c.keychain, NeverRead: c.catalogue.NeverRead}
 	f.Retired = f.Retired || c.consent.State == ConsentRetired
 	if c.declared != "" {
 		row.Kind = KindDeclared
@@ -313,6 +313,9 @@ func buildCandidate(in Input, c *candidate) Row {
 		outcome = establishedZaiOutcome(outcome)
 	}
 	applyOutcome(&row, in, c, outcome)
+	if outcome.Code == CodeNeverRead && f.Latest == AttemptResultFailed {
+		row.Reason = neverReadReason(c.id, f.Failure) // #3001: paused, and the line still says what failed
+	}
 	if offeredLater(c, f) {
 		// D238: a tool installed after the first run and not yet decided is offered in the menu
 		// as detected-not-enabled. Consent stays unset, so no reader runs and no values are
