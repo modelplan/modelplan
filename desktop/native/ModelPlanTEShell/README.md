@@ -1,7 +1,7 @@
 # ModelPlanTEShell (D822 Metal spike)
 
 Static TE Deck shell (aluminium plate, key holes, porcelain caps, knob, range slot, LCD inset wall) rendered with Metal,
-ported from an earlier frozen D26 prototype, since replaced as the design reference (D845: light89 and the section 16 LCD edge) WebGL2 material layer (`window.FRAG26`, the `recorderScene` path, the only path D26 draws). No text, no interaction: a spike to prove pixel parity before the native shell is built on it.
+ported from an earlier frozen D26 prototype, since replaced by version 5 (D845: light89 and the section 16 LCD edge) WebGL2 material layer (`window.FRAG26`, the `recorderScene` path, the only path D26 draws). No text, no interaction: a spike to prove pixel parity before the native shell is built on it.
 The Deck, Glance, the edge widget and the Settings windows draw one approved metal under one light, silver and black. Glance and the widget share the
 shader through `TECompactPlate`, the Settings windows through `TEWindowFrame`; each scene's `surfaces` holds the few params they change.
 `TEOuterShadowPanel` (in `ModelPlanShellInterface`) is the one shadow around a TE body: the Deck, Glance, the hover card and the floating widget.

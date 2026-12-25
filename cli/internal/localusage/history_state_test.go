@@ -72,3 +72,38 @@ func TestUsageStateNamesWhatIsKnownOfTheRecords(t *testing.T) {
 	t.Setenv("MODELPLAN_HISTORY", "off")
 	want("history off", "grok", "off", grok, testNow)
 }
+
+// #3191: "stale" reads as "Waiting for local history", so it needs a read to wait for. An allowed tool
+// without a store gets none from the schedule, also once another tool's first read has made the key.
+func TestUsageStateNeverWaitsWithoutAStore(t *testing.T) {
+	testenv.IsolateHome(t)
+	for _, name := range []string{"MODELPLAN_READERS", "MODELPLAN_HISTORY", "MODELPLAN_GEMINI", "MODELPLAN_QWEN", "KIMI_DATA_DIR"} {
+		t.Setenv(name, "")
+	}
+	home, _ := os.UserHomeDir()
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if err := setSource(home, "identity", true); err != nil {
+		t.Fatal(err)
+	}
+	var scopes []string
+	for _, tool := range HistoryProviders() {
+		scopes = append(scopes, tool+".local_history")
+	}
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		for _, scope := range scopes {
+			s.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cache, admission := t.TempDir(), consent.Capture()
+	for _, tool := range HistoryProviders() {
+		root, _ := ProductionHistoryAccessWithAdmission(home, tool, false, admission)
+		if got := UsageState(cache, tool, scopes, admission, testNow); got == "stale" && !HistoryToolRootLive(tool, root) {
+			t.Errorf("%s waits for a read that no store will start", tool)
+		}
+	}
+}

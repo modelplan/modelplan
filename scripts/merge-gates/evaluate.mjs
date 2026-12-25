@@ -494,34 +494,32 @@ const sameEvidencePr = (a, b) => samePr(a, b) && a.body === b.body && a.title ==
 const gateStatus = (statuses) => statuses?.find((s) => s.context === CONTEXT) ?? null;
 
 async function filesAtPrHead(pr) {
-  const base = pr.base.sha, head = pr.head.sha;
-  if (!SHA.test(base ?? "") || !SHA.test(head ?? "")) throw new Error("PR comparison requires full base and head SHAs");
-  const { files } = await gh.get(`/compare/${base}...${head}?per_page=1`);
+  const head = pr.head.sha;
+  // #2966: GitHub keeps base.sha from an earlier moment. Against it, a head that merged main lists main's files and hides one
+  // put back to its state there. A stack layer keeps its base.sha: the admission proves it is the parent's live head.
+  if (pr.base.ref === "main") refreshMain();
+  const base = !G.ensure(cwd, head) ? null : pr.base.ref === "main" ? G.mergeBase(cwd, MAIN, head) : pr.base.sha;
+  if (base === head || !G.ensure(cwd, base)) throw new Error("PR comparison commits unavailable");
+  const range = `${base}...${head}`;
+  const patch = (paths) => G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", range, "--", ...paths]);
+  const { files } = await gh.get(`/compare/${range}?per_page=1`);
   if (!Array.isArray(files)) throw new Error("PR comparison returned no file list");
   if (files.length < 300) {
     // GitHub can omit a patch for a large file. Pin changes still need the complete workflow diff. An enforced design
     // verdict reads the pin file's own diff; in shadow GitHub's patch serves, so that no fetch can stop an evaluation.
     const missing = files.filter((f) => (touchesWorkflows(prPaths([f])) && typeof f.patch !== "string") || conf.pinonly.some(({ re }) => re.test(f.filename)) && (designMode === "enforce" || typeof f.patch !== "string"));
-    if (missing.length) {
-      if (!G.ensure(cwd, base) || !G.ensure(cwd, head)) throw new Error("PR comparison commits unavailable");
-      for (const f of missing) f.patch = G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", `${base}...${head}`, "--", ...prPaths([f])]);
-    }
+    for (const f of missing) f.patch = patch(prPaths([f]));
     return files;
   }
   // GitHub caps compare's file list at 300. Read the complete comparison from the same commits.
-  if (!G.ensure(cwd, base) || !G.ensure(cwd, head)) throw new Error("PR comparison commits unavailable");
-  const range = `${base}...${head}`;
   const fields = G.git(cwd, ["diff", "--name-status", "-z", "--find-renames", range]).split("\0");
   const complete = [];
-  for (let i = 0; i < fields.length - 1;) {
-    const renamed = fields[i++].startsWith("R");
-    const previous_filename = renamed ? fields[i++] : undefined;
-    const filename = fields[i++];
-    const paths = renamed ? [previous_filename, filename] : [filename];
+  while (fields.length > 1) {
+    const paths = fields.splice(0, fields[0].startsWith("R") ? 3 : 2).slice(1);
+    const filename = paths.at(-1);
     // CI_FILE: sensitiveReview reads these patches, so the gate classifies the head as the request and prepare scripts do.
-    const patch = isTestFile(filename) || touchesWorkflows(paths) || paths.some((p) => CI_FILE.test(p)) || conf.pinonly.some(({ re }) => re.test(filename)) ?
-      G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", range, "--", ...paths]) : undefined;
-    complete.push({ filename, previous_filename, patch });
+    const read = isTestFile(filename) || touchesWorkflows(paths) || paths.some((p) => CI_FILE.test(p)) || conf.pinonly.some(({ re }) => re.test(filename));
+    complete.push({ filename, previous_filename: paths.at(-2), patch: read ? patch(paths) : undefined });
   }
   return complete;
 }

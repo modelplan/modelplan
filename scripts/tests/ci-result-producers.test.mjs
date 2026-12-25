@@ -67,6 +67,8 @@ test("D2357: each required result has its own context and runs with explicit nee
     const result = jobBlock(text, "result");
     assert.ok(result, file);
     const heavy = !["ci.yml", "repo-checks.yml"].includes(file);
+    // #3198: these two report their result on a draft as on a ready pull request.
+    const onDrafts = ["u10-candidate.yml", "u11-cockpit.yml"].includes(file);
     if (heavy) {
       // GitHub does not evaluate dynamic job names when the job is skipped.
       assert.equal(/^    name: (.*)$/m.exec(result)?.[1], name, file);
@@ -87,7 +89,7 @@ test("D2357: each required result has its own context and runs with explicit nee
     const condition = /^    if: \$\{\{ (.*) \}\}$/m.exec(result)?.[1];
     assert.ok(condition, file);
     for (const [event, draft, enabled] of [
-      ["pull_request", true, !heavy], ["pull_request", false, true], ["merge_group", false, true],
+      ["pull_request", true, !heavy || onDrafts], ["pull_request", false, true], ["merge_group", false, true],
       ...["push", "workflow_dispatch", "workflow_call", "schedule"].map((event) => [event, false, false]),
     ]) {
       assert.equal(!!ghExpr(condition.replace("always()", "true"), {
@@ -125,7 +127,13 @@ test("D2357: each required result has its own context and runs with explicit nee
         assert.equal(finalVerdict(noTests, expectFor(text, event)).ok, false, `${file} ${event} missing scope`);
       }
     }
-    if (!["ci.yml", "repo-checks.yml"].includes(file)) {
+    if (onDrafts) {
+      for (const value of ["true", "false"]) {
+        const outs = { "needs.queue-scope.outputs.run": value, "needs.queue-scope.outputs.visual": value };
+        const draft = expectFor(text, "pull_request", { ...outs, "github.event.pull_request.draft": true });
+        assert.deepEqual(draft, expectFor(text, "pull_request", outs), `${file}: a draft is judged like a ready pull request`);
+      }
+    } else if (heavy) {
       const draft = expectFor(text, "pull_request", { "github.event.pull_request.draft": true });
       assert.deepEqual(Object.values(draft), Object.keys(draft).map(() => "skipped"), file);
       const skipped = Object.fromEntries(Object.keys(draft).map((job) => [job, { result: "skipped" }]));
