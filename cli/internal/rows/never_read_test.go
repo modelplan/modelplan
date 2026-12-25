@@ -47,3 +47,17 @@ func TestNeverReadRowWithoutAFailedRead(t *testing.T) {
 		t.Fatalf("reason %+v", got)
 	}
 }
+
+// #3192: a reworded cause reads mid-sentence after "Last try:", and a name keeps its capital.
+func TestMidSentenceLowersACauseThatOpensWithNoName(t *testing.T) {
+	for said, want := range map[string]string{
+		"Cannot reach the provider":                 "cannot reach the provider",
+		"Unknown what this way of reading accesses": "unknown what this way of reading accesses",
+		"ModelPlan cannot read this tool yet":       "ModelPlan cannot read this tool yet",
+		"Keychain access was denied":                "Keychain access was denied",
+	} {
+		if got := midSentence(said); got != want {
+			t.Errorf("midSentence(%q) = %q, want %q", said, got, want)
+		}
+	}
+}
