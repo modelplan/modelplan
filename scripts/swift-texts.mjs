@@ -1,0 +1,231 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// #3314 (step 1 of #3278, ADR 0002): the engine should decide what a subscription says, and the app should draw it. A pull
+// request may not add to the texts Swift chooses by itself. This counts them at the base and at the head with one counter
+// and compares each surface. No number is stored, so two changes that each remove or keep texts never collide.
+//
+//   node scripts/swift-texts.mjs [<event file>]     run in the repository root; reads commits, not the working tree
+//   SWIFT_TEXTS_BASE       the base commit; default: the merge base with origin/main. An unreadable base is red.
+//   SWIFT_TEXTS_BODY_FILE  without an event file: a draft of the pull request body
+//
+// WHAT IS COUNTED, per Swift file, comments left out:
+//   1. every string literal that holds a Chinese character: a sentence written in Swift, one per Chinese half of a
+//      Chinese/English pair, however the pair is picked (`english ? …`, `both(…)`, `SettingsText(…)`, a `switch`);
+//   2. every read of a member of one of the Swift word tables named in TABLES (`WidgetCardText.usedUp`): a sentence
+//      written elsewhere in Swift and chosen here.
+// A file also counts its extensions (`Name+Part.swift` beside `Name.swift`). A surface is the sum of its files.
+// NOT counted: English with no Chinese half, a language pick between two texts the engine sent (`value.en`/`value.zh`),
+// and files that SURFACES does not list. A listed file can hold words of the app's own (menu commands, alerts); the rule
+// cannot tell them apart, so they are in the count.
+//
+// WHAT IS RED: a surface with more texts than at the base. A surface that needs more for a short time says so in one line
+// of the pull request body, and then has to grow by exactly that number:
+//   Swift-texts: +<n> <widget|hover card|menus>, <reason>
+// A listed file renamed to a name that is not listed is red too: its texts would leave the count without leaving the app.
+//
+// MERGE GROUP: the queue builds one merge commit per entry on top of the entry ahead, so base_sha..HEAD is the change of
+// the one pull request the group's ref names (pr-<n>-…), and the current body of that pull request is the one read. The
+// entries ahead are part of the base; each was judged in its own group, with its own body.
+import { execFileSync } from 'node:child_process';
+import { readFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { ownNumbers } from './repair-marks.mjs';
+
+const NATIVE_ROOT = 'desktop/native/';
+const APP = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
+const SETTINGS = 'ModelPlanSettings/Sources/ModelPlanSettings/';
+const LOGIC = 'ModelPlanDock/Logic/';
+const NATIVE = 'ModelPlanDock/Native/';
+
+// Paths under desktop/native/. Each file is listed once, under the surface it mostly serves: the card and the menu draw
+// the same rows, and StaticDockPreviewHost hosts the widget and also writes the headline of its hover card.
+export const SURFACES = {
+  widget: [
+    APP + 'StaticDockPreviewHost.swift', APP + 'TEWidgetMediumFace.swift', APP + 'WidgetEmptyReason.swift',
+    NATIVE + 'DockInstrumentView.swift', NATIVE + 'DockTEStrip.swift', NATIVE + 'TEWidgetFace.swift',
+    LOGIC + 'DockBindingWindow.swift', LOGIC + 'TEWidgetCaption.swift', LOGIC + 'TEWidgetReturnTime.swift',
+  ],
+  'hover card': [
+    APP + 'EngineDockContentProvider.swift', APP + 'CommunityUnboundDockRows.swift', APP + 'CommunityDockObservation.swift',
+    APP + 'EngineResetEventWording.swift', SETTINGS + 'WidgetCardText.swift', LOGIC + 'DockCardContent.swift',
+    LOGIC + 'DockInstrumentModel.swift', LOGIC + 'DockNextBlock.swift', LOGIC + 'RunOutWording.swift',
+    NATIVE + 'DockCardView.swift',
+  ],
+  menus: [
+    APP + 'EngineDockMenuApplication.swift', APP + 'EngineDockMenuComposition.swift', APP + 'CommunityMenuBar.swift',
+    APP + 'EngineMenuBarTitle.swift', APP + 'MenuAlertLine.swift', APP + 'ProviderDiagnosticSummary.swift',
+    SETTINGS + 'AlertSentence.swift',
+  ],
+};
+const TABLES = ['AlertSentence', 'EngineRowsText', 'ReaderCauseTable', 'ReadingLadder', 'RunOutWording', 'TEWidgetCaption',
+  'TEWidgetCardWords', 'TEWidgetOverage', 'TEWidgetTime', 'WidgetCardText'];
+// Members of those tables that map an id and hand back no words.
+const NOT_WORDS = ['canonical', 'outsideSettings'];
+const tableRead = new RegExp(`\\b(?:${TABLES.join('|')})\\.(?!(?:${NOT_WORDS.join('|')})\\b)[a-z]\\w*`, 'g');
+
+/** Splits Swift source into the text of its string literals and the code around them; comments belong to neither. */
+function scanSwift(source) {
+  const literals = [];
+  let code = '';
+  let at = 0;
+  const match = pattern => { pattern.lastIndex = at; return pattern.exec(source); };
+  const misread = what => { throw new Error(what); };
+  const blockComment = () => {
+    let depth = 0;
+    do {
+      const mark = match(/\/\*|\*\//g) ?? misread('unterminated block comment');
+      depth += mark[0] === '/*' ? 1 : -1;
+      at = mark.index + 2;
+    } while (depth > 0);
+  };
+  // Reads code to the end of the file, or to the `)` that closes an interpolation.
+  const readCode = interpolation => {
+    let depth = 0;
+    while (at < source.length) {
+      if (source.startsWith('//', at)) { while (at < source.length && source[at] !== '\n') at++; continue; }
+      if (source.startsWith('/*', at)) { blockComment(); continue; }
+      const open = match(/(#*)("""|")/y);
+      if (open) { readString(open[1], open[2]); code += '""'; continue; }
+      const char = source[at++];
+      if (interpolation && char === '(') depth++;
+      if (interpolation && char === ')' && depth-- === 0) return;
+      code += char;
+    }
+  };
+  const readString = (hashes, quote) => {
+    at += hashes.length + quote.length;
+    const end = quote + hashes, escape = '\\' + hashes;
+    let text = '';
+    while (!source.startsWith(end, at)) {
+      // A misreading must fail loudly, never count less.
+      if (at >= source.length || (quote !== '"""' && source[at] === '\n')) misread('unterminated string literal near: ' + text.slice(0, 80));
+      if (source.startsWith(escape, at)) {
+        at += escape.length;
+        if (source[at] === '(') { at++; readCode(true); continue; }
+      }
+      text += source[at++];
+    }
+    at += end.length;
+    literals.push(text);
+  };
+  readCode(false);
+  return { literals, code };
+}
+
+export function countChosen(source) {
+  const { literals, code } = scanSwift(source);
+  return literals.filter(text => /\p{Script=Han}/u.test(text)).length + (code.match(tableRead) ?? []).length;
+}
+
+const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
+const filesAt = (root, rev) => new Set(git(root, 'ls-tree', '-r', '-z', '--name-only', rev, '--', NATIVE_ROOT)
+  .split('\0').filter(Boolean).map(path => path.slice(NATIVE_ROOT.length)));
+
+// The files of `present` that a surface counts: its listed files and their extensions.
+function surfaceFiles(listed, present) {
+  return [...present].filter(path => listed.some(file => {
+    const stem = file.slice(0, -'.swift'.length);
+    return path === file || (path.startsWith(stem + '+') && path.endsWith('.swift') && !path.slice(stem.length).includes('/'));
+  }));
+}
+
+// The renames of this change, new path -> old path, both under desktop/native/.
+function renames(root, base, head) {
+  const fields = git(root, 'diff', '--name-status', '-z', '-M', '--diff-filter=R', base, head, '--', NATIVE_ROOT).split('\0').filter(Boolean);
+  const found = new Map();
+  for (let i = 0; i + 2 < fields.length; i += 3) found.set(fields[i + 2].slice(NATIVE_ROOT.length), fields[i + 1].slice(NATIVE_ROOT.length));
+  return found;
+}
+
+// The `Swift-texts:` lines of a body: the number each surface may grow by, and the lines that are not readable.
+export function declared(body) {
+  const prose = String(body ?? '').replace(/<!--[\s\S]*?-->/g, ' ').replace(/(```|~~~)[\s\S]*?\1/g, ' ');
+  const allowed = new Map(), unreadable = [];
+  const form = new RegExp(`^\\s*Swift-texts:\\s*\\+([1-9]\\d*)\\s+(${Object.keys(SURFACES).join('|')})\\s*,\\s*\\S.*$`);
+  for (const line of prose.split(/\r?\n/)) {
+    if (!/^\s*Swift-texts\s*:/i.test(line)) continue;
+    const found = form.exec(line);
+    if (found && !allowed.has(found[2])) allowed.set(found[2], Number(found[1]));
+    else unreadable.push(line.trim());
+  }
+  return { allowed, unreadable };
+}
+
+const signed = number => (number > 0 ? '+' : '') + number;
+
+/** Empty when the change is allowed; else one line per refusal. Throws when a commit cannot be read. */
+export function judge(root, base, head, body) {
+  for (const rev of [base, head]) git(root, 'rev-parse', '--verify', `${rev}^{commit}`);
+  const before = filesAt(root, base), after = filesAt(root, head), renamed = renames(root, base, head);
+  const counts = new Map();
+  const count = (rev, path) => {
+    const key = `${rev}:${NATIVE_ROOT}${path}`;
+    if (!counts.has(key)) {
+      try { counts.set(key, countChosen(git(root, 'show', key))); } catch (error) { throw new Error(`${key}: ${error.message}`); }
+    }
+    return counts.get(key);
+  };
+  const listed = Object.values(SURFACES).flat();
+  const { allowed, unreadable } = declared(body);
+  const found = unreadable.map(line => `unreadable or repeated line in the pull request body: ${JSON.stringify(line)}. Write it as: Swift-texts: +<n> <${Object.keys(SURFACES).join('|')}>, <reason>`);
+  for (const [to, from] of renamed) {
+    if (surfaceFiles(listed, [from]).length && !surfaceFiles(listed, [to]).length) {
+      found.push(`${from} was renamed to ${to}, which is not counted: list the new name in SURFACES (scripts/swift-texts.mjs).`);
+    }
+  }
+  for (const [surface, files] of Object.entries(SURFACES)) {
+    const now = surfaceFiles(files, after);
+    // A file that was renamed into a listed name is counted at the base under its old name, unless a surface counts that already.
+    const followed = now.map(path => renamed.get(path)).filter(path => path && before.has(path) && !surfaceFiles(listed, [path]).length);
+    const was = [...new Set([...surfaceFiles(files, before), ...followed])];
+    const total = now.reduce((sum, path) => sum + count(head, path), 0);
+    const atBase = was.reduce((sum, path) => sum + count(base, path), 0);
+    const delta = total - atBase, n = allowed.get(surface);
+    if (n === undefined ? delta <= 0 : delta === n) continue;
+    if (n !== undefined) {
+      found.push(`${surface}: the body says +${n}, the surface changed by ${signed(delta)} (${total} texts, ${atBase} at the base). Write the exact number, or take the line out.`);
+      continue;
+    }
+    const grown = now.map(path => [path, count(head, path) - (was.includes(renamed.get(path) ?? path) ? count(base, renamed.get(path) ?? path) : 0)])
+      .filter(([, more]) => more > 0).map(([path, more]) => `${path} +${more}`);
+    found.push(`${surface}: ${total} texts chosen in Swift, ${atBase} at the base (${grown.join(', ')}). Let the engine send the new text (ADR 0002). `
+      + `If it has to stay for a while, say so in the pull request body: Swift-texts: +${delta} ${surface}, <reason>`);
+  }
+  return found;
+}
+
+// The body that speaks for this change. A merge group event carries none, so the one of the entry its ref names is read now.
+async function bodyOf(eventFile, env) {
+  if (!eventFile) return env.SWIFT_TEXTS_BODY_FILE ? readFileSync(env.SWIFT_TEXTS_BODY_FILE, 'utf8') : '';
+  const event = JSON.parse(readFileSync(eventFile, 'utf8'));
+  if (!event.merge_group) {
+    if (!event.pull_request) throw new Error('the event names no pull request');
+    return event.pull_request.body ?? '';
+  }
+  const [number] = ownNumbers(event);
+  const response = await fetch(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/pulls/${number}`, {
+    headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${env.GITHUB_TOKEN}` }, signal: AbortSignal.timeout(10_000) });
+  if (!response.ok) throw new Error(`cannot read the body of #${number}: GitHub answered ${response.status}`);
+  return (await response.json()).body ?? '';
+}
+
+async function main() {
+  const root = process.cwd();
+  const base = process.env.SWIFT_TEXTS_BASE || git(root, 'merge-base', 'origin/main', 'HEAD').trim();
+  const found = judge(root, base, 'HEAD', await bodyOf(process.argv[2], process.env));
+  if (!found.length) {
+    console.log(`Swift-chosen texts: no surface grew against ${base} beyond what the body declares.`);
+    return;
+  }
+  // %, CR and LF would end or alter a workflow command.
+  const data = value => value.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+  for (const line of found) console.log(`::error title=Swift-chosen texts (#3314)::${data(line)}`);
+  process.exitCode = 1;
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  main().catch(error => {
+    console.log(`::error title=Swift-chosen texts (#3314)::${String(error.message).replace(/[\r\n]+/g, ' ')}`);
+    process.exitCode = 1;
+  });
+}

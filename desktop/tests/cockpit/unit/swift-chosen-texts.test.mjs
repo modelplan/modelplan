@@ -1,158 +1,196 @@
 // SPDX-License-Identifier: MIT
-// #3314 (step 1 of #3278, ADR 0002): the engine should decide what a subscription says, and the app should draw it. This
-// counts the texts Swift still chooses by itself, so that the number only goes down. It reads source text only.
-//
-// WHAT IS COUNTED, per Swift file, comments left out:
-//   1. every string literal that holds a Chinese character: a sentence written in Swift, one per Chinese half of a
-//      Chinese/English pair, however the pair is picked (`english ? …`, `both(…)`, `SettingsText(…)`, a `switch`);
-//   2. every read of a member of one of the Swift word tables named in TABLES (`WidgetCardText.usedUp`): a sentence
-//      written elsewhere in Swift and chosen here.
-// A file also counts its extensions (`Name+Part.swift` beside `Name.swift`). The numbers are in swift-chosen-texts.json.
-// NOT counted: English with no Chinese half, a language pick between two texts the engine sent (`value.en`/`value.zh`),
-// and files that SURFACES does not list. A listed file can hold words of the app's own (menu commands, alerts); the rule
-// cannot tell them apart, so they are in its number.
-//
-// The 44 and 19 of the issue were the lines with `english ?` in EngineDockContentProvider and CommunityUnboundDockRows.
-// That rule misses `both(…)` and the word tables, so the numbers here are others.
+// #3314: tests of scripts/swift-texts.mjs, the check that a pull request adds no text that Swift chooses by itself. The
+// script's head says what is counted and what is red. These tests use temporary repositories only: some runners of this
+// suite have no history of this one. The check itself runs as its own step of repo-checks.yml.
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { countChosen, declared, judge } from '../../../../scripts/swift-texts.mjs';
 
-const APP = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
-const SETTINGS = 'ModelPlanSettings/Sources/ModelPlanSettings/';
-const LOGIC = 'ModelPlanDock/Logic/';
-const NATIVE = 'ModelPlanDock/Native/';
+const APP = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
+const ROWS = APP + 'CommunityUnboundDockRows.swift'; // hover card
+const CARD = APP + 'EngineDockContentProvider.swift'; // hover card
+const MENU = APP + 'CommunityMenuBar.swift'; // menus
+const script = fileURLToPath(new URL('../../../../scripts/swift-texts.mjs', import.meta.url));
 
-// Paths under desktop/native/. Each file is listed once, under the surface it mostly serves: the card and the menu draw
-// the same rows, and StaticDockPreviewHost hosts the widget and also writes the headline of its hover card.
-const SURFACES = {
-  widget: [
-    APP + 'StaticDockPreviewHost.swift', APP + 'TEWidgetMediumFace.swift', APP + 'WidgetEmptyReason.swift',
-    NATIVE + 'DockInstrumentView.swift', NATIVE + 'DockTEStrip.swift', NATIVE + 'TEWidgetFace.swift',
-    LOGIC + 'DockBindingWindow.swift', LOGIC + 'TEWidgetCaption.swift', LOGIC + 'TEWidgetReturnTime.swift',
-  ],
-  hoverCard: [
-    APP + 'EngineDockContentProvider.swift', APP + 'CommunityUnboundDockRows.swift', APP + 'CommunityDockObservation.swift',
-    APP + 'EngineResetEventWording.swift', SETTINGS + 'WidgetCardText.swift', LOGIC + 'DockCardContent.swift',
-    LOGIC + 'DockInstrumentModel.swift', LOGIC + 'DockNextBlock.swift', LOGIC + 'RunOutWording.swift',
-    NATIVE + 'DockCardView.swift',
-  ],
-  menus: [
-    APP + 'EngineDockMenuApplication.swift', APP + 'EngineDockMenuComposition.swift', APP + 'CommunityMenuBar.swift',
-    APP + 'EngineMenuBarTitle.swift', APP + 'MenuAlertLine.swift', APP + 'ProviderDiagnosticSummary.swift',
-    SETTINGS + 'AlertSentence.swift',
-  ],
-};
-const TABLES = ['AlertSentence', 'EngineRowsText', 'ReaderCauseTable', 'ReadingLadder', 'RunOutWording', 'TEWidgetCaption',
-  'TEWidgetCardWords', 'TEWidgetOverage', 'TEWidgetTime', 'WidgetCardText'];
-// Members of those tables that map an id and hand back no words.
-const NOT_WORDS = ['canonical', 'outsideSettings'];
-const tableRead = new RegExp(`\\b(?:${TABLES.join('|')})\\.(?!(?:${NOT_WORDS.join('|')})\\b)[a-z]\\w*`, 'g');
+const word = (zh, name = 'a') => `let ${name} = english ? "x" : "${zh}"\n`;
+const START = { [ROWS]: word('一') + word('二', 'b'), [CARD]: word('三') + word('四', 'b'), [MENU]: word('五') + word('六', 'b') };
 
-/** Splits Swift source into the text of its string literals and the code around them; comments belong to neither. */
-function scanSwift(source) {
-  const literals = [];
-  let code = '';
-  let at = 0;
-  const match = pattern => { pattern.lastIndex = at; return pattern.exec(source); };
-  const blockComment = () => {
-    let depth = 0;
-    do {
-      const mark = match(/\/\*|\*\//g);
-      assert.ok(mark, 'unterminated block comment');
-      depth += mark[0] === '/*' ? 1 : -1;
-      at = mark.index + 2;
-    } while (depth > 0);
-  };
-  // Reads code to the end of the file, or to the `)` that closes an interpolation.
-  const readCode = interpolation => {
-    let depth = 0;
-    while (at < source.length) {
-      if (source.startsWith('//', at)) { while (at < source.length && source[at] !== '\n') at++; continue; }
-      if (source.startsWith('/*', at)) { blockComment(); continue; }
-      const open = match(/(#*)("""|")/y);
-      if (open) { readString(open[1], open[2]); code += '""'; continue; }
-      const char = source[at++];
-      if (interpolation && char === '(') depth++;
-      if (interpolation && char === ')' && depth-- === 0) return;
-      code += char;
+/** A repository with one commit on main; `commit` writes files (null removes one) and returns the new commit. */
+function repo(t, files = START) {
+  const root = mkdtempSync(join(tmpdir(), 'swift-texts-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+    { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const commit = changes => {
+    for (const [file, source] of Object.entries(changes)) {
+      if (source === null) { rmSync(join(root, file)); continue; }
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), source);
     }
+    git('add', '-A');
+    git('commit', '-q', '--allow-empty', '-m', 'change');
+    return git('rev-parse', 'HEAD');
   };
-  const readString = (hashes, quote) => {
-    at += hashes.length + quote.length;
-    const end = quote + hashes, escape = '\\' + hashes;
-    let text = '';
-    while (!source.startsWith(end, at)) {
-      // A misreading must fail loudly, never count less.
-      assert.ok(at < source.length && (quote === '"""' || source[at] !== '\n'), 'unterminated string literal near: ' + text.slice(0, 80));
-      if (source.startsWith(escape, at)) {
-        at += escape.length;
-        if (source[at] === '(') { at++; readCode(true); continue; }
-      }
-      text += source[at++];
-    }
-    at += end.length;
-    literals.push(text);
-  };
-  readCode(false);
-  return { literals, code };
+  git('init', '-q', '-b', 'main');
+  const base = commit(files);
+  const branch = changes => { git('checkout', '-q', '--detach', base); return commit(changes); };
+  // The queue's commit: the pull request's head merged onto what is ahead of it.
+  const merge = (onto, head) => { git('checkout', '-q', '--detach', onto); git('merge', '-q', '--no-ff', '--no-edit', head); return git('rev-parse', 'HEAD'); };
+  return { root, git, base, commit, branch, merge };
 }
 
-function countChosen(source) {
-  const { literals, code } = scanSwift(source);
-  return literals.filter(text => /\p{Script=Han}/u.test(text)).length + (code.match(tableRead) ?? []).length;
-}
-
-/** Empty when every number is exact; else one line per file that says what to do. */
-function problems(now, written) {
-  return [...new Set([...Object.keys(now), ...Object.keys(written)])].flatMap(file => {
-    const is = now[file], was = written[file];
-    if (is === was) return [];
-    if (is === undefined) return [`${file}: has a number but is not in SURFACES; remove the number`];
-    if (was === undefined) return [`${file}: is in SURFACES but has no number; write ${is}`];
-    return is > was
-      ? [`${file}: ${is} texts chosen in Swift, the number is ${was}. Let the engine send the new text (ADR 0002); do not raise the number.`]
-      : [`${file}: ${is} texts chosen in Swift, the number is ${was}. Lower the number to ${is}.`];
-  });
-}
-
-const native = new URL('../../../native/', import.meta.url);
-function countFile(path) {
-  const slash = path.lastIndexOf('/') + 1, folder = path.slice(0, slash), stem = path.slice(slash, -'.swift'.length);
-  const extensions = readdirSync(new URL(folder, native)).filter(name => name.startsWith(stem + '+') && name.endsWith('.swift'));
-  return [path, ...extensions.map(name => folder + name)]
-    .reduce((sum, file) => sum + countChosen(readFileSync(new URL(file, native), 'utf8')), 0);
-}
-
-test('the texts Swift chooses by itself are exactly the numbers beside this test, surface by surface (#3314)', () => {
-  const written = JSON.parse(readFileSync(new URL('swift-chosen-texts.json', import.meta.url), 'utf8'));
-  assert.deepEqual(Object.keys(written), Object.keys(SURFACES), 'the surfaces of swift-chosen-texts.json');
-  const listed = Object.values(SURFACES).flat();
-  assert.equal(new Set(listed).size, listed.length, 'a file is listed under one surface only');
-  const found = Object.entries(SURFACES).flatMap(([surface, files]) =>
-    problems(Object.fromEntries(files.map(file => [file, countFile(file)])), written[surface]).map(line => `${surface}: ${line}`));
-  assert.deepEqual(found, []);
+test('two changes that each remove or keep texts are green in either order and together (#3314)', t => {
+  const r = repo(t);
+  // Two removals in one surface: with a stored number this pair was red together.
+  const one = r.branch({ [ROWS]: word('一') });
+  const other = r.branch({ [CARD]: word('三') });
+  // Kept: a text rewritten, one moved to another file of the surface, a comment added.
+  const kept = r.branch({ [MENU]: '// "注释"\n' + word('改') + word('六', 'b'), [ROWS]: word('一'), [CARD]: START[CARD] + word('二', 'c') });
+  for (const [first, second] of [[one, other], [other, one], [one, kept]]) {
+    const ahead = r.merge(r.base, first);
+    assert.deepEqual(judge(r.root, r.base, ahead, ''), []);
+    if (second !== kept) assert.deepEqual(judge(r.root, ahead, r.merge(ahead, second), ''), []);
+  }
+  assert.deepEqual(judge(r.root, r.base, r.merge(r.merge(r.base, one), other), ''), []);
+  assert.deepEqual(judge(r.root, r.base, kept, ''), []);
 });
 
-const synthetic = `
-  let title = english ? "Used up" : "已用完"
-  func both(_ en: String, _ zh: String) -> String { english ? en : zh }
-  let next = both("Check Settings", "在设置检查")
-  let line = WidgetCardText.reading.value(language)
-`;
+test('one more text is red, with the line it is green, and a line with a wrong number is red (#3314)', t => {
+  const r = repo(t);
+  const more = r.branch({ [ROWS]: START[ROWS] + word('多', 'c') });
+  const [line, ...rest] = judge(r.root, r.base, more, 'Closes #1\n');
+  assert.match(line, /^hover card: 5 texts chosen in Swift, 4 at the base \(.*CommunityUnboundDockRows\.swift \+1\).*Swift-texts: \+1 hover card, <reason>$/);
+  assert.deepEqual(rest, []);
+  assert.deepEqual(judge(r.root, r.base, more, 'Closes #1\r\nSwift-texts: +1 hover card, until the engine sends it\r\n'), []);
+  assert.match(judge(r.root, r.base, more, 'Swift-texts: +2 hover card, x')[0], /says \+2, the surface changed by \+1/);
+  const [other, menus] = judge(r.root, r.base, more, 'Swift-texts: +1 menus, x');
+  assert.match(other, /^hover card: 5 texts/);
+  assert.match(menus, /^menus: the body says \+1, the surface changed by 0/);
+  assert.match(judge(r.root, r.base, r.base, 'Swift-texts: +1 hover card, x')[0], /changed by 0/);
+  // A table read is a choice too.
+  const read = r.branch({ [MENU]: START[MENU] + 'let c = WidgetCardText.usedUp.value(language)\n' });
+  assert.match(judge(r.root, r.base, read, '')[0], /^menus: 3 texts chosen in Swift, 2 at the base/);
+});
 
-test('one more choice is red, and one fewer is red until the number is lowered (synthetic source)', () => {
-  const written = { 'Synthetic.swift': countChosen(synthetic) };
-  assert.equal(written['Synthetic.swift'], 3);
-  assert.deepEqual(problems({ 'Synthetic.swift': countChosen(synthetic) }, written), []);
-  for (const choice of ['let more = english ? "Paid" : "按量付费"', 'let more = both("Old", "旧读数")',
-    'let more = WidgetCardText.usedUp.value(language)']) {
-    const [line, ...rest] = problems({ 'Synthetic.swift': countChosen(synthetic + choice) }, written);
-    assert.match(line ?? '', /4 texts chosen in Swift, the number is 3\. Let the engine send/, choice);
-    assert.deepEqual(rest, []);
+test('fewer texts in one surface do not pay for more in another (#3314)', t => {
+  const r = repo(t);
+  const moved = r.branch({ [ROWS]: word('一'), [MENU]: START[MENU] + word('二', 'c') });
+  const [line, ...rest] = judge(r.root, r.base, moved, '');
+  assert.match(line, /^menus: 3 texts chosen in Swift, 2 at the base/);
+  assert.deepEqual(rest, []);
+});
+
+test('extensions count with their file, and a renamed listed file keeps its texts in the count (#3314)', t => {
+  const r = repo(t);
+  const extension = r.branch({ [ROWS.replace('.swift', '+Words.swift')]: word('多') });
+  assert.match(judge(r.root, r.base, extension, '')[0], /CommunityUnboundDockRows\+Words\.swift \+1/);
+  const split = r.branch({ [ROWS]: word('一'), [ROWS.replace('.swift', '+Words.swift')]: word('二') });
+  assert.deepEqual(judge(r.root, r.base, split, ''), []);
+  const away = r.branch({ [ROWS]: null, [APP + 'Elsewhere.swift']: START[ROWS] });
+  assert.match(judge(r.root, r.base, away, '')[0], /CommunityUnboundDockRows\.swift was renamed to .*Elsewhere\.swift, which is not counted/);
+  const removed = r.branch({ [ROWS]: null });
+  assert.deepEqual(judge(r.root, r.base, removed, ''), []);
+});
+
+test('only a whole line declares, and an unreadable or repeated line is red (#3314)', t => {
+  assert.deepEqual([...declared('Swift-texts: +2 widget, why\nSwift-texts: +1 menus, why, more').allowed], [['widget', 2], ['menus', 1]]);
+  for (const body of ['Write `Swift-texts: +1 menus, why` to declare it.', '<!--\nSwift-texts: +1 menus, why\n-->', '```\nSwift-texts: +1 menus, why\n```']) {
+    assert.deepEqual(declared(body), { allowed: new Map(), unreadable: [] }, body);
   }
-  const fewer = countChosen(synthetic.replace('let line = WidgetCardText.reading.value(language)', ''));
-  assert.match(problems({ 'Synthetic.swift': fewer }, written)[0] ?? '', /Lower the number to 2\./);
+  const r = repo(t);
+  for (const body of ['Swift-texts: 1 menus, why', 'Swift-texts: +0 menus, why', 'Swift-texts: +1 menu, why', 'Swift-texts: +1 menus', 'Swift-texts: +1 menus, ']) {
+    assert.match(judge(r.root, r.base, r.base, body)[0], /^unreadable or repeated line/, body);
+  }
+  assert.equal(declared('Swift-texts: +1 menus, a\nSwift-texts: +1 menus, b').unreadable.length, 1);
+});
+
+/** Runs the script as the workflow does, in `root`. `bodies` is what the fake GitHub holds, by pull request number. */
+async function run(root, { event, env = {}, bodies = {} } = {}) {
+  const requests = [];
+  const server = createServer((req, res) => {
+    requests.push(req.url);
+    const body = bodies[/\/pulls\/(\d+)$/.exec(req.url)?.[1]];
+    res.writeHead(body === undefined ? 404 : 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ body }));
+  });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  const eventFile = join(root, '.git', 'event.json');
+  if (event) writeFileSync(eventFile, JSON.stringify(event));
+  try {
+    const child = spawn(process.execPath, [script, ...(event ? [eventFile] : [])], { cwd: root, env: { PATH: process.env.PATH, GITHUB_REPOSITORY: 'o/r', GITHUB_TOKEN: 't',
+      GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, ...env } });
+    let log = '';
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', d => { log += d; });
+    const status = await new Promise(done => child.on('close', done));
+    return { status, log, requests };
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+test('a pull request run reads the body of its event; a base that cannot be read is red (#3314)', async t => {
+  const r = repo(t);
+  r.merge(r.base, r.branch({ [ROWS]: START[ROWS] + word('多', 'c') }));
+  const event = body => ({ pull_request: { number: 7, body } });
+  const env = { SWIFT_TEXTS_BASE: 'HEAD^1' };
+  const red = await run(r.root, { event: event(null), env });
+  assert.equal(red.status, 1);
+  assert.match(red.log, /::error title=Swift-chosen texts \(#3314\)::hover card: 5 texts/);
+  const green = await run(r.root, { event: event('Swift-texts: +1 hover card, why'), env });
+  assert.deepEqual([green.status, green.requests], [0, []], green.log);
+  for (const base of ['0'.repeat(40), 'origin/nothing']) {
+    const unread = await run(r.root, { event: event(''), env: { SWIFT_TEXTS_BASE: base } });
+    assert.equal(unread.status, 1, unread.log);
+  }
+  // No base named and no origin/main: red as well.
+  assert.equal((await run(r.root)).status, 1);
+  r.git('update-ref', 'refs/remotes/origin/main', r.base);
+  writeFileSync(join(r.root, '.git', 'body.md'), 'Swift-texts: +1 hover card, why');
+  assert.equal((await run(r.root)).status, 1);
+  assert.equal((await run(r.root, { env: { SWIFT_TEXTS_BODY_FILE: join(r.root, '.git', 'body.md') } })).status, 0);
+});
+
+test('a merge group is judged against merge_group.base_sha with the body of the entry its ref names (#3314)', async t => {
+  const r = repo(t);
+  const first = r.branch({ [ROWS]: START[ROWS] + word('多', 'c') });
+  const second = r.branch({ [MENU]: START[MENU] + word('加', 'c') });
+  const ahead = r.merge(r.base, first), group = r.merge(ahead, second);
+  const event = { merge_group: { base_sha: ahead, head_ref: `refs/heads/gh-readonly-queue/main/pr-12-${ahead}` } };
+  const env = { SWIFT_TEXTS_BASE: ahead };
+  const bodies = { 11: 'Swift-texts: +1 hover card, why', 12: 'Swift-texts: +1 menus, why' };
+  // The group holds both entries. The base holds #11 already, so only #12's change and #12's body count.
+  const green = await run(r.root, { event, env, bodies });
+  assert.equal(green.status, 0, green.log);
+  assert.deepEqual(green.requests, ['/repos/o/r/pulls/12']);
+  const red = await run(r.root, { event, env, bodies: { ...bodies, 12: '' } });
+  assert.equal(red.status, 1);
+  assert.match(red.log, /::menus: 3 texts chosen in Swift, 2 at the base/);
+  assert.doesNotMatch(red.log, /hover card:/);
+  const unread = await run(r.root, { event, env, bodies: {} });
+  assert.equal(unread.status, 1);
+  assert.match(unread.log, /cannot read the body of #12: GitHub answered 404/);
+  assert.equal(r.git('rev-parse', 'HEAD'), group);
+});
+
+test('repo checks runs it for pull requests and merge groups, against their base, also when it reuses full checks (#3314)', () => {
+  const workflow = readFileSync(new URL('../../../../.github/workflows/repo-checks.yml', import.meta.url), 'utf8');
+  const step = workflow.split(/^ {6}- /m).find(part => part.includes('node scripts/swift-texts.mjs'));
+  assert.ok(step, 'repo-checks.yml no longer runs scripts/swift-texts.mjs');
+  const evaluate = (key, github) => new Function('github', `return (${new RegExp(`^ +${key}: \\$\\{\\{(.*)\\}\\}$`, 'm').exec(step)[1]})`)(github);
+  const condition = event_name => new Function('github', 'cancelled', `return (${/^ +if: \$\{\{(.*)\}\}$/m.exec(step)[1]})`)({ event_name }, () => false);
+  assert.deepEqual(['pull_request', 'merge_group', 'push', 'workflow_dispatch'].map(condition), [true, true, false, false]);
+  assert.equal(evaluate('SWIFT_TEXTS_BASE', { event_name: 'pull_request', event: {} }), 'HEAD^1');
+  assert.equal(evaluate('SWIFT_TEXTS_BASE', { event_name: 'merge_group', event: { merge_group: { base_sha: 'abc' } } }), 'abc');
+  assert.doesNotMatch(step, /proof/, 'an edited body must be read again, so reused full checks may not skip this');
+  assert.match(step, /event="\$RUNNER_TEMP\/pr-event\.json"/, 'a pull request is judged by its current body');
+  assert.ok(workflow.indexOf('node scripts/swift-texts.mjs') > workflow.indexOf('- name: Read the current PR metadata'));
 });
 
 test('the counter reads Swift as Swift: comments are no texts, interpolations are read (#3314)', () => {
