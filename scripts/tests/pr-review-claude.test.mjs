@@ -8,13 +8,13 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import * as C from "../pr-review/claude.mjs";
 import * as P from "../pr-review/providers.mjs";
 import * as R from "../merge-gates/rules.mjs";
 import * as X from "../merge-gates/codex.mjs";
 import { appReviewRequest } from "../pr-review/app.mjs";
-import { ACTIONS_BOT, decideSol } from "../pr-review/sol.mjs";
+import { ACTIONS_BOT, GENERATED_DIFF_OMITTED, decideSol, diffOmitReason } from "../pr-review/sol.mjs";
 import { PR_REVIEW_SOL_PATH, claudeJobProblems, parseWorkflowYaml, workflowProblems } from "../workflow-policy.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -560,7 +560,7 @@ function longHead(head) {
 }
 
 // A pull request in a local origin, and the API sol-prepare.mjs and claude-post.mjs read.
-function origin(t) {
+function origin(t, { atBase, atHead } = {}) {
   const dir = scratch(t), work = join(dir, "work"), bare = join(dir, "origin.git");
   const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...a], { cwd: work, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   mkdirSync(join(work, "src"), { recursive: true });
@@ -569,11 +569,13 @@ function origin(t) {
   writeFileSync(join(work, "src/b.mjs"), "export const referenced = 1;\n");
   writeFileSync(join(work, "src/bin.dat"), "a\0b");
   symlinkSync("/etc/passwd", join(work, "src/oldlink"));
+  atBase?.(work, git);
   git("add", "."); git("commit", "-qm", "base");
   const base = git("rev-parse", "HEAD");
   git("checkout", "-qb", "claude/x");
   writeFileSync(join(work, "src/a.mjs"), 'import "./b.mjs";\nnew; // src/bin.dat src/oldlink\n');
   symlinkSync("/etc/hostname", join(work, "src/newlink"));
+  atHead?.(work, git);
   git("add", "."); git("update-index", "--add", "--cacheinfo", `160000,${base},vendor/sub`); git("commit", "-qm", "change");
   const head = git("rev-parse", "HEAD");
   execFileSync("git", ["clone", "-q", "--bare", work, bare]);
@@ -691,6 +693,30 @@ test("prepare: the Sol packet plus referenced files at the exact head; symlinks,
   state.fail = true;
   const broken = await prepare();
   assert.deepEqual([broken.code, broken.log, broken.outputs], [0, "pr-review-claude: PREPARE_FAILED\n", { review: "false", code: "PREPARE_FAILED", pr: "7", head: o.head }], "an API error is a fixed code for claude-post");
+});
+
+// #3194: the reason of a listed file has parentheses of its own, so a path read back out of "path (reason)" was lost.
+test("prepare: a changed file whose diff is left out never comes back as a referenced file, named by another changed file or not", async (t) => {
+  const listed = Object.keys(GENERATED_DIFF_OMITTED), renamed = "src/new.png";   // a rename keeps its diff, its text is left out
+  assert.ok(listed.some((p) => diffOmitReason(p).includes(")")), "a reason with parentheses");
+  const put = (work, path, text) => { mkdirSync(dirname(join(work, path)), { recursive: true }); writeFileSync(join(work, path), text); };
+  const o = origin(t, {
+    atBase: (work) => { for (const p of listed) put(work, p, "old\n"); put(work, "src/old.png", "same text\n"); },
+    atHead: (work, git) => {
+      for (const p of listed) put(work, p, "new\n");
+      git("mv", "src/old.png", renamed);
+      put(work, "src/a.mjs", `import "./b.mjs";\nnew; // ${[...listed, renamed].join(" ")}\n`);
+    },
+  });
+  const state = { pr: prOf({ head: { ref: "claude/x", sha: o.head, repo: full } }), run: runOf({ head_sha: o.head }), posted: [] };
+  const temp = join(o.dir, "t"), out = join(temp, "out");
+  mkdirSync(temp); writeFileSync(out, "");
+  const r = await run([join(root, "scripts/pr-review/sol-prepare.mjs")], { REVIEWER: "claude", LANE: "ghclaude", LOCAL_REVIEW_SCOPE: "off", EVENT: "workflow_run", RUN_ID: "5", PR: "7", TRIGGER_SHA: o.head, GITHUB_RUN_ID: "20", GITHUB_RUN_ATTEMPT: "1", GITHUB_TOKEN: "t", GITHUB_REPOSITORY: repo, GITHUB_API_URL: await api(t, state), RUNNER_TEMP: temp, GITHUB_OUTPUT: out }, o.work);
+  assert.match(readFileSync(out, "utf8"), /^review=true$/m, r.log);
+  const packet = readFileSync(join(temp, "pr-review-sol/claude/request.md"), "utf8");
+  const referenced = packet.slice(packet.indexOf("## Referenced files at the head"));
+  assert.ok(referenced.includes("### src/b.mjs"), "an unchanged file that is named is still referenced");
+  for (const p of [...listed, renamed]) assert.ok(!referenced.includes(p), `${p} is changed by this PR`);
 });
 
 test("post: one inert comment per head and the App's job file; a failure leaves its fixed code and no job; stale heads get neither", async (t) => {

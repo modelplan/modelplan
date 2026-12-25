@@ -4,6 +4,7 @@ package surfaces
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -175,6 +176,24 @@ func windowWords(w rows.Window) (short, long rows.Text) {
 		return text("周", "7d"), text("周", "weekly")
 	}
 	return text(fmt.Sprintf("%d天", days), fmt.Sprintf("%dd", days)), text(fmt.Sprintf("%d天", days), fmt.Sprintf("%d-day", days))
+}
+
+// quotaNamed matches a Chinese window name that needs no 额度 after it.
+var quotaNamed = regexp.MustCompile(`额度( \d+)?$| \d+$`)
+
+// forecastQuota is the quota a run-out sentence names: in Chinese a week reads 每周额度 and never 周额 (#3192).
+func forecastQuota(window rows.Text) rows.Text {
+	zh := window.ZH
+	if zh == "周" {
+		zh = "每周"
+	}
+	if zh = strings.TrimSuffix(zh, "额"); !quotaNamed.MatchString(zh) {
+		zh += "额度"
+	}
+	if quotaNamed.MatchString(zh) && zh[len(zh)-1] >= '0' && zh[len(zh)-1] <= '9' {
+		zh += " "
+	}
+	return text(zh, window.EN)
 }
 
 // words are windowWords inside this subscription: two monthly quotas (Kiro) keep the names that tell them apart.

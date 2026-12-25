@@ -192,7 +192,7 @@ import XCTest
                         case "plan": return [words(row.plan)]
                         case "label", "foot": return [words(row.label)]
                         case "counted": return [words(row.counted)]
-                        case "under": return [words(row.detail)]
+                        case "under": return [words([.unreadable, .nothing, .reading].contains(entry.state) ? row.label : row.detail)]
                         case "reset": return [words(row.reset)]
                         case "number": return [words(row.value), words(row.unit)]
                         case "badge": return row.mark == .question ? ["?"] : row.mark == .inverted ? ["!"] : []
@@ -238,8 +238,9 @@ import XCTest
         let at = TEWidgetTileLayout.small
         let places: [(name: String, room: CGFloat, text: TEWidgetTileLayout.Text, words: [String])] = [
             ("beside the mark", 23, at.lowerCaption, ["5h", "5时", "wk", "周", "mo", "月", "back", "恢复", "old", "旧", "used", "已用"]),
-            ("under the figure", 41, at.under, ["Balance", "余额", "today", "今天", "Overage", "超额"]),
-            ("foot", 44, at.foot, ["Reading", "读取中", "No data", "读不到", "Add", "接入", "Hidden", "已隐藏"]),
+            ("under the figure", 41, at.under, ["Balance", "余额", "today", "今天", "Overage", "超额",
+                                                "Reading", "读取中", "No data", "读不到"]),
+            ("foot", 44, at.foot, ["Add", "接入", "Hidden", "已隐藏"]),
         ]
         let ink = TEQuotaInk()
         for place in places {
@@ -255,7 +256,7 @@ import XCTest
                 switch part {
                 case .label: found = (0, row.label)
                 case .counted: found = row.counted.map { (0, $0) }
-                case .under: found = (1, row.detail)
+                case .under: found = (1, TEWidgetTileLayout.under(row))
                 case .foot: found = (2, row.label)
                 default: found = nil
                 }
@@ -264,6 +265,70 @@ import XCTest
                     XCTAssertTrue(places[place].words.contains(word), "\(places[place].name): \(word) is not measured here")
                 }
             }
+        }
+    }
+
+    /// Second design look on #3331: a kept reading that counts what is used says so at every size, "old" over "used", or a
+    /// twin's plan word over it.
+    func testAKeptReadingSaysThatItCountsWhatIsUsed() throws {
+        let (scene, _) = try Self.widget("kept_used")
+        XCTAssertEqual(scene.rows.map(\.tile), [.kept, .kept])
+        XCTAssertEqual(scene.rows.map(\.mark), [.question, .none])
+        let twins = try editedTEWidget(scene) { rows in for index in rows.indices { rows[index]["plan"] = ["en": "Pro", "zh": "Pro"] } }
+        for (surface, first) in [(scene, ["old", "旧"]), (twins, ["Pro", "Pro"])] {
+            for side in Self.sides {
+                for row in surface.rows {
+                    for (chinese, upper, lower) in [(false, first[0], "used"), (true, first[1], "已用")] {
+                        let picture = try picture(face(surface, chinese: chinese), row, side: side), place = "\(row.name.en), \(upper), \(side)"
+                        let top = try XCTUnwrap(picture.lines.first { $0.text == upper }, place)
+                        let under = try XCTUnwrap(picture.lines.first { $0.text == lower }, place)
+                        XCTAssertLessThanOrEqual(top.frame.minY + 0.8 * top.size, under.frame.minY + 0.2 * under.size, "\(place): \(lower) stands under it")
+                        XCTAssertEqual(top.frame.minX, under.frame.minX, accuracy: 0.5, place)
+                        XCTAssertEqual(picture.texts.contains("?"), row.mark == .question, place)
+                        assertLaidOut(picture, side, place)
+                    }
+                }
+            }
+        }
+    }
+
+    /// At small a twin that counts what is used has 18 points for its plan word beside a running lamp: the word ends before
+    /// the lamp, whole or cut, and "used" stands whole under it.
+    func testATwinThatCountsWhatIsUsedLeavesTheRunningLampFreeAtSmall() throws {
+        let (scene, _) = try Self.widget("counted_used")
+        for plan in ["Pro", "Max 20x"] {
+            let surface = try editedTEWidget(scene) { rows in rows[0]["plan"] = ["en": plan, "zh": plan] }
+            for (chinese, used) in [(false, "used"), (true, "已用")] {
+                let picture = try picture(face(surface, chinese: chinese), surface.rows[0], side: 48, moment: .init(lamp: 1))
+                let place = "\(plan), zh \(chinese)"
+                let word = try XCTUnwrap(picture.lines.first { $0.text == plan }, place)
+                let under = try XCTUnwrap(picture.lines.first { $0.text == used }, place)
+                XCTAssertEqual(word.frame.minX, 23, accuracy: 0.5, place)
+                XCTAssertLessThanOrEqual(word.frame.width, 18, place)
+                XCTAssertLessThanOrEqual(word.frame.maxX, 41.5, "\(place): the lamp's left edge")
+                XCTAssertEqual(word.cut, plan == "Max 20x", place)
+                XCTAssertFalse(under.cut, place)
+                assertLaidOut(picture, 48, place, free: [plan])
+            }
+        }
+    }
+
+    /// Second design look on #3331: the word under a dash or the three dots starts where the figure starts, and only the word
+    /// of a tile without a mark stands in the middle.
+    func testTheWordUnderAFigureStartsWithIt() throws {
+        for (state, surface) in try Self.states() where [.unreadable, .nothing, .reading, .paidUse, .amount].contains(state) {
+            for (side, left, baseline) in [(48, 5, 43), (56, 6, 50), (64, 7, 57)] as [(CGFloat, CGFloat, CGFloat)] {
+                let row = surface.rows[0], word = try XCTUnwrap(try picture(face(surface), row, side: side).lines.first {
+                    $0.text == (state == .paidUse || state == .amount ? row.detail.en : row.label.en)
+                }, "\(state) \(side)")
+                XCTAssertEqual(word.frame.minX, left, accuracy: 0.5, "\(state) \(side)")
+                XCTAssertEqual(word.frame.minY + 0.8 * word.size, baseline, accuracy: 0.6, "\(state) \(side)")
+            }
+        }
+        let (empty, _) = try Self.widget("empty")
+        for side in Self.sides {
+            let add = try XCTUnwrap(try picture(face(empty), empty.rows[0], side: side).lines.first { $0.text == "Add" })
+            XCTAssertEqual(add.frame.midX, side / 2, accuracy: 0.5, "\(side)")
         }
     }
 
@@ -761,11 +826,11 @@ import XCTest
 
     // MARK: The pictures
 
-    /// Every state that an engine scene holds. `counted_used` has a running lamp, and in `causes` a failed read left nothing
-    /// and the user must act. The names are the scenes' own (schema/app-cli/surfaces/scenes.json).
+    /// Every state that an engine scene holds. `counted_used` has a running lamp, in `causes` a failed read left nothing
+    /// and the user must act, and `kept_used` holds kept readings that count what is used, one with "?". The names are the scenes' own (schema/app-cli/surfaces/scenes.json).
     private static let captureScenes = ["normal", "used_up", "used_up_unknown", "paid_use", "unreadable", "old", "months", "twins",
                                         "eight", "nine", "empty", "peak", "counted_used", "peak_third", "spent_today", "all_hidden",
-                                        "loading", "causes"]
+                                        "loading", "causes", "kept_used"]
 
     /// The pictures of the design capture scenario `widget-medium-face` (desktop/native/tools/ci/design-capture-registry.json),
     /// at the three sizes. The app gets one scene's readings and its finished rows through its normal entry.
@@ -794,7 +859,7 @@ import XCTest
         _ = try await settings.update { p in
             p.showDock = true; p.dockEdge = .right; p.size = size; p.language = language
             p.te.appearance = appearance; p.showPercentages = true
-            if name == "counted_used" { p.percentageMode = .used }
+            if ["counted_used", "kept_used"].contains(name) { p.percentageMode = .used }
             // The engine's own order, so the tiles stand as in the scene and the same ones are behind "+N".
             p.subscriptions = DockSubscriptionPreferences(order: shown + hidden)
             for _ in 0..<16 { p.onboarding.next() }

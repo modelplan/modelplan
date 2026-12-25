@@ -24,9 +24,9 @@ struct TEWidgetTileLayout: Equatable {
         /// Three dots in place of a figure while a tile waits for its first reading.
         case dots
         case bar
-        /// The word under the figure of a tile in paid use, in place of its bar, and under an amount of money.
+        /// The word under the figure of a tile without a bar, left as the figure.
         case under
-        /// Under the number, over the full width, where a tile has no bar.
+        /// The word of a tile that has no mark, in the middle.
         case foot
         /// A tile that is no subscription: "+2", and "+" or "—" over its word.
         case count, sign
@@ -39,22 +39,22 @@ struct TEWidgetTileLayout: Equatable {
 
     /// The lines of a state, from the mark down. There is room for two words beside the mark, for one at small. A twin's plan
     /// word comes first, so the reset gives way at large and the window at small. While the figure counts what is used, that
-    /// word stands under the window, or under a twin's plan word, at every size.
+    /// word stands under the window or "old", or under a twin's plan word, at every size.
     static func lines(_ tile: WireSurfaceTile, twin: Bool, counted: Bool = false) -> [Line] {
-        let beside = twin ? [Line(part: .plan), Line(part: .label, from: .medium)] : [Line(part: .label)]
+        let beside = counted ? [Line(part: twin ? .plan : .label), Line(part: .counted)]
+            : twin ? [Line(part: .plan), Line(part: .label, from: .medium)] : [Line(part: .label)]
         switch tile {
         case .normal:
-            let words = counted ? [Line(part: twin ? .plan : .label), Line(part: .counted)]
-                : twin ? beside : beside + [Line(part: .reset, from: .large)]
+            let words = counted || twin ? beside : beside + [Line(part: .reset, from: .large)]
             return [Line(part: .mark)] + words + [Line(part: .number), Line(part: .badge), Line(part: .bar)]
         case .usedUp: return [Line(part: .mark)] + beside + [Line(part: .number), Line(part: .bar)]
         case .paidUse:
             return [Line(part: .mark)] + beside + [Line(part: .number), Line(part: .under)]
         case .amount: return [Line(part: .mark)] + (twin ? [Line(part: .plan)] : []) + [Line(part: .number), Line(part: .under)]
         case .kept: return [Line(part: .mark)] + beside + [Line(part: .number), Line(part: .badge), Line(part: .bar)]
-        case .unreadable: return [Line(part: .mark), Line(part: .number), Line(part: .badge), Line(part: .foot)]
-        case .nothing: return [Line(part: .mark), Line(part: .number), Line(part: .foot)]
-        case .reading: return [Line(part: .mark), Line(part: .dots), Line(part: .foot)]
+        case .unreadable: return [Line(part: .mark), Line(part: .number), Line(part: .badge), Line(part: .under)]
+        case .nothing: return [Line(part: .mark), Line(part: .number), Line(part: .under)]
+        case .reading: return [Line(part: .mark), Line(part: .dots), Line(part: .under)]
         case .rest: return [Line(part: .count)]
         case .add: return [Line(part: .sign), Line(part: .foot)]
         case .unknown: return []
@@ -87,6 +87,14 @@ struct TEWidgetTileLayout: Equatable {
         }
     }
 
+    /// The word under the figure: a tile without a reading has no word beside its mark, so its one word stands here.
+    static func under(_ row: WireSurfaceRow) -> RowsText {
+        switch row.tile {
+        case .unreadable, .nothing, .reading: return row.label
+        default: return row.detail
+        }
+    }
+
     // MARK: Measures
 
     /// One line of text: its left edge, its baseline, its room and the sizes it may take, the largest first.
@@ -103,7 +111,7 @@ struct TEWidgetTileLayout: Equatable {
     let caption: Text, upperCaption: Text, lowerCaption: Text
     let upperBesideLamp: CGFloat
     /// `numberOverLine` stands over the word under it (`under`), as an amount does.
-    let number: Text, numberOverFoot: Text, numberOverLine: Text
+    let number: Text, numberOverLine: Text
     /// An amount of money, which has no unit.
     let amount: Text
     let unitSize: CGFloat, unitGap: CGFloat
@@ -141,7 +149,6 @@ struct TEWidgetTileLayout: Equatable {
 
         let left = m(6), room = m(48)
         number = Text(x: left, baseline: m(41), width: room, sizes: sizes([19, 17, 15, 13]))
-        numberOverFoot = Text(x: left, baseline: m(36), width: room, sizes: sizes([19, 17, 15, 13]))
         // Over the word under it a figure stands one point higher than over a bar.
         numberOverLine = Text(x: left, baseline: m(40), width: room, sizes: number.sizes)
         // Exception: the room of an amount is 40, 46 and 52 points, as decided.
@@ -156,7 +163,7 @@ struct TEWidgetTileLayout: Equatable {
         barGap = 1
         bar = CGRect(x: left, y: m(45.5), width: by(12 * 3 - 1, 44, 12 * 4 - 1), height: 3)
         under = Text(x: left, baseline: m(50), width: room, sizes: sizes([9, 8]))
-        foot = Text(x: 2, baseline: m(51), width: side - 4, sizes: sizes([11, 10, 9]))
+        foot = Text(x: 2, baseline: m(51), width: side - 4, sizes: sizes([10, 9]))
         // Exception: "+N" is 16 points at every size, in the middle of the tile.
         count = Text(x: 0, baseline: side / 2 + 6, width: side, sizes: [16])
         sign = Text(x: 0, baseline: m(33), width: side, sizes: sizes([19]))
@@ -167,12 +174,11 @@ struct TEWidgetTileLayout: Equatable {
         switch Size(side: side) { case .small: return small; case .medium: return medium; case .large: return large }
     }
 
-    /// Where the figure of a tile stands. It gives way to a foot under it, and to a badge after it.
+    /// Where the figure of a tile stands. It gives way to a word under it, and to a badge after it.
     func number(_ row: WireSurfaceRow) -> Text {
         let place: Text
         switch row.tile {
-        case .paidUse: place = numberOverLine
-        case .unreadable, .nothing: place = numberOverFoot
+        case .paidUse, .unreadable, .nothing: place = numberOverLine
         case .amount: place = amount
         // A wallet's amount that a failed read left has no unit either.
         case .kept: place = row.unit.en.isEmpty ? amount : number

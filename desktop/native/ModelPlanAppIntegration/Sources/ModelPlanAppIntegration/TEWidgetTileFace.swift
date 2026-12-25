@@ -113,7 +113,7 @@ import ModelPlanWire
                 guard let bar = row.bar else { break }
                 ink.tileBar(lit: bar.lit, needle: bar.needle, fill: moment.fill, peak: row.peak, in: at.bar.offsetBy(dx: x, dy: y),
                             gap: at.barGap, ink: color)
-            case .under: write(words(row.detail), at.under)
+            case .under: write(words(TEWidgetTileLayout.under(row)), at.under)
             case .foot: write(words(row.label), at.foot, align: .center)
             case .count: write(words(row.value), at.count, color: TEQuotaInk.light, bold: true, align: .center)
             case .sign: write(words(row.value), at.sign, align: .center)

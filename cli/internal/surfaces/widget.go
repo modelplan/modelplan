@@ -111,6 +111,13 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		}
 		return row
 	}
+	// counts gives the row the word for its percentage while the numbers count what is used, on a kept row too.
+	counts := func() {
+		if b.in.Params.Basis == wire.SurfaceBasisUsed {
+			counted := text("已用", "used")
+			row.Counted = &counted
+		}
+	}
 	failed := m.State == rows.QuotaStateFailed
 	balance := m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil && *m.account.Credits.Balance >= 0
 	switch {
@@ -153,6 +160,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		// The kept number, without the time left: nobody knows whether the window has started again since.
 		row.Value, row.Unit = b.number(m.window)
 		row.Bar.Needle = nil
+		counts()
 		return old(wire.SurfaceTileKept)
 	}
 	short := widgetWords(*m.window)
@@ -168,10 +176,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		row.Detail = text("超额", "Overage")
 	} else {
 		row.Tile, row.Label, row.LabelLong = wire.SurfaceTileNormal, short, short // the bar says "left" (#2088)
-		if b.in.Params.Basis == wire.SurfaceBasisUsed {
-			counted := text("已用", "used")
-			row.Counted = &counted
-		}
+		counts()
 		row.Value, row.Unit = b.number(m.window)
 		if at := m.window.ResetsAt; at != nil && at.After(b.in.Now) {
 			value, unit := b.whole(*at)
@@ -184,7 +189,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		}
 	}
 	if m.old() {
-		row.Reset, row.Counted = nil, nil
+		row.Reset = nil
 		return old(wire.SurfaceTileKept)
 	}
 	return row
@@ -195,7 +200,7 @@ func (b *builder) widgetRest(list []member) wire.SurfaceRow {
 	lowest, risk := behind(list)
 	value, unit := lowestText(lowest)
 	row := wire.SurfaceRow{Kind: wire.SurfaceRowRest, Tile: wire.SurfaceTileRest, Name: text("其余", "more"), Label: text("其余", "more"), LabelLong: text("其余", "more"),
-		Value: same("+" + strconv.Itoa(len(list))), Detail: plus(text("最低 ", "low "), value, unit), Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue}
+		Value: same("+" + strconv.Itoa(len(list))), Detail: plus(text("最少剩 ", "least left "), value, unit), Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue}
 	if risk {
 		row.Mark = wire.SurfaceMarkInverted
 	}

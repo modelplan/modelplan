@@ -144,20 +144,21 @@ import ModelPlanWire
     }
 
     /// Opens the Deck.
-    func chevron(x: CGFloat, baseline: CGFloat) {
+    func chevron(x: CGFloat, baseline: CGFloat, lit: Bool = false) {
         let path = NSBezierPath()
         path.move(to: CGPoint(x: x, y: baseline - 8))
         path.line(to: CGPoint(x: x + 3.2, y: baseline - 4.8))
         path.line(to: CGPoint(x: x, y: baseline - 1.6))
         path.lineWidth = 1.4
-        Self.muted.setStroke()
+        (lit ? Self.light : Self.muted).setStroke()
         path.stroke()
     }
 
     // MARK: Bar and lamp
 
     /// Twelve segments; the needle stands in the segment of the time still ahead and is always white.
-    func bar(_ bar: WireSurfaceBar, in rect: CGRect, lit: NSColor) {
+    /// `reach` is how far it stands out above and below.
+    func bar(_ bar: WireSurfaceBar, in rect: CGRect, lit: NSColor, reach: CGFloat = 2) {
         let gap: CGFloat = 1.8
         let cell = (rect.width - 11 * gap) / 12
         for index in 0..<12 {
@@ -166,8 +167,23 @@ import ModelPlanWire
         }
         guard let needle = bar.needle, needle.isFinite else { return }
         let index = CGFloat((min(1, max(0, needle)) * 11).rounded())
-        fill(CGRect(x: rect.minX + index * (cell + gap) + cell / 2 - 0.75, y: rect.minY - 2, width: 1.5, height: rect.height + 4),
+        fill(CGRect(x: rect.minX + index * (cell + gap) + cell / 2 - 0.75, y: rect.minY - reach, width: 1.5, height: rect.height + 2 * reach),
              Self.light)
+    }
+
+    /// An announced reset that is not confirmed yet: a hollow diamond.
+    func diamond(center: CGPoint) {
+        let path = NSBezierPath()
+        path.move(to: CGPoint(x: center.x, y: center.y - 3.5))
+        path.line(to: CGPoint(x: center.x + 3.5, y: center.y))
+        path.line(to: CGPoint(x: center.x, y: center.y + 3.5))
+        path.line(to: CGPoint(x: center.x - 3.5, y: center.y))
+        path.close()
+        NSColor.black.setFill()
+        path.fill()
+        path.lineWidth = 1
+        Self.light.setStroke()
+        path.stroke()
     }
 
     // MARK: Widget tile
@@ -205,13 +221,14 @@ import ModelPlanWire
         fill(tick, ink)
     }
 
-    private func hatch(_ rect: CGRect) {
+    /// The hatching of a peak: over the unlit segments of a tile's bar, and dark over a lane of the Glance.
+    func hatch(_ rect: CGRect, color: NSColor? = nil, width: CGFloat = 0.75, step: CGFloat = 2) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
         context.clip(to: rect)
-        context.setStrokeColor(Self.light.withAlphaComponent(0.7).cgColor)
-        context.setLineWidth(0.75)
-        for x in stride(from: rect.minX - rect.height, to: rect.maxX, by: 2) {
+        context.setStrokeColor((color ?? Self.light.withAlphaComponent(0.7)).cgColor)
+        context.setLineWidth(width)
+        for x in stride(from: rect.minX - rect.height, to: rect.maxX, by: step) {
             context.move(to: CGPoint(x: x, y: rect.maxY))
             context.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
         }
@@ -219,13 +236,14 @@ import ModelPlanWire
         context.restoreGState()
     }
 
-    func lamp(center: CGPoint, lit: Bool, dark: Bool) {
+    func lamp(center: CGPoint, lit: Bool, dark: Bool, color: NSColor? = nil) {
+        let color = color ?? Self.light
         let rect = CGRect(x: center.x - 1.5, y: center.y - 1.5, width: 3, height: 3)
         if lit {
-            NSGradient(starting: Self.light.withAlphaComponent(0.5), ending: Self.light.withAlphaComponent(0))?
+            NSGradient(starting: color.withAlphaComponent(0.5), ending: color.withAlphaComponent(0))?
                 .draw(in: NSBezierPath(ovalIn: rect.insetBy(dx: -4, dy: -4)), relativeCenterPosition: .zero)
         }
-        (lit ? Self.light : dark ? Self.rgb(52, 54, 58) : NSColor(white: 0, alpha: 0.1)).setFill()
+        (lit ? color : dark ? Self.rgb(52, 54, 58) : NSColor(white: 0, alpha: 0.1)).setFill()
         NSBezierPath(ovalIn: rect).fill()
     }
 }

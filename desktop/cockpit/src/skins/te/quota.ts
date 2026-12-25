@@ -115,7 +115,8 @@ function planDisplay(display: WireQuotaDisplay, windows: readonly QuotaWindow[])
   if (!count.length) return cells === display.cells ? display : { ...display, cells, tightestWindowId };
   // A count alone says nothing about the plan: neither available nor used up.
   if (!plan.length) return { ...display, cells, tightestWindowId, limitingWindowId: undefined, available: false, readingUsable: false,
-    state: ['used_up', 'runs_out'].includes(display.state) ? 'normal' : display.state, availabilityNotice: undefined };
+    state: ['used_up', 'runs_out'].includes(display.state) ? 'normal' : display.state, availabilityNotice: undefined,
+    headline: isCount(display.headline?.windowId) ? undefined : display.headline };
   const limit = plan.find(window => !window.full);
   const limitingWindowId = isCount(display.limitingWindowId) ? limit?.wire.id : display.limitingWindowId;
   const available = display.available || display.readingUsable && plan.every(window => window.full || window.remaining! > 0);
@@ -192,6 +193,9 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
 export const lapsesAt = (window: QuotaWindow): number =>
   window.wire.role === 'other' && window.wire.expiresAt && !window.wire.resetsAt ? time(window.wire.expiresAt) : Infinity;
 
+/** #3206: the engine's headline when one subscription is in view and it has no plan window to speak of. Go picks the
+ *  quota and writes the words. */
+export const headlineOf = (scope: readonly QuotaRow[]) => scope.length === 1 ? scope[0]!.display.headline : undefined;
 /** A quota of the whole plan: not one of a model or a pool, and not ZCode's MCP call count. */
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire) && !mcpCount(window.wire);
 

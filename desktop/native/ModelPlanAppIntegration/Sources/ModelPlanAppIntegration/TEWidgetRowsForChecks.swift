@@ -73,7 +73,7 @@ import ModelPlanWire
         default: word = window
         }
         let empty = try RowsText(en: "", zh: ""), label = try RowsText(en: word.1, zh: word.0)
-        let counted = tile == .normal && reading.clockShowsElapsed ? try RowsText(en: "used", zh: "已用") : nil
+        let counted = counts && left != nil && reading.clockShowsElapsed ? try RowsText(en: "used", zh: "已用") : nil
         let under = tile == .paidUse ? try RowsText(en: "Overage", zh: "超额") : empty
         let unit = try RowsText(en: counts ? "%" : "", zh: counts ? "%" : "")
         let bar = tile == .unreadable || tile == .reading ? nil

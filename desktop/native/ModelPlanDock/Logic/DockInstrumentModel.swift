@@ -51,6 +51,15 @@ public struct DockWorkingSignal: Sendable {
         self.observedInFlight=observedInFlight;self.expiresAt=expiresAt
     }
 }
+/// #3206: the engine's headline of a card with no plan window to speak of. Go picks the window and writes the words.
+public struct DockHeadline: Equatable, Sendable {
+    public let windowID: String, text: String
+    public let kept: Bool, usedUp: Bool
+    public init(windowID: String, text: String, kept: Bool, usedUp: Bool) {
+        self.windowID = windowID; self.text = text; self.kept = kept; self.usedUp = usedUp
+    }
+}
+
 public struct DockInstrumentInput: Sendable {
     public var id: String, name: String, alias: String?, vendorResourceKey: String?
     public var duplicateAccountTag:Int?
@@ -69,6 +78,7 @@ public struct DockInstrumentInput: Sendable {
     public var fullWindowIDs: Set<String> = []
     /// D661: the Go display verdict for the widget dial.
     public var engineBindingWindowID: String?
+    public var headline: DockHeadline?
     /// Legacy engine fallback when the wire has no display verdict.
     public var selectionMemory: DockWindowSelectionMemory?
     /// Window tag language (D661a A1).

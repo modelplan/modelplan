@@ -10,7 +10,9 @@ import ModelPlanWire
 
 /// Issue #3020: the native widget, its hover card and the auto-hide strip, put into states of
 /// desktop/tests/shared/states/widget.json through the normal entry (real store, real provider, real host). The words
-/// are read from the table. A row where main differs is a strict expected failure naming the change that repairs it.
+/// are read from the table. A table may go ahead of the code: a row whose code_differs ends in "[differs: native]" must
+/// then fail in one of its comparisons, and a test that meets such a row in full is red until the tag is deleted. The
+/// table is the only place that says so (#3357). A new row without a scene here says "no scene yet" in code_differs.
 /// There is no native Glance face on main (the Glance window hosts the web page), so glance.json is covered by the
 /// browser spec te-glance-states.spec.mjs. Headless: no window.
 /// Reference: Pulse (qunqin24/Pulse) for the ring, the hover card and the auto-hide strip.
@@ -24,6 +26,8 @@ import ModelPlanWire
     private let languages: [SettingsLanguage] = [.english, .chinese]
     /// The widget strings read last, shown when a check fails.
     private var lastPainted: [String] = []
+    /// The rows tagged for the native side that this test checked, each with whether a comparison has failed.
+    private var unmet: [String: Bool] = [:]
 
     // MARK: - Rows covered and rows left out
 
@@ -60,7 +64,9 @@ import ModelPlanWire
 
     func testEveryWidgetRowIsCoveredOrLeftOutWithAReason() throws {
         let ids = try table().map(\.id)
-        XCTAssertEqual(Set(ids), Self.covered.union(Self.leftOut.keys))
+        let listed = Self.covered.union(Self.leftOut.keys)
+        let sceneless = try table().filter { $0.code_differs?.contains("no scene yet") == true }.map(\.id)
+        XCTAssertEqual(Set(ids), listed.union(sceneless))
         XCTAssertTrue(Self.covered.isDisjoint(with: Self.leftOut.keys))
     }
 
@@ -90,7 +96,7 @@ import ModelPlanWire
     func testTheTilesOfTheEnginesScenes() throws {
         for language in languages {
             let current = try painted(scene("normal"), language) + painted(scene("week_and_month"), language)
-            check("tile-current-s-m", language, repair: nil, try allLines(current, "tile-current-s-m", language))
+            check("tile-current-s-m", language, try allLines(current, "tile-current-s-m", language))
             let checks: [(String, WireSurface, CGFloat)] = try [
                 ("tile-current-l", scene("eight"), 64), ("tile-run-out", scene("normal"), 56),
                 ("tile-used-up", scene("used_up"), 56), ("tile-used-up-unknown", scene("used_up_unknown"), 56),
@@ -104,10 +110,10 @@ import ModelPlanWire
             for (id, surface, side) in checks {
                 let lines = try painted(surface, language, side: side)
                 let holds = try id == "widget-twins" ? contains(lines.joined(separator: "\n"), id, language) : allLines(lines, id, language)
-                check(id, language, repair: nil, holds)
+                check(id, language, holds)
             }
             let spent = try painted(scene("spent_today"), language).joined(separator: "\n")
-            check("tile-paid-api", language, repair: nil, try contains(spent, "tile-paid-api", language))
+            check("tile-paid-api", language, try contains(spent, "tile-paid-api", language))
         }
     }
 
@@ -128,20 +134,20 @@ import ModelPlanWire
             for _ in 0..<500 where lost.view.teTilesForChecks.count != 2 || lost.view.teTilesForChecks.last?.strip != .unreadable {
                 try await Task.sleep(for: .milliseconds(10))
             }
-            check("tile-failed-must-act-no-reading", language, repair: nil,
+            check("tile-failed-must-act-no-reading", language,
                   try allLines(try painted(lost), "tile-failed-must-act-no-reading", language))
 
             let silent = try await launch([healthy, Sub(name: "Beta", windows: [.init(.week)], state: "failed",
                                                         value: "none", failure: "network")], language: language)
             XCTAssertNotNil(silent.view.presentedReadingsForChecks[ref(0)])
-            check("tile-failed-nothing-to-show", language, repair: nil,
+            check("tile-failed-nothing-to-show", language,
                   silent.view.presentedReadingsForChecks[ref(1)] == nil)
 
             let unallowed = try await launch([healthy, Sub(name: "Beta", windows: [.init(.week)], state: "needs_consent",
                                                            value: "none", consent: "unset")], language: language)
             XCTAssertNotNil(unallowed.view.presentedReadingsForChecks[ref(0)])
             // The tool has no account and so no ref of its own: the allowed tool's cell must be the only one.
-            check("tile-no-consent", language, repair: nil, Array(unallowed.view.presentedReadingsForChecks.keys) == [ref(0)])
+            check("tile-no-consent", language, Array(unallowed.view.presentedReadingsForChecks.keys) == [ref(0)])
         }
     }
 
@@ -153,12 +159,12 @@ import ModelPlanWire
                                        language: language)
             XCTAssertEqual(one.view.presentedReadingsForChecks.count, 1)
             let oneWords = try painted(one).joined()
-            check("widget-one", language, repair: nil, !oneWords.contains("—"))
+            check("widget-one", language, !oneWords.contains("—"))
 
             let many = try await launch([62.0, 41, 23].enumerated().map { index, left in
                 Sub(name: "Sub\(index)", windows: [.init(.week, left: left, resetIn: 367_200)])
             }, language: language)
-            check("widget-many", language, repair: nil, many.view.presentedReadingsForChecks.count == 3)
+            check("widget-many", language, many.view.presentedReadingsForChecks.count == 3)
 
             let crowd = try await launch((0..<9).map { index in
                 Sub(name: "Sub\(index)", windows: [.init(.week, left: 62, resetIn: 367_200)])
@@ -166,7 +172,7 @@ import ModelPlanWire
             let children = (crowd.view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             let more = try XCTUnwrap(children.first { $0.accessibilityIdentifier() == "dock.overflow" })
             XCTAssertEqual(more.accessibilityValue() as? String, "2")
-            check("widget-overflow", language, repair: nil,
+            check("widget-overflow", language,
                   try contains(try painted(crowd).joined(separator: "\n"), "widget-overflow", language))
         }
     }
@@ -175,13 +181,13 @@ import ModelPlanWire
         for language in languages {
             let none = try await launch([], language: language)
             XCTAssertNotNil(try none.app.composition.dock.emptyCardContent(), "the widget is in its empty state")
-            check("widget-none", language, repair: nil, try allLines(try painted(none), "widget-none", language))
+            check("widget-none", language, try allLines(try painted(none), "widget-none", language))
             let emptyCard = try none.app.composition.dock.emptyCardContent()
-            check("card-suppressed", language, repair: "follow-up of #3020", emptyCard == nil)
+            check("card-suppressed", language, emptyCard == nil)
 
             let busy = try await launch([], language: language, delivers: false)
             XCTAssertNotNil(try busy.app.composition.dock.emptyCardContent(), "the widget is in its empty state")
-            check("widget-reading", language, repair: nil,
+            check("widget-reading", language,
                   try allLines(try painted(busy), "widget-reading", language))
         }
     }
@@ -194,7 +200,7 @@ import ModelPlanWire
                                            language: language)
             let currentCard = try card(current, 0)
             XCTAssertTrue(currentCard.rows.contains { $0.value == "34%" })
-            check("card-current", language, repair: "#3051",
+            check("card-current", language,
                   try contains(text(currentCard), "card-current", language))
 
             let several = try await launch([Sub(name: "Codex", windows: [
@@ -207,7 +213,7 @@ import ModelPlanWire
             let fields = text(severalCard).components(separatedBy: "\n").map { plain($0) }
             let names = try parts("card-all-windows", language)[0]
             let rest = try contains(text(severalCard), "card-all-windows", language)
-            check("card-all-windows", language, repair: "#3051",
+            check("card-all-windows", language,
                   names.allSatisfy { fields.contains(plain($0)) } && rest)
 
             let held = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 367_200)],
@@ -215,18 +221,18 @@ import ModelPlanWire
             let heldCard = try card(held, 0)
             let reserve = try XCTUnwrap(heldCard.rows.first { $0.id == "reserve" })
             // The card draws the count and the expiry as one line with a dot between them (#2088).
-            check("card-reserve", language, repair: nil, try contains(
+            check("card-reserve", language, try contains(
                 reserve.label + "\n" + reserve.value + " · " + reserve.detail, "card-reserve", language))
 
             let early = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 30, resetIn: 366_600)],
                                               runOutIn: 190_200)], language: language)
             XCTAssertNotNil(try reading(early, 0).widgetRunOutAt)
-            check("card-run-out", language, repair: nil,
+            check("card-run-out", language,
                   try contains(text(try card(early, 0)), "card-run-out", language))
 
             let monthly = try await launch([Sub(name: "Codex", windows: [.init(.month, left: 60, resetIn: 1_036_800)])],
                                            language: language)
-            check("card-monthly-only", language, repair: "#3051",
+            check("card-monthly-only", language,
                   try contains(text(try card(monthly, 0)), "card-monthly-only", language))
         }
     }
@@ -238,11 +244,11 @@ import ModelPlanWire
             let usedCard = try card(used, 0)
             // #2088: a window with nothing left says so in a word on its row.
             XCTAssertTrue(usedCard.rows.contains { $0.value == (language == .english ? "used" : "用完") })
-            check("card-used-up", language, repair: nil, try contains(text(usedCard), "card-used-up", language))
+            check("card-used-up", language, try contains(text(usedCard), "card-used-up", language))
 
             let unknown = try await launch([Sub(name: "Codex", windows: [.init(.week, left: 0, resetIn: nil)])],
                                            language: language)
-            check("card-used-up-unknown", language, repair: nil,
+            check("card-used-up-unknown", language,
                   try contains(text(try card(unknown, 0)), "card-used-up-unknown", language))
 
             let over = try await launch([Sub(name: "Codex", windows: [
@@ -252,13 +258,13 @@ import ModelPlanWire
             XCTAssertTrue(try contains(text(overCard), "card-overage", language))
             // The design has no advice line; main's first line says what is available now.
             let headline = overCard.rows.first?.value ?? ""
-            check("card-overage", language, repair: "follow-up of #3020",
+            check("card-overage", language,
                   try parts("card-overage", language).joined().contains(headline))
 
             let wallet = try await launch([Sub(name: "Wallet", windows: [], balance: 12.5)], language: language)
             let walletCard = try card(wallet, 0)
             XCTAssertTrue(text(walletCard).contains("12.50"))
-            check("card-prepaid", language, repair: "#3051", try contains(text(walletCard), "card-prepaid", language))
+            check("card-prepaid", language, try contains(text(walletCard), "card-prepaid", language))
         }
     }
 
@@ -270,16 +276,16 @@ import ModelPlanWire
                                             age: 1_500)], language: language)
             let oldCard = try card(old, 0)
             XCTAssertTrue(oldCard.rows.contains { $0.value == "34%" })
-            check("card-old", language, repair: nil, try contains(text(oldCard), "card-old", language))
+            check("card-old", language, try contains(text(oldCard), "card-old", language))
 
             let network = try await launch([Sub(name: "Codex", windows: [week], state: "failed", value: "retained",
                                                 age: 4_800, failure: "network")], language: language)
-            check("card-failed-no-action-kept", language, repair: "#3051",
+            check("card-failed-no-action-kept", language,
                   try contains(text(try card(network, 0)), "card-failed-no-action-kept", language))
 
             let expired = try await launch([Sub(name: "Gemini", windows: [week], state: "failed", value: "retained",
                                                 age: 4_800, failure: "login_expired")], language: language)
-            check("card-failed-must-act-kept", language, repair: "#3051",
+            check("card-failed-must-act-kept", language,
                   try contains(text(try card(expired, 0)), "card-failed-must-act-kept", language))
 
             let gone = try await launch([healthy, Sub(name: "Gemini", windows: [.init(.week)], state: "failed",
@@ -287,7 +293,7 @@ import ModelPlanWire
                                         readBefore: [healthy, Sub(name: "Gemini", windows: healthy.windows)])
             XCTAssertNotNil(try gone.app.composition.dock.cardContent(for: ref(0), at: now))
             let missing = try gone.app.composition.dock.cardContent(for: ref(1), at: now)
-            check("card-failed-must-act-no-reading", language, repair: "follow-up of #3020", missing != nil)
+            check("card-failed-must-act-no-reading", language, missing != nil)
         }
     }
 
@@ -308,12 +314,12 @@ import ModelPlanWire
                     .joined(separator: "\n")
             }
             let running = try spoken(scene("normal", [("64%", "34%"), ("4d 3h", "4d 14h"), ("4天3时", "4天14时")]))
-            check("a11y-cell", language, repair: nil, try contains(running, "a11y-cell", language))
+            check("a11y-cell", language, try contains(running, "a11y-cell", language))
 
             let both = plain(try spoken(scene("normal", [("2d 5h", "1d 2h"), ("2天5时", "1天2时")])) + spoken(scene("used_up")))
             // The table lists five examples; these two tiles show the run-out and the used-up one.
             let expected = try parts("a11y-cell-states", language).prefix(2).flatMap { $0 }
-            check("a11y-cell-states", language, repair: nil, expected.allSatisfy { both.contains(plain($0)) })
+            check("a11y-cell-states", language, expected.allSatisfy { both.contains(plain($0)) })
         }
     }
 
@@ -341,23 +347,16 @@ import ModelPlanWire
                 let label = plain(strip.accessibilityLabel() ?? "")
                 XCTAssertFalse(label.isEmpty)
                 let holds = try contains(label, state.id, language)
-                // What still differs from the table. The strip is spoken as Quota Bar, the table says Widget (#3051). The
-                // unread count reaches the widget through the status item, which this setup does not install.
-                let repair: String?
-                switch state.id {
-                case "strip-keyboard-focus": repair = "#3051"
-                case "strip-unread", "strip-label": repair = "follow-up of #3020"
-                default: repair = nil
-                }
-                check(state.id, language, repair: repair,
-                      holds && (state.id != "strip-keyboard-focus" || strip.acceptsFirstResponder))
+                // The strip is spoken as Quota Bar, the table says Widget (#3051). The unread count reaches the widget
+                // through the status item, which this setup does not install.
+                check(state.id, language, holds && (state.id != "strip-keyboard-focus" || strip.acceptsFirstResponder))
                 XCTAssertTrue(strip.accessibilityPerformPress(), state.id)
                 XCTAssertEqual(scene.app.composition.dock.edgePresentation?.state, .expanded, state.id)
             }
             let old = try await launch([Sub(name: "Alpha", windows: [.init(.week, left: 34, resetIn: 367_200)],
                                             state: "stale", value: "retained", age: 1_800)],
                                        language: language, autoHide: true)
-            check("strip-old", language, repair: nil,
+            check("strip-old", language,
                   try sliver(old).quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil })
             XCTAssertEqual(try sliver(old).teStrip?.marks, [], "an old reading has no mark")
         }
@@ -365,7 +364,7 @@ import ModelPlanWire
 
     // MARK: - Table
 
-    private struct TableRow: Decodable { let id: String, zh: String, en: String }
+    private struct TableRow: Decodable { let id: String, zh: String, en: String, code_differs: String? }
 
     private func table() throws -> [TableRow] {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -409,13 +408,22 @@ import ModelPlanWire
         }
     }
 
-    private func check(_ id: String, _ language: SettingsLanguage, repair: String?, _ holds: Bool) {
+    /// The one place that reads a row's mark. A tagged row is judged at the end of the test, over everything that was
+    /// compared with it: at least one comparison, in either language, has to fail.
+    private func check(_ id: String, _ language: SettingsLanguage, _ holds: Bool) {
         let name = "\(id) [\(language.rawValue)]"
-        if let repair {
-            XCTExpectFailure("\(name): \(repair)") { XCTAssertTrue(holds, name) }
-        } else {
+        let mark = (try? table())?.first { $0.id == id }?.code_differs ?? ""
+        guard mark.range(of: #"\[differs: [a-z, ]*native[a-z, ]*\]$"#, options: .regularExpression) != nil else {
             XCTAssertTrue(holds, "\(name); widget painted \(lastPainted)")
+            return
         }
+        if unmet[id] == nil {
+            addTeardownBlock { @MainActor [weak self] in
+                XCTAssertTrue(self?.unmet[id] == true,
+                              "\(id): main meets the row: delete the mark ([differs: native] in its code_differs)")
+            }
+        }
+        unmet[id] = unmet[id] == true || !holds
     }
 
     // MARK: - Reading the faces

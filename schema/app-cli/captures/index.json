@@ -466,6 +466,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "headline",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -476,6 +484,16 @@
         "order",
         "cells",
         "windows"
+      ]
+    },
+    {
+      "file": "RowsQuotaHeadline.json",
+      "type": "RowsQuotaHeadline",
+      "optional": [],
+      "required": [
+        "windowId",
+        "state",
+        "text"
       ]
     },
     {
@@ -3722,6 +3740,22 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "noteDrops",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "subject",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "single",
           "omission": true,
           "null": false,
@@ -3739,6 +3773,14 @@
         },
         {
           "field": "lanesRest",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "peakLegend",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -3875,11 +3917,37 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "peaks",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
         "bands",
         "resets"
+      ]
+    },
+    {
+      "file": "WireSurfacePeak.json",
+      "type": "WireSurfacePeak",
+      "optional": [
+        {
+          "field": "until",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "from",
+        "tentative"
       ]
     },
     {
@@ -3983,6 +4051,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "tooltip",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -4043,11 +4119,31 @@
       ]
     },
     {
+      "file": "WireSurfaceSubject.json",
+      "type": "WireSurfaceSubject",
+      "optional": [],
+      "required": [
+        "memberId",
+        "name",
+        "rest",
+        "mark",
+        "spoken"
+      ]
+    },
+    {
       "file": "WireSurfaceWindow.json",
       "type": "WireSurfaceWindow",
       "optional": [
         {
           "field": "bar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "tooltip",
           "omission": true,
           "null": false,
           "wrongType": false,

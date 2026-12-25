@@ -189,7 +189,7 @@
     {
       "area": "entry-engine-dock-menu-application",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockMenuApplication.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,TEGlanceMount}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -606,14 +606,16 @@
     {
       "area": "te-glance",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry,TEAppearanceRule}.swift",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry,TEAppearanceRule,TEGlanceNativeContent,TEGlanceInteraction,TEGlanceMount}.swift",
         "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift"
       ],
       "classes": {
         "app-integration": [
           "TEGlanceCloseFocusTests",
+          "TEGlanceFaceTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests",
+          "TEGlanceNativeContentTests",
           "TEGlanceWindowTests"
         ]
       }
@@ -621,11 +623,12 @@
     {
       "area": "te-native-faces",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceFace,TEQuotaInk,TEWidgetTileFace,TEWidgetTileLayout}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceFace,TEQuotaInk,TEGlanceAlerts,TEWidgetTileFace,TEWidgetTileLayout}.swift"
       ],
       "classes": {
         "app-integration": [
           "TEGlanceFaceTests",
+          "TEGlanceNativeContentTests",
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
           "TEWidgetTileLayoutTests",

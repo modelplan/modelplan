@@ -107,15 +107,15 @@
           "reason": {
             "code": "stale_reading",
             "text": {
-              "en": "A retained reading is shown",
-              "zh": "正在显示保留的旧读数"
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
             }
           },
           "nextStep": {
             "action": "refresh",
             "text": {
-              "en": "Refresh when permitted",
-              "zh": "在允许时刷新"
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
             }
           },
           "accounts": [
@@ -737,15 +737,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             }
           }
@@ -1285,15 +1285,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             }
           }
@@ -1585,15 +1585,15 @@
           "reason": {
             "code": "stale_reading",
             "text": {
-              "en": "A retained reading is shown",
-              "zh": "正在显示保留的旧读数"
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
             }
           },
           "nextStep": {
             "action": "refresh",
             "text": {
-              "en": "Refresh when permitted",
-              "zh": "在允许时刷新"
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
             }
           },
           "accounts": [
@@ -2207,15 +2207,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             }
           }
@@ -2755,15 +2755,15 @@
             "reason": {
               "code": "stale_reading",
               "text": {
-                "en": "A retained reading is shown",
-                "zh": "正在显示保留的旧读数"
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh when permitted",
-                "zh": "在允许时刷新"
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
               }
             }
           }
@@ -3055,14 +3055,14 @@
             "code": "other",
             "text": {
               "en": "The reading could not be completed",
-              "zh": "无法完成读取"
+              "zh": "这次没读到"
             }
           },
           "nextStep": {
             "action": "refresh",
             "text": {
-              "en": "Refresh when permitted",
-              "zh": "在允许时刷新"
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
             }
           },
           "accounts": [],
@@ -3096,13 +3096,13 @@
         "reason": {
           "code": "no_dock_rows",
           "text": {
-            "en": "No Dock reading or available action yet",
-            "zh": "尚无 Dock 读数或可用操作"
+            "en": "No quota to show yet",
+            "zh": "还没有可显示的额度"
           }
         },
         "text": {
-          "en": "No Dock reading or available action yet",
-          "zh": "尚无 Dock 读数或可用操作"
+          "en": "No quota to show yet",
+          "zh": "还没有可显示的额度"
         },
         "nextStep": {
           "action": "open_settings_consent",

@@ -77,9 +77,14 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let fallback: Bool?
         /// What the app hands over from this step on, when a sign-in changed the Keychain item.
         let keychain: String?
+        /// How Settings names a subscription that left every surface (D943).
+        let settingsReason: String?
 
-        /// No reading of this route is still valid: the row names the cause and no number is left (#3099).
-        var showsNoNumber: Bool { state == "failed-no-valid-reading-must-act" }
+        /// A cause with nothing to do on a surface, such as signed out (D943): no surface has a row or a member
+        /// of the subscription, and Settings names why.
+        var onNoSurface: Bool { state == "failed-no-information-no-action" }
+        /// No reading of this route is still valid, so no number is left (#3099).
+        var showsNoNumber: Bool { state == "failed-no-valid-reading-must-act" || onNoSurface }
         var quota: Quota { Quota(percent: remainingPercent, byRole: remaining) }
     }
 
@@ -147,6 +152,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
             XCTAssertTrue(route.scope.hasPrefix(route.tool + "."), route.id)
             XCTAssertTrue(route.quota.isValid, route.id)
             for step in route.steps {
+                XCTAssertEqual(step.settingsReason != nil, step.onNoSurface,
+                               route.id + " " + step.answer + " names a Settings reason exactly when it leaves the surfaces")
                 if step.showsNoNumber {
                     XCTAssertTrue(step.quota.values.isEmpty && step.lastFailure != nil,
                                   route.id + " " + step.answer + " must name a cause and no number")
@@ -270,6 +277,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 XCTAssertGreaterThan(requests, 0, route.id + " must use the private credential channel")
             }
 
+            // The other tools' rows as the first reading had them: a signed-out tool must take none of them away (#3351).
+            let others = Set(application.composition.store.snapshot.rows?.projection.rows.map(\.id) ?? []).subtracting([route.tool])
             var lastReading: ShownCard?
             for step in route.steps {
                 // A step that keeps no number leaves no reading; the step after it continues from the last one.
@@ -289,7 +298,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 application = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
                 controller = application.scopeConsentEntry.controller
                 try await replay(step, of: route, after: before, in: application, root: root,
-                                 requests: requestsBeforeStart, fallbacks: fallbacksBeforeStart)
+                                 requests: requestsBeforeStart, fallbacks: fallbacksBeforeStart, others: others)
             }
 
             requestsBefore = try lineCount("journey-requests.log", in: root)
@@ -343,7 +352,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
     /// The app opens again after the reader's own waiting time, with the permission and the readings of the step before,
     /// and the vendor gives its next answer.
     private func replay(_ step: Step, of route: Route, after before: ShownCard, in application: EngineDockMenuApplication,
-                        root: URL, requests: Int, fallbacks: Int) async throws {
+                        root: URL, requests: Int, fallbacks: Int, others: Set<String>) async throws {
         let controller = application.scopeConsentEntry.controller
         let name = step.answer + " (" + step.state + ")"
         try await wait(route, name + ": permission kept", in: application, after: before) {
@@ -355,9 +364,20 @@ private actor JourneyCredentialAgent: CredentialAgent {
         }
         if step.showsNoNumber {
             try await wait(route, name + ": cause without a number", in: application, after: before) {
-                guard let row = self.readerRow(route, in: application) else { return false }
-                return row.state == .needsAction && row.reason.code.rawValue == step.lastFailure
-                    && !application.composition.accountMembers.members.contains { $0.rowID == route.tool && !$0.account.windows.isEmpty }
+                guard let row = self.readerRow(route, in: application), row.reason.code.rawValue == step.lastFailure else { return false }
+                let members = application.composition.accountMembers.members.filter { $0.rowID == route.tool }
+                // The engine keeps the row for the menu and Settings; a row that is gone from those too does not pass.
+                if step.onNoSurface { return members.isEmpty && !row.surfaces.contains(.dock) && row.surfaces.contains(.settings) }
+                return row.state == .needsAction && !members.contains { !$0.account.windows.isEmpty }
+            }
+            if step.onNoSurface {
+                XCTAssertEqual(readerRow(route, in: application)?.reason.text.en, step.settingsReason, name)
+                let present = Set(application.composition.store.snapshot.rows?.projection.rows.map(\.id) ?? [])
+                XCTAssertFalse(others.isEmpty, name + " must have other tools to keep")
+                XCTAssertEqual(others.subtracting(present), [], name + " took the rows of other tools away")
+                try await wait(route, name + ": Settings names the reason", in: application, after: before) {
+                    self.settingsLine(route, controller)?.hasPrefix(step.settingsReason ?? "") == true
+                }
             }
             try assertAsked(step, of: route, in: root, requests: requests, fallbacks: fallbacks, name)
             return
@@ -382,17 +402,24 @@ private actor JourneyCredentialAgent: CredentialAgent {
         if route.noAccount { XCTAssertNil(shown.member.subscriptionRef, name + " must name no account") }
         XCTAssertEqual(application.composition.accountMembers.members.filter { $0.rowID == route.tool }.count, 1, name)
         let conclusion = shown.card.rows.first { $0.id == "te.conclusion" }?.value ?? ""
-        // The language-server reply lists one quota per model and no plan-wide window. The card's headline speaks of
-        // plan-wide windows only, so on this route it names no window and no number; the rows carry them.
+        // The language-server reply lists one quota per model and no plan-wide window. The card's headline then speaks
+        // of the model with the least share left, under the name the engine gives it (#3206).
         let perModelOnly = route.id == "antigravity-language-server"
+        var leastName = "", leastLeft = 0
         if perModelOnly {
             XCTAssertTrue(shown.member.account.windows.allSatisfy { $0.modelScope != nil },
                           name + " is expected to read per-model windows only")
+            let least = try XCTUnwrap(shown.member.account.windows
+                .compactMap { window in window.remainingPercent.map { (window.label.en, $0) } }
+                .min { $0.1 < $1.1 }, name)
+            (leastName, leastLeft) = (least.0, Int(least.1.rounded()))
         }
         if step.lastFailure == nil {
             // A current reading says that quota is available or lasts, or, when it is used faster than its window
             // passes, when it runs out.
-            let current = perModelOnly ? "^No quota reading$"
+            let pattern = NSRegularExpression.escapedPattern(for: leastName)
+            let current = perModelOnly
+                ? "^(\(pattern) (lasts to its reset|\(leastLeft)% left)|! \(pattern) out ~.+ early)$"
                 : "^(Quota available|(5-hour|Weekly|Daily|Monthly|Extra) lasts to its reset"
                     + "|! (5-hour|Weekly|Daily|Monthly|Extra) out ~.+ early|Est\\. out in .+)$"
             XCTAssertNotNil(conclusion.range(of: current, options: .regularExpression),
@@ -401,7 +428,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             // The table's facts for a kept reading (card-old): the old number under its window's name, and in the
             // header the time it was read.
             if perModelOnly {
-                XCTAssertEqual(conclusion, "Last reading", name)
+                XCTAssertEqual(conclusion, "\(leastName) was \(leastLeft)%", name)
             } else {
                 let kept = shown.member.account.windows.compactMap { window -> String? in
                     guard let row = shown.card.rows.first(where: { $0.id == "quota:" + window.id }),
@@ -450,6 +477,13 @@ private actor JourneyCredentialAgent: CredentialAgent {
 
     private func readerRow(_ route: Route, in application: EngineDockMenuApplication) -> RowsRow? {
         application.composition.store.snapshot.rows?.projection.rows.first { $0.id == route.tool }
+    }
+
+    /// The line Settings draws for a tool without a subscription, composed as the Settings view composes it.
+    private func settingsLine(_ route: Route, _ controller: ScopeConsentController) -> String? {
+        SubscriptionRowModel.build(subscriptions: [], orderedIDs: [], hiddenIDs: [], tools: controller.settingsTools,
+            facts: controller.toolRowFacts, isReading: { controller.isToolReading($0) }, name: { SettingsText($0, $0) })
+            .row(forTool: route.tool)?.status.english
     }
 
     private func shownCard(_ route: Route, in application: EngineDockMenuApplication) -> ShownCard? {

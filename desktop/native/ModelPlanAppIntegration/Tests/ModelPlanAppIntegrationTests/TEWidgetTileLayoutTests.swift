@@ -8,7 +8,8 @@ import XCTest
 /// written out here and not taken from `TEWidgetTileLayout`, so a second place that decides by size fails.
 final class TEWidgetTileLayoutTests: XCTestCase {
     /// Every state at small, medium and large, from the mark down. `!` stands for the badge of a run-out or a failed read.
-    /// Counted as used, paid use, the amounts and the twins of large follow the design ruling on #3331.
+    /// Counted as used, paid use, the amounts and the twins of large follow the design ruling on #3331, a kept reading that
+    /// counts what is used and the word under a dash or the dots its second look.
     static let lines: [(state: WireSurfaceTile, twin: Bool, counted: Bool, small: String, medium: String, large: String)] = [
         (.normal, false, false, "mark label number ! bar", "mark label number ! bar", "mark label reset number ! bar"),
         (.normal, true, false, "mark plan number ! bar", "mark plan label number ! bar", "mark plan label number ! bar"),
@@ -22,9 +23,11 @@ final class TEWidgetTileLayoutTests: XCTestCase {
         (.amount, true, false, "mark plan number under", "mark plan number under", "mark plan number under"),
         (.kept, false, false, "mark label number ! bar", "mark label number ! bar", "mark label number ! bar"),
         (.kept, true, false, "mark plan number ! bar", "mark plan label number ! bar", "mark plan label number ! bar"),
-        (.unreadable, false, false, "mark number ! foot", "mark number ! foot", "mark number ! foot"),
-        (.nothing, false, false, "mark number foot", "mark number foot", "mark number foot"),
-        (.reading, false, false, "mark dots foot", "mark dots foot", "mark dots foot"),
+        (.kept, false, true, "mark label counted number ! bar", "mark label counted number ! bar", "mark label counted number ! bar"),
+        (.kept, true, true, "mark plan counted number ! bar", "mark plan counted number ! bar", "mark plan counted number ! bar"),
+        (.unreadable, false, false, "mark number ! under", "mark number ! under", "mark number ! under"),
+        (.nothing, false, false, "mark number under", "mark number under", "mark number under"),
+        (.reading, false, false, "mark dots under", "mark dots under", "mark dots under"),
         (.rest, false, false, "count", "count", "count"),
         (.add, false, false, "sign foot", "sign foot", "sign foot"),
     ]
@@ -60,16 +63,18 @@ final class TEWidgetTileLayoutTests: XCTestCase {
             XCTAssertFalse(Layout.parts(calm, size: size).contains(.badge))
             XCTAssertFalse(Layout.parts(try Self.row(.normal, twin: false), size: size, showsNumbers: false).contains(.number))
             // Without the figure nothing says what it counts: the lines are those of a tile that counts what is left.
-            for twin in [true, false] {
-                XCTAssertEqual(Layout.parts(try Self.row(.normal, twin: twin, counted: true), size: size, showsNumbers: false),
-                               Layout.parts(try Self.row(.normal, twin: twin), size: size, showsNumbers: false), "\(size)")
+            for state in [WireSurfaceTile.normal, .kept] {
+                for twin in [true, false] {
+                    XCTAssertEqual(Layout.parts(try Self.row(state, twin: twin, counted: true), size: size, showsNumbers: false),
+                                   Layout.parts(try Self.row(state, twin: twin), size: size, showsNumbers: false), "\(state) \(size)")
+                }
             }
             for state in [WireSurfaceTile.unreadable, .nothing] {
                 XCTAssertTrue(Layout.parts(try Self.row(state, twin: false), size: size, showsNumbers: false).contains(.number),
                               "a dash is no number")
             }
             let offline = try XCTUnwrap(WireOfflineSurfaces.loading.widget.rows.first)
-            XCTAssertEqual(Layout.parts(offline, size: size), [.dots, .foot], "no subscription, so no mark")
+            XCTAssertEqual(Layout.parts(offline, size: size), [.dots, .under], "no subscription, so no mark")
         }
     }
 
@@ -91,14 +96,13 @@ final class TEWidgetTileLayoutTests: XCTestCase {
         same("upper caption", \.upperCaption, text(23, 10, 23, [8]), text(27, 12, 27, [9, 8]), text(31, 14, 31, [10, 9]))
         same("lower caption", \.lowerCaption, text(23, 19, 23, [8]), text(27, 22, 27, [9, 8]), text(31, 25, 31, [10, 9]))
         same("number", \.number, text(5, 35, 41, [16, 15, 13, 11]), text(6, 41, 48, [19, 17, 15, 13]), text(7, 47, 55, [22, 19, 17, 15]))
-        same("number over a foot", \.numberOverFoot,
-             text(5, 31, 41, [16, 15, 13, 11]), text(6, 36, 48, [19, 17, 15, 13]), text(7, 41, 55, [22, 19, 17, 15]))
         // The three measures of the design ruling on #3331.
         same("number over a line", \.numberOverLine,
              text(5, 34, 41, [16, 15, 13, 11]), text(6, 40, 48, [19, 17, 15, 13]), text(7, 46, 55, [22, 19, 17, 15]))
         same("under", \.under, text(5, 43, 41, [8]), text(6, 50, 48, [9, 8]), text(7, 57, 55, [10, 9]))
         same("amount", \.amount, text(5, 34, 40, [13, 12, 11, 10, 9]), text(6, 40, 46, [15, 14, 13, 12, 11]), text(7, 46, 52, [17, 16, 15, 14, 13]))
-        same("foot", \.foot, text(2, 44, 44, [9, 8]), text(2, 51, 52, [11, 10, 9]), text(2, 58, 60, [13, 11, 10]))
+        // The second design look on #3331: the foot is for the tiles without a mark.
+        same("foot", \.foot, text(2, 44, 44, [9, 8]), text(2, 51, 52, [10, 9]), text(2, 58, 60, [11, 10]))
         same("plus or dash", \.sign, text(0, 28, 48, [16]), text(0, 33, 56, [19]), text(0, 38, 64, [22]))
         // The named exceptions.
         same("+N", \.count, text(0, 30, 48, [16]), text(0, 34, 56, [16]), text(0, 38, 64, [16]))
@@ -117,7 +121,7 @@ final class TEWidgetTileLayoutTests: XCTestCase {
     func testNoTextIsUnderEightPointsAndNothingLeavesTheTile() {
         for size in Layout.Size.allCases {
             let at = Layout(size), side = CGFloat(size.rawValue), tile = CGRect(x: 0, y: 0, width: side, height: side)
-            let texts = [at.caption, at.upperCaption, at.lowerCaption, at.number, at.numberOverFoot, at.numberOverLine, at.amount,
+            let texts = [at.caption, at.upperCaption, at.lowerCaption, at.number, at.numberOverLine, at.amount,
                          at.under, at.foot, at.count, at.sign]
             for text in texts {
                 XCTAssertGreaterThanOrEqual(try XCTUnwrap(text.sizes.min()), 8, "\(size) \(text)")

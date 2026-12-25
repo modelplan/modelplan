@@ -334,8 +334,8 @@ func zaiRefreshDeadlines(p Paths, previous codexbarEntry) (readDeadlines, error)
 	changed := pastedGLMKeyRoute(p) && pastedKeyChanged(p, zaiVendor, previous) || budget.Route != "" && budget.Route != zaiSelectedSource(p)
 	if legacyConfigRoute(p, "zai") && !pastedGLMKeyRoute(p) {
 		state := loadZaiConfigState(p.Cache)
-		next = laterRefreshTime(next, state.NextAt)
-		last, code = state.AttemptAt, state.ErrorCode
+		next = laterRefreshTime(next, state.deadline(p.Cache))
+		last, code = state.lastAttempt(p.Cache), state.ErrorCode
 		changed = changed || zcodeGenerationMoved(p, state) || zcodeSignedInSince(p, state.AttemptAt)
 		if at, moved := zcodeGenerationRetryAt(p); moved {
 			next = at

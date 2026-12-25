@@ -229,8 +229,9 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 }
 
 // widgetProblems is every way the table falls short: a row without a scene, a scene without a fact its row needs that no
-// gap records, and a gap that records nothing or what is there.
-func widgetProblems(table []widgetTableRow, left []string, gaps map[string]map[string]int, scenes map[string]scene, facts map[string][]widgetFact) []string {
+// gap records, and a gap that records nothing or what is there. A row the table marks for the engine must lack at least
+// one of its facts instead (table_marks_test.go).
+func widgetProblems(table []widgetTableRow, left []string, gaps map[string]map[string]int, scenes map[string]scene, facts map[string][]widgetFact, marks tableMarks) []string {
 	out := []string{}
 	add := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
 	inTable := func(id string) bool {
@@ -247,7 +248,7 @@ func widgetProblems(table []widgetTableRow, left []string, gaps map[string]map[s
 		}
 	}
 	for _, row := range table {
-		if slices.Contains(left, row.ID) {
+		if slices.Contains(left, row.ID) || marks.sceneless[row.ID] && len(facts[row.ID]) == 0 {
 			continue
 		}
 		named := map[string]bool{widgetSceneGap: true}
@@ -274,12 +275,22 @@ func widgetProblems(table []widgetTableRow, left []string, gaps map[string]map[s
 		if len(facts[row.ID]) == 0 {
 			add("%s: nobody has said what this row needs", row.ID)
 		}
+		met := len(shown) > 0 && len(facts[row.ID]) > 0
 		for _, f := range facts[row.ID] {
 			if len(shown) == 0 {
 				named[f.name] = true
 				continue
 			}
-			record(f.name, slices.ContainsFunc(shown, f.holds), fmt.Sprintf("scene %s lacks %s", strings.Join(row.Scenes, ", "), f.name))
+			there := slices.ContainsFunc(shown, f.holds)
+			met = met && there
+			if _, recorded := gaps[row.ID][f.name]; marks.differs[row.ID] && !there && !recorded {
+				named[f.name] = true
+				continue
+			}
+			record(f.name, there, fmt.Sprintf("scene %s lacks %s", strings.Join(row.Scenes, ", "), f.name))
+		}
+		if marks.differs[row.ID] && met {
+			add("%s: the scene holds the row: delete the mark ([differs: engine] in its code_differs)", row.ID)
 		}
 		for name := range gaps[row.ID] {
 			if !named[name] {
@@ -292,7 +303,7 @@ func widgetProblems(table []widgetTableRow, left []string, gaps map[string]map[s
 }
 
 func TestEveryWidgetTableRowNamesASceneThatHoldsIt(t *testing.T) {
-	for _, problem := range widgetProblems(readWidgetTable(t), widgetFaceRows, widgetGaps, goldenScenes(t), widgetFacts(t)) {
+	for _, problem := range widgetProblems(readWidgetTable(t), widgetFaceRows, widgetGaps, goldenScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
 		t.Error(problem)
 	}
 }
@@ -348,7 +359,7 @@ func TestTheWidgetSceneCheckRefuses(t *testing.T) {
 			gaps[id] = g
 		}
 		table := c.change(readWidgetTable(t), gaps)
-		if got := widgetProblems(table, widgetFaceRows, gaps, scenes, facts); !slices.Contains(got, c.want) {
+		if got := widgetProblems(table, widgetFaceRows, gaps, scenes, facts, tableMarks{}); !slices.Contains(got, c.want) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}

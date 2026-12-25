@@ -162,7 +162,11 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef: other.id });
   const measured = { state: 'measured', tokens: 500, unit: 'total' };
   data.history.subscriptions.push({ subscriptionRef: other.id, sources: [], usage: { today: measured, recent7d: measured, recent30d: measured } });
-  const rows = [row, other];
+  // A second measured subscription: the share of only one is not drawn (#3192).
+  const third = { ...row, id: '00ff00ff00ff00ff', account: { ...row.account, subscriptionRef: '00ff00ff00ff00ff' } };
+  data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef: third.id });
+  data.history.subscriptions.push({ subscriptionRef: third.id, sources: [], usage: { today: measured, recent7d: measured, recent30d: measured } });
+  const rows = [row, other, third];
   const home = currentDay => renderHomeUsage({ appearance: { locale: 'en' }, range: 'today', rows, models: [],
     model: { data }, text: key => key }, currentDay, now);
 
@@ -171,12 +175,15 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   assert.match(cell, /title="9\.3 K input \+ output tokens · Observed locally"/);
   assert.match(cell, /te-home-line-two">Observed locally</);
   assert.doesNotMatch(home(true).detailRows(row).join(''), /%/);
-  // The measured subscription keeps the share it had without the local count.
+  // A measured subscription keeps the share it had without the local count.
   const share = home(true).detailRows(other).join('');
   data.history.localCounts = [];
-  assert.match(share, /100%/);
+  assert.match(share, /50% of all subscriptions/);
   assert.equal(share, home(true).detailRows(other).join(''));
   assert.match(home(true).column(row), /No record/);
+  // The only measured subscription has no share to draw.
+  rows.splice(2);
+  assert.doesNotMatch(home(true).detailRows(other).join(''), /%/);
 });
 
 test('after local midnight Usage and Quota keep 7 and 30 day local counts under their date, and clear today', async () => {
