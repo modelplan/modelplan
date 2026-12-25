@@ -379,16 +379,12 @@ test("D857: hosted-u11-native (macos-15) is the required initial U11 leg", () =>
 test("policy legs are exactly train.yml's trusted-mac calls, by the job names GitHub reports", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   const calls = [...text.matchAll(/\n  ([a-z0-9-]+):\n    name: (train-[a-z0-9-]+)\n    needs: \[plan, (?:nongui|gui)-pool\]\n(?:    if: [^\n]+\n)?    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})\n    with:\n      task: ([a-z0-9-]+|\$\{\{ [^\n]+ && 'native' \|\| 'native-hosted-gui' \}\})\n      os: ([a-z0-9.-]+|\$\{\{ [^\n]+ && 'macos-latest' \|\| 'macos-15' \}\})\n/g)];
-  const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", transport: "transport", sequences: "sequences" };
+  const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
   const native = calls.find((m) => m[1] === "native");
   assert.match(native[4], /&& 'native' \|\|/, "#2507: the owner task, or its hosted replacement");
   assert.match(native[5], /&& 'macos-latest' \|\|/);
   native[4] = "native"; native[5] = "macos-latest";
-  // #3250: a report leg has no owner call; train.yml runs its hosted measurement only.
-  const report = POLICY.legs.filter((l) => l.hostedFallback?.report);
-  assert.deepEqual(calls.map((m) => m[2] + " / " + named[m[4]]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key] && !report.includes(l)).map((l) => l.job).sort());
-  assert.deepEqual(report.map((l) => l.key), ["perf"]);
-  for (const l of report) assert.ok(text.includes("\n    name: " + l.hostedFallback.job + "\n"), l.key);
+  assert.deepEqual(calls.map((m) => m[2] + " / " + named[m[4]]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
   for (const m of calls) assert.equal(m[5], "macos-latest", m[1]);
   assert.equal(new Set(calls.map((m) => m[3])).size, 1, "one pin");
   const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: plan\n(?:    if: [^\n]+\n)?    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)];

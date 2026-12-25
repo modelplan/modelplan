@@ -26,7 +26,7 @@ const OWNER_KEYS = POLICY.legs.filter((l) => l.hostedFallback).map((l) => l.key)
 const CANDIDATE_RE = /^train-ok candidate ([0-9a-f]{40})$/;
 const TRAINS = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 const unproven = (e) => (e?.train.unproven ?? []).length > 0;
-// #3250: only evidence that a Mac can give by running a train. The report-only measurement is owed on every commit now.
+// #3250: only evidence that an automatic train can give. Every cadence train owes the budgets, and only owner_perf pays them.
 const owed = (e) => trainRepayable(e?.train.deferred).length > 0;
 
 // A full train whose GUI legs passed, on owner hardware or on a hosted Mac that proved its whole share, covers every older

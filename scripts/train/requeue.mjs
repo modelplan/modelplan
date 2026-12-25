@@ -28,7 +28,7 @@ import { FALLBACK_LEGS, fallbackName, NOT_ACQUIRED, unstarted } from "./fallback
 
 import { MAX_ATTEMPTS } from "./shared-mac.mjs";
 export { MAX_ATTEMPTS };
-export const NOTHING_TO_ADD = "a rerun can add nothing: the candidate still owes report-only evidence";
+export const NOTHING_TO_ADD = "a rerun can add nothing: only a train dispatched with owner_perf measures what the candidate still owes";
 export const WORKFLOW_API = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 const OK = new Set(["success", "skipped", "neutral"]);
 const file = (p) => String(p ?? "").split("@")[0];
@@ -70,7 +70,7 @@ export function reservationPlan({ runs, sha, verdict, policy = POLICY }) {
   if (candidate.status !== "completed") return { run: null, why: "candidate train is already active" };
   // #3053: a release candidate owes the owner evidence that a hosted Mac cannot give, so a pass that owes any may run again.
   if (verdict?.state === "pass" && !verdict.deferred?.length) return { run: null, why: "candidate already has full proof" };
-  // #3250: report-only evidence stays owed, and no train can give it.
+  // #3250: the budgets stay owed until the owner dispatches a train with owner_perf; no rerun here sets it.
   if (verdict?.state === "pass" && !trainRepayable(verdict.deferred, policy).length) return { run: null, why: NOTHING_TO_ADD };
   return { run: candidate.id, attempt: candidate.run_attempt, sha };
 }

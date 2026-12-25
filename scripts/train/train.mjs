@@ -90,8 +90,9 @@ export function withoutWithdrawn(jobs, policy = POLICY) {
   }
   return list.filter((j) => !drop.has(j));
 }
-// The legs whose owner evidence a later train can still give. A report leg runs hosted only (#3250).
-export const trainRepayable = (deferred, policy = POLICY) => (deferred ?? []).filter((key) => !policy.legs.find((l) => l.key === key)?.hostedFallback?.report);
+// The legs whose owner evidence an automatic train can give. A leg with an input runs on the owner Mac only when the owner
+// dispatches a train with it (#3250).
+export const trainRepayable = (deferred, policy = POLICY) => (deferred ?? []).filter((key) => !policy.legs.find((l) => l.key === key)?.hostedFallback?.input);
 // #3053: whether a hosted job really ran its whole share. The fallback names one step that succeeds only after the job checked
 // that every class it owes the train ran and passed. No step, more than one, or any other conclusion proves nothing.
 export function hostedProven(leg, job) {
@@ -428,6 +429,15 @@ export function owedEvidence(train, policy = POLICY) {
     return [...deferred, ...(unproven && train.unproven?.includes(key) ? [unproven] : [])].map((item) => key + ": " + item);
   });
 }
+// #3250: what a refused public release has to do about evidence that no automatic train gives. Empty without such a debt.
+export function inputHint(train, sha, policy = POLICY) {
+  const inputs = (train?.deferred ?? []).map((key) => policy.legs.find((l) => l.key === key)?.hostedFallback?.input).filter(Boolean);
+  if (!inputs.length) return "";
+  const set = inputs.map((input) => input + "=true");
+  return "The owner Mac measures the performance budgets only in a main train with the input " + inputs.join(", ")
+    + ". While " + sha + " is the head of main, run: gh workflow run train.yml --ref main -f " + set.join(" -f ") + " -f expected_sha=" + sha
+    + ". If main has moved, release its new head after such a train.";
+}
 // The same, spelled out for the check run (#2507). Empty without one.
 export function deferredEvidence(e, git, policy = POLICY) {
   const lines = owedEvidence(e.train, policy).map((item) => "- " + item);
@@ -636,6 +646,11 @@ async function main() {
         + "\n" + result.owed.map((item) => "- NOT RUN " + item).join("\n");
       console.log(text);
       if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, text + "\n");
+    }
+    const hint = allowOwed ? "" : inputHint(result.train.train, arg("--sha"));
+    if (hint) {
+      console.log("::error::" + hint);
+      if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, hint + "\n");
     }
     process.exitCode = result.ok ? 0 : 1;
   } else if (cmd === "build-check") {
