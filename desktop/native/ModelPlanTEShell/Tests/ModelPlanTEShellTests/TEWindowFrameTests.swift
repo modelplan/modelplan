@@ -102,9 +102,11 @@ final class TEWindowFrameTests: XCTestCase {
     let low = TEWindowFrame.makeKey("Low", style: .grey, finish: .silver)
     low.frame = NSRect(x: 8, y: 20, width: 80, height: 24)  // near the bottom: the document view is not flipped
     page.addSubview(low)
-    XCTAssertFalse(low.visibleRect.height >= 24)
+    // Not `visibleRect`: since macOS 14 it reaches past the bounds of a view that does not clip.
+    func inSight() -> Bool { clip.bounds.insetBy(dx: -1, dy: -1).contains(clip.convert(low.bounds, from: low)) }
+    XCTAssertFalse(inSight())
     XCTAssertTrue(window.makeFirstResponder(low))
-    XCTAssertEqual(low.visibleRect.height, 24, accuracy: 0.5)
+    XCTAssertTrue(inSight(), "the key that took the focus is scrolled to")
     frame.scrollBodyToTop()
     XCTAssertEqual(clip.bounds.minY, 0, accuracy: 0.5)
   }

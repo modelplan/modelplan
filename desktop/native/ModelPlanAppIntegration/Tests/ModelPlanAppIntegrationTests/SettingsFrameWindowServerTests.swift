@@ -180,7 +180,9 @@ extension SettingsFrameWindowServerTests {
         }
         func isChinese(_ text: String) -> Bool { text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) } }
         XCTAssertEqual(window.title, "Settings")
-        XCTAssertTrue(words(in: entry.view).contains("Read access and tool plugins"))
+        // A heading inside the hosted view is in the window's small capitals.
+        let heading = "READ ACCESS AND TOOL PLUGINS"
+        XCTAssertTrue(words(in: entry.view).contains(heading))
 
         try await app.editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertTrue(preview.hostWindow === window)
@@ -191,12 +193,12 @@ extension SettingsFrameWindowServerTests {
         XCTAssertTrue(frame.navigationKeys.allSatisfy { isChinese(($0 as? NSButton)?.accessibilityLabel() ?? "") })
         XCTAssertTrue(entry.view.window === window, "the consent view stays on the page")
         XCTAssertTrue(words(in: entry.view).contains("读取和工具插件"))
-        XCTAssertFalse(words(in: entry.view).contains("Read access and tool plugins"))
+        XCTAssertFalse(words(in: entry.view).contains(heading))
 
         // Another page open: the consent view follows too, so it is right when the page comes back.
         preview.show(paneID: "general")
         try await app.editor.commit(SettingsB21Edit.language(.english))
-        XCTAssertTrue(words(in: entry.view).contains("Read access and tool plugins"))
+        XCTAssertTrue(words(in: entry.view).contains(heading))
         XCTAssertFalse(words(in: entry.view).contains("读取和工具插件"))
     }
 
@@ -339,6 +341,13 @@ extension SettingsFrameWindowServerTests {
         return nil
     }
 
+    /// The whole view is inside what the right side shows. Not `visibleRect`: since macOS 14 it reaches past the bounds
+    /// of a view that does not clip.
+    private func inSight(_ view: NSView, _ frame: TEWindowFrame) -> Bool {
+        guard let clip = frame.bodyView.superview as? NSClipView, view.bounds.height > 0 else { return false }
+        return clip.bounds.insetBy(dx: -1, dy: -1).contains(clip.convert(view.bounds, from: view))
+    }
+
     private func wait(_ what: String, _ condition: () -> Bool) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(5))
@@ -385,12 +394,18 @@ extension SettingsFrameWindowServerTests {
                 XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(view.convert(view.bounds, to: row)), "\(id) \(part)")
             }
         }
+        // A row with wide keys keeps its text readable: the keys go under it, so no word is broken in two.
+        let permissions = try XCTUnwrap(find("scope.row.permissions", in: frame.bodyView))
+        func fields(_ view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields) }
+        XCTAssertFalse(fields(permissions).isEmpty)
+        for field in fields(permissions) { XCTAssertGreaterThanOrEqual(field.bounds.width, 200, field.stringValue) }
         let reset = try XCTUnwrap(find("subscriptions.resetOrder", in: frame.bodyView) as? NSButton)
         XCTAssertGreaterThanOrEqual(reset.bounds.width, reset.intrinsicContentSize.width - 0.5, "the whole title shows")
         // The last row is reached by scrolling the one right side.
         let last = try XCTUnwrap(find("subscriptions.row." + ids[8], in: frame.bodyView))
+        XCTAssertFalse(inSight(last, frame), "nine rows are more than one display's worth")
         last.scrollToVisible(last.bounds)
-        XCTAssertEqual(last.visibleRect.height, last.bounds.height, accuracy: 1)
+        XCTAssertTrue(inSight(last, frame))
     }
 
     func testAnAliasIsEditedInTheRowWithoutAMouse() async throws {
@@ -428,7 +443,7 @@ extension SettingsFrameWindowServerTests {
             try await wait(id + " is in sight without scrolling by hand") {
                 frame.layoutSubtreeIfNeeded()
                 guard let view = self.find(id, in: frame.bodyView) else { return false }
-                return view.bounds.height > 0 && view.visibleRect.height >= view.bounds.height - 1
+                return self.inSight(view, frame)
             }
         }
     }
@@ -456,7 +471,7 @@ extension SettingsFrameWindowServerTests {
             XCTAssertEqual(frame.bounds.height, max(356, page.contentHeight + 40), accuracy: 0.5, context)
             XCTAssertEqual(preview.hostWindow.contentRect(forFrameRect: preview.hostWindow.frame).height, frame.bounds.height,
                            accuracy: 0.5, context)
-            XCTAssertEqual(frame.bodyView.visibleRect.minY, 0, accuracy: 0.5, context)
+            XCTAssertEqual(frame.bodyView.superview?.bounds.minY ?? -1, 0, accuracy: 0.5, context)
         }
     }
 }

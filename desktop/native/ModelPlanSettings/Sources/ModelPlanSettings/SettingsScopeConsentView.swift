@@ -48,6 +48,8 @@ import ModelPlanWire
     }
     /// The new window's column.
     private static let hostedColumn: CGFloat = 424
+    /// The least width a row's text keeps beside its buttons there.
+    private static let hostedRowText: CGFloat = 200
     /// D87 slice 6/7: the Subscriptions rows. Nil context keeps the plain per-tool list (first run, direct drives).
     private var rowsContext: SubscriptionRowsContext?
     private var rowsSignature: String?
@@ -289,7 +291,15 @@ import ModelPlanWire
         row.edgeInsets = .init(top: 8, left: 0, bottom: 8, right: 0)
         if look != nil { row.edgeInsets = .init(top: 4, left: 0, bottom: 4, right: 0) }
         row.setAccessibilityIdentifier(id)
+        // In the window's column wide buttons beside the text would squeeze it into words broken in two: they go under it.
+        let buttonsWidth = rowButtons.reduce(-controls.spacing) { $0 + $1.intrinsicContentSize.width + controls.spacing }
+        let stacked = look != nil && row.spacing + buttonsWidth > Self.hostedColumn - Self.hostedRowText
+        if stacked {
+            row.orientation = .vertical; row.alignment = .leading; row.spacing = 6
+            if buttonsWidth > Self.hostedColumn { controls.orientation = .vertical; controls.alignment = .leading }
+        }
         addArrangedSubview(row); row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        if stacked { copy.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true }
         guard look == nil else { return }
         let line = SettingsGrid.divider()
         addArrangedSubview(line); line.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
