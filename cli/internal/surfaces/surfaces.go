@@ -70,7 +70,7 @@ func Build(in Input) wire.Surfaces {
 	widget.RestRows = []wire.SurfaceRow{}
 	if len(list) == 0 {
 		glance.Rows = []wire.SurfaceRow{addRow(text("接入订阅", "Add a subscription"), text("在设置 › 订阅 里加", "Settings › Subscriptions"), rows.Text{})}
-		widget.Rows = []wire.SurfaceRow{addRow(rows.Text{}, rows.Text{}, text("接入", "add"))}
+		widget.Rows = []wire.SurfaceRow{addRow(rows.Text{}, rows.Text{}, text("接入", "Add"))}
 	}
 	return wire.Surfaces{Glance: glance, Widget: widget, NextChangeAt: b.next, At: in.Params.At}
 }
@@ -380,7 +380,8 @@ func cause(m member) rows.Text {
 	return m.row.Reason.Text
 }
 
-// widgetRow is one tile. It has no room for words: the caption says which number it is.
+// widgetRow is one tile. It has no room for words: the caption says which number it is, in the words of
+// desktop/tests/shared/states/widget.json (#2088).
 func (b *builder) widgetRow(m member) wire.SurfaceRow {
 	row := b.base(m)
 	caption := func(t rows.Text) { row.Label, row.LabelLong = t, t }
@@ -393,14 +394,14 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 	case m.tool == toolReading:
 		// No caption: the tile says nothing but the dimmed mark; VoiceOver still says "reading".
 	case m.State == rows.QuotaStateConsent:
-		caption(text("待同意", "ask"))
+		caption(text("待同意", "Allow?"))
 		row.Value, row.Emphasis, row.MarkDimmed = same("—"), wire.SurfaceEmphasisNone, true
 	case m.State == rows.QuotaStateFailed || m.tool == toolUnreadable:
 		// D26 7.3: a failed tile is the inverted "?" alone, without the kept number.
 		row.Mark, row.MarkDimmed = wire.SurfaceMarkQuestion, true
 		return row
 	case m.api() && m.balance():
-		caption(text("余额", "left")) // a real Credits.Balance only; the widget never writes "balance"
+		caption(text("余额", "Balance")) // a real Credits.Balance only
 		row.Value = same(money(*m.account.Credits, true))
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
@@ -411,7 +412,7 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 		row.Bar, row.MarkDimmed = b.bar(m.window), true
 	default:
 		short := widgetWords(*m.window)
-		row.Label, row.LabelLong = wordf("%s余", "%s", short), short
+		row.Label, row.LabelLong = short, short // the bar says "left" (#2088)
 		if b.in.Params.Basis == wire.SurfaceBasisUsed {
 			row.Label = wordf("%s已用", "%s used", short)
 		}

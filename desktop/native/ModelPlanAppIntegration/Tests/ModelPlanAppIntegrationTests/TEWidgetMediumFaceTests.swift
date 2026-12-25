@@ -135,15 +135,43 @@ import XCTest
                     assertLaidOut(picture, place)
                     func words(_ text: RowsText) -> String { chinese ? text.zh : text.en }
                     var allowed: Set<String> = [words(row.value), words(row.unit), words(row.label)]
-                    if row.bar != nil, words(row.label).hasSuffix("余") { allowed = allowed.subtracting([words(row.label)]).union([String(words(row.label).dropLast())]) }
                     allowed.formUnion(words(row.detail).split(separator: " ").map(String.init))
                     allowed.formUnion([words(row.detail)])
                     if row.mark == .question { allowed.formUnion(["—", "?", chinese ? "读不到" : "No data"]) }
                     if row.mark == .inverted { allowed.insert("!") }
-                    if row.kind == .add { allowed.formUnion([chinese ? "接入" : "Add"]) }
+                    if row.kind == .subscription, !words(row.detail).isEmpty {
+                        allowed.formUnion(chinese ? ["超额", words(row.detail) + "后恢复"] : ["Overage", "in " + words(row.detail)])
+                    }
                     XCTAssertEqual(Set(picture.texts).subtracting(allowed), [], place)
                 }
             }
+        }
+    }
+
+    /// #2088: the engine's own words are the decided ones, so the face has none to replace.
+    func testTheEngineSendsTheDecidedWords() throws {
+        for (scene, state, period) in [("waiting", .consent, nil), ("empty", .empty, nil), ("used_up", .usedUp, nil),
+                                       ("months", .ready, .month)] as [(String, TEWidgetCaption.State, DockQuotaPeriod?)] {
+            let row = try XCTUnwrap(try Self.widget(scene).0.rows.first)
+            XCTAssertEqual(row.label.zh, TEWidgetCaption.text(state, period: period, chinese: true), scene)
+            XCTAssertEqual(row.label.en, TEWidgetCaption.text(state, period: period, chinese: false), scene)
+        }
+        for row in try Self.widget("normal").0.rows {
+            XCTAssertTrue(["5时", "周"].contains(row.label.zh) && ["5h", "wk"].contains(row.label.en), row.name.en)
+        }
+    }
+
+    /// The strings the widget reports as painted are the medium face's, a number together with its unit.
+    func testTheWidgetReportsWhatTheMediumFacePaints() throws {
+        for (scene, expected) in [("nine", ["64%", "周", "+2", "其余"]), ("used_up", ["5.9天", "恢复"]), ("paid_use", ["0%", "超额", "5.9天后恢复"])] {
+            let (surface, now) = try Self.widget(scene), view = DockInstrumentView(frame: .zero)
+            defer { view.dispose() }
+            try apply(surface, to: view, now: now, chinese: true)
+            var failure: Error?
+            let strings = view.teStringsPaintedForChecks { do { _ = try rendered(view) } catch { failure = error } }
+            if let failure { throw failure }
+            for text in expected { XCTAssertTrue(strings.contains(text), "\(scene): \(text) in \(strings)") }
+            XCTAssertFalse(strings.contains("%"), scene)
         }
     }
 
@@ -271,12 +299,13 @@ import XCTest
         return Dictionary(uniqueKeysWithValues: all.map { ($0.accessibilityIdentifier() ?? "", $0) })
     }
 
-    private func rendered(_ view: DockInstrumentView) throws -> NSBitmapImageRep {
-        let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width), height: Int(view.bounds.height),
+    private func rendered(_ view: DockInstrumentView) throws -> NSBitmapImageRep { try Self.rendered(view) }
+    private static func rendered(_ view: DockInstrumentView, scale: CGFloat = 1) throws -> NSBitmapImageRep {
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width * scale), height: Int(view.bounds.height * scale),
             bitsPerComponent: 8, bytesPerRow: 0, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.translateBy(x: 0, y: view.bounds.height)
-        context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: 0, y: view.bounds.height * scale)
+        context.scaleBy(x: scale, y: -scale)
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
@@ -464,5 +493,92 @@ import XCTest
         // With percentages hidden the engine's numbers may not be drawn, so the widget draws its own face.
         _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.showPercentages(false))
         try await until("the engine's tiles leave") { !view.teDrawsFinishedTilesForChecks }
+    }
+
+    // MARK: The pictures
+
+    /// Every state of size M that an engine scene holds. The names are the scenes' own (schema/app-cli/surfaces/scenes.json).
+    private static let captureScenes = ["normal", "used_up", "used_up_unknown", "paid_use", "unreadable", "old", "months", "twins",
+                                        "eight", "nine", "empty"]
+
+    /// The pictures of the design capture scenario `widget-medium-face` (desktop/native/tools/ci/design-capture-registry.json).
+    /// The app gets one scene's readings and its finished rows through its normal entry, so what the host adds to a row (the
+    /// plan word of a twin, a kept number, the running lamp) comes from the same scene.
+    static func drawCaptureScenes(into folder: URL) async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in captureScenes {
+            for (finish, appearance) in [("silver", SettingsTheme.day), ("black", .night)] {
+                for (locale, language) in [("en", SettingsLanguage.english), ("zh", .chinese)] {
+                    let bitmap = try await captured(name, appearance: appearance, language: language)
+                    let file = "widget-medium-\(name.replacingOccurrences(of: "_", with: "-"))-\(finish)-\(locale).png"
+                    try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
+                }
+            }
+        }
+    }
+
+    private static func captured(_ name: String, appearance: SettingsTheme, language: SettingsLanguage) async throws -> NSBitmapImageRep {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("medium-capture-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (rows, finished) = try live(name), shown = finished.widget.rows.filter { $0.kind == .subscription }.map(\.memberId)
+        let hidden = rows.projection.rows.flatMap(\.accounts).compactMap(\.subscriptionRef).filter { !shown.contains($0) }
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await settings.update { p in
+            p.showDock = true; p.dockEdge = .right; p.size = .medium; p.language = language
+            p.te.appearance = appearance; p.showPercentages = true
+            // The engine's own order, so the tiles stand as in the scene and the same ones are behind "+N".
+            p.subscriptions = DockSubscriptionPreferences(order: shown + hidden)
+            for _ in 0..<16 { p.onboarding.next() }
+        }
+        let desk = Desk()
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: settings,
+            createsNativePanels: false, dockEnvironment: { desk.read() },
+            makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
+        await app.prepare()
+        app.allowDockPresentation()
+        await app.composition.start()
+        let view = app.composition.dock.dockView, end = ContinuousClock.now + .seconds(10)
+        func ready() -> Bool { view.teDrawsFinishedTilesForChecks && view.presentedReadingsForChecks.count == shown.count }
+        while !ready(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+        // A picture of the widget's own face would show the wrong thing without a word.
+        XCTAssertTrue(ready(), "\(name): the engine's rows never reached the widget")
+        let drawn = Result { try rendered(view, scale: 2) }
+        app.composition.dock.close()
+        await app.composition.stop()
+        return try drawn.get()
+    }
+
+    /// One scene's readings and finished rows, moved in time so that the scene's instant is now.
+    private static func live(_ name: String) throws -> (WireRowsSnapshot, WireSurfaces) {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        func object(_ path: String) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent(path))) as? [String: Any])
+        }
+        let whole = ISO8601DateFormatter(), fraction = ISO8601DateFormatter()
+        fraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let all = try object("schema/app-cli/surfaces/scenes.json")
+        let then = try XCTUnwrap((all["now"] as? String).flatMap { whole.date(from: $0) })
+        let seconds = floor(Date().timeIntervalSince(then))
+        func moved(_ value: Any) -> Any {
+            if let list = value as? [Any] { return list.map(moved) }
+            if let object = value as? [String: Any] { return object.mapValues(moved) }
+            guard let text = value as? String else { return value }
+            for format in [whole, fraction] {
+                if let date = format.date(from: text) { return format.string(from: date.addingTimeInterval(seconds)) }
+            }
+            return value
+        }
+        let scenes = try XCTUnwrap(all["scenes"] as? [[String: Any]])
+        let scene = try XCTUnwrap(moved(try XCTUnwrap(scenes.first { $0["name"] as? String == name }, name)) as? [String: Any])
+        var snapshot = try object("schema/app-cli/captures/WireRowsSnapshot.json")
+        var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
+        let read = try XCTUnwrap(scene["projection"] as? [String: Any])
+        for key in ["rows", "rowsSummary"] { projection[key] = read[key] }
+        for key in ["resetEvents", "forecasts"] { projection[key] = [Any]() }
+        snapshot["projection"] = projection
+        return (try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot)),
+                try WireDecoder.decode(WireSurfaces.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(scene["surfaces"]))))
     }
 }

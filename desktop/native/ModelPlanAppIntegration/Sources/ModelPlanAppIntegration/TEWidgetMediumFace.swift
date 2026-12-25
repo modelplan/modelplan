@@ -6,9 +6,9 @@ import ModelPlanWire
 /// The tiles of the medium widget, drawn from the engine's finished rows (`WireSurfaces.widget`, #2971). `TEWidgetFace`
 /// keeps the shell, the lit cell, the orange line, the lamp's rule and the fill of a bar.
 ///
-/// The engine's words are drawn as they came, except where a decided word (#2088) differs from what the engine sends today:
-/// the window caption is without "余", a run-out is a "!" badge and never an inverted band, and a reading kept after a
-/// failure keeps its number, which the engine's failed row leaves out.
+/// The engine's words are drawn as they came. Two states are drawn as decided (#2088) although the row says less or else:
+/// a run-out is a "!" badge and never an inverted band, and a reading kept after a failure keeps its number, which the
+/// engine's failed row leaves out.
 @MainActor struct TEWidgetMediumFace {
     /// What the host knows of one subscription and the engine's row does not say.
     struct Local: Equatable {
@@ -70,7 +70,16 @@ import ModelPlanWire
 
     var tiles: TEWidgetTiles {
         TEWidgetTiles(spoken: rows.mapValues { words($0.spoken) }.filter { !$0.value.isEmpty }) { tile, rect, moment in
-            draw(tile, in: rect, moment: moment)
+            strings(draw(tile, in: rect, moment: moment))
+        }
+    }
+
+    /// What was painted, one entry for each string as read: a number and its unit are one.
+    private func strings(_ lines: [TEQuotaInk.Line]) -> [String] {
+        let units = Set(rows.values.map { words($0.unit) }.filter { !$0.isEmpty }).union(["%"])
+        return lines.reduce(into: [String]()) { painted, line in
+            if units.contains(line.text), let number = painted.popLast() { painted.append(number + line.text) }
+            else { painted.append(line.text) }
         }
     }
 
@@ -122,10 +131,7 @@ import ModelPlanWire
             out.white = true
             return out
         }
-        var label = words(row.label)
-        // The bar already says "left", so a window's name stands without that word.
-        let left = chinese ? "余" : " left"
-        if row.bar != nil, label.hasSuffix(left) { label.removeLast(left.count) }
+        let label = words(row.label)
         out.sign = .number(words(row.value), unit: words(row.unit))
         out.white = row.emphasis == .value
         out.bar = row.bar.map { (lit: $0.lit, needle: $0.needle) }
@@ -164,7 +170,7 @@ import ModelPlanWire
         case .add:
             ink.text(words(row.value), x: rect.minX, baseline: rect.minY + 33, width: rect.width, size: 19,
                      color: TEQuotaInk.muted, align: .center)
-            foot(decided(.empty), in: rect, ink)
+            foot(words(row.label), in: rect, ink)
         case .subscription(let id): draw(row, local: locals[id] ?? Local(), in: rect, moment: moment, ink)
         }
         return ink.lines

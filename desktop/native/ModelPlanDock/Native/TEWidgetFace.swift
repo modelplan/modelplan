@@ -12,8 +12,9 @@ import AppKit
         public init(lamp: Double? = nil, fill: [Double]? = nil) { self.lamp = lamp; self.fill = fill }
     }
     public let spoken: [Tile: String]
-    public let draw: @MainActor (Tile, CGRect, Moment) -> Void
-    public init(spoken: [Tile: String], draw: @escaping @MainActor (Tile, CGRect, Moment) -> Void) {
+    /// Draws one tile and returns each string it painted, for the checks.
+    public let draw: @MainActor (Tile, CGRect, Moment) -> [String]
+    public init(spoken: [Tile: String], draw: @escaping @MainActor (Tile, CGRect, Moment) -> [String]) {
         self.spoken = spoken; self.draw = draw
     }
 }
@@ -115,14 +116,14 @@ import AppKit
                 NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
             }
             if overflow, let tiles {
-                tiles.draw(.rest, tile, .init())
+                finished(tiles, .rest, tile)
             } else if overflow {
                 label("+\(layout.hidden)", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: light, weight: .bold)
             } else if let reading {
                 if let tiles {
                     let steady = reduceMotion || steadyLamp
                     let lamp: Double? = showsActivity(reading) ? (steady ? 1 : TEWidgetActivityLamp.opacity(at: activityTime)) : nil
-                    tiles.draw(.subscription(reading.subscriptionID), tile, .init(lamp: lamp,
+                    finished(tiles, .subscription(reading.subscriptionID), tile, .init(lamp: lamp,
                         fill: refill?.id == reading.subscriptionID ? refill?.cells : nil))
                 } else {
                     draw(reading, tile: tile, activityTime: activityTime, runsOut: runsOut)
@@ -132,7 +133,7 @@ import AppKit
                     CGRect(x: tile.minX, y: tile.minY + 8, width: 3, height: tile.height - 16).fill()
                 }
             } else if let tiles, empty == .noSubscriptions {
-                tiles.draw(.add, tile, .init())
+                finished(tiles, .add, tile)
             } else {
                 let place = CGRect(x: tile.minX, y: tile.midY - 18, width: tile.width, height: 24)
                 if let sign = empty.sign {
@@ -155,6 +156,10 @@ import AppKit
             CGRect(x: grip.minX, y: grip.minY, width: grip.width, height: 1).fill()
             CGRect(x: grip.minX, y: grip.maxY - 1, width: grip.width, height: 1).fill()
         }
+    }
+
+    private func finished(_ tiles: TEWidgetTiles, _ tile: TEWidgetTiles.Tile, _ rect: CGRect, _ moment: TEWidgetTiles.Moment = .init()) {
+        for string in tiles.draw(tile, rect, moment) { onPaint?(string) }
     }
 
     private enum ReadState: Equatable { case ready, consent, waiting, failed, retainedFailure, stale }

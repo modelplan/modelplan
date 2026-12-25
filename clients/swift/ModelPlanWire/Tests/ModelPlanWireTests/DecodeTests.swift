@@ -636,7 +636,7 @@ extension DecodeTests {
         struct Scenes: Decodable { struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }; let scenes: [Scene] }
         let url = captures.appendingPathComponent("../surfaces/scenes.json").standardizedFileURL
         let scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes
-        XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine", "months", "week_and_month", "mcp"])
+        XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine", "months", "week_and_month", "paid_use", "used_up_unknown", "twins", "mcp"])
         for scene in scenes {
             for surface in [scene.surfaces.glance, scene.surfaces.widget] {
                 XCTAssertTrue(surface.state.isKnown, scene.name)
