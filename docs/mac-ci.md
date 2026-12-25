@@ -888,7 +888,8 @@ the harness files and the verifier it runs are `main`'s.
    or the job's planner reads counts all the same; `MAC_READS` lists them, and a test finds the reads and fails on one
    the list misses. Shared schemas, generators, build settings, other test fixtures and any unknown path count, and so
    does a list of 3000 or more files, which GitHub cuts off. A change of the approved target alone
-   needs none either (#3052, `scripts/approved-target.mjs`); beside any other file a target counts like every file. On
+   needs none either (#3052, `scripts/approved-target.mjs`), except of `params.json`, whose values the app is built from; beside any
+   other file a target counts like every file. On
    a pull request event it also skips a head that an earlier run for this pull request already did, and it builds the
    package plan (`scripts/mac-compile/pr.mjs`): the touched packages and their dependents, the test-only-SPI
    configurations, and always `desktop/native` and `ModelPlanAppIntegration`, which share one scratch. A run that did

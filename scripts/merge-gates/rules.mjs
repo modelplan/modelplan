@@ -10,7 +10,7 @@
 // description's "info:" part); device evidence moved to the build gate. There is no stale-base check (owner 2026-11-07): a PR need not contain the latest main, because the queue's own CI on
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
-import { isTarget } from "../approved-target.mjs";
+import { isUnbuiltTarget } from "../approved-target.mjs";
 import { declares } from "../design-captures-plan.mjs";
 import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, pictureChanged, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
@@ -235,8 +235,9 @@ export const MAC_READS = Object.freeze([
 export const macAffected = (path) => MAC_READS.includes(path) || !MAC_UNAFFECTED.some((re) => re.test(path));
 // A PR that changes (or renames away) such a file cannot merge without a mac-compile success status at its head.
 // Except a PR of the approved target alone (#3052): it needs no Mac job. Swift tests read some state tables, so this holds
-// only for the change as a whole; beside any other file a target counts like every file.
-export const needsCompile = (paths) => !paths.every(isTarget) && paths.some(macAffected);
+// only for the change as a whole; beside any other file a target counts like every file. params.json is a target that is
+// built, so it is never skipped here.
+export const needsCompile = (paths) => !paths.every(isUnbuiltTarget) && paths.some(macAffected);
 // The one answer for the planner (mac-compile/pr.mjs) and this gate: a change that needs the Mac, a capture the body asks
 // for, or a file list GitHub cut off. listed: the number of changed files GitHub reports.
 export const needsMac = ({ paths, body = "", listed = paths.length }) => listed >= FILE_LIST_LIMIT || declares(body) || needsCompile(paths);

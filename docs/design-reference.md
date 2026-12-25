@@ -51,7 +51,7 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 | Words, states, actions, movement | `desktop/tests/shared/states/*.json` | own pull request |
 | Look | approved pictures of a switched page: `desktop/official-visuals/cockpit-baselines/` ([none is switched yet](#what-the-cockpit-pictures-prove)) | own pull request |
 | Architecture, and where each fact lives | `docs/adr/`, this file | own pull request |
-| Values: timing, curves, thresholds, shader constants | `desktop/shared/te/params/params.json` | tied by `desktop/tests/cockpit/unit/te-params.test.mjs` |
+| Values: timing, curves, thresholds, shader constants | `desktop/shared/te/params/params.json` | own pull request, with the files generated from it; those tied by `desktop/tests/cockpit/unit/te-params.test.mjs` |
 | Colour tokens, layout, maker colours, quota colour rule | `desktop/shared/ui-tokens.json`, `desktop/shared/te/layout/`, `desktop/cockpit/src/livery-table.ts` ([ADR 0007](adr/0007-maker-colours-one-table.md)), `scripts/quota-colour.mjs` | tied by `desktop/tests/cockpit/unit/d516-ui-tokens.test.mjs`, `desktop/tests/cockpit/unit/te-layout.test.mjs`, `desktop/tests/cockpit/unit/maker-colour-source.test.mjs`; the quota colour files by `scripts/quota-colour.mjs --check` |
 | Art and logos | `desktop/official-visuals/`, `desktop/shared/te/logo/manifest.json`, `desktop/third-party/dock-resources/Resources/Marks/` | logo masters and provider marks tied by `desktop/tests/cockpit/unit/te-layout.test.mjs` and `desktop/tests/cockpit/unit/provider-marks.test.mjs`; other art: review only |
 | String catalogues, glossary, surface names | `desktop/cockpit/shared/runtime/strings/`, `desktop/cockpit/src/strings/te/` (consent words: see their row); the glossary's banned variants are in its test | tied by `desktop/tests/cockpit/unit/d516-glossary.test.mjs`, `desktop/tests/cockpit/unit/host-strings.test.mjs`, `scripts/tests/desktop-surface-copy.test.mjs`; other wording: review only |
@@ -69,15 +69,19 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 
 - A prototype is made for one choice and archived. Until a page has its table, the issue body holds the reconciled facts. What is still to do
   is in the issue, too.
-- Approved pictures, state tables, ADRs and this file do not change together with product code: what ships or builds the app in `cli/`,
-  `clients/` and `desktop/`. Tests, their lists and folder READMEs may travel with them. One exception for product code: a table row
-  loses its `code_differs` mark and nothing else changes. `checks` enforces this on a pull request, and again on each pull request a
-  merge group adds. It does not ask the pull requests that this repository's workflows open: the data mirror, the CodexBar pin and the
-  automatic revert.
+- Approved pictures, state tables, `params.json`, ADRs and this file do not change together with product code: what ships or builds the
+  app in `cli/`, `clients/` and `desktop/`. Tests, their lists and folder READMEs may travel with them. Two exceptions for product code:
+  a table row loses its `code_differs` mark and nothing else changes; and the files `desktop/shared/te/params/generate.mjs` writes travel
+  with `params.json`, so a new value lands first and the code that uses it follows. `checks` enforces this on a pull request, and again on
+  each pull request a merge group adds. It does not ask the pull requests that this repository's workflows open: the data mirror, the
+  CodexBar pin and the automatic revert.
 - In the state tables a row that is right has no `code_differs` key at all: delete the key, do not set it to null.
   `scripts/approved-target.mjs` accepts the deletion, not a null.
+- A mark stays only while the row's state spec holds a difference as an expected failure. A mark without one fails the unit test
+  `desktop/tests/cockpit/unit/state-table-marks.test.mjs`. The marks of `widget.json`, whose checks are native tests, are not judged.
 - A pull request that changes only these names its decision issue in the body, and the reviewer App compares the two. It needs no Mac
   job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records (a removed decision test still does).
+  A change of `params.json` is the exception: its generated Swift and scene files start the Mac job and keep the design review.
 - The void list above goes when its last reader is gone.
 
 ## What the cockpit pictures prove

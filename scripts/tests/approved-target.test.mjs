@@ -6,9 +6,11 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import test, { after, before } from "node:test";
-import { hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
+import { fileURLToPath } from "node:url";
+import { FROM_PARAMS, hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
+import { OUTPUTS } from "../../desktop/shared/te/params/generate.mjs";
 import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
 import { decide } from "../mac-compile/pr.mjs";
 import { summary } from "../data-sync.mjs";
@@ -243,6 +245,40 @@ test("#3052: target files alone pass, however they change", (t) => {
     "desktop/cockpit/README.md": "cockpit\n",
     "source-policy.json": "{}\n",
   });
+});
+
+const PARAMS = "desktop/shared/te/params/params.json";
+const withValues = (t) => fixture(t, { files: Object.fromEntries([PARAMS, ...FROM_PARAMS].map((path) => [path, `base of ${path}\n`])) });
+const newValues = (paths = []) => Object.fromEntries([PARAMS, ...paths].map((path) => [path, `new value in ${path}\n`]));
+
+test("#3052: params.json is a target; it travels with the files generated from it and with no product code", (t) => {
+  const f = withValues(t);
+  f.passes("the table alone", newValues());
+  f.passes("the table with every generated file, its test and another target",
+    { ...newValues(FROM_PARAMS), "desktop/tests/cockpit/unit/te-params.test.mjs": "test\n", [PICTURE]: "new picture\n" });
+  for (const product of [...PRODUCT, "desktop/shared/te/params/generate.mjs", "desktop/official-visuals/theme.css"]) {
+    const log = f.fails(`with ${product}`, { ...newValues(FROM_PARAMS), [product]: "changed code\n" });
+    assert.ok(log.includes(JSON.stringify(PARAMS)) && log.includes(JSON.stringify(product)), "both sides are named");
+    assert.ok(!FROM_PARAMS.some((path) => log.includes(JSON.stringify(path))), "a generated file is not what is wrong");
+    assert.match(log, /A value in params\.json lands first, with the files generate\.mjs writes from it/, "the repair is said");
+  }
+  f.fails("deleted beside product code", { [PARAMS]: null, ...code() });
+  f.fails("moved away beside product code", code(), { [PARAMS]: "notes/params.json" });
+});
+
+test("#3052: a change of params.json still needs the Mac, alone or with other targets, as before it was a target", () => {
+  for (const paths of [[PARAMS], [PARAMS, TABLE], [PARAMS, ADR, PICTURE], [PARAMS, ...FROM_PARAMS]]) assert.equal(needsCompile(paths), true, paths.join());
+});
+
+test("#3052: without params.json a generated file is product code like any other", (t) => {
+  const f = withValues(t);
+  f.passes("a generated file with product code", { [FROM_PARAMS[0]]: "changed\n", ...code() });
+  for (const path of FROM_PARAMS) f.fails(`${path} beside a target`, { [path]: "changed\n", [DESIGN]: "new\n" });
+});
+
+test("#3052: the files that travel with params.json are the ones generate.mjs writes", () => {
+  const written = Object.values(OUTPUTS).map((file) => relative(fileURLToPath(root), file));
+  assert.deepEqual([...FROM_PARAMS].sort(), written.sort());
 });
 
 // The files of #3029 at 5db5aa22f: state tables with their specs, native tests and both test lists.
@@ -680,12 +716,13 @@ test("#3052: only an own issue counts as named", () => {
 });
 
 test("#3052: what counts as target and as product code", () => {
-  for (const path of [...TARGETS, "desktop/tests/shared/states/glance.json", "desktop/official-visuals/cockpit-baselines/rocket/a/b.png"]) {
+  for (const path of [...TARGETS, PARAMS, "desktop/tests/shared/states/glance.json", "desktop/official-visuals/cockpit-baselines/rocket/a/b.png"]) {
     assert.equal(isTarget(path), true, path);
     assert.equal(isProduct(path), false, path);
   }
   for (const path of ["desktop/tests/shared/states/quota.zh.md", "desktop/tests/shared/provider-surfaces.json", "docs/adr.md",
-    "docs/design-reference.md.bak", "desktop/official-visuals/cockpit-baselines/README.md", "desktop/official-visuals/theme.css"])
+    "docs/design-reference.md.bak", "desktop/official-visuals/cockpit-baselines/README.md", "desktop/official-visuals/theme.css",
+    ...FROM_PARAMS, "desktop/shared/te/params/README.md", "desktop/shared/te/params/params.json.bak"])
     assert.equal(isTarget(path), false, path);
   // What ships or drives the build of the app.
   for (const path of ["cli/internal/quota/routes.registry.json", "clients/swift/W/Sources/A.swift", "desktop/cockpit/web/cockpit.css",

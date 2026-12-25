@@ -28,7 +28,8 @@ change it only together with a new capture.
 ## Generated files
 
 `node desktop/shared/te/params/generate.mjs` writes them, `--check` fails when one differs (part of `npm run check` and `npm test` in
-`desktop/cockpit`). To change a number the prototype does not give: edit `params.json`, run the generator, commit both. Prototype values
+`desktop/cockpit`). To change a number the prototype does not give: edit `params.json`, run the generator, commit both, in a pull request
+without other product code ([design reference](../../../../docs/design-reference.md#index-of-standards)). Prototype values
 (`themes`, `constants`, `tok26`, `light89`, `lcdEdge.wall/seal/print`) came from version 5; the unit tests refuse a hand edit of them, so they change only by reading them again from the pinned file.
 
 - `desktop/cockpit/generated/te-params.ts`: `teParams`, for the web skin.
