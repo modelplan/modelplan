@@ -255,6 +255,15 @@ test('repo checks runs it for pull requests and merge groups, against their base
   assert.ok(workflow.indexOf('node scripts/swift-texts.mjs') > workflow.indexOf('- name: Read the current PR metadata'));
 });
 
+test('a table read after another interpolation of the same string is counted (#3314)', t => {
+  const line = 'let s = "\\(name) \\(WidgetCardText.today.value(language))"\n';
+  assert.equal(countChosen(line), 1);
+  assert.equal(countChosen(line.replace(') \\(', ')\\(')), 1);
+  assert.equal(countChosen('return"\\(WidgetCardText.today.value(language))"'), 1);
+  const r = repo(t);
+  assert.match(judge(r.root, r.base, r.branch({ [MENU]: START[MENU] + line }), '')[0] ?? 'green', /^menus: 3 texts chosen in Swift, 2 at the base/);
+});
+
 test('the counter reads Swift as Swift: comments are no texts, interpolations are read (#3314)', () => {
   assert.equal(countChosen('// "注释" WidgetCardText.today\n/// "注释"\n/* "注释" /* 里面 */ "注释" */'), 0);
   assert.equal(countChosen('let url = "https://example.invalid/*"; let next = "下一步"'), 1);

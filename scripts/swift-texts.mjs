@@ -113,7 +113,8 @@ function scanSwift(source) {
       if (at >= source.length || (quote !== '"""' && source[at] === '\n')) misread('unterminated string literal near: ' + text.slice(0, 80));
       if (source.startsWith(escape, at)) {
         at += escape.length;
-        if (source[at] === '(') { at++; readCode(true); continue; }
+        // Spaces keep the code of one interpolation apart from its neighbours, or a table read loses its word boundary.
+        if (source[at] === '(') { at++; code += ' '; readCode(true); code += ' '; continue; }
       }
       text += source[at++];
     }
