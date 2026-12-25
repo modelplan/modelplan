@@ -3294,21 +3294,21 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   const wrong = ok(body("ccusage"), kimi);
   assert.equal(wrong.state, R.FAILURE);
   assert.match(wrong.why, /per-tool reference \(D507\): cli\/internal\/quota\/kimi\.go \(kimi\/quota or kimi\/credential\) needs a Ported from line with it as destination, citing CodexBar Sources\/CodexBarCore\/Providers\/Kimi/);
-  // codex quota: Pulse is primary, TokenMonitor the secondary; the secondary needs a deviation naming the primary
+  // codex quota: CodexBar is primary, Pulse the secondary (#3171); the secondary needs a deviation naming the primary
   const codex = ["cli/internal/quota/codexaccount.go"];
-  assert.equal(ok(body("Pulse", "none", codex), codex).state, R.SUCCESS);
-  const second = ok(body("TokenMonitor", "none", codex), codex);
+  assert.equal(ok(body("CodexBar", "none", codex), codex).state, R.SUCCESS);
+  const second = ok(body("Pulse", "none", codex), codex);
   assert.equal(second.state, R.FAILURE);
-  assert.match(second.why, /cites only the secondary: add a Deviations line naming Pulse and why/);
-  assert.equal(ok(body("TokenMonitor", "not Pulse's app-server probe because TokenMonitor retries the binary candidates", codex), codex).state, R.SUCCESS);
-  assert.equal(ok(body("TokenMonitor", "we keep the old retry because the binary may move", codex), codex).state, R.FAILURE, "the deviation must name the primary");
+  assert.match(second.why, /cites only the secondary: add a Deviations line naming CodexBar and why/);
+  assert.equal(ok(body("Pulse", "not CodexBar's sign-in fallback because Pulse treats 403 like 401", codex), codex).state, R.SUCCESS);
+  assert.equal(ok(body("Pulse", "we keep the old retry because the binary may move", codex), codex).state, R.FAILURE, "the deviation must name the primary");
   // Tokei is never a primary or secondary for code
   assert.equal(ok(body("Tokei"), kimi).state, R.FAILURE);
   // the vendor client is the primary for ZCode reset cards
   const reset = ["cli/internal/quota/zcode_reset.go"];
   assert.equal(ok(body("ZCode", "none", reset), reset).state, R.SUCCESS);
   assert.equal(ok(body("CodexBar", "none", reset), reset).state, R.FAILURE);
-  // a path in two aspects passes with either primary (claude credential agent: CodexBar, quota: Pulse)
+  // a path in two aspects passes (claude credential agent: credential and quota, both CodexBar)
   const agent = ["cli/internal/quota/claude_credential_agent.go"];
   assert.equal(ok(body("CodexBar", "none", agent), agent).state, R.SUCCESS);
   // 1410-8: evidence is per changed file: a citation naming another destination does not cover the file
@@ -3317,7 +3317,7 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   assert.match(other.why, /minimax\.go .* needs a Ported from line with it as destination/);
   assert.equal(ok(body("CodexBar", "none", [KIMI, "cli/internal/quota/minimax.go"]), [KIMI, "cli/internal/quota/minimax.go"]).state, R.SUCCESS);
   assert.equal(ok(body("CodexBar", "none", ["cli/internal/quota/unrelated.go"]), kimi).state, R.FAILURE, "the primary cited for an unrelated destination fails");
-  assert.equal(ok(body("CodexBar", "none", [KIMI, "cli/internal/quota/codexaccount.go"]), [KIMI, "cli/internal/quota/codexaccount.go"]).state, R.FAILURE, "codex quota needs Pulse for its own file");
+  assert.equal(ok(body("CodexBar", "none", [KIMI, "cli/internal/quota/kiro.go"]), [KIMI, "cli/internal/quota/kiro.go"]).state, R.FAILURE, "kiro quota needs Pulse for its own file");
   // an unknown tool (a new adapter) fails with the fixed message, even with a valid port block
   const fresh = ok(body("CodexBar", "none", ["cli/internal/quota/newtool.go"]), ["cli/internal/quota/newtool.go"]);
   assert.equal(fresh.state, R.FAILURE);
@@ -3333,6 +3333,8 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   const shared = ["cli/internal/quota/quota.go"];
   assert.equal(ok(body("CodexBar"), [...shared, "cli/internal/quota/newtool_test.go", "cli/internal/quota/AGENTS.md"]).state, R.SUCCESS);
   assert.equal(ok(`${body("CodexBar", "none", shared)}\nTool: kimi/quota`, shared).state, R.SUCCESS);
+  // two declared aspects with different primaries: either one passes
+  assert.equal(ok(`${body("Pulse", "none", shared)}\nTool: kimi/quota, kiro/quota`, shared).state, R.SUCCESS);
   assert.equal(ok(`${body("Pulse", "none", shared)}\nTool: kimi/quota`, shared).state, R.FAILURE, "the declared tool's primary is required");
   assert.equal(ok(`${body("CodexBar")}\nTool: kimi/quota`, shared).state, R.FAILURE, "and the shared file needs its own destination line");
   assert.match(ok(`${body("CodexBar", "none", shared)}\nTool: newtool/quota`, shared).why, /new adapter: add the tool's entry.*names no entry/);
@@ -3343,6 +3345,19 @@ test("D507 per tool: a mapped file needs its primary cited with the file as dest
   for (const tl of map.tools) for (const [name, a] of Object.entries(tl.aspects)) {
     assert.ok(map.repos[a.primary.app] && a.primary.app !== "Tokei", `${tl.tool}/${name} primary`);
     if (a.secondary) assert.ok(map.repos[a.secondary.app] && a.secondary.app !== "Tokei", `${tl.tool}/${name} secondary`);
+  }
+  // #3171: one subscription, one primary and one fixed secondary for the whole chain. Only an aspect that states a
+  // reason (another data source, or a red line) may follow another app.
+  const CHAINS = { codex: ["CodexBar", "Pulse"], claude: ["CodexBar", "Pulse"], zcode: ["TokenMonitor", "Pulse"], antigravity: ["TokenMonitor", "Pulse"], copilot: ["CodexBar", "Pulse"], kiro: ["Pulse", "CodexBar"] };
+  for (const [tool, [primary, secondary]] of Object.entries(CHAINS)) {
+    const tl = map.tools.find((t) => t.tool === tool);
+    assert.equal(tl.selection.app, primary, `${tool} selection`);
+    assert.equal(tl.aspects.quota.reason, undefined, `${tool}/quota is never a split`);
+    for (const [name, a] of Object.entries(tl.aspects)) {
+      if (a.reason !== undefined) { assert.ok(a.reason.length >= map.noneReasonMinLength, `${tool}/${name} reason`); continue; }
+      assert.equal(a.primary.app, primary, `${tool}/${name} primary`);
+      assert.equal(a.secondary?.app, secondary, `${tool}/${name} secondary`);
+    }
   }
   const tracked = execFileSync("git", ["ls-files", "cli/internal/quota", "cli/internal/detect", "cli/internal/localusage", "cli/internal/speed"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
   for (const p of tracked.filter((f) => /\.go$/.test(f) && !/_test\.go$/.test(f))) {
